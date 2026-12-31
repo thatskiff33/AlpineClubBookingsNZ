@@ -298,7 +298,7 @@ describe("the Paid another way dialog", () => {
     };
     const { rerender } = render(<DeadCardRefundsPanel rows={[row(waiting)]} bankNoteWording="bank" />);
     expect(screen.getByText(/^On hold: waiting for an officer/)).toHaveTextContent(
-      "On hold: waiting for an officer to say what Stripe refund re_hand was for. It is $50.00, made on 18 Jun 2026. Someone made it by hand in Stripe, and the app can't tell what it was for. The member may still be owed this money.",
+      "On hold: waiting for an officer to say what Stripe refund re_hand was for. It is $50.00, made on 18 Jun 2026. Someone made it by hand in Stripe, and the app can't tell what it was for. The member may still be owed the $80.00 of this card refund.",
     );
     expect(screen.getAllByText(/The app will send/).map((each) => each.textContent)).toEqual([
       "It repaid this card refund of $80.00 raised on 20 Jun 2026: The app will send $30.00 to the card now.",
@@ -310,6 +310,18 @@ describe("the Paid another way dialog", () => {
     rerender(<DeadCardRefundsPanel rows={[row({ ...waiting, dashboardRefunds: [{ ...waiting.dashboardRefunds![0]!, state: "answered" }] })]} bankNoteWording="bank" />);
     expect(screen.queryByText(/^On hold: waiting/)).toBeNull();
     expect(screen.getByText(/Check these Stripe refunds before paying the member: re_hand, re_own$/)).toBeInTheDocument();
+  });
+
+  it("MUTATION: with one of two hand-made refunds answered, asks about the other and does not say to check the answered one before paying (ALP-1242)", () => {
+    const waiting: Partial<DeadCardRefundPanelRow> = {
+      owedCents: 8_000, refundsToCheck: ["re_50", "re_30"], refundsToExplain: ["re_50", "re_30"], dashboardRefunds: [{ stripeRefundId: "re_30", amountCents: 3_000, state: "ask", options: [] }],
+    };
+    const { rerender } = render(<DeadCardRefundsPanel rows={[row(waiting)]} bankNoteWording="bank" />);
+    expect(screen.getByText(/^On hold: waiting for an officer/)).toHaveTextContent("Stripe refund re_30 was for");
+    expect(screen.queryByText(/before paying the member/)).toBeNull();
+    // Another hold's refund, which nobody is asked about, is still to be checked.
+    rerender(<DeadCardRefundsPanel rows={[row({ ...waiting, refundsToCheck: ["re_50", "re_30", "re_own"] })]} bankNoteWording="bank" />);
+    expect(screen.getByText(/Check this Stripe refund before paying the member: re_own$/)).toBeInTheDocument();
   });
 
   it("MUTATION: says how much a refund matched to another card refund may have paid, and what is left to pay (INV-PAY-190)", () => {

@@ -2,7 +2,7 @@
 import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "@prisma/client";
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
@@ -95,6 +95,7 @@ export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundB
  */
 export async function holdOnRefundsBeyondDebts(
   tx: Prisma.TransactionClient,
+  operationId: string,
   { on, unexplained, beyondDebts, owedCents, resendsFailure }: HeldOn,
   { payment, listed, words }: { payment: Pick<DebtsTakenTogether["payment"], "id" | "refunds">; listed: readonly Pick<Stripe.Refund, "id" | "metadata">[]; words: HoldWords },
 ): Promise<RefundsBeyondDebtsBeforeResendError> {
@@ -102,9 +103,17 @@ export async function holdOnRefundsBeyondDebts(
   await askAboutHandMadeRefunds(tx, payment, byHand);
   const asked = payment.refunds.filter((refund) => unexplained.includes(refund.stripeRefundId)).map((refund) => ({ stripeRefundId: refund.stripeRefundId, amountCents: refund.amountCents, madeAt: stripeMadeAt(refund) }));
   const message = asked.length > 0 && !beyondDebts
-    ? unexplainedRefundHoldMessage(asked, { owedCents, resendsFailure }, words)
-    : countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, byHand, asked.length > 0 ? unexplainedRefundsToo(asked, words) : "");
+    ? unexplainedRefundHoldMessage(asked, { owedCents, heldCents: await heldTooLittleFor(tx, payment.id, operationId), resendsFailure }, words)
+    : countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, byHand, asked.length > 0 ? unexplainedRefundsToo(asked, owedCents, words) : "");
   return new RefundsBeyondDebtsBeforeResendError([...on], message);
+}
+
+/** ALP-1242: what the payment still holds for a row, where that is less than the row would send; the same figures refuse the send (`tryCardAgainRefusal`). */
+async function heldTooLittleFor(tx: Prisma.TransactionClient, paymentId: string, operationId: string): Promise<number | null> {
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  if (!payment) return null;
+  const { ownCents, owedCents } = deadCardRefundStillOwed(payment, operationId);
+  return owedCents < ownCents ? owedCents : null;
 }
 
 /**
@@ -305,7 +314,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     const row = debts.payment.recoveryOperations.find((each) => each.id === operation.id);
     if (!row) throw new Error(CLAIM_CHANGED);
     const heldOn = heldOnBy(falls, debts.payment.dashboardRefundAnswers, { sendsCents: rowSendsCents(row, plan, debts), resendsFailure: resendsAnyFailure(row, plan) });
-    const hold = await holdOnRefundsBeyondDebts(tx, heldOn, { payment: debts.payment, listed, words });
+    const hold = await holdOnRefundsBeyondDebts(tx, row.id, heldOn, { payment: debts.payment, listed, words });
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);

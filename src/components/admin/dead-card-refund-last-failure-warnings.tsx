@@ -24,7 +24,7 @@ function RefundToExplain({ row, refund, words }: { row: DeadCardRefundPanelRow; 
       <p>
         On hold: waiting for an officer to say what Stripe refund {refund.stripeRefundId} was for. It is {words.money(refund.amountCents)}
         {refund.madeAt ? `, made on ${words.date(refund.madeAt)}` : null}. Someone made it by hand in Stripe, and the app can&apos;t tell what it was for.
-        The member may still be owed this money.
+        The member may still be owed the {words.money(row.owedCents)} of this card refund.
       </p>
       {answers.length > 0 ? (
         <ul className="list-disc pl-5">
@@ -50,7 +50,8 @@ export function LastFailureWarnings({ row, className }: { row: DeadCardRefundPan
   const words = useAnswerWords();
   // Once a refund is answered, or Stripe fails it, nobody is asked about it any more.
   const toExplain = (row?.dashboardRefunds ?? []).filter(({ state, stripeRefundId }) => state === "ask" && row?.refundsToExplain?.includes(stripeRefundId));
-  const toCheck = (row?.refundsToCheck ?? []).filter((id) => !toExplain.some(({ stripeRefundId }) => stripeRefundId === id));
+  // While one is still asked about, those answered already are not ones to check before paying: that is another hold's advice.
+  const toCheck = (row?.refundsToCheck ?? []).filter((id) => toExplain.length === 0 || !row?.refundsToExplain?.includes(id));
   const mayBePaidCents = row?.refundsMayHavePaidCents ?? 0;
   const warning = `${className} font-medium break-words text-warning-11`;
   return (

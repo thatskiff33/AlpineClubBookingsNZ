@@ -59,7 +59,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("writes every plan before rearming any row, and reads back the persisted plan", async () => {
     const { db, tx } = transaction();
     const debts = debtsOf([operation("A"), operation("B")]);
-    const plan: CheckedAnswerPlan = { rows: ["A", "B"].map((operationId) => ({ operationId, kind: "release", plan: [slice], sendCents: 8_000, reason: null })) };
+    const plan: CheckedAnswerPlan = { rows: ["A", "B"].map((operationId) => ({ operationId, kind: "release", plan: [slice], sendCents: 8_000, owedCents: 8_000, reason: null })) };
     vi.mocked(rearmDeadCardRefundRow).mockImplementation(async (_tx, input) => ({ operationId: input.operationId, bookingId: "booking-1", paymentId: "pay-1", owedCents: 8_000, sendAt: raised }));
     await expect(settleAnsweredRows(tx, { plan, debts, listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toEqual([settled("A", raised), settled("B", raised)]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenNthCalledWith(1, {
@@ -155,6 +155,23 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
     db.paymentRecoveryOperation.updateMany.mockResolvedValue({ count: 0 });
     await expect(settle()).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("MUTATION: where the payment holds too little to send it, the row keeps its words: Paid another way closes it (ALP-1242)", async () => {
+    const asks = `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "release", plan: null, sendCents: 0, owedCents: 7_000, paymentShort: true, reason: "The payment holds less." }] };
+    const { db, tx } = transaction();
+    await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A", { lastError: asks })]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ operationId: "A", sendCents: 0, sendAt: null }]);
+    expect(db.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+    expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: puts a row back for what it owes, and tells the officer what the app sends (ALP-1242)", async () => {
+    const { tx } = transaction();
+    vi.mocked(rearmDeadCardRefundRow).mockResolvedValue({ operationId: "A", bookingId: "booking-1", paymentId: "pay-1", owedCents: 60_000, sendAt: raised });
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "release", plan: null, sendCents: 50_000, owedCents: 60_000, reason: null }] };
+    await expect(settleAnsweredRows(tx, { plan, debts: debtsOf(), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ sendCents: 50_000 }]);
+    expect(rearmDeadCardRefundRow).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ expectedOwedCents: 60_000 }));
   });
 
   it("writes a refused part's cut but does not rearm it", async () => {

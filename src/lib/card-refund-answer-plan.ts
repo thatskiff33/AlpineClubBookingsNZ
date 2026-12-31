@@ -16,7 +16,7 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
 import { debtCouldBePaidBy } from "@/lib/card-refund-dashboard-answer";
-import { deadCardRefundRowKind } from "@/lib/card-refund-dead-row";
+import { deadCardRefundRowKind, leftOnItsCharge } from "@/lib/card-refund-dead-row";
 import { centsClosedUnexplained, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
@@ -77,6 +77,8 @@ const unsentCents = (plan: readonly RefundAllocationSlice[]) => refundSliceCents
 /** `INV-SSOT`: what the app would send for the row as it stands; `plan` is null for one that stores none. The hold's words and an answer both say it. */
 export const rowSendsCents = (row: Row, plan: readonly RefundAllocationSlice[] | null, { unsentOnLedger }: Pick<DebtsTakenTogether, "unsentOnLedger">): number =>
   plan ? unsentCents(plan) : (unsentOnLedger.get(row.id) ?? row.amountCents);
+/** The row as an answer cuts it: one that stores no plan is one request for what its charge still has to give back (`leftOnItsCharge`). */
+const asRequested = (payment: DebtsTakenTogether["payment"], row: Row): Row => ({ ...row, amountCents: leftOnItsCharge(payment, row) ?? row.amountCents });
 const stored = (plan: readonly RefundAllocationSlice[]) => plan as unknown as Row["allocationPlan"];
 
 /** Whether the row is one an officer's answer can settle by itself: stopped, on the payment's own charges, held on refunds it names. */
@@ -180,7 +182,8 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   const outcomes: AnsweredRow[] = [];
   const carried = new Set([...debts.carriedTo.values()].flatMap((children) => children.map(({ id }) => id)));
 
-  for (const row of rows) {
+  for (const each of rows) {
+    const row = asRequested(debts.payment, each);
     const cut = planToCut(row);
     const add = (outcome: AnsweredRow) => {
       outcomes.push(outcome);
@@ -188,7 +191,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       if (outcome.kind === "close") becomes(row.id, { status: "SUCCEEDED" });
       if (outcome.kind === "held" || outcome.kind === "late") becomes(row.id, { lastError: refundsToCheckSentence(outcome.on) });
     };
-    const remainder = row !== named && carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
+    const remainder = each !== named && carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
     if (settled.has(row.id) || remainder) {
       const beyond = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
       const falls = beyond.cents;
@@ -219,7 +222,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
         continue;
       }
       if (landsOn(row, paid, resendsFailure(row))) {
-        if (row === named) return { refusal: "resends-failure" };
+        if (each === named) return { refusal: "resends-failure" };
         add(heldAgain);
         continue;
       }
@@ -233,8 +236,8 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       else add({ operationId: row.id, kind: plan.some(isUnmadeSlice) ? "part" : "close", plan, sendCents: unsentCents(plan) });
       continue;
     }
-    const waits = held.has(row.id) || (row === named && heldOnNamedRefunds(row)) ? waitingFor(row) : [];
-    if (row !== named) {
+    const waits = held.has(row.id) || (each === named && heldOnNamedRefunds(row)) ? waitingFor(row) : [];
+    if (each !== named) {
       if (waits.length > 0) add({ operationId: row.id, kind: "waits", plan: null, sendCents: 0, for: waits });
       continue;
     }

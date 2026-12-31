@@ -911,13 +911,24 @@ offers the first card refund of that money, say it repaid that one: the row then
 much may already be paid, and what is left to pay. Otherwise tell whoever looks after the
 site.
 
+**If the payment now holds less than the held card refund,** the app can't send it,
+even as goodwill. The email and the row say so. Give your answer first. If money is still
+owed, pay what the row shows and close it with **Paid another way**. If another refund on
+that payment failed and has not gone back yet, the row tells you to settle that one first.
+
+**If the held card refund gives back a card payment the app had replaced,** the row shows
+what that card payment has left. Someone may have refunded part of it already, and that
+part is not owed twice.
+
 **A row that says the app sent nothing and to check a refund** is a different hold, on a
 refund made by hand after the club owed the money. If Stripe has also failed a refund on
 that payment, goodwill does not send it. Follow what the row says.
 
 **What is not held:**
 
-- a refund someone made by hand before your club installed the release that added this;
+- a refund someone made by hand before your club installed the release that added this.
+  One for exactly the amount of a card refund the club owed can still hold a later one,
+  as it could before;
 - a booking's cancellation refund, for a refund by hand that was recorded before the
   cancellation;
 - any card refund, for a refund by hand on a card payment the app had replaced, where
@@ -977,7 +988,10 @@ could pay the member more than they are owed:
   owed or has since been sent again. The two may be the same money, so **Paid
   another way** is not offered either, and the row says why (#4492). If you have already
   paid the member, do not pay it a second time because it is still listed: tell
-  whoever looks after the site. The same
+  whoever looks after the site. One case is different: a refund the app stopped only to
+  ask about ([below](#a-card-refund-on-hold-for-a-refund-made-by-hand)). The app still
+  sends that one, or, where the payment holds too little, **Paid another way** closes it
+  once the failed refund has gone back. The same
   is true of a refund that replaces a superseded payment while that failed
   refund has not gone back to the card, and of a failed refund that died
   because the superseded charge was already sent back.

@@ -16,10 +16,10 @@ import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 import { answerRecordedOn, answersOnceGiven, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
-import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, deadCardRefundStillOwed, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { closedAfterHold, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, type HoldWords } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, DO_NOT_PAY_RESENT_AGAIN, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -88,7 +88,7 @@ const REFUSED: Record<Exclude<AnswerRefusal, "resends-failure">, string> = {
 };
 /** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
 const resendsFailure = (owedCents: number) =>
-  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? "do not pay that amount again: tell whoever looks after the site, who can say what is still owed" : "close it with Nothing left owed"}. Otherwise record that it paid none of them.`;
+  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? DO_NOT_PAY_RESENT_AGAIN : "close it with Nothing left owed"}. Otherwise record that it paid none of them.`;
 /** In words, for the dialog and the answer's refusal. `owedCents`: what the row answered from still owes. */
 export const answerRefusedBecause = (refusal: AnswerRefusal, owedCents: number): string => (refusal === "resends-failure" ? resendsFailure(owedCents) : REFUSED[refusal]);
 
@@ -109,8 +109,12 @@ export const answeredRowHeldOn = (row: AnsweredRow): string[] => (row.kind === "
 /** What an answer sends to the card, over every row it settles. */
 const answerSendsCents = (rows: readonly { sendCents: number }[]): number => rows.reduce((sum, row) => sum + row.sendCents, 0);
 
-/** An answer's plan with why the app will not send a row it puts back in the queue; that row then sends nothing. */
-export type CheckedAnswerPlan = Omit<AnswerPlan, "rows"> & { rows: (AnsweredRow & { reason: string | null })[] };
+/**
+ * An answer's plan with why the app will not send a row it puts back in the queue; that row then sends nothing. `owedCents`: what such a row
+ * owes as the answer leaves it, which the re-arm is asked for as "Try the card again" asks. `paymentShort`: it is not sent because the
+ * payment holds too little, so Paid another way is how it closes.
+ */
+export type CheckedAnswerPlan = Omit<AnswerPlan, "rows"> & { rows: (AnsweredRow & { reason: string | null; owedCents?: number; paymentShort?: boolean })[] };
 
 /**
  * `INV-SSOT`: what the answer does, with "Try the card again"'s refusals asked of each row it would send, as the answer leaves the row and
@@ -135,8 +139,10 @@ export function planCheckedAnswer(debts: DebtsTakenTogether, payment: DeadCardRe
     rows: plan.rows.map((outcome) => {
       if (outcome.kind !== "release" && outcome.kind !== "part") return { ...outcome, reason: null };
       const row = asLeft(debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!);
-      const reason = rearmRefusal(after, row, { charges, listed, expectedOwedCents: outcome.sendCents });
-      return { ...outcome, reason, sendCents: reason === null ? outcome.sendCents : 0 };
+      const owed = deadCardRefundStillOwed(after, row.id);
+      const reason = rearmRefusal(after, row, { charges, listed, expectedOwedCents: owed.owedCents });
+      const paymentShort = owed.owedCents < owed.ownCents;
+      return { ...outcome, reason, owedCents: owed.owedCents, paymentShort, sendCents: reason === null ? outcome.sendCents : 0 };
     }),
   };
 }
@@ -191,7 +197,7 @@ export async function settleAnsweredRows(
     } else if (outcome.kind === "held" || outcome.kind === "late") {
       if (outcome.kind === "late" || !sameIds(refundsToCheckIn(row.lastError), outcome.on)) {
         const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on)
-          : await holdOnRefundsBeyondDebts(tx, outcome, { payment: debts.payment, listed: listed ?? recordedAnsweredRefunds(debts, stripeRefundId), words });
+          : await holdOnRefundsBeyondDebts(tx, row.id, outcome, { payment: debts.payment, listed: listed ?? recordedAnsweredRefunds(debts, stripeRefundId), words });
         const lastError = heldAgainWords(hold.message, row.lastError, outcome.kind === "held" ? outcome.unexplained : []);
         // Its own time is kept (`updatedAt`): what a cut slice's rest waits out is counted from when the runner last had the row.
         const written = await tx.paymentRecoveryOperation.updateMany({
@@ -208,8 +214,9 @@ export async function settleAnsweredRows(
     const row = rowOf(outcome);
     const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, on: answeredRowHeldOn(outcome), reason: outcome.reason };
     if ((outcome.kind !== "release" && outcome.kind !== "part") || outcome.reason !== null) {
-      // Nothing is left to ask and the app cannot send it: from here an officer pays it, so its words stop saying the app still will.
-      if (outcome.reason !== null && stoppedOnlyToAsk(row)) {
+      // Nothing is left to ask and the app cannot send it: from here an officer pays it, so its words stop saying the app still will. Where
+      // the payment holds too little, the row says already how it closes.
+      if (outcome.reason !== null && !outcome.paymentShort && stoppedOnlyToAsk(row)) {
         const written = await tx.paymentRecoveryOperation.updateMany({
           where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },
           data: { lastError: `${row.lastError} ${OFFICER_MAY_HAVE_PAID}`, updatedAt: row.updatedAt },
@@ -221,15 +228,15 @@ export async function settleAnsweredRows(
     }
     // As the database keeps it, which is what the re-arm compares.
     const { allocationPlan } = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: row.id }, select: { allocationPlan: true } });
-    const { owedCents, sendAt } = await rearmDeadCardRefundRow(tx, {
+    const { sendAt } = await rearmDeadCardRefundRow(tx, {
       operationId: row.id,
-      expectedOwedCents: outcome.sendCents,
+      expectedOwedCents: outcome.owedCents!,
       actingMemberId,
       read: { allocationPlan, listed: listed ?? [] },
       releasedBy: [...new Set([stripeRefundId, ...refundsToCheckIn(row.lastError)])],
       summary: `Card refund released by an officer's answer about Stripe refund ${stripeRefundId}. Stripe is checked before anything is sent.`,
     });
-    settled.push({ ...kept, sendCents: owedCents, sendAt });
+    settled.push({ ...kept, sendCents: outcome.sendCents, sendAt });
   }
   return settled;
 }

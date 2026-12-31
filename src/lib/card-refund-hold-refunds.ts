@@ -44,25 +44,30 @@ export interface UnexplainedRefund {
 const askedAbout = (refunds: readonly UnexplainedRefund[], { money, date }: HoldWords): string =>
   refunds.map(({ stripeRefundId, amountCents, madeAt }) => `Stripe refund ${stripeRefundId} is ${money(amountCents)}, made on ${date(madeAt)}.`).join(" ");
 
+/** `INV-SSOT`: what an officer does where a hand-made refund repaid a card refund that re-sends one Stripe failed: the app cannot record that. */
+export const DO_NOT_PAY_RESENT_AGAIN = "do not pay that amount again: tell whoever looks after the site, who can say what is still owed";
+
 const ANSWER_FIRST = "Do not pay the member another way before you answer. The app does not send a reminder.";
 
 /**
  * What that hold says after the refunds to check: which refund, what is waiting, and what each answer sends. `owedCents`: what the app would
- * send if nothing had been repaid. One refund answered already can be named beside those asked about. `resendsFailure`: the app cannot record
+ * send if nothing had been repaid. `heldCents`: what the payment still holds where that is less than the row would send, as the app then sends nothing that comes to more; null where it holds enough. One refund answered already can be named beside those asked about. `resendsFailure`: the app cannot record
  * that they repaid a card refund that re-sends one Stripe failed, so it says who to ask, not what would be sent.
  */
-export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], { owedCents, resendsFailure }: { owedCents: number; resendsFailure: boolean }, words: HoldWords): string {
+export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], { owedCents, heldCents, resendsFailure }: { owedCents: number; heldCents: number | null; resendsFailure: boolean }, words: HoldWords): string {
   const left = Math.max(0, owedCents - refunds.reduce((sum, { amountCents }) => sum + amountCents, 0));
   const [goodwill, repaid, wait] = refunds.length === 1 ? ["If it was goodwill", "If it repaid this card refund", ""]
     : ["If they were all goodwill", "If they all repaid this card refund", " Nothing is sent until every one has an answer."];
-  const outcome = resendsFailure ? "the app can't record that here, because this one re-sends a refund Stripe failed: do not pay that amount again, and tell whoever looks after the site, who can say what is still owed"
-    : `the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}`;
-  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing, and the member may still be owed ${words.money(owedCents)}. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, the app then sends ${words.money(owedCents)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
+  const sends = (cents: number, said: string) => (heldCents === null || cents <= heldCents ? said
+    : `the app can't send the ${words.money(cents)}, because this payment has only ${words.money(heldCents)} left to refund: after you answer, use Paid another way on Stuck States for what it still shows as owed`);
+  const outcome = resendsFailure ? `the app can't record that here, because this one re-sends a refund Stripe failed. If so, ${DO_NOT_PAY_RESENT_AGAIN}`
+    : sends(left, `the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}`);
+  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing of the ${words.money(owedCents)} this card refund is for, and the member may still be owed it. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, ${sends(owedCents, `the app then sends ${words.money(owedCents)}`)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
 }
 
 /** What it adds to a hold for the payment's debts taken together, whose own advice stands: an answer alone may not settle that row. */
-export const unexplainedRefundsToo = (refunds: readonly UnexplainedRefund[], words: HoldWords): string =>
-  ` ${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The member may still be owed this money. Say what ${refunds.length === 1 ? "it was" : "each was"} for on Stuck States first, with Record the Stripe refund.`;
+export const unexplainedRefundsToo = (refunds: readonly UnexplainedRefund[], owedCents: number, words: HoldWords): string =>
+  ` ${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} This card refund is for ${words.money(owedCents)}, and the member may still be owed some or all of it. Say what ${refunds.length === 1 ? "it was" : "each was"} for on Stuck States first, with Record the Stripe refund.`;
 
 /** What both of those holds tell an officer to count before paying, and to do if money is still owed. */
 export const COUNT_EVERYTHING_BEFORE_PAYING =
@@ -152,6 +157,10 @@ export const OFFICER_MAY_HAVE_PAID = "An officer may have paid it already, so it
 /** What an officer does with a row the app stopped only to ask about, where one of the refunds on the payment has failed: it is still sent, so paying it by bank first could pay it twice. */
 export const STILL_SENT_AFTER_ASKING =
   "The app still sends this card refund once it knows what the Stripe refunds it names were for, so do not pay it another way. In Stuck States, use Record the Stripe refund, or Try the card again if there is none left to record. If you have already paid the member, do neither: write the payment in Comments on the member's record, and tell whoever looks after the site.";
+
+/** The same, where the payment now holds less than the row would send, so the app cannot send it: the bank is the way left (`failedLaterRefusal`). */
+export const PAID_ANOTHER_WAY_AFTER_ASKING =
+  "The app can't send this card refund, because its payment now holds less than that. In Stuck States, first use Record the Stripe refund if there is one left to record. Then use Paid another way for what the row still shows as owed. If you have already paid the member, record that payment there and do not pay again.";
 
 /**
  * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner

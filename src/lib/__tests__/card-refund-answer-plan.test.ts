@@ -10,6 +10,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { answerRecordedOn, answeredRowDueAt, heldOnNamedRefunds, planAnswer, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import { leftOnItsCharge } from "@/lib/card-refund-dead-row";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildOrganiserChildModificationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
@@ -41,7 +42,7 @@ function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: strin
   const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
   const debts = {
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
-    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: over.sinceSeconds ?? Number.NEGATIVE_INFINITY,
+    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, leftOnItsCharge({ recoveryOperations: [], refunds: [] }, each) ?? each.amountCents])), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: over.sinceSeconds ?? Number.NEGATIVE_INFINITY,
   } as unknown as DebtsTakenTogether;
   const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
   return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);
@@ -73,6 +74,15 @@ describe("the card refund held on the refund answered", () => {
     const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1") });
     expect(answer([S], [X], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
     expect(answer([S], [X], null)).toMatchObject({ rows: [{ kind: "release", sendCents: OWED, plan: null }] });
+  });
+
+  it("MUTATION: one whose charge gave back $20.00 before it was raised is cut from the $60.00 left, unless that paid another debt (ALP-1242)", () => {
+    const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-old", "pi_1"), paymentTransaction: { id: "txn-old", paymentId: "pay-1", amountCents: OWED, refundedAmountCents: 2_000 } } as object);
+    const early = refund("re_early", 2_000, -5, { paymentTransactionId: "txn-old" });
+    expect(answer([S], [X, early], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: 1_000, plan: [{ amountCents: 1_000, cutFrom: [{ amountCents: 6_000 }] }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
+    expect(answer([S], [refund("re_x", 6_000), early], "S")).toMatchObject({ rows: [{ kind: "close", sendCents: 0 }] });
+    const paidByIt = row("A", -10, { status: "SUCCEEDED", succeededAt: at(-4), allocationPlan: plan(slice(2_000, { madeRefundId: "re_early" })), amountCents: 2_000 });
+    expect(answer([paidByIt, S], [X, early], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
   });
 });
 

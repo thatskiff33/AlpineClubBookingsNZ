@@ -2,4 +2,4 @@
 
   The held card refund is listed on Stuck States under **Card refunds Stripe gave up on**. It names the hand-made refund with its amount and date, and says what the app will do on each answer. Use **Record the Stripe refund**: if it was goodwill, the app sends the held refund; if it repaid it, the app sends nothing, or only what is left. You can now also say that a refund made by hand before the club owed the money repaid it. Officers who get payment failure alerts are emailed once. The member may still be owed the money until someone answers.
 
-  Refunds made by hand before this release hold nothing. Nor does one recorded before a cancellation hold that cancellation's refund. Card refunds the app sends at once with a booking change, or out of a group organiser's payment, are still not checked.
+  Refunds made by hand before this release hold nothing under this new rule; one for exactly the amount of a debt can still hold a card refund, as before. Nor does one recorded before a cancellation hold that cancellation's refund. Card refunds the app sends at once with a booking change, or out of a group organiser's payment, are still not checked.

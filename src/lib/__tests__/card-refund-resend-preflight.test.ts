@@ -67,7 +67,10 @@ const ledgerRow = (stripeRefundId: string, overrides: Record<string, unknown> = 
   stripeRefundId, paymentTransactionId: "transaction-test", amountCents: 4000, status: "succeeded", createdAt: new Date("2026-07-01T00:00:00.000Z"), stripeCreatedAt: arose, ...overrides,
 });
 /** What the evidence read finds under the Payment row. */
-const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ id: "payment-test", recoveryOperations, refunds, dashboardRefundAnswers: [] });
+const evidence = (recoveryOperations: unknown[], refunds: unknown[], refundedAmountCents = 0) => paymentFindUnique.mockResolvedValue({
+  id: "payment-test", bookingId: "booking-test", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents, additionalAmountCents: 0, additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
+  booking: { status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] }, recoveryOperations, refunds, dashboardRefundAnswers: [],
+});
 
 beforeEach(() => {
   calls.length = 0;
@@ -582,7 +585,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       expect(calls).toEqual(["lock", "asked", "held"]);
       expect(dashboardAnswerTable.create).toHaveBeenCalledExactlyOnceWith({ data: { paymentId: "payment-test", paymentTransactionId: "transaction-test", stripeRefundId: "re_hand", amountCents: 2_500, answered: false, source: "automatic" } });
       expect(error.message).toBe(
-        `Stripe refund to check: re_hand. ${UNEXPLAINED_REFUND_HOLD_REASON} Stripe refund re_hand is $25.00, made on 30 Jun 2026. The app has sent nothing, and the member may still be owed $40.00. On Stuck States, use Record the Stripe refund to say what it was for. If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app sends only the $15.00 left. Do not pay the member another way before you answer. The app does not send a reminder.`,
+        `Stripe refund to check: re_hand. ${UNEXPLAINED_REFUND_HOLD_REASON} Stripe refund re_hand is $25.00, made on 30 Jun 2026. The app has sent nothing of the $40.00 this card refund is for, and the member may still be owed it. On Stuck States, use Record the Stripe refund to say what it was for. If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app sends only the $15.00 left. Do not pay the member another way before you answer. The app does not send a reminder.`,
       );
       expect([refundsToCheckIn(error.message), unexplainedRefundsIn(error.message), heldOnUnexplainedRefund(error.message), heldOnRefundsBeyondDebts(error.message), saysWaitingWillNotHelp(error.message), lastErrorSuggestsStripeMayHaveRefunded(error.message)])
         .toEqual([["re_hand"], ["re_hand"], true, false, true, false]);
@@ -617,22 +620,33 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       const { message } = await failure();
       expect([refundsToCheckIn(message).sort(), heldOnUnexplainedRefund(message), heldOnRefundsBeyondDebts(message)]).toEqual([["re_hand", "re_said"], true, false]);
       expect(message).not.toContain("Stripe refund re_said is");
-      expect(message).toContain("the member may still be owed $30.00");
+      expect(message).toContain("nothing of the $30.00 this card refund is for");
       expect(message).toContain("If it was goodwill, the app then sends $30.00. If it repaid this card refund, the app sends only the $5.00 left.");
     });
 
     it("MUTATION: names what a row that stores no plan would send, from its charge's ledger", async () => {
       const superseded = ownRow({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentId: "payment-test", paymentTransactionId: "transaction-test", paymentTransaction: { id: "transaction-test", paymentId: "payment-test", amountCents: 4_000, refundedAmountCents: 1_000 } });
       evidence([superseded], [byHand("re_hand")]);
-      expect((await failure({ ...args, operation: { ...args.operation, allocationPlan: null as never } })).message).toContain("the member may still be owed $30.00");
+      expect((await failure({ ...args, operation: { ...args.operation, allocationPlan: null as never } })).message).toContain("nothing of the $30.00 this card refund is for");
     });
 
     it("MUTATION: on one that re-sends a refund Stripe failed, says who to ask where it was repaid, and promises no part of it", async () => {
       const plan = [{ paymentTransactionId: "transaction-test", amountCents: 4_000, failedRefundIds: ["re_failed"] }];
       evidence([ownRow({ allocationPlan: plan })], [byHand("re_hand")]);
       const { message } = await failure({ ...args, plan });
-      expect(message).toContain("If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app can't record that here, because this one re-sends a refund Stripe failed: do not pay that amount again, and tell whoever looks after the site, who can say what is still owed.");
+      expect(message).toContain("If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app can't record that here, because this one re-sends a refund Stripe failed. If so, do not pay that amount again: tell whoever looks after the site, who can say what is still owed.");
       expect(message).not.toContain("$15.00");
+    });
+
+    it("MUTATION: promises no money the payment no longer holds: it names Paid another way for what is left, on each answer that would send more", async () => {
+      const short = (refundedAmountCents: number) => {
+        evidence([ownRow()], [byHand("re_hand")], refundedAmountCents);
+        return failure().then(({ message }) => message);
+      };
+      const cannot = (cents: string, left: string) => `the app can't send the ${cents}, because this payment has only ${left} left to refund: after you answer, use Paid another way on Stuck States for what it still shows as owed.`;
+      expect(await short(7_000)).toContain(`If it was goodwill, ${cannot("$40.00", "$30.00")} If it repaid this card refund, the app sends only the $15.00 left.`);
+      expect(await short(9_000)).toContain(`If it was goodwill, ${cannot("$40.00", "$10.00")} If it repaid this card refund, ${cannot("$15.00", "$10.00")}`);
+      expect(await short(6_000)).toContain("If it was goodwill, the app then sends $40.00.");
     });
 
     it("says nothing is sent where it repaid all of this one", async () => {
@@ -647,7 +661,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       const { message } = await failure(both);
       expect([refundsToCheckIn(message).sort(), unexplainedRefundsIn(message), heldOnRefundsBeyondDebts(message)]).toEqual([["re_app", "re_hand"], ["re_hand"], true]);
       expect(message).toContain("Count everything the member has had back");
-      expect(message).toContain("Stripe refund re_hand is $25.00, made on 30 Jun 2026.");
+      expect(message).toContain("Stripe refund re_hand is $25.00, made on 30 Jun 2026. This card refund is for $40.00, and the member may still be owed some or all of it.");
       expect(message).not.toContain("the app then sends");
       expect(dashboardAnswerTable.create).toHaveBeenCalledTimes(1);
     });

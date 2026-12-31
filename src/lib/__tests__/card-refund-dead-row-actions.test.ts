@@ -89,7 +89,7 @@ import {
   releasedByAnswerAbout,
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
-import { deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
+import { deadCardRefundStillOwed, deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
@@ -576,9 +576,37 @@ describe("the words a card refund held on a hand-made refund keeps when they are
     expect([lost.includes(STRIPE_MAY_HAVE_REFUNDED_BEFORE), only(lost)]).toEqual([true, false]);
     const sibling = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
     const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "booking_modification_refund_m1", allocationPlan: null, paymentTransactionId: null, paymentIntentId: null };
-    const refusal = (lastError: string) => failedLaterRefusal({ recoveryOperations: [sibling] } as never, { ...row, lastError } as never, { unsent: [] } as never, []);
+    const refusal = (lastError: string) => failedLaterRefusal({ recoveryOperations: [sibling] } as never, { ...row, lastError } as never, { unsent: [], ownCents: 8_000, owedCents: 8_000 } as never, []);
     expect(refusal(heldAgainAfterUndo(null, "re_2", true))).toBe(STILL_SENT_AFTER_ASKING);
     expect(refusal(lost)).toContain("Work out what the member is still short");
+  });
+
+  it("MUTATION: beside a failed refund, Paid another way closes one the payment holds too little to send, once that refund has gone back", () => {
+    const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "booking_modification_refund_m1", allocationPlan: null, paymentTransactionId: null, paymentIntentId: null, lastError: asks };
+    const refusal = (status: string, owedCents: number) =>
+      failedLaterRefusal({ recoveryOperations: [{ id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status }] } as never, row as never, { unsent: [], ownCents: 8_000, owedCents } as never, []);
+    expect([refusal("SUCCEEDED", 6_000), refusal("SUCCEEDED", 8_000), refusal("PENDING", 8_000)]).toEqual([null, STILL_SENT_AFTER_ASKING, STILL_SENT_AFTER_ASKING]);
+    for (const status of ["PENDING", "FAILED", "PROCESSING"]) expect(refusal(status, 6_000)).toContain("Settle that one first. Then close this row with Paid another way");
+  });
+
+  it("MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless that charge paid another debt; no other hold changes the figure", () => {
+    const S = { id: "op-s", type: "REFUND_SUPERSEDED_PAYMENT", status: "FAILED", attempts: 5, idempotencyKey: "refund_superseded_payment_pi_old", stripeKeyPrefix: null, bookingId: "b-1", paymentId: "p-1", paymentIntentId: "pi_old",
+      paymentTransactionId: "txn-old", amountCents: 60_000, allocationPlan: null, createdAt: new Date(9_000), succeededAt: null, lastError: asks, paymentTransaction: { paymentId: "p-1", amountCents: 60_000, refundedAmountCents: 10_000 } };
+    const early = { stripeRefundId: "re_early", paymentTransactionId: "txn-old", amountCents: 10_000, status: "succeeded", createdAt: new Date(0), stripeCreatedAt: new Date(0) };
+    const paidByIt = { ...S, id: "op-a", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "booking_modification_refund_m2", paymentTransactionId: null, paymentTransaction: null, amountCents: 10_000, lastError: null,
+      createdAt: new Date(0), succeededAt: new Date(1_000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000, madeRefundId: "re_early" }] };
+    const owes = (over: object = {}, others: object[] = []) => {
+      const { ownCents, owedCents, unsent } = deadCardRefundStillOwed({
+        id: "p-1", bookingId: "b-1", xeroInvoiceId: null, source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 120_000, refundedAmountCents: 15_000, additionalAmountCents: 0, additionalPaymentStatus: null, _count: { transactions: 2 }, transactions: [],
+        recoveryOperations: [{ ...S, ...over }, ...others], refunds: [early], dashboardRefundAnswers: [],
+        booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+      } as never, "op-s");
+      return [ownCents, owedCents, unsent[0]!.amountCents];
+    };
+    expect(owes()).toEqual([50_000, 50_000, 50_000]);
+    expect(owes({}, [paidByIt])).toEqual([60_000, 60_000, 60_000]);
+    expect(owes({ lastError: "Stripe: card_declined" })).toEqual([60_000, 60_000, 60_000]);
+    expect(owes({ paymentTransaction: { ...S.paymentTransaction, paymentId: "another" } })).toEqual([60_000, 60_000, 60_000]);
   });
 
   it("MUTATION: a refund whose answer is undone is asked about again beside any other hold, and the others it asks about stay", () => {

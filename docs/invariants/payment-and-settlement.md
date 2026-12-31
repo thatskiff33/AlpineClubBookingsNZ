@@ -3216,16 +3216,16 @@ _Legacy: settles tasks raised before #4317._
 
 ## INV-PAY-122
 
-- **"Paid another way" records the close as a completed hand-back and ends the
+- **"Paid another way" records the close as a hand-back and ends the
   refund** (#3372, owner 7 Oct 2026). `closeCardRefundPaidAnotherWay`
-  (finance:edit) takes `lock(1)`, then the payment row, refuses (409) unless
-  the owed figure is the one shown, and claims a dead row to
+  (finance:edit) takes `lock(1)`, then the payment row, refuses (409) a
+  moved owed figure, and claims a dead row to
   `SUCCEEDED`, status-guarded. It records the amount on unsent slices'
   charges (`applyLocalRefundAllocation`), writes a COMPLETED
   hand-back task under `card-refund-paid-another-way:<row>`, its `BANK_REFUND`
   line (`INV-MONEY-035`) and R14, and audits under `payment`. No Stripe call.
-  - **Full or part, chosen** (8 Oct): "full" is exactly what is owed,
-    "partial" above nil, below it; else 400.
+  - **Full or part, chosen** (8 Oct): "full" is what is owed,
+    "partial" less, above nil; else 400.
   - **Its rest, chosen** (#4516, 2 Nov), no default; else 400. "Club keeps
     it": owed nowhere; reviews net the full raised amount; the journal keeps
     it. "Still owed": the task records the paid part; a dead row
@@ -3235,13 +3235,14 @@ _Legacy: settles tasks raised before #4317._
     invoice exists; else none (`:no-xero-note`). Covered: `INV-PAY-151`.
     A late capture's note names its receipt by invoice, never intent;
     an invoice recording it whole is one (`INV-PAY-144`).
-    None in Xero: queue it as a keep would, requeue one never sent, or await
+    None in Xero: queue it as a keep would, requeue one unsent, or await
     one in flight; then note once under the approval row
     (`:note-after-receipt`). Cash evidence counts it once noted.
   - A superseded intent's row closes whole, only while its charge holds exactly
     that. Group organiser rows: `INV-PAY-153`.
   - **Refused** (#4492, `paidAnotherWayRefusal`, list and close; 409, no writes,
-    stays listed): a failed-later sibling; a plan-less superseded row until its
+    stays listed): a failed-later sibling, unless closed
+    beside a `stoppedOnlyToAsk` row its payment can't send; a plan-less superseded row until its
     sizing refund is card-paid; a dead failed-later row a superseded send
     over-filled, or its unreadable charge.
   - A refund inside a closed row's window, recorded later, lists as paid
@@ -5589,7 +5590,7 @@ Officers are told of automatic answers, can undo them (#5535).
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 
 - **Before sending a card refund, the runner asks if the payment's debts
-  are together covered** (ALP-1129, `refundsBeyondDebtsOn`).
+  together are covered** (ALP-1129, `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on its charge and for its exact
   amount**, or on an officer's word (INV-PAY-190).
 - **A hand-made one fitting no debt holds the next card refund, whole, until an
@@ -5597,7 +5598,7 @@ Officers are told of automatic answers, can undo them (#5535).
   commit opens the question (`askAboutHandMadeRefunds`). Never one made before the
   marker migration (`cardRefundUnexplainedCutoffSeconds`), nor, for a
   cancellation's refund, one recorded before it, nor one already off a
-  replaced payment's refund.
+  replaced payment's refund, which owes `leftOnItsCharge`.
 - **Cover** is one Stripe lists that counts, not answered "paid none", and
   marked or placed on nothing, this row, one bank-closed before it
   was recorded, or one being sent.
@@ -5605,20 +5606,20 @@ Officers are told of automatic answers, can undo them (#5535).
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
   owes, or once closed what the close omitted. `INV-PAY-147`'s may too.
-- **If any refund fails, a row held as covered and still owed says so, and
+- **If any refund fails, a row held as covered and still owed says so;
   officers are told**.
-- The preflight first records the payment's other charges. One unlisted
+- The preflight first records its other charges. One unlisted
   sends nothing; a missing one stops the row.
 - One commit decides and holds, under the Payment row (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
   - Unasked: refunds their own action sends, or from an organiser's card.
-  - A door can close a row just held.
+  - A door can close a held row.
   - Commits before Stripe's reply go unseen.
   - A second payment marked Resolved, or one unanswered when its row was closed
     by bank, holds later debts.
   - A cancellation counts a held row whole (ALP-1400).
-  - A held row can wrongly read owed.
+  - A held row can misread as owed.
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and
   `card-refund-resend-preflight.test.ts`.
