@@ -903,7 +903,7 @@ therefore keeps its **All** context rather than disappearing from view.
 
 | Tab | Filters | Key actions |
 | --- | --- | --- |
-| Approvals | Pending (default), Approved, Rejected, All | Approve; Reject and cancel (Admin notes required to reject, and to approve when the card also lists nights with no adult member) |
+| Approvals | Pending (default), Approved, Rejected, All | Approve; Reject and cancel (Admin notes required to reject, and to approve when the card also lists nights with no adult member, or lists nights on a group join) |
 | Changes | Requested (default), Approved, Rejected, All | Acknowledge as approved (stay still running) or Approve and apply (stay finished, #3750), with **Promo code to apply** and, on a promo-only correction, the member email choice (#4533); Reject. Both need the member-facing explanation; optional internal note the member never sees; optional linked modification id (acknowledgement only) |
 | Policy Exceptions | Requested (default), Approved, Rejected, Cancelled, Superseded, Expired, All | Approve and apply (confirmation required; member-facing explanation required for an adult-member hosting override); Refuse (member-facing explanation required). Both actions also take an optional internal note the member never sees |
 | Public Requests | Queue (default), Awaiting verification, Verified, Priced, Quoted, Quote sent, Query, Modify, Accepted, Approved, Declined, Cancelled, Converted, All | Save quote; Send quote; Approve & send payment link / Approve & invoice school; Decline; Hold slots (school) |
