@@ -1374,6 +1374,54 @@ describe("markBookingPaymentSucceeded", () => {
       );
     });
 
+    describe("the notices the cancellation owes (ALP-1376, INV-PAY-193)", () => {
+      const settle = () => markBookingPaymentSucceeded({
+        format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_race", amountCents: 10000, paymentMethodId: "pm_123",
+      });
+      /** Each marker written in the cancelling transaction: its kind and what it says went back. */
+      const markers = () => (mocks.owedNoticeCreateMany.mock.calls as unknown as Array<[{ data: Array<{ kind: string; subjectId: string; payload: unknown }> }]>)
+        .flatMap(([{ data }]) => data.map(({ kind, subjectId, payload }) => ({ kind, subjectId, payload })));
+      const bothSay = (payload: object) => ["lodge-full-cancelled-member", "lodge-full-cancelled-officers"].map((kind) => ({ kind, subjectId: "booking-1", payload }));
+
+      it("are written last, naming the charge and the account credit restored", async () => {
+        primeCapacityRaceLoss();
+        mocks.restoreCreditFromBooking.mockResolvedValue(2500);
+        await settle();
+        expect(markers()).toEqual(bothSay({ method: "card_pending", refundCents: 10000, checkCents: 0, creditRestoredCents: 2500 }));
+        expect(mocks.owedNoticeCreateMany.mock.invocationCallOrder[0]).toBeGreaterThan(journalDoors.postBookingReceipts.mock.invocationCallOrder[0]!);
+      });
+
+      it.each([
+        ["part", 7600, 2400],
+        ["all", 0, 10000],
+      ])("say %s of the charge is to check where the records show %i cents refundable", async (_name, plannedAmountCents, checkCents) => {
+        primeCapacityRaceLoss();
+        mocks.restoreCreditFromBooking.mockResolvedValue(0);
+        mocks.planStripeRefundAllocation.mockResolvedValue({
+          slices: plannedAmountCents ? [{ paymentTransactionId: "txn-1", amountCents: plannedAmountCents }] : [], plannedAmountCents, totalRefundableCents: plannedAmountCents,
+        });
+        await settle();
+        expect(markers()).toEqual(bothSay({ method: "card_pending", refundCents: 10000, checkCents, creditRestoredCents: 0 }));
+      });
+
+      it("name no restored credit for an organisation, which has no credit ledger", async () => {
+        primeCapacityRaceLoss();
+        const booking = await mocks.bookingFindUnique();
+        mocks.bookingFindUnique.mockResolvedValue({ ...booking, memberId: null, member: null, organisation: { name: "School", email: "school@example.org" } });
+        mocks.restoreCreditFromBooking.mockResolvedValue(2500);
+        await settle();
+        expect(mocks.restoreCreditFromBooking).not.toHaveBeenCalled();
+        expect(markers()).toEqual(bothSay({ method: "card_pending", refundCents: 10000, checkCents: 0, creditRestoredCents: 0 }));
+      });
+
+      it("are not written when the cancel loses its claim, which fails the settle", async () => {
+        primeCapacityRaceLoss();
+        mocks.bookingUpdateMany.mockResolvedValue({ count: 0 });
+        await expect(settle()).rejects.toThrow("Booking status changed concurrently");
+        expect(markers()).toEqual([]);
+      });
+    });
+
     it("reports an empty refund plan without claiming any automatic refund (#4178)", async () => {
       primeCapacityRaceLoss();
       mocks.planStripeRefundAllocation.mockResolvedValue({ slices: [], plannedAmountCents: 0, totalRefundableCents: 0 });

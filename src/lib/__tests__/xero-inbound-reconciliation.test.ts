@@ -150,7 +150,8 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}), refundedCentsNoRowShows: vi.fn(async () => 0) }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => handBackFold);
 // No refund here is known only from its Xero note (ALP-1245): `later-cash-note-only-refund.realdb.test.ts` has those.
-vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: 0, doubt: null }) }));
+const noteOnly = vi.hoisted(() => ({ cents: 0 }));
+vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: noteOnly.cents, doubt: null }) }));
 
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
@@ -3012,6 +3013,21 @@ describe("processStoredXeroInboundEvents", () => {
     const [[payment]] = mocks.recordBookingEvent.mock.calls.filter(([event]) => event.type === "CREDITED");
     expect(credit.data.amountCents).toBe(7345);
     expect(payment.amountCents).toBe(7345);
+  });
+
+  it("owes notices that name no figure when nothing is left to credit, and keeps the officers' alert to check it (ALP-1376)", async () => {
+    const txRef = mockCapacityFailInboundEvent();
+    noteOnly.cents = 12345;
+    try {
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+    } finally {
+      noteOnly.cents = 0;
+    }
+    expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+    expect(recordLodgeFullNoticesOwed).toHaveBeenCalledExactlyOnceWith(txRef.current, {
+      bookingId: "booking_ib_cap", figures: { method: "club_to_check", refundCents: 0, checkCents: 0, creditRestoredCents: 0 },
+    });
+    expect(vi.mocked(sendAdminPaymentFailureAlert).mock.calls.map(([alert]) => alert.errorMessage)).toEqual([expect.stringContaining("no member account credit was created")]);
   });
 
   it("clamps the late-capacity-failure credit to the invoice's cash on a mixed invoice (#1459)", async () => {

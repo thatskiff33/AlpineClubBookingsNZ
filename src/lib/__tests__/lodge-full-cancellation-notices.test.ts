@@ -7,8 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ cardRefund: vi.fn(), member: vi.fn(), officers: vi.fn(), booking: vi.fn(), createMany: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: mocks.booking } } }));
+const mocks = vi.hoisted(() => ({ cardRefund: vi.fn(), member: vi.fn(), officers: vi.fn(), booking: vi.fn(), emailRow: vi.fn(), createMany: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: mocks.booking }, emailLog: { findUnique: mocks.emailRow } } }));
 vi.mock("@/lib/cancel-card-refund-shortfall-status", () => ({ readCancelledCardRefund: mocks.cardRefund }));
 vi.mock("@/lib/email/lodge-full-cancelled", () => ({ sendBookingLodgeFullCancelledEmail: mocks.member, sendAdminLodgeFullBookingCancelledAlert: mocks.officers }));
 vi.mock("@/lib/owed-notice/member-email", async (importOriginal) => ({
@@ -19,7 +19,7 @@ vi.mock("@/lib/owed-notice/member-email", async (importOriginal) => ({
 import type { Prisma } from "@prisma/client";
 
 import { lodgeFullGoingBack, lodgeFullRefundMessage, type LodgeFullCancellationFigures } from "@/lib/lodge-full-cancellation-figures";
-import { deliverLodgeFullNotices, LODGE_FULL_NOTICE_DELIVERERS, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
+import { deliverLodgeFullNotices, LODGE_FULL_NOTICE_DELIVERERS, lodgeFullCancelledEmailStillWanted, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const AT = new Date("2026-06-30T00:00:00.000Z");
@@ -108,4 +108,57 @@ it("an owner who cannot sign in is sent to the club, not to the members' booking
   const owed = await recordLodgeFullNoticesOwed({ owedNotice: { createMany: mocks.createMany } } as never, { bookingId: "not an id", figures: CARD });
   await deliverLodgeFullNotices(owed, CLUB_FORMAT_TEST);
   expect(mocks.member).toHaveBeenCalledWith(expect.objectContaining({ recipientCanBookOnline: false, recipientMemberId: null, firstName: "School" }), CLUB_FORMAT_TEST);
+});
+
+it("a booking gone before the delivery sends nothing", async () => {
+  mocks.booking.mockResolvedValue(null);
+  const owed = await recordLodgeFullNoticesOwed({ owedNotice: { createMany: mocks.createMany } } as never, { bookingId: "not an id", figures: CARD });
+  await expect(deliverLodgeFullNotices(owed, CLUB_FORMAT_TEST)).resolves.toBeUndefined();
+  expect(mocks.member).not.toHaveBeenCalled();
+  expect(mocks.officers).not.toHaveBeenCalled();
+});
+
+it("a send that fails keeps each notice owed", async () => {
+  mocks.member.mockRejectedValueOnce(new Error("mail is down"));
+  mocks.officers.mockRejectedValueOnce(new Error("mail is down"));
+  const outcomes = await Promise.all(LODGE_FULL_NOTICE_DELIVERERS.map((deliverer) =>
+    deliverer.deliver({ booking: BOOKING as never, format: CLUB_FORMAT_TEST, zone: "Pacific/Auckland" as never }, { id: "m", kind: deliverer.kind, subjectId: "bk", eventAt: AT, variant: null, payload: { ...CARD } }, { job: "test", now: AT, idempotencyKey: "bk:1" })));
+  expect(outcomes).toEqual(["threw", "threw"]);
+});
+
+describe("whether the retry job may send a failed copy again", () => {
+  const ON_ITS_WAY = "<p>A refund of $300.00 is on its way to your original payment method.</p>";
+  const ask = (bookingId: string | null = "bk") => lodgeFullCancelledEmailStillWanted({ id: "row", bookingId, reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT });
+  const copySays = (htmlBody: string | null, bookingRetryHtmlBody: string | null = null) => mocks.emailRow.mockResolvedValue({ htmlBody, bookingRetryHtmlBody });
+
+  it("yes while the refund it calls on its way still is", async () => {
+    copySays(ON_ITS_WAY);
+    expect(await ask()).toBe(true);
+  });
+
+  it.each([["its body", ON_ITS_WAY, null], ["its booking copy", null, ON_ITS_WAY]])("no once that refund is given up on, read from %s", async (_name, html, retry) => {
+    copySays(html, retry);
+    mocks.cardRefund.mockResolvedValue({ cardRefundState: "stalled" });
+    expect(await ask()).toBe("its card refund is no longer on its way");
+  });
+
+  it("yes for a copy that promised no card refund, whatever became of one", async () => {
+    copySays("<p>The club will be in touch about the $300.00 refund.</p>");
+    mocks.cardRefund.mockResolvedValue({ cardRefundState: "stalled" });
+    expect(await ask()).toBe(true);
+  });
+
+  it.each([
+    ["put right", { ...BOOKING, status: "PAID" }, "the booking is PAID"],
+    ["deleted", { ...BOOKING, deletedAt: AT }, "the booking was deleted"],
+    ["gone", null, "the booking is gone"],
+  ])("no once the booking is %s", async (_name, booking, why) => {
+    copySays(ON_ITS_WAY);
+    mocks.booking.mockResolvedValue(booking);
+    expect(await ask()).toBe(why);
+  });
+
+  it("yes for a row with no booking, which nothing here can judge", async () => {
+    expect(await ask(null)).toBe(true);
+  });
 });
