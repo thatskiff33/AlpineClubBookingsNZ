@@ -31,6 +31,11 @@ export const eventKeyPrefixOf = (build: (id: string) => string) => build("x").sl
 /** What every closure key of one review task starts with (`memberMoneyEventKeys.reviewClose`): its closures, found by prefix. */
 export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(taskId, "task id")}:`;
 
+/** What joins a settlement's own receipt key to a later card payment's intent. */
+export const GROUP_CARD_RECEIPT_KEY_PART = ":stripe:";
+/** What every later card payment's receipt of one settlement starts with (`memberMoneyEventKeys.groupCardReceipt`). */
+export const groupCardReceiptKeyPrefix = (settlementId: string) => `${memberMoneyEventKeys.groupReceipt(settlementId)}${GROUP_CARD_RECEIPT_KEY_PART}`;
+
 /** What only a share's id holds, a task's own never: `part` refuses it in either half. */
 export const GROUP_HAND_BACK_SHARE_SEPARATOR = ":";
 /**
@@ -87,7 +92,13 @@ export const memberMoneyEventKeys = {
   /** D4 for credit: one transfer of the merged-away member's lots per merge of two members. */
   mergeCredit: (fromMemberId: string, toMemberId: string) =>
     key(`merge-credit:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
+  /** R15: a settlement's first receipt, whatever paid it. Posted keys never change, so the first keeps this one. */
   groupReceipt: (id: string) => key(`group-receipt:${part(id, "settlement")}`),
+  /**
+   * R15 for each later card payment on the same settlement (ALP-1367): one refunded in full can be paid again, for a
+   * joiner who came after, so the payment's own intent names its receipt.
+   */
+  groupCardReceipt: (id: string, paymentIntentId: string) => key(`${groupCardReceiptKeyPrefix(id)}${part(paymentIntentId, "group payment intent")}`),
   groupCollect: (id: string, bookingId: string) => key(`group-collect:${part(id, "settlement")}:${part(bookingId, "booking")}`),
   organiserExtraReceipt: (id: string) => key(`organiser-extra-receipt:${part(id, "transaction")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),

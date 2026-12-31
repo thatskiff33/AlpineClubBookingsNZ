@@ -29,6 +29,7 @@ vi.mock("@/lib/member-money/doors", async (original) => ({ ...(await original() 
   resolveBookingMoneyPostingContext: async () => mocks.journal }));
 
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
+import { groupReceiptNamesPayment } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { catchUpSupersededGroupRefund, recordHandMadeSupersededGroupRefunds, recordRefusedSupersededGroupRefund, recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } from "@/lib/superseded-group-refund-journal";
 import { GROUP_TEST_CONTEXT, GROUP_TEST_LODGE, groupJournal } from "./support/member-money-group-fixture";
@@ -438,6 +439,22 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     expect(g.problems()).toEqual([]);
   });
 
+  it("MUTATION: recognises each payment the group's receipts name, once the settlement has moved on, and no other", async () => {
+    const g = await unsettledGroup();
+    await g.settleAfterAll();
+    await g.payAgain({ c: { cents: 4_500 } });
+    // The settlement now points at a third payment, so only the receipts can answer.
+    g.db.rows("groupBookingSettlement")[0]!.stripePaymentIntentId = "pi_third";
+    g.db.seed("groupBooking", { id: "other-group", organiserBookingId: "organiser" });
+    g.db.seed("groupBookingSettlement", { id: "other-settlement", groupBookingId: "other-group", source: "STRIPE", status: "PENDING", amountCents: 1_000, stripePaymentIntentId: null });
+    const names = (group: string, intent: string) => groupReceiptNamesPayment(g.db.tx, group, intent);
+    expect([await names("group", "pi_group"), await names("group", "pi_second")]).toEqual([true, true]);
+    expect([await names("group", "pi_third"), await names("other-group", "pi_group"), await names("other-group", "pi_second"), await names("no-group", "pi_group")]).toEqual([false, false, false, false]);
+    const writes = g.db.writes.length;
+    for (const id of ["pi_group", "pi_second"]) expect(await reserveSupersededGroupRefund({ ...INTENT, id } as Stripe.PaymentIntent, supersededGroupRefundKey(id), [])).toBe("group-paid");
+    expect(g.db.writes.length).toBe(writes);
+  });
+
   it("leaves a refund already made where it is, and the group census names the payment", async () => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);
@@ -498,6 +515,37 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     await g.settleAfterAll();
     expect(g.event(keys.groupReceipt("settlement"))).toBeNull();
     expect(await g.findings()).toContainEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, "pi_group", 10_000]);
+  });
+
+  describe("ALP-1367: a second payment that settled nobody, after a first the journal never recorded", () => {
+    const LATER = { ...INTENT, id: "pi_second", amount: 4_500 } as unknown as Stripe.PaymentIntent;
+    /** The $100.00 first payment settled its group with no receipt, the settlement moved to the $45.00 one, and that went back whole. */
+    async function secondSettledNobody(status: string) {
+      const g = await unsettledGroup({ joinerWithoutCharge: true });
+      await g.settleAfterAll();
+      expect(g.event(keys.groupReceipt("settlement"))).toBeNull();
+      Object.assign(g.db.rows("groupBookingSettlement")[0]!, { status: "PENDING", stripePaymentIntentId: "pi_second", amountCents: 4_500 });
+      const key = supersededGroupRefundKey("pi_second");
+      expect(await reserveSupersededGroupRefund(LATER, key, [])).toBe("send");
+      await recordSupersededGroupRefund(LATER, { ...refund("re_second"), amount: 4_500, payment_intent: "pi_second" } as Stripe.Refund, key);
+      expect(g.legs(keys.refund("re_second"))).toContainEqual(["STRIPE_CLEARING", "CREDIT", 4_500, null, "organiser"]);
+      g.db.rows("groupBookingSettlement")[0]!.status = status;
+      return g;
+    }
+
+    it("MUTATION: is not said to have settled the group, while the first is listed at its own cents", async () => {
+      const g = await secondSettledNobody("REFUNDED");
+      for (const [child, amountCents] of [["a", 6_000], ["b", 4_000]] as const) g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`, stripeRefundId: `re_${child}`,
+        stripePaymentIntentId: "pi_group", amountCents, status: "succeeded" });
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, "settlement", 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000],
+        ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000], ["GROUP_REFUND_BEFORE_RECEIPT", null, "settlement", 10_000]]);
+    });
+
+    it("MUTATION: nor before its settlement says it was captured, where the first payment left no share either", async () => {
+      const g = await secondSettledNobody("PENDING");
+      g.db.tables.bookingLedgerLine!.length = 0;
+      expect(await g.findings()).toEqual([]);
+    });
   });
 
   it("MUTATION: takes the debt off even when the group can have no receipt", async () => {

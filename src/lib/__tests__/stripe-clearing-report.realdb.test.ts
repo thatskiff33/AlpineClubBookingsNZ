@@ -206,53 +206,59 @@ async function clean(): Promise<void> {
     expect(result.coverage.newest).not.toBe(late.stripeCreatedAt instanceof Date ? late.stripeCreatedAt.toISOString() : late.stripeCreatedAt);
   });
 
-  it("matches a group's single card receipt, posts its fee once, and counts it as capture clearing (#4518)", async () => {
+  it("matches each of a group's card receipts by its own evidence, posts each fee once, and counts them as capture clearing (#4518, ALP-1367)", async () => {
     const groupId = `${PREFIX}group`;
     const settlementId = `${PREFIX}settlement`;
-    const intent = `${PREFIX}group-intent`;
-    const groupKey = memberMoneyEventKeys.groupReceipt(settlementId);
+    const [first, second, bank, unposted] = ["first", "second", "bank", "unposted"].map((name) => `${PREFIX}group-intent-${name}`) as [string, string, string, string];
+    const groupKeys = new Map([[first, memberMoneyEventKeys.groupReceipt(settlementId)], [second, memberMoneyEventKeys.groupCardReceipt(settlementId, second)]]);
     await db.groupBooking.create({ data: { id: groupId, organiserBookingId: BOOKING,
       organiserMemberId: names.memberId, joinCode: groupId, paymentMode: "ORGANISER_PAYS" } });
+    // The settlement points at a payment the journal does not hold: no reader may answer from it.
     await db.groupBookingSettlement.create({ data: { id: settlementId, groupBookingId: groupId,
-      source: "STRIPE", stripePaymentIntentId: intent, amountCents: 5000, status: "SUCCEEDED", paidAt: AT } });
-    await db.stripeBalanceTransactionEvidence.create({ data: evidence("txn-group", {
-      amountCents: 5000, feeCents: 190, netCents: 4810, paymentIntentId: intent,
-      feeDetails: [{ type: "stripe_fee", amount: 190, currency: "nzd", description: "Group processing fee", application: null }],
-    }) });
-    // As with the synthetic R06 above, exercise matching using the real R15 key and cash leg.
-    await db.$transaction((tx) => postMemberMoneyEvent(tx, context, {
-      kind: "RECEIPT", eventKey: groupKey, origin: "STRIPE", reason: "Synthetic R15 group cash",
-      source: { kind: "PROVIDER_FACT", id: settlementId, version: "test" },
+      source: "STRIPE", stripePaymentIntentId: unposted, amountCents: 4500, status: "PENDING", paidAt: AT } });
+    await db.stripeBalanceTransactionEvidence.createMany({ data: ([[first, 5000, 190], [second, 4500, 170], [bank, 700, 30], [unposted, 4500, 170]] as const).map(([paymentIntentId, amountCents, feeCents]) =>
+      evidence(`txn-${paymentIntentId}`, { amountCents, feeCents, netCents: amountCents - feeCents, paymentIntentId,
+        feeDetails: [{ type: "stripe_fee", amount: feeCents, currency: "nzd", description: "Group processing fee", application: null }] })) });
+    // As with the synthetic R06 above, exercise matching using the real R15 keys, cash legs and evidence.
+    const receipt = (source: string, eventKey: string, account: "STRIPE_CLEARING" | "BANK", stripePaymentIntentId: string, amountCents: number) => db.$transaction((tx) => postMemberMoneyEvent(tx, context, {
+      kind: "RECEIPT", eventKey: eventKey as never, origin: "STRIPE", reason: "Synthetic R15 group cash", source: { kind: "PROVIDER_FACT", id: source, version: eventKey },
       legs: [
-        { type: "amount", account: "STRIPE_CLEARING", side: "DEBIT", amountCents: 5000, evidence: {} },
-        { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 5000, evidence: {} },
+        { type: "amount", account, side: "DEBIT", amountCents, evidence: { stripePaymentIntentId } },
+        { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents, evidence: {} },
       ],
     }));
-    for (const source of ["INTERNET_BANKING", "STRIPE"] as const) {
-      await db.groupBookingSettlement.update({ where: { id: settlementId }, data: { source } });
-      const keys = await readStripeGroupReceiptKeys(db, [intent]);
-      const candidates = await readStripeProviderFactCandidates(db, { limit: 1000, currency: "NZD", payoutsFrom: null });
-      expect(keys.get(intent)).toBe(source === "STRIPE" ? groupKey : undefined);
-      expect(candidates.facts.some((fact) => fact.paymentIntentId === intent)).toBe(keys.has(intent));
+    await receipt(settlementId, groupKeys.get(first)!, "STRIPE_CLEARING", first, 5000);
+    await receipt(settlementId, groupKeys.get(second)!, "STRIPE_CLEARING", second, 4500);
+    // A bank receipt is no card payment's, whatever its evidence names.
+    await receipt(`${PREFIX}bank-settlement`, memberMoneyEventKeys.groupReceipt(`${PREFIX}bank-settlement`), "BANK", bank, 700);
+    const all = [first, second, bank, unposted];
+    const keys = await readStripeGroupReceiptKeys(db, [...all, INTENT]);
+    expect(keys).toEqual(groupKeys);
+    const candidates = await readStripeProviderFactCandidates(db, { limit: 1000, currency: "NZD", payoutsFrom: null });
+    const found = candidates.facts.flatMap((fact) => fact.paymentIntentId ?? []);
+    for (const intent of all) expect([intent, found.includes(intent)]).toEqual([intent, keys.has(intent)]);
+
+    const nzdOf = async () => (await report.readStripeClearingReport({ from: FROM, to: TO })).currencies.find((entry) => entry.currency === "NZD")!;
+    const before = await nzdOf();
+    const listed = (nzd: typeof before, intent: string) => nzd.listed.filter((item) => item.transactionId === `${PREFIX}txn-${intent}`);
+    for (const [intent, feeCents] of [[first, 190], [second, 170]] as const) {
+      expect(listed(before, intent)).toEqual([expect.objectContaining({ class: "MEMBER_CAPTURE_JOURNALLED", category: "FEE_ON_JOURNALLED_ITEM", listedCents: -feeCents })]);
+      expect(before.journalOnlyLegs.map((leg) => leg.eventKey)).not.toContain(groupKeys.get(intent));
     }
-    const before = await report.readStripeClearingReport({ from: FROM, to: TO });
-    const nzd = before.currencies.find((entry) => entry.currency === "NZD")!;
-    expect(nzd.listed.find((item) => item.transactionId === `${PREFIX}txn-group`)).toMatchObject({
-      class: "MEMBER_CAPTURE_JOURNALLED", category: "FEE_ON_JOURNALLED_ITEM", listedCents: -190,
-    });
-    expect(nzd.journalOnlyLegs.map((leg) => leg.eventKey)).not.toContain(groupKey);
-    expect(nzd.journal.capturesCents).toBeGreaterThanOrEqual(15000);
-    expect(nzd.journal.otherCents).toBe(0);
+    for (const intent of [bank, unposted]) expect(listed(before, intent)).toEqual([expect.objectContaining({ class: "MEMBER_CAPTURE_NOT_JOURNALLED" })]);
+    expect(before.journal.capturesCents).toBeGreaterThanOrEqual(19500);
+    expect(before.journal.otherCents).toBe(0);
     await postings.postStripeProviderFacts();
     await postings.postStripeProviderFacts();
-    const feeKey = memberMoneyEventKeys.stripeFee(`${PREFIX}txn-group`);
-    expect(await db.memberMoneyEvent.count({ where: { eventKey: feeKey } })).toBe(1);
-    const after = await report.readStripeClearingReport({ from: FROM, to: TO });
-    const afterNzd = after.currencies.find((entry) => entry.currency === "NZD")!;
-    expect(afterNzd.listed.filter((item) => item.transactionId === `${PREFIX}txn-group`)).toEqual([]);
-    expect(afterNzd.proof.disagreements).toEqual([]);
-    expect(afterNzd.proof.differenceCents).toBe(0);
-    expect(await db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.capture(intent) } })).toBe(0);
+    for (const intent of all) {
+      const feeKey = memberMoneyEventKeys.stripeFee(`${PREFIX}txn-${intent}`);
+      expect([intent, await db.memberMoneyEvent.count({ where: { eventKey: feeKey } })]).toEqual([intent, keys.has(intent) ? 1 : 0]);
+      expect(await db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.capture(intent) } })).toBe(0);
+    }
+    const after = await nzdOf();
+    expect([...listed(after, first), ...listed(after, second)]).toEqual([]);
+    expect(after.proof.disagreements).toEqual([]);
+    expect(after.proof.differenceCents).toBe(0);
   });
 
 });
