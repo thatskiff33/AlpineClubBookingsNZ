@@ -172,7 +172,15 @@ export function earlierXeroTries() {
  * timeout, a 5xx, a lost connection, no response at all, or any other error.
  */
 export function responseProvesXeroRefusedCreate(value: unknown): boolean {
-  if (responseNamesXeroDocument(value)) return false;
+  return !responseNamesXeroDocument(value) && xeroAnsweredWithRefusal(value);
+}
+
+/**
+ * ALP-1270: whether Xero answered with a refusal, whatever the answer names. A
+ * refused payment, allocation or update may name the invoice it was for, which
+ * was there before: that puts nothing in doubt.
+ */
+export function xeroAnsweredWithRefusal(value: unknown): boolean {
   const reply = asRecord(parsedStoredResponse(value));
   if (reply?.[EARLIER_TRY_UNANSWERED_MARK] === true) return false;
   if (reply?.name === "XeroDailyLimitError") return true;

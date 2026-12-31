@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { XeroClient } from "xero-node";
 
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
-import { createLeftNothingInXero, markXeroWriteUnanswered } from "@/lib/xero-json";
+import { markXeroWriteUnanswered, xeroAnsweredWithRefusal, xeroConnectionNeverOpened } from "@/lib/xero-json";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 /**
@@ -101,7 +101,7 @@ export async function withXeroRequestTimeLimit<T>(limitMs: number, request: () =
       throw new XeroRequestTimedOutError(limitMs, scope.wrote);
     }
     // A time-out of a limit inside this one says so itself, by its code.
-    if (error instanceof XeroRequestTimedOutError || !scope.wrote || createLeftNothingInXero(error)) throw error;
+    if (error instanceof XeroRequestTimedOutError || !scope.wrote || xeroAnsweredWithRefusal(error) || xeroConnectionNeverOpened(error)) throw error;
     throw markXeroWriteUnanswered(error);
   } finally {
     clearTimeout(timer);

@@ -202,6 +202,15 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
         expect(xeroWriteWentUnanswered(sanitizeForJson(wrapped))).toBe(inDoubt);
       });
 
+      it("MUTATION: a refusal that names the invoice it was for is still a refusal", async () => {
+        const failed = await failure(write, (_request, response) => {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(JSON.stringify({ Elements: [{ Invoice: { InvoiceID: "5b1c1f6e-0000-4000-8000-000000000001" }, ValidationErrors: [{ Message: "Payment amount exceeds the amount outstanding" }] }] }));
+        });
+        expect(namedXeroErrorCode(failed)).toBeNull();
+        expect(responseProvesXeroRefusedCreate(failed), "a create's own proof still asks for an answer that names none").toBe(false);
+      });
+
       it("MUTATION: a write whose connection never opened is not in doubt", async () => {
         answer = () => undefined;
         const xero = await client();

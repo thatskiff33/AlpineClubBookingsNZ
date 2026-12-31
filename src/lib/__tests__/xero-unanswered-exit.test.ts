@@ -73,6 +73,20 @@ describe("what settles a create Xero never answered", () => {
     }
   });
 
+  it.each([["INVOICE", "UPDATE"], ["CONTACT", "UPDATE"], ["INVOICE", "VOID"]])("MUTATION: %s %s is retried without a look: the invoice being there says nothing of the change (ALP-1270)", (entityType, operationType) => {
+    const steps = said(row({ entityType, operationType, resolveInvoiceAsk: null }));
+    expect(steps).toMatch(/^Press Retry in background\./);
+    expect(steps).not.toContain("Resolve");
+  });
+
+  it("MUTATION: one marked non-replayable is never told to press Retry: Resolve is its way out (ALP-1270)", () => {
+    for (const over of [{}, { localModel: "GroupBookingSettlement" }, { localModel: "Member" }, { entityType: "CREDIT_NOTE", localModel: "MemberSubscriptionAgeUpAdjustment" }]) {
+      const steps = said(row({ ...over, replayable: false, supported: false }));
+      expect(steps).toContain(RESOLVE);
+      expect(steps).not.toMatch(/press Retry/i);
+    }
+  });
+
   it("only one sentence says how long Xero remembers a request", () => {
     for (const asked of [row({ resolveInvoiceAsk: "booking" }), row({}), row({ entityType: "CREDIT_NOTE" })]) {
       expect(said(asked)).toContain(KEY_LASTS);

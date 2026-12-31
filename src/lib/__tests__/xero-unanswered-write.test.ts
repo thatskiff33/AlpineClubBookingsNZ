@@ -20,7 +20,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { ENDED_WITHOUT_AN_ANSWER_CODES, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { assertNoUnansweredRefundNote, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof findUnansweredCreateHolding>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -72,6 +72,12 @@ describe("a create Xero never answered (ALP-1198)", () => {
     const note = { entityType: "CREDIT_NOTE", queueType: "ACCOUNT_CREDIT_NOTE", correlationKey: "note:1" };
     db.rows = [unanswered("first", { ...note, lastErrorCode, manuallyResolvedAt: at(8) })];
     expect(await findResolvedUnansweredCreate(row("copy", { ...note, createdAt: at(10) }))).toMatchObject({ id: "first" });
+  });
+
+  it.each(["GroupBookingSettlement", "Member", "MembershipSubscriptionCharge"])("MUTATION: Resolve is refused on a %s invoice while Retry can settle it, and allowed once it is marked non-replayable (ALP-1270)", (localModel) => {
+    const held = { ...unanswered("first", { localModel, queueType: null, lastErrorCode: "ORPHANED_STALE_RUNNING" }), localModel, entityType: "INVOICE", xeroObjectId: null };
+    expect(unansweredInvoiceResolveRefusal({ ...held, replayable: true })).toContain("cannot be marked resolved");
+    expect(unansweredInvoiceResolveRefusal({ ...held, replayable: false })).toBeNull();
   });
 
   it("MUTATION: a booking invoice whose row names what Xero made holds no copy and may go with Retry all, once the document itself is what failed (ALP-1270)", async () => {

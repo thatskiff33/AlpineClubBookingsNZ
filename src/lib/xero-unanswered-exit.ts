@@ -10,6 +10,8 @@ export interface UnansweredCreateRow {
   entityType: string;
   operationType: string;
   localModel: string | null;
+  /** False once an officer marked the row non-replayable: nothing sends it again. */
+  replayable?: boolean;
   /** Retry is offered on the row (`getXeroOperationRetryMeta`). */
   supported?: boolean;
   /** Resolve asks for the credit note's number (`resolveCreditNotePrompt`). */
@@ -65,8 +67,16 @@ export function isGroupInvoiceCreate(row: UnansweredCreateRow): boolean {
   return row.entityType === "INVOICE" && row.operationType === "CREATE" && row.localModel === "GroupBookingSettlement";
 }
 
-/** What to do about a create Xero never answered, or null where the general steps hold. */
+/** Operations that make something new in Xero. Repeating an update, a void or a removal makes nothing. */
+export const CREATING_OPERATION_TYPES: readonly string[] = ["CREATE", "ALLOCATE"];
+
+const REPEAT_IS_SAFE = "Press Retry in background. This changes something already in Xero, so doing it again makes nothing twice.";
+const NOT_SENT_AGAIN = "This operation is marked non-replayable, so the app never sends it again. Check Xero for what it was to make, and finish it there by hand if it is still needed. Then use “Resolve (fixed in Xero)”.";
+
+/** What to do about a write Xero never answered, or null where the general steps hold. */
 export function unansweredCreateSteps(row: UnansweredCreateRow): string | null {
+  if (row.replayable === false) return NOT_SENT_AGAIN;
+  if (!CREATING_OPERATION_TYPES.includes(row.operationType)) return row.supported === false ? null : REPEAT_IS_SAFE;
   if (isGroupInvoiceCreate(row)) return `Check Xero for the invoice. ${GROUP_INVOICE_EXIT} Do not use “Resolve (fixed in Xero)”.`;
   if (row.entityType === "PAYMENT" && row.supported === false) {
     return RETRY_LOOKS_FIRST_LOCAL_MODELS.includes(row.localModel)

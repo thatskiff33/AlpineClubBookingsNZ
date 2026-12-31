@@ -265,6 +265,7 @@ export async function resolvePrecheckRefusal(operation: {
   manuallyResolvedAt: Date | null;
   xeroObjectId: string | null;
   localModel: string | null;
+  replayable?: boolean;
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
     return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
@@ -287,7 +288,7 @@ export async function resolvePrecheckRefusal(operation: {
   }
   const heldInvoice = unansweredInvoiceResolveRefusal(operation);
   if (heldInvoice) return heldInvoice;
-  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && isUnansweredCreatingRow(operation)) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
+  if (operation.replayable !== false && operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && isUnansweredCreatingRow(operation)) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).

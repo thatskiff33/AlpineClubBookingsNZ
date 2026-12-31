@@ -16,7 +16,7 @@ import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_O
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere, type resolvedSiblingCopySkippedPayload } from "@/lib/xero-resolved-in-xero-fences";
-import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, MEMBER_INVOICE_RESOLVE_REFUSAL, isGroupInvoiceCreate, isMemberInvoiceCreate } from "@/lib/xero-unanswered-exit";
+import { CREATING_OPERATION_TYPES, GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_AFTER_MINUTES, MEMBER_INVOICE_RESOLVE_REFUSAL, isGroupInvoiceCreate, isMemberInvoiceCreate } from "@/lib/xero-unanswered-exit";
 
 /**
  * ALP-1198 (`INV-INT-058`): A CREATE THE APP ENDED WITHOUT AN ANSWER.
@@ -34,9 +34,6 @@ import { GROUP_INVOICE_EXIT, GROUP_INVOICE_RESOLVE_REFUSAL, GROUP_INVOICE_RETRY_
 const endedAt = (row: Pick<XeroSyncOperation, "manuallyResolvedAt" | "completedAt" | "createdAt">) => (row.manuallyResolvedAt ?? row.completedAt ?? row.createdAt).getTime();
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
-
-/** Operations that make something new in Xero. Repeating an update, a void or a removal makes nothing. */
-const CREATING_OPERATION_TYPES: readonly string[] = ["CREATE", "ALLOCATE"];
 
 /**
  * Creates that are safe to run again after an unanswered one, so nothing holds
@@ -87,7 +84,7 @@ export function mayRepeatAnUnansweredWrite(row: WriteOutcome): boolean {
  * let the replacement go while it is still owed.
  */
 function unansweredGroupInvoiceResolveRefusal(
-  row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null },
+  row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null; replayable?: boolean },
 ): string | null {
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
 }
@@ -96,8 +93,10 @@ function unansweredGroupInvoiceResolveRefusal(
  * Why an invoice Xero never answered for cannot be resolved by hand, or null: a
  * group's, as above, or an entrance fee's or subscription's, whose member's
  * payment the app would then never match. Their Retry finds the one Xero made, paid or not.
+ * Not one marked non-replayable: it has no Retry, so Resolve is its only way out (ALP-1270).
  */
 export function unansweredInvoiceResolveRefusal(row: Parameters<typeof unansweredGroupInvoiceResolveRefusal>[0]): string | null {
+  if (row.replayable === false) return null;
   if (row.status === "FAILED" && row.xeroObjectId === null && isUnansweredCreatingRow(row) && isMemberInvoiceCreate(row)) return MEMBER_INVOICE_RESOLVE_REFUSAL;
   return unansweredGroupInvoiceResolveRefusal(row);
 }

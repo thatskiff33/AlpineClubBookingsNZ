@@ -294,6 +294,7 @@ describe("what the operations list says before anything is typed", () => {
     ["an extra invoice that stored no request, which may be billed another way", extra({ requestPayload: null }), { resolveInvoiceAsk: "extra", resolveInvoiceAmountCents: null }],
     ["a booking's invoice that stored none", row({ requestPayload: null }), { ...none, resolveRefusal: RESOLVE_INVOICE_NO_REQUEST_MESSAGE }],
     ["one already named", row({ xeroObjectId: "inv-1", xeroObjectNumber: null, requestPayload: requestPayloadNamingInvoice(REQUEST) as never }), { ...none, resolveRefusal: bookingInvoiceAlreadyNamedMessage(null) }],
+    ["one marked non-replayable, whose Retry would never link it (ALP-1270)", row({ replayable: false }), none],
     ["one resolved already", row({ manuallyResolvedAt: READ_AT }), none],
     ["another invoice of the same payment", row({ correlationKey: "payment:pay_1:reversal:v1" }), none],
     ["a failure Xero answered", row({ lastErrorCode: "400" }), none],
