@@ -369,7 +369,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       },
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
-    const secondRefund = await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
+    const secondRefund = await recordHandBackDismissal(tx, journal, { task, resolution, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
     if (neverArrived) await takeNeverArrivedReceiptOut(tx, journal, { task, receipt: neverArrived });
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {

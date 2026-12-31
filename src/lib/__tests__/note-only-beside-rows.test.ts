@@ -143,6 +143,13 @@ describe("once an officer was asked", () => {
     await expect(read()).resolves.toEqual({ provedCents: 16_000, unclearCents: 4_000, heldCents: 0 });
   });
 
+  it("MUTATION: nor does a \"same\" note with no amount count money nobody refunded, once more has been refunded", async () => {
+    rowsCents = 30_000;
+    unnamed([note("a", null, day(11))]);
+    askedAbout("a", 20_000, "APPROVED");
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 20_000, heldCents: 0 });
+  });
+
   it("MUTATION: answers one note, not the next", async () => {
     rowsCents = 40_000;
     tasks = [editRefund(40_000, day(10))];

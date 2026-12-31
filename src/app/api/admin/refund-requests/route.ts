@@ -10,6 +10,7 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
 import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { readHeldRequestNotes } from "@/lib/xero-inbound/unproved-note-refund";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
@@ -113,7 +114,8 @@ export async function GET(req: NextRequest) {
       const { payment: loadedPayment, ...bookingRest } = listed.booking;
       // #4872 (`INV-PAY-150`): less a live superseded capture's hold-back, which the approval nets too.
       const heldBack = loadedPayment ? await readSupersededCaptureHeldBack(prisma, loadedPayment.id) : undefined;
-      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBack);
+      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBack,
+        loadedPayment && listed.status === "PENDING" ? await readUncountedNoteRefundCents(prisma, loadedPayment.id) : 0);
       // The payment's own columns only, named: never its hand-back or card-refund rows.
       const screenPayment = loadedPayment && {
         id: loadedPayment.id,

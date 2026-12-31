@@ -21,7 +21,7 @@ import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { editRefundPartlyHeld } from "@/lib/held-edit-refund";
 
 const payment = { id: "payment-1", bookingId: "booking-1", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 20_000, changeFeeCents: 0 };
-const HELD = { spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, waiting: null, memberId: "member-1", notes: [{}], uncountedCents: 0, asRead: { refundedAmountCents: 20_000, rowsCents: 20_000 } };
+const HELD = { spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, waiting: null, memberId: "member-1", notes: [{}], uncountedCents: 0, asRead: { storedCents: 20_000, rowsCents: 20_000 } };
 const client = (over = {}) => ({
   manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: 0 } }) },
   payment: { findUnique: async () => payment, findUniqueOrThrow: async () => payment },
@@ -44,7 +44,7 @@ describe("one reading in an edit's transaction", () => {
   });
 
   it("MUTATION: a recount that lands after that read takes the note off the cash once, not twice", async () => {
-    const uncounted = { ...HELD, spokenForCents: 10_000, heldCents: 15_000, leftAloneIfSecondCents: 15_000, uncountedCents: 10_000, asRead: { refundedAmountCents: 5_000, rowsCents: 5_000 } };
+    const uncounted = { ...HELD, spokenForCents: 10_000, heldCents: 15_000, leftAloneIfSecondCents: 15_000, uncountedCents: 10_000, asRead: { storedCents: 5_000, rowsCents: 5_000 } };
     const seen = { ...payment, refundedAmountCents: 5_000 };
     const db = (refundedAmountCents: number, rowsCents: number) => client({
       payment: { findUnique: async () => ({ ...payment, refundedAmountCents }), findUniqueOrThrow: async () => ({ ...payment, refundedAmountCents }) },

@@ -49,7 +49,7 @@ import {
 } from "@/lib/organiser-child-appeal-refund";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { APPEAL_CEILING_NOTE_REASON, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { declineHeldRefund, emailHeldRefundAnswer, heldRequestEditCents } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
@@ -211,6 +211,7 @@ export async function PUT(
         ceilingCents: maxRefundable,
         handedBack,
         payment: lockedPayment,
+        uncountedNoteCents,
       } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id }, { answeringRequestId: id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
       // by card has no transaction of its own to plan a refund from - the money
@@ -227,7 +228,7 @@ export async function PUT(
           return { kind: "organiserCardShort" as const, maxRefundable: organiserCard.maxRefundableCents };
         }
       } else if (approvedAmountCents > maxRefundable) {
-        return { kind: "exceeds" as const, maxRefundable };
+        return { kind: "exceeds" as const, maxRefundable, noteCents: uncountedNoteCents };
       }
       // Claim the request before moving any money. Winning the PENDING ->
       // APPROVED transition is what authorises the refund, so two admins
@@ -383,7 +384,7 @@ export async function PUT(
     if (capped.kind === "exceeds") {
       return NextResponse.json(
         {
-          error: `Amount exceeds maximum refundable of ${money.cents(capped.maxRefundable)}`,
+          error: `Amount exceeds maximum refundable of ${money.cents(capped.maxRefundable)}${capped.noteCents > 0 ? APPEAL_CEILING_NOTE_REASON : ""}`,
         },
         { status: 400 }
       );

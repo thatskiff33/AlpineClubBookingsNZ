@@ -39,7 +39,7 @@ import { prisma } from "@/lib/prisma";
 import { readWaitingHeldRequest } from "./held-refund-answers";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
 import { readNoteOnlyBesideRows, type UnclearRefundNote } from "./note-only-beside-rows";
-import { readUncountedNoteRefundCents } from "./uncounted-note-refunds";
+import { readUncountedNoteRefunds } from "./uncounted-note-refunds";
 import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
 
 type Tx = Prisma.TransactionClient;
@@ -63,8 +63,8 @@ export type HeldBankRefund = {
   refundRaisedAt: Date | null;
   /** The part of `spokenForCents` the notes prove and the stored total has not caught up with. */
   uncountedCents: number;
-  /** The stored total and the rows' refunds as this was read (`heldAfterRecount`). */
-  asRead: { refundedAmountCents: number; rowsCents: number };
+  /** The stored total and the rows' refunds `uncountedCents` was measured from (`heldAfterRecount`). */
+  asRead: { storedCents: number; rowsCents: number };
 };
 
 /**
@@ -83,10 +83,11 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   const leftCents = Math.max(0, payment.amountCents - payment.refundedAmountCents);
   // Nothing is left to refund, so there is nothing to hold or to check.
   if (leftCents === 0) return null;
-  const { rowsCents, unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);
+  const { unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);
   const waiting = await readWaitingHeldRequest(db, payment.bookingId);
   const notes = unclear.filter((note) => note.answer !== "same");
-  const uncountedCents = Math.min(leftCents, await readUncountedNoteRefundCents(db, paymentId));
+  const uncounted = await readUncountedNoteRefunds(db, paymentId);
+  const uncountedCents = Math.min(leftCents, uncounted.cents);
   const promisedCents = waiting?.cents ?? 0;
   const doubtedCents = Math.max(promisedCents, notes.reduce((sum, note) => sum + note.cents, 0));
   const spokenForCents = Math.min(leftCents, uncountedCents + promisedCents);
@@ -94,7 +95,7 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   if (leftAloneIfSecondCents === 0) return null;
   const booking = await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { memberId: true, organiserSettled: true } });
   const memberId = officerPays || booking.organiserSettled ? null : booking.memberId;
-  return { bookingId: payment.bookingId, paymentId, memberId, waiting, spokenForCents, heldCents: memberId === null ? spokenForCents : leftAloneIfSecondCents, leftAloneIfSecondCents, notes, refundRaisedAt, uncountedCents, asRead: { refundedAmountCents: payment.refundedAmountCents, rowsCents } };
+  return { bookingId: payment.bookingId, paymentId, memberId, waiting, spokenForCents, heldCents: memberId === null ? spokenForCents : leftAloneIfSecondCents, leftAloneIfSecondCents, notes, refundRaisedAt, uncountedCents, asRead: { storedCents: uncounted.storedCents, rowsCents: uncounted.rowsCents } };
 }
 
 /**
@@ -103,7 +104,7 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
  * grew by is another refund (a card's, by its webhook), never that note's.
  */
 export async function heldAfterRecount(db: Pick<Tx, "paymentTransaction">, held: HeldBankRefund, refundedAmountCents: number): Promise<HeldBankRefund> {
-  const grownCents = refundedAmountCents - held.asRead.refundedAmountCents;
+  const grownCents = refundedAmountCents - held.asRead.storedCents;
   if (held.uncountedCents === 0 || grownCents <= 0) return held;
   const rows = await db.paymentTransaction.aggregate({ where: { paymentId: held.paymentId }, _sum: { refundedAmountCents: true } });
   const onRowsCents = Math.max(0, (rows._sum.refundedAmountCents ?? 0) - held.asRead.rowsCents);

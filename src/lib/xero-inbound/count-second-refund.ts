@@ -84,8 +84,10 @@ async function countedByOtherAnswers(tx: Tx, bookingId: string, markerId: string
  * A task that carried the check was dismissed as raised in error: the note was a second refund. Counts it, and raises
  * what is still owed as a task of its own. Answers that amount, or null where the task carried no check.
  */
-export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJournalContext, { task: { id, bookingId, paymentId }, actingMemberId }: {
+export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJournalContext, { task: { id, bookingId, paymentId }, lossTakenCents, actingMemberId }: {
   task: { id: string; bookingId: string; paymentId: string | null };
+  /** What a lost dispute took off the task since it was raised: the cardholder has that part already. */
+  lossTakenCents: number;
   actingMemberId: string;
 }): Promise<{ stillOwedCents: number } | null> {
   const marker = await readHeldMarker(tx, bookingId, { manualRefundTaskId: id });
@@ -97,7 +99,7 @@ export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJo
   const { ceilingCents } = task.booking.status === BookingStatus.CANCELLED
     ? await refundAppealApprovalCeiling(tx, { id: paymentId, bookingId })
     : await editHandBackCashCeiling(tx, paymentId);
-  const stillOwedCents = Math.min(marker.snapshot.owedIfSecondCents ?? 0, ceilingCents);
+  const stillOwedCents = Math.min(Math.max(0, (marker.snapshot.owedIfSecondCents ?? 0) - lossTakenCents), ceilingCents);
   if (stillOwedCents <= 0) return { stillOwedCents: 0 };
   const rest = await tx.manualRefundTask.create({
     data: {

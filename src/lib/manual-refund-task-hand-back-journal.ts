@@ -5,7 +5,7 @@ import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-
 import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
 import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
 import { answerCheckedTaskAsSecondRefund } from "@/lib/xero-inbound/count-second-refund";
-import { countNotesOfClosedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { countNotesOfDismissedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
@@ -408,15 +408,18 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  *   counted as a second refund and anything still owed goes back on the list, which is the answer returned.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
-  task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
+  task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null; raisedAmountCents: number | null };
+  /** Called with a completion's claim too, which withdraws nothing. */
+  resolution: "completed" | "dismissed";
   dismissal: Pick<JournalHandBackDismissal, "withdraws" | "declinedAppeal" | "outcome" | "disputeLost"> & { answersHeldCheck?: boolean };
   neverArrived: boolean;
   actingMemberId: string;
 }): Promise<{ stillOwedCents: number } | null> {
   await withdrawDismissedDebt(tx, journal, input);
-  if (input.dismissal.answersHeldCheck) return answerCheckedTaskAsSecondRefund(tx, journal, input);
+  // ALP-1230: lost dispute cents this task already took off are not owed again by the task for the rest.
+  if (input.dismissal.answersHeldCheck) return answerCheckedTaskAsSecondRefund(tx, journal, { ...input, lossTakenCents: Math.max(0, handBackRaisedCents(input.task) - (input.task.amountCents ?? 0)) });
   // ALP-1230 (`INV-PAY-194`): a credit note set against this refund is now one of its own.
-  if (input.task.paymentId !== null) await countNotesOfClosedHandBack(tx, { bookingId: input.task.bookingId, paymentId: input.task.paymentId });
+  if (input.resolution === "dismissed" && input.task.paymentId !== null) await countNotesOfDismissedHandBack(tx, { bookingId: input.task.bookingId, paymentId: input.task.paymentId });
   return null;
 }
 

@@ -6,12 +6,13 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ linked: vi.fn(), recount: vi.fn(), decide: vi.fn() }));
+const m = vi.hoisted(() => ({ locked: vi.fn(), linked: vi.fn(), recount: vi.fn(), decide: vi.fn() }));
+vi.mock("@/lib/payment-transactions", () => ({ lockPaymentForRefundedTotal: m.locked }));
 vi.mock("@/lib/xero-inbound/live-note-link", () => ({ hasLiveNoteLink: m.linked }));
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: m.recount }));
 vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({ decideBankTransferRefundedTotal: m.decide }));
 
-import { countNotesOfClosedHandBack, readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { countNotesOfDismissedHandBack, readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 
 let payment: { id: string; source: string; refundedAmountCents: number };
 let status: string;
@@ -48,9 +49,11 @@ it("is nothing for a card payment or one no live note reaches, and the recount i
   expect(m.recount).not.toHaveBeenCalled();
 });
 
-it("MUTATION: a refund task closed unpaid has a live booking's total decided again, only where a note was waiting on it", async () => {
-  const close = () => countNotesOfClosedHandBack(db, { bookingId: "booking-1", paymentId: "payment-1" });
+it("MUTATION: a refund task dismissed has a live booking's total decided again, only where a note was waiting on it", async () => {
+  const close = () => countNotesOfDismissedHandBack(db, { bookingId: "booking-1", paymentId: "payment-1" });
   await close();
+  expect(m.locked).toHaveBeenCalledWith(db, "payment-1");
+  expect(m.locked.mock.invocationCallOrder[0]!).toBeLessThan(m.linked.mock.invocationCallOrder[0]!);
   expect(m.decide).toHaveBeenCalledWith(db, { id: "payment-1", invoiceId: null, creditNoteId: null }, true);
   m.decide.mockClear();
   payment.refundedAmountCents = 50_000;

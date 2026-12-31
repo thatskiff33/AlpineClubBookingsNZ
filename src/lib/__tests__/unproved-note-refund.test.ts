@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({ beside: vi.fn(), unnamed: vi.fn(), ceiling: vi.fn(
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/email", () => ({ sendAdminBankRefundHeldAlert: vi.fn() }));
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", () => ({ readNoteOnlyBesideRows: m.beside }));
-vi.mock("@/lib/xero-inbound/uncounted-note-refunds", () => ({ readUncountedNoteRefundCents: m.uncounted }));
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", () => ({ readUncountedNoteRefunds: m.uncounted }));
 vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readUnnamedRefundNotes: m.unnamed }));
 vi.mock("@/lib/edit-refund-hand-back", () => ({ refundAppealApprovalCeiling: m.ceiling, editHandBackCashCeiling: m.ceiling }));
 vi.mock("@/lib/member-money/doors", () => ({ postHandBackObligation: m.debt }));
@@ -49,7 +49,7 @@ beforeEach(() => {
   marker = { id: "marker-1", snapshot: { kind: "bank_refund_held", paymentId: "payment-1", refundRequestId: "held_booking-1_1", cents: 10_000, fromEditCents: 0, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null }] } };
   m.beside.mockResolvedValue({ rowsCents: 20_000, provedCents: 0, unclear: [NOTE], refundRaisedAt: new Date("2026-06-10T00:00:00.000Z") });
   m.unnamed.mockResolvedValue({ unnamed: [{ linkedNoteId: "note-1", number: "CN-1", cents: 20_000, since: null }] });
-  m.uncounted.mockResolvedValue(0);
+  m.uncounted.mockResolvedValue({ cents: 0, storedCents: 0, rowsCents: 0 });
   m.ceiling.mockResolvedValue({ ceilingCents: 20_000 });
   writes.raise.mockResolvedValue({ count: 1 });
 });
@@ -95,15 +95,15 @@ const EDIT = { fromEdit: true };
 
 it("MUTATION: what the notes show that the stored total has not caught up with is left alone, and held for nobody", async () => {
   m.beside.mockResolvedValue({ rowsCents: 20_000, provedCents: 5_000, unclear: [], refundRaisedAt: null });
-  m.uncounted.mockResolvedValue(5_000);
-  await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ spokenForCents: 5_000, heldCents: 5_000 });
+  m.uncounted.mockResolvedValue({ cents: 5_000, storedCents: 21_000, rowsCents: 19_000 });
+  await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ spokenForCents: 5_000, heldCents: 5_000, uncountedCents: 5_000, asRead: { storedCents: 21_000, rowsCents: 19_000 } });
   payment.refundedAmountCents = 25_000;
-  m.uncounted.mockResolvedValue(0);
+  m.uncounted.mockResolvedValue({ cents: 0, storedCents: 0, rowsCents: 0 });
   await expect(readHeldBankRefund(tx, payment as never)).resolves.toBeNull();
 });
 
 describe("the request", () => {
-  const held = (over: Partial<HeldBankRefund> = {}): HeldBankRefund => ({ bookingId: "booking-1", paymentId: "payment-1", memberId: "member-1", waiting: null, spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, notes: [NOTE], refundRaisedAt: null, uncountedCents: 0, asRead: { refundedAmountCents: 20_000, rowsCents: 20_000 }, ...over });
+  const held = (over: Partial<HeldBankRefund> = {}): HeldBankRefund => ({ bookingId: "booking-1", paymentId: "payment-1", memberId: "member-1", waiting: null, spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, notes: [NOTE], refundRaisedAt: null, uncountedCents: 0, asRead: { storedCents: 20_000, rowsCents: 20_000 }, ...over });
 
   it("MUTATION: one for exactly the refund held, numbered after the last, with the marker the email is owed on", async () => {
     await expect(fileHeldBankRefund(tx, held(), 10_000, CANCEL)).resolves.toEqual({ requestId: "held_booking-1_2", cents: 10_000 });
@@ -165,9 +165,9 @@ describe("declined: the note was a second refund", () => {
 });
 
 describe("a task that carried the check, dismissed as raised in error", () => {
-  const dismiss = (over: Partial<typeof CHECKED_TASK> = {}) => {
+  const dismiss = (over: Partial<typeof CHECKED_TASK> = {}, lossTakenCents = 0) => {
     checkedTask = { ...CHECKED_TASK, ...over };
-    return answerCheckedTaskAsSecondRefund(tx, {} as never, { task: { id: "task-1", bookingId: "booking-1", paymentId: "payment-1" }, actingMemberId: "officer-1" });
+    return answerCheckedTaskAsSecondRefund(tx, {} as never, { task: { id: "task-1", bookingId: "booking-1", paymentId: "payment-1" }, lossTakenCents, actingMemberId: "officer-1" });
   };
   const checked = (owedIfSecondCents: number, over = {}) => { marker = { id: "marker-1", snapshot: { ...marker!.snapshot, refundRequestId: null, manualRefundTaskId: "task-1", owedIfSecondCents, ...over } }; };
   beforeEach(() => { payment.booking.status = "CANCELLED"; });
@@ -179,6 +179,13 @@ describe("a task that carried the check, dismissed as raised in error", () => {
     expect(writes.task.mock.calls[0]![0].data).toMatchObject({ amountCents: 15_000, raisedAmountCents: 15_000, occurrenceKey: null });
     expect(m.debt).toHaveBeenCalledWith(tx, {}, expect.objectContaining({ taskId: "rest-1", amountCents: 15_000 }));
     expect(m.bind).toHaveBeenCalledWith(tx, { bookingId: "booking-1", handBackTaskId: "rest-1", fromTaskId: "task-1" });
+  });
+
+  it("MUTATION: not the part a lost card dispute already gave the cardholder", async () => {
+    checked(15_000);
+    await expect(dismiss({}, 10_000)).resolves.toEqual({ stillOwedCents: 5_000 });
+    checked(15_000);
+    await expect(dismiss({}, 20_000)).resolves.toEqual({ stillOwedCents: 0 });
   });
 
   it("MUTATION: never more than is left, and an edit's rest stays an edit's", async () => {

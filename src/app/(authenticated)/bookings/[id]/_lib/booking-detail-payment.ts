@@ -48,6 +48,7 @@ export function resolveBookingDetailPayment({
   amountOwed,
   narrativeState,
   supersededHeldBack = NO_SUPERSEDED_HELD_BACK,
+  uncountedNoteCents = 0,
 }: {
   booking: BookingDetailRecord;
   modules: FeatureFlags;
@@ -64,6 +65,8 @@ export function resolveBookingDetailPayment({
   narrativeState: BookingNarrativeState;
   /** #4872: the payment's live superseded-capture hold-back (`loadSupersededHeldBack`); none by default. */
   supersededHeldBack?: SupersededCaptureHeldBackReading;
+  /** ALP-1230: refunds its credit notes show beyond the stored total (`loadUncountedNoteCents`), which the appeal route nets too. */
+  uncountedNoteCents?: number;
 }) {
   const { canManageBooking, isBookingOwner, nonOwnerAdminViewer, canSeeOwnerCredit } = viewer;
   const { isDeleted } = access;
@@ -170,7 +173,7 @@ export function resolveBookingDetailPayment({
   // #3827 (`INV-PAY-118`): net of every hand-back still promised back by bank
   // transfer, of the credit minted from late cash and (#4124) of the card
   // refunds still owed - the figure the appeal route caps at.
-  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBack);
+  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBack, uncountedNoteCents);
   const maxRefundableCents = appealCeiling.ceilingCents;
   // #4124: the card refund still owed that lowered it, for the appeal form's
   // "still being refunded to your card" line. Owner-only: the line is

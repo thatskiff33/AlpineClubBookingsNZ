@@ -419,8 +419,11 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
       });
 
-      it("marked paid, it is counted once", async () => {
+      it("MUTATION: marked paid, it is counted once, and the total is never decided before the refund is on the rows", async () => {
+        const uncounted = await import("@/lib/xero-inbound/uncounted-note-refunds");
+        const early = vi.spyOn(uncounted, "countNotesOfDismissedHandBack");
         await b.payOpenTask();
+        expect(early).not.toHaveBeenCalled();
         await b.syncNote(b.noteIdOf(1), 20_000);
         expect(await b.shown()).toMatchObject({ refunded: 20_000, onRows: 20_000 });
       });

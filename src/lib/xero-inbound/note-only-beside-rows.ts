@@ -110,8 +110,8 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
   for (const note of [...notes].sort((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0))) {
     const beforeCents = refunds.reduce((sum, { raisedAt, cents }) => (note.since === null || raisedAt <= note.since ? sum + cents : sum), 0);
     const repeatableCents = Math.max(0, Math.min(onRecordCents, everyNoteInDoubt ? onRecordCents : beforeCents) - takenCents);
-    const noteCents = note.cents ?? repeatableCents;
     const known = answers.get(note.creditNoteId);
+    const noteCents = note.cents ?? (known?.answer === "same" ? Math.min(known.cents, repeatableCents) : repeatableCents);
     // "The same refund" was said of the cents asked about, so it never stretches to more of the note.
     const unclearCents = known?.answer === "second" ? 0 : Math.min(noteCents, repeatableCents, known?.answer === "same" ? known.cents : Infinity);
     provedCents += Math.max(0, noteCents - unclearCents);

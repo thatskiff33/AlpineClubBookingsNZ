@@ -11347,37 +11347,40 @@ against the matrix. No advisory key is added, and no order changes
 - **A bank transfer refund held for an officer's check** (ALP-1230,
   `INV-PAY-194`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Two
   places take locks they did not: the decline of a held request, and an
-  acceptance's booking row, both below. The paid cancel files or raises the held `RefundRequest` and
-  its marker in its claim, under `lock(1)`, the lodge and member credit keys and
-  the `Payment` row it holds; an edit does in `applyPaymentAdjustments`, under
-  the door's `lock(1)`. So one request waits at a time, and its number is the
-  count of those before it. An edit reads what is held once (`heldBankRefundOfEdit`,
-  kept by the edit's one `reduction` read), because it does not hold the `Payment`
-  row and a live note's first link takes neither lock: one arriving later is the
-  next refund's. The recount of a note that read found uncounted can also land
-  before the edit reads the stored total again: its cents then come off the total
-  and no longer off the hold (`heldAfterRecount`), so once.
-  An acceptance whose cash covers it takes the booking row before it files, as a
-  member merge orders them. The approval is any request's, and re-reads the held
-  amount under its locks: one a cancel raised meanwhile answers 409. The decline
-  of a held request, unlike an appeal's, takes `lock(1)`, the booking row and the
-  `Payment` row, in the approval's order, claims the request, then counts the
-  notes still live: on a live booking the total is decided again, on a cancelled
-  one it is folded onto the rows. A lost claim writes neither. That decline is a new
-  `lock(1)` site (`declineHeldRefund`). A task that carried the check, dismissed as
-  raised in error, counts the note and raises any rest in that dismissal's own
-  transaction, under the same three locks it already holds. A note's link commits
-  before the recount that adds it, so a cancel, an edit and both ceilings leave
-  alone what a recount would add to the stored total
+  acceptance's booking row, both below. The paid cancel files or raises the held
+  `RefundRequest` and its marker in its claim, under `lock(1)`, the lodge and
+  member credit keys and the `Payment` row it holds; an edit does in
+  `applyPaymentAdjustments`, under the door's `lock(1)`. So one request waits at
+  a time, and its number is the count of those before it. An edit reads what is
+  held once (`heldBankRefundOfEdit`, kept by the edit's one `reduction` read),
+  because it does not hold the `Payment` row and a live note's first link takes
+  neither lock: one arriving later is the next refund's. The recount of a note
+  that read found uncounted can also land before the edit reads the stored total
+  again: its cents then come off the total and no longer off the hold
+  (`heldAfterRecount`), so once. An acceptance whose cash covers it takes the
+  booking row before it files, as a member merge orders them. The approval is
+  any request's, and re-reads the held amount under its locks: one a cancel
+  raised meanwhile answers 409. The decline of a held request, unlike an
+  appeal's, takes `lock(1)`, the booking row and the `Payment` row, in the
+  approval's order, claims the request, then counts the notes still live: on a
+  live booking the total is decided again, on a cancelled one it is folded onto
+  the rows. A lost claim writes neither. That decline is a new `lock(1)` site
+  (`declineHeldRefund`). A task that carried the check, dismissed as raised in
+  error, counts the note and raises any rest in that dismissal's own
+  transaction, under the same three locks it already holds. A note's link
+  commits before the recount that adds it, so a cancel, a group cancel, an edit
+  and both ceilings leave alone what a recount would add to the stored total
   (`readUncountedNoteRefundCents`). A dismissal decides a live booking's total
-  again in its own transaction, under the three locks it holds
-  (`countNotesOfClosedHandBack`). A hand-back's close takes `lock(1)`, so it is seen
-  whole. The email goes after the commit by the marker's own claim
-  (`owed-marker-alerts.ts`), and is closed unsent once the question is answered; a request raised meanwhile rewrites the marker only as
-  it read it, and the sender records what it sent on its own claim. While a deploy
-  runs both versions, an old server's cancel can still give an unclear refund,
-  its decline of a held request counts nothing on the payment, and its appeal page
-  calls the request an appeal.
+  again in its own transaction, under its `lock(1)` and the `Payment` row
+  (`countNotesOfDismissedHandBack`); a completion never does, as its refund is
+  not on the rows yet. A hand-back's close takes `lock(1)`, so it is seen whole.
+  The email goes after the commit by the marker's own claim
+  (`owed-marker-alerts.ts`), and is closed unsent once the question is answered;
+  a request raised meanwhile rewrites the marker only as it read it, and the
+  sender records what it sent on its own claim. While a deploy runs both
+  versions, an old server's cancel can still give an unclear refund, its decline
+  of a held request counts nothing on the payment, and its appeal page calls the
+  request an appeal.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

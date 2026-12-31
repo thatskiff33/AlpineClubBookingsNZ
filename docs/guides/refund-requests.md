@@ -222,7 +222,8 @@ can still give that answer while a card payment on the same booking is disputed.
 A refund you enter by hand for a booking change, and a refund a group organiser
 gets when their whole group is cancelled, leave out the credit note's amount. The
 app doesn't ask about it there. The first is refused if it needs that money, and
-the message says to check the credit note.
+the message says to check the credit note. Check a group's credit notes before you
+cancel it: if one only repeats a refund already recorded, void it in Xero first.
 
 The app never holds a refund when it is sure: there is no credit note, the credit
 note is older than every other refund on the booking, or it is the one the app

@@ -542,11 +542,14 @@ export async function refundAppealApprovalCeiling(
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
   payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
+  /** What the credit notes took off, for a refusal to say so. */
+  uncountedNoteCents: number;
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
   const handedBack = await refundAppealHandedBackParts(db, payment, heldBack);
   // ALP-1230: a refund on hold is promised, and what the notes show beyond the stored total has gone back already.
-  const heldCents = (await waitingHeldRefundCents(db, payment.id, answeringRequestId)) + (countingNotes ? 0 : await readUncountedNoteRefundCents(db, payment.id));
+  const uncountedNoteCents = countingNotes ? 0 : await readUncountedNoteRefundCents(db, payment.id);
+  const heldCents = (await waitingHeldRefundCents(db, payment.id, answeringRequestId)) + uncountedNoteCents;
   const fresh = await db.payment.findUnique({
     where: { id: payment.id },
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
@@ -555,5 +558,6 @@ export async function refundAppealApprovalCeiling(
     ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents + heldCents),
     handedBack,
     payment: fresh,
+    uncountedNoteCents,
   };
 }

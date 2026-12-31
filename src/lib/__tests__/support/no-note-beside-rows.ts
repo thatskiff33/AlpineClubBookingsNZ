@@ -10,7 +10,7 @@ const NO_NOTE: NoteOnlyBesideRows = { rowsCents: 0, provedCents: 0, unclear: [],
 export const noNoteBesideRows = () => ({ readNoteOnlyBesideRows: async () => NO_NOTE });
 
 /** The same for `vi.mock("@/lib/xero-inbound/uncounted-note-refunds")`: the stored total holds everything the notes show (`uncounted-note-refunds.test.ts` proves the reading). */
-export const noUncountedNoteRefunds = () => ({ readUncountedNoteRefundCents: async () => 0, countNotesOfClosedHandBack: async () => undefined });
+export const noUncountedNoteRefunds = () => ({ readUncountedNoteRefundCents: async () => 0, readUncountedNoteRefunds: async () => ({ cents: 0, storedCents: 0, rowsCents: 0 }), countNotesOfDismissedHandBack: async () => undefined });
 
 /** For `vi.mock("@/lib/xero-inbound/unproved-note-refund")`: nothing is held or has to be checked, and the rest of the module is real. */
 export const nothingHeldForCheck = (actual: unknown) => ({ ...(actual as object), readHeldBankRefund: async () => null });

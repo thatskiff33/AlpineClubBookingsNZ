@@ -134,7 +134,7 @@ import { applyLocalRefundAllocation, foldIntoTransactionRefundedAmount, lockPaym
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
+import { heldAfterRecount, readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -162,6 +162,8 @@ async function planGroupCancelChildRefund(
   if (child.status !== BookingStatus.PAID || !child.payment) return null;
   const payment = extras ? await tx.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
   if (!hasCapturedPayment(payment)) return null;
+  // ALP-1230 (`INV-PAY-194`): what an unanswered credit note may have given back, or a recount has yet to count. No officer is asked here.
+  const noteHeld = await readHeldBankRefund(tx, payment, { officerPays: true });
   const heldBack = await readCardPlanHeldBack(tx, payment.id);
   const refundedAfterCents = await readRefundedAfterCardPlanHeldBack(tx, payment.id);
   const basisCents = cancelRefundableBaseCents({
@@ -169,7 +171,7 @@ async function planGroupCancelChildRefund(
     refundedAmountCents: Math.max(payment.refundedAmountCents, refundedAfterCents ?? 0),
     ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
     // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already promised back by hand is not refunded twice.
-    openNonCancellationHandBackCents: (await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false })) + ((await readHeldBankRefund(tx, payment, { officerPays: true }))?.leftAloneIfSecondCents ?? 0), // ALP-1230 (`INV-PAY-194`): nor what an unanswered credit note may have given back
+    openNonCancellationHandBackCents: (await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false })) + (noteHeld ? (await heldAfterRecount(tx, noteHeld, refundedAfterCents ?? 0)).leftAloneIfSecondCents : 0),
     finalPriceCents: child.finalPriceCents,
   });
   return { basisCents, ...calculateRefundAmount(basisCents, tier.days, tier.policy, "card") };

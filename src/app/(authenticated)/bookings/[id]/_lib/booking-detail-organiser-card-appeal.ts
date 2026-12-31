@@ -1,3 +1,4 @@
+import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { prisma } from "@/lib/prisma";
 import { organiserCardAppealCeilingFor, type OrganiserCardAppealCeiling } from "@/lib/organiser-child-refund";
 import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
@@ -32,4 +33,9 @@ export async function loadOrganiserCardAppealCeiling(booking: {
 export async function loadSupersededHeldBack(booking: { payment: { id: string } | null }): Promise<SupersededCaptureHeldBackReading> {
   if (!booking.payment) return NO_SUPERSEDED_HELD_BACK;
   return readSupersededCaptureHeldBack(prisma, booking.payment.id);
+}
+
+/** ALP-1230 (`INV-PAY-194`): the same for refunds its credit notes show beyond the stored total. Only a cancelled booking offers an appeal. */
+export async function loadUncountedNoteCents(booking: { status: string; payment: { id: string } | null }): Promise<number> {
+  return booking.payment && booking.status === "CANCELLED" ? readUncountedNoteRefundCents(prisma, booking.payment.id) : 0;
 }

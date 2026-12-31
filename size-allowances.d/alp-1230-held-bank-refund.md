@@ -15,7 +15,7 @@ lines: 1046
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 file: src/app/api/admin/refund-requests/[id]/route.ts
-lines: 734
+lines: 735
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 file: src/app/api/bookings/[id]/guests/[guestId]/route.ts
@@ -31,8 +31,8 @@ lines: 1138
 reason: one field on its result, for the route's email.
 
 file: src/lib/group-cancel.ts
-lines: 1159
-reason: one import, so its refund leaves alone what an unanswered credit note may have given back.
+lines: 1161
+reason: one read and its import, so its refund leaves alone what an unanswered credit note may have given back.
 
 file: src/lib/email-message-token-contract.ts
 lines: 744
@@ -51,7 +51,7 @@ lines: 849
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 function: src/app/api/admin/refund-requests/[id]/route.ts#PUT
-lines: 667
+lines: 668
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
