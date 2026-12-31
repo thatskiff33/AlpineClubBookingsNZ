@@ -245,21 +245,9 @@ async function nightlyCheck() {
     });
 
     it.each(NOTES)("MUTATION: $name: a Retry queued before the last send was cut off is refused as it runs", async (note) => {
-      await note.seed();
-      h.xero.loseNext("createCreditNotes", "never-arrived", 0, "400");
-      await note.queue();
-      await h.runInto("400");
-      h.xero.loseNext("createCreditNotes", "never-arrived", 0, "400");
-      await h.retry((await noteRows())[0]!.id);
-      const refused = await noteRows();
-      expect(refused).toHaveLength(2);
-      for (const row of refused) {
-        await h.queueRetry(row.id);
-        h.later(1);
-      }
-      h.xero.loseNext("createCreditNotes", "made", 0, "dropped");
-      await h.runInto("dropped");
-      await h.runWorkers();
+      const { original, last } = await retryCutOff(note, "400", "made");
+      const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+      await expect(retryXeroSyncOperation(original.id, CLUB_FORMAT_TEST, { createdByMemberId: h.OFFICER })).rejects.toThrow(`operation ${last.id}`);
       expect(h.noteCents()).toEqual([note.cents]);
     });
 
