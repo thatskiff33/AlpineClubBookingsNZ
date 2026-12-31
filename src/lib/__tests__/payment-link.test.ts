@@ -192,7 +192,7 @@ import {
 } from "@/lib/payment-link-split-guest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
-import { BOOKING_ALREADY_PAID_CODE, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { BOOKING_ALREADY_PAID_CODE, PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 
@@ -2003,6 +2003,32 @@ describe("createPaymentIntentForPaymentLink", () => {
       ["it is an approved request", { originBookingRequest: { id: "request-1" } }],
     ])("is offered on a full lodge when %s", async (_why, right) => {
       await expect(opened("requires_payment_method", baseBooking(right))).resolves.toMatchObject({ paymentIntentId: "pi_old" });
+    });
+
+    // #4300: a later change replaced the payment, and the payer paid it anyway.
+    it.each([
+      ["the booking's own", undefined, "pi_old", "succeeded"],
+      ["one the booking has moved past", "pi_paid", "pi_paid", "requires_payment_method"],
+      ["one the booking has moved past, with a new payment to make", "pi_paid", "pi_paid", "canceled"],
+    ])("says the earlier payment is going back as well as no beds: %s", async (_which, paidPaymentIntentId, goingBack, pointedStatus) => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING } }) }) as never,
+      );
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(baseBooking() as never);
+      mockedGetPaymentIntent.mockImplementation(async (id: string) => ({
+        id, status: id === "pi_old" ? pointedStatus : "succeeded", client_secret: `secret_${id}`, currency: "nzd", amount: 12000, payment_method: null, metadata: { bookingId: "booking-1" },
+      }) as never);
+      vi.mocked(prisma.paymentRecoveryOperation.findFirst).mockImplementation((async (args: { where: { paymentIntentId?: string; type?: unknown } }) =>
+        args.where.paymentIntentId === goingBack && typeof args.where.type === "object" ? { id: "op-refund" } : null) as never);
+      try {
+        await expect(createPaymentIntentForPaymentLink(RAW_TOKEN, { paidPaymentIntentId })).rejects.toMatchObject({
+          status: 409, code: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.code, message: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.error,
+        });
+        expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+      } finally {
+        vi.mocked(prisma.paymentRecoveryOperation.findFirst).mockReset().mockResolvedValue(null);
+        mockedGetPaymentIntent.mockReset();
+      }
     });
 
     it("is handed back uncounted while the bank is processing it, and recorded once it went through", async () => {

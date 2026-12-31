@@ -28,7 +28,12 @@ Mutation evidence (ALP-1378), each guard turned off once and the named test seen
 - The lodge lock: `payment-bed-check.test.ts` "locks the lodge, then judges the booking read after it".
 - The status read under the lock: `payment-bed-check.test.ts` "refuses a cancelled booking before anything else is asked" and four more.
 - Pay step, each of the check's two answers ignored (`pay-step-card-offer.ts`): "is refused when the booking read under the lock is cancelled" and "is gone", six cases; "is refused when the booking holds no beds", three cases.
-- Pay page, telling a full lodge from a fault (`BookingPaymentWrapper.tsx`): `booking-payment-wrapper.test.tsx` "says there are not enough beds, with no card form and no error report (ALP-1378)".
+- Pay page, telling a full lodge from a fault (`BookingPaymentWrapper.tsx`): `booking-payment-wrapper.test.tsx` "says there are not enough beds, with no card form and no error report (ALP-1378)" and its twin for a payment going back.
+- Pay step, saying an earlier payment is going back: `payment-intent-routes.test.ts` "says an earlier payment is going back as well, when a later change replaced it".
+- Link, the same, for the booking's own payment and for one it has moved past (either place it is asked): `payment-link.test.ts` "says the earlier payment is going back as well as no beds", one case each.
+- Link page, showing that answer after a payment on an open page: `page.test.tsx` "a card success on a payment going back, for a booking with no beds now, says both and offers no payment (ALP-1378)".
 - "Its beds are its own" removed from the shared rule: 14 unit cases and 38 PostgreSQL cases.
+
+Stated limit: handing back a started payment now waits for the lodge lock, so if another job holds that lock for more than about five seconds the member is told to try again. Nothing is charged. This is the same wait a new payment on the link already had, and avoiding it would mean offering a payment without counting the beds.
 
 One existing case described the old behaviour and changed with it. `parked-review-edit.realdb.test.ts` started a first payment on a full lodge for an approved booking that held no beds, then expected the refund. It now expects the refusal, and fills the lodge after the payment starts to keep the refund covered.

@@ -4,12 +4,15 @@
 import { NextResponse } from "next/server";
 
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
-import { PAYMENT_NO_BEDS_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { PAYMENT_NO_BEDS_BODY, PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 
 export class PaymentIntentCapacityError extends Error {
-  constructor() {
-    super(PAYMENT_NO_BEDS_BODY.error);
+  readonly body: typeof PAYMENT_NO_BEDS_BODY | typeof PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY;
+  constructor(earlierPaymentGoingBack = false) {
+    const body = earlierPaymentGoingBack ? PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY : PAYMENT_NO_BEDS_BODY;
+    super(body.error);
     this.name = "PaymentIntentCapacityError";
+    this.body = body;
   }
 }
 

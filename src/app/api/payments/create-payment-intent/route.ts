@@ -53,7 +53,6 @@ import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary
 import {
   CREDIT_ELECTION_NOT_APPLIED_BODIES,
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
-  PAYMENT_NO_BEDS_BODY,
   PAYMENT_PROCESSING_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
@@ -706,7 +705,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
-    if (!draftTransition) await refuseUnlessMayPay(booking.id);
+    if (!draftTransition) await refuseUnlessMayPay(booking.id, supersededCapture);
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being
@@ -857,7 +856,7 @@ export async function POST(request: NextRequest) {
     if (error instanceof CreditElectionIntentConflictError) {
       return NextResponse.json(CREDIT_ELECTION_NOT_APPLIED_BODIES.otherPaymentStarted, { status: 409 });
     }
-    if (error instanceof PaymentIntentCapacityError) return NextResponse.json(PAYMENT_NO_BEDS_BODY, { status: 409 });
+    if (error instanceof PaymentIntentCapacityError) return NextResponse.json(error.body, { status: 409 });
     if (error instanceof PaymentIntentConflictError) return noLongerPayableResponse();
     if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(OPEN_REVIEW_BLOCKS_PAYMENT_BODY, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got

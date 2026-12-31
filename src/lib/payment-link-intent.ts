@@ -51,6 +51,7 @@ import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import {
   BOOKING_ALREADY_PAID_CODE,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_CODE,
   PAYMENT_PROCESSING_MESSAGE,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
@@ -120,6 +121,15 @@ function openReviewError(existingIntent: { status: string } | null, earlierPayme
   return new PaymentLinkError(error, 409, code);
 }
 
+/** ALP-1378 (`INV-LOCKOUT-042`): no beds, so nothing is offered. Also says when an earlier payment is going back (#4300). */
+function noBedsError(earlierPaymentGoingBack: boolean) {
+  if (!earlierPaymentGoingBack) {
+    return new PaymentLinkError("Not enough beds remain available for these dates. Please contact the club.", 409);
+  }
+  const { error, code } = PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY;
+  return new PaymentLinkError(error, 409, code);
+}
+
 export type PaymentLinkIntentResult =
   | { type: "alreadyPaid" }
   | {
@@ -134,14 +144,15 @@ export type PaymentLinkIntentResult =
  * Capacity/status revalidation under the lodge's lock (`checkCardPaymentOffer`),
  * mirroring the session path's preflight. Asked before this link offers a card
  * payment: a new one, or (ALP-1378) one the payer started and has not finished.
+ * False when there are no beds; every other refusal is thrown.
  */
-async function refuseUnlessLinkMayPay(
+async function linkHasBedsForPayment(
   link: Awaited<ReturnType<typeof resolvePaymentLink>>,
   format: Awaited<ReturnType<typeof clubFormatValues>>,
-): Promise<void> {
+): Promise<boolean> {
   const booking = link.booking;
-  await prisma.$transaction(async (tx) => {
-    const offer = await checkCardPaymentOffer(tx, booking.id, PAYMENT_LINK_PAYABLE_BOOKING_STATUSES, async (freshBooking) => {
+  const offer = await prisma.$transaction((tx) =>
+    checkCardPaymentOffer(tx, booking.id, PAYMENT_LINK_PAYABLE_BOOKING_STATUSES, async (freshBooking) => {
       if (openReviewBlocksNewPayment(freshBooking)) throw openReviewError(null, false);
 
       // #2265 (#2319 door 1, minting arm). A booking still carrying a stored
@@ -191,15 +202,8 @@ async function refuseUnlessLinkMayPay(
       if (!freshLink || freshLink.revokedAt) {
         throw new PaymentLinkError(REVOKED_LINK_MESSAGE, 410);
       }
-    });
-    if (offer === "notPayable") throw new PaymentLinkError(NOT_PAYABLE_MESSAGE, 410);
-    if (offer === "noBeds") {
-      throw new PaymentLinkError(
-        "Not enough beds remain available for these dates. Please contact the club.",
-        409
-      );
-    }
-  }).catch(async (err: unknown) => {
+    }),
+  ).catch(async (err: unknown) => {
     // #2265 (#2319 door 1). The unconsumed-election refusal is signalled from
     // inside the transaction so it rolls back with everything else, and is turned
     // into the payer-facing 409 out here — where the operator alert can be sent
@@ -233,6 +237,8 @@ async function refuseUnlessLinkMayPay(
 
     throw new PaymentLinkError(CREDIT_ELECTION_PENDING_MESSAGE, 409);
   });
+  if (offer === "notPayable") throw new PaymentLinkError(NOT_PAYABLE_MESSAGE, 410);
+  return offer === "mayPay";
 }
 
 /**
@@ -299,7 +305,7 @@ export async function createPaymentIntentForPaymentLink(
   let repaySupersededIntentId: string | null = null;
   let previousPaymentRefunding = false;
   // #4300: the payer's just-paid intent, the pointer since moved past it, going back.
-  const paidIntentGoingBack = async (returnedIntentId: string) =>
+  const paidIntentGoingBack = async (returnedIntentId: string | null) =>
     !!options.paidPaymentIntentId &&
     options.paidPaymentIntentId !== returnedIntentId &&
     (await isSupersededCaptureOfBooking(options.paidPaymentIntentId, booking.id).catch(() => false));
@@ -420,7 +426,8 @@ export async function createPaymentIntentForPaymentLink(
     } else if (repaySupersededIntentId === null && existingIntent.client_secret && existingIntent.status !== "canceled") {
       // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
       if (intentAwaitsMember(existingIntent)) {
-        await refuseUnlessLinkMayPay(link, format); // ALP-1378: one being paid is never refused here.
+        // ALP-1378: one being paid is never refused here.
+        if (!(await linkHasBedsForPayment(link, format))) throw noBedsError(await paidIntentGoingBack(existingIntent.id));
         await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
       }
       return {
@@ -434,7 +441,7 @@ export async function createPaymentIntentForPaymentLink(
 
   if (reviewBlocksPayment) throw openReviewError(null, previousPaymentRefunding);
 
-  await refuseUnlessLinkMayPay(link, format);
+  if (!(await linkHasBedsForPayment(link, format))) throw noBedsError(previousPaymentRefunding || (await paidIntentGoingBack(null)));
 
   // Nothing left to charge (credit covers what is owed): never a $0 intent.
   if (owedCents <= 0) {

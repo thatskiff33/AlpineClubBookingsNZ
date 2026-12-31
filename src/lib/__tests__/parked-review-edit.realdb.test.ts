@@ -890,7 +890,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect((await decide(booking, "APPROVED")).http).toBe(200);
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
       expect(await holdsBeds(booking)).toBe(false);
-      expect(await pay(booking)).toMatchObject({ http: 409, body: { error: expect.stringMatching(/^Not enough beds available/) } });
+      expect(await pay(booking)).toMatchObject({ http: 409, body: { code: "PAYMENT_NO_BEDS" } });
       expect(stripe.intents.size).toBe(0);
       await free(others);
       const intent = await mintAndCapture(booking);

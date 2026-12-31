@@ -187,12 +187,15 @@ export function isSupersededChargeNotSettled(value: unknown): value is typeof SU
   return !!value && typeof value === "object" && (value as Record<string, unknown>).code === SUPERSEDED_CHARGE_NOT_SETTLED_CODE;
 }
 
+const EARLIER_PAYMENT_GOING_BACK =
+  "Your earlier card payment was for an out-of-date amount, so it will be returned to your card; the club will contact you if it cannot be.";
+
 /**
  * #4300: the `/pay` link's notice beside a fresh payment, when the payer's
  * earlier payment was superseded (`previousPaymentRefunding`).
  */
 export const PREVIOUS_PAYMENT_REFUNDING_NOTICE =
-  "Your earlier card payment was for an out-of-date amount, so it will be returned to your card; the club will contact you if it cannot be. Pay the amount below to complete the booking.";
+  `${EARLIER_PAYMENT_GOING_BACK} Pay the amount below to complete the booking.`;
 
 export const SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY = Object.freeze({
   code: SUPERSEDED_CARD_PAYMENT_REFUNDING_CODE,
@@ -277,21 +280,27 @@ export function isRefundedCardTransactionRepaymentRequired(
 }
 
 /**
- * ALP-1378 (`INV-LOCKOUT-042`): the member's pay step found no beds for this
- * booking, so no card payment is offered. Coded, so the pay page can tell a full
- * lodge from a fault.
+ * ALP-1378 (`INV-LOCKOUT-042`): no beds for this booking, so no card payment is
+ * offered. Coded, so the pay page can tell a full lodge from a fault. It is said
+ * of a draft too, which expires, so it never promises the booking is saved; and
+ * "no new payment", because an earlier one may have been taken.
  */
 export const PAYMENT_NO_BEDS_BODY = Object.freeze({
   code: "PAYMENT_NO_BEDS",
-  error: "Not enough beds available for your dates. Please choose different dates.",
+  error:
+    "There aren't enough beds for your dates, so we can't take a card payment now. No new payment was taken and your booking hasn't changed. You can pay if beds come free, or contact the club.",
 } as const);
 
-export function isPaymentNoBeds(value: unknown): value is typeof PAYMENT_NO_BEDS_BODY {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    (value as Record<string, unknown>).code === PAYMENT_NO_BEDS_BODY.code
-  );
+/** The same refusal when an earlier, superseded payment is on its way back (#4300). Both card doors send it. */
+export const PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY = Object.freeze({
+  code: "PAYMENT_NO_BEDS_EARLIER_GOING_BACK",
+  error: `${PAYMENT_NO_BEDS_BODY.error} ${EARLIER_PAYMENT_GOING_BACK}`,
+} as const);
+
+/** The fixed words for either no-beds refusal, or null for any other answer. */
+export function paymentNoBedsMessage(value: unknown): string | null {
+  const code = !!value && typeof value === "object" ? (value as Record<string, unknown>).code : null;
+  return [PAYMENT_NO_BEDS_BODY, PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY].find((body) => body.code === code)?.error ?? null;
 }
 
 /**

@@ -198,6 +198,8 @@ import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_BODY,
+  PAYMENT_NO_BEDS_BODY,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
@@ -2654,9 +2656,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
 
     expect(res.status).toBe(409);
     expect(body).toEqual({
-      code: "PAYMENT_NO_BEDS",
-      error:
-        "Not enough beds available for your dates. Please choose different dates.",
+      ...PAYMENT_NO_BEDS_BODY,
     });
   });
 
@@ -2755,7 +2755,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
   // held-booking-pays-when-overbooked.realdb.test.ts.
   describe("a card payment on a full lodge", () => {
     const SET = new Date("2026-06-01T00:00:00.000Z");
-    const NO_BEDS = { status: 409, body: { code: "PAYMENT_NO_BEDS", error: "Not enough beds available for your dates. Please choose different dates." } };
+    const NO_BEDS = { status: 409, body: PAYMENT_NO_BEDS_BODY };
     const CONFLICT = { status: 409, body: { error: "This booking is no longer payable. Reload the booking and try again." } };
     const unpaid = (overrides: Record<string, unknown> = {}) => ({
       id: "booking-1", memberId: "member-1", status: "PAYMENT_PENDING", hasNonMembers: true, organiserSettled: false,
@@ -2843,6 +2843,27 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
         underLock.mockResolvedValue(unpaid(right));
         expect(await press()).toMatchObject({ status: 200, body: { clientSecret: which === "one already started" ? "cs_old" : "cs_new" } });
       });
+    });
+
+    it("says an earlier payment is going back as well, when a later change replaced it", async () => {
+      withPayment("succeeded");
+      // Its cancel row already handed the capture off; its refund row owns it.
+      mockPrisma.paymentRecoveryOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "op-superseded-refund" });
+      try {
+        expect(await press()).toEqual({ status: 409, body: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY });
+        nothingOffered();
+      } finally {
+        mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
+      }
+    });
+
+    it("tells a draft there are no beds without saying it is saved", async () => {
+      const draft = unpaid({ status: "DRAFT", hasNonMembers: false });
+      mockPrisma.booking.findUnique.mockResolvedValue(draft);
+      underLock.mockResolvedValue(draft);
+      const refused = await press();
+      expect(refused).toEqual(NO_BEDS);
+      expect(refused.body.error).not.toMatch(/saved|nothing was charged/i);
     });
 
     it("hands back a payment the bank is processing without counting beds", async () => {

@@ -18,7 +18,7 @@ import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_MESSAGE,
   isCreditElectionNotApplied,
   isExistingCardTransactionStatusUnconfirmed,
-  isPaymentNoBeds,
+  paymentNoBedsMessage,
   isPaymentReceivedFinalisationPending,
   isPaymentProcessing,
   isPaymentReceivedStatusUnconfirmed,
@@ -26,7 +26,6 @@ import {
   isSupersededCardPaymentRefunding,
   isSwitchedToInternetBanking,
   CHECKING_PAYMENT_MESSAGE,
-  PAYMENT_NO_BEDS_BODY,
   PAYMENT_PROCESSING_HEADING,
   PAYMENT_PROCESSING_MESSAGE,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_MESSAGE,
@@ -70,7 +69,8 @@ function expectedRefusal(data: unknown): { heading: string; message: string } | 
   // ALP-1276: a review opened while this page was.
   if (isOpenReviewPaymentRefusal(data)) return { heading: "Waiting for an officer", message: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE };
   // ALP-1378: the lodge filled before this booking was paid.
-  if (isPaymentNoBeds(data)) return { heading: "Not enough beds", message: PAYMENT_NO_BEDS_BODY.error };
+  const noBeds = paymentNoBedsMessage(data);
+  if (noBeds) return { heading: "Not enough beds", message: noBeds };
   return null;
 }
 

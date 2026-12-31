@@ -65,7 +65,8 @@ type BookingForCardOffer = Prisma.BookingGetPayload<{ include: typeof CARD_OFFER
  *
  * It only reads. A "no" leaves a payment already started as it is, so it can be
  * offered again if beds come back; a page still open can finish it, and the
- * check when the money arrives decides that.
+ * check when the money arrives decides that. The doors still retire one at the
+ * wrong amount or currency, before they ask.
  */
 export async function checkCardPaymentOffer(
   tx: Prisma.TransactionClient,
