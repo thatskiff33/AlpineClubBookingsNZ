@@ -6,6 +6,7 @@ import {
   fillLotsInOrder,
   freeCreditLots,
   planAppliedCreditAllocation,
+  releaseNewestSlicesFirst,
   type AppliedCreditLot,
 } from "@/lib/xero-applied-credit-plan";
 
@@ -189,5 +190,19 @@ describe("overpayment-backed lots (#5204)", () => {
     expect(() =>
       assertPlanKeepsCommittedSlices("b1", [{ memberCreditId: "x", xeroCreditNoteId: "cash_x", amountCents: 3_000 }], plan, CLUB_FORMAT_TEST),
     ).toThrow(AppliedCreditReplanDivergedError);
+  });
+});
+
+describe("releaseNewestSlicesFirst (`INV-PAY-196`)", () => {
+  const held = (id: string, amountCents: number, minute: number) => ({ id, amountCents, createdAt: new Date(Date.UTC(2026, 5, 1, 0, minute)) });
+  const slices = [held("b", 3_000, 1), held("a", 5_000, 0), held("c", 1_000, 1)];
+
+  it("MUTATION: takes from the newest first, the higher id first of one instant, and never below nothing", () => {
+    expect(Object.fromEntries(releaseNewestSlicesFirst(slices, 2_500))).toEqual({ a: 5_000, b: 1_500, c: 0 });
+    expect(Object.fromEntries(releaseNewestSlicesFirst(slices, 99_000))).toEqual({ a: 0, b: 0, c: 0 });
+  });
+
+  it("releases nothing for nothing, or less", () => {
+    for (const cents of [0, -500]) expect(Object.fromEntries(releaseNewestSlicesFirst(slices, cents))).toEqual({ a: 5_000, b: 3_000, c: 1_000 });
   });
 });
