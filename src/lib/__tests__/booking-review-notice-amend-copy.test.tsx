@@ -96,6 +96,17 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
     expect(container.textContent).not.toContain(AMEND);
   });
 
+  it.each([
+    ["Their aunt has the next room.", "Your reason:"],
+    ["Automatic: when this booking was due to be confirmed, a child had no adult.", "Reason recorded:"],
+  ])("heads %j with %j (ALP-1385)", (memberReviewJustification, label) => {
+    const { container } = render(
+      <BookingReviewNotices booking={booking({ status: "PENDING", memberReviewJustification })} club={club} viewer={viewer} access={accessWith(false)} />,
+    );
+    expect(container.textContent).toContain(label);
+    expect(container.textContent?.includes("Your reason")).toBe(label === "Your reason:");
+  });
+
   // ALP-1276: an earlier edit left these payable with the review still open.
   it("an old unpaid booking under review is told payment waits and that it can be amended", () => {
     const { container } = render(

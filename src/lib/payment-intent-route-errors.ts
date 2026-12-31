@@ -3,8 +3,11 @@
 // moved verbatim from that route to keep it under its size ceiling (#5145).
 import { NextResponse } from "next/server";
 
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
-import { PAYMENT_NO_BEDS_BODY, PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { judgeAtConfirm, memberConfirmQuestion } from "@/lib/adult-supervision-confirm";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import type { ClubDateFormat } from "@/lib/club-time";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { EARLIER_PAYMENT_GOING_BACK, PAYMENT_NO_BEDS_BODY, PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 
 export class PaymentIntentCapacityError extends Error {
   readonly body: typeof PAYMENT_NO_BEDS_BODY | typeof PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY;
@@ -42,10 +45,36 @@ export class CreditElectionIntentConflictError extends Error {}
  * rule is a child-safety gate, so the pay door checks it too.
  */
 export class PaymentIntentReviewPendingError extends Error {
-  constructor() {
-    super(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
+  /** `body` is what the 409 answers: an open review, or the nights that need one. */
+  constructor(readonly body: { error: string; code?: string; previousPaymentRefunding?: true } = OPEN_REVIEW_BLOCKS_PAYMENT_BODY) {
+    super(body.error);
     this.name = "PaymentIntentReviewPendingError";
   }
+}
+
+/**
+ * The review question for a booking this step would confirm (a DRAFT, or one still
+ * PENDING), before any credit is spent or card payment made:
+ * a review still open (#2266, fail closed on any non-APPROVED state: a DRAFT left by
+ * a guest leaving a full lodge can carry one, ALP-1276), or a child's night with no
+ * agreed adult that no officer has decided (`INV-HOST-058`). Both say it when an
+ * earlier, superseded payment is on its way back to the card (#4300).
+ */
+export async function refuseUndecidedBooking(
+  tx: Parameters<typeof judgeAtConfirm>[0],
+  booking: Parameters<typeof judgeAtConfirm>[1],
+  format: ClubDateFormat,
+  earlierPaymentGoingBack = false,
+): Promise<void> {
+  if (openReviewBlocksNewPayment(booking)) throw new PaymentIntentReviewPendingError(openReviewPaymentRefusal(null, earlierPaymentGoingBack));
+  const gap = await judgeAtConfirm(tx, booking);
+  if (!gap) return;
+  const question = memberConfirmQuestion(gap, format);
+  throw new PaymentIntentReviewPendingError(
+    earlierPaymentGoingBack
+      ? { ...question, error: `${question.error} ${EARLIER_PAYMENT_GOING_BACK}`, previousPaymentRefunding: true }
+      : question,
+  );
 }
 
 /**

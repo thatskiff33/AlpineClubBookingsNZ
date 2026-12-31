@@ -72,6 +72,9 @@ vi.mock("@/lib/bed-allocation-lifecycle", () => ({
     mocks.reconcileBedAllocationsForBooking,
 }));
 
+// The children's rule (`INV-HOST-058`): the real one, with the club's built-in choice and no split half.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
 }));
@@ -195,6 +198,7 @@ import {
   HostingCoverageParticipantRetryError,
 } from "@/lib/adult-member-hosting-queue-participants";
 import {
+  EARLIER_PAYMENT_GOING_BACK,
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_BODY,
@@ -202,6 +206,7 @@ import {
   PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
+  SUPERSEDED_PAYMENT_PROCESSING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
 
@@ -2660,6 +2665,37 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
     });
   });
 
+  // `INV-HOST-058`: the beds are free here, so the children's nights alone refuse it.
+  it("create-payment-intent: a draft with a child's night and no adult is refused with the nights, before credit or Stripe", async () => {
+    const draft = {
+      id: "booking-1", memberId: "member-1", status: "DRAFT", hasNonMembers: false, organiserSettled: false, finalPriceCents: 12500,
+      creditElectionCents: 1000, lodgeId: "lodge-1", parentBookingId: null, requiresAdminReview: false, adminReviewStatus: null,
+      checkIn: new Date("2026-08-15"), checkOut: new Date("2026-08-17"), payment: null,
+      member: { id: "member-1", email: "member@example.com", firstName: "Test", lastName: "Member" },
+      guests: [
+        { id: "adult", firstName: "Dad", lastName: "Test", ageTier: "ADULT", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-16"), nights: [] },
+        { id: "child", firstName: "Kid", lastName: "Test", ageTier: "CHILD", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-17"), nights: [] },
+      ],
+    };
+    mockPrisma.booking.findUnique.mockResolvedValue(draft);
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma));
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    mockPrisma.booking.updateMany.mockClear();
+
+    const res = await createPaymentIntentRoute(new NextRequest("http://localhost/api/payments/create-payment-intent", {
+      method: "POST", body: JSON.stringify({ bookingId: "booking-1" }), headers: { "Content-Type": "application/json" },
+    }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      code: "ADULT_SUPERVISION_CONFIRM_REQUIRED",
+      adultSupervision: { nights: ["2026-08-16"], children: [{ name: "Kid Test", nights: ["2026-08-16"] }] },
+    });
+    expect(mockPrisma.booking.updateMany).not.toHaveBeenCalled();
+    expect(mockFindOrCreateCustomer).not.toHaveBeenCalled();
+    expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
+  });
+
   // ALP-1276 (`INV-MOD-013`): a booking whose review is still open takes no new money.
   describe("a booking left payable with its review open", () => {
     const REVIEW_MESSAGE = "An officer needs to look at this booking before it can be paid. No money was taken.";
@@ -2855,6 +2891,42 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
       } finally {
         mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
       }
+    });
+
+    describe("a hold with no non-members left, whose earlier payment a later change replaced (`INV-HOST-058`)", () => {
+      const kid = { id: "child", firstName: "Kid", lastName: "Test", ageTier: "CHILD", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-17"), nights: [] };
+      const hold = (overrides: Record<string, unknown> = {}) =>
+        unpaid({ status: "PENDING", hasNonMembers: false, parentBookingId: null, requiresAdminReview: false, adminReviewStatus: null, guests: [kid], ...overrides });
+      const pressHold = async (underTheLock: ReturnType<typeof unpaid>, goingBack: boolean) => {
+        mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true, nightDetails: [] });
+        if (goingBack) {
+          withPayment("succeeded");
+          mockPrisma.paymentRecoveryOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "op-superseded-refund" });
+        }
+        mockPrisma.booking.findUnique.mockResolvedValue(hold(goingBack ? { payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } } : {}));
+        underLock.mockResolvedValue(underTheLock);
+        try {
+          return await press();
+        } finally {
+          mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
+        }
+      };
+
+      it("is asked about the nights, and told the payment is going back", async () => {
+        const plain = await pressHold(hold(), false);
+        expect(plain).toMatchObject({ status: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" } });
+        expect(plain.body).not.toHaveProperty("previousPaymentRefunding");
+        const told = await pressHold(hold(), true);
+        expect(told).toEqual({ status: 409, body: { ...plain.body, error: `${plain.body.error} ${EARLIER_PAYMENT_GOING_BACK}`, previousPaymentRefunding: true } });
+        nothingOffered();
+      });
+
+      it.each(["PENDING", "PAYMENT_PENDING"])("with a review opened just before, says the payment is going back and never that no money was taken (%s)", async (status) => {
+        const reviewed = hold({ status, requiresAdminReview: true, adminReviewStatus: "PENDING" });
+        expect(await pressHold(reviewed, false)).toMatchObject({ status: 409, body: { code: "OPEN_REVIEW_BLOCKS_PAYMENT" } });
+        expect(await pressHold(reviewed, true)).toEqual({ status: 409, body: SUPERSEDED_PAYMENT_PROCESSING_BODY });
+        nothingOffered();
+      });
     });
 
     it("tells a draft there are no beds without saying it is saved", async () => {

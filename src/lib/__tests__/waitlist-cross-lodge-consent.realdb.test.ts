@@ -183,6 +183,7 @@ async function clean() {
   await prisma.payment.deleteMany({ where: { bookingId: ids } });
   await prisma.booking.deleteMany({ where: { id: ids } });
   await prisma.memberSubscription.deleteMany({ where: { memberId: mine } });
+  await prisma.adultMemberHostingPolicy.deleteMany({ where: { lodgeId: { in: [LODGE_A, LODGE_B] } } });
 }
 
 (RUN ? describe : describe.skip)("an invited member when a waitlist offer moves the party to another lodge (real PostgreSQL)", () => {
@@ -274,6 +275,33 @@ async function clean() {
         },
       });
     }
+  });
+
+  // `INV-HOST-055`: night by night, at the lodge making the offer.
+  describe("a child with an adult on the first night only", () => {
+    const firstNightOnly = () => waiting(AGREED, [
+      guest({ firstName: "Dad", ageTier: "ADULT", stayEnd: day("2026-09-02"), nights: { create: [{ stayDate: NIGHTS[0]!, priceCents: NIGHT_CENTS, priceSource: "SOLD" as const }] } }),
+      guest({}),
+    ]);
+
+    it("goes to the officer for the other two nights", async () => {
+      await firstNightOnly();
+      const newId = await offeredAndAccepted();
+      expect(offerSaid()).toMatchObject({ reviewBeforePayment: true });
+      const child = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: newId, ageTier: "CHILD" } });
+      expect(await booking(newId)).toMatchObject({
+        status: "AWAITING_REVIEW", adminReviewStatus: "PENDING",
+        adultSupervisionEvidence: { uncovered: [{ guestId: child.id, nights: ["2026-09-02", "2026-09-03"] }] },
+      });
+    });
+
+    it("may pay at once where the offering lodge allows it, whatever the member's own lodge says", async () => {
+      await prisma.adultMemberHostingPolicy.create({ data: { lodgeId: LODGE_B, scopeKey: LODGE_B, mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode: "DISABLED" } });
+      await firstNightOnly();
+      const newId = await offeredAndAccepted();
+      expect(offerSaid()).toMatchObject({ reviewBeforePayment: false });
+      expect(await booking(newId)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+    });
   });
 
   it("sends a stay with nothing to pay to the officer too", async () => {

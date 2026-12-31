@@ -1,8 +1,17 @@
-import { describeSupervisionNights, type AdultSupervisionAssessment } from "@/lib/adult-supervision";
+import { describeSupervisionNights } from "@/lib/adult-supervision";
 import type { ClubDateFormat } from "@/lib/club-time";
 
-/** The code of the 409 an officer's create or copy is answered with until they give a reason. */
+/** The code of the 409 a create, copy, confirm or draft payment is answered with until a reason is given. */
 export const ADULT_SUPERVISION_CONFIRM_REQUIRED = "ADULT_SUPERVISION_CONFIRM_REQUIRED";
+
+/**
+ * The code of the 409 a member's "Send to an officer" gets when every child's night
+ * has an adult by then: nothing is sent or confirmed, and they carry on themselves.
+ */
+export const ADULT_SUPERVISION_NIGHTS_COVERED = "ADULT_SUPERVISION_NIGHTS_COVERED";
+
+/** The longest reason for a night with no adult, on every door and every box that asks for one. */
+export const ADULT_SUPERVISION_REASON_MAX = 500;
 
 /** One child in the question, as its reader shows them. */
 export type UncoveredChildNights = { name: string; nights: string[] };
@@ -18,17 +27,34 @@ export function uncoveredChildrenAsked(status: number | null, body: unknown): Un
     : [];
 }
 
+/** Whether a reply says no night needs an officer any more. */
+export function supervisionNightsCovered(status: number | null, body: unknown): boolean {
+  return status === 409 && typeof body === "object" && body !== null && (body as { code?: unknown }).code === ADULT_SUPERVISION_NIGHTS_COVERED;
+}
+
+const OFFICER_QUESTION =
+  "A child on this booking stays with no adult who has agreed to come. Give a reason to record with the booking, then submit again.";
+
+/** The same question again: the nights are no longer the ones the officer's reason was given for. */
+export const OFFICER_NIGHTS_CHANGED_QUESTION =
+  "The nights a child stays with no adult who has agreed to come have changed. Nothing was confirmed or charged. Check the nights, then submit again.";
+
+/** The same question to the member whose draft it is, who edits it or sends it to an officer. */
+export const MEMBER_CONFIRM_QUESTION =
+  "A child on this booking stays with no adult who has agreed to come, so it cannot be confirmed yet. Edit the booking so an adult stays every night a child does, or say why and send it to an officer.";
+
 /**
- * The question an officer answers before a child is booked on a night with no
- * adult (`INV-HOST-054`): which children, which nights, and a reason to record.
+ * The question answered before a child is booked, or a booking confirmed, on a
+ * night with no adult (`INV-HOST-054`, `INV-HOST-058`): which children, which
+ * nights, and a reason to record. `error` is worded for an officer unless given.
  */
 export function adultSupervisionQuestion(
-  { children, nights }: Pick<AdultSupervisionAssessment, "children" | "nights">,
+  { children, nights }: { children: readonly UncoveredChildNights[]; nights: readonly string[] },
   format: ClubDateFormat,
+  error = OFFICER_QUESTION,
 ) {
   return {
-    error:
-      "A child on this booking stays with no adult who has agreed to come. Give a reason to record with the booking, then submit again.",
+    error,
     details: `No adult who has agreed to come is staying with a child on ${describeSupervisionNights(nights, format)}.`,
     code: ADULT_SUPERVISION_CONFIRM_REQUIRED,
     adultSupervision: { nights, children: children.map(({ name, nights: uncovered }) => ({ name, nights: uncovered })) },
