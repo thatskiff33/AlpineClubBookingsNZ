@@ -51,6 +51,7 @@ import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
 import { DEPOSIT_SETTLE_RECEIPT_REASON, MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
+import { alertRefundFailure } from "@/lib/capacity-race-refund-failure-alert";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
 import logger from "@/lib/logger";
@@ -125,37 +126,6 @@ import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
 // advisory state all consume ONE list. The fence alone used to leave the read
 // path offering an action that was certain to 409, with a message ("changed
 // while you were recording it") that was simply untrue — nothing had changed.
-
-async function alertRefundFailure({
-  booking,
-  paymentIntentId,
-  amountCents,
-  error,
-  format,
-}: {
-  booking: ReconciliationBooking;
-  paymentIntentId: string;
-  amountCents: number;
-  error: unknown;
-  /** The club's format (#3565), resolved before any transaction by the caller. */
-  format: ClubFormat;
-}) {
-  const errorMessage = error instanceof Error ? error.message : String(error);
-
-  sendAdminPaymentFailureAlert({
-    memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
-    checkIn: booking.checkIn,
-    checkOut: booking.checkOut,
-    amountCents,
-    errorMessage: `Payment succeeded but final capacity claim failed and automatic refund failed: ${errorMessage}`,
-    paymentIntentId,
-  }, format).catch((alertErr) =>
-    logger.error(
-      { err: alertErr, bookingId: booking.id, paymentIntentId },
-      "Failed to alert admins about capacity refund failure"
-    )
-  );
-}
 
 const MANUAL_GROUP_SETTLEMENT_REFUSAL =
   "This booking was settled as part of a group booking — record the payment against the group settlement instead.";
