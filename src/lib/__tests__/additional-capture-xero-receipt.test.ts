@@ -1000,6 +1000,15 @@ describe("recordAdditionalCaptureReceipt", () => {
       expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 5000 }] });
     });
 
+    it("nor for the treasurer's open task about a shortfall the app may still bill", async () => {
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: 5000, queueOperationId: null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: "op_task" });
+      mocks.appMayStillBillShortfall.mockResolvedValue(true);
+      mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { primaryMayTakeCents: 5000 }));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 5000 }] });
+    });
+
     it("never says an invoice has nothing due when the money was only withheld from it", async () => {
       invoices = { [PRIMARY]: { amountDue: 9000 } };
       mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 0, heldForGap: false, primaryMayTakeCents: 0, alreadyRecordedCents: 3000, disputed: { how: "carried", waitingOnIntentIds: [] } }));
@@ -1009,13 +1018,14 @@ describe("recordAdditionalCaptureReceipt", () => {
     });
 
     it.each([
-      ["more than was captured is refused", 5000, false],
-      ["no more than was captured is sent", 3000, true],
-    ] as const)("a stored plan beside a paying invoice it did not know of: %s", async (_which, alreadyRecordedCents, sent) => {
+      ["more than was captured is refused", { alreadyRecordedCents: 5000 }, false],
+      ["a figure that cannot be read is refused", { alreadyRecordedCents: 0, namingUnreadable: true }, false],
+      ["no more than was captured is sent", { alreadyRecordedCents: 3000 }, true],
+    ] as const)("a stored plan beside a paying invoice it did not know of: %s", async (_which, recorded, sent) => {
       const plan = { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 5000, capturedCents: 5000, date: "2026-06-30", payingOperationIds: ["op_own"] };
       mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan } });
       invoices = { [PRIMARY]: { amountDue: 5000 } };
-      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ alreadyRecordedCents, payingOperationIds: ["op_own", "op_new"] }));
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ ...recorded, payingOperationIds: ["op_own", "op_new"] }));
       const seam = providers();
       await run(seam);
       expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sent ? 1 : 0);
