@@ -7,7 +7,6 @@
  * booking changed. A leaf.
  */
 import type { BookingStatus } from "@prisma/client";
-import { adminHref } from "@/lib/admin-hubs";
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 
 /** Who stopped the booking: the hold job when it fell due, or its member by sending it in. */
@@ -59,7 +58,6 @@ export const REVIEW_WAITING_SAMPLES = {
   "admin-booking-review-waiting": {
     ...reviewWaitingCopy("hold-stopped", "PENDING"),
     memberReasonLine: "",
-    reviewUrl: adminHref("booking-requests"),
   },
 };
 
