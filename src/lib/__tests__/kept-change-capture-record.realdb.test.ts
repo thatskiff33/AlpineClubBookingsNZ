@@ -2153,7 +2153,7 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
       });
       createId = create.id;
     });
-    /** A cancelled booking's shortfall is not billed (ALP-1294, `INV-PAY-193`), so the gap check of these races runs on a live one. */
+    /** A cancelled booking's shortfall is not billed (ALP-1294, `INV-PAY-194`), so the gap check of these races runs on a live one. */
     const bookingIs = (status: "PAID" | "CANCELLED") => prisma.booking.update({ where: { id: BOOKING_ID }, data: { status } });
     const runGapCheck = () => gapCheck.queuePrimaryInvoiceWorthGap({ bookingId: BOOKING_ID, atLink: figures, figuresOperationId: createId });
     const gapRows = () =>

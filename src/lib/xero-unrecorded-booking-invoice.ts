@@ -6,6 +6,7 @@
  * officer gives its number or says it is not there. A leaf, so the one reader of
  * an error's code can know it.
  */
+import { isTransactionContention } from "@/lib/prisma-errors";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
@@ -24,4 +25,22 @@ export class BookingInvoiceNotRecordedError extends Error {
     super(`${nameInvoice(invoiceId, invoiceNumber)} is in Xero for this booking, but the app could not record it, so it put no payment on it and did not email it. Use Resolve (fixed in Xero) and give its number: the app then links it.`, options);
     this.name = "BookingInvoiceNotRecordedError";
   }
+}
+
+/**
+ * The invoice's id is on its operation, but every save of the booking's link lost
+ * its wait for the database (ALP-1294). It says so in words of its own: the
+ * redactor blanks the database's whole text. No code: the app knows the invoice,
+ * so a Retry finishes it and asks an officer for nothing.
+ */
+class BookingInvoiceNotLinkedError extends Error {
+  constructor(invoiceId: string, invoiceNumber: string | null, options?: ErrorOptions) {
+    super(`${nameInvoice(invoiceId, invoiceNumber)} is in Xero for this booking, but the database was busy, so the app could not link the booking to it. Press Retry in background: the app then links this invoice and makes no second invoice.`, options);
+    this.name = "BookingInvoiceNotLinkedError";
+  }
+}
+
+/** What a failed save of the link is told as: a lost wait in those words, any other failure as it is. */
+export function linkSaveFailure(error: unknown, invoiceId: string, invoiceNumber: string | null): unknown {
+  return isTransactionContention(error) ? new BookingInvoiceNotLinkedError(invoiceId, invoiceNumber, { cause: error }) : error;
 }

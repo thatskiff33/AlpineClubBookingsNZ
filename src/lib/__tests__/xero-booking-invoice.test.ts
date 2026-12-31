@@ -103,6 +103,8 @@ const mocks = vi.hoisted(() => {
     // still to allocate (`unallocatedAppliedCents`); none unless a test says.
     memberCredit: {
       groupBy: vi.fn().mockResolvedValue([]),
+      findMany: vi.fn().mockResolvedValue([]),
+      findFirst: vi.fn().mockResolvedValue(null),
     },
     // #3635 round-3 R1: no refund row names a late capture unless a test says so.
     paymentRefund: {
@@ -165,7 +167,8 @@ const mocks = vi.hoisted(() => {
   };
   // #4656: a refund note's record asks, inside its transaction, that no other create row records the
   // note - the same reads as the global client's, so a test's stubs reach them.
-  Object.assign(tx, { xeroObjectLink: prisma.xeroObjectLink });
+  // ALP-1294: and a cancelled booking's credit, read as its link is saved.
+  Object.assign(tx, { xeroObjectLink: prisma.xeroObjectLink, memberCredit: prisma.memberCredit });
   Object.assign(tx.xeroSyncOperation, { findFirst: prisma.xeroSyncOperation.findFirst });
 
   const xeroClientInstance = {
@@ -271,6 +274,17 @@ vi.mock("@/lib/xero-primary-invoice-fee-gap", async (importOriginal) => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: mocks.prisma,
 }));
+
+// ALP-1294: what a cancelled booking owes has its own suites; here, what the create does with each answer.
+const cancelled = vi.hoisted(() => ({
+  whyCancelledBookingOwesNoInvoice: vi.fn(async () => null as string | null),
+  closeInvoiceOfCancelledBooking: vi.fn(async () => undefined),
+  cardMoneyForCancelledBooking: vi.fn(async () => ({ netCapturedCents: 0, capturesAtBuild: [] as unknown[] })),
+  cardMoneyCapturedSince: vi.fn(async () => 0),
+  queueNotesOfCancelledBooking: vi.fn(async () => undefined),
+  tellOfShortfallNotBilled: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/xero-cancelled-booking-invoice", () => cancelled);
 
 // #4525 (M13): the Stripe payment's capture receipt; its recorder has its own suite.
 // #5721: and the payment it recorded, read back by a replay whose row lost it; none unless a test says.
@@ -1704,6 +1718,102 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.tx.bookingModification.findMany.mockResolvedValueOnce([{ id: "mod_before" }, { id: "mod_since" }]);
         await expect(run()).resolves.toBe("inv_1");
         expect(queuePrimaryInvoiceWorthGap).toHaveBeenCalledWith(expect.objectContaining({ atLink: expect.objectContaining({ worth: expect.objectContaining({ markedModificationIdsAtBuild: ["mod_before"] }) }) }));
+      });
+    });
+
+    describe("a booking cancelled before, or while, its invoice is raised (ALP-1294, `INV-PAY-194`)", () => {
+      const run = () => createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") });
+      const api = mocks.xeroClientInstance.accountingApi;
+      const tasks = () => mocks.tx.xeroSyncOperation.create.mock.calls.map(([task]) => (task as { data: { lastErrorCode: string; requestPayload: object } }).data);
+      /** The booking as the create's own read has it, and as the link's transaction finds it. */
+      const booking = (status: string, atLink: string, payment: Record<string, unknown> = {}) => {
+        mocks.prisma.booking.findUnique.mockResolvedValue({ ...cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0, ...payment }), status });
+        mocks.tx.booking.findUniqueOrThrow.mockResolvedValue({ finalPriceCents: 10_000, status: atLink });
+      };
+      const xeroMakes = (invoice: object = {}) => api.createInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-1", total: 100, amountDue: 100, status: "AUTHORISED", ...invoice }] } });
+      beforeEach(() => {
+        xeroMakes();
+        api.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 100 }] } });
+        mocks.prisma.memberCredit.findMany.mockResolvedValue([]);
+      });
+      afterEach(() => {
+        mocks.tx.booking.findUniqueOrThrow.mockResolvedValue({ finalPriceCents: 0 });
+        mocks.prisma.payment.findUnique.mockResolvedValue(null);
+        mocks.prisma.xeroSyncOperation.findFirst.mockResolvedValue(null);
+      });
+
+      it("MUTATION: cancelled owing nothing before the run began: Xero is asked for nothing", async () => {
+        booking("CANCELLED", "CANCELLED");
+        cancelled.whyCancelledBookingOwesNoInvoice.mockResolvedValueOnce("cancelled-booking-credit-given-back");
+        await expect(run()).resolves.toBeNull();
+        expect(cancelled.closeInvoiceOfCancelledBooking).toHaveBeenCalledExactlyOnceWith("booking_1", "cancelled-booking-credit-given-back", xeroClaim("op_1"));
+        expect(api.createInvoices).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: cancelled owing nothing while the run was preparing: no invoice is sent", async () => {
+        booking("PAID", "CANCELLED");
+        mocks.prisma.payment.findUnique.mockResolvedValue({ manuallyMarkedPaidAt: null, status: "SUCCEEDED", xeroInvoiceId: null, booking: { id: "booking_1", status: "CANCELLED", organiserSettled: false } });
+        cancelled.whyCancelledBookingOwesNoInvoice.mockResolvedValueOnce("cancelled-booking-owes-no-invoice");
+        await expect(run()).resolves.toBeNull();
+        expect(cancelled.whyCancelledBookingOwesNoInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "booking_1", status: "CANCELLED", payment: expect.objectContaining({ status: "SUCCEEDED" }) }));
+        expect(cancelled.closeInvoiceOfCancelledBooking).toHaveBeenCalledOnce();
+        expect(api.createInvoices).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: another run linked the invoice while this one was preparing: that one is finished and none is sent", async () => {
+        booking("PAID", "PAID");
+        mocks.prisma.booking.findUnique.mockResolvedValueOnce({ ...cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }), status: "PAID" })
+          .mockResolvedValue({ ...cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0, xeroInvoiceId: "inv_other" }), status: "PAID" });
+        mocks.prisma.payment.findUnique.mockResolvedValue({ manuallyMarkedPaidAt: null, status: "SUCCEEDED", xeroInvoiceId: "inv_other", booking: null });
+        await expect(run()).resolves.toBe("inv_other");
+        expect(api.createInvoices).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: 150 of 200 refunded: the card payment is what its notes and the club account for, and the notes are queued after the link", async () => {
+        booking("CANCELLED", "CANCELLED", { status: "PARTIALLY_REFUNDED", refundedAmountCents: 7_500 });
+        cancelled.cardMoneyForCancelledBooking.mockResolvedValueOnce({ netCapturedCents: 10_000, capturesAtBuild: [] });
+        await expect(run()).resolves.toBe("inv_1");
+        expect(api.createPayment).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ amount: 100 }), expect.anything());
+        expect(cancelled.queueNotesOfCancelledBooking).toHaveBeenCalledExactlyOnceWith({ bookingId: "booking_1", paymentId: "pay_1", xeroInvoiceId: "inv_1", createdByMemberId: undefined });
+        expect(queuePrimaryInvoiceWorthGap).not.toHaveBeenCalled();
+        expect(tasks()).toEqual([]);
+      });
+
+      it("MUTATION: cancelled while Xero made it, 40 dollars too small for the card money and 10 captured since: the treasurer is told of 50", async () => {
+        booking("PAID", "CANCELLED");
+        xeroMakes({ amountDue: 60 });
+        api.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 60 }] } });
+        cancelled.cardMoneyCapturedSince.mockResolvedValueOnce(1_000);
+        await run();
+        expect(tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", requestPayload: { cardMoneyLeftOffCents: 5_000 } }]);
+      });
+
+      it("MUTATION: paid by bank transfer and cancelled while Xero made it: what is due is a task, whether or not Xero says how much, and nobody is emailed", async () => {
+        for (const amountDue of [100, undefined]) {
+          mocks.tx.xeroSyncOperation.create.mockClear();
+          booking("PAYMENT_PENDING", "CANCELLED", { source: "INTERNET_BANKING", status: "PENDING", stripePaymentIntentId: null });
+          // The booking is read again just before the email is asked for.
+          xeroMakes({ amountDue });
+          api.createInvoices.mockImplementationOnce(async () => {
+            booking("CANCELLED", "CANCELLED", { source: "INTERNET_BANKING", status: "PENDING", stripePaymentIntentId: null });
+            return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-1", total: 100, amountDue, status: "AUTHORISED" }] } };
+          });
+          await run();
+          expect(api.emailInvoice).not.toHaveBeenCalled();
+          expect(tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_OVERBILLED", requestPayload: { stillDueCents: 10_000 } }]);
+        }
+      });
+
+      it.each([
+        { name: "the run that linked it found the cancel: only its notes are queued", bookingCancelledAtLink: true, notes: 1, checked: 0 },
+        { name: "the cancel came after the link: the shortfall is checked and told", bookingCancelledAtLink: false, notes: 0, checked: 1 },
+      ])("MUTATION: a Retry of an invoice already linked: $name", async ({ bookingCancelledAtLink, notes, checked }) => {
+        booking("CANCELLED", "CANCELLED", { xeroInvoiceId: "inv_1" });
+        mocks.prisma.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op_1", requestPayload: { primaryInvoiceBilledFee: { xeroInvoiceId: "inv_1", billedChangeFeeCents: 0, billedTotalCents: 10_000, recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 0, ...(bookingCancelledAtLink ? { bookingCancelledAtLink } : {}) } } });
+        await expect(run()).resolves.toBe("inv_1");
+        expect(cancelled.queueNotesOfCancelledBooking).toHaveBeenCalledTimes(notes);
+        expect(feeGap.recheckPrimaryInvoiceWorthGap).toHaveBeenCalledTimes(checked);
+        expect(cancelled.tellOfShortfallNotBilled).toHaveBeenCalledTimes(checked);
       });
     });
 

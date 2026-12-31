@@ -1,5 +1,5 @@
 /**
- * ALP-1294 (`INV-PAY-193`): what a cancelled booking's Xero invoice holds, and
+ * ALP-1294 (`INV-PAY-194`): what a cancelled booking's Xero invoice holds, and
  * who is told of the rest, rule by rule. The same rules over the real cancel,
  * workers and PostgreSQL are in `cancelled-booking-invoice.realdb.test.ts`.
  */
@@ -14,11 +14,12 @@ const m = vi.hoisted(() => ({
     xeroSyncOperation: { findMany: vi.fn() },
     paymentTransaction: { findMany: vi.fn() },
   },
-  evidence: vi.fn(), late: vi.fn(), gap: vi.fn(), gapWithEvidence: vi.fn(), atLink: vi.fn(),
+  evidence: vi.fn(), creditGivenBack: vi.fn(), late: vi.fn(), gap: vi.fn(), gapWithEvidence: vi.fn(), atLink: vi.fn(),
   task: vi.fn(), complete: vi.fn(), queueNotes: vi.fn(), queueCreditNote: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/cancellation-refund-decision-evidence", () => ({ loadCancellationRefundDecisionEvidence: m.evidence }));
+vi.mock("@/lib/xero-cancelled-booking-credit", () => ({ cancelGaveBackAllThatPaid: m.creditGivenBack }));
 vi.mock("@/lib/refund-note-eligible-cash", () => ({ findLateCaptureIntentsOnPayment: m.late }));
 vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: m.gap, readRefundCreditNoteGapWithEvidence: m.gapWithEvidence }));
 vi.mock("@/lib/xero-primary-invoice-gap-anchors", () => ({ readPrimaryInvoiceFeeAtLink: m.atLink }));
@@ -28,13 +29,14 @@ vi.mock("@/lib/missing-refund-notes", () => ({ queueMissingRefundNotes: m.queueN
 vi.mock("@/lib/xero-operation-outbox", () => ({ enqueueXeroAccountCreditNoteOperation: m.queueCreditNote }));
 
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
+import { cancelledBookingNoInvoiceReason, isCancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import {
-  cancelledBookingOwesNoInvoice,
   cardMoneyCapturedSince,
   cardMoneyForCancelledBooking,
   closeInvoiceOfCancelledBooking,
   queueNotesOfCancelledBooking,
   tellOfShortfallNotBilled,
+  whyCancelledBookingOwesNoInvoice,
 } from "@/lib/xero-cancelled-booking-invoice";
 
 const BOOKING = "booking_1";
@@ -54,23 +56,36 @@ describe("whether a cancelled booking owes an invoice", () => {
 
   it("owes none where the cancel decided nothing about captured money, though money was captured since", async () => {
     decided([]);
-    expect(await cancelledBookingOwesNoInvoice(booking())).toBe(true);
+    expect(await whyCancelledBookingOwesNoInvoice(booking())).toBe("cancelled-booking-owes-no-invoice");
+    expect(m.creditGivenBack).not.toHaveBeenCalled();
   });
   it("owes one where the cancel settled money", async () => {
     decided(["SUCCEEDED"]);
-    expect(await cancelledBookingOwesNoInvoice(booking())).toBe(false);
+    m.creditGivenBack.mockResolvedValue(false);
+    expect(await whyCancelledBookingOwesNoInvoice(booking())).toBeNull();
+  });
+  it("MUTATION: owes none where all it settled was account credit, given back in full", async () => {
+    decided(["SUCCEEDED"]);
+    m.creditGivenBack.mockResolvedValue(true);
+    expect(await whyCancelledBookingOwesNoInvoice(booking())).toBe("cancelled-booking-credit-given-back");
   });
   it("asks nothing of a live booking, or of one its group organiser's captured payment covers", async () => {
-    expect(await cancelledBookingOwesNoInvoice(booking({ status: "PAID" }))).toBe(false);
-    expect(await cancelledBookingOwesNoInvoice(booking({ organiserSettled: true }))).toBe(false);
+    expect(await whyCancelledBookingOwesNoInvoice(booking({ status: "PAID" }))).toBeNull();
+    expect(await whyCancelledBookingOwesNoInvoice(booking({ organiserSettled: true }))).toBeNull();
     expect(m.evidence).not.toHaveBeenCalled();
   });
   it("closes the operation CANCELLED with its reason, and needs no operation to close", async () => {
-    await closeInvoiceOfCancelledBooking(BOOKING, null);
+    await closeInvoiceOfCancelledBooking(BOOKING, "cancelled-booking-owes-no-invoice", null);
     expect(m.complete).not.toHaveBeenCalled();
-    const claim = { id: "op_1" } as Parameters<typeof closeInvoiceOfCancelledBooking>[1];
-    await closeInvoiceOfCancelledBooking(BOOKING, claim);
+    const claim = { id: "op_1" } as Parameters<typeof closeInvoiceOfCancelledBooking>[2];
+    await closeInvoiceOfCancelledBooking(BOOKING, "cancelled-booking-owes-no-invoice", claim);
     expect(m.complete).toHaveBeenCalledWith(claim, { status: "CANCELLED", responsePayload: expect.objectContaining({ skipped: true, refusal: "cancelled-booking-owes-no-invoice" }) });
+  });
+  it("says why in its own words, and reads back only its own reasons", () => {
+    expect(cancelledBookingNoInvoiceReason(BOOKING, "cancelled-booking-owes-no-invoice")).toMatch(/settled no money taken for it, so nothing is owed/);
+    expect(cancelledBookingNoInvoiceReason(BOOKING, "cancelled-booking-credit-given-back")).toMatch(/paid with account credit.*all of it back, so nothing is owed/);
+    expect(isCancelledBookingNoInvoiceRefusal("cancelled-booking-credit-given-back")).toBe(true);
+    for (const other of ["toString", "gap-invoice-not-in-xero", null]) expect(isCancelledBookingNoInvoiceRefusal(other)).toBe(false);
   });
 });
 

@@ -582,7 +582,7 @@ class ShortfallTaskResolvedError extends Error {
 /**
  * ALP-1257 (`INV-PAY-136`): what stops the shortfall's invoice, or null. A task
  * a PERSON resolved always does. A cancelled or deleted booking does whether or
- * not it has one (ALP-1294, `INV-PAY-193`): nothing new is billed there. The
+ * not it has one (ALP-1294, `INV-PAY-194`): nothing new is billed there. The
  * answer names the task the money is on, if any.
  */
 async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId: string, xeroInvoiceId: string): Promise<{ taskId: string | null } | null> {

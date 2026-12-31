@@ -221,6 +221,37 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     });
   });
 
+  describe("a cancelled booking's invoice (ALP-1294, `INV-PAY-194`): 200 dollars are still due on it", () => {
+    const say = (over: Record<string, unknown> = {}) => primaryInvoiceReviewMessage({ kind: "OVERBILLED", bookingId: "abcdefgh-1", gapCents: -20_000, cancelledWhileRaised: true, ...over }, CLUB_FORMAT_TEST);
+    it("the club kept nothing: void it, or credit what is due", () => {
+      expect(say()).toMatch(/cancelled before the app had finished raising its primary Xero invoice.*\$200\.00 still due.*Void the invoice if nothing is paid on it; otherwise credit the \$200\.00\. Then choose Resolve/);
+    });
+    it.each([
+      { name: "half the credit", over: { keptCreditCents: 10_000 }, says: "The club kept $100.00 of the account credit that paid for it, and that money belongs on this invoice, so do not void it. In Xero, allocate $100.00 to this invoice from the member's own credit note; if they have none with that much left, raise one for it first. Then credit the other $100.00, which the member does not owe. Then choose Resolve (fixed in Xero)." },
+      { name: "all the credit", over: { keptCreditCents: 20_000 }, says: "allocate $200.00 to this invoice from the member's own credit note; if they have none with that much left, raise one for it first. Then choose Resolve (fixed in Xero)." },
+      { name: "more credit than is due", over: { gapCents: -5_000, keptCreditCents: 20_000 }, says: "The club kept $200.00 of the account credit that paid for it, and that money belongs on this invoice, so do not void it. In Xero, allocate $50.00 to this invoice" },
+      { name: "card money", over: { keptCardCents: 5_000, cardPaymentWrite: "recorded" }, says: "The club kept $50.00 of the card payment, and that money belongs on this invoice, so do not void it. Credit the $200.00 in Xero. Then choose Resolve (fixed in Xero)." },
+      { name: "card money not yet confirmed there", over: { keptCardCents: 5_000, cardPaymentWrite: "failed" }, says: "do not void it. Its card payment is not confirmed yet: press Retry on this invoice's own operation first. Credit the $200.00 in Xero." },
+      { name: "some of each", over: { keptCardCents: 5_000, keptCreditCents: 10_000 }, says: "The club kept $50.00 of the card payment and $100.00 of the account credit that paid for it" },
+    ])("MUTATION: the club kept $name: never void it, and what to do with each part", ({ over, says }) => {
+      expect(say(over)).toContain(says);
+      expect(say(over)).not.toContain("Void the invoice");
+    });
+    it("a refund note the app refused, and card money the invoice was too small for, each say what to look for", () => {
+      expect(say({ kind: "REFUND_NOTE_REFUSED", gapCents: 15_000 })).toMatch(/\$150\.00 of which was refunded.*did not queue that refund's credit note.*Check in Xero/);
+      expect(say({ kind: "CARD_MONEY_LEFT_OFF", gapCents: 5_000 })).toMatch(/too small to hold all of its card money: \$50\.00 is not on it.*Compare the card payments/);
+    });
+    it.each([
+      { name: "none by card, for a bank transfer's", payment: { source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0 }, says: "Void the invoice" },
+      { name: "the 50 not refunded", payment: { source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 15_000 }, says: "kept $50.00 of the card payment" },
+      { name: "none, with no payment", payment: null, says: "Void the invoice" },
+    ])("the raised task reads what card money is held now: $name", async ({ payment, says }) => {
+      mocks.payment.findUnique.mockResolvedValue(payment);
+      await raisePrimaryInvoiceReviewTask({ kind: "OVERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: -15_000, figures: {}, cancelledWhileRaised: true });
+      expect(mocks.xeroSyncOperation.create.mock.calls[0][0].data.lastErrorMessage).toContain(says);
+    });
+  });
+
   it("MUTATION ALP-1257: only a task the app may yet send for says to leave it, and each says to resolve before billing", () => {
     const say = (over: Record<string, unknown>) => primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 8_000, ...over }, CLUB_FORMAT_TEST);
     const first = "choose Resolve (fixed in Xero) FIRST and bill it after that";

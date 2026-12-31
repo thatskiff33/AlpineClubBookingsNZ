@@ -10,7 +10,7 @@ import { bookingHasExternalSettlement, externalSettlementSkipReason } from "@/li
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import logger from "@/lib/logger";
 import { ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE, ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
-import { cancelledBookingOwesNoInvoice, closeInvoiceOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
+import { closeInvoiceOfCancelledBooking, whyCancelledBookingOwesNoInvoice } from "@/lib/xero-cancelled-booking-invoice";
 import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import type { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
@@ -70,11 +70,10 @@ export async function closeInvoiceNotOwed(booking: BookingToInvoice, payment: No
     return true;
   }
 
-  // ALP-1294 (`INV-PAY-193`): nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled
-  // money already taken. An invoice already named is there, so it is linked all the same, and the treasurer is told of it.
-  if (booking.status === BookingStatus.CANCELLED && !(await readNamedBookingInvoice(booking.id)) && (await cancelledBookingOwesNoInvoice(booking))) {
-    await closeInvoiceOfCancelledBooking(booking.id, claim);
-    return true;
-  }
-  return false;
+  // ALP-1294 (`INV-PAY-194`): nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled
+  // money already taken, or kept credit. An invoice already named is there, so it is linked all the same, and the treasurer is told of it.
+  if (booking.status !== BookingStatus.CANCELLED || (await readNamedBookingInvoice(booking.id))) return false;
+  const refusal = await whyCancelledBookingOwesNoInvoice(booking);
+  if (refusal) await closeInvoiceOfCancelledBooking(booking.id, refusal, claim);
+  return refusal !== null;
 }

@@ -1606,7 +1606,7 @@ with one document.
   looks first).
 - **An invoice the app made** is named on its row; a Retry links it.
 - **Finance's task commits with the link:** booking cancelled
-  (`INV-PAY-193`), or unexplained money on it.
+  (`INV-PAY-194`), or unexplained money on it.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends none again, nor a dead
   worker's, and alerts daily.

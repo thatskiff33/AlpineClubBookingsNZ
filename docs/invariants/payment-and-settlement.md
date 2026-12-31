@@ -950,7 +950,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
-  not backfilled. Uninvoiced at cancel: `INV-PAY-193`.
+  not backfilled. Uninvoiced at cancel: `INV-PAY-194`.
 
 ## INV-PAY-106
 
@@ -992,7 +992,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
-(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-193`**.
+(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-194`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -5766,7 +5766,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
 
-## INV-PAY-193
+## INV-PAY-194
 
 **Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`** (its
 decision), **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one
@@ -5775,28 +5775,29 @@ invoice).
 A booking cancelled before it had a Xero invoice (ALP-1294):
 
 - **The cancel settled no captured money: no invoice**, a change fee included.
-  The create closes CANCELLED. Asked before the contact is made and before the
-  send, never of a row that names its invoice.
+  Asked before the contact is made and before the send, never of a row that
+  names its invoice.
 - **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
   money captured": a capture kept after the cancel has its own invoice. A group
   organiser's cancel records none, so a joiner's captured payment counts.
+- **Paid wholly by account credit, all given back: no invoice either.** Where
+  the club kept some, it is raised, and the treasurer's task says how much to
+  allocate: the engine plans none after such a cancel (`INV-PAY-024`).
 - **Otherwise it is raised, and never emailed.** Its card payment is the net
   capture plus each refund a note of its own takes back out
-  (`cardMoneyForCancelledBooking`). A refund no note will answer (held, none
-  needed, voided credit note, never received) and a late capture stay off.
-- **Its missing notes are queued once it is linked**, and again by a Retry that
-  finds it linked. One refused is the treasurer's task.
+  (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
+  capture stay off.
+- **Its missing notes are queued once it is linked**, or by a Retry. One refused
+  is the treasurer's task.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
   difference is billed. What is still due is the treasurer's task, and so is
   card money the invoice was too small to hold.
-- **A cancel after the link**, mid-run too: a shortfall (`INV-PAY-136`) with no
-  invoice yet is not billed. Card money for it with no receipt is the
-  treasurer's task.
-- **Limits:**
-  - An invoice an officer named keeps the net card figure (ALP-1375).
-  - A card refunded in full before the cancel gets no invoice, though the
-    cancel may keep applied credit (ALP-1380); its failed note is an officer's.
-  - A refused shortfall invoice retried since stays unpaid (ALP-1392).
-  - A refund for a price cut made before the invoice is still noted (ALP-1379).
-- Pinned by `cancelled-booking-invoice.realdb.test.ts` and
+- **A cancel after the link**: a shortfall (`INV-PAY-136`) with no invoice yet
+  is not billed. Card money for it with no receipt is the treasurer's task.
+- **Limits:** an officer-named invoice keeps the net card figure (ALP-1375); a
+  card refunded in full first gets no invoice, though credit may be kept
+  (ALP-1380); a refused shortfall invoice retried stays unpaid (ALP-1392); an
+  earlier price cut's refund is still noted (ALP-1379).
+- Pinned by `cancelled-booking-invoice.realdb.test.ts`,
+  `xero-cancelled-booking-credit.test.ts` and
   `primary-invoice-edit-race.realdb.test.ts`.

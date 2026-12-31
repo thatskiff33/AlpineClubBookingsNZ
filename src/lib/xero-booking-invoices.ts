@@ -75,7 +75,7 @@ import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoic
 import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeInvoiceNotOwed } from "@/lib/xero-booking-invoice-fences";
 import { nameMadeInvoiceOnRow } from "@/lib/xero-booking-invoice-mark";
-import { cancelledBookingOwesNoInvoice, cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking, tellOfShortfallNotBilled } from "@/lib/xero-cancelled-booking-invoice";
+import { cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking, tellOfShortfallNotBilled, whyCancelledBookingOwesNoInvoice } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -575,8 +575,9 @@ export async function createXeroInvoiceForBooking(
   // ALP-1294: another run can have linked the invoice since, where this one's row was reset as stale: its exit for a linked one finishes.
   if (freshProvenance?.xeroInvoiceId) return createXeroInvoiceForBooking(bookingId, { ...options, syncOperation: operationClaim ?? undefined });
   // And a cancel can have committed in those seconds too. One that commits after this is caught at the link.
-  if (freshProvenance?.booking && !named && (await cancelledBookingOwesNoInvoice({ ...freshProvenance.booking, payment: freshProvenance }))) {
-    await closeInvoiceOfCancelledBooking(bookingId, operationClaim);
+  const nothingOwed = freshProvenance?.booking && !named ? await whyCancelledBookingOwesNoInvoice({ ...freshProvenance.booking, payment: freshProvenance }) : null;
+  if (nothingOwed) {
+    await closeInvoiceOfCancelledBooking(bookingId, nothingOwed, operationClaim);
     return null;
   }
 

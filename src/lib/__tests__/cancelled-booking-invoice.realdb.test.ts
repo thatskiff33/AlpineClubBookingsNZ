@@ -141,8 +141,14 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     const answer = await cancelBooking(h.BOOKING, h.OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, refundMethod);
     expect(answer).toMatchObject({ status: 200 });
   }
-  /** The cancel starts the worker on what it queued and does not wait for it: this does. */
-  const cancelWorkEnded = () => vi.waitFor(async () => expect(await h.prisma.xeroSyncOperation.count({ where: { ...h.ours(), status: "RUNNING" } })).toBe(0), { timeout: 10_000 });
+  /**
+   * The cancel starts the worker on the credit note it queued and does not wait
+   * for it: this does. PENDING counts too, for the worker may not have claimed
+   * the note yet when the cancel returns.
+   */
+  const cancelWorkEnded = () => vi.waitFor(async () => expect(await h.prisma.xeroSyncOperation.findMany({
+    where: { ...h.ours(), OR: [{ status: "RUNNING" }, { status: "PENDING", entityType: "CREDIT_NOTE" }] }, select: { queueType: true, status: true },
+  })).toEqual([]), { timeout: 10_000 });
   const invoiceRow = () => h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), queueType: "BOOKING_INVOICE" }, orderBy: { createdAt: "asc" } });
   const retryInvoice = async () => h.retry((await invoiceRow()).id);
   const noteRows = (queueType: string) => h.prisma.xeroSyncOperation.findMany({ where: { ...h.ours(), queueType }, orderBy: { createdAt: "asc" } });
@@ -212,7 +218,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     await h.runWorkers();
     await lock.ended();
     expect(await linkedInvoice()).toBeNull();
-    expect(await invoiceRow()).toMatchObject({ status: "FAILED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID, requestPayload: expect.objectContaining({ invoiceNamedByApp: true }) });
+    expect(await invoiceRow()).toMatchObject({ status: "FAILED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID, requestPayload: expect.objectContaining({ invoiceNamedByApp: true }), lastErrorCode: null, lastErrorMessage: expect.stringMatching(/Invoice \S+ .*is in Xero for this booking, but the database was busy.*Press Retry in background.*makes no second invoice/) });
   }
   /** The nightly self-heal, a day later, and what it queued. */
   async function nightly() {
@@ -303,7 +309,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.runWorkers();
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 20_000, status: "AUTHORISED" }]);
       expect(mail.asked).toEqual([]);
-      expect(await tasks()).toMatchObject([{ status: "FAILED", replayable: false, lastErrorCode: "PRIMARY_INVOICE_OVERBILLED", lastErrorMessage: expect.stringMatching(/cancelled while its primary Xero invoice was being raised.*\$200\.00 still due.*Void the invoice/), requestPayload: expect.objectContaining({ stillDueCents: 20_000, bookingCancelled: true }) }]);
+      expect(await tasks()).toMatchObject([{ status: "FAILED", replayable: false, lastErrorCode: "PRIMARY_INVOICE_OVERBILLED", lastErrorMessage: expect.stringMatching(/cancelled before the app had finished raising its primary Xero invoice.*\$200\.00 still due.*Void the invoice/), requestPayload: expect.objectContaining({ stillDueCents: 20_000, bookingCancelled: true }) }]);
       expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED" });
       await queueInvoice();
       await h.runWorkers();
@@ -534,6 +540,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await aroundInvoiceCreate("before", firstOnly(() => cancel()));
       await queueInvoice();
       await h.runWorkers();
+      await cancelWorkEnded();
+      await h.runWorkers();
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(h.noteCents()).toEqual([15_000]);
       expect(books()).toEqual({ bank: 5_000, income: 5_000 });
@@ -553,6 +561,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       }));
       await queueInvoice();
       await h.runWorkers();
+      await cancelWorkEnded();
+      await h.runWorkers();
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(books()).toEqual({ bank: 0, income: 0 });
       expect(await tasks()).toEqual([]);
@@ -567,6 +577,96 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await retryInvoice();
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(mail.asked).toEqual([]);
+    });
+  });
+
+  describe("account credit paid for all of it: 200 dollars, and no card", () => {
+    /** The member's own credit note of 200 dollars, all of it put on the booking, whose policy gives back `refundPercentage`. */
+    async function paidByCredit(refundPercentage: number) {
+      await h.prisma.cancellationPolicy.create({ data: { lodgeId: h.LODGE, daysBeforeStay: 0, refundPercentage, creditRefundPercentage: refundPercentage } });
+      await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
+      await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 0, creditAppliedCents: 20_000, source: "STRIPE", status: "SUCCEEDED" } });
+      const contact = h.fake.createContact("race-1294-credit", "Una Swered").contactID;
+      await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
+      const note = h.fake.createCreditNote("race-1294-lot", contact, 20_000).creditNoteID;
+      await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 20_000, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+      await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -20_000, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: h.BOOKING } });
+    }
+    const balance = async () => (await h.prisma.memberCredit.aggregate({ where: { memberId: h.MEMBER }, _sum: { amountCents: true } }))._sum.amountCents;
+    /** The one task: all 200 dollars are due on the invoice, and what the treasurer does with them. */
+    const taskSays = (words: RegExp) => [{ status: "FAILED", replayable: false, lastErrorCode: "PRIMARY_INVOICE_OVERBILLED", lastErrorMessage: expect.stringMatching(words), requestPayload: expect.objectContaining({ stillDueCents: 20_000, bookingCancelled: true }) }];
+    const VOID = /Void the invoice if nothing is paid on it/;
+    const HALF = /\$200\.00 still due.*kept \$100\.00 of the account credit.*do not void it.*allocate \$100\.00.*own credit note.*credit the other \$100\.00/;
+    const ALL = /\$200\.00 still due.*kept \$200\.00 of the account credit.*do not void it.*allocate \$200\.00.*own credit note/;
+
+    async function creditInvoiceFailedThenCancelled(refundPercentage: number) {
+      await paidByCredit(refundPercentage);
+      await xeroRefusesTheFirst();
+      await queueInvoice();
+      await h.runWorkers();
+      await cancel();
+      await cancelWorkEnded();
+      await h.runWorkers();
+      expect(invoices()).toEqual([]);
+      expect(await balance()).toBe(200 * refundPercentage);
+    }
+
+    it("MUTATION: its invoice failed, and the cancel gave all the credit back: Retry raises nothing, closes the operation and says why", async () => {
+      await creditInvoiceFailedThenCancelled(100);
+      await retryInvoice();
+      expect(invoices()).toEqual([]);
+      expect(await invoiceRow()).toMatchObject({ status: "CANCELLED", responsePayload: { refusal: "cancelled-booking-credit-given-back", reason: expect.stringMatching(/account credit.*all of it back.*nothing is owed/) } });
+      expect(await tasks()).toEqual([]);
+      await askingAgainAddsNothing();
+      expect(invoices()).toEqual([]);
+    });
+
+    it.each([{ refundPercentage: 50, words: HALF }, { refundPercentage: 0, words: ALL }])("MUTATION: its invoice failed, and the cancel gave $refundPercentage% back: the invoice is raised, nobody is emailed, and the treasurer is told what the club kept", async ({ refundPercentage, words }) => {
+      await creditInvoiceFailedThenCancelled(refundPercentage);
+      await retryInvoice();
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 20_000, status: "AUTHORISED" }]);
+      expect(mail.asked).toEqual([]);
+      expect(await tasks()).toMatchObject(taskSays(words));
+      expect(await balance()).toBe(200 * refundPercentage);
+      await askingAgainAddsNothing();
+      expect(await tasks()).toHaveLength(1);
+    });
+
+    it.each([{ refundPercentage: 100, words: VOID }, { refundPercentage: 50, words: HALF }, { refundPercentage: 0, words: ALL }])("MUTATION: cancelled while Xero is making the invoice, $refundPercentage% back: the treasurer is told", async ({ refundPercentage, words }) => {
+      await paidByCredit(refundPercentage);
+      await aroundInvoiceCreate("before", firstOnly(() => cancel()));
+      await queueInvoice();
+      await h.runWorkers();
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 20_000, status: "AUTHORISED" }]);
+      expect(await tasks()).toMatchObject(taskSays(words));
+      await askingAgainAddsNothing();
+      expect(await tasks()).toHaveLength(1);
+    });
+
+    it.each([{ refundPercentage: 100, words: VOID }, { refundPercentage: 50, words: HALF }, { refundPercentage: 0, words: ALL }])("MUTATION: Xero made the invoice, its link was lost, then it was cancelled, $refundPercentage% back: the Retry links it and the treasurer is told", async ({ refundPercentage, words }) => {
+      await paidByCredit(refundPercentage);
+      const lock = await lockHeldOnceMade({ every: true });
+      await queueInvoice();
+      await h.runWorkers();
+      await lock.ended();
+      expect(await linkedInvoice()).toBeNull();
+      await cancel();
+      await cancelWorkEnded();
+      await retryInvoice();
+      expect(await linkedInvoice()).toBe(h.fake.snapshot().invoices[0]!.invoiceID);
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 20_000, status: "AUTHORISED" }]);
+      expect(await tasks()).toMatchObject(taskSays(words));
+      await askingAgainAddsNothing();
+      expect(await tasks()).toHaveLength(1);
+    });
+
+    it("not cancelled: the credit still pays the invoice, with no task", async () => {
+      await paidByCredit(100);
+      await queueInvoice();
+      await h.runWorkers();
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.allocationCents()).toEqual([20_000]);
+      expect(await tasks()).toEqual([]);
     });
   });
 

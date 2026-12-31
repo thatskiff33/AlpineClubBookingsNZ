@@ -24,6 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { callXeroApi } from "@/lib/xero-api-client";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { invoiceNamedBy, requestWithoutInvoiceMark, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
+import { keptCreditLeftToAllocateCents } from "@/lib/xero-cancelled-booking-credit";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
 import { storedInvoiceRequestLines } from "@/lib/xero-json";
@@ -125,7 +126,7 @@ async function raiseAfterCancelTask(invoice: InvoiceBeingLinked, dueCents: numbe
     const { operationId, askedCents } = invoice;
     await raisePrimaryInvoiceReviewTask({ ...raise, gapCents: -askedCents, figures: { foundInvoiceOperationId: operationId, askedCents, bookingCancelled: true }, cancelledBeforeFound: true }, within);
   } else if (dueCents > 0) {
-    await raisePrimaryInvoiceReviewTask({ ...raise, gapCents: -dueCents, figures: { invoiceOperationId: invoice.operationId, stillDueCents: dueCents, bookingCancelled: true }, cancelledWhileRaised: true }, within);
+    await raisePrimaryInvoiceReviewTask({ ...raise, gapCents: -dueCents, figures: { invoiceOperationId: invoice.operationId, stillDueCents: dueCents, bookingCancelled: true }, cancelledWhileRaised: true, keptCreditCents: await keptCreditLeftToAllocateCents(bookingId, within?.tx) }, within);
   }
 }
 

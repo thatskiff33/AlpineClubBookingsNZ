@@ -6,8 +6,11 @@
  *
  *  - THE CANCEL SETTLED NO CAPTURED MONEY: nothing is owed, a change fee
  *    included (`INV-PAY-018`), so no invoice is raised
- *    ({@link cancelledBookingOwesNoInvoice}). A late capture kept after such a
+ *    ({@link whyCancelledBookingOwesNoInvoice}). A late capture kept after such a
  *    cancel is on an invoice of its own (`INV-PAY-110`).
+ *  - ACCOUNT CREDIT WAS ALL THAT PAID FOR IT: none where the member has all of it
+ *    back. Where the club kept some, the invoice is raised for that, and the
+ *    treasurer allocates it (`xero-cancelled-booking-credit.ts`).
  *  - IT DECIDED WHAT TO DO WITH CAPTURED MONEY: the invoice is raised, and never
  *    emailed. It records the club's income, and each refund's credit note needs
  *    it. The card payment on it is what the club still holds plus each refund a
@@ -29,7 +32,8 @@ import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-stat
 import { prisma } from "@/lib/prisma";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { CANCELLED_BOOKING_NO_INVOICE_REFUSAL, cancelledBookingNoInvoiceReason } from "@/lib/xero-cancelled-booking-invoice-copy";
+import { cancelGaveBackAllThatPaid } from "@/lib/xero-cancelled-booking-credit";
+import { cancelledBookingNoInvoiceReason, type CancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
@@ -49,23 +53,24 @@ interface CancellableBooking {
 }
 
 /**
- * Whether the booking is cancelled and owes no invoice. Not asked of the
+ * Why the booking is cancelled and owes no invoice, or null. Not asked of the
  * payment's status alone: money captured after an unpaid cancel is not this
  * invoice's. A group organiser's cancel records no decision on a joiner's
  * booking, and nothing captures the organiser's payment for one already
  * cancelled, so there a captured payment is money the cancel settled.
  */
-export async function cancelledBookingOwesNoInvoice(booking: CancellableBooking): Promise<boolean> {
-  if (booking.status !== BookingStatus.CANCELLED) return false;
-  if (booking.organiserSettled && booking.payment && isCapturedPaymentStatus(booking.payment.status)) return false;
-  return !isCancellationRefundDecisionRecorded(await loadCancellationRefundDecisionEvidence(booking.id));
+export async function whyCancelledBookingOwesNoInvoice(booking: CancellableBooking): Promise<CancelledBookingNoInvoiceRefusal | null> {
+  if (booking.status !== BookingStatus.CANCELLED) return null;
+  if (booking.organiserSettled && booking.payment && isCapturedPaymentStatus(booking.payment.status)) return null;
+  if (!isCancellationRefundDecisionRecorded(await loadCancellationRefundDecisionEvidence(booking.id))) return "cancelled-booking-owes-no-invoice";
+  return (await cancelGaveBackAllThatPaid(booking.id)) ? "cancelled-booking-credit-given-back" : null;
 }
 
 /** Closes the create, saying why it raised nothing. Loud, as every other create that is abandoned is (#1765). */
-export async function closeInvoiceOfCancelledBooking(bookingId: string, claim: XeroOperationClaim | null | undefined): Promise<void> {
-  const reason = cancelledBookingNoInvoiceReason(bookingId);
+export async function closeInvoiceOfCancelledBooking(bookingId: string, refusal: CancelledBookingNoInvoiceRefusal, claim: XeroOperationClaim | null | undefined): Promise<void> {
+  const reason = cancelledBookingNoInvoiceReason(bookingId, refusal);
   logger.warn({ bookingId, syncOperationId: claim?.id ?? null }, reason);
-  if (claim) await completeXeroSyncOperation(claim, { status: "CANCELLED", responsePayload: { skipped: true, refusal: CANCELLED_BOOKING_NO_INVOICE_REFUSAL, reason } });
+  if (claim) await completeXeroSyncOperation(claim, { status: "CANCELLED", responsePayload: { skipped: true, refusal, reason } });
 }
 
 type AccountCreditNote = { cents: number; state: "none" | "missing" | "standing" | "withdrawn"; memberCreditId?: string };

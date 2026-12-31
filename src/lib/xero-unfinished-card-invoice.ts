@@ -18,7 +18,7 @@ import type { XeroSyncOperation } from "@prisma/client";
 import { ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE, ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
 import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { CANCELLED_BOOKING_NO_INVOICE_REFUSAL, cancelledBookingNoInvoiceReason } from "@/lib/xero-cancelled-booking-invoice-copy";
+import { cancelledBookingNoInvoiceReason, isCancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
@@ -236,7 +236,7 @@ export async function abandonedInvoiceRetryMessage(syncOperationId: string, book
   const refusal = asRecord(closed?.responsePayload)?.refusal;
   const why =
     refusal === ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL ? ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE
-    : refusal === CANCELLED_BOOKING_NO_INVOICE_REFUSAL ? cancelledBookingNoInvoiceReason(bookingId)
+    : isCancelledBookingNoInvoiceRefusal(refusal) ? cancelledBookingNoInvoiceReason(bookingId, refusal)
     : null;
   return why
     ? `No invoice was created: ${why} The operation was closed.`

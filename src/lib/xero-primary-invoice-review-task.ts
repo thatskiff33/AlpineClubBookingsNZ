@@ -94,6 +94,8 @@ interface PrimaryInvoiceReviewWording {
   cancelledWhileRaised?: boolean;
   /** With `cancelledBeforeFound` or `cancelledWhileRaised`: the card money the club still holds for the booking, which belongs on that invoice. */
   keptCardCents?: number;
+  /** With `cancelledWhileRaised`: the account credit the club kept, which the app will not allocate to that invoice itself. */
+  keptCreditCents?: number;
   cardPaymentWrite?: CardPaymentWrite;
   /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
   notCountedAsCardMoney?: boolean;
@@ -137,10 +139,20 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
     return `The booking of ${reference} was cancelled, and its primary Xero invoice was too small to hold all of its card money: ${amount} is not on it. Either that much was refunded for a change made before the invoice, and then a refund credit note in Xero may take it out although it never went in, or more was paid for a change made while the invoice was being raised. Compare the card payments and refunds in Stripe with the payments on this booking's invoice, receipts and credit notes in Xero, and put the ${amount} right there. Then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledWhileRaised) {
-    const cancelled = `The booking of ${reference} was cancelled while its primary Xero invoice was being raised, so the cancellation found no invoice to clear. The invoice is now in Xero with ${amount} still due, and nothing more is owed on the booking.`;
-    if (!input.keptCardCents) return `${cancelled} Void the invoice if nothing is paid on it; otherwise credit the ${amount}. Then choose Resolve (fixed in Xero).`;
+    const cancelled = `The booking of ${reference} was cancelled before the app had finished raising its primary Xero invoice, so the cancellation found no invoice to clear. The invoice is now in Xero with ${amount} still due, and nothing more is owed on the booking.`;
+    const dueCents = Math.abs(input.gapCents);
+    const allocateCents = Math.min(input.keptCreditCents ?? 0, dueCents);
+    if (!input.keptCardCents && allocateCents === 0) return `${cancelled} Void the invoice if nothing is paid on it; otherwise credit the ${amount}. Then choose Resolve (fixed in Xero).`;
     const payment = input.cardPaymentWrite === "failed" ? " Its card payment is not confirmed yet: press Retry on this invoice's own operation first." : "";
-    return `${cancelled} The club kept ${formatCents(input.keptCardCents, format)} of the card payment, and that money belongs on this invoice, so do not void it.${payment} Credit the ${amount} in Xero, then choose Resolve (fixed in Xero).`;
+    const kept = [
+      input.keptCardCents ? `${formatCents(input.keptCardCents, format)} of the card payment` : null,
+      allocateCents > 0 ? `${formatCents(input.keptCreditCents!, format)} of the account credit that paid for it` : null,
+    ].filter(Boolean).join(" and ");
+    const allocated = formatCents(allocateCents, format);
+    const allocate = allocateCents > 0 ? ` In Xero, allocate ${allocated} to this invoice from the member's own credit note; if they have none with that much left, raise one for it first.` : "";
+    const restCents = dueCents - allocateCents;
+    const credit = restCents === 0 ? "" : allocateCents > 0 ? ` Then credit the other ${formatCents(restCents, format)}, which the member does not owe.` : ` Credit the ${amount} in Xero.`;
+    return `${cancelled} The club kept ${kept}, and that money belongs on this invoice, so do not void it.${payment}${allocate}${credit} Then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound && input.keptCardCents) {
     const kept = formatCents(input.keptCardCents, format);

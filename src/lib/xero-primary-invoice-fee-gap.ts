@@ -51,22 +51,15 @@ import {
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
-import {
-  capturesRecordedAtLink,
-  PRIMARY_INVOICE_FEE_AT_LINK_KEY,
-  type PrimaryInvoiceBilledFee,
-  type PrimaryInvoiceFeeAtLink,
-} from "@/lib/xero-primary-invoice-fee-at-link";
-import {
-  CHANGE_FEE_LINE_DESCRIPTION,
-  invoiceLineItemsTotalCents,
-} from "@/lib/xero-modification-line-items";
-import { unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
+import { capturesRecordedAtLink, PRIMARY_INVOICE_FEE_AT_LINK_KEY, type PrimaryInvoiceBilledFee, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { appliedCreditSettledByCancel, unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
 import { isCreditOnlyCardPayment } from "@/lib/credit-only-card-payment";
 import { enqueueXeroSupplementaryInvoiceOperation, lockSupplementaryInvoiceAnchors } from "@/lib/xero-supplementary-invoice-enqueue";
 import { readPrimaryInvoiceGapCash } from "@/lib/xero-primary-invoice-gap-cash";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
 import { sanitizeForJson } from "@/lib/xero-sync";
+import { linkSaveFailure } from "@/lib/xero-unrecorded-booking-invoice";
 
 /** The change fee an invoice's lines bill: its change-fee lines, as Xero adds them. */
 export function billedChangeFeeCents(lineItems: ReadonlyArray<LineItem>): number {
@@ -122,15 +115,17 @@ export function cardSettleAllocatesAppliedCredit(payment: CardSettlePayment): bo
  * the card settle will allocate against the primary invoice — the allocation
  * engine's OWN figure (`unallocatedAppliedCents`, from the ledger), behind the
  * settle's gate. The primary payment's cash cap reads this, so the cap and the
- * allocation read one source and the allocation always fits.
+ * allocation read one source and the allocation always fits. Zero once a cancel
+ * settled the credit (ALP-1294): the engine then plans none, so it stays due.
  */
 export async function cardSettleAppliedCreditCents(
   bookingId: string,
   payment: CardSettlePayment,
-  db: Pick<Prisma.TransactionClient, "memberCredit"> = prisma,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<number> {
   if (!cardSettleAllocatesAppliedCredit(payment)) return 0;
-  return unallocatedAppliedCents(bookingId, db);
+  const cents = await unallocatedAppliedCents(bookingId, db);
+  return cents > 0 && (await appliedCreditSettledByCancel(bookingId, db)) ? 0 : cents;
 }
 
 /**
@@ -252,7 +247,8 @@ interface PrimaryInvoiceLinkInput {
  * the last, a Retry finds the invoice on the row (`xero-booking-invoice-mark.ts`).
  */
 export async function persistPrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
-  return retryOnContention(() => savePrimaryInvoiceLink(input), (error, attempt) => logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)"));
+  return retryOnContention(() => savePrimaryInvoiceLink(input), (error, attempt) => logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)"))
+    .catch((error: unknown) => Promise.reject(linkSaveFailure(error, input.billed.xeroInvoiceId, input.xeroInvoiceNumber)));
 }
 
 function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {

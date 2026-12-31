@@ -6190,8 +6190,10 @@ a booking's own invoice, answered (ALP-1294) -> still RUNNING, the invoice named
   still naming it, and its next run links that invoice and sends none. The id not
   written -> FAILED, XERO_WRITE_UNANSWERED, before any payment or email
 a booking's own invoice, the booking cancelled before it was sent and nothing
-  captured settled by the cancel (`INV-PAY-193`) -> CANCELLED
-  (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry
+  captured settled by the cancel (`INV-PAY-194`) -> CANCELLED
+  (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry; paid wholly
+  with account credit, all of it given back -> CANCELLED
+  (`cancelled-booking-credit-given-back`)
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
   allocation makes the note once on its next run

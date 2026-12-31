@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   upsertLink: vi.fn(),
   reconcile: vi.fn(),
   review: vi.fn(),
+  keptCredit: vi.fn(),
   unsettled: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: m.operation, xeroObjectLink: m.link } }));
@@ -31,6 +32,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), upsertXeroObjectLink: m.upsertLink }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: m.review }));
+vi.mock("@/lib/xero-cancelled-booking-credit", () => ({ keptCreditLeftToAllocateCents: m.keptCredit }));
 vi.mock("@/lib/xero-unanswered-write", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-unanswered-write")), firstUnsettledUnansweredCreate: m.unsettled }));
 
 import type { Prisma } from "@prisma/client";
@@ -196,9 +198,11 @@ describe("the invoice an officer named for a booking", () => {
       expect(saved.foundCancelled).toBe(true);
       expect(m.review).not.toHaveBeenCalled();
       stillDueCents.mockResolvedValueOnce(3_750);
+      m.keptCredit.mockResolvedValueOnce(1_250);
       await saved.raiseTasks(tx, { ...AT_LINK, bookingCancelledAtLink: true });
       expect(stillDueCents).toHaveBeenLastCalledWith(tx);
-      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "OVERBILLED", gapCents: -3_750, cancelledWhileRaised: true }), within]]);
+      expect(m.keptCredit).toHaveBeenLastCalledWith("booking_1", tx);
+      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "OVERBILLED", gapCents: -3_750, cancelledWhileRaised: true, keptCreditCents: 1_250 }), within]]);
       expect(m.review.mock.calls[0]![0]).not.toHaveProperty("cancelledBeforeFound");
     });
 
