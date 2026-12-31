@@ -79,7 +79,8 @@ or replace a nominator. Money is in integer cents (shown in the club's currency)
    of blocking issues.
 4. In the amber **joining fee** block choose **Raise joining fee invoice** (with
    an optional **Amount override** and **Narration override**) or **Do not
-   raise invoice** (with a required reason). A mapped applicant defaults to
+   raise invoice** (with a required reason). The choice also decides whether the
+   fee is recorded as owed, so when a fee is due choose **Raise joining fee invoice**, even with Xero off. A mapped applicant defaults to
    *skip*.
 5. Click **Approve**. Because the applicant's email is on file, a dialog asks
    **Approve without emailing** or **Approve and email applicant** — the
@@ -103,7 +104,7 @@ This is a review queue, not a settings page. The per-review inputs:
 | Committee notes | Free-text decision context stored on the application | Up to 4000 characters |
 | Create new / Map to existing (per person) | Whether approval creates a member or overwrites an existing one | Mapping overwrites name, DOB, phone, and both addresses; the applicant also overwrites email + age tier |
 | Preview mapping | Shows the field-by-field diff and validates the mapping | Required before approving anything mapped; a stale preview must be re-run |
-| Raise joining fee invoice / Do not raise | Whether approval invoices the joining fee | Amount override is integer cents (blank = configured amount); a skip reason is 3–500 chars |
+| Raise joining fee invoice / Do not raise | Whether approval charges the joining fee: it is recorded as owed, and invoiced if Xero is on | Amount override is integer cents (blank = configured amount); a skip reason is 3–500 chars |
 | Notify choice (approve/reject) | Whether the applicant is emailed | Recorded in the audit log either way |
 
 The approval mapping is bound to a signed preview token and re-validated under a

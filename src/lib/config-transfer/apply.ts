@@ -21,6 +21,7 @@ import {
   clearStaleNotRequiredRows,
   clearedRowsAuditMetadata,
 } from "@/lib/member-subscription-defaults";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS } from "@/lib/subscription-billing-season-lock";
 import { readBundle, sha256Hex, type ReadBundleResult } from "./bundle";
 import { buildImportPlanFromParsed, CATEGORY_IMPORTERS } from "./import";
@@ -535,10 +536,11 @@ async function clearStaleRowsAfterImport(
     const seasonYear = clubSeasonYear(zone, undefined, yearEndMonth);
     attemptedSeasonYear = seasonYear;
     const today = clubToday(zone);
+    const journal = await resolveSubscriptionMoneyPostingContext({ zone });
     // The clear-up waits on the billing season key, which a confirm may hold
     // for its whole budget.
     const clearUp = await prisma.$transaction(
-      (tx) => clearStaleNotRequiredRows(tx, seasonYear, yearEndMonth, today),
+      (tx) => clearStaleNotRequiredRows(tx, journal, { seasonYear, yearEndMonth, today, actorMemberId: input.actorMemberId }),
       { timeout: SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS },
     );
     ran = { seasonYear, clearUp };

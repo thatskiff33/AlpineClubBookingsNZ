@@ -168,6 +168,9 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   // #4516 (M4d): the organisation's late cash is a hand-back debt; here, that the delivery asks for it.
   postHandBackObligation: receiptDoors.postHandBackObligation,
 }));
+// #4519: what a subscription invoice's payments post runs on PostgreSQL (`subscription-journal-writers.realdb.test.ts`).
+const subscriptionReceipts = vi.hoisted(() => ({ recordSubscriptionInvoicePayments: vi.fn(async () => {}) }));
+vi.mock("@/lib/subscription-xero-receipts", () => subscriptionReceipts);
 // #4370: the failed-later recount reads in one read-only snapshot; here it
 // runs on the mocked client, and against a real database in
 // xero-recount-failed-later-refund.realdb.test.ts.

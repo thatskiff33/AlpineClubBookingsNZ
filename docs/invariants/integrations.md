@@ -966,33 +966,35 @@ Pinned by `unrecognised-stripe-payment.test.ts`, `unrecognised-stripe-payment-em
 
 ### INV-INT-040
 
-While the effective `xeroIntegration` module is off, no subscription or
-joining-fee invoice work is written. The Xero worker skips every task then, so
-work written would wait and go out unchecked the day Xero comes back.
+While the effective `xeroIntegration` module is off, confirming subscription
+bills makes app-only charges, and no subscription or joining-fee invoice work is
+written (owner decision, 31 Dec 2026, #4519). The Xero worker skips every task
+then, so work written would go out unchecked the day Xero comes back.
 
 - **One guard.** `isXeroInvoicingEnabled` (`xero-invoicing-guard.ts`) reads the
   same effective module state as the Xero cron; an unreadable settings row reads
   as off. A missing account mapping is not a stand-in.
-- **Refused before anything is frozen.** The Subscriptions screen's annual
-  batch and charge retry, and the Xero Operations retry of a subscription
-  invoice, answer 409 with one plain message.
-  `enqueueMembershipSubscriptionChargeOperation` refuses for any other caller.
-  A switch-off racing a confirm that passed the check leaves its charges
-  committed; the confirm answers 200 and says they wait for Xero.
-- **Approval still succeeds.** It creates no subscription charge and no
-  joining-fee outbox row (the fee is SKIPPED and audited), and warns the
-  officer to bill anything owed outside the app.
-- **Work already waiting is shown, not changed.** The screen counts the
-  season's QUEUED, PROCESSING and INVOICE_CREATED charges and tells the officer
-  to mark paid members first: a paid member's charge not yet invoiced is then
-  held as CONFLICT, not invoiced.
-- **No new lock.** Each check is a read before any write (`INV-LOCK-001`), with
-  no new key or order (`INV-LOCK-002`) and no new site (`INV-LOCK-003`).
+- **App-only is for good.** A charge confirmed or approved while Xero is off is
+  written with `appOnly` and never gets a Xero invoice, then or once Xero is on.
+  The database refuses it an invoice id, and every sender leaves it alone.
+- **The officer is told first.** The screen says so before the confirm and in its
+  answer. The preview's token carries the mode, so a switch between preview and
+  confirm refuses as changed.
+- **Retries stay refused.** The screen's charge retry and the Xero Operations
+  retry answer 409. A switch-off racing a confirm made with Xero on leaves its
+  charges committed; the confirm answers 200 and says they wait for Xero.
+- **Approval still succeeds.** It makes the app-only charge and records the
+  joining fee as owed (`INV-MONEY-060`), writes no invoice row, and warns the
+  officer.
+- **Age-group adjustments wait.** None is raised while Xero is off.
+- **Work already waiting is shown, not changed.** The screen counts the season's
+  QUEUED, PROCESSING and INVOICE_CREATED charges that are not app-only, and tells
+  the officer to mark paid members first.
 
-Pinned by `xero-invoicing-guard.test.ts`, the subscription-billing `route.test.ts`
-("#4986"), `membership-nomination.test.ts`, `membership-subscription-billing.test.ts`,
-`xero-operation-retry.test.ts`, `xero-subscription-invoices.test.ts` and
-`subscription-billing-panel.test.tsx`.
+Pinned by `xero-invoicing-guard.test.ts`, the subscription-billing `route.test.ts`,
+`membership-nomination.test.ts`, `membership-subscription-confirmation.test.ts`,
+`xero-operation-retry.test.ts`, `subscription-billing-panel.test.tsx` and
+`subscription-journal-writers.realdb.test.ts`.
 
 ## A PENDING outbox row holds a request the outbox can send (#5228)
 

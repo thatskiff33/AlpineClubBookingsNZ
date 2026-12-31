@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// #4519: the charge rows and the journal are proved on PostgreSQL (`subscription-journal-writers.realdb.test.ts`).
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+vi.mock("@/lib/subscription-journal-postings", () => ({
+  lockSeasonChargesOfMembers: vi.fn(async () => []),
+  reverseUnsettledSubscriptionReceipts: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {},
 }));

@@ -49,6 +49,8 @@ vi.mock("@/lib/member-subscription-defaults", async (importOriginal) => ({
   ).clearedRowsAuditMetadata,
   clearStaleNotRequiredRows: mocks.clearStale,
 }));
+// #4519: the clear-up may take a family's receipt back, so the save resolves the journal's context first.
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 
 // ALP-1037: the save's season is resolved by the REAL precedence (override, else
 // Xero, else March), so only the Xero read is stubbed.
@@ -70,6 +72,8 @@ import {
   SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
 } from "@/lib/subscription-billing-season-lock";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { TEST_JOURNAL } from "./support/subscription-doors-double";
 
 const session = {
   user: {
@@ -125,7 +129,7 @@ function setUpMocks() {
   mocks.lockRule.mockImplementation(async () => {
     mocks.order.push("rule-lock");
   });
-  mocks.clearStale.mockImplementation(async (_tx: unknown, seasonYear: number) => {
+  mocks.clearStale.mockImplementation(async (_tx: unknown, _journal: unknown, { seasonYear }: { seasonYear: number }) => {
     mocks.order.push(`clear:${seasonYear}`);
     return { clearedCount: 3, clearedMemberIds: ["m1", "m2", "m3"] };
   });
@@ -357,6 +361,13 @@ describe("membership lockout settings route: the subscription liability rule (#5
     // upsert, so the save never holds it while waiting on the settings row.
     expect(mocks.order).toEqual(["lock:2026", "upsert", "clear:2026"]);
     expect(mocks.lockRule).not.toHaveBeenCalled();
+    // #4519: the journal's context is read before the transaction (`INV-LOCK-004`), and the officer is the actor.
+    expect(vi.mocked(resolveSubscriptionMoneyPostingContext).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.transaction.mock.invocationCallOrder[0]!,
+    );
+    expect(mocks.clearStale).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), TEST_JOURNAL, expect.objectContaining({ seasonYear: 2026, actorMemberId: "admin-1" }),
+    );
     // The save waits on the season key, which a billing confirm may hold for
     // its whole budget, so its transaction outlasts confirm's (P2028 otherwise).
     expect(mocks.transaction.mock.calls[0]?.[1]).toEqual({
@@ -450,7 +461,7 @@ describe("membership lockout settings route: who may choose the liability rule (
       committedRow = { ...committedRow, ...args.update };
       return committedRow;
     });
-    mocks.clearStale.mockImplementation(async (_tx: unknown, seasonYear: number) => {
+    mocks.clearStale.mockImplementation(async (_tx: unknown, _journal: unknown, { seasonYear }: { seasonYear: number }) => {
       mocks.order.push(`clear:${seasonYear}`);
       rowAtClearUp = { ...committedRow };
       return { clearedCount: 0, clearedMemberIds: [] };
@@ -551,7 +562,7 @@ describe("membership lockout settings route: a year-end change moves the clear-u
       ...args.update,
     }));
     mocks.clearStale.mockImplementation(
-      async (_tx: unknown, seasonYear: number, yearEndMonth: number) => {
+      async (_tx: unknown, _journal: unknown, { seasonYear, yearEndMonth }: { seasonYear: number; yearEndMonth: number }) => {
         mocks.order.push(`clear:${seasonYear}/${yearEndMonth}`);
         return { clearedCount: 0, clearedMemberIds: [] };
       },

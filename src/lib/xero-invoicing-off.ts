@@ -6,12 +6,23 @@
  */
 
 /**
- * Every subscription-invoice refusal and the approval warning use this one
- * message. Worded "any … owed" because an approval warns before knowing whether
- * the new member owes a subscription at all.
+ * The refusal of work that can only be done in Xero: retrying a charge's invoice
+ * from the Subscriptions page or from Xero Operations. Confirming is not refused
+ * (#4519): it bills in the app only.
  */
 export const SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE =
-  "Subscription invoicing is off because Xero is not enabled. Bill any subscription owed outside the app.";
+  "Subscription invoicing is off because Xero is not enabled, so there is no invoice work to retry.";
+
+/**
+ * #4519 (owner decision, 31 Dec 2026): what confirming does while Xero is off.
+ * Shown above the preview, in the confirm dialog and in the confirm's answer.
+ */
+export const SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE =
+  "Xero is not enabled, so these charges are billed in the app only. No Xero invoice is made or emailed for them, now or if Xero is switched on later.";
+
+/** The approval's note to the officer, only when it raised an app-only charge. */
+export const SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE =
+  "Xero is not enabled, so the new subscription charge is billed in the app only. No Xero invoice will be made for it. Tell the member what they owe, and record the payment with Mark as paid (manual). For a family charge, mark every member it covers.";
 
 /**
  * The annual-batch confirm's answer when Xero was switched off after its entry
@@ -37,15 +48,16 @@ export class XeroInvoicingOffError extends Error {
 
 /**
  * The joining-fee counterpart, raised on application approval. Conditional,
- * because the approval does not know whether a fee applies (an exempt
- * organisation, or no fee configured, owes none).
+ * because the approval's note does not say whether a fee applies (an exempt
+ * organisation, or no fee configured, owes none). The app keeps a record of the
+ * fee owed (#4519) but cannot invoice it or take its payment yet.
  */
 export const JOINING_FEE_INVOICING_XERO_OFF_MESSAGE =
   "Joining-fee invoicing is off because Xero is not enabled. If a joining fee applies, invoice it outside the app.";
 
 /**
  * The preview exception raised when the subscriptionIncome mapping is not set.
- * With Xero off it is not the reason nothing can be invoiced, so the panel
- * hides it behind the message above rather than pointing at a hidden screen.
+ * With Xero off no mapping is needed, so a preview never raises it and the panel
+ * hides one saved earlier rather than pointing at a hidden screen.
  */
 export const MISSING_XERO_ACCOUNT_MAPPING_CODE = "MISSING_XERO_ACCOUNT_MAPPING";

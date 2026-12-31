@@ -4,6 +4,8 @@ import { clubTime } from "@/lib/club-time/server";
 import { addCalendarDays, dateOnlyInstantOf } from "@/lib/club-time";
 import { addUtcYears } from "@/lib/retention-calendar";
 import { getMemberCreditBalance } from "@/lib/member-credit";
+import { readSubscriptionHeldCents } from "@/lib/member-money";
+import { SETTLED_SUBSCRIPTION_STATUSES } from "@/lib/subscription-charge-already-paid";
 import { hasMemberContactChangeMergeBlocker } from "@/lib/xero-contact-create-recovery";
 import { buildAdditionalOwedWhere } from "@/lib/unpaid-finished-stays";
 import { ADDITIONAL_ASK_RETIRED_BOOKING_STATUSES } from "@/lib/additional-payment-chase";
@@ -30,9 +32,15 @@ export async function privacyRetentionSelection(settings: PrivacyRetentionSettin
   };
 }
 
+/** #4519: cash recorded on one of their subscription charges that pays nothing, held for them until it is sorted out. */
+async function holdsSubscriptionCash(db: RetentionDb, memberId: string): Promise<boolean> {
+  const charges = await db.membershipSubscriptionCharge.findMany({ where: { recipientMemberId: memberId }, select: { id: true } });
+  return (await readSubscriptionHeldCents(db, charges.map((charge) => charge.id))).size > 0;
+}
+
 /** Block on present obligations, never on settled financial history. */
 export async function formerMemberRetentionBlockers(db: RetentionDb, memberId: string): Promise<string[]> {
-  const [family, legacyFamily, bookings, subscriptions, charges, credit, refunds, contact] = await Promise.all([
+  const [family, legacyFamily, bookings, subscriptions, charges, heldCash, credit, refunds, contact] = await Promise.all([
     db.familyGroupMember.count({ where: { memberId } }),
     db.member.count({ where: { id: memberId, OR: [{ familyGroupId: { not: null } }, { billingFamilyGroupId: { not: null } }] } }),
     db.booking.count({ where: {
@@ -49,7 +57,10 @@ export async function formerMemberRetentionBlockers(db: RetentionDb, memberId: s
       ] }],
     } }),
     db.memberSubscription.count({ where: { memberId, status: { in: ["UNPAID", "OVERDUE"] } } }),
-    db.membershipSubscriptionCharge.count({ where: { recipientMemberId: memberId, status: { in: ["QUEUED", "PROCESSING", "CONFLICT", "EMAIL_FAILED"] } } }),
+    db.membershipSubscriptionCharge.count({ where: { recipientMemberId: memberId, status: { in: ["QUEUED", "PROCESSING", "CONFLICT", "EMAIL_FAILED"] },
+      // #4519: a charge billed in the app only never leaves QUEUED, so it is open while someone it covers has still to pay.
+      OR: [{ appOnly: false }, { coverage: { some: { releasedAt: null, subscription: { status: { notIn: [...SETTLED_SUBSCRIPTION_STATUSES] } } } } }] } }),
+    holdsSubscriptionCash(db, memberId),
     getMemberCreditBalance(memberId, db),
     db.refundRequest.count({ where: { memberId, status: "PENDING" } }),
     hasMemberContactChangeMergeBlocker(memberId, db),
@@ -57,7 +68,7 @@ export async function formerMemberRetentionBlockers(db: RetentionDb, memberId: s
   return [
     ...(family || legacyFamily ? ["active family group"] : []),
     ...(bookings ? ["open booking or booking money"] : []),
-    ...(subscriptions || charges || credit !== 0 || refunds ? ["open money"] : []),
+    ...(subscriptions || charges || heldCash || credit !== 0 || refunds ? ["open money"] : []),
     ...(contact ? ["unresolved Xero contact operation"] : []),
   ];
 }

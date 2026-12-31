@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock } = vi.hoisted(() => ({
+const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock, joiningFeeMock } = vi.hoisted(() => ({
   prismaMock: {
     member: {
       // #5190 PR 3: approval stamps Joined Date on members who have none.
@@ -65,6 +65,10 @@ const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock
       skipped: 0,
     }),
   },
+  joiningFeeMock: {
+    resolveJoiningFeeCharge: vi.fn(async () => ({ kind: "owed", feeAmountCents: 2_300, category: "ADULT", itemCode: null })),
+    postJoiningFeeCharge: vi.fn(async () => undefined),
+  },
   subscriptionBillingMock: {
     queueApprovedMembershipSubscriptionCharges: vi.fn().mockResolvedValue({ chargeIds: ["charge-1"], exceptionCount: 0 }),
   },
@@ -89,6 +93,9 @@ vi.mock("@/lib/xero-contacts", () => ({ findOrCreateXeroContact: xeroMock.findOr
 
 vi.mock("@/lib/xero-operation-outbox", () => xeroOutboxMock);
 vi.mock("@/lib/membership-subscription-billing", () => subscriptionBillingMock);
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+// #4519: what the fee comes to is `joining-fee-charge.test.ts`'s; here, that the approval resolves it once and records it.
+vi.mock("@/lib/joining-fee-charge", () => joiningFeeMock);
 
 vi.mock("@/lib/logger", () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -135,8 +142,11 @@ import { logAudit } from "@/lib/audit";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
 import {
   JOINING_FEE_INVOICING_XERO_OFF_MESSAGE,
-  SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
+  SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE,
 } from "@/lib/xero-invoicing-off";
+import { TEST_JOURNAL } from "./support/subscription-doors-double";
+
+const JOINING_FEE = { kind: "owed", feeAmountCents: 2_300, category: "ADULT", itemCode: null };
 import { hashActionToken } from "@/lib/action-tokens";
 import { FAMILY_LINK_GENERATION_LIMIT_ERROR } from "@/lib/member-family-link-depth";
 import {
@@ -860,8 +870,12 @@ describe("membership nomination workflow", () => {
       createdByMemberId: "admin-1",
       seasonYear: 2026,
       asOf: new Date("2026-07-01T00:00:00.000Z"),
+      // #4519: the fee as this transaction resolved it, the same answer the journal records.
+      fee: JOINING_FEE,
       store: tx,
     });
+    expect(joiningFeeMock.resolveJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith("member-1", { store: tx, amountCents: null, seasonYear: 2026, asOf: new Date("2026-07-01T00:00:00.000Z") });
+    expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: "member-1", fee: JOINING_FEE, actorMemberId: "admin-1" });
     expect(sendMembershipApplicationApprovedEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         email: "jane@test.com",
@@ -1188,11 +1202,11 @@ describe("membership nomination workflow", () => {
       },
     };
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(tx));
-    // queueApproved's own Xero-off early return is pinned in its service test.
+    // queueApproved's own app-only billing is pinned in its service test.
     subscriptionBillingMock.queueApprovedMembershipSubscriptionCharges.mockResolvedValue({
       chargeIds: [],
       exceptionCount: 0,
-      xeroInvoicingOff: true,
+      billedInAppOnly: true,
     });
 
     setXeroInvoicingEnabled(false);
@@ -1201,11 +1215,13 @@ describe("membership nomination workflow", () => {
 
       expect(result.warnings).toEqual(
         expect.arrayContaining([
-          SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
+          SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE,
           JOINING_FEE_INVOICING_XERO_OFF_MESSAGE,
         ])
       );
       expect(result.warnings).not.toContain("0 membership subscription billing exceptions require Finance review");
+      // #4519: owed all the same, in the approval's own transaction.
+      expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: expect.any(String), fee: JOINING_FEE, actorMemberId: "admin-1" });
       expect(enqueueXeroEntranceFeeInvoiceOperation).not.toHaveBeenCalled();
       expect(xeroOutboxMock.processQueuedXeroOutboxOperations).not.toHaveBeenCalled();
       expect(logAudit).toHaveBeenCalledWith(
@@ -1318,6 +1334,8 @@ describe("membership nomination workflow", () => {
       "Committee approved"
     );
 
+    // #4519: the invoice could not be queued; the fee is owed and recorded regardless.
+    expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledTimes(1);
     expect(result.warnings).toEqual([
       "Xero contact sync failed for member member-1",
       "1 membership subscription billing exception requires Finance review",

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   subscriptionFindUnique: vi.fn(),
   subscriptionFindFirst: vi.fn(),
   subscriptionFindMany: vi.fn(),
+  subscriptionCount: vi.fn(async () => 0),
   subscriptionUpsert: vi.fn(),
   subscriptionUpdateMany: vi.fn(),
   subscriptionCreateMany: vi.fn(),
@@ -29,6 +30,11 @@ const mocks = vi.hoisted(() => ({
   settleHostingCoverage: vi.fn().mockResolvedValue(undefined),
 }));
 
+// #4519: which receipts each reverses is proved on PostgreSQL; here, when the sync asks for it.
+const receiptMocks = vi.hoisted(() => ({ record: vi.fn(async (_input: unknown) => undefined), settle: vi.fn(async (..._args: unknown[]) => undefined), unsettle: vi.fn(async (..._args: unknown[]) => undefined) }));
+vi.mock("@/lib/subscription-xero-receipts", async (importOriginal) => ({ ...(await importOriginal<object>()), recordSubscriptionInvoicePayments: receiptMocks.record }));
+vi.mock("@/lib/subscription-journal-postings", async (importOriginal) => ({ ...(await importOriginal<object>()), postManualSubscriptionReceiptWhenSettled: receiptMocks.settle, reverseUnsettledSubscriptionReceipts: receiptMocks.unsettle }));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: { findUnique: mocks.memberFindUnique, findMany: mocks.memberFindMany },
@@ -48,7 +54,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: mocks.coverageFindFirst,
       updateMany: mocks.coverageUpdateMany,
     },
-    membershipSubscriptionCharge: { updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
+    membershipSubscriptionCharge: { findUnique: vi.fn(async () => null), updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
     // #5190 PR 3: the sweep maps top-up invoices to their adjustments; none here.
     memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(async () => []) },
     // #5190: the sync reads the liability rule strictly; no row is NOT_CHOSEN.
@@ -79,6 +85,8 @@ vi.mock("@/lib/xero-sync", () => ({
   completeXeroSyncOperation: mocks.completeOperation,
   failXeroSyncOperation: vi.fn(),
 }));
+// #4519: the journal's postings run on PostgreSQL (`subscription-journal-writers.realdb.test.ts`).
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
@@ -102,9 +110,12 @@ import {
   flushMemberSubscriptionHistory,
   refreshAllMembershipStatuses,
 } from "@/lib/xero-membership-sync";
+import { lockSubscriptionCharges, reverseSubscriptionManualReceipt } from "./support/subscription-doors-double";
 
 describe("membership charge reconciliation", () => {
   beforeEach(() => {
+    receiptMocks.record.mockClear();
+    receiptMocks.settle.mockClear();
     vi.clearAllMocks();
     mocks.memberFindUnique.mockResolvedValue({
       id: "family-member-2",
@@ -140,11 +151,12 @@ describe("membership charge reconciliation", () => {
     // pass a tx client exposing the delegates it writes.
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback({
       $executeRaw: vi.fn(),
-      membershipSubscriptionChargeCoverage: { findFirst: mocks.coverageFindFirst, updateMany: mocks.coverageUpdateMany },
+      membershipSubscriptionChargeCoverage: { findFirst: mocks.coverageFindFirst, findMany: vi.fn(async () => [{ chargeId: "charge-1" }]), updateMany: mocks.coverageUpdateMany },
       membershipSubscriptionCharge: { updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
     // #5190 PR 3: the sweep maps top-up invoices to their adjustments; none here.
     memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(async () => []) },
       memberSubscription: {
+        count: mocks.subscriptionCount,
         findUnique: mocks.subscriptionFindUnique,
         findMany: vi.fn(async () => []),
         upsert: mocks.subscriptionUpsert,
@@ -222,6 +234,9 @@ describe("membership charge reconciliation", () => {
     const result = await checkMembershipStatus("family-member-2", 2026);
 
     expect(result.status).toBe("NOT_INVOICED");
+    // #4519: the invoice's payments come out of the journal before its season can be billed again.
+    expect(receiptMocks.record).toHaveBeenCalledExactlyOnceWith({ tenantId: expect.any(String), invoice: expect.objectContaining({ invoiceID: "invoice-void", status: Invoice.StatusEnum.VOIDED }) });
+    expect(receiptMocks.record.mock.invocationCallOrder[0]).toBeLessThan(mocks.coverageUpdateMany.mock.invocationCallOrder[0]!);
     // Coverage claim released, not deleted.
     expect(mocks.coverageUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "cov-void", releasedAt: null },
@@ -305,6 +320,46 @@ describe("membership charge reconciliation", () => {
     );
   });
 
+  it("takes the hand-recorded cash out with the mark it clears, holding the charges before the subscription's row (#4519)", async () => {
+    mocks.subscriptionCount.mockResolvedValueOnce(1);
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(reverseSubscriptionManualReceipt.mock.calls.map((call) => call[2])).toEqual([{ chargeId: "charge-1", actorMemberId: null }]);
+    expect(lockSubscriptionCharges.mock.invocationCallOrder[0]).toBeLessThan(mocks.subscriptionUpsert.mock.invocationCallOrder[0]!);
+  });
+
+  it("reverses nothing where no payment was recorded by hand (#4519)", async () => {
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(reverseSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+
+  it("keeps a voided bill's season held when its payments could not be taken out (#4519)", async () => {
+    mocks.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-family", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.VOIDED }] } });
+    receiptMocks.record.mockRejectedValueOnce(new Error("the journal refused"));
+    await expect(checkMembershipStatus("family-member-2", 2026)).rejects.toThrow("the journal refused");
+    expect(mocks.coverageUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("asks whether a family's marked cash can now be recorded once this member reads PAID, holding the charges, and not before (#4519)", async () => {
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.settle).not.toHaveBeenCalled();
+    mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-2", status: "PAID" });
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.settle).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { subscriptionId: "subscription-2", heldChargeIds: ["charge-1"], marking: false });
+  });
+
+  it.each<[string, () => void, () => { mock: { invocationCallOrder: number[] } }]>([
+    ["reads unpaid on an invoice", () => {}, () => mocks.subscriptionUpsert],
+    ["has no invoice in Xero any more", () => { mocks.getInvoice.mockResolvedValue({ body: { invoices: [] } }); }, () => mocks.subscriptionUpdateMany],
+    ["has their invoice voided", () => { mocks.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-family", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.VOIDED }] } }); }, () => mocks.subscriptionUpdateMany],
+  ])("asks whether a family's marked cash still stands once this member %s, holding the charges first (#4519)", async (_name, given, write) => {
+    given();
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.unsettle).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { heldChargeIds: ["charge-1"], actorMemberId: null });
+    expect(lockSubscriptionCharges.mock.invocationCallOrder[0]).toBeLessThan(write().mock.invocationCallOrder[0]!);
+    expect(write().mock.invocationCallOrder[0]).toBeLessThan(receiptMocks.unsettle.mock.invocationCallOrder[0]!);
+  });
+
   it("preserves a manual mark-paid that lands mid-sync instead of blind-writing NOT_INVOICED (#1944)", async () => {
     // At the guard read the row is not yet manually paid…
     mocks.subscriptionFindUnique
@@ -326,6 +381,7 @@ describe("membership charge reconciliation", () => {
         paidAt: null,
         chargeCoverage: [{ charge: { xeroInvoiceId: "invoice-family" } }],
       })
+      .mockResolvedValueOnce({ id: "sub-mid" })
       // …after the write fence skips the row, the surviving read shows the
       // manual PAID that a treasurer recorded during the Xero round-trips.
       .mockResolvedValueOnce({

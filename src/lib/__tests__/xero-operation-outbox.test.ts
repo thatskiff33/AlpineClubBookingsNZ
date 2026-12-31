@@ -50,7 +50,8 @@ const mocks = vi.hoisted(() => ({
   sumCoveredRefundCreditNoteCents: vi.fn(),
   resolveStripeCashRefundEvidence: vi.fn(),
   upsertXeroObjectLink: vi.fn(),
-  getEntranceFeeContext: vi.fn(),
+  getJoiningFeeTerms: vi.fn(),
+  getJoiningFeeItemCode: vi.fn(async (): Promise<string | null> => "EF-ADULT"),
   createUnappliedXeroCreditNote: vi.fn(),
   createUnappliedXeroCreditNoteForModification: vi.fn(),
   allocateCreditNoteToInvoice: vi.fn(),
@@ -288,7 +289,8 @@ vi.mock("@/lib/xero-mappings", () => ({
     category: string,
     amountCents: number
   ) => `member:${memberId}:joining-fee-invoice:${category}:${amountCents}:v2`,
-  getEntranceFeeContext: mocks.getEntranceFeeContext,
+  getJoiningFeeTerms: mocks.getJoiningFeeTerms,
+  getJoiningFeeItemCode: mocks.getJoiningFeeItemCode,
 }));
 
 vi.mock("@/lib/xero-applied-credit-allocation", () => ({
@@ -461,12 +463,9 @@ describe("enqueueXeroEntranceFeeInvoiceOperation", () => {
       xeroRefundCreditNoteId: null,
     });
     mocks.findFirstOperation.mockResolvedValue(null);
-    mocks.getEntranceFeeContext.mockResolvedValue({
+    mocks.getJoiningFeeTerms.mockResolvedValue({
       category: "ADULT",
-      feeMapping: {
-        itemCode: "EF-ADULT",
-        amountCents: 15000,
-      },
+      amountCents: 15000,
     });
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_entrance_1" });
   });
@@ -530,12 +529,9 @@ describe("enqueueXeroEntranceFeeInvoiceOperation", () => {
   });
 
   it("skips queueing when there is no configured entrance fee", async () => {
-    mocks.getEntranceFeeContext.mockResolvedValue({
+    mocks.getJoiningFeeTerms.mockResolvedValue({
       category: "CHILD",
-      feeMapping: {
-        itemCode: null,
-        amountCents: null,
-      },
+      amountCents: null,
     });
 
     await expect(
@@ -3571,10 +3567,7 @@ describe("processQueuedXeroOutboxOperations", () => {
       syncOperation: xeroClaim("op_entrance_1"),
       precomputedEntranceFee: {
         category: "ADULT",
-        feeMapping: {
-          itemCode: "EF-ADULT",
-          amountCents: 15000,
-        },
+        feeMapping: { itemCode: "EF-ADULT", amountCents: 15000 },
       },
     });
   });

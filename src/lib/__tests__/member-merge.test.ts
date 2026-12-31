@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { describeFamilyLinkDrift } from "@/lib/member-merge-refusals";
 import {
   MEMBER_SELF_RELATION_COLUMNS,
-  describeFamilyLinkDrift,
   diffSelfRelationLinkState,
   memberMergeConfirmationPhrase,
   normalizeConfirmationText,

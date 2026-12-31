@@ -168,6 +168,26 @@ export const memberMoneyEventKeys = {
     }
     return key(`refund-successor-close|${reversal}|${tipKey}`);
   },
+  /**
+   * #4519 (M7): R18, once per subscription charge row, posted in the transaction that creates it. A re-bill after a
+   * void is a new charge row, so it has its own key.
+   */
+  subscriptionCharge: (chargeId: string) => key(`subscription-charge:${part(chargeId, "subscription charge id")}`),
+  /** A member the billing run exempts for a season: one ZERO, named by the season row the run gave them. */
+  subscriptionExemption: (subscriptionId: string) => key(`subscription-exemption:${part(subscriptionId, "subscription id")}`),
+  /** R19: once per member, as the member-unique `ENTRANCE_FEE_INVOICE` link allows one joining fee. */
+  joiningFee: (memberId: string) => key(`joining-fee:${part(memberId, "member id")}`),
+  /** R08: the base of one charge's hand-recorded receipts. Unmarked and marked again is a new receipt, named by `memberMoneyChainKey`. */
+  subscriptionManualReceipt: (chargeId: string) => key(`subscription-receipt:${part(chargeId, "subscription charge id")}`),
+  /** R07: one Xero payment, named by its organisation and its own id. */
+  subscriptionXeroReceipt: (tenantId: string, paymentId: string) =>
+    key(`subscription-xero-receipt:${part(tenantId, "Xero tenant id")}:${part(paymentId, "Xero payment id")}`),
+  /** R20: what one participant's approved cancellation let off. */
+  subscriptionCancellation: (participantId: string) => key(`subscription-cancellation:${part(participantId, "cancellation participant id")}`),
+  /** What an age-up credit took off its season invoice (`INV-MONEY-053`). */
+  subscriptionAgeUpCredit: (adjustmentId: string) => key(`subscription-age-up-credit:${part(adjustmentId, "age-up adjustment id")}`),
+  /** The rest of a charge already partly let off, taken out whole by a re-bill or a close; an untouched one is reversed exactly. */
+  subscriptionWithdrawn: (chargeId: string) => key(`subscription-withdrawn:${part(chargeId, "subscription charge id")}`),
   /** An exact whole-batch reversal: the database allows one per journal, so the journal names it. */
   reversal: (journalId: string) => key(`reversal:${part(journalId, "journal id")}`),
 } as const;
