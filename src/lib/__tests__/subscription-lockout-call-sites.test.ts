@@ -293,13 +293,14 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     const source = readRepoFile(
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
     );
-    // The RETURN is what must come first, not the question. That
-    // `draftConfirmationRefusal` refuses a priced draft is pinned in
-    // `issue-2266-draft-review-doors.test.ts`.
+    // The RETURN is what must come first, not the question. That a priced draft
+    // is refused is pinned in `issue-2266-draft-review-doors.test.ts`. The one
+    // priced draft that goes on is being sent to an officer (`INV-HOST-058`),
+    // and the gate's own `confirmsFree` lets it past.
     const refusalQuestion = source.indexOf(
-      "const refusal = draftConfirmationRefusal(booking);",
+      "const refusal = draftConfirmationRefusal(booking) ?? (supervisionReason ? null : pricedDraftRefusal(booking));",
     );
-    const pricedDraftRefusal = source.indexOf(
+    const pricedDraftRefusalReturn = source.indexOf(
       "{ error: refusal.message }, { status: refusal.status }",
       refusalQuestion,
     );
@@ -308,10 +309,13 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     );
 
     expect(refusalQuestion).toBeGreaterThan(-1);
-    expect(pricedDraftRefusal).toBeGreaterThan(-1);
+    expect(pricedDraftRefusalReturn).toBeGreaterThan(-1);
     expect(subscriptionGate).toBeGreaterThan(-1);
+    expect(source).toContain("const confirmsFree = booking.finalPriceCents === 0;");
+    expect(source.slice(subscriptionGate, subscriptionGate + 120)).toContain("confirmsFree &&");
+    expect(source).toContain("if (!isAdmin && confirmsFree) {");
     expect(
-      pricedDraftRefusal,
+      pricedDraftRefusalReturn,
       "INV-LOCKOUT-069 (#2779): the priced-draft hand-off must stay ABOVE the " +
         "HARD_BLOCK refusal, so the refusal only reaches a $0 draft.",
     ).toBeLessThan(subscriptionGate);

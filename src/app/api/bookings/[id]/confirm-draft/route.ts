@@ -7,7 +7,7 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { auth } from "@/lib/auth";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
-import { BookingStatus, type Prisma } from "@prisma/client";
+import { BookingStatus } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
 import {
   acquireLodgeCapacityLock,
@@ -112,9 +112,13 @@ function refusedConfirmResponse(err: unknown, bookingId: string): NextResponse |
   return null;
 }
 
-type ConfirmedDraft = Prisma.BookingGetPayload<{
-  include: { guests: true; member: true; organisation: { select: { name: true; email: true } }; promoRedemptions: { include: { promoCode: true } } };
-}>;
+/** The draft as read before the locks. The owner may be an Organisation; `bookingOwner()` reads both (#3369). */
+const loadDraft = (id: string) =>
+  prisma.booking.findUnique({
+    where: { id },
+    include: { guests: true, member: true, organisation: { select: { name: true, email: true } }, promoRedemptions: { include: { promoCode: true } } },
+  });
+type ConfirmedDraft = NonNullable<Awaited<ReturnType<typeof loadDraft>>>;
 
 /** The confirmation email and the invoice, once a free draft's confirm has committed. */
 function tellAndInvoiceConfirmedDraft(booking: ConfirmedDraft, actorMemberId: string, format: ClubFormat): void {
@@ -195,11 +199,7 @@ export async function POST(
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
 
-  const booking = await prisma.booking.findUnique({
-    where: { id },
-    // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { guests: true, member: true, organisation: { select: { name: true, email: true } }, promoRedemptions: { include: { promoCode: true } } },
-  });
+  const booking = await loadDraft(id);
 
   if (!booking) {
     return NextResponse.json({ error: "Booking not found" }, { status: 404 });

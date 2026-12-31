@@ -43,6 +43,16 @@ vi.mock("@/lib/email/internal", async (importOriginal) => ({
   })),
 }));
 
+const lockout = vi.hoisted(() => ({ mode: null as string | null }));
+vi.mock("@/lib/member-subscription-eligibility", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-subscription-eligibility");
+  const resolveSubscriptionLockoutPolicy = async () => {
+    const policy = await actual.resolveSubscriptionLockoutPolicy();
+    return lockout.mode ? ({ ...policy, mode: lockout.mode } as typeof policy) : policy;
+  };
+  return { ...actual, resolveSubscriptionLockoutPolicy, resolveSubscriptionLockoutMode: async () => (await resolveSubscriptionLockoutPolicy()).mode };
+});
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const PREFIX = "cnc1385";
@@ -298,6 +308,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: BEDS } });
   });
   afterEach(() => {
+    lockout.mode = null;
     resetStripeRaceHooks();
     raceSession.current = null;
   });
@@ -383,6 +394,14 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const row = await draft(GAP, { free: true });
       expect(await confirmDraft(row, { adultSupervisionReason: REASON }, "OFFICER")).toMatchObject({ http: 409, body: { error: "Not enough beds available for your dates." } });
       expect(await read(row)).toMatchObject({ status: "DRAFT", ...NO_REVIEW });
+    });
+
+    it("a member blocked by an unpaid subscription can still send the priced draft they may pay, not confirm a free one", async () => {
+      lockout.mode = "HARD_BLOCK";
+      const body = { adultSupervisionReason: REASON };
+      const [free, priced] = [await draft(GAP, { free: true }), await draft(GAP)];
+      expect(await confirmDraft(free, body)).toMatchObject({ http: 403, body: { error: expect.stringMatching(/subscription/) } });
+      expect(await confirmDraft(priced, body)).toMatchObject({ http: 200, body: { status: "AWAITING_REVIEW" } });
     });
 
     it("a priced one with nobody left uncovered is told to pay, not sent", async () => {

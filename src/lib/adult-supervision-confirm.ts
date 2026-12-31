@@ -104,8 +104,7 @@ export async function approveConfirmGap(
       outcome: "success",
       summary: "Admin approved a child's nights with no adult while confirming the booking",
       details: reason,
-      // The member reads it on their booking as the "Admin note" (`INV-PRIV-018`).
-      memberDisclosure: { visibility: "member-facing", text: reason },
+      memberDisclosure: { visibility: "internal" },
       metadata: { decision: "APPROVED", decidedNights: gap.nights },
     },
     tx,
