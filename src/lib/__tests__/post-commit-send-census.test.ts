@@ -250,11 +250,11 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the alert about invoices the incremental reconciliation could not recount, after reconciling the others.",
   },
-  "src/lib/xero-inbound/credit-note-repairs.ts#repairAccountCreditAllocationBusinessState#notifyXeroSyncError": {
+  "src/lib/xero-inbound/credit-note-repairs.ts#repairAccountCreditAllocationBusinessState#tellOfRefusedAllocationChange": {
     calls: 1,
     after: ["$transaction"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). The refused allocation change (#3792) is not posted, and each later sync of the note computes the refusal and alerts again, so a lost alert waits for the next sync of that note.",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). The refused allocation change (#3792) is not posted, and is told straight after its own booking's commit, before the note's next booking can fail. A stop between that commit and the send loses the alert and its audit row: a later sync finds nothing changed (ALP-1294, INV-PAY-194; the lane's accepted limit, 31 Dec 2026).",
   },
   "src/lib/xero-inbound/credit-note-repairs.ts#repairRefundedPaymentBusinessState#sendLastDecisionFloorAlerts": {
     calls: 1,
