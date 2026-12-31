@@ -5,7 +5,7 @@ import {
   OPEN_INTENT_TRANSACTION_STATUS_LIST,
 } from "@/lib/payment-transaction-status";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { IMMEDIATE_PAYMENT_BOOKING_STATUSES } from "@/lib/booking-status";
+import { IMMEDIATE_PAYMENT_BOOKING_STATUSES, isBookingOwnAmountOwed } from "@/lib/booking-status";
 
 export type BookingPaymentMode = "payment" | "setup";
 
@@ -65,6 +65,26 @@ export function getBookingPaymentMode(
  */
 export function isHoldPaidNow(booking: BookingPaymentFlowState): boolean {
   return booking.status === "PENDING" && canCreateImmediatePaymentIntent(booking);
+}
+
+/** Query form of `isHoldPaidNow`, for the dashboard's read. */
+export const HOLD_PAID_NOW_WHERE = {
+  status: "PENDING",
+  hasNonMembers: false,
+  organiserSettled: false,
+} as const satisfies Prisma.BookingWhereInput;
+
+/**
+ * Whether the booking's own price is asked for now (`INV-PAY-119`, `INV-SSOT`): it is
+ * payment-owed and unpaid, or a hold paid now with something to pay
+ * (`create-payment-intent` takes no $0 payment). The booking page's pay card and the
+ * dashboard's Payment Owed card both ask here. An open review is the caller's to check.
+ */
+export function isOwnAmountDueNow(
+  booking: BookingPaymentFlowState & Parameters<typeof isBookingOwnAmountOwed>[0],
+  dueCents: number,
+): boolean {
+  return isBookingOwnAmountOwed(booking) || (isHoldPaidNow(booking) && dueCents > 0);
 }
 
 /**

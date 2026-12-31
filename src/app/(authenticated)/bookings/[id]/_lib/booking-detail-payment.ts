@@ -13,9 +13,8 @@ import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-ru
 import { NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
-import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { isHoldPaidNow, isSwitchableToInternetBanking, requiresSavedPaymentMethod } from "@/lib/booking-payment-flow";
+import { isOwnAmountDueNow, isSwitchableToInternetBanking, requiresSavedPaymentMethod } from "@/lib/booking-payment-flow";
 import {
   bookingPaymentTaken,
   getNetCollectedCashParts,
@@ -247,9 +246,8 @@ export function resolveBookingDetailPayment({
   // answers `owes` and the card is back. Every other state keeps the card: a
   // member who owes must still be able to pay (the status gate is stage 3's).
   // ALP-1385 (`INV-HOST-058`): a hold with no non-members left is paid here too,
-  // while it has something to pay; `create-payment-intent` takes no $0 payment.
-  const ownAmountDueNow =
-    isBookingOwnAmountOwed(booking) || (isHoldPaidNow(booking) && amountOwed.owedCents > 0);
+  // while it has something to pay.
+  const ownAmountDueNow = isOwnAmountDueNow(booking, amountOwed.dueCents);
   const showCompletePaymentCard =
     isBookingOwner &&
     !isDeleted &&

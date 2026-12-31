@@ -281,7 +281,7 @@ offers that. A `PENDING` booking whose last non-member has gone has no hold date
 the hold job never picks it up: its owner pays for it on its booking page
 (`isHoldPaidNow`). It is asked the same at that pay step, and its owner's reason leaves
 it `PENDING` with the review open. Once an officer approves, the payment moves it to
-`PAID`.
+`PAID`. One with nothing to pay has no way on yet: it stays `PENDING` until cancelled.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the

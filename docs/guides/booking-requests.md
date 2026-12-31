@@ -174,7 +174,8 @@ then Save or Cancel.
    next hold run, within about three hours, if the lodge still has room. To do it now,
    open the booking and press **Confirm pending guests now**. A waiting hold usually
    keeps no beds, so do not leave it long. If its last non-member has been taken off,
-   neither applies: the member pays on their booking page once you approve.
+   neither applies: the member pays on their booking page once you approve. One with
+   nothing to pay cannot be confirmed yet: cancel it and make the booking again.
 
    If an `AWAITING_REVIEW` booking has nothing left to pay, because it is free or
    account credit covers it, approving books it at once. Credit above the price
