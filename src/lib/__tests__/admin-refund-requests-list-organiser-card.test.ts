@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   organiserCardAppealCeilingFor: vi.fn(),
 }));
 
+// ALP-1230: the stored total holds everything the notes show unless a test says so; `uncounted-note-refunds.test.ts` proves the reading.
+const uncountedNotes = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", () => ({ readUncountedNoteRefundCents: uncountedNotes }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 
 // #4872: the superseded-capture hold-back read; none unless a test says.
@@ -212,6 +215,25 @@ describe("GET /api/admin/refund-requests, a pending appeal's ceiling (#4124)", (
 
     expect(mocks.readSupersededCaptureHeldBack).toHaveBeenCalledWith(expect.anything(), "p-rq-held");
     // $200 captured, $65 of it a superseded capture its own refund still owns.
+    expect(data[0].booking.appealCeilingCents).toBe(13_500);
+    expect(data[0].booking.appealCardRefundOwedCents).toBe(0);
+  });
+
+  it("MUTATION: nets what a credit note shows beyond the stored total, as the approval does (ALP-1230)", async () => {
+    mocks.findMany.mockResolvedValue([{
+      id: "rq-held",
+      status: "PENDING",
+      booking: {
+        id: "b-rq-held",
+        creditsFromCancellation: [],
+        payment: { id: "p-rq-held", source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0, manualRefundTasks: [], dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] },
+      },
+    }]);
+    uncountedNotes.mockResolvedValueOnce(6_500);
+
+    const response = await GET(new NextRequest("http://localhost/api/admin/refund-requests?status=PENDING"));
+    const { data } = (await response.json()) as { data: Array<{ booking: { appealCeilingCents: number; appealCardRefundOwedCents: number } }> };
+
     expect(data[0].booking.appealCeilingCents).toBe(13_500);
     expect(data[0].booking.appealCardRefundOwedCents).toBe(0);
   });

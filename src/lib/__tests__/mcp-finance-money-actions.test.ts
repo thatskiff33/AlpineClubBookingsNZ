@@ -71,6 +71,8 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+// ALP-1230: the stored total holds everything the notes show; `uncounted-note-refunds.test.ts` proves the reading.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/admin-credit-deduction-queries", () => ({ getPendingCreditDeductionCorrections: h.getPendingCreditDeductionCorrections }));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/admin-page-revalidation", () => ({ revalidateAdminPage: vi.fn() }));
