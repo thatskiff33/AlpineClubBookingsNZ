@@ -260,7 +260,7 @@ const feeGap = vi.hoisted(() => ({
     alreadyQueued: false,
     cashTakenCents: 0,
   })),
-  recheckPrimaryInvoiceWorthGap: vi.fn(),
+  recheckPrimaryInvoiceWorthGap: vi.fn(async () => ({ gapCents: 0, queueOperationId: null as string | null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: null as string | null })),
 }));
 const { queuePrimaryInvoiceWorthGap } = feeGap;
 vi.mock("@/lib/xero-primary-invoice-fee-gap", async (importOriginal) => ({

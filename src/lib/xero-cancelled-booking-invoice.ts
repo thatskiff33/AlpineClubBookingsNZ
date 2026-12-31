@@ -171,15 +171,18 @@ export async function cardMoneyCapturedSince(paymentId: string, atBuild: readonl
  * (`INV-PAY-136`) had no invoice yet: none is raised now. Card money taken for it
  * is then on nothing in Xero, so the treasurer is told of it, unless a receipt of
  * its own has it or has already told an officer. Nothing where the shortfall has
- * an invoice or a task, or was never paid: then nothing is owed.
+ * an invoice or a task, or was never paid: then nothing is owed. Asked of the
+ * booking as it stands after the shortfall's check: a cancel can commit between
+ * that and the link, which it waited for.
  */
 export async function tellOfShortfallNotBilled(
   shortfall: { gapCents: number; queueOperationId: string | null; reviewOperationId: string | null },
-  input: { bookingId: string; bookingStatus: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string },
+  input: { bookingId: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string },
 ): Promise<void> {
   const { bookingId, paymentId, xeroInvoiceId, createdByMemberId } = input;
-  if (input.bookingStatus !== BookingStatus.CANCELLED) return;
   if (shortfall.gapCents <= 0 || shortfall.queueOperationId || shortfall.reviewOperationId) return;
+  const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } });
+  if (booking.status !== BookingStatus.CANCELLED) return;
   const atLink = (await readPrimaryInvoiceFeeAtLink(bookingId, xeroInvoiceId))?.atLink;
   if (!atLink?.paymentIntentIdsRecordedAtLink) return;
   const partial = atLink.partiallyRecordedCaptureAtLink;

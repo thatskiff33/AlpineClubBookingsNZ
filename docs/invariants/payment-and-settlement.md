@@ -5789,8 +5789,9 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
   difference is billed. What is still due is the treasurer's task, and so is
   card money the invoice was too small to hold.
-- **A cancel after the link:** a shortfall (`INV-PAY-136`) with no invoice yet is
-  not billed. Card money for it with no receipt is the treasurer's task.
+- **A cancel after the link**, mid-run too: a shortfall (`INV-PAY-136`) with no
+  invoice yet is not billed. Card money for it with no receipt is the
+  treasurer's task.
 - **Limits:**
   - An invoice an officer named keeps the net card figure (ALP-1375).
   - A card refunded in full before the cancel gets no invoice, though the

@@ -289,7 +289,7 @@ export async function createXeroInvoiceForBooking(
     // Cancelled since the link: that cancel cleared the invoice, so no difference is owed on it.
     if (!foundCancelled && !(named && cancelled)) {
       const worthGap = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
-      await tellOfShortfallNotBilled(worthGap, { bookingId, bookingStatus: booking.status, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+      await tellOfShortfallNotBilled(worthGap, { bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     }
     // ALP-1294: the run that linked it may have died before it queued the cancellation's credit notes.
     if (foundCancelled && named?.namedBy !== "officer") await queueNotesOfCancelledBooking({ bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
@@ -1090,6 +1090,9 @@ export async function createXeroInvoiceForBooking(
           createdByMemberId: options?.createdByMemberId,
           unstoredSave: { built: builtFrom, billedTotalCents: invoiceLineItemsTotalCents(createdInvoice.lineItems ?? lineItems) },
         });
+
+    // ALP-1294: a cancel that waited for the link has found it, but not a shortfall that then goes unbilled.
+    await tellOfShortfallNotBilled(worthGap, { bookingId, paymentId: booking.payment.id, xeroInvoiceId: createdInvoice.invoiceID, createdByMemberId: options?.createdByMemberId });
 
     // ALP-1294: the credit notes of a cancellation waited for this invoice. A failure fails the row, and its Retry queues them.
     if (savedWithLink.foundCancelled && named?.namedBy !== "officer") {

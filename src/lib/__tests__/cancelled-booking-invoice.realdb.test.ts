@@ -49,7 +49,19 @@ vi.mock("@/lib/stripe", async (actual) => ({
 }));
 /** The one budget a wait for `lock(1)` runs on, so a test can let it run out in a moment. */
 const wait = vi.hoisted(() => ({ budget: { maxWait: 10_000, timeout: 30_000 } }));
-vi.mock("@/lib/db-transaction", async (actual) => ({ ...((await actual()) as object), LOCK1_HOLDER_TRANSACTION_BUDGET: wait.budget }));
+/** What runs the moment the invoice's link has committed, as a cancel that waited for its `lock(1)` does. */
+const link = vi.hoisted(() => ({ saved: null as null | (() => Promise<unknown>) }));
+vi.mock("@/lib/db-transaction", async (actual) => {
+  const real = (await actual()) as typeof import("@/lib/db-transaction");
+  const retryOnContention: typeof real.retryOnContention = async (run, lost) => {
+    const answer = await real.retryOnContention(run, lost);
+    const saved = link.saved;
+    link.saved = null;
+    await saved?.();
+    return answer;
+  };
+  return { ...real, LOCK1_HOLDER_TRANSACTION_BUDGET: wait.budget, retryOnContention };
+});
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const INTENT = "pi_race1294";
@@ -61,6 +73,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   afterEach(async () => {
     mail.asked = [];
     mail.beforeSend = null;
+    link.saved = null;
     stripe.refunds = [];
     wait.budget.timeout = 30_000;
     const payment = { payment: { bookingId: h.BOOKING } };
@@ -689,8 +702,26 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: bookingStatus } });
       if (late) await h.prisma.paymentRecoveryOperation.create({ data: { type: "CANCEL_PAYMENT_INTENT", status: "SUCCEEDED", bookingId: h.BOOKING, paymentId: h.PAYMENT, paymentIntentId: CHANGE, amountCents: 5_000, idempotencyKey: `race-1294-cancel-${CHANGE}` } });
       const { tellOfShortfallNotBilled } = await import("@/lib/xero-cancelled-booking-invoice");
-      await tellOfShortfallNotBilled({ gapCents, queueOperationId, reviewOperationId }, { bookingId: h.BOOKING, bookingStatus, paymentId: h.PAYMENT, xeroInvoiceId });
+      await tellOfShortfallNotBilled({ gapCents, queueOperationId, reviewOperationId }, { bookingId: h.BOOKING, paymentId: h.PAYMENT, xeroInvoiceId });
       expect((await tasks()).map((task) => (task.requestPayload as { cardMoneyLeftOffCents?: number }).cardMoneyLeftOffCents)).toEqual(told ? [told] : []);
+    });
+
+    it("MUTATION: the cancel commits between the link and the shortfall's check: no shortfall is billed, and the treasurer is told of the 50 dollars", async () => {
+      await paidByCard(50);
+      await aroundInvoiceCreate("before", firstOnly(changePaid));
+      link.saved = cancel;
+      await queueInvoice();
+      await h.runWorkers();
+      await cancelWorkEnded();
+      await h.runWorkers();
+      expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.noteCents()).toEqual([12_500]);
+      expect(books()).toEqual({ bank: 7_500, income: 7_500 });
+      expect([...(await shortfallRows()), ...(await receipts())]).toEqual([]);
+      expect(await tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", requestPayload: expect.objectContaining({ cardMoneyLeftOffCents: 5_000 }) }]);
+      await askingAgainAddsNothing();
+      expect(await tasks()).toHaveLength(1);
     });
 
     it("MUTATION: Xero never had the first invoice: the Retry bills all 250 dollars on it, both payments are on it, and there is no shortfall", async () => {
