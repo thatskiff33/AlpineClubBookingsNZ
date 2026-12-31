@@ -54,3 +54,11 @@ reason: one sentence added to the notice an officer already reads here; a compon
 function: src/app/(admin)/admin/membership/membership-cancellations/page.tsx#MembershipCancellationRequests
 lines: 955
 reason: the same sentence, in the notice this function already renders.
+
+file: src/lib/seasonal-membership-assignments.ts
+lines: 1893
+reason: the charge locks and the reversal belong to the two transactions that change the season row; both are in subscription-journal-postings.ts.
+
+function: src/lib/seasonal-membership-assignments.ts#rollForwardSeasonalMembershipAssignments
+lines: 452
+reason: one lock call before the chunk's first row and one reversal after its last season row.
