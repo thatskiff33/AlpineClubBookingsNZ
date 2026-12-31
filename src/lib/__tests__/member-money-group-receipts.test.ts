@@ -196,6 +196,11 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
       cashOf(g, FIRST).evidence = {};
       expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([{ eventKey: FIRST, payment: { kind: "BANK", invoice: null } }]);
       expect(await g.census()).toEqual([]);
+      // Alone, it is still held to what the settlement says it took.
+      const settlement = g.db.rows("groupBookingSettlement")[0]!;
+      settlement.amountCents = 10_500;
+      expect(await g.findings()).toContainEqual(["GROUP_RECEIPT_AMOUNT_DRIFT", null, SETTLEMENT, 500]);
+      settlement.amountCents = 10_000;
       await g.payAgain({ c: { cents: 4_500 } }, { intent: null });
       expect(receipts(g)).toEqual([FIRST]);
       await g.payAgain({ d: { cents: 3_000 } });

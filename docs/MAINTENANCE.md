@@ -2531,6 +2531,8 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
   the group (the class above then lists that part). Look the payment up in Stripe: if
   the listed cents were not refunded, the group rightly has them and only the journal
   is wrong. Do not collect them again; give it to a developer.
+  It is also listed when two of a group's receipts name one payment, by card or by
+  bank transfer: give that to a developer too.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
