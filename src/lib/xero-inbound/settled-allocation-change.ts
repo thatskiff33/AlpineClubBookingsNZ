@@ -11,7 +11,9 @@ import { formatCents } from "@/lib/utils";
  * ALP-1294 (`INV-PAY-194`): what officers are told of a settled booking's note
  * allocations, from their total before this sync recorded Xero's and after. A
  * drop is told whole; a rise only above what the cancel kept, which the treasurer
- * may allocate; no change, and so a replay, is not told.
+ * may allocate; no change, and so a replay, is not told. `keptCents` is the kept
+ * credit that credit notes may hold: less than the cancel kept where an
+ * overpayment holds some of it (ALP-1408).
  */
 export function settledAllocationChange({ beforeCents, allocatedCents, keptCents }: { beforeCents: number; allocatedCents: number; keptCents: number }) {
   if (allocatedCents <= beforeCents) {
@@ -31,14 +33,14 @@ export interface RefusedAllocationChange {
   restoredCents: number;
   /** Of a cut: the cents taken from what the cancel kept. */
   keptCutCents: number;
-  /** Of a rise that passed what the cancel kept: that amount, which `refusedCents` is above. */
+  /** Of a rise that passed the kept credit that credit notes may hold: that amount, which `refusedCents` is above. */
   aboveKeptCents: number | null;
 }
 
 /** What officers are told of it, and why the member's balance was left alone. */
 export function refusedAllocationChangeMessage(creditNoteId: string, refused: RefusedAllocationChange, format: ClubFormat): string {
   const { direction, refusedCents, restoredCents, keptCutCents, aboveKeptCents } = refused;
-  const above = aboveKeptCents === null ? "" : ` above the ${formatCents(aboveKeptCents, format)} the cancellation kept`;
+  const above = aboveKeptCents === null ? "" : ` above the ${formatCents(aboveKeptCents, format)} of kept credit that credit notes may hold`;
   const settled = restoredCents === 0
     ? "the cancellation gave none of its applied credit back to the member"
     : keptCutCents > 0

@@ -48,7 +48,12 @@ interface FakeDbState {
     id: string;
     member: { firstName: string; lastName: string };
     payment: { id: string | null; xeroInvoiceId: string | null } | null;
+    status?: string;
   }>;
+  /** ALP-1408: the note allocations recorded for the (one) cancelled booking. */
+  slices?: Array<{ xeroCreditNoteId: string; amountCents: number }>;
+  /** Whether a slice that is gone left its allocation link behind. */
+  sliceLinkLeft?: boolean;
   inFlightOpBookingPaymentIds: Set<string>;
 }
 
@@ -94,6 +99,8 @@ function makeDb(state: FakeDbState) {
     booking: {
       findMany: vi.fn(async () => state.bookings),
     },
+    memberCreditNoteAllocation: { findMany: vi.fn(async () => state.slices ?? []) },
+    xeroObjectLink: { findFirst: vi.fn(async () => (state.sliceLinkLeft ? { id: "link_1" } : null)) },
     xeroSyncOperation: {
       findFirst: vi.fn(async ({ where }: { where: { localId: string } }) =>
         state.inFlightOpBookingPaymentIds.has(where.localId) ? { id: "op_1" } : null
@@ -332,6 +339,44 @@ describe("reconcileXeroCreditSync", () => {
       localCents: 5000,
       xeroCents: 8000,
       deltaCents: 3000,
+    });
+  });
+
+  // ALP-1408: $50 applied, and the applied rows stay at $50 whatever Xero does after the cancel.
+  describe("a cancelled booking is compared with its recorded note allocations", () => {
+    async function check(state: { status?: string; slices?: FakeDbState["slices"]; sliceLinkLeft?: boolean }, notes: CreditSyncInvoiceRead["notes"]) {
+      const db = makeDb({
+        cronJobRun: null,
+        stampedCreditNoteIdsByBooking: { bk_1: ["cn_1"] },
+        netCentsByBooking: { bk_1: 5000 },
+        bookings: [{ ...bookingRow("bk_1", "inv_1"), status: "CANCELLED", ...state }],
+        inFlightOpBookingPaymentIds: new Set(),
+        ...state,
+      });
+      const result = await reconcileXeroCreditSync(CLUB_FORMAT_TEST, {
+        db,
+        minRecheckIntervalMs: 0,
+        readInvoiceCreditAllocation: async () => invoiceRead(notes.reduce((sum, note) => sum + note.appliedCents, 0), notes),
+        sendAlert,
+      });
+      expect(result.checkedBookings).toBe(1);
+      return sendAlert.mock.calls.flatMap(([report]) => report.drifts.map((drift) => `${drift.kind} ${drift.deltaCents}`));
+    }
+
+    it.each([
+      { name: "the removal the sync recorded", state: { sliceLinkLeft: true }, notes: [], drift: [] },
+      { name: "the cut the sync recorded", state: { slices: [{ xeroCreditNoteId: "cn_1", amountCents: 3000 }] }, notes: [stampedNote(3000)], drift: [] },
+      { name: "a second note the sync recorded", state: { slices: [{ xeroCreditNoteId: "cn_1", amountCents: 3000 }, { xeroCreditNoteId: "cn_2", amountCents: 2000 }] }, notes: [stampedNote(3000), stampedNote(2000, "cn_2")], drift: [] },
+      { name: "a removal nobody was told of", state: { slices: [{ xeroCreditNoteId: "cn_1", amountCents: 5000 }] }, notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a note put back to the applied amount after its removal", state: { sliceLinkLeft: true }, notes: [stampedNote(5000)], drift: ["excess_in_xero 5000"] },
+      { name: "credit allocated before slices were kept", state: {}, notes: [stampedNote(5000)], drift: [] },
+      { name: "a removal of credit allocated before slices were kept", state: {}, notes: [], drift: ["missing_in_xero 5000"] },
+    ])("$name: $drift", async ({ state, notes, drift }) => {
+      expect(await check(state, notes)).toEqual(drift);
+    });
+
+    it("a live booking still answers for its applied rows, whatever its slices say", async () => {
+      expect(await check({ status: "PAID", slices: [] , sliceLinkLeft: true }, [])).toEqual(["missing_in_xero 5000"]);
     });
   });
 

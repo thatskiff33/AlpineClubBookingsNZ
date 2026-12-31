@@ -10028,7 +10028,9 @@ kept (less what an overpayment holds) or the total before, whichever is larger. 
 alert lost to a stop between the commit and the send is not sent again. A
 booking allocated before note slices were kept has no total before, so its first
 sync after the cancel can tell of a change that is not one, or miss a cut that
-is.
+is. A cancelled booking with no applied row gets none, so the repair records the
+note's allocation as the locked member's, and refuses unless that member has
+exactly one funding lot on the note.
 The change is alerted after its own booking's commit, before the note's next
 booking is read (`notifyXeroSyncError`,
 `applied-credit-restored-booking-allocation-change`) and recorded as a critical

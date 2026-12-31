@@ -8491,6 +8491,7 @@ describe("processStoredXeroInboundEvents", () => {
           xeroCreditNoteId: "cn_credit_delete_alloc",
           amountCents: 0,
         },
+        creditLedgerMemberId: "mem_credit_1",
       },
     );
     expect(mocks.memberCreditCreate).toHaveBeenCalledWith({
@@ -8641,6 +8642,7 @@ describe("processStoredXeroInboundEvents", () => {
           xeroCreditNoteId: "cn_credit_clamp",
           amountCents: 2500,
         },
+        creditLedgerMemberId: "mem_credit_1",
       },
     );
     // The ledger's figure, not clipped to the card amount.

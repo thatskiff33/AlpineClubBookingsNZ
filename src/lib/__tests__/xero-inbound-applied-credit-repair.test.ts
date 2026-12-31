@@ -170,6 +170,7 @@ describe("provider-aware inbound applied-credit repair", () => {
         CLUB_FORMAT_TEST,
         {
           providerTarget: { xeroCreditNoteId: "cn-1", amountCents: targetCents },
+          creditLedgerMemberId: "member-1",
         },
       );
       expect(h.memberCreditUpdate).not.toHaveBeenCalledWith(
@@ -253,6 +254,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       CLUB_FORMAT_TEST,
       {
         providerTarget: { xeroCreditNoteId: "cn-1", amountCents: 0 },
+        creditLedgerMemberId: "member-1",
       },
     );
     expect(h.memberCreditCreate).toHaveBeenCalledWith({
@@ -479,7 +481,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       cancelled({ appliedCents: 20_000, restoredCents: 10_000, marked: false });
       await sync("cn-1", 8_000);
       await sync("cn-2", 2_100);
-      expect(message()).toContain("was increased in Xero by $1.00 above the $100.00 the cancellation kept, but");
+      expect(message()).toContain("was increased in Xero by $1.00 above the $100.00 of kept credit that credit notes may hold, but");
     });
 
     it("tells of one booking's change before the note's next booking can fail: the retry finds nothing changed", async () => {
@@ -519,6 +521,55 @@ describe("provider-aware inbound applied-credit repair", () => {
       h.cashSliceFindMany.mockResolvedValue([{ id: "slice-1", heldCents: 2_000 }]);
       expect(await sync("cn-1", to)).toEqual(told);
       expect(await sync("cn-1", to)).toEqual([]);
+    });
+
+    it("never calls what the notes may hold the amount the cancellation kept: 77 dollars kept, 17 of it an overpayment's, the note raised to 109", async () => {
+      cancelled({ appliedCents: 7_700, restoredCents: 0, allocated: { "cn-1": 5_000 } });
+      h.cashSliceFindMany.mockResolvedValue([{ id: "slice-1", heldCents: 1_700 }]);
+      expect(await sync("cn-1", 10_900)).toEqual(["increased $49.00"]);
+      expect(message()).toContain("was increased in Xero by $49.00 above the $60.00 of kept credit that credit notes may hold, but");
+    });
+
+    // The REAL slice repair: mocked, it hid that a cancelled booking with no applied row had no owner (ALP-1408).
+    describe("a cancelled booking that used no account credit, and the slice repair itself", () => {
+      type Row = { id: string; memberCreditId: string; xeroCreditNoteId: string; appliedToBookingId: string; amountCents: number; createdAt: Date };
+      async function realRepair(lots: Array<{ id: string; memberId: string; amountCents: number }>) {
+        const { repairLegacyAppliedCreditNoteAllocationsForBooking } = await vi.importActual<typeof import("@/lib/xero-applied-credit-allocation-repair")>("@/lib/xero-applied-credit-allocation-repair");
+        const rows: Row[] = [];
+        cancelled({ appliedCents: 0, restoredCents: 0 });
+        h.memberCreditFindMany.mockResolvedValue([]);
+        h.allocationAggregate.mockImplementation(async ({ where }: { where: { appliedToBookingId?: string } }) => ({ _sum: { amountCents: where.appliedToBookingId ? rows.reduce((sum, row) => sum + row.amountCents, 0) : 0 } }));
+        h.repairPrecise.mockImplementation((bookingId, invoiceId, _tx, format, options) => {
+          const db = {
+            memberCredit: {
+              findMany: async ({ where }: { where: { memberId?: string } }) => (where.memberId ? lots.filter((lot) => lot.memberId === where.memberId) : []),
+              findUnique: async ({ where }: { where: { id: string } }) => ({ ...lots.find((lot) => lot.id === where.id)!, xeroCreditNoteId: "cn-1" }),
+              groupBy: async () => [],
+            },
+            memberCreditNoteAllocation: {
+              findMany: async () => rows,
+              aggregate: async () => ({ _sum: { amountCents: 0 } }),
+              create: async ({ data }: { data: Omit<Row, "id" | "createdAt"> }) => { const row = { ...data, id: "slice-1", createdAt: new Date(0) }; rows.push(row); return row; },
+            },
+            xeroObjectLink: { findMany: async () => [], upsert: async () => ({}), updateMany: async () => ({ count: 0 }) },
+          };
+          return repairLegacyAppliedCreditNoteAllocationsForBooking(bookingId, invoiceId, db as never, format, options);
+        });
+        return rows;
+      }
+
+      it("records the 50 dollars as the locked member's, moves no credit, and tells officers once", async () => {
+        const rows = await realRepair([{ id: "lot-1", memberId: "member-1", amountCents: 15_000 }]);
+        expect(await sync("cn-1", 5_000)).toEqual(["increased $50.00"]);
+        expect(rows).toMatchObject([{ memberCreditId: "lot-1", appliedToBookingId: "booking-1", amountCents: 5_000 }]);
+        expect(await sync("cn-1", 5_000)).toEqual([]);
+      });
+
+      it("still refuses a note that is another member's credit", async () => {
+        const rows = await realRepair([{ id: "lot-2", memberId: "member-2", amountCents: 15_000 }]);
+        await expect(sync("cn-1", 5_000)).rejects.toThrow("expected one positive funding lot, found 0");
+        expect(rows).toEqual([]);
+      });
     });
 
     it("reads the total before the slice repair, under the member's lock", async () => {

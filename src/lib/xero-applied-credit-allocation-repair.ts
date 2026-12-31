@@ -205,7 +205,16 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
   invoiceId: string,
   db: RepairDb,
   format: ClubFormat,
-  options?: { providerTarget?: ProviderAppliedCreditTarget },
+  options?: {
+    providerTarget?: ProviderAppliedCreditTarget;
+    /**
+     * The member whose credit ledger the caller holds locked. It says whose credit
+     * a provider target is only where the booking has no applied row to say so: a
+     * cancelled booking takes none (ALP-1408). The note must still be that
+     * member's one funding lot.
+     */
+    creditLedgerMemberId?: string;
+  },
 ): Promise<number> {
   const appliedRows = await db.memberCredit.findMany({
     where: {
@@ -258,6 +267,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
 
   const providerTarget = options?.providerTarget;
   if (providerTarget) {
+    const ownerMemberId = memberIds[0] ?? options?.creditLedgerMemberId;
     if (!Number.isInteger(providerTarget.amountCents) || providerTarget.amountCents < 0) {
       throw new Error("Provider applied-credit target must be non-negative integer cents");
     }
@@ -274,7 +284,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
     }
 
     if (current === undefined && providerTarget.amountCents > 0) {
-      const memberId = memberIds[0];
+      const memberId = ownerMemberId;
       if (!memberId) {
         throw new Error(
           `Cannot repair applied credit note ${providerTarget.xeroCreditNoteId}: no member ledger row proves ownership`,
@@ -327,7 +337,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
       });
       if (
         !lot ||
-        lot.memberId !== memberIds[0] ||
+        lot.memberId !== ownerMemberId ||
         lot.xeroCreditNoteId !== providerTarget.xeroCreditNoteId
       ) {
         throw new Error(
