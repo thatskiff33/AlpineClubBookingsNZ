@@ -18,7 +18,7 @@ import { readRefundsOnRecord } from "@/lib/xero-inbound/refunds-on-record";
 const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
 const task = (id: string, status: "OPEN" | "COMPLETED" | "DISMISSED", cents: number, on: number, reviewContext: unknown = null) =>
   ({ id, status, amountCents: cents, createdAt: day(on), completedAt: status === "COMPLETED" ? day(on + 1) : null, reviewContext });
-const note = (id: string, cents: number, on: number, answer: string | null = null) => ({ linkedNoteId: id, number: `CN-${id}`, cents, since: day(on), answer });
+const note = (id: string, cents: number, on: number, answer: string | null = null) => ({ linkedNoteId: id, number: `CN-${id}`, cents, since: day(on), answer, countedCents: answer === "second" ? cents : 0 });
 
 let stored: number;
 let tasks: ReturnType<typeof task>[];
@@ -68,6 +68,13 @@ it("MUTATION: lists a note older than every other refund, or one called a second
   tasks = [task("a", "COMPLETED", 20_000, 5)];
   mocks.notes.mockResolvedValue([note("older", 5_000, 4), note("second", 20_000, 7, "second"), note("asked", 20_000, 3), note("later", 20_000, 9)]);
   await expect(listed(["asked"])).resolves.toEqual([["note", 5_000, "04"], ["by-hand", 20_000, "06"], ["note", 20_000, "07"]]);
+});
+
+it("MUTATION: the note asked about, already counted as a second refund by another answer, is in the list in no form, so the bank's second refund is still one not in it", async () => {
+  stored = 45_000;
+  tasks = [task("a", "COMPLETED", 20_000, 5)];
+  mocks.notes.mockResolvedValue([note("asked", 20_000, 7, "second")]);
+  await expect(listed(["asked"])).resolves.toEqual([["by-hand", 20_000, "06"], ["unknown", 5_000, null]]);
 });
 
 it("MUTATION: what the payment counts beyond them is listed with no way or day, less its invoice corrections", async () => {

@@ -26,6 +26,8 @@ export type HeldRefundAnswer = {
   answer: "waiting" | "same" | "second";
   /** The cents the question was about. */
   cents: number;
+  /** What every "second refund" answer about it has put on the payment's total (`count-second-refund.ts`). */
+  countedCents: number;
 };
 
 const REQUEST_ANSWER = { PENDING: "waiting", APPROVED: "same", REJECTED: "second" } as const;
@@ -52,9 +54,10 @@ export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: s
   const byNote = new Map<string, HeldRefundAnswer>();
   for (const { refundRequestId, manualRefundTaskId, notes, secondRefundCountedAt } of asked) {
     const answer = secondRefundCountedAt ? "second" : (answers.get(refundRequestId ?? manualRefundTaskId ?? "") ?? "waiting");
-    for (const { creditNoteId, cents } of notes) {
+    for (const { creditNoteId, cents, countedCents: counted = 0 } of notes) {
       const known = byNote.get(creditNoteId);
-      if (!known || ANSWER_ORDER[answer] >= ANSWER_ORDER[known.answer]) byNote.set(creditNoteId, { answer, cents });
+      const countedCents = (known?.countedCents ?? 0) + counted;
+      byNote.set(creditNoteId, !known || ANSWER_ORDER[answer] >= ANSWER_ORDER[known.answer] ? { answer, cents, countedCents } : { ...known, countedCents });
     }
   }
   return byNote;

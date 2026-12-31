@@ -105,6 +105,8 @@ export type UnnamedRefundNote = {
   number: string | null;
   cents: number | null;
   since: Date | null;
+  /** Whether a row of the app's raised it; false for one typed into Xero. */
+  raisedByApp: boolean;
 };
 
 export type NoteOnlyReading = NoteOnlyRefunds & {
@@ -158,7 +160,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
       continue;
     }
     if (!live.has(link.xeroObjectId)) fallenNotes.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
-    if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
+    if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp: raisedBy !== null });
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
     // Another note took its place as the payment's one note: its own refund, or a second note for the same one.
@@ -169,7 +171,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
     // Counted above: a link switched off between the two reads would count it twice.
     if (row?.xeroObjectId && live.has(row.xeroObjectId)) continue;
     if (isCardRefundRow(row) || counted.refundRequestId !== null || handBackNamedInPayload(row?.requestPayload) !== null) continue;
-    everyUnnamed.push({ linkedNoteId: null, number: null, cents: counted.amountCents, since: row?.manuallyResolvedAt ?? null });
+    everyUnnamed.push({ linkedNoteId: null, number: null, cents: counted.amountCents, since: row?.manuallyResolvedAt ?? null, raisedByApp: false });
   }
 
   let unnamed = everyUnnamed;

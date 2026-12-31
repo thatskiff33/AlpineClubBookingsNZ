@@ -17,7 +17,9 @@
  *   the bank would stand for two here, and hide a second;
  * - what the payment counts beyond all of those, with no record of its own. An
  *   invoice correction is counted there but gave no money back
- *   (`INV-PAY-126`), so it is taken off.
+ *   (`INV-PAY-126`), so it is taken off. So is a note asked about here that
+ *   another question already answered as a second refund: shown, the bank's
+ *   second refund would be in the list, and this one would be paid again.
  *
  * Read as things stand, never stored, so a refund marked paid since the
  * question was asked is listed as paid. Reads only.
@@ -64,14 +66,18 @@ export async function readRefundsOnRecord(
   for (const card of cards) add("card", card.amountCents, card.stripeCreatedAt ?? card.createdAt);
   const raisedAt = [...tasks, ...credits, ...cards.map((card) => ({ createdAt: card.stripeCreatedAt ?? card.createdAt }))].map(({ createdAt }) => createdAt.getTime());
   const firstRaisedAt = Math.min(Infinity, ...raisedAt);
+  let answeredCents = 0;
   for (const note of await readRefundNotesBesideFailures(db, { bookingId, paymentId })) {
-    const counts = note.answer === "second" || (note.since !== null && note.since.getTime() < firstRaisedAt);
-    if (counts && (note.linkedNoteId === null || !about.has(note.linkedNoteId))) add("note", note.cents, note.since, note.number);
+    if (note.linkedNoteId !== null && about.has(note.linkedNoteId)) {
+      answeredCents += note.countedCents;
+      continue;
+    }
+    if (note.answer === "second" || (note.since !== null && note.since.getTime() < firstRaisedAt)) add("note", note.cents, note.since, note.number);
   }
   const goneCents = listed.reduce((sum, { how, cents }) => (how === "to-pay" ? sum : sum + cents), 0);
   const { readRecountedRefundedTotal } = await import("./recounted-refunded-total");
   const { correctionCents } = await readRecountedRefundedTotal(db, payment, payment.refundedAmountCents);
-  const unknownCents = payment.refundedAmountCents - goneCents - correctionCents;
+  const unknownCents = payment.refundedAmountCents - goneCents - correctionCents - answeredCents;
   listed.sort((a, b) => a.sort - b.sort);
   return [
     ...listed.map(({ sort: _sort, ...refund }) => refund),

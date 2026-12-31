@@ -500,6 +500,9 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         await b.cancel();
         expect(await b.given()).toEqual({ paid: [20_000], toPay: [10_000, 10_000], credit: [] });
         await b.dismissOpenTask("raised-in-error");
+        // The note is counted now, but not listed for the task left: the bank's second $200 is still one not in its list.
+        expect(await b.shown()).toMatchObject({ refunded: 40_000 });
+        expect(await b.onRecord("task")).toEqual([["by-hand", 20_000]]);
         await b.dismissOpenTask("raised-in-error");
         expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
         expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });

@@ -132,9 +132,10 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
 /**
  * WHICH NOTE IS A CARD REFUND STRIPE FAILED LATER'S. Its note stays in Xero, and several writers raise one that names no
  * refund, so it reads as a refund only a note records. Nothing went back for it. A failed refund some card note answers,
- * a voided one too, has its paperwork. For any other, a note of exactly its cents recorded since it was made is that
- * paperwork (`isItsNote`), neither counted nor asked about. Where no note is, `leftFor` says how much of a later note
- * may be it, which is held like any other doubt. An older bank refund's note is never either: the card refund did not
+ * a voided one too, has its paperwork. For any other, a note the app raised for exactly its cents since it was made is
+ * that paperwork (`isItsNote`), neither counted nor asked about. Never one typed into Xero, which may be the same cents
+ * sent by bank once the card refund failed. Where no note is, `leftFor` says how much of a later note may be it, which
+ * is held like any other doubt. An older bank refund's note is never either: the card refund did not
  * exist yet. Nor is one an officer has called a second refund.
  *
  * OF SEVERAL SUCH NOTES the latest is taken, the failures latest first too: the one it leaves is then the one recorded
@@ -144,7 +145,7 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
 async function readFailedCardRefundNotes(
   tx: Tx,
   paymentId: string,
-  notes: ReadonlyArray<{ creditNoteId: string; cents: number | null; since: Date | null }>,
+  notes: ReadonlyArray<{ creditNoteId: string; cents: number | null; since: Date | null; raisedByApp: boolean }>,
   { cardNotes, fallenNotes }: Pick<NoteOnlyReading, "cardNotes" | "fallenNotes">,
   answers: ReadonlyMap<string, HeldRefundAnswer>,
 ) {
@@ -163,7 +164,7 @@ async function readFailedCardRefundNotes(
       continue;
     }
     const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) >= amountCents && mayBe(note.since, madeAt));
-    const its = mayHaveFallen ? undefined : latestFirst.find((note) => note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
+    const its = mayHaveFallen ? undefined : latestFirst.find((note) => note.raisedByApp && note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
     if (its) itsNotes.add(its.creditNoteId);
     else withoutNote.push({ madeAt, leftCents: amountCents });
   }
@@ -183,16 +184,17 @@ async function readFailedCardRefundNotes(
   };
 }
 
-/** The live notes that may record a refund of their own, each with the officer's answer about it: not a failed card refund's, nor one an officer has called the same refund. */
-export async function readRefundNotesBesideFailures(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<Array<NoteOnlyReading["unnamed"][number] & { answer: HeldRefundAnswer["answer"] | null }>> {
+/** The live notes that may record a refund of their own, each with the officer's answer about it and what that answer put on the total: not a failed card refund's, nor one an officer has called the same refund. */
+export async function readRefundNotesBesideFailures(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<Array<NoteOnlyReading["unnamed"][number] & { answer: HeldRefundAnswer["answer"] | null; countedCents: number }>> {
   const reading = await readUnnamedRefundNotes(tx, paymentId);
   if (reading.unnamed.length === 0) return [];
   const answers = await readHeldRefundAnswers(tx, bookingId);
   const linked = reading.unnamed.flatMap((note) => (note.linkedNoteId === null ? [] : [{ ...note, creditNoteId: note.linkedNoteId }]));
   const failedCard = await readFailedCardRefundNotes(tx, paymentId, linked, reading, answers);
   return reading.unnamed.flatMap((note) => {
-    const answer = note.linkedNoteId === null ? null : (answers.get(note.linkedNoteId)?.answer ?? null);
-    return answer === "same" || (note.linkedNoteId !== null && failedCard.isItsNote(note.linkedNoteId)) ? [] : [{ ...note, answer }];
+    const known = note.linkedNoteId === null ? undefined : answers.get(note.linkedNoteId);
+    const answer = known?.answer ?? null;
+    return answer === "same" || (note.linkedNoteId !== null && failedCard.isItsNote(note.linkedNoteId)) ? [] : [{ ...note, answer, countedCents: known?.countedCents ?? 0 }];
   });
 }
 

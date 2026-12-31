@@ -17,7 +17,7 @@ import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } f
 import { readNoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
 
 const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
-const note = (id: string, cents: number | null, since: Date | null) => ({ linkedNoteId: id as string | null, number: `CN-${id}`, cents, since });
+const note = (id: string, cents: number | null, since: Date | null) => ({ linkedNoteId: id as string | null, number: `CN-${id}`, cents, since, raisedByApp: true });
 
 let rowsCents: number;
 let status: "PAID" | "CANCELLED";
@@ -129,6 +129,12 @@ describe("beside a card refund Stripe failed later", () => {
       unnamed([typed, its]);
       await expect(read()).resolves.toEqual({ provedCents: 13_000, unclearCents: 0, heldCents: 0 });
     }
+  });
+
+  it("MUTATION: one typed into Xero is never taken for it: it may be the same cents sent by bank since, so it is asked about", async () => {
+    failedRefund();
+    unnamed([{ ...note("bank", 5_000, day(3)), raisedByApp: false }]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
   });
 
   it("MUTATION: only one note is, and never one from before it was made", async () => {

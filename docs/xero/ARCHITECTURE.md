@@ -2283,13 +2283,16 @@ Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
 recorded after a refund on the rows, or one still on the refund list, may be that refund's paperwork, so its cents
 come off what the links count until an officer answers the held refund request.
 A card refund Stripe failed later leaves its note in Xero, and one that names no
-refund reads as a bank refund. It is matched to a note of exactly its cents
-recorded since it was made, the latest first, and that note is neither counted
-nor asked about (`readFailedCardRefundNotes`). Where no note matches, or a voided
+refund reads as a bank refund. It is matched to a note the app raised for exactly
+its cents since it was made, the latest first, and that note is neither counted
+nor asked about (`readFailedCardRefundNotes`). A note typed into Xero never
+matches: it may be the same cents sent by bank instead. Where no note matches, or a voided
 one may have been its own, that much of a later note is held like any other doubt.
 The officer answering a held refund compares the bank with every refund the app has
 on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
-not at the bank, and a note may be the paperwork for either of two that are.
+not at the bank, and a note may be the paperwork for either of two that are. The
+note asked about is in the list in no form, even once another question's answer
+has counted it as a second refund.
 The payment's own live refund note now opens the recount and the audit
 (`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
 while a held refund waits, while an edit's own note can still be raised
