@@ -80,6 +80,10 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a webhook's late-capture refund holds the capture when its reservation was refused (a pure error test)",
     importOnly: true,
   },
+  "scripts/member-money-subscription-census.ts": {
+    reason: "the owner-run subscription census command (#4519, M7; `readSubscriptionCensus` in a READ ONLY snapshot)",
+    importOnly: false,
+  },
   "scripts/booking-ledger-census.ts": {
     reason: "the census command asks whether the club's journal is inactive, and prints the two member-credit reports (read-only)",
     importOnly: false,
@@ -324,6 +328,7 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/opening-credit-batch.ts",
   // #4519 (M7): these resolve the journal before their transaction; what they post goes through the subscription doors above.
   "src/lib/manual-subscription-payment.ts",
+  "src/lib/xero-membership-sync.ts",
   "src/lib/membership-cancellation-admin.ts",
   "src/lib/nomination.ts",
   "src/lib/subscription-age-up-billing.ts",
