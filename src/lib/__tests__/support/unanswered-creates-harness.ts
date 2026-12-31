@@ -15,6 +15,7 @@ import { releaseBookingJournalForTeardown } from "@/lib/__tests__/support/bookin
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "@/lib/__tests__/helpers/environment-role";
 import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
+import type { Ending } from "@/lib/__tests__/support/unanswered-xero-session";
 import { XeroFake } from "@/test/providers/xero-fake";
 
 /** The nights the suites' booking holds. */
@@ -112,6 +113,8 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
   beforeEach(async () => {
     vi.setSystemTime(frozenTestNow());
     await clean();
+    // One test's 5xx answers arm the app's own cooldown, which would refuse the next test's calls.
+    (await import("@/lib/xero-api-client")).resetXeroRateLimitStateForTests();
     fake = new XeroFake(`${P}-`);
     xero = withLostAnswers(xeroTransport(fake, { numberCreditNotes: true }));
     xeroOverride.setXeroClientForTests(xero.session);
@@ -150,11 +153,32 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     later(1);
   }
 
+  /** The outbox's worker dies in the send `loseNext` left hanging, and an officer resets the stale rows. */
+  async function workerDies() {
+    later(6);
+    void outbox.processQueuedXeroOutboxOperations({ limit: 50 }).catch(() => undefined);
+    await vi.waitFor(() => expect(xero.allLost(), "the worker never reached the send it dies in").toBe(true), { timeout: 20_000 });
+    later(16);
+    const { staleRunningXeroOperationFilter, STALE_RUNNING_XERO_OPERATION_BULK_RESET_MESSAGE, writeStaleRunningXeroOperationReset } = await import("@/lib/xero-stale-operations");
+    const now = new Date();
+    await writeStaleRunningXeroOperationReset(staleRunningXeroOperationFilter(now), now, STALE_RUNNING_XERO_OPERATION_BULK_RESET_MESSAGE, prisma);
+    fake.expireIdempotencyKeys();
+    later(1);
+  }
+
+  /** The queued work runs into the ending `loseNext` asked for; then Xero is well again and has forgotten every key. */
+  async function runInto(ending: Ending) {
+    if (ending === "dead worker") await workerDies();
+    else await runWorkers();
+    expect(xero.allLost(), "the cut never ran").toBe(true);
+    (await import("@/lib/xero-api-client")).resetXeroRateLimitStateForTests();
+  }
+
   const statuses = async (entityType: string, operationType = "CREATE") =>
     (await prisma.xeroSyncOperation.findMany({ where: { id: { notIn: notOurs }, entityType, operationType }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((row) => row.status);
   /** The row that failed on the lost answer. A step's own row says more than the PARTIAL job it is part of. */
   const unansweredRow = async (): Promise<XeroSyncOperation> => {
-    const unsettled = (status: string) => ({ where: { id: { notIn: notOurs }, lastErrorCode: "XERO_WRITE_UNANSWERED", manuallyResolvedAt: null, status }, orderBy: { createdAt: "asc" as const } });
+    const unsettled = (status: string) => ({ where: { id: { notIn: notOurs }, lastErrorCode: { in: ["XERO_WRITE_UNANSWERED", "ORPHANED_STALE_RUNNING"] }, manuallyResolvedAt: null, status }, orderBy: { createdAt: "asc" as const } });
     return (await prisma.xeroSyncOperation.findFirst(unsettled("FAILED"))) ?? prisma.xeroSyncOperation.findFirstOrThrow(unsettled("PARTIAL"));
   };
 
@@ -286,6 +310,6 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     get xero() { return xero; },
     get role() { return role; },
     ours: () => ({ id: { notIn: notOurs } }),
-    later, runWorkers, statuses, unansweredRow, markNonReplayable, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
+    later, runWorkers, runInto, statuses, unansweredRow, markNonReplayable, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
   };
 }

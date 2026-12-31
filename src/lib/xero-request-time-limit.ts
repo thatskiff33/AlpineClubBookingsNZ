@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { XeroClient } from "xero-node";
 
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { createLeftNothingInXero, markXeroWriteUnanswered } from "@/lib/xero-json";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 /**
@@ -79,7 +80,9 @@ export class XeroRequestTimedOutError extends Error {
  * request is thrown as a time-out with no status, so it reads as one Xero never
  * answered: it may have arrived. A write says so by its code
  * (`XERO_WRITE_UNANSWERED_ERROR_CODE`), which the failed operation keeps. An
- * answer that came first is thrown as it is.
+ * answer that came first is thrown as it is, but marked where it leaves a write in
+ * doubt as a time-out does: a dropped connection or a 5xx (ALP-1270). A refusal,
+ * a connection that never opened and a failed read are never marked.
  */
 export async function withXeroRequestTimeLimit<T>(limitMs: number, request: () => Promise<T>): Promise<T> {
   const limit = new AbortController();
@@ -97,7 +100,7 @@ export async function withXeroRequestTimeLimit<T>(limitMs: number, request: () =
     if (limit.signal.aborted && !getXeroErrorStatusCode(error)) {
       throw new XeroRequestTimedOutError(limitMs, scope.wrote);
     }
-    throw error;
+    throw scope.wrote && !createLeftNothingInXero(error) ? markXeroWriteUnanswered(error) : error;
   } finally {
     clearTimeout(timer);
   }

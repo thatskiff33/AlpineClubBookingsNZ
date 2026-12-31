@@ -37,7 +37,7 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
-import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
+import { markXeroErrorAfterUnansweredTry, markXeroWriteUnanswered, xeroWriteWentUnanswered } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
 import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
@@ -678,12 +678,18 @@ export async function withXeroRetry<T>(
   let lastError: unknown;
   // #5473 review: a refusal after a retried 5xx or timeout is marked (`markXeroErrorAfterUnansweredTry`).
   let earlierTryUnanswered = false;
-  const afterEarlierTries = (error: unknown) => (earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error);
+  // ALP-1270: and one after a WRITE Xero may have made says that too, whatever the last try met.
+  let writeUnanswered = false;
+  const afterEarlierTries = (error: unknown) => {
+    const marked = earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error;
+    return writeUnanswered ? markXeroWriteUnanswered(marked) : marked;
+  };
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await withXeroRequestTimeLimit(XERO_REQUEST_TIME_LIMIT_MS, fn);
     } catch (err: unknown) {
       lastError = err;
+      writeUnanswered ||= xeroWriteWentUnanswered(err);
       const statusCode = getXeroErrorStatusCode(err);
 
       if (statusCode === 429) {

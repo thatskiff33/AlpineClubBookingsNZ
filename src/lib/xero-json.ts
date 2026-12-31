@@ -105,22 +105,41 @@ export function responseNamesXeroDocument(value: unknown): boolean {
 const EARLIER_TRY_UNANSWERED_MARK = "earlierTryUnanswered";
 
 /**
- * Marks a thrown Xero error (see `EARLIER_TRY_UNANSWERED_MARK`) so the mark
- * reaches the stored response: an own property on an Error or an object, a
- * top-level key in the JSON text xero-node rejects with. Text that is not a
- * JSON object is returned as it is: it holds no status, so it never reads as
- * a refusal.
+ * ALP-1270 (`INV-INT-058`): the mark `withXeroRequestTimeLimit` puts on the
+ * error of a WRITE that went out and may have been made: the connection dropped,
+ * or Xero answered with an error of its own. The operation then fails under
+ * `XERO_WRITE_UNANSWERED_ERROR_CODE` (`namedXeroErrorCode`).
  */
-export function markXeroErrorAfterUnansweredTry(error: unknown): unknown {
+const WRITE_UNANSWERED_MARK = "writeUnanswered";
+
+const MARKS = [EARLIER_TRY_UNANSWERED_MARK, WRITE_UNANSWERED_MARK] as const;
+
+/**
+ * Marks a thrown Xero error so the mark reaches the stored response: an own
+ * property on an Error or an object, a top-level key in the JSON text xero-node
+ * rejects with. Its status and words stay. Text that is not a JSON object is
+ * returned as it is: it holds no status, so it never reads as a refusal.
+ */
+function withMark(error: unknown, mark: (typeof MARKS)[number]): unknown {
   if (typeof error === "string") {
     const parsed = asRecord(parsedStoredResponse(error));
-    return parsed ? JSON.stringify({ ...parsed, [EARLIER_TRY_UNANSWERED_MARK]: true }) : error;
+    return parsed ? JSON.stringify({ ...parsed, [mark]: true }) : error;
   }
   if (error === null || typeof error !== "object") return error;
-  if (!Object.isExtensible(error)) return error instanceof Error ? error : { ...error, [EARLIER_TRY_UNANSWERED_MARK]: true };
-  (error as Record<string, unknown>)[EARLIER_TRY_UNANSWERED_MARK] = true;
+  if (!Object.isExtensible(error)) return error instanceof Error ? error : { ...error, [mark]: true };
+  (error as Record<string, unknown>)[mark] = true;
   return error;
 }
+
+/** See `EARLIER_TRY_UNANSWERED_MARK`. */
+export const markXeroErrorAfterUnansweredTry = (error: unknown): unknown => withMark(error, EARLIER_TRY_UNANSWERED_MARK);
+
+/** See `WRITE_UNANSWERED_MARK`. Bare text has nowhere to carry a mark, so it becomes an Error of the same words. */
+export const markXeroWriteUnanswered = (error: unknown): unknown =>
+  withMark(typeof error === "string" && !asRecord(parsedStoredResponse(error)) ? new Error(error) : error, WRITE_UNANSWERED_MARK);
+
+/** Whether a thrown or stored error is of a write Xero gave no clear answer to, on this try or an earlier one of the same call. */
+export const xeroWriteWentUnanswered = (value: unknown): boolean => asRecord(parsedStoredResponse(value))?.[WRITE_UNANSWERED_MARK] === true;
 
 /**
  * #5473 review: whether a create's stored response PROVES Xero refused it and
@@ -166,7 +185,7 @@ export const createLeftNothingInXero = (value: unknown): boolean => responseProv
  * again with whatever the sender rethrew, and wraps a thrown string in an Error
  * first (`processQueuedXeroOutboxOperations`), so on a queued operation that
  * text sits in the stored Error's `message`: read there too, or no queued
- * refusal would ever read as one. A mark on the stored Error itself is kept.
+ * refusal would ever read as one. The marks on the stored Error itself are kept.
  */
 function parsedStoredResponse(value: unknown): unknown {
   const stored = asRecord(value);
@@ -175,7 +194,8 @@ function parsedStoredResponse(value: unknown): unknown {
   try {
     const parsed: unknown = JSON.parse(text);
     const reply = asRecord(parsed);
-    return reply && stored?.[EARLIER_TRY_UNANSWERED_MARK] === true ? { ...reply, [EARLIER_TRY_UNANSWERED_MARK]: true } : parsed;
+    const kept = MARKS.filter((mark) => stored?.[mark] === true);
+    return reply ? { ...reply, ...Object.fromEntries(kept.map((mark) => [mark, true])) } : parsed;
   } catch {
     return value;
   }

@@ -34,6 +34,12 @@ export const GROUP_INVOICE_RETRY_AFTER_MINUTES = 10;
 /** Why nobody retries without looking first. The one place that tells an officer how long Xero remembers. */
 export const KEY_LASTS = "Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.";
 
+/** The words that open what the app itself says of a booking's invoice on an unanswered row, so the screens show that message whole. */
+export const BOOKING_INVOICE_OWN_WORDS = {
+  notRecorded: "is in Xero for this booking, but the app could not record it",
+  cancelled: "Nothing is owed on this cancelled booking, but its invoice may be in Xero",
+} as const;
+
 /** After an invoice the app was told of was voided or deleted in Xero. */
 export const VOIDED_INVOICE_RETRY_STEP = `Press Retry in background at least ${GROUP_INVOICE_RETRY_AFTER_MINUTES} minutes after it failed: the app then makes a new one, if one is still needed.`;
 

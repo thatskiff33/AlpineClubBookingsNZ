@@ -1,7 +1,7 @@
 /**
  * Real-PostgreSQL proof of `INV-INT-058` over EVERY held kind (ALP-1198): a
- * create Xero never answered, followed to its end for both answers an officer
- * can give. Each row of the table proves, whichever it was:
+ * create that got no clear answer, whichever way it ended (`UNCLEAR_ENDINGS`,
+ * ALP-1270), followed to its end for both answers an officer can give. Each row of the table proves, whichever it was:
  *
  * - nothing the app queues by itself sends the document again while it is held;
  * - the words on the failed row name an exit the app then allows;
@@ -16,8 +16,8 @@
  * then takes the one that is there.
  *
  * REAL: the enqueues, both workers, the officer's Retry and the Resolve route.
- * FAKED: Xero itself (`XeroFake`), whose answer to one write is lost at the app's
- * time limit, and which then forgets its idempotency keys.
+ * FAKED: Xero itself (`XeroFake`), whose answer to one write is lost, and which
+ * then forgets its idempotency keys.
  *
  * Ordinary Vitest runs skip the whole file. It owns its `race-1198k-` rows.
  */
@@ -25,7 +25,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { XeroSyncOperation } from "@prisma/client";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
-import type { LostAnswer } from "./support/unanswered-xero-session";
+import { UNCLEAR_ENDINGS, type LostAnswer } from "./support/unanswered-xero-session";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -59,6 +59,8 @@ interface HeldKind {
   inXero?(): void;
   /** Its Retry is refused, so when it is not there they raise it in Xero by hand, then resolve with its number. */
   missing?(): void;
+  /** What differs where the worker died instead: its row can be left saying more, or less, than one that failed. */
+  workerDied?: Partial<Pick<HeldKind, "says" | "found">>;
   /** Resolve would strand it, so it is refused and leaves no mark. */
   resolveRefused?: RegExp;
   /** The app's own record once it is settled. */
@@ -306,6 +308,8 @@ const HELD: HeldKind[] = [
     },
     queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
     lost: "createPayment", documents: () => h.paymentCents(), cents: 20_000, says: /already in Xero.*Check the invoice.*Resolve.*Retry/, found: "resolve",
+    // The invoice's id was already on the row: whatever run comes next links it, and looks on it for the payment.
+    workerDied: { says: /^The app already has the number of this booking's invoice.*Press Retry in background/, found: "retry" },
     recorded: async () => { expect(h.invoiceCents()).toEqual([20_000]); await bookingInvoiceOnRecord(); }, after: priceRises,
   },
   {
@@ -481,17 +485,18 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
 (RUN ? describe : describe.skip)("every held document, settled for both answers - real PostgreSQL (ALP-1198)", { timeout: 90_000 }, () => {
   h = unansweredCreatesHarness(P, RACE_DB_URL);
 
-  const cases = HELD.flatMap((kind) => (["made", "never-arrived"] as const).map((answer) => ({ kind, name: kind.name, answer })));
-  it.each(cases)("$name, $answer: one document, the right amount, nothing waiting", async ({ kind, answer }) => {
+  const cases = HELD.flatMap((kind) => UNCLEAR_ENDINGS.flatMap((ending) => (["made", "never-arrived"] as const).map((answer) => ({ kind, name: kind.name, ending, answer }))));
+  it.each(cases)("$name, $ending, $answer: one document, the right amount, nothing waiting", async ({ kind: anyEnding, ending, answer }) => {
+    const kind = ending === "dead worker" ? { ...anyEnding, ...anyEnding.workerDied } : anyEnding;
     await kind.seed();
-    h.xero.loseNext(kind.lost, answer);
+    h.xero.loseNext(kind.lost, answer, 0, ending);
     await kind.queue();
-    await h.runWorkers();
-    expect(h.xero.allLost(), "the cut never ran").toBe(true);
+    await h.runInto(ending);
     const held = answer === "made" ? [kind.cents] : [];
     expect(kind.documents()).toEqual(held);
     const row = await h.unansweredRow();
-    expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(1);
+    // Nobody is told of a dead worker's: the officer who reset it is looking at it.
+    expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(ending === "dead worker" ? 0 : 1);
 
     // A kind that looks in Xero first is found by any copy of it, so what the member did there comes before that.
     if (answer === "made" && kind.found === "retry") kind.inXero?.();
