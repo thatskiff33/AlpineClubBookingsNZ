@@ -920,6 +920,8 @@ that payment, goodwill does not send it. Follow what the row says.
 - a refund someone made by hand before your club installed the release that added this;
 - a booking's cancellation refund, for a refund by hand that was recorded before the
   cancellation;
+- any card refund, for a refund by hand on a card payment the app had replaced, where
+  the app had already sent back that much less on it;
 - a refund the app sends at once, as part of a booking change, or out of a group
   organiser's card payment. Count what the member has had before a change that refunds
   them.

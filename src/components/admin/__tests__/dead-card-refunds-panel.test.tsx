@@ -298,7 +298,7 @@ describe("the Paid another way dialog", () => {
     };
     const { rerender } = render(<DeadCardRefundsPanel rows={[row(waiting)]} bankNoteWording="bank" />);
     expect(screen.getByText(/^On hold: waiting for an officer/)).toHaveTextContent(
-      "On hold: waiting for an officer to say what Stripe refund re_hand was for. It is $50.00, made on 18 Jun 2026. Someone made it by hand in Stripe, and the app can't match it. The member may still be owed this money.",
+      "On hold: waiting for an officer to say what Stripe refund re_hand was for. It is $50.00, made on 18 Jun 2026. Someone made it by hand in Stripe, and the app can't tell what it was for. The member may still be owed this money.",
     );
     expect(screen.getAllByText(/The app will send/).map((each) => each.textContent)).toEqual([
       "It repaid this card refund of $80.00 raised on 20 Jun 2026: The app will send $30.00 to the card now.",

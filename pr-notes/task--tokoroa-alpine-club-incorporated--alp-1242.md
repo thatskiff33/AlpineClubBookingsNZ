@@ -20,7 +20,7 @@ None
 
 ## Mutation evidence
 
-Each guard below was removed once at `ae94651289` or `eaa43f0453`, the first test named was seen to fail, and the guard was put back. Test names are cut at 110 characters.
+Each guard below was removed once at `ae94651289` or `eaa43f0453`, the first test named was seen to fail, and the guard was put back. Test names are cut at 110 characters. The last three were added by the review gate and removed once on its own commit, each turning a unit test and a PostgreSQL case red.
 
 - cutoff ignored: "MUTATION: only one made in the cutoff's own second or later, by Stripe's time, else by when the app recorded i"
 - re-raised cancellation row not exempt: "MUTATION: a cancellation's own refund, and a row owing it again, is not held on one recorded before the cancel"
@@ -65,3 +65,6 @@ Each guard below was removed once at `ae94651289` or `eaa43f0453`, the first tes
 - still sent though Stripe may have made it: "MUTATION: undone while it waits to be sent, it is held to ask again only where the app had stopped it only to"
 - own progress not exempt: "MUTATION: counted toward a superseded charge's row by its charge, it is that row's progress; recorded after th"
 - bank close advised first: "MUTATION: A's $80.00 failed and went again, then goodwill of $25.00: B's $80.00 is held, and goes on the answe"
+- beyond-debts hold still sendable: "MUTATION: still asks about the other hand-made refunds it waits on, beside another hold too, once however ofte"
+- held again forgets the beyond-debts hold: "MUTATION: held first on a second $80.00 by hand for A, which sends officers to pay B by bank: goodwill of both"
+- refused send keeps saying still sent: "MUTATION: a row stopped only to ask, which the app then cannot send, stops saying the app still sends it; no o"

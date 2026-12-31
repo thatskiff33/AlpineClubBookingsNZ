@@ -553,17 +553,17 @@ describe("the words a card refund held on a hand-made refund keeps when they are
   const asks = `${refundsToCheckSentence(["re_2"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
   const only = (lastError: string) => stoppedOnlyToAsk({ status: "FAILED", lastError });
 
-  it("MUTATION: held again by an answer, it keeps the app's own refund, that an officer may have paid it, and that Stripe may have made it: the app was not about to send it", () => {
+  it("MUTATION: held again by an answer, it keeps the app's own refund, the debts taken together, that an officer may have paid it, and that Stripe may have made it: the app was not about to send it", () => {
     const again = (before: string) => heldAgainWords(asks, before, ["re_2"]);
     expect([again(asks), only(again(asks))]).toEqual([asks, true]);
-    for (const kept of [APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, STRIPE_MAY_HAVE_REFUNDED_BEFORE]) {
+    for (const kept of [APP_REFUND_HOLD_REASON, REFUNDS_BEYOND_DEBTS_HOLD_REASON, OFFICER_MAY_HAVE_PAID, STRIPE_MAY_HAVE_REFUNDED_BEFORE]) {
       const once = again(`${refundsToCheckSentence(["re_own", "re_2"])} ${kept}`);
       for (const text of [once, again(once)]) {
         expect(text.split(kept)).toHaveLength(2);
         expect(unexplainedRefundsIn(text)).toEqual(["re_2"]);
       }
     }
-    expect([only(again(APP_REFUND_HOLD_REASON)), only(again(OFFICER_MAY_HAVE_PAID))]).toEqual([false, false]);
+    expect([APP_REFUND_HOLD_REASON, REFUNDS_BEYOND_DEBTS_HOLD_REASON, OFFICER_MAY_HAVE_PAID].map((kept) => only(again(kept)))).toEqual([false, false, false]);
   });
 
   it("MUTATION: undone while it waits to be sent, it is held to ask again only where the app had stopped it only to ask", () => {

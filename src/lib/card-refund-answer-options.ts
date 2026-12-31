@@ -1,7 +1,7 @@
 /**
  * ALP-1203 (`INV-PAY-176`, `INV-PAY-190`): WHAT AN OFFICER CAN SAY A HAND-MADE STRIPE REFUND WAS FOR, AND WHAT EACH ANSWER WOULD DO, for the
  * dialog on Stuck States. A held card refund is asked about every refund it names that the app did not make, whether or not a question was
- * stored for it: one that fits no debt by its amount and time was never asked about, and holds the row all the same. Where nothing waits any
+ * stored for it: an older release stored none for one that fits no debt by its amount and time, which holds the row all the same. Where nothing waits any
  * more, as after a refund it waited for failed, a refund answered for another card refund that has money left is offered too, if that answer
  * given again settles this one.
  *

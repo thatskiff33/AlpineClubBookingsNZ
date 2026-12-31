@@ -10786,7 +10786,9 @@ and questions through the same functions (`holdOnRefundsBeyondDebts`), under `lo
 A row the runner stopped only to ask about (`stoppedOnlyToAsk`) is one it was about to
 send, so the answer sends it even beside a refund Stripe failed. That is read from the
 row's words, which each rewrite under the Payment row keeps; the re-arm's audit entry
-keeps it for an Undo, because a try replaces the words.
+keeps it for an Undo, because a try replaces the words. It ends where those words have
+sent an officer to pay the member: another hold says so, or an answer found that the app
+cannot send the row, which adds that to its words by the same compare-and-set.
 The club's money and date format and the marker migration's finish are plain reads: the
 first before the transaction opens (`INV-LOCK-004`), the second inside it, of
 `_prisma_migrations`, taking no lock another writer waits on.

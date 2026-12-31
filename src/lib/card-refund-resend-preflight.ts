@@ -6,7 +6,7 @@ import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-r
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
-import { resendsAnyFailure } from "@/lib/card-refund-answer-plan";
+import { resendsAnyFailure, rowSendsCents } from "@/lib/card-refund-answer-plan";
 import { heldOnBy, type HeldOn } from "@/lib/card-refund-held-on";
 import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence, unexplainedRefundHoldMessage, unexplainedRefundsToo, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
@@ -32,7 +32,6 @@ import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { parseRefundAllocationPlan, stripeMadeAt, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { readHoldWords } from "@/lib/card-refund-hold-words";
-import { isUnmadeSlice, refundSliceCents } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, refundOfRequest } from "@/lib/refund-slice-evidence";
 
 /**
@@ -305,8 +304,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     if (falls.cents.size === 0) return null;
     const row = debts.payment.recoveryOperations.find((each) => each.id === operation.id);
     if (!row) throw new Error(CLAIM_CHANGED);
-    const sendsCents = plan ? refundSliceCents(plan.filter(isUnmadeSlice)) : (debts.unsentOnLedger.get(row.id) ?? row.amountCents);
-    const heldOn = heldOnBy(falls, debts.payment.dashboardRefundAnswers, { sendsCents, resendsFailure: resendsAnyFailure(row, plan) });
+    const heldOn = heldOnBy(falls, debts.payment.dashboardRefundAnswers, { sendsCents: rowSendsCents(row, plan, debts), resendsFailure: resendsAnyFailure(row, plan) });
     const hold = await holdOnRefundsBeyondDebts(tx, heldOn, { payment: debts.payment, listed, words });
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;

@@ -1067,8 +1067,8 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
 
     describe("beside a refund Stripe failed, once the answer is in the app sends what it was about to", () => {
       /** The app paid A, and Stripe failed it. */
-      async function failedLater() {
-        const paid = await paidByCard();
+      async function failedLater(charges: () => Promise<Paid> = paidByCard) {
+        const paid = await charges();
         const provider = stripe(paid);
         const a = await owes(paid, "A", 0);
         clock(1);
@@ -1090,6 +1090,44 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         expect((await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)?.paidAnotherWayRefusal).toBe(STILL_SENT_AFTER_ASKING);
         expect(await said(paid, b, hand, { paysNone: true, told: OWED })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
         expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED + 2_500]);
+      });
+
+      it("MUTATION: held first on a second $80.00 by hand for A, which sends officers to pay B by bank: goodwill of both sends nothing", async () => {
+        const { paid, provider, sent } = await failedLater();
+        clock(2);
+        await fails(paid, provider, sent.id);
+        clock(3);
+        await run((await owedAgain(sent))[0]!);
+        const twice = provider.dashboard("twice", 4);
+        const b = await owes(paid, "B", 9);
+        clock(10);
+        await expectHeld(provider, b, [twice]);
+        // Stripe lists the $25.00 only now, so the answer about the $80.00 leaves B held on it.
+        const hand = provider.dashboard("hand", 5, 2_500);
+        await webhook(paid, provider.kept);
+        const out = provider.out();
+        expect(await said(paid, b, twice, { paysNone: true })).toMatchObject([{ kind: "held", on: [hand.id] }]);
+        const row = (await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)!;
+        expect([row.refundsToExplain, row.paidAnotherWayRefusal]).toEqual([[hand.id], expect.stringContaining("Work out what the member is still short")]);
+        expect(await said(paid, b, hand, { paysNone: true, told: 0 })).toMatchObject([{ kind: "release", sendCents: 0, reason: expect.stringContaining("A refund Stripe failed later is on this payment") }]);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["FAILED", out]);
+      });
+
+      it("MUTATION: goodwill of $50.00 where the card payment has only $30.00 left for B's $60.00: it cannot be sent, and the row stops saying the app still will", async () => {
+        const { paid, provider, sent } = await failedLater(() => paidOnOneCharge(4_000, 16_000));
+        clock(2);
+        await fails(paid, provider, sent.id);
+        clock(3);
+        await run((await owedAgain(sent))[0]!);
+        const hand = provider.dashboard("hand", 5, 5_000);
+        const b = await owes(paid, "B", 9, 6_000);
+        clock(10);
+        await expectWaiting(provider, b, [hand]);
+        const listed = async () => (await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)!;
+        expect((await listed()).paidAnotherWayRefusal).toBe(STILL_SENT_AFTER_ASKING);
+        expect(await said(paid, b, hand, { paysNone: true, told: 0 })).toMatchObject([{ kind: "release", sendCents: 0, reason: expect.stringContaining("now holds less") }]);
+        expect(await listed()).toMatchObject({ owedCents: 3_000, tryCardAgainRefusal: expect.stringContaining("now holds less"), paidAnotherWayRefusal: expect.stringContaining("Work out what the member is still short") });
+        expect(provider.out()).toBe(OWED + 5_000);
       });
 
       it("MUTATION: the same, answered by mistake that it repaid B, undone, and then goodwill: B's $80.00 still goes", async () => {

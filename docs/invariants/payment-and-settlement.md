@@ -5588,35 +5588,35 @@ Officers are told of automatic answers, can undo them (#5535).
 
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 
-- **Before sending a card refund, the runner asks whether the payment's debts
-  together are already covered** (ALP-1129, `refundsBeyondDebtsOn`).
+- **Before sending a card refund, the runner asks if the payment's debts
+  are together covered** (ALP-1129, `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on its charge and for its exact
   amount**, or on an officer's word (INV-PAY-190).
 - **A hand-made one fitting no debt holds the next card refund, whole, until an
   officer says what it was for** (ALP-1242; owner, 27-28 Dec 2026); the hold's
   commit opens the question (`askAboutHandMadeRefunds`). Never one made before the
   marker migration (`cardRefundUnexplainedCutoffSeconds`), nor, for a
-  cancellation's refund, one recorded before it.
+  cancellation's refund, one recorded before it, nor one already off a
+  replaced payment's refund.
 - **Cover** is one Stripe lists that counts, not answered "paid none", and
   marked or placed on nothing, this row, one bank-closed before it
   was recorded, or one being sent.
 - **It pays first any debt it could have been for still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
-  owes, or once closed what the close omitted.
+  owes, or once closed what the close omitted. `INV-PAY-147`'s may too.
 - **If any refund fails, a row held as covered and still owed says so, and
   officers are told**.
-- The preflight first records the payment's other charges. One it cannot
-  list sends nothing; a missing one stops the row.
+- The preflight first records the payment's other charges. One unlisted
+  sends nothing; a missing one stops the row.
 - One commit decides and holds, under the Payment row (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - Unasked: refunds sent by the action raising them, or from an
-    organiser's card.
-  - A door can close a row just held, after a debt was sent on that hold.
-  - Commits before Stripe's reply can go unseen.
-  - One marked Resolved, or unanswered when its row was closed by bank,
-    holds later debts.
+  - Unasked: refunds their own action sends, or from an organiser's card.
+  - A door can close a row just held.
+  - Commits before Stripe's reply go unseen.
+  - A second payment marked Resolved, or one unanswered when its row was closed
+    by bank, holds later debts.
   - A cancellation counts a held row whole (ALP-1400).
   - A held row can wrongly read owed.
 - Pinned by `card-refund-debts-covered.test.ts`,

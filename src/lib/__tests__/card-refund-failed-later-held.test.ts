@@ -332,7 +332,7 @@ describe("what the held row says then", () => {
     // One of the app's own that may now pay the slice joins the refunds to check, and is not said to be made by hand.
     const paid = stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), alone, ["re_app"]);
     // Those words send an officer to pay it, so no answer sends it after them.
-    expect([stoppedOnlyToAsk({ status: "FAILED", lastError: alone }), stoppedOnlyToAsk({ status: "FAILED", lastError: paid })]).toEqual([true, false]);
+    expect([stoppedOnlyToAsk({ status: "FAILED", lastError: alone }), stoppedOnlyToAsk({ status: "FAILED", lastError: paid }), stoppedOnlyToAsk({ status: "FAILED", lastError: beside })]).toEqual([true, false, false]);
     expect([refundsToCheckIn(paid), unexplainedRefundsIn(paid)]).toEqual([["re_hand", "re_2", "re_app"], ["re_hand", "re_2"]]);
   });
 

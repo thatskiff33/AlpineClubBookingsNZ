@@ -74,6 +74,9 @@ const resendsFailure = (row: Row) => (slice: RefundAllocationSlice) => cardRefun
 /** Whether the row still sends a slice whose earlier refund Stripe failed. */
 export const resendsAnyFailure = (row: Row, plan: readonly RefundAllocationSlice[] | null): boolean => (plan ?? []).some((slice) => isUnmadeSlice(slice) && resendsFailure(row)(slice));
 const unsentCents = (plan: readonly RefundAllocationSlice[]) => refundSliceCents(plan.filter(isUnmadeSlice));
+/** `INV-SSOT`: what the app would send for the row as it stands; `plan` is null for one that stores none. The hold's words and an answer both say it. */
+export const rowSendsCents = (row: Row, plan: readonly RefundAllocationSlice[] | null, { unsentOnLedger }: Pick<DebtsTakenTogether, "unsentOnLedger">): number =>
+  plan ? unsentCents(plan) : (unsentOnLedger.get(row.id) ?? row.amountCents);
 const stored = (plan: readonly RefundAllocationSlice[]) => plan as unknown as Row["allocationPlan"];
 
 /** Whether the row is one an officer's answer can settle by itself: stopped, on the payment's own charges, held on refunds it names. */
@@ -189,7 +192,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     if (settled.has(row.id) || remainder) {
       const beyond = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
       const falls = beyond.cents;
-      const sendsCents = cut && !cut.bare ? unsentCents(cut.plan) : (debts.unsentOnLedger.get(row.id) ?? row.amountCents);
+      const sendsCents = rowSendsCents(row, cut && !cut.bare ? cut.plan : null, debts);
       if (remainder && !falls.size) continue;
       if (falls.size === 0 && cut && !cut.bare && !cut.plan.some(isUnmadeSlice)) {
         // An earlier answer's refund paid it all, and it only waited to hear about this one.

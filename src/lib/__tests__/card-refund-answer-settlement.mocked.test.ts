@@ -17,7 +17,7 @@ import { listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, se
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { APP_REFUND_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, refundsToCheckSentence, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
@@ -141,6 +141,20 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A"), operation("B")]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ operationId: "A", on: ["re_y"] }, { operationId: "B", on: ["re_y"] }]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({ id: "A" }) }));
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a row stopped only to ask, which the app then cannot send, stops saying the app still sends it; no other row's words change (ALP-1242)", async () => {
+    const asks = `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
+    const plan: CheckedAnswerPlan = { rows: ["A", "B"].map((operationId) => ({ operationId, kind: "release" as const, plan: null, sendCents: 0, reason: "The payment holds less." })) };
+    const { db, tx } = transaction();
+    const settle = () => settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A", { lastError: asks }), operation("B")]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords });
+    await expect(settle()).resolves.toMatchObject([{ operationId: "A", sendCents: 0, sendAt: null }, { operationId: "B", sendCents: 0, sendAt: null }]);
+    const lastError = `${asks} ${OFFICER_MAY_HAVE_PAID}`;
+    expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: "A", status: "FAILED", attempts: 5, lastError: asks }, data: { lastError, updatedAt: raised } });
+    expect([asks, lastError].map((words) => stoppedOnlyToAsk({ status: "FAILED", lastError: words }))).toEqual([true, false]);
+    expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
+    db.paymentRecoveryOperation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(settle()).rejects.toMatchObject({ status: 409 });
   });
 
   it("writes a refused part's cut but does not rearm it", async () => {

@@ -19,7 +19,7 @@ import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { closedAfterHold, heldAgainWords, refundsToCheckIn, type HoldWords } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -208,6 +208,14 @@ export async function settleAnsweredRows(
     const row = rowOf(outcome);
     const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, on: answeredRowHeldOn(outcome), reason: outcome.reason };
     if ((outcome.kind !== "release" && outcome.kind !== "part") || outcome.reason !== null) {
+      // Nothing is left to ask and the app cannot send it: from here an officer pays it, so its words stop saying the app still will.
+      if (outcome.reason !== null && stoppedOnlyToAsk(row)) {
+        const written = await tx.paymentRecoveryOperation.updateMany({
+          where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },
+          data: { lastError: `${row.lastError} ${OFFICER_MAY_HAVE_PAID}`, updatedAt: row.updatedAt },
+        });
+        claimed(written.count === 1);
+      }
       settled.push(kept);
       continue;
     }

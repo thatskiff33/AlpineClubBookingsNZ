@@ -156,20 +156,21 @@ export const STILL_SENT_AFTER_ASKING =
 /**
  * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner
  * had the row, unlike one born dead). Once nothing is left to ask, it sends as it would have (owner, 27 Dec 2026, #5535). Not once the row's
- * words have sent an officer to pay it another way, or say Stripe may have made it: nothing sends that one again. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
+ * words have sent an officer to pay it another way, as both other holds do, or say Stripe may have made it: nothing sends that one again. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
  */
 export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
-  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) &&
+  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !heldOnRefundsBeyondDebts(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) &&
   !lastErrorSuggestsStripeMayHaveRefunded(row.lastError);
 
 /**
  * A hold's words where an officer's answer leaves the row held, with what the words before them said that still bears on sending it: a hold for
- * the app's own refund, that an officer may have paid it, and that Stripe may have refunded it. `byHand`: the refunds an officer can still answer for.
+ * the app's own refund or for the debts taken together, each of which sent an officer to pay it, that an officer may have paid it, and that Stripe may have refunded it. `byHand`: the refunds an officer can still answer for.
  */
 export function heldAgainWords(message: string, before: string | null, byHand: readonly string[]): string {
-  const appRefund = heldOnAppRefund(before) && !heldOnAppRefund(message) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}${message.includes(MADE_OUTSIDE_APP) ? "" : madeOutsideAppSentence(byHand)}` : "";
+  const reasons = [APP_REFUND_HOLD_REASON, REFUNDS_BEYOND_DEBTS_HOLD_REASON].filter((reason) => before?.includes(reason) && !message.includes(reason));
+  const heldBefore = reasons.length === 0 ? "" : `${reasons.map((reason) => ` Why it was held before: ${reason}`).join("")}${message.includes(MADE_OUTSIDE_APP) ? "" : madeOutsideAppSentence(byHand)}`;
   const paid = before?.includes(OFFICER_MAY_HAVE_PAID) ? ` ${OFFICER_MAY_HAVE_PAID}` : "";
-  return `${message}${appRefund}${paid}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
+  return `${message}${heldBefore}${paid}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
 }
 
 /** The refunds such a row asks about, as its words name them; an answer or a failure since is the caller's to read. */

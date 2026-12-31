@@ -23,7 +23,7 @@ function RefundToExplain({ row, refund, words }: { row: DeadCardRefundPanelRow; 
     <>
       <p>
         On hold: waiting for an officer to say what Stripe refund {refund.stripeRefundId} was for. It is {words.money(refund.amountCents)}
-        {refund.madeAt ? `, made on ${words.date(refund.madeAt)}` : null}. Someone made it by hand in Stripe, and the app can&apos;t match it.
+        {refund.madeAt ? `, made on ${words.date(refund.madeAt)}` : null}. Someone made it by hand in Stripe, and the app can&apos;t tell what it was for.
         The member may still be owed this money.
       </p>
       {answers.length > 0 ? (
