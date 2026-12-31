@@ -134,7 +134,7 @@ export type CreditRestoreEvidence = {
  * member-money census of unrecorded credit rows (`creditRowClass` in
  * `member-money/internal/credit-row-class.ts`, #3879), and the Xero
  * applied-credit guards (Sekreton ALP-916, `INV-PAY-019`): the allocation
- * repair's #3792 refusal (`xero-inbound/credit-note-repairs.ts`), the
+ * repair's #3792 refusal (`xero-inbound/cancelled-booking-credit.ts`), the
  * settled-by-cancel rule (`xero-applied-credit-ledger-state.ts`, its batch
  * form through `cancellationCreditRestoresWhere`), the overpayment-slice
  * planning (`xero-cash-credit-slices.ts`) and the spent-outside-app
