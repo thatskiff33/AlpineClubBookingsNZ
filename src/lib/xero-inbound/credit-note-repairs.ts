@@ -906,10 +906,7 @@ export async function repairAccountCreditAllocationBusinessState(
         tx,
         format,
         {
-          providerTarget: {
-            xeroCreditNoteId: creditNoteId,
-            amountCents: target.amountCents,
-          },
+          providerTarget: { xeroCreditNoteId: creditNoteId, amountCents: target.amountCents },
           creditLedgerMemberId,
         },
       );

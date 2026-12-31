@@ -534,7 +534,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     describe("a cancelled booking that used no account credit, and the slice repair itself", () => {
       type Row = { id: string; memberCreditId: string; xeroCreditNoteId: string; appliedToBookingId: string; amountCents: number; createdAt: Date };
       async function realRepair(lots: Array<{ id: string; memberId: string; amountCents: number }>) {
-        const { repairLegacyAppliedCreditNoteAllocationsForBooking } = await vi.importActual<typeof import("@/lib/xero-applied-credit-allocation-repair")>("@/lib/xero-applied-credit-allocation-repair");
+        const { repairLegacyAppliedCreditNoteAllocationsForBooking } = (await vi.importActual("@/lib/xero-applied-credit-allocation-repair")) as typeof import("@/lib/xero-applied-credit-allocation-repair");
         const rows: Row[] = [];
         cancelled({ appliedCents: 0, restoredCents: 0 });
         h.memberCreditFindMany.mockResolvedValue([]);
