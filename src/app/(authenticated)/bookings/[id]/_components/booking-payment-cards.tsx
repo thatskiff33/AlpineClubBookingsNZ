@@ -96,7 +96,10 @@ export function BookingPaymentCards({
     canSeeAdminTools,
     canEditFinance,
   } = viewer;
-  const { isDeleted, isDraft, isWaitlisted, isWaitlistOffered } = access;
+  const { isDeleted, isWaitlisted, isWaitlistOffered } = access;
+  // ALP-1283 (`INV-MOD-013`): a draft waiting for an officer cannot be paid or
+  // confirmed, so neither draft card shows; `BookingReviewNotices` says why.
+  const isPayableDraft = access.isDraft && !openReviewBlocksNewPayment(booking);
   const { hasProvisionalChildren, provisionalChildGuestCount } = party;
   const {
     internetBankingPayment,
@@ -120,7 +123,7 @@ export function BookingPaymentCards({
   return (
     <>
       {/* Draft booking: $0 confirm or payment to complete */}
-      {canManageBooking && !isDeleted && isDraft && booking.finalPriceCents === 0 && (
+      {canManageBooking && !isDeleted && isPayableDraft && booking.finalPriceCents === 0 && (
         <ConfirmDraftButton bookingId={booking.id} audience={viewer.refusalAudience} />
       )}
 
@@ -129,7 +132,7 @@ export function BookingPaymentCards({
           admin/officer never sees the member's save-card/confirm controls
           (#1303). The $0 ConfirmDraftButton above has no card entry and stays on
           canManageBooking. */}
-      {isBookingOwner && !isDeleted && isDraft && booking.finalPriceCents > 0 && (
+      {isBookingOwner && !isDeleted && isPayableDraft && booking.finalPriceCents > 0 && (
         <Card>
           <CardHeader>
             {/* #2779 — real heading semantics on the pay door. `CardTitle`
