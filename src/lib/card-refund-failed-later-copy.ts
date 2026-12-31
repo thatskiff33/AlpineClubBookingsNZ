@@ -68,8 +68,10 @@ const ADD_UP_BEFORE_PAYING = "Add up what the member has had back, by card and b
 const PAY_WHAT_IS_SHORT_BY_BANK = `${TOLD_TO_PAY_BY_BANK} ${ADD_UP_BEFORE_PAYING} Pay only what they are still short, then use Paid another way in Stuck States for all of this card refund that was paid by bank. If the row says anything else, do what it says.`;
 
 /** What a row the app stopped only to ask about can still do once a refund has failed. */
-export type OnlyAsked = "still-sent" | "payment-short" | "pay-by-bank";
-const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING, "pay-by-bank": PAY_WHAT_IS_SHORT_BY_BANK };
+export type OnlyAsked = "still-sent" | "payment-short" | "pay-by-bank" | "see-row";
+const DO_WHAT_THE_ROW_SAYS =
+  "The app stopped it only to ask about the Stripe refunds it names, and its payment now holds less than it. In Stuck States, use Record the Stripe refund if there is one left to record. Then do what this card refund says there before you pay anything.";
+const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING, "pay-by-bank": PAY_WHAT_IS_SHORT_BY_BANK, "see-row": DO_WHAT_THE_ROW_SAYS };
 
 const AFTER_A_PART_CLOSE = "after a part close the figure can include what that close recorded as no longer owed, so check its record before paying.";
 
@@ -133,7 +135,7 @@ const SIZED_ROW_NOT_OFFERED_ADVICE = `If Stuck States does not offer Paid anothe
 /**
  * #5535: what a held row says once a refund it was held for has failed too. It starts as every hold does, so Stuck States goes
  * on naming the refunds to check, and keeps the reason of a hold on the app's own refund, which `heldOnAppRefund` reads back.
- * `onlyAsked` (`stoppedOnlyToAsk`): the app still sends it, so nobody is sent to pay it another way, unless its payment holds too little; `pay-by-bank`, and nothing is left to ask, or an officer was told to already. `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
+ * `onlyAsked` (`stoppedOnlyToAsk`): the app still sends it, so nobody is sent to pay it another way, unless its payment holds too little; `pay-by-bank`, and nothing is left to ask, or an officer was told to already; `see-row`, a replaced payment's, which closes by bank only whole. `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
  */
 export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnLedger, onlyAsked }: { toCheck: readonly string[]; failed: readonly string[]; before: string | null; sizedOnLedger: boolean; onlyAsked?: OnlyAsked }): string {
   const rest = failed.length < toCheck.length ? " Check each of the others in Stripe: one that shows failed there paid nothing either." : "";

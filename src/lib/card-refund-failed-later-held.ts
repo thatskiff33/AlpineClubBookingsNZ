@@ -1,6 +1,7 @@
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
-import { closesByBankForLess, DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { isSizedOnLedger } from "@/lib/card-refund-charge-left";
+import { closesByBankForLess, DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
 import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { heldOnRefundsBeyondDebts, refundsToCheckIn, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
@@ -125,8 +126,8 @@ export async function tellOfHeldRows(
     const owes = owing.find((each) => each.row.id === row.id);
     if (owes === undefined) continue;
     const { owedCents } = owes;
-    const onlyAsked = toldToPayByBank(row) ? "pay-by-bank" : !stoppedOnlyToAsk(row) || (owedCents < owes.ownCents && !closesByBankForLess(row)) ? undefined
-      : owedCents === owes.ownCents ? "still-sent" : unexplainedRefundsIn(row.lastError).some((id) => counted.has(id) && !answered.has(id)) ? "payment-short" : "pay-by-bank";
+    const onlyAsked = toldToPayByBank(row) ? "pay-by-bank" : !stoppedOnlyToAsk(row) ? undefined
+      : owedCents === owes.ownCents ? "still-sent" : !closesByBankForLess(row) ? "see-row" : unexplainedRefundsIn(row.lastError).some((id) => counted.has(id) && !answered.has(id)) ? "payment-short" : "pay-by-bank";
     const toCheck = [...new Set([...refundsToCheckIn(row.lastError), ...failed])];
     const text = heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError, sizedOnLedger: isSizedOnLedger(row), onlyAsked });
     if (!(await rewrite(row, text))) return { lost: { stripeRefundId: failed[0]!, operationId: row.id } };
