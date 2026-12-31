@@ -83,7 +83,9 @@ describe("a create Xero never answered (ALP-1198)", () => {
     // An id with no mark is another writer's, and a PARTIAL row's payment is still in doubt.
     db.rows = [unanswered("first", { xeroObjectId: "inv-1" })];
     expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
-    expect(await unansweredCreateRetryRefusal(unanswered("first", { ...named, status: "PARTIAL" }) as never, { unattended: true })).toContain("Retry all never sends it again");
+    const partial = unanswered("first", { ...named, status: "PARTIAL" });
+    db.rows = [partial];
+    expect(await unansweredCreateRetryRefusal(partial as never, { unattended: true })).toContain("Retry all never sends it again");
   });
 
   it.each([

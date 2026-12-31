@@ -161,10 +161,12 @@ async function nightlyCheck() {
   });
 
   describe("an hour's outage of Xero, with 40 invoices queued", () => {
-    /** Xero answers 503 to every write, or to everything, for 60 minutes; the cron runs every 15. Returns each invoice row's outcome, counted. */
+    /** Xero answers 503 to every write, or to every read, for 60 minutes; the cron runs every 15. Returns each invoice row's outcome, counted. */
     async function outage(down: "writes" | "reads") {
+      // The app remembers a contact it has checked in Xero, so each outage gets one it has not met.
+      h.fake.createContact(`before-${down}`, "Somebody Else");
+      if (down === "reads") h.fake.createContact("before-reads-too", "Another Person");
       await linkedContact();
-      if (down === "reads") await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: null } });
       const { xero, tenantId } = h.xero.session;
       const accountingApi = new Proxy(xero.accountingApi, {
         get(api, name, receiver) {
@@ -200,9 +202,7 @@ async function nightlyCheck() {
     });
 
     it("MUTATION: reads fail: nothing went out, so none is held", async () => {
-      const counted = await outage("reads");
-      expect(Object.keys(counted).filter((outcome) => outcome.includes("XERO_WRITE_UNANSWERED"))).toEqual([]);
-      expect(Object.values(counted).reduce((sum, rows) => sum + rows, 0)).toBe(40);
+      expect(await outage("reads")).toEqual({ "FAILED 503": 4, "PENDING null": 36 });
     });
   });
 
