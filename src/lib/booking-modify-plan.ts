@@ -1529,7 +1529,6 @@ export async function calculateModifiedPricing(
       /** #4317 (D11): see `ProposedGuestPricingInput.unattachedCents`. */
       unattachedCents?: number;
     }>;
-    /** Why this edit need not ask whether the lodge has room, or null to ask. */
     skippedBedCheck: SkippedBedCheck | null;
     seasonRateData: SeasonRateData[];
     // Admin override (issue #1668): under adminOverride, an over-capacity target
@@ -1660,9 +1659,8 @@ export async function calculateModifiedPricing(
 
   const pricingLodgeId = booking.lodgeId ?? (await getDefaultLodgeId(tx));
   let capacity: Awaited<ReturnType<typeof checkCapacityForGuestRanges>>;
-  let bedCheck: EditBedCheck = "fits";
+  let bedCheck: EditBedCheck = skippedBedCheck ?? "fits";
   if (skippedBedCheck) {
-    bedCheck = skippedBedCheck;
     capacity = { available: true, minAvailable: Number.POSITIVE_INFINITY, nightDetails: [] };
   } else if (partnerSharedGuests.length > 0) {
     // Partner-shared admission (#1746): fail-loud on any rejection — the

@@ -13,7 +13,7 @@ export type EditBedCheck =
   /** Not checked, because the status holds no beds (a draft, a waitlist entry): nobody has approved these nights. */
   | "status-holds-no-beds";
 
-/** The two answers an edit gives without asking whether the lodge has room. */
+/** Why an edit need not ask whether the lodge has room. Where it is null, the edit must ask. */
 export type SkippedBedCheck = Extract<EditBedCheck, "beds-unchanged" | "status-holds-no-beds">;
 
 /** The approval columns this edit writes on the booking; none when the approval stands. */

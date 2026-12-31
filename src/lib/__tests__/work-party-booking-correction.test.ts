@@ -501,7 +501,7 @@ describe("the officer-only internal-code admission (census)", () => {
       plan.indexOf("export function resolvePromoBeneficiarySelection("),
     );
     expect(pricing.match(/\bskippedBedCheck\b/g)).toHaveLength(4);
-    expect(pricing).toContain("  if (skippedBedCheck) {\n    bedCheck = skippedBedCheck;");
+    expect(pricing).toContain('  let bedCheck: EditBedCheck = skippedBedCheck ?? "fits";\n  if (skippedBedCheck) {');
   });
 
   it("is not a request-body field on any route", () => {
