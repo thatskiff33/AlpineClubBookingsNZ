@@ -223,7 +223,6 @@ describe("payments, and what they pay (#4519)", () => {
     expect([collected("c"), await held("c"), balance()]).toEqual([11_500, 1_500, -1_500]);
     await xeroGone("c", "b");
     expect([collected("c"), await held("c"), balance()]).toEqual([9_000, 0, 2_500]);
-    // The one that paid in two parts lets go of both.
     await xeroGone("c", "d");
     expect([collected("c"), cash("BANK"), balance()]).toEqual([0, 0, 11_500]);
   });
@@ -283,6 +282,15 @@ describe("a closed bill (#4519)", () => {
     await xeroGone("c", "a");
     expect([await topUp("c"), collected("c"), await held("c"), balance()]).toEqual([false, 0, 6_500, -6_500]);
     expect(await closeSubscriptionCharge(db.tx, context, { chargeId: "c" })).toEqual({ heldCents: 0 });
+  });
+
+  it("lets go of a payment that paid the bill in two parts", async () => {
+    await bill("c", [11_500]);
+    await xero("c", "a", 10_000);
+    await xero("c", "b", 4_000);
+    await xeroGone("c", "a");
+    expect(await closeSubscriptionCharge(db.tx, context, { chargeId: "c" })).toEqual({ heldCents: 4_000 });
+    expect([collected("c"), await held("c"), balance()]).toEqual([0, 4_000, -4_000]);
   });
 
   it("a mark after the close records what the close took out, held, once, less any cash still there", async () => {

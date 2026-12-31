@@ -416,7 +416,10 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await censusOf([elsewhere.chargeId])).toEqual(clean);
     await mark(elsewhere.aRow, "unpaid");
     expect(await collected(elsewhere.chargeId)).toBe(0);
-    // Nobody marked by hand: B's Xero payment of her own invoice is not this bill's cash.
+    // All settled but nobody marked by hand: no cash was taken for this bill, whatever B paid.
+    await db.memberSubscription.update({ where: { id: elsewhere.aRow }, data: { status: "NOT_REQUIRED" } });
+    expect(await settleRest(elsewhere.chargeId, elsewhere.bRow)).toBe(0);
+    await db.memberSubscription.update({ where: { id: elsewhere.bRow }, data: { xeroInvoiceId: null } });
     expect(await settleRest(elsewhere.chargeId, elsewhere.bRow)).toBe(0);
 
     const xeroInvoiceId = randomUUID();

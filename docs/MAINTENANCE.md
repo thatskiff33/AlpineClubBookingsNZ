@@ -2558,7 +2558,10 @@ currency is told so.
   and its journal entry disagree, or one has no other half.
 - `PAID_WITHOUT_PROOF`: the members read as paid and the journal holds no payment.
   Usual causes: a Xero payment the app has not read yet, or an invoice settled by a
-  credit someone made in Xero. Run **Incremental Sync** first.
+  credit someone made in Xero. For a charge with a Xero invoice, run **Incremental
+  Sync** first. For one billed in the app only, or paid by hand, a sync changes
+  nothing: use **Mark as unpaid** on the member's row, then **Mark as paid
+  (manual)** again, which records the payment.
 - `PAYMENT_ON_UNSETTLED_CHARGE`: a payment marked by hand stands while a member it
   covers is unpaid.
 - `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
@@ -2572,8 +2575,8 @@ currency is told so.
 
 `information` is expected, and lists what an officer may want to act on:
 
-- `CASH_HELD`: money received on a charge that pays nothing now, such as after a close
-  or an overpayment.
+- `CASH_HELD`: money received on a charge that pays nothing now, such as after a
+  close, a mark made again after one, or an overpayment.
 - `PART_MARKED_FAMILY`: only some of a family are marked paid, so no payment is
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it

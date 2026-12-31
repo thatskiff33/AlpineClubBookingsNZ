@@ -3605,7 +3605,9 @@ Neither outcome is eligible to grant another credit.
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
 new-member approval -> configured plan -> QUEUED
+either of them, a member it billed paid or invoiced while it ran -> refused as a changed preview, nothing saved (#4519)
 either of them while Xero is off -> QUEUED with appOnly set: billed in the app only, no outbox row, never invoiced
+  (a covered row that read NOT_REQUIRED becomes NOT_INVOICED, so it can be marked paid or let off)
   then or later (INV-INT-040, #4519); shown as owed, part marked or paid from the members it covers, not from its status
 appOnly charge of the current season -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
   claims released and each voidGeneration bumped (INV-MONEY-060); with one marked paid it stays owed for an officer

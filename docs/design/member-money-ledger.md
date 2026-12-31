@@ -1832,8 +1832,8 @@ charge closed as already paid stays held for the member, and a part reduction is
 split in proportion. The rules are `INV-MONEY-059` and `INV-MONEY-060`.
 
 - **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
-  id. R08 uses a reversal chain, so a charge has at most one live hand payment and
-  no key holds a clock. R20 is named by the cancellation participant or the age-up
+  id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live
+  hand payment, plus its top-up where a payment beside it was deleted. R20 is named by the cancellation participant or the age-up
   adjustment.
 - **Receipt and collection are separate events.** A close can then let go of the
   cash without reversing it, and an unmark can still reverse it later.
@@ -1843,7 +1843,9 @@ split in proportion. The rules are `INV-MONEY-059` and `INV-MONEY-060`.
   obligation for the new recipient. An exact reversal repeats the old name and has
   its balance carried over in the same transaction.
 - **Held cash.** It is a credit on the member's receivable that no application
-  uses. Nothing puts it to a later bill.
+  uses. Nothing puts it to a later bill. When a payment is reversed, the same open
+  charge's held cash takes its place, so a payment deleted and entered again in
+  Xero settles whichever is read first.
 - **The census** (`member-money:subscription-census`) takes the deploy time from
   the operator and never guesses it.
 

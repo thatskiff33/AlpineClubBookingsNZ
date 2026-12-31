@@ -14,8 +14,9 @@ Keep Xero as it is during the upgrade, then check the subscription charges.
 
    `pnpm run member-money:subscription-census --since <that time, such as 2027-01-20T21:00:00+13:00>`
 
-3. If you go back to the previous version after billing in the app only, keep Xero
-   off while it runs, or do not press **Retry** on those charges.
+**If you roll back.** This is a condition, not a step. If you return to the previous
+version after billing in the app only, keep Xero off while it runs, or do not press
+**Retry** on those charges.
 
 ## How to check it worked
 

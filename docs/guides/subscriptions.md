@@ -102,15 +102,27 @@ members, in the app only:
 - When a member pays, use **Mark as paid (manual)** on their row. For a family
   charge, mark every member it covers: the payment is recorded once the last of
   them is marked. Until then the charge reads **owed, some members marked paid**.
+  A member who is exempt, or has paid on an invoice of their own, does not need
+  marking.
+- If you mark a member paid again after their charge was closed as already paid,
+  and they have not been billed again, the payment is recorded and shown as held
+  for them, as it was before you unmarked it.
 - Approving a membership application bills the new member's subscription in the
   app only and records any joining fee as owed. The approval warns you, so you can
   tell the member. The app cannot record a joining fee's payment yet.
 - If a member's cancellation is approved while their app-only charge for the current
   season is unpaid, the charge is let off, but only when they are the last member it covers and nobody on
   it is marked paid. It then reads **let off**.
-- Age-group top-ups and credits are not raised while Xero is off. The preview goes
-  on showing them, and confirming with Xero on raises them. A credit against an
-  app-only charge also waits until that charge is marked paid.
+- **An age-group top-up is not billed while Xero is off.** A member who moves to a
+  dearer age group part-way through the season owes the difference, but the app
+  does not charge it, and has no way to record its payment. The preview goes on
+  showing it, so tell the member yourself if you want to collect it. Age-group
+  credits are not raised either. Confirming with Xero on raises both. A credit
+  against an app-only charge also waits until that charge is marked paid.
+- If a member is marked paid, or invoiced, while a batch is being confirmed, the
+  confirm refuses with **Billing preview changed** and saves nothing. Refresh and
+  confirm again. A mark that lands on a charge confirmed a moment earlier is
+  refused the same way: refresh and mark again.
 - An app-only charge cannot be withdrawn in the app, so check the preview first.
 - If charges were queued before Xero was switched off, the panel says how many
   are **waiting for Xero**. They are raised (if not already) and emailed

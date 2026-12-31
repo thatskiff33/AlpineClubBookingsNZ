@@ -1499,25 +1499,29 @@ What settles or reduces a subscription charge (#4519, Ledger M7).
 - **Xero cash (R07)** posts only from a payment object read on the charge's own
   invoice: its own id, exact whole cents, the club's currency. A PAID status, a
   zero balance or a credit note is never cash. A payment Xero reports deleted is
-  reversed once; one missing from a read is not deleted.
-- **Hand cash (R08)** posts the charge's unpaid amount once every member it covers
-  is marked paid by hand or exempt. With no live charge it pays the voided one
-  still in the books. Unmarking, or a Xero sync that clears the mark, reverses it.
+  reversed once; one missing from a read is not deleted. A voided invoice proves
+  its payments deleted: they reverse before its season is released.
+- **Hand cash (R08)** posts the unpaid amount once every member covered is settled,
+  one at least by hand; one Xero paid on this bill's invoice does not count. With
+  no live charge it pays the voided one still in the books. Unmarking, or a sync
+  that clears the mark, reverses it.
+- **After a reversal**, the same open charge's other held receipts pay it, then a
+  standing hand mark is topped up. Never a closed charge, never another's cash.
 - **Closing as already paid** posts no cash: it reverses R18 exactly. Cash
-  recorded earlier stays held for the member: not refunded, not credit, never put
-  to a later bill (owner decision, 31 Dec 2026).
+  recorded earlier, or marked again after, stays held: not refunded, not credit,
+  never put to a later bill (owner decision, 31 Dec 2026).
 - **A reduction (R20)** takes off at most what is unpaid, split over the
   components in proportion by largest remainder, once per cancellation or age-up
   credit. A Xero bill waits for its credit note's recorded allocation. A current-season
-  app-only bill is let off in the approval when its last member leaves, unless someone it
-  covers is marked paid.
+  app-only bill is let off in the approval when its last member leaves, unless
+  someone it covers is marked paid.
 - **Locks.** Taking revenue back holds `lock(1)` first. Every event after R18
   holds the charge's row, taken before any `MemberSubscription` or `Member` row.
 
 `pnpm run member-money:subscription-census` compares every charge with its
 journal.
 
-Pins: `member-money-subscriptions.realdb.test.ts`,
+Pins: `member-money-subscription-posting.test.ts`, `member-money-subscriptions.realdb.test.ts`,
 `subscription-journal-writers.realdb.test.ts`,
 `member-money-subscription-census.test.ts`, `membership-cancellation-xero.test.ts`,
 `manual-subscription-payment.test.ts`.
