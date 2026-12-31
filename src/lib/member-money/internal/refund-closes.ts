@@ -12,6 +12,7 @@ import { releaseMemberMoneyRefundReservation } from "./post";
 import {
   cardReceiptLine,
   fundRefundFromReceipt,
+  groupReceiptFunding,
   refundFamily,
   refundFamilyOpenCents,
   refundFamilyTip,
@@ -89,6 +90,8 @@ export interface PaidAnotherWayJournalClose {
   attemptKeys: readonly string[];
   /** The charges the allocation placed the money on, in its order: their receipts fund the close. */
   transactionIds: readonly string[];
+  /** #4518: a joiner's refund out of its group organiser's card: the settlement whose receipt funds the close. */
+  groupSettlementId?: string | null;
   closedAt: Date;
   actorMemberId: string;
 }
@@ -126,11 +129,12 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
     if (!tip) return posted;
     owed.push({ ...debt, tip });
   }
-  const receipts = (await Promise.all(input.transactionIds.map(async (id) => {
+  const ownReceipts = (await Promise.all(input.transactionIds.map(async (id) => {
     const row = await tx.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true } });
-    const line = row?.stripePaymentIntentId ? await cardReceiptLine(tx, row.stripePaymentIntentId) : null;
+    const line = row?.stripePaymentIntentId ? await cardReceiptLine(tx, row.stripePaymentIntentId, input.bookingId) : null;
     return line ? [{ transactionId: id, line }] : [];
   }))).flat();
+  const receipts = [...ownReceipts, ...await groupReceiptFunding(tx, input.groupSettlementId, input.bookingId)];
 
   // 2. R14: fund what each family's live funding does not already cover, from the allocation's receipts in order.
   const eventKey = memberMoneyEventKeys.paidAnotherWay(input.recordId);

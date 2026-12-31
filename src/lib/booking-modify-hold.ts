@@ -6,7 +6,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
 import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
-import { bookingHasCapacityOverride, bookingHoldsCapacity, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { bookingHasCapacityOverride, bookingKeepsItsBeds, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
@@ -76,9 +76,10 @@ export function bedsNotGivenBackNote(
 
 /**
  * ALP-1276 (`INV-MOD-013`): would this edit park a booking holding no beds into
- * beds the lodge does not have, since AWAITING_REVIEW holds them? For the two
+ * beds the lodge does not have, since AWAITING_REVIEW holds them? For the three
  * edits that reach a park without the batch edit's own bed check: a guest
- * removal, and an edit that keeps the price. Only a park is asked, and never for
+ * removal, an edit that keeps the price, and an officer's edit of a DRAFT
+ * (ALP-1283). `booking` carries the dates the edit leaves. Only a park is asked, and never for
  * a booking that already holds its beds, or that an officer let in over
  * capacity. The caller holds the lodge's capacity lock.
  */
@@ -108,12 +109,7 @@ export async function reviewParkLacksBeds(
   if (
     !parkForReview ||
     !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
-    bookingHasCapacityOverride(booking) ||
-    bookingHoldsCapacity({
-      status: booking.status,
-      isRequestConverted: Boolean(booking.originBookingRequest),
-      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
-    })
+    bookingKeepsItsBeds(booking)
   ) {
     return false;
   }
@@ -170,7 +166,7 @@ export async function resolveEditedBookingHold(
   //
   // #2266: DRAFT parks too, in CREATE PARITY — a member-created draft that
   // trips the no-adult rule at booking-create lands directly in
-  // AWAITING_REVIEW (booking-create.ts), so a member DRAFT edit that trips
+  // AWAITING_REVIEW when the lodge has room (`placeNewDraft`), so a member DRAFT edit that trips
   // the same rule must land in the same place. Without this, the edit wrote
   // adminReviewStatus PENDING while the booking STAYED DRAFT — and the DRAFT
   // pay/confirm doors did not check review fields, so a minors-only booking

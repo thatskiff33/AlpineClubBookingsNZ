@@ -12,9 +12,10 @@
  *  - the hold's write matches only a booking still waiting for payment, so an
  *    officer who loses to the clean-up is told so, not that the hold is placed.
  *
- * Releasing a hold takes no lock at all (ALP-1195). Its write matches only the
- * status and hold it read, so a release that loses to a payment, a confirmation or
- * another officer is refused, and never audited as "the beds are bookable again".
+ * Releasing a hold takes the lodge's key too (ALP-1288), so again only the row
+ * orders it against the clean-up. Its write matches only the status and hold it
+ * read (ALP-1195), so a release that loses to a change saved without that key is
+ * refused, and never audited as "the beds are bookable again".
  *
  * Neither order is hoped for. A third connection holds the joiner's row, which
  * stops no read: each writer makes up its mind and then queues to write, one at a
@@ -304,17 +305,28 @@ let restoreBudget = () => {};
         expect(await cancelledForSomeone()).toEqual({ events: [], emailed: [] });
       });
 
-      it("an officer's approval, and a free place's first charge, keep the joiner too", async () => {
-        await prisma.booking.update({ where: { id: JOINER_ID }, data: { adminReviewStatus: "PENDING" } });
-        await stamped();
-        await writeInOrder(saves({ adminReviewStatus: "APPROVED" }), cleanUp);
-        expect(await statusOf(JOINER_ID)).toBe("PAYMENT_PENDING");
-
+      it("a free place's first charge keeps the joiner too", async () => {
         await prisma.booking.update({ where: { id: JOINER_ID }, data: { finalPriceCents: 0 } });
         await stamped();
         await writeInOrder(saves({ finalPriceCents: 4_500 }), cleanUp);
         expect(await statusOf(JOINER_ID)).toBe("PAYMENT_PENDING");
       });
+    });
+
+    // No race is left here: while a review is open the clean-up never queues to write (ALP-1350).
+    it("a joiner whose review is open is left alone, and an officer's approval then starts their wait again", async () => {
+      await prisma.booking.update({ where: { id: JOINER_ID }, data: { adminReviewStatus: "PENDING" } });
+      await stamped();
+
+      await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 1 });
+      expect([await statusOf(JOINER_ID), await statusOf(OTHER_JOINER_ID)]).toEqual(["PAYMENT_PENDING", "CANCELLED"]);
+
+      const approvedFrom = new Date();
+      await saves({ adminReviewStatus: "APPROVED" })();
+      await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 0 });
+      const approved = await joiner();
+      expect(approved.status).toBe("PAYMENT_PENDING");
+      expect(approved.groupPlaceSince!.getTime()).toBeGreaterThanOrEqual(approvedFrom.getTime());
     });
 
     describe("nothing moves the joiner on", () => {

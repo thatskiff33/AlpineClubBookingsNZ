@@ -1105,7 +1105,9 @@ describe("markBookingPaymentSucceeded", () => {
     },
   );
 
-  it("cancels and refunds a parked booking the lodge no longer has room for", async () => {
+  // ALP-1288: AWAITING_REVIEW holds its beds, so someone overbooked onto its
+  // nights since does not cost it the payment already taken.
+  it("records a card payment on a parked booking though the lodge is now full", async () => {
     mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW });
     mocks.bookingFindMany.mockResolvedValue([
       {
@@ -1123,9 +1125,9 @@ describe("markBookingPaymentSucceeded", () => {
       format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_parked_full", amountCents: 10000, paymentMethodId: "pm_123",
     });
 
-    expect(result.outcome).toBe("cancelled_refunded");
-    const voided = mocks.bookingUpdateMany.mock.calls.find(([call]) => call.data.status === BookingStatus.CANCELLED)?.[0];
-    expect(voided?.where.status.in).toContain(BookingStatus.AWAITING_REVIEW);
+    expect(result.outcome).toBe("paid");
+    expect(mocks.bookingUpdateMany.mock.calls.some(([call]) => call.data.status === BookingStatus.CANCELLED)).toBe(false);
+    expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
   });
 
   // Regression for the R1 overbooking carried into #738: a lodge full of
@@ -1624,11 +1626,13 @@ describe("markBookingPaymentSucceeded", () => {
     });
   });
 
-  // #1771 — a booking deliberately admitted above the ceiling by an admin
-  // carries a persisted capacityOverriddenAt marker. The settlement capacity
-  // re-check must NOT cancel-and-refund it: it settles to PAID exactly as if it
-  // fit, and logs that it skipped the capacity cancel.
-  it("settles an over-capacity booking with a persisted capacity override to PAID instead of cancelling (#1771)", async () => {
+  // #1771, ALP-1288 — a card payment on a full lodge pays for a booking whose
+  // beds are already its own, exactly as if it fit, and logs why. Without that it
+  // is cancelled and refunded.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: parseDateOnly("2026-04-01"), capacityOverriddenByMemberId: "admin-1" }],
+    ["whose beds an officer is holding", { adminCapacityHoldAt: parseDateOnly("2026-04-01"), adminCapacityHoldByMemberId: "admin-1" }],
+  ])("settles a card payment on a full lodge for a booking %s", async (_which, keepsBeds) => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "booking-1",
       memberId: "member-1",
@@ -1636,9 +1640,7 @@ describe("markBookingPaymentSucceeded", () => {
       checkIn: parseDateOnly("2026-04-10"),
       checkOut: parseDateOnly("2026-04-12"),
       finalPriceCents: 10000,
-      // Deliberately admitted over the ceiling by an admin (#1668/#1767).
-      capacityOverriddenAt: parseDateOnly("2026-04-01"),
-      capacityOverriddenByMemberId: "admin-1",
+      ...keepsBeds,
       guests: [
         {
           id: "guest-1",
@@ -1650,7 +1652,6 @@ describe("markBookingPaymentSucceeded", () => {
       member: { firstName: "Alice", lastName: "Member", email: "alice@example.com" },
     });
 
-    // The lodge is full: without the override this would cancel-and-refund.
     mocks.bookingFindMany.mockResolvedValue([
       {
         id: "committed-full",
@@ -1695,8 +1696,8 @@ describe("markBookingPaymentSucceeded", () => {
     expect(mocks.restoreCreditFromBooking).not.toHaveBeenCalled();
     // The skip is logged.
     expect(logger.info).toHaveBeenCalledWith(
-      { bookingId: "booking-1" },
-      expect.stringContaining("persisted capacity override (#1771)")
+      { bookingId: "booking-1", status: "PAYMENT_PENDING" },
+      expect.stringContaining("Payment goes ahead on a full lodge")
     );
   });
 });

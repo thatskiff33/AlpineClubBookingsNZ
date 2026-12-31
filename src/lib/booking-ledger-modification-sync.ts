@@ -61,7 +61,7 @@ import { postPendingModificationCharge } from "@/lib/booking-ledger-pending-char
 export async function postModificationLedgerLines(input: ModificationLedgerInput & {
   /**
    * #4516 (M4c): the card refund this edit owes the member's own card (`pendingRefundAmountCents`; nothing for an
-   * organiser's card, M6), sent after it commits. Its R05 posts here, beside R02, under the booking row R02's
+   * organiser's card, whose R05 posts with its own debt, `reserveOrganiserChildRefund`), sent after it commits. Its R05 posts here, beside R02, under the booking row R02's
    * debtor read took and then the Payment row (the edit doors' `booking row -> Payment` edge, all under `lock(1)`).
    */
   cardRefundCents?: number;

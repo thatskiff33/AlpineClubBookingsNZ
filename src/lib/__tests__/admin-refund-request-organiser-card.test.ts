@@ -201,6 +201,9 @@ describe("approving a refund appeal on a booking the group organiser paid for by
       childBookingId: "booking_child",
       childPayment: LOCKED_PAYMENT,
       amountCents: 5_000,
+      // M6b (#4518): the context resolved before the approval's transaction, and the approving officer.
+      journal: expect.objectContaining({ currency: "NZD" }),
+      actorMemberId: "admin_1",
     });
     expect(mocks.refundRequestUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.reserveOrganiserChildAppealRefund.mock.invocationCallOrder[0]!,

@@ -196,6 +196,21 @@ describe("M4a refund reservation store", () => {
     expect(db.memberMoneyRefundReservation.createMany).toHaveBeenCalledTimes(1);
   });
 
+  // M6b (#4518): a group organiser's receipt is on no PaymentTransaction, so its own line's evidence names the capture.
+  it.each([["capture", true], ["another-capture", false]])("MUTATION: with no PaymentTransaction, a receipt line on the booking naming %s reserves: %s", async (named, reserves) => {
+    const { db, tx } = database(fundedState());
+    db.paymentTransaction.findUnique.mockResolvedValue(null as never);
+    db.memberMoneyLine.findMany.mockImplementation((async (input: { where: Record<string, unknown> }) => {
+      // Only a receipt line of this booking, from the receipt the reservation names, is read.
+      expect(input.where).toEqual({ bookingId: "booking", account: "MEMBER_RECEIVABLE", side: "CREDIT", source: { sourceKind: "PROVIDER_FACT", sourceId: "transaction" } });
+      return [{ evidence: { stripePaymentIntentId: named } }];
+    }) as never);
+    const attempt = reserveMemberMoneyRefund(tx, reservationPlan());
+    if (reserves) await expect(attempt).resolves.toMatchObject({ replayed: false });
+    else await expect(attempt).rejects.toThrow();
+    expect(db.memberMoneyRefundReservation.createMany).toHaveBeenCalledTimes(reserves ? 1 : 0);
+  });
+
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER, NaN])("refuses invalid cents %s", async (amountCents) => {
     const { db, tx } = database(fundedState());
     await expect(reserveMemberMoneyRefund(tx, { ...reservationPlan(), amountCents })).rejects.toThrow(/positive integer cents/);

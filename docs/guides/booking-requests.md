@@ -118,15 +118,25 @@ then Save or Cancel.
    - `PAYMENT_PENDING`, `PENDING` or `DRAFT`: not paid, and it usually holds no beds
      unless an officer has placed a hold on it. It got here through an edit made
      before this was fixed, by accepting a waitlist offer with the review still
-     open (before the same fix, or a free stay now), when an organiser's unpaid group payment was released, or when the only
-     adult took themselves off, or declined, while the lodge was full. It cannot
+     open (before the same fix, or a free stay now), when an organiser's unpaid group payment was released, when the only
+     adult took themselves off, or declined, while the lodge was full, or when a member saved a
+     draft with no adult while the lodge was full. The card says
+     **No beds are held for this booking.** when that is so. It cannot
      be paid by the member until you decide; an officer can still record a
-     payment already received, once the lodge has room. A `DRAFT` the member never finishes is removed
-     when it expires, as any draft is. Check the lodge has room before you approve. If it
+     payment already received, once the lodge has room. A `DRAFT` that is not paid is removed
+     72 hours after it was saved, as any draft is, even if you have not decided it. The card shows
+     the time, and approving does not extend it, so decide it early. A joiner in a group the organiser pays for
+     keeps their place on the group while they wait for you, but not a bed, until
+     the end of their check-in day. After that the unpaid group's clean-up can
+     cancel them. If you approve one, the organiser has up to 48 hours more to pay
+     for them. Check the lodge has room before you approve. If it
      is still full, a payment made after that on a `PAYMENT_PENDING` one is sent
      back and the booking is cancelled, a `PENDING` one is cancelled when its
      hold ends, and a `DRAFT` is refused at payment, with nothing charged, until
      there is room.
+   - `WAITLISTED` or `WAITLIST_OFFERED`: it holds no beds, and the card says so. Approving
+     it leaves it on the waitlist, or leaves its offer open. It can be paid only after the
+     member accepts an offer, or you confirm it by hand.
    - `PAID` or `CONFIRMED`: approving it keeps that status. Approving a `PAID`
      one asks the member for nothing more. Rejecting a `PAID` one refunds by the
      club's normal cancellation rules, so the member may not get all of it back.
@@ -193,9 +203,9 @@ then Save or Cancel.
    A warning that the lodge no longer has enough beds stays on screen until you
    close it. The booking is approved but holds no beds, so payment will be
    refused. Choose **Open booking** in the warning, then cancel it, or hold
-   capacity once beds are free. Choose **Hold and overbook** only if every other
-   party on those nights has paid and the lodge can sleep everyone: a party that
-   has not paid would be refused when it pays, then cancelled.
+   capacity once beds are free. Choose **Hold and overbook** only if the lodge
+   can sleep everyone: the parties already holding those beds keep them and can
+   still pay, even if they have not paid yet.
 
 ### Changes — decide a locked-period change request
 
@@ -1004,7 +1014,7 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A member says they cannot pay, and the booking page says an admin must approve first | The booking is waiting on the Approvals tab. No payment can start until it is decided | Open **Approvals**, **Pending**, and decide it. If the card's status is `PAYMENT_PENDING`, `PENDING` or `DRAFT` it usually holds no beds, so decide it soon |
 | A booking needs a review, but it is not on the Approvals tab. Its page says **Admin review required.** and the member cannot pay | An earlier version did not record that anyone was waiting to decide. To find these, open **Bookings**, set **Changes** to **Requires review**, and open each unpaid booking whose stay has not ended. **Awaiting admin review.** or **Approved by admin.** means it is fine | Check it as you would any review. If you are happy with it and check-in is after today, open **Edit Booking** and save a small change, such as correcting a guest's name. That approves it in your name, and the member can then pay. Only a non-member's name can be corrected: if every guest is a member, add a night and save, then take it off again. That needs room in the lodge, and so does any change when guests stay different nights. If check-in is today, or the stay has started, a small change is refused. Tick **Move locked/past dates (admin override)** instead, choose **Recalculate price**, move check-out one day later and save, then do the same to move it back. If the lodge is full, each save first asks you to tick that you are overbooking it; a whole-lodge hold on those nights refuses it. Do not move check-out if guests stay different nights: it puts everyone on every night and raises the price. Cancel that booking and make it again. If you are not happy with it, or cannot make room, cancel it |
 | After you approve, a member is told **Fully credit-covered bookings do not take card payment** | Their account credit covers the whole price, and approving finishes such a booking only when it came from the waitlist | Check the lodge has room, then open **Edit Booking** and save a small change, such as correcting a guest's name. That marks it paid and returns any credit above the price. It needs a check-in after today and a non-member guest whose name can be corrected. Without those it cannot be finished in the app yet |
-| A member cannot take a guest off or correct a name, and is told **Not enough beds available for these changes** | The booking is unpaid and holds no beds yet, and the lodge is full. Taking a guest off in **Edit Booking** then needs free beds, and so does any change that sends the booking to an officer. Nothing was changed. A full lodge never stops a guest taking themselves off | Free some beds and ask the member to try again, or cancel the booking. For a name on a booking already on **Approvals**, deciding the review is enough |
+| A member cannot take a guest off or correct a name, and is told **Not enough beds available for these changes** | The booking is unpaid and holds no beds yet, and the lodge is full. Taking a guest off in **Edit Booking** then needs free beds, and so does any change that sends the booking to an officer. Your own change to a `DRAFT` needs them too if it leaves it waiting on **Approvals**; adding an adult does not, and nor does **Shift dates only**. Nothing was changed. A full lodge never stops a guest taking themselves off | Free some beds and ask the member to try again, or cancel the booking. For a name on a booking already on **Approvals**, deciding the review is enough |
 | Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |

@@ -57,6 +57,8 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 export type GroupOrganiserHandBack = {
   id: string;
   amountCents: number;
+  /** The claimed joiner's own share of it, which the caller posts as that booking's refund debt (R05, #4518). */
+  shareCents: number;
   /** True when this call created the task, so its run alerts once, after the children. */
   created: boolean;
 };
@@ -103,17 +105,20 @@ export async function recordGroupOrganiserHandBackShare(
     plan: ReadonlyMap<string, number>;
     /** The joiner whose claim, in this transaction, books its share. */
     claimedChildId: string;
+    funding?: Share["funding"];
     format: ClubFormat;
   },
 ): Promise<GroupOrganiserHandBack | null> {
-  const shareCents = input.plan.get(input.claimedChildId) ?? 0;
-  if (shareCents <= 0) return null;
+  if ((input.plan.get(input.claimedChildId) ?? 0) <= 0) return null;
+  const shareOf = (shares: readonly Share[]) => shares.find((share) => share.bookingId === input.claimedChildId)?.cents ?? 0;
 
   const tasks = await tx.manualRefundTask.findMany({
     where: groupOrganiserHandBackTasksWhere(input.settlementId),
     select: { id: true, occurrenceKey: true, status: true, amountCents: true, reviewContext: true },
   });
   const owed = await joinersOwed(tx, input, tasks);
+  const claimed = owed.get(input.claimedChildId);
+  if (claimed && input.funding?.length) claimed.funding = input.funding;
   const owedCents = [...owed.values()].reduce((sum, share) => sum + share.cents, 0);
   const mainKey = groupOrganiserHandBackOccurrenceKey(input.settlementId);
   const main = tasks.find((task) => task.occurrenceKey === mainKey);
@@ -138,13 +143,13 @@ export async function recordGroupOrganiserHandBackShare(
         data: { ...data, bookingId: input.organiserBookingId, kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK, occurrenceKey: mainKey },
         select: { id: true },
       });
-      return { id: created.id, amountCents, created: true };
+      return { id: created.id, amountCents, shareCents: shareOf(shares), created: true };
     }
     const updated = await tx.manualRefundTask.updateMany({
       where: { id: main.id, status: ManualRefundTaskStatus.OPEN },
       data,
     });
-    if (updated.count === 1) return { id: main.id, amountCents, created: false };
+    if (updated.count === 1) return { id: main.id, amountCents, shareCents: shareOf(shares), created: false };
   }
 
   // The settlement's task was closed before this share was booked: what no
@@ -168,7 +173,7 @@ export async function recordGroupOrganiserHandBackShare(
     },
     select: { id: true },
   });
-  return { id: created.id, amountCents, created: true };
+  return { id: created.id, amountCents, shareCents: shareOf(shares), created: true };
 }
 
 /**
@@ -200,7 +205,7 @@ async function joinersOwed(
   const nameOf = new Map(names.map((booking) => [booking.id, bookingOwnerName(booking)]));
   for (const [bookingId, cents] of ledgerCents) {
     const known = owed.get(bookingId);
-    owed.set(bookingId, { bookingId, name: known?.name ?? nameOf.get(bookingId) ?? "a joiner", cents });
+    owed.set(bookingId, { ...known, bookingId, name: known?.name ?? nameOf.get(bookingId) ?? "a joiner", cents });
   }
   if (!owed.has(input.claimedChildId)) {
     owed.set(input.claimedChildId, {

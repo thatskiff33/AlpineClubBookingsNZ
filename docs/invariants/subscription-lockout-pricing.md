@@ -1295,7 +1295,9 @@ re-check — `markBookingPaymentSucceeded`, payment links, `cron-confirm-pending
 invoice-paid reconcile, and group settlement — **must** consult
 `bookingHasCapacityOverride(booking)` and, when set, settle/advance the booking
 to its correct terminal state instead of cancelling+refunding, 409ing, or
-bumping it. The DRAFT-scoped re-checks (`create-payment-intent`,
+bumping it. They ask through `checkBedsForPayment`, which lets a booking that
+holds its beds (`bookingHoldsCapacity`) pay too, whoever was overbooked onto its
+nights later (ALP-1288). The DRAFT-scoped re-checks (`create-payment-intent`,
 `confirm-draft`) are exempt because #1767 prevents a DRAFT from ever carrying an
 override. Members can never overbook, so this marker only ever appears behind an
 explicit, audited admin act.

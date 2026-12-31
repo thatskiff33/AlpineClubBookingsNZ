@@ -8,6 +8,9 @@
  * link for something the requester can pay with. The doors are real: request
  * approval, the batch edit, the two admin routes and the payment link.
  *
+ * ALP-1282 (`INV-LOCKOUT-042`) adds the same promise for the overbooking approval
+ * of an ordinary booking, on the same two beds.
+ *
  * The lodge has two beds and one approved request for two guests fills them.
  * The nights belong to this suite's own lodge, whose own booking period sets the
  * non-member hold. Runs only against the guarded, disposable realdb database.
@@ -146,10 +149,13 @@ async function approvedBooking(stay: Stay, ageTier?: string) {
 }
 type Approved = Awaited<ReturnType<typeof approvedBooking>>;
 
-const correctedName = (booking: Approved): BatchModifyInput => ({
+/** What an edit needs to know of a booking, whichever door made it. */
+type Editable = Awaited<ReturnType<typeof read>>;
+
+const correctedName = (booking: Editable): BatchModifyInput => ({
   guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "John", lastName: "One" }],
 });
-const edit = (booking: Approved, input: BatchModifyInput, actor = { id: OFFICER, role: Role.ADMIN as Role }) =>
+const edit = (booking: Editable, input: BatchModifyInput, actor = { id: OFFICER, role: Role.ADMIN as Role }) =>
   batches.modifyBookingBatch({
     bookingId: booking.id, actor, input, ipAddress: "127.0.0.1",
     todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
@@ -297,6 +303,59 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await edit(booking, correctedName(booking));
     expect(await read(booking.id)).toMatchObject(marker);
     await expectBedsKept(booking);
+  });
+
+  // ALP-1282 (`INV-LOCKOUT-042`): the same on a booking that came from no request.
+  describe("an ordinary booking an officer let in over capacity", () => {
+    const marker = { capacityOverriddenAt: day("2026-06-30"), capacityOverriddenByMemberId: OFFICER };
+    const OCTOBER: Stay = ["2026-10-01", "2026-10-04"];
+
+    /** One unpaid guest on September's nights, where another party has both beds. */
+    async function overbooked(stamp: Partial<typeof marker> = marker): Promise<Editable> {
+      const nights = ["2026-09-01", "2026-09-02", "2026-09-03"];
+      const owner = await prisma.member.create({ data: {
+        email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Ordinary", lastName: "Owner",
+        ageTier: "ADULT", role: Role.USER, canLogin: true,
+      } });
+      const { id } = await prisma.booking.create({ data: {
+        memberId: owner.id, lodgeId: LODGE, checkIn: day(SEPTEMBER[0]), checkOut: day(SEPTEMBER[1]), status: "PAYMENT_PENDING",
+        totalPriceCents: 15_000, finalPriceCents: 15_000, hasNonMembers: true, ...stamp,
+        guests: { create: {
+          firstName: "Jon", lastName: "One", ageTier: "ADULT", isMember: false, stayStart: day(SEPTEMBER[0]), stayEnd: day(SEPTEMBER[1]),
+          priceCents: 15_000, nights: { create: nights.map((night) => ({ stayDate: day(night), priceCents: 5_000, priceSource: "SOLD" })) },
+        } },
+      } });
+      await approvedBooking(SEPTEMBER);
+      return read(id);
+    }
+    const officerMove = ([checkIn, checkOut]: Stay): BatchModifyInput => ({ checkIn, checkOut, adminOverride: true, pricingMode: "recalculate" });
+
+    it.each([
+      ["a corrected name", correctedName],
+      ["a saved credit choice", (): BatchModifyInput => ({ applyCreditCents: 0 })],
+    ])("keeps the approval through %s, so the payment link still takes payment", async (_what, input) => {
+      const booking = await overbooked();
+      await edit(booking, input(booking));
+      expect(await read(booking.id)).toMatchObject(marker);
+      expect(await payByLink(booking.id)).toMatchObject({ clientSecret: expect.stringMatching(/-client$/) });
+    });
+
+    it("is refused payment without the approval, which is what losing it cost", async () => {
+      const booking = await overbooked({});
+      await expect(payByLink(booking.id)).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("loses the approval when it moves to nights with room, and gains a new one when let in on full nights", async () => {
+      const booking = await overbooked();
+      await edit(booking, officerMove(OCTOBER));
+      expect(await read(booking.id)).toMatchObject({ checkIn: day(OCTOBER[0]), capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+
+      await expect(edit(booking, officerMove(SEPTEMBER))).rejects.toMatchObject({ code: "OVER_CAPACITY_CONFIRM_REQUIRED" });
+      await edit(booking, { ...officerMove(SEPTEMBER), confirmOverCapacity: true });
+      const letIn = await read(booking.id);
+      expect(letIn).toMatchObject({ checkIn: day(SEPTEMBER[0]), capacityOverriddenAt: expect.any(Date), capacityOverriddenByMemberId: OFFICER });
+      expect(letIn.capacityOverriddenAt).not.toEqual(marker.capacityOverriddenAt);
+    });
   });
 
   /** The requester, who has a login by now, edits a party with no adult, so it parks for review. */

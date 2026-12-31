@@ -145,6 +145,12 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     });
   });
 
+  it.each(["WAITLISTED", "WAITLIST_OFFERED"])("promises a member no payment once there is room on a %s booking, which needs an offer first (ALP-1283)", (status) => {
+    const { html } = pageFor(OWNER_ID, "USER", "PENDING", { status });
+    expect(html).toContain("Awaiting admin review.");
+    expect(html).not.toContain("it can be paid only if the lodge has room");
+  });
+
   const DECISIONS: [Decision, string][] = [
     ["APPROVED", "Approved by admin."],
     ["REJECTED", "Declined by admin."],

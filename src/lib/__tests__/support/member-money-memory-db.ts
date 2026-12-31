@@ -3,10 +3,11 @@
  * real plan builder, store, receipt hook and receipt census call that a unit test runs them unmocked, and asserts
  * on the journal rows they write. `where` is the shared `prisma-where.ts` evaluator; relations resolve through
  * foreign keys, as PostgreSQL's would. The application-state projection mirrors
- * `member_money_application_state` (migration 20261210080000). The realdb suites prove the database itself: its
+ * `member_money_application_state` (migration 20270115130000). The realdb suites prove the database itself: its
  * deferred checks, locks and the real projection. This double models only the unique keys a writer here relies on.
  */
 import type { Prisma } from "@prisma/client";
+import { CAPTURE_EVIDENCE_KEYS } from "@/lib/member-money/internal/application-read";
 import { MemberMoneyApplicationState, type ApplicationState } from "@/lib/member-money/internal/application-state";
 import { matchesWhere, type WhereInput } from "./prisma-where";
 
@@ -23,13 +24,13 @@ const COLUMNS: Record<string, readonly string[]> = {
     "creditLotId", "chargeIdentity", "refundIdentity", "grossCents", "netCents", "taxCents", "taxCode", "evidence", "originalLineId", "obligationId"],
   memberMoneyApplication: ["id", "applicationKey", "journalId", "sourceLineId", "obligationId", "amountCents", "reversesApplicationId"],
   payment: ["id", "bookingId", "manuallyMarkedPaidAt"],
-  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId"],
+  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled"],
   paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
   bookingLedgerLine: ["id", "bookingId", "lodgeId", "side", "kind", "anchorKind", "anchorId", "reversesLineId", "amountCents", "postedAt", "postingKey"],
   // #4518 (M6a): the group settlement a combined receipt is read from, and the places its census walks.
   groupBooking: ["id", "organiserBookingId"],
   groupBookingJoin: ["id", "groupBookingId", "bookingId"],
-  groupBookingSettlement: ["id", "groupBookingId", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId"],
+  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId"],
   // #4516 (M4c): reservations and their releases, the card refund rows R12 reads, and the rows a refund's debt is read from.
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
@@ -40,7 +41,7 @@ const COLUMNS: Record<string, readonly string[]> = {
     "answeredByMemberId", "undoneAt", "createdAt"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
-    "lateCaptureApprovalIntentId", "createdAt", "completedAt"],
+    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */
@@ -57,15 +58,15 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
   memberMoneySourceLink: { bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
-  groupBooking: { joins: many("groupBookingJoin", "groupBookingId") },
+  groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
   groupBookingSettlement: { groupBooking: one("groupBooking", "groupBookingId") },
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
-  memberMoneyLine: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId") },
+  memberMoneyLine: { journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
   memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"),
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
-  booking: { parentBooking: one("booking", "parentBookingId") },
+  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" } },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
@@ -232,9 +233,12 @@ export class MemberMoneyMemoryDb {
       const link = links.get(l.sourceLinkId as string)!;
       const transaction = link.sourceKind === "PAYMENT" ? this.tables.paymentTransaction!.find((t) => t.id === link.sourceId) : undefined;
       const refund = link.sourceKind === "REFUND" ? this.tables.paymentRefund!.find((r) => r.stripeRefundId === link.sourceId) : undefined;
+      // #4518 (M6b): a receipt or refund no row holds keeps its capture as its own line's evidence.
+      const evidence = l.evidence as Record<string, string | null> | null;
+      const rowless = link.sourceKind === "PROVIDER_FACT" ? evidence?.[CAPTURE_EVIDENCE_KEYS.receipt] : link.sourceKind === "REFUND" && !refund ? evidence?.[CAPTURE_EVIDENCE_KEYS.refund] : null;
       return { id: l.id, sourceKind: link.sourceKind, account: l.account, side: l.side, amountCents: l.amountCents, debtorKind: l.debtorKind,
         memberId: l.memberId, organisationId: l.organisationId, currency: journals.get(l.journalId as string)!.currency, bookingId: l.bookingId,
-        obligationId: l.obligationId, capture: (transaction ?? refund)?.stripePaymentIntentId ?? null, reversed: lines.some((r) => r.originalLineId === l.id) };
+        obligationId: l.obligationId, capture: (transaction ?? refund)?.stripePaymentIntentId ?? rowless ?? null, reversed: lines.some((r) => r.originalLineId === l.id) };
     });
     const obligations = this.tables.memberMoneyObligation!.filter((o) => lines.some((l) => l.obligationId === o.id && l.bookingId === bookingId))
       .map((o) => ({ id: o.id, key: o.obligationKey, kind: o.kind, faceCents: o.faceCents, debtorKind: o.debtorKind, memberId: o.memberId,

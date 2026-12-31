@@ -1474,13 +1474,11 @@ describe("Cron: Confirm Pending Bookings", () => {
     );
   });
 
-  // #2430: the same bump, but the booking came from a public booking request,
-  // so it is owned by a contact that can never sign in. The notice must not
-  // send them to /book.
+  // #2430: the same bump, but the booking is owned by a contact that can never
+  // sign in. The notice must not send them to /book.
   it("tells the bumped-email sender when the owner cannot sign in (#2430)", async () => {
     const booking = makePendingBooking("b1", {
       hasPaymentMethod: false,
-      originBookingRequest: { id: "req_1" },
       memberCanLogin: false,
     });
     mockPendingBookings([booking]);
@@ -2333,7 +2331,9 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockSendAdminHoldExpiredAlert).toHaveBeenCalled();
   });
 
-  it("cancels and revokes the payment link for a request-origin booking when capacity is gone (#707/#708)", async () => {
+  // ALP-1288: it has held its beds since it was approved (`INV-CAP-004`), so
+  // someone overbooked onto its nights leaves its deadline to run as usual.
+  it("extends the hold for a request-origin booking on a full lodge, and leaves its payment link live", async () => {
     const booking = makePendingBooking("b1", {
       hasPaymentMethod: false,
       originBookingRequest: { id: "req_1" },
@@ -2347,17 +2347,15 @@ describe("Cron: Confirm Pending Bookings", () => {
 
     const result = await confirmPendingBookings();
 
-    expect(result.bumpedBookingIds).toEqual(["b1"]);
-    expect(mockBookingUpdateMany).toHaveBeenCalledWith({
-      where: { id: "b1", status: "PENDING" },
-      data: { status: "CANCELLED", nonMemberHoldUntil: null },
+    expect(result.bumpedBookingIds).toEqual([]);
+    expect(mockBookingUpdateMany).toHaveBeenCalledExactlyOnceWith({
+      where: expect.objectContaining({ id: "b1", status: "PENDING" }),
+      data: { nonMemberHoldUntil: expect.any(Date) },
     });
-    expect(mockRevokePaymentLinksForBooking).toHaveBeenCalledWith(
-      "b1",
-      expect.objectContaining({})
-    );
+    expect(mockRevokePaymentLinksForBooking).not.toHaveBeenCalled();
+    expect(mockSendBumpedEmail).not.toHaveBeenCalled();
+    expect(mockSendAdminHoldExpiredAlert).toHaveBeenCalled();
     expect(mockChargePaymentMethod).not.toHaveBeenCalled();
-    expect(mockEnqueueXeroBookingInvoiceOperation).not.toHaveBeenCalled();
   });
 
   // #2012 — the symmetric twin of #1993 Part A for request-origin bookings

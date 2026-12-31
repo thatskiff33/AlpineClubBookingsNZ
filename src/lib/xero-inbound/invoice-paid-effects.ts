@@ -25,12 +25,10 @@ import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-al
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { recordBookingEvent } from "@/lib/booking-events";
-import { bookingHasCapacityOverride, isPaidLikeBookingStatus } from "@/lib/booking-status";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
+import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { processWaitlistForDates } from "@/lib/waitlist";
 import { enqueueXeroAccountCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import { createAuditLog } from "@/lib/audit";
@@ -928,6 +926,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               member: true,
               // #3369: the owner may be an Organisation; bookingOwner() reads both.
               organisation: { select: { name: true, email: true } },
+              originBookingRequest: { select: { id: true } },
               guests: { include: { nights: true } },
               promoRedemptions: { include: { promoCode: true } },
             },
@@ -1010,31 +1009,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         // slots), skip the gate and fall through to the PAID flip below: those
         // states already hold their beds, so there is no net-new claim to
         // serialize.
-        const capacity = await checkCapacityForGuestRanges(
-          locked.booking.lodgeId,
-          locked.booking.checkIn,
-          locked.booking.checkOut,
-          locked.booking.guests,
-          locked.booking.id,
-          tx,
-        );
-
-        // Persisted capacity override (#1771): read off the post-lock snapshot
-        // (locked is non-null whenever capacity was actually checked, but guard
-        // it so TS stays happy on the { available: true } branch). The marker is
-        // immutable, so the pre- vs post-lock read cannot disagree.
-        const lockedHasOverride = bookingHasCapacityOverride(locked.booking);
-
-        if (!capacity.available && lockedHasOverride) {
-          // The booking was deliberately admitted above the ceiling by an admin,
-          // so a late Internet Banking payment must settle it, not cancel + mint
-          // a credit. Fall through to the PAID flip below.
-          logger.info(
-            { invoiceId, paymentId: fresh.id, bookingId: fresh.bookingId },
-            "Settling an over-capacity Internet Banking booking with a persisted capacity override (#1771); skipping the capacity cancel"
-          );
-        }
-        if (!capacity.available && !lockedHasOverride) {
+        if (!(await checkBedsForPayment(tx, locked.booking.lodgeId, locked.booking)).mayPay) {
           // #3792: this cancel restores the booking's applied credit below,
           // under the member credit-ledger key taken at the top of this
           // transaction (global -> lodge -> member, INV-LOCK-002). Before its
