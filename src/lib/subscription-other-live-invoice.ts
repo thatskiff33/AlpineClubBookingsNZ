@@ -12,10 +12,9 @@
  * writers move a row onto a charge's invoice and both record it here: the
  * invoice worker (`xero-subscription-invoices.ts`), and the membership check
  * (`xero-membership-sync.ts`) even when the webhook beats the worker's save.
- * The member and family billing holds read the active links. A void or an
- * officer's exclusion retires a link without erasing it. One recorded while the
- * member was on a different Xero contact is ignored, not retired, so linking
- * the first contact again brings the hold back.
+ * The member and family billing holds read the active links. Only a void or an
+ * officer's exclusion retires a link, without erasing it. Nothing else releases
+ * the hold: not a different Xero contact, nor a merge of two members.
  *
  * No season, lodge or global key is taken. The covered season rows are locked
  * in id order and read again, so nothing puts another invoice on a row between
@@ -118,7 +117,7 @@ export async function recordOtherLiveInvoices(
   const rows = await tx.memberSubscription.findMany({
     where: onAnotherInvoice(rowIds, invoice.id),
     orderBy: { id: "asc" },
-    select: { id: true, xeroInvoiceId: true, xeroInvoiceNumber: true, member: { select: { xeroContactId: true } } },
+    select: { id: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
   });
   for (const row of rows) {
     if (!row.xeroInvoiceId || voidedInvoiceIds.has(row.xeroInvoiceId)) continue;
@@ -134,7 +133,7 @@ export async function recordOtherLiveInvoices(
       localId: row.id,
       xeroObjectId: other.id,
       xeroObjectNumber: other.number,
-      metadata: { seasonYear, ...(row.member.xeroContactId ? { xeroContactId: row.member.xeroContactId } : {}) },
+      metadata: { seasonYear },
     }, { store: tx });
     if (link.active) await raiseSecondInvoiceTask(tx, { rowId: row.id, other, own: invoice, seasonYear });
   }
@@ -197,27 +196,15 @@ export async function retireVoidedOtherInvoices(invoices: readonly Pick<Invoice,
   });
 }
 
-/**
- * Every other live invoice recorded, by season row id, in a stable order. One
- * recorded under a contact the member has since been moved off is not theirs,
- * so it is left out. An unlinked member has not been moved to another contact.
- */
+/** Every other live invoice recorded, by season row id, in a stable order. */
 export async function findOtherLiveInvoices(db: Prisma.TransactionClient | PrismaClient, rowId?: string): Promise<ReadonlyMap<string, InvoiceName[]>> {
   const links = await db.xeroObjectLink.findMany({
     where: { ...otherLink, active: true, ...(rowId ? { localId: rowId } : {}) },
     orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }],
-    select: { localId: true, xeroObjectId: true, xeroObjectNumber: true, metadata: true },
+    select: { localId: true, xeroObjectId: true, xeroObjectNumber: true },
   });
-  const rows = links.length === 0 ? [] : await db.memberSubscription.findMany({
-    where: { id: { in: links.map(({ localId }) => localId) } },
-    select: { id: true, member: { select: { xeroContactId: true } } },
-  });
-  const contactNow = new Map(rows.map(({ id, member }) => [id, member.xeroContactId]));
   const byRow = new Map<string, InvoiceName[]>();
   for (const link of links) {
-    const current = contactNow.get(link.localId);
-    const recorded = (link.metadata as { xeroContactId?: string } | null)?.xeroContactId;
-    if (current && recorded && current !== recorded) continue;
     byRow.set(link.localId, [...(byRow.get(link.localId) ?? []), { id: link.xeroObjectId, number: link.xeroObjectNumber }]);
   }
   return byRow;
@@ -260,12 +247,14 @@ export async function excludeOtherSubscriptionInvoice(
   return outcome.excluded;
 }
 
-/** Leaves out invoices voided or excluded for this row, so a check cannot link one again. */
-export async function withoutRetiredOtherInvoices(invoices: Invoice[], rowId?: string): Promise<Invoice[]> {
-  if (!rowId || !invoices.length) return invoices;
+/**
+ * The other invoices voided or excluded for this row. None is ever live for it
+ * again, so a check does not link one, and a row still naming one is cleared.
+ */
+export async function readRetiredOtherInvoiceIds(rowId: string | null | undefined): Promise<ReadonlySet<string>> {
+  if (!rowId) return new Set();
   const retired = await prisma.xeroObjectLink.findMany({
     where: { ...otherLink, localId: rowId, active: false }, select: { xeroObjectId: true },
   });
-  const ids = new Set(retired.map(({ xeroObjectId }) => xeroObjectId));
-  return invoices.filter(({ invoiceID }) => !invoiceID || !ids.has(invoiceID));
+  return new Set(retired.map(({ xeroObjectId }) => xeroObjectId));
 }

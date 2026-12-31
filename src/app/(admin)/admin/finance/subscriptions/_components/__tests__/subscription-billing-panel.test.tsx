@@ -537,6 +537,10 @@ describe("subscription billing panel", () => {
       expect(mocks.confirm).not.toHaveBeenCalled();
       return;
     }
+    // A wrong press has no undo, and the family marker does not cover the member.
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining("This cannot be undone. Mark family as already invoiced can hold the family again, but not Tom: if their own invoice is voided later, they are billed again."),
+    }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/admin/subscription-billing", expect.objectContaining({
       method: "POST", body: JSON.stringify({ action: "EXCLUDE_OTHER_INVOICE", seasonYear: 2026, memberId: "tom", invoiceId: "other" }),
     })));

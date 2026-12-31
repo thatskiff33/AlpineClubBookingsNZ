@@ -495,7 +495,7 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
     failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions" | "createBankTransfer" | "createContactGroupContacts", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
     /** The next call of this operation runs, then its reply waits until the returned function is called: a request still in flight while another runs. `reached` resolves once a call is waiting. */
-    holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes" | "getInvoices"): (() => void) & { reached: Promise<void> } {
+    holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes" | "getInvoice" | "getInvoices"): (() => void) & { reached: Promise<void> } {
       let release = () => {};
       let markReached = () => {};
       const until = new Promise<void>((resolve) => { release = resolve; });

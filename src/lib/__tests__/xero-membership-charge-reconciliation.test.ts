@@ -237,7 +237,7 @@ describe("membership charge reconciliation", () => {
     });
     // Subscription invoice link nulled, guarded on the voided invoice id.
     expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith({
-      where: { memberId: "family-member-2", seasonYear: 2026, xeroInvoiceId: "invoice-void" },
+      where: { memberId: "family-member-2", seasonYear: 2026, xeroInvoiceId: { in: ["invoice-void"] } },
       data: {
         status: "NOT_INVOICED",
         xeroInvoiceId: null,

@@ -3621,7 +3621,7 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
     -> own invoice voided -> active other link still stops a replacement bill for the member
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
-    -> member linked to a different Xero contact -> link ignored; back on the first contact -> it holds again
+    -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
   a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
   an invoice recorded for another purpose, such as a joining fee -> no other link or task
   a membership check that began before that save and links the other invoice after it -> the next check follows the

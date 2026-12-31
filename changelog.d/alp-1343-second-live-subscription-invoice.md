@@ -12,10 +12,11 @@
   to check, and **Mark family as already invoiced** stops a second family
   invoice. The protection also works if Xero notifies the club before the app
   saves the new invoice. Voiding the child's invoice does not cause a replacement
-  while the other link is active. Linking a member to a different Xero contact
-  releases the family, and linking the first contact again holds it again.
-  Known joining fees do not hold the family. For another mistaken match, a
-  finance editor can choose **Not a subscription for this season** under
-  **Already invoiced**. The correction is logged and changes nothing in Xero.
+  while the other link is active. Changing the member's Xero contact, or merging
+  the member into another record, does not release the family.
+  Known joining fees do not hold the family. For another mistaken match, or an
+  invoice on a wrong contact, a finance editor can choose **Not a subscription
+  for this season** under **Already invoiced**. The correction is logged, changes
+  nothing in Xero and cannot be undone.
   Families billed twice before this release are not found by it. Nothing
   to do after upgrading.

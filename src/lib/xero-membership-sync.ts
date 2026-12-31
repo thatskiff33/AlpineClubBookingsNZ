@@ -38,7 +38,7 @@ import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-sta
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
-import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices, withoutRetiredOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readRetiredOtherInvoiceIds, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import {
   lockSubscriptionBillingSeason,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
@@ -735,7 +735,8 @@ export async function checkMembershipStatus(
       );
     } else {
       // #5190 PR 3: an age-up top-up is never the member's season invoice.
-      const candidates = await withoutRetiredOtherInvoices(invoices, existingSubscription?.id);
+      const retired = await readRetiredOtherInvoiceIds(existingSubscription?.id);
+      const candidates = invoices.filter(({ invoiceID }) => !invoiceID || !retired.has(invoiceID));
       subscriptionInvoice = findSubscriptionInvoice(await withoutAgeUpTopUpInvoices(candidates), year, matchOptions);
     }
 
@@ -981,6 +982,9 @@ export async function checkMembershipStatus(
  *  (b) always null the subscription's Xero invoice link and set NOT_INVOICED,
  *      so even a legacy invoiced-but-uncovered member becomes re-billable.
  *
+ * ALP-1343: (b) also covers a row naming an other invoice already retired for
+ * it. That one is no longer matched, so nothing else would clear the row.
+ *
  * Every write is status/link-guarded and keyed on the voided invoice id, so a
  * repeat sync run, a manual-mark-paid row (null xeroInvoiceId), or a concurrent
  * release is a no-op. Note the deliberate lockout-reading change: a voided
@@ -1005,6 +1009,10 @@ export async function releaseVoidedSubscriptionInvoice(input: {
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
   const now = new Date();
+  // Read before the transaction opens: a retired invoice never comes back.
+  const goneInvoiceIds = input.voidedInvoiceId
+    ? [input.voidedInvoiceId, ...await readRetiredOtherInvoiceIds(input.subscriptionId)]
+    : [];
   const outcome = await prisma.$transaction(async (tx) => {
     let coverageReleased = false;
     let chargeVoidedId: string | null = null;
@@ -1044,7 +1052,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
         where: {
           memberId: input.memberId,
           seasonYear: input.seasonYear,
-          xeroInvoiceId: input.voidedInvoiceId,
+          xeroInvoiceId: { in: goneInvoiceIds },
         },
         data: UNINVOICED_SEASON_ROW,
       });
@@ -1060,7 +1068,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
       await tx.xeroObjectLink.updateMany({
         where: {
           localModel: "MemberSubscription",
-          xeroObjectId: input.voidedInvoiceId,
+          xeroObjectId: { in: goneInvoiceIds },
           role: { in: ["SUBSCRIPTION_INVOICE", OTHER_SUBSCRIPTION_INVOICE_ROLE] },
           active: true,
           ...(input.subscriptionId ? { localId: input.subscriptionId } : {}),

@@ -25,12 +25,14 @@
  *   pnpm exec vitest run src/lib/__tests__/subscription-second-live-invoice.realdb.test.ts
  */
 import type { MembershipFeeBillingBasis, MembershipLockoutSettings } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { XeroFake } from "@/test/providers/xero-fake";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { gateStatements } from "./support/race-statement-gate";
 
 // The usage meter writes shared daily counters; this suite leaves none behind.
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
@@ -71,6 +73,8 @@ const OFFICER = `${PREFIX}officer`;
 const TOM = `${PREFIX}tom`;
 /** Tom's mother, on the family-billed type. */
 const ANN = `${PREFIX}ann`;
+/** A second record for Tom, on its own Xero contact. */
+const DUPLICATE = `${PREFIX}duplicate`;
 const FAMILY = `${PREFIX}family`;
 const OFFICER_TYPE = `${PREFIX}type-officer`;
 const TOMS_TYPE = `${PREFIX}type-tom`;
@@ -92,6 +96,7 @@ let billing: typeof import("@/lib/membership-subscription-billing");
 let invoices: typeof import("@/lib/xero-subscription-invoices");
 let outbox: typeof import("@/lib/xero-operation-outbox");
 let sync: typeof import("@/lib/xero-membership-sync");
+let other: typeof import("@/lib/subscription-other-live-invoice");
 let inbound: typeof import("@/lib/xero-inbound/invoice");
 let xeroOverride: typeof import("@/lib/xero-test-client-override");
 let resetRateLimits: () => void;
@@ -110,6 +115,7 @@ let youthFrom = 0;
     let fake: XeroFake;
     let transport: ReturnType<typeof xeroTransport>;
     let contactId: string;
+    let gates: ReturnType<typeof gateStatements>;
 
     async function deleteFixtures() {
       const chargeIds = (await prisma.membershipSubscriptionCharge.findMany({ where: { recipientMemberId: owned }, select: { id: true } })).map(({ id }) => id);
@@ -210,6 +216,16 @@ let youthFrom = 0;
 
     const check = () => sync.checkMembershipStatus(TOM, SEASON_YEAR, { yearEndMonth: YEAR_END_MONTH });
     const runWorker = () => outbox.processQueuedXeroOutboxOperations({ limit: 50 });
+    const exclude = (invoiceId: string) => other.excludeOtherSubscriptionInvoice({ memberId: TOM, invoiceId, seasonYear: SEASON_YEAR }, OFFICER);
+    async function scheduledRefresh() {
+      const cursors = { resourceType: "MEMBERSHIP_INVOICE_SYNC" };
+      const before = await prisma.xeroSyncCursor.findMany({ where: cursors, select: { id: true } });
+      try {
+        await sync.refreshAllMembershipStatuses(SEASON_YEAR, { includeBackfillCandidates: false, yearEndMonth: YEAR_END_MONTH });
+      } finally {
+        await prisma.xeroSyncCursor.deleteMany({ where: { ...cursors, id: { notIn: before.map(({ id }) => id) } } });
+      }
+    }
     /** The webhook Xero sends when an invoice changes. */
     const webhook = (invoiceId: string) => inbound.reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST, { yearEndMonth: YEAR_END_MONTH });
 
@@ -226,12 +242,14 @@ let youthFrom = 0;
       where: { localModel: "MemberSubscription", localId: (await tomsRow()).id, entityType: "REVIEW" },
       select: { id: true, status: true, replayable: true, manuallyResolvedAt: true, lastErrorCode: true, lastErrorMessage: true },
     });
+    /** What **Already invoiced** offers **Not a subscription for this season** beside, for Tom. */
+    const offeredForExclusion = async () => (await previewClub()).alreadyInvoiced.find(({ memberId }) => memberId === TOM)?.otherInvoices ?? [];
     const familyCharges = () => prisma.membershipSubscriptionCharge.count({ where: { familyGroupId: FAMILY } });
 
-    async function expectFamilyHeld(byInvoice: string) {
+    async function expectFamilyHeld(byInvoice: string, holderMemberId = TOM) {
       const held = (await previewClub()).alreadyInvoicedFamilies.filter(({ familyGroupId }) => familyGroupId === FAMILY);
       expect(held).toEqual([
-        expect.objectContaining({ holderMemberId: TOM, xeroInvoiceNumber: byInvoice }),
+        expect.objectContaining({ holderMemberId, xeroInvoiceNumber: byInvoice }),
       ]);
       await runBilling();
       expect(await familyCharges(), "the family is billed a second time").toBe(0);
@@ -265,6 +283,7 @@ let youthFrom = 0;
       invoices = await import("@/lib/xero-subscription-invoices");
       outbox = await import("@/lib/xero-operation-outbox");
       sync = await import("@/lib/xero-membership-sync");
+      other = await import("@/lib/subscription-other-live-invoice");
       inbound = await import("@/lib/xero-inbound/invoice");
       xeroOverride = await import("@/lib/xero-test-client-override");
       ({ xeroTransport } = await import("@/test/providers/xero-transport"));
@@ -290,6 +309,7 @@ let youthFrom = 0;
     });
 
     beforeEach(async () => {
+      gates = gateStatements();
       await deleteFixtures();
       const rule = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE", useFeeScheduleItemCodes: false } as const;
       await prisma.membershipLockoutSettings.upsert({ where: { id: "default" }, create: { id: "default", ...rule }, update: rule });
@@ -300,6 +320,8 @@ let youthFrom = 0;
       xeroOverride.setXeroClientForTests(transport);
       resetRateLimits();
     });
+
+    afterEach(() => gates.restore());
 
     afterAll(async () => {
       xeroOverride?.resetXeroClientForTests();
@@ -412,8 +434,7 @@ let youthFrom = 0;
       await webhook(family);
       const preview = await previewClub();
       expect(preview.alreadyInvoiced.find(({ memberId }) => memberId === TOM)?.otherInvoices).toEqual([{ id: family, number: family }]);
-      const { excludeOtherSubscriptionInvoice } = await import("@/lib/subscription-other-live-invoice");
-      const exclude = (invoiceId: string, seasonYear = SEASON_YEAR) => excludeOtherSubscriptionInvoice({ memberId: TOM, invoiceId, seasonYear }, OFFICER);
+      const exclude = (invoiceId: string, seasonYear = SEASON_YEAR) => other.excludeOtherSubscriptionInvoice({ memberId: TOM, invoiceId, seasonYear }, OFFICER);
       expect(await exclude(own)).toBe(false);
       expect(await exclude(family, SEASON_YEAR + 1)).toBe(false);
       await expectFamilyHeld(family);
@@ -437,27 +458,174 @@ let youthFrom = 0;
       await sync.flushMemberSubscriptionHistory(TOM);
     }
 
-    it.each(["straight", "after an unlink"])("a corrected contact stops the wrong contact's invoice holding the family: %s", async (how) => {
+    it.each(["straight", "after an unlink"])("a corrected contact keeps the hold until an officer excludes the wrong contact's invoice: %s", async (how) => {
       const { family, own } = await secondInvoiceJourney();
-      if (how === "after an unlink") await moveTomTo(null);
+      if (how === "after an unlink") {
+        await moveTomTo(null);
+        await expectFamilyHeld(family);
+      }
       await moveTomTo(fake.createContact("correct", TOM).contactID);
       await webhook(family);
       await check();
       expect((await tomsRow()).xeroInvoiceId).toBe(own);
+      await expectFamilyHeld(family);
+      expect(await offeredForExclusion()).toEqual([{ id: family, number: family }]);
+      expect(await exclude(family)).toBe(true);
+      await expectFamilyBilled();
+    });
+
+    it("the button is still offered when the row is back on the wrong contact's invoice", async () => {
+      const { family, own } = await secondInvoiceJourney();
+      fake.voidInvoice(own);
+      await webhook(own);
+      await check();
+      await moveTomTo(fake.createContact("correct", TOM).contactID);
+      expect((await tomsRow()).xeroInvoiceId).toBe(family);
+      expect(await offeredForExclusion()).toEqual([{ id: family, number: family }]);
+      await check();
+      expect((await tomsRow()).xeroInvoiceId).toBeNull();
+      expect(await offeredForExclusion()).toEqual([{ id: family, number: family }]);
+      await expectFamilyHeld(family);
+      expect(await exclude(family)).toBe(true);
       await expectFamilyBilled();
     });
 
     it.each(["the same one again", "unlinked and linked again", "a wrong one, then back"])("the hold stays when the contact ends as it was: %s", async (how) => {
       const { family } = await secondInvoiceJourney();
-      if (how === "unlinked and linked again") {
-        await moveTomTo(null);
-        await expectFamilyHeld(family);
-      }
+      if (how === "unlinked and linked again") await moveTomTo(null);
       if (how === "a wrong one, then back") await moveTomTo(fake.createContact("wrong", TOM).contactID);
       await moveTomTo(contactId);
       await check();
       await expectFamilyHeld(family);
       expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: true }]);
+    });
+
+    it("the hold stays when the contact changed before the worker saved, then changed back", async () => {
+      await seedBilledTom();
+      const family = await raiseFamilyInvoice();
+      await check();
+      await moveTomTo(fake.createContact("wrong", TOM).contactID);
+      await runWorker();
+      await moveTomTo(contactId);
+      await expectFamilyHeld(family);
+    });
+
+    it("the hold stays when the member is merged into a second record on another contact", async () => {
+      const { family } = await secondInvoiceJourney();
+      const { dateOfBirth } = await prisma.member.findUniqueOrThrow({ where: { id: TOM }, select: { dateOfBirth: true } });
+      await createMember(DUPLICATE, "CHILD", TOMS_TYPE, dateOfBirth);
+      await prisma.member.update({ where: { id: DUPLICATE }, data: { xeroContactId: fake.createContact("duplicate", DUPLICATE).contactID } });
+      // Only a full admin may merge.
+      await prisma.member.update({ where: { id: OFFICER }, data: { role: "ADMIN", canLogin: true } });
+      await prisma.memberAccessRole.create({ data: { memberId: OFFICER, role: "ADMIN" } });
+      const merge = await import("@/lib/member-merge");
+      const people = { masterId: DUPLICATE, loserId: TOM, actorMemberId: OFFICER };
+      const { previewToken, confirmationPhrase, blockers } = await merge.buildMemberMergePreview(people);
+      expect(blockers).toEqual([]);
+      await merge.executeMemberMerge({ ...people, previewToken, confirmationText: confirmationPhrase });
+      await expectFamilyHeld(family, DUPLICATE);
+    });
+
+    describe("the family's invoice is voided after a check put the row back on it", () => {
+      async function rowBackOnFamily() {
+        const journey = await secondInvoiceJourney();
+        fake.voidInvoice(journey.own);
+        await webhook(journey.own);
+        await check();
+        expect((await tomsRow()).xeroInvoiceId).toBe(journey.family);
+        return journey;
+      }
+      async function expectNothingLeftHeld(family: string) {
+        expect(await tomsRow()).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
+        expect(await prisma.xeroObjectLink.count({ where: { localModel: "MemberSubscription", xeroObjectId: family, active: true } })).toBe(0);
+        await expectFamilyBilled();
+        // Tom's own part season is billed again too: his first invoice was voided.
+        expect(await prisma.membershipSubscriptionCharge.count({ where: { recipientMemberId: TOM } })).toBe(2);
+      }
+
+      it("the webhook clears the row, and both are billed", async () => {
+        const { family } = await rowBackOnFamily();
+        fake.voidInvoice(family);
+        await webhook(family);
+        await expectNothingLeftHeld(family);
+      });
+
+      it("the scheduled refresh clears the row, and both are billed", async () => {
+        const { family } = await rowBackOnFamily();
+        fake.voidInvoice(family);
+        await scheduledRefresh();
+        await expectNothingLeftHeld(family);
+      });
+
+      it("an exclusion that lands before a check saves that invoice is made good by the next check", async () => {
+        const { family, own } = await secondInvoiceJourney();
+        fake.voidInvoice(own);
+        await webhook(own);
+        // The check has left out what was retired so far, and has not saved.
+        const filtered = gates.hold("before", ({ text }) => text.startsWith("SELECT") && text.includes('"MemberSubscriptionAgeUpAdjustment"'));
+        const straddling = check();
+        await filtered.reached;
+        expect(await exclude(family)).toBe(true);
+        filtered.release();
+        await straddling;
+        expect(await tomsRow()).toMatchObject({ xeroInvoiceId: family });
+        await check();
+        await expectNothingLeftHeld(family);
+      });
+    });
+
+    describe("a retired link stays retired", () => {
+      it("against a recorder whose read of the row is older than the retirement, which raises no task either", async () => {
+        const { family } = await secondInvoiceJourney();
+        expect(await exclude(family)).toBe(true);
+        await prisma.memberSubscription.updateMany({ where: { memberId: TOM }, data: { xeroInvoiceId: family, xeroInvoiceNumber: family } });
+        const { id } = await tomsRow();
+        const nextInvoice = { id: `${PREFIX}next`, number: null };
+        await prisma.$transaction((tx) => other.recordOtherLiveInvoices(tx, { rowIds: [id], invoice: nextInvoice, seasonYear: SEASON_YEAR, voidedInvoiceIds: new Set() }));
+        expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: false }]);
+        // Only the first pair's task: this pair names an invoice an officer has already answered for.
+        expect(await tasks()).toHaveLength(1);
+      });
+
+      it("against a webhook that read the links before an officer excluded the invoice", async () => {
+        const { family } = await secondInvoiceJourney();
+        const reading = gates.hold("after", ({ text, values }) =>
+          text.startsWith("SELECT") && text.includes('"XeroObjectLink"') && values.includes(family) && values.includes("INVOICE"));
+        const arriving = webhook(family);
+        await reading.reached;
+        expect(await exclude(family)).toBe(true);
+        reading.release();
+        await arriving;
+        expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: false }]);
+      });
+    });
+
+    it("an exclusion waits for the season row before it touches the link, the order a void takes them in", async () => {
+      const { family } = await secondInvoiceJourney();
+      const { id } = await tomsRow();
+      let excluding: Promise<boolean> | undefined;
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${id} FOR NO KEY UPDATE`;
+        excluding = exclude(family);
+        await untilBlockedBy(prisma, [await backendPid(tx)]);
+        // Holding the link while waiting for the row would deadlock with a void, which holds the row.
+        await tx.$queryRaw`SELECT 1 FROM "XeroObjectLink" WHERE "localId" = ${id} AND "role" = ${OTHER_ROLE} FOR UPDATE NOWAIT`;
+      }, { timeout: 20_000 });
+      expect(await excluding).toBe(true);
+    });
+
+    it("asks about the other invoice before the member's own exists, so nothing slow sits between creating and saving it", async () => {
+      await seedBilledTom();
+      const family = await raiseFamilyInvoice();
+      await check();
+      const release = transport.holdReplyAfterApply("getInvoice");
+      const working = runWorker();
+      await release.reached;
+      const during = fake.snapshot().invoices.map(({ invoiceID }) => invoiceID);
+      release();
+      await working;
+      expect(during).toEqual([family]);
+      expect((await tomsCharge()).status).toBe("EMAILED");
     });
 
     it("an exclusion also takes the member's row off that invoice, when a check put it back there", async () => {
@@ -466,8 +634,7 @@ let youthFrom = 0;
       await webhook(own);
       await check();
       expect((await tomsRow()).xeroInvoiceId).toBe(family);
-      const { excludeOtherSubscriptionInvoice } = await import("@/lib/subscription-other-live-invoice");
-      expect(await excludeOtherSubscriptionInvoice({ memberId: TOM, invoiceId: family, seasonYear: SEASON_YEAR }, OFFICER)).toBe(true);
+      expect(await exclude(family)).toBe(true);
       expect(await tomsRow()).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
       await check();
       expect((await tomsRow()).xeroInvoiceId).toBeNull();
@@ -534,9 +701,8 @@ let youthFrom = 0;
     it("nothing can put another invoice on the row between the record's read and the move", async () => {
       await seedBilledTom();
       const { id } = await tomsRow();
-      const { recordOtherLiveInvoices } = await import("@/lib/subscription-other-live-invoice");
       await prisma.$transaction(async (tx) => {
-        await recordOtherLiveInvoices(tx, { rowIds: [id], invoice: { id: `${PREFIX}own`, number: null }, seasonYear: SEASON_YEAR, voidedInvoiceIds: new Set() });
+        await other.recordOtherLiveInvoices(tx, { rowIds: [id], invoice: { id: `${PREFIX}own`, number: null }, seasonYear: SEASON_YEAR, voidedInvoiceIds: new Set() });
         const relink = prisma.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${id} FOR NO KEY UPDATE NOWAIT`;
         await expect(relink).rejects.toThrow(/could not obtain lock/);
       });
@@ -577,13 +743,7 @@ let youthFrom = 0;
     it("the scheduled refresh lets the family go too, where no webhook came", async () => {
       const { family } = await secondInvoiceJourney();
       fake.voidInvoice(family);
-      const cursors = { resourceType: "MEMBERSHIP_INVOICE_SYNC" };
-      const before = await prisma.xeroSyncCursor.findMany({ where: cursors, select: { id: true } });
-      try {
-        await sync.refreshAllMembershipStatuses(SEASON_YEAR, { includeBackfillCandidates: false, yearEndMonth: YEAR_END_MONTH });
-      } finally {
-        await prisma.xeroSyncCursor.deleteMany({ where: { ...cursors, id: { notIn: before.map(({ id }) => id) } } });
-      }
+      await scheduledRefresh();
       expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: false }]);
       await expectFamilyBilled();
     });
