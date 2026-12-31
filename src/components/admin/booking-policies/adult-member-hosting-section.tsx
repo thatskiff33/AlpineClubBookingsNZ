@@ -24,7 +24,7 @@ import {
 } from "@/components/admin/view-only-action"
 import {
   ChildrenWithoutAdultField,
-  childrenChoiceFrom,
+  changedChildrenChoice, childrenChoiceFrom,
   describeChildrenRule,
   type ChildrenWithoutAdultChoice,
 } from "./children-without-adult-field"
@@ -112,8 +112,7 @@ interface HostingDraft {
   hostScopes: AdultMemberHostScopeSetValue | null
   /** Children without an adult (`INV-HOST-054`); null when the server sent nothing about it. */
   supervisionMode: ChildrenWithoutAdultChoice | null
-  /** That choice as it was read: a save sends it only when the admin changed it. */
-  readSupervisionMode: ChildrenWithoutAdultChoice | null
+  readSupervisionMode: ChildrenWithoutAdultChoice | null // as it was read, for `changedChildrenChoice`
   /** CAS token; absent (null) means "no row is stored for this scope yet". */
   version: number | null
   /** Whether a row is actually persisted, as reported by the GET (#2142). */
@@ -296,11 +295,7 @@ export function AdultMemberHostingSection() {
           // it would make "inherit the club's scopes" indistinguishable from "do
           // not mention the scopes", and the route would have to guess.
           hostScopes: draft.hostScopes,
-          // Left out when unchanged: the control may be showing the built-in answer,
-          // and saving the hosting settings must not store that as the club's choice.
-          ...(draft.supervisionMode !== null && draft.supervisionMode !== draft.readSupervisionMode
-            ? { supervisionMode: draft.supervisionMode }
-            : {}),
+          ...changedChildrenChoice(draft.supervisionMode, draft.readSupervisionMode),
           // Only sent when a row is stored: absent means "I believe there is
           // nothing here yet", which the route checks rather than assumes.
           ...(draft.version !== null ? { version: draft.version } : {}),

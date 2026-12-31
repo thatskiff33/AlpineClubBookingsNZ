@@ -327,7 +327,7 @@ export type AdminBookingReviewRow = Booking & {
   holdsBeds: boolean;
   reviewReasonCodes: BookingReviewReasonCode[];
   reviewReasons: string[];
-  /** The nights an open review is about (`INV-HOST-056`); null once decided. */
+  /** The nights an open review is about (`INV-HOST-057`); null once decided. */
   reviewCard: SupervisionReviewCard | null;
 };
 

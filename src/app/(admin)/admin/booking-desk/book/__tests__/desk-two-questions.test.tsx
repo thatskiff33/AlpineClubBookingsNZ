@@ -475,6 +475,7 @@ describe("a child with no adult staying (ALP-1353)", () => {
     await confirm()
     await asked(CHILD)
     expect(screen.getByText(/Mia Visitor: .*10 Aug 2026.* and .*11 Aug 2026/)).toBeInTheDocument()
+    expect(screen.getByLabelText("Reason")).toHaveAccessibleDescription(/Mia Visitor: .*10 Aug 2026/)
     expect(screen.getByText("No adult member is hosting Robin Visitor.")).toBeInTheDocument()
     expect(screen.getByText(/The member can read this reason/)).toBeInTheDocument()
     await giveReason()

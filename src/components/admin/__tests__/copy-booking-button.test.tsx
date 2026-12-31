@@ -66,6 +66,7 @@ describe("CopyBookingButton", () => {
     expect(await screen.findByText(/Mia Kid: .*11 Sept? 2026/)).toBeInTheDocument();
     const again = screen.getByRole("button", { name: "Record the reason and create draft" });
     expect(again).toBeDisabled();
+    expect(screen.getByLabelText("Reason")).toHaveAccessibleDescription(/Mia Kid: .*11 Sept? 2026/);
 
     send.mockImplementation(async () => Response.json({ bookingId: "booking-2" }));
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: " Her aunt is there. " } });

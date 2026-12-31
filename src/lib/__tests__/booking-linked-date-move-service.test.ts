@@ -916,6 +916,7 @@ describe("what the member is charged, once, for both (#3232 D2)", () => {
             checkOut: "2026-08-22",
           },
         ],
+        reviews: [],
         combinedAmountDueCents: 3_500,
         combinedRefundCents: 200,
         combinedChangeFeeCents: 2_000,

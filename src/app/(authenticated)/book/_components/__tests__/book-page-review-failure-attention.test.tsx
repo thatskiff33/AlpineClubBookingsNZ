@@ -93,6 +93,8 @@ type Refusal = { status: number; body: Record<string, unknown> } | "dropped";
 /** Stub every wizard fetch; `POST /api/bookings` answers with `refusal`. */
 function stubFetch(refusal: Refusal) {
   const posts: unknown[] = [];
+  /** The club switched officer approval on after the first quote: only a later one says so. */
+  const switchedOn = () => posts.length > 0 && refusal !== "dropped" && refusal.body.code === "REVIEW_JUSTIFICATION_REQUIRED";
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -132,7 +134,7 @@ function stubFetch(refusal: Refusal) {
           totalPriceCents: 20000,
           availableCreditCents: 0,
           guests: [],
-          adultSupervision: childAlone(init)
+          adultSupervision: childAlone(init) || switchedOn()
             ? { needsReason: true, nights: ["2026-08-10"], children: [{ guestIndex: 0, nights: ["2026-08-10"] }] }
             : { needsReason: false, nights: [], children: [] },
         });
@@ -155,6 +157,8 @@ function childAlone(init?: RequestInit): boolean {
   const { guests = [] } = JSON.parse(String(init?.body ?? "{}")) as { guests?: Array<{ ageTier: string }> };
   return guests.length > 0 && guests.every((guest) => guest.ageTier === "CHILD");
 }
+
+const NIGHTS_ID = "review-justification-nights";
 
 type Wizard = {
   handleLodgeChange: (id: string) => void;
@@ -427,8 +431,9 @@ describe("review-step failures land where the member is looking (#4945)", () => 
       },
     );
     const reason = screen.getByLabelText(/Why is no adult staying with a child/);
-    // Nothing has been refused yet, so the field is not tied to the box.
-    expect(reason).not.toHaveAttribute("aria-describedby");
+    // Nothing has been refused yet, so the field points only at the nights it is about.
+    expect(document.getElementById(NIGHTS_ID)).toHaveTextContent("Kid Member: 10 Aug 2026");
+    expect(reason).toHaveAttribute("aria-describedby", NIGHTS_ID);
     expect(reason).not.toHaveAttribute("aria-invalid");
 
     fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
@@ -437,7 +442,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     );
     await expectRecoveryAlertToHoldFocus(errorBox());
     // The box is about this field now, so the field points at it.
-    expect(reason).toHaveAttribute("aria-describedby", BOOKING_WIZARD_ERROR_ID);
+    expect(reason).toHaveAttribute("aria-describedby", `${NIGHTS_ID} ${BOOKING_WIZARD_ERROR_ID}`);
     expect(reason).toHaveAttribute("aria-invalid", "true");
 
     const again = screen.getByRole("button", { name: "Submit for Review" });
@@ -445,6 +450,20 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     fireEvent.click(again);
     await expectRecoveryAlertToHoldFocus(errorBox());
     expect(posts).toEqual([]);
+  });
+
+  it("prices the stay again when the server asks for a reason the quote did not, so the box and its nights show", async () => {
+    const asked = "Please say why no adult is staying with a child on 10 Aug 2026.";
+    const posts = await renderOnReviewStep({ status: 400, body: { error: asked, code: "REVIEW_JUSTIFICATION_REQUIRED" } });
+    expect(screen.queryByLabelText(/Why is no adult staying with a child/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Payment" }));
+    const reason = await screen.findByLabelText(/Why is no adult staying with a child/);
+    expect(document.getElementById(NIGHTS_ID)).toHaveTextContent("Jo Member: 10 Aug 2026");
+    await waitFor(() => expect(errorBox()).toHaveTextContent(asked));
+    fireEvent.change(reason, { target: { value: "Their aunt is there." } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({ memberReviewJustification: "Their aunt is there." });
   });
 
   it("stops pointing the reason field at the box once the box is about something else", async () => {
@@ -463,11 +482,11 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     await waitFor(() =>
       expect(errorBox()).toHaveTextContent("Please say why no adult is staying with a child"),
     );
-    expect(reason).toHaveAttribute("aria-describedby", BOOKING_WIZARD_ERROR_ID);
+    expect(reason).toHaveAttribute("aria-describedby", `${NIGHTS_ID} ${BOOKING_WIZARD_ERROR_ID}`);
 
     // Filling the field in answers the refusal, so the field stops claiming it.
     fireEvent.change(reason, { target: { value: "My adult is travelling separately" } });
-    expect(reason).not.toHaveAttribute("aria-describedby");
+    expect(reason).toHaveAttribute("aria-describedby", NIGHTS_ID);
     expect(reason).not.toHaveAttribute("aria-invalid");
 
     // The next refusal is about something else, and the field never claims it.
@@ -475,7 +494,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     await waitFor(() =>
       expect(errorBox()).toHaveTextContent("Bookings for these dates are not open yet."),
     );
-    expect(reason).not.toHaveAttribute("aria-describedby");
+    expect(reason).toHaveAttribute("aria-describedby", NIGHTS_ID);
     expect(reason).not.toHaveAttribute("aria-invalid");
   });
 

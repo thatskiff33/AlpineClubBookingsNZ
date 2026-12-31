@@ -1,5 +1,5 @@
 /**
- * The key the officer's approvals page sends back with a decision (`INV-HOST-056`):
+ * The key the officer's approvals page sends back with a decision (`INV-HOST-057`):
  * the page as it reads now, so a suite can approve what is on the booking.
  */
 export async function reviewCardKey(bookingId: string): Promise<string | undefined> {

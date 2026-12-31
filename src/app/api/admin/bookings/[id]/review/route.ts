@@ -43,7 +43,7 @@ const reviewSchema = z
     // (default), false = suppress the member-facing review email. Both member
     // sends here are unconditional, so a non-boolean is a 400 via this parse.
     notifyMember: z.boolean().optional(),
-    // The card's key: which nights it showed (`INV-HOST-056`). An approval covers
+    // The card's key: which nights it showed (`INV-HOST-057`). An approval covers
     // those nights only, so one made from an out-of-date card is refused.
     reviewKey: z.string().max(100).optional(),
   })

@@ -34,6 +34,18 @@ export function childrenChoiceFrom(
   return value === "INHERIT" || value === "DISABLED" ? value : "ADMIN_REVIEW_REQUIRED"
 }
 
+/**
+ * What a save sends of it: nothing when it was not changed. The control may be
+ * showing the built-in answer, and saving the hosting settings must not store that
+ * as the club's own choice.
+ */
+export function changedChildrenChoice(
+  choice: ChildrenWithoutAdultChoice | null,
+  read: ChildrenWithoutAdultChoice | null,
+): { supervisionMode?: ChildrenWithoutAdultChoice } {
+  return choice !== null && choice !== read ? { supervisionMode: choice } : {}
+}
+
 /** The children's rule (`INV-HOST-054`), beside the hosting rule and separate from it. */
 export function ChildrenWithoutAdultField({
   value,

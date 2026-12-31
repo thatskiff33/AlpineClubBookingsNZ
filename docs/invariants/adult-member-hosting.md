@@ -1064,8 +1064,8 @@ compliant indefinitely.
 
   **State keys:** declining binds the stranded set alone
   (`strandedCoverageStateKey`, the officer override's); accepting binds
-  `linkedMoveStateKey` (stranded set, proposed windows, combined money including
-  the price delta). A stale key gets a fresh prompt: a stale answer is a fresh
+  `linkedMoveStateKey` (stranded set, windows, review nights, money with the
+  price delta). A stale key gets a fresh prompt: a stale answer is a fresh
   first submission, judged by the same delivery test at both throw sites, and
   cannot claim an arm the shift cannot deliver.
 
@@ -1250,14 +1250,16 @@ compliant indefinitely.
   their consent. An adult is any ADULT guest who has agreed to come (D-12, #3770),
   member or not. Nights are read as `INV-HOST-005` reads them, never the departure
   day.
-- **The party is the booking and the other half of a split one**
-  (`hostingSiblingWhere`). An adult on any other booking does not count for
+- **The party is the booking and the other half of a split one**, by bed
+  placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
+  a Group Trip joiner, even once merged into the organiser's account. An adult on any other booking does not count for
   children yet, whatever the lodge's host scopes say.
 - **A change to one half is judged on both.** The other half's review opens, or
   clears, in the same transaction, on its review columns only: its status, beds and
   price stay. It opens for a decision even when an officer made the change, because
   nobody was shown those nights, and a paid half emails officers
-  (`INV-ADDPAY-004`).
+  (`INV-ADDPAY-004`). The preview and the save's reply name the nights
+  (`otherHalfReviewNotice`), never a guest: that half may not be the reader's to see.
 - **Two limits.** Cancelling one half does not judge the other (ALP-1391). A linked
   move of both halves judges each as it moves, so it can ask for a review, and
   email officers about one, that the finished move does not need, never miss one.
@@ -1283,15 +1285,28 @@ compliant indefinitely.
   review has decided nothing.
 - **An invited adult who goes was cover.** One who says no, never answers or is
   taken off opens the nights they were to stay, though they never counted as agreed.
-- **Leaving is not approving.** An officer who takes themselves off as a guest opens
-  a review like anybody else.
 - **An open review stays open while any gap is left**, and clears in place when none
   is (`INV-MOD-013`). Switching the rule off never clears one.
-- **One card, one decision.** The queue sends a key of the nights shown; an approval
-  with another key is a 409 that changes nothing. When the hosting review is open
-  too, the same approval decides it, in the same transaction, and needs a written
-  reason.
 
   One home for the edit decision: `resolveModifyReviewUpdate`
   (`src/lib/booking-modify-review.ts`). Pins:
   `children-need-an-adult.realdb.test.ts`, `booking-modify-review.test.ts`.
+
+### INV-HOST-057
+
+- **Leaving is not approving.** An officer who takes themselves off as a guest, at
+  either door, is judged as a member for the whole edit (`supervisionReviewRole`).
+- **A booking a linked move drags along** (`INV-HOST-050`) asks nobody for a reason
+  and is judged as a member's edit, whoever acts, so its review opens for an officer.
+  The offer names its nights and what waits, and the accept key binds them. The
+  booking asked to move still needs its own typed reason, which only Edit Booking
+  takes.
+- **One card, one decision.** It lists every gap there is now that is recorded or
+  undecided, so also an old one, and one the release before this rule left while both
+  ran. An approval covers what was listed. The queue sends a key of those nights; an
+  approval with another key is a 409 that changes nothing. When the hosting review is open
+  too, the same approval decides it, in the same transaction, and needs a written
+  reason.
+
+  Pins: `children-need-an-adult.realdb.test.ts`,
+  `adult-member-hosting-call-sites.test.ts`.

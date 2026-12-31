@@ -43,7 +43,9 @@ const OK_QUOTE = {
 };
 
 /** What the preview says about the children's nights, for the edit it was asked about. */
-let previewed: { needsReason: boolean; nights: string[]; children: Array<{ name: string; nights: string[] }> } | null;
+let previewed: {
+  needsReason: boolean; nights: string[]; children: Array<{ name: string; nights: string[] }>; savingApproves?: boolean; otherHalfNotice?: string | null;
+} | null;
 const UNCOVERED = { needsReason: true, nights: ["2026-09-02"], children: [{ name: "Kai Kid", nights: ["2026-09-02"] }] };
 
 // modifyResponse lets each test decide what PUT /modify returns.
@@ -178,6 +180,11 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     fireEvent.click(removeButtons()[0]);
     await waitFor(() => expect(reviewField()).not.toBeNull());
     expect(screen.getByText(/Kai Kid: .*2 Sep/)).toBeInTheDocument();
+    // The box is read out with the nights it is about, and with its error once there is one.
+    const nights = screen.getByText(/Kai Kid: .*2 Sep/).closest("ul")!.id;
+    expect(reviewField()).toHaveAttribute("aria-describedby", nights);
+    fireEvent.click(await waitForSaveEnabled());
+    await waitFor(() => expect(reviewField()).toHaveAttribute("aria-describedby", `${nights} edit-review-justification-error`));
   });
 
   it("blocks the save with an inline error and no PUT when the reason is empty", async () => {
@@ -289,6 +296,49 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     expect(await screen.findByText(/Saving records that you approved these nights/)).toBeInTheDocument();
     expect(screen.getByText(/Kai Kid: .*2 Sep/)).toBeInTheDocument();
     expect(reviewField()).toBeNull();
+  });
+
+  const party = (overrides: Record<string, unknown> = {}) => makeBooking([
+    { id: "g1", firstName: "Ada", lastName: "Adult", ageTier: "ADULT" },
+    { id: "g2", firstName: "Kai", lastName: "Kid", ageTier: "CHILD" },
+  ], overrides);
+
+  it("asks an officer who is taking themselves off, whose save approves nothing", async () => {
+    previewed = { ...UNCOVERED, savingApproves: false };
+    render(<EditBookingPanel booking={party({ viewerRole: "ADMIN" })} canAdminOverride onDone={vi.fn()} />);
+    fireEvent.click(removeButtons()[0]);
+    await waitFor(() => expect(reviewField()).not.toBeNull());
+    expect(screen.queryByText(/Saving records that you approved these nights/)).toBeNull();
+  });
+
+  it("shows an officer the nights on a corrected name too, which can settle a review nobody was asked for", async () => {
+    render(<EditBookingPanel booking={makeBooking([{ id: "g2", firstName: "Kai", lastName: "Kid", ageTier: "CHILD", isMember: false }], { viewerRole: "ADMIN" })} canAdminOverride onDone={vi.fn()} />);
+    fireEvent.change(screen.getByDisplayValue("Kai"), { target: { value: "Kaia" } });
+    expect(await screen.findByText(/Saving records that you approved these nights/, undefined, { timeout: 2500 })).toBeInTheDocument();
+    expect(screen.getByText(/Kai Kid: .*2 Sep/)).toBeInTheDocument();
+  });
+
+  it("says what a change does to the other half of a split booking, and says it again only if the save's answer differs", async () => {
+    const notice = "This change leaves a child on the other part of this booking with no adult on 2 Sept 2026.";
+    previewed = { needsReason: false, nights: [], children: [], otherHalfNotice: notice };
+    modifyResponse = () => jsonResponse({ otherHalfNotice: notice });
+    const onDone = vi.fn();
+    const { unmount } = render(<EditBookingPanel booking={party()} onDone={onDone} />);
+    fireEvent.click(removeButtons()[0]);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    fireEvent.click(await waitForSaveEnabled());
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    unmount();
+
+    previewed = null;
+    render(<EditBookingPanel booking={party()} onDone={onDone} />);
+    fireEvent.click(removeButtons()[0]);
+    fireEvent.click(await waitForSaveEnabled());
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getByText("Your change is saved")).toBeInTheDocument();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDone).toHaveBeenCalledTimes(2);
   });
 
   it("does not re-prompt when the preview says the open review already covers it", async () => {

@@ -39,7 +39,7 @@ export interface LinkedDateMoveAnswer {
  * An over-capacity CONFIRMATION is also the opposite of what the `NO_CAPACITY` arm
  * is for, and a guest or promo edit is not part of a two-booking date move at all.
  *
- * The member's typed reason goes with it (`INV-HOST-056`): it is about the dates of
+ * The member's typed reason goes with it (`INV-HOST-057`): it is about the dates of
  * the booking they asked to move. It is never given to a booking dragged along.
  *
  * Deriving the same input for the quote and for the apply is what keeps the figure

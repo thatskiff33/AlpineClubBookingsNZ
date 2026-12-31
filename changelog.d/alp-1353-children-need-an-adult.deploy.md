@@ -11,7 +11,14 @@ Requests → Approvals**. A child whose adult is on a separate booking goes ther
 
 If the club does not want that, open **Admin → Booking Policies → Adult Member
 Hosting**, click **Edit**, set **Children without an adult** to **Allowed, no adult
-needed**, and save. A lodge can be set differently from the club.
+needed**, and save. A lodge can be set differently from the club. If the club has
+never saved this card, also choose **Exception capacity handling** (either answer),
+or **Save** stays greyed out.
+
+If the club has its own wording for the **Minors-only review** email to officers,
+that wording is kept, and it may still say the booking has only under-18 guests.
+Under **Admin → Email Messages**, check it says a child has a night with no adult
+who has agreed to come. Nothing it can insert has changed.
 
 Bookings already made are not changed or re-opened.
 

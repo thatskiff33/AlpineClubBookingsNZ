@@ -22,7 +22,7 @@ export function missingNotesRefusal(
 }
 
 /**
- * The nights an officer is deciding on an open no-adult review (`INV-HOST-056`),
+ * The nights an officer is deciding on an open no-adult review (`INV-HOST-057`),
  * with the hosting rule's beside them when that review is open too: one card, one
  * decision.
  */

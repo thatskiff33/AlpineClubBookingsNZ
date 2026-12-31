@@ -1127,6 +1127,16 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     );
   });
 
+  it("lets only a linked move skip a booking's own reason (INV-HOST-057)", () => {
+    // `linkedMoveDependent` opens a review with a reason nobody typed, so a request must never carry it.
+    expect(sourceFilesNaming("linkedMoveDependent: true")).toEqual(["src/lib/booking-linked-date-move-service.ts"]);
+    expect(sourceFilesNaming("linkedMoveDependent")).toEqual([
+      "src/lib/booking-batch-modification-service.ts",
+      "src/lib/booking-linked-date-move-service.ts",
+      "src/lib/booking-modify-plan.ts",
+    ]);
+  });
+
   it("states the dependent cohort clauses once, not at four sites (#3232)", () => {
     // `INV-SSOT-001`. `deletedAt: null` plus the ACTIVE status set was inline at
     // four builders in the module that exists to hold shared coverage clauses

@@ -8,7 +8,7 @@ import {
 } from "@/lib/member-guest-consent";
 
 /**
- * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-056`): every night a
+ * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`): every night a
  * child stays needs an adult staying that night. The one copy, client-safe (no
  * Prisma values, no server reads), so every door that makes or changes a booking
  * asks the same question (`INV-SSOT-001`; #1100, #1422, #3770, ALP-1353).

@@ -1,5 +1,5 @@
 /**
- * ALP-1353 (`INV-HOST-054` to `INV-HOST-056`): every night a child stays needs an
+ * ALP-1353 (`INV-HOST-054` to `INV-HOST-057`): every night a child stays needs an
  * adult who has agreed to come, under a club and lodge choice, through the real
  * doors against real PostgreSQL.
  *
@@ -423,7 +423,7 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         const { http, body } = await create([guest("ADULT", [FRI, SAT]), guest("CHILD", [FRI, SAT, SUN])], { draft: true, memberReviewJustification: "Their aunt comes on Sunday." });
         expect(http, JSON.stringify(body)).toBe(201);
         const beds = await prisma.bedAllocation.count({ where: { bookingId: body.id } });
-        return { ...(await review(body)), beds };
+        return { ...(await review({ id: body.id as string })), beds };
       };
       expect(await draft()).toMatchObject({ status: "DRAFT", beds: 0, adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ nights: [SUN] }] } });
       await prisma.booking.update({ where: { id: crowd.id }, data: { status: "CANCELLED" } });
@@ -700,6 +700,16 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         adultSupervisionEvidence: { uncovered: [{ guestId: b.people[0]!.id, nights: [later(FRI), later(SAT)] }] },
       });
       await vi.waitFor(async () => expect(await alerts()).toBe(before + 1));
+    });
+
+    it("an officer moving their own two bookings approves nothing on the one that comes along", async () => {
+      const a = await seed([["ADULT", [FRI, SAT]]], { ownerId: OFFICER });
+      await isMember(a.people[0]!, OFFICER);
+      const b = await teenager(OFFICER);
+      const offer = await save(a, MOVED, "OFFICER");
+      expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id, reviewNights: [later(FRI), later(SAT)] }] } });
+      expect(await save(a, { ...MOVED, ...accepting(offer.body) }, "OFFICER")).toMatchObject({ http: 200 });
+      expect(await review(b)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adminReviewedById: null });
     });
 
     it("an acceptance does not cover nights the offer did not name", async () => {

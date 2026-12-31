@@ -5,7 +5,7 @@ a module of their own (`adult-supervision*.ts`, `booking-modify-review.ts`). Wha
 here is only the calls to them, at the step of each door they guard.
 
 file: src/app/(authenticated)/book/_components/review-step.tsx
-lines: 1066
+lines: 1067
 reason: the nights with no adult sit in the reason box they explain; the list itself is its own component.
 
 file: src/app/api/admin/booking-policies/adult-member-hosting/route.ts
@@ -45,7 +45,7 @@ lines: 1163
 reason: the lodge's choice, passed to the rule in the offer pass and the accept.
 
 function: src/app/(authenticated)/book/_components/review-step.tsx#ReviewStep
-lines: 1002
+lines: 1003
 reason: the nights with no adult sit in the reason box they explain; the list itself is its own component.
 
 function: src/app/api/bookings/[id]/guests/route.ts#POST
@@ -53,7 +53,7 @@ lines: 1256
 reason: the party after the add is judged, and both halves' reviews written, inside this transaction.
 
 function: src/app/api/bookings/[id]/modify-quote/route.ts#POST
-lines: 2037
+lines: 2041
 reason: the preview judges the very rows it prices, so it needs them in scope; the rule and its answer live elsewhere.
 
 function: src/app/api/bookings/quote/route.ts#POST
@@ -85,17 +85,33 @@ lines: 1102
 reason: two doors that had no check now judge, write and report it, each step inside the transaction it guards.
 
 function: src/lib/booking-date-modification-service.ts#adminShiftBookingDates
-lines: 558
+lines: 559
 reason: two doors that had no check now judge, write and report it, each step inside the transaction it guards.
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
-lines: 805
+lines: 804
 reason: the change is judged, both halves written and the newly blocked half reported, in the removal's transaction.
 
 function: src/lib/booking-modify-plan.ts#prepareGuestPlan
-lines: 552
+lines: 556
 reason: the edit is judged on the plan's own rows.
 
 function: src/lib/waitlist.ts#confirmWaitlistOffer
 lines: 440
 reason: the lodge's choice, passed to the rule in the offer pass and the accept.
+
+function: src/app/(authenticated)/book/_hooks/use-booking-wizard.ts#useBookingWizard
+lines: 2308
+reason: a refusal that asks for a reason prices the stay again, inside the hook that owns both.
+
+function: src/components/edit-booking-panel.tsx#EditBookingPanel
+lines: 1969
+reason: the other half's notice is shown and held where the panel's other save notices are.
+
+function: src/lib/booking-batch-modification-service.ts#modifyBookingBatch
+lines: 1745
+reason: one more service argument for a linked move, with its docblock, and two results.
+
+function: src/lib/booking-linked-date-move-service.ts#runLinkedDateMove
+lines: 375
+reason: the dependent's nights go from its own move to the offer and the accept key.

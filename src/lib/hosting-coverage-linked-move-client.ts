@@ -44,7 +44,7 @@ import type { ClubFormat } from "@/lib/club-format";
  * takes on no browser dependency by naming it, and two hand-kept copies of a wire
  * shape are two things that can disagree about what the server sends.
  */
-export interface HostingCoverageLinkedMoveBooking {
+export interface HostingCoverageLinkedMoveBooking extends LinkedMoveReview {
   /**
    * #5238 (`INV-MOD-062`): this booking's figures as the offer priced them,
    * echoed on `MOVE_BOTH` so its save refuses rather than settle another amount.
@@ -76,14 +76,28 @@ export interface HostingCoverageLinkedMoveBooking {
   priceDiffCents: number;
   /** Integer cents. The late-notice change fee this booking's own move attracts. */
   changeFeeCents: number;
-  /**
-   * A child's nights the move leaves with no adult who has agreed to come, which an
-   * officer must approve. The offer's message says so (`linkedMoveReviewSentence`),
-   * so the browser does not read this or the flag below.
-   */
+}
+
+/**
+ * What moving a booking leaves for an officer (`INV-HOST-057`). The offer's message
+ * says it (`linkedMoveReviewSentence`), so the browser does not read these fields.
+ */
+export interface LinkedMoveReview {
+  /** A child's nights with no adult who has agreed to come, which an officer must approve. */
   reviewNights?: string[];
-  /** Nobody on this booking can check in until then; false when it is not paid, so it waits unpaid. */
+  /** Nobody on the booking can check in until then; false when it is unpaid and waits to be paid instead. */
   cannotCheckIn?: boolean;
+}
+
+/** Those that name a night, in one order, as the accept key binds them. */
+export function linkedMoveReviews(
+  bookings: ReadonlyArray<LinkedMoveReview & { bookingId: string }>,
+): Array<Required<LinkedMoveReview> & { bookingId: string }> {
+  return bookings
+    .flatMap(({ bookingId, reviewNights = [], cannotCheckIn = false }) =>
+      reviewNights.length > 0 ? [{ bookingId, reviewNights, cannotCheckIn }] : [],
+    )
+    .sort((a, b) => (a.bookingId < b.bookingId ? -1 : a.bookingId > b.bookingId ? 1 : 0));
 }
 
 /** What the offer tells the member of that before they accept; null when there is none. */

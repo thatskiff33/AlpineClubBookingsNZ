@@ -243,7 +243,8 @@ non-member guests. A lodge may override one and inherit the others.
    Any adult counts, member or not, as long as they have agreed to come. An adult
    on another booking does not count for children yet, even where it counts for
    non-member guests. Changing the setting never re-opens or changes a booking
-   already made.
+   already made. Saving the card for another reason leaves this choice as it was,
+   so a lodge that follows the club keeps following it.
 
    Example: Sam is booked for Friday only, and nine-year-old Mia for Friday to
    Sunday. Saturday and Sunday go to a Booking Officer.
@@ -272,22 +273,23 @@ non-member guests. A lodge may override one and inherit the others.
    The card cannot be saved with your own set and nothing ticked. Turning the
    requirement off keeps your saved set for later; it just is not applied, and
    the card says so.
-4. Read the **In force here now** panel before you leave. It states whether each
-   of the two settings is inherited or set here, the values actually in force, and
+5. Read the **In force here now** panel before you leave. It says whether each
+   choice, the children's one included, is inherited or set here, what is in force, and
    a plain-English preview of the resulting policy. It is computed by the same code
    the booking gates use, so it cannot disagree with them.
-5. Choose **Exception capacity handling**. It has no automatic default, so pick
-   one even while the requirement is off: it is what the club falls back on the
+6. Choose **Exception capacity handling**. It has no automatic default, so pick
+   one even while the requirement is off, and even if you only came to change
+   **Children without an adult**: the first save needs it. It is what the club falls back on the
    moment you turn it on. The request-and-approve workflow uses this choice for
    a change to an existing booking: **Hold** keeps any extra beds the proposed
    change needs while it waits, while **Do not hold** leaves them available to
    somebody else. A request for a brand-new booking never holds beds because no
    booking exists yet. Availability is checked again when an officer approves
    either kind of request.
-6. With two or more lodges a **Rules for** selector appears. A lodge can follow
+7. With two or more lodges a **Rules for** selector appears. A lodge can follow
    the club ("Use the club-wide setting") or make its own decision. The
    club-wide scope has no inherit option — there is nothing above it.
-7. **Save Hosting Policy** stays greyed out until you have actually changed
+8. **Save Hosting Policy** stays greyed out until you have actually changed
    something, and each save carries the revision you loaded. If another admin or
    a config import saves first, yours is refused and the current settings are
    reloaded; reopen **Edit** and apply your change to those.
