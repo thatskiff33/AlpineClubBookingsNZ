@@ -397,8 +397,8 @@ describe("reconcileXeroCreditSync", () => {
       { name: "a cut to 30 dollars nobody was told of, then a told removal", changes: [{ from: 3_000, to: 0, alert: "sent" as const }], notes: [], drift: ["missing_in_xero 5000"] },
       { name: "a further cut after a told one", changes: [{ from: 5_000, to: 3_000, alert: "sent" as const }], notes: [stampedNote(1_000)], drift: ["missing_in_xero 4000"] },
       { name: "a told removal put back", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], notes: [stampedNote(5_000)], drift: [] },
-      { name: "a told removal put back, then removed again and never synced", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], slices: { cn_1: 5_000 }, notes: [], drift: ["missing_in_xero 5000"] },
-      { name: "a told rise on a second note, which stamped no applied row", changes: [{ from: 5_000, to: 8_000, alert: "sent" as const }], slices: { cn_1: 5_000, cn_2: 3_000 }, notes: [stampedNote(5_000), stampedNote(3_000, "cn_2")], drift: [] },
+      { name: "a told removal put back, then removed again and never synced", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], slices: { cn_1: 5_000 } as Record<string, number>, notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a told rise on a second note, which stamped no applied row", changes: [{ from: 5_000, to: 8_000, alert: "sent" as const }], slices: { cn_1: 5_000, cn_2: 3_000 } as Record<string, number>, notes: [stampedNote(5_000), stampedNote(3_000, "cn_2")], drift: [] },
     ])("$name: $drift", async ({ changes, slices, notes, drift }) => {
       expect(await check(notes, { changes, slices })).toEqual({ drift, checked: 1 });
     });
