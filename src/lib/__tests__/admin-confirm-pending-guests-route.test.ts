@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   TRANSACTION_CONTENDED_CODE,
   TRANSACTION_CONTENDED_MESSAGE,
-  TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
 } from "@/lib/transaction-contended-response";
 import { mintedSavedCardChargeKey } from "@/lib/saved-card-charge-key";
 
@@ -58,6 +57,9 @@ const mocks = vi.hoisted(() => ({
 // captured row, and where its refund stands; nothing here is superseded unless
 // a case says so (`supersededDoor.owned`, no refund started).
 const supersededDoor = vi.hoisted(() => ({ owned: new Set<string>(), handOff: vi.fn() }));
+// The children's rule (`INV-HOST-058`): the real one, with the club's built-in choice and no split half.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
@@ -174,7 +176,6 @@ vi.mock("@/lib/club-format-server", async (importOriginal) => ({
 
 import { POST } from "@/app/api/admin/bookings/[id]/confirm-pending-guests/route";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
 import {
   HOSTING_COVERAGE_RETRY_CODE,
@@ -1836,7 +1837,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ status: "PAYMENT_PENDING", charged: false });
     expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-      where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
+      where: { id: "b1", status: "PENDING" },
       data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
     });
     expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
@@ -2153,9 +2154,8 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     });
   });
 
-  // INV-LOCK-006: a spent lock(1) budget before any charge saved nothing; after
-  // a capture the captured-payment recovery answer wins; after the no-card move
-  // committed the admin is asked to check the status.
+  // INV-LOCK-006: a spent lock(1) budget before any charge saved nothing, the
+  // no-card move included; after a capture the captured-payment recovery answer wins.
   describe("lock(1) budget contention", () => {
     const contention = (code: string) =>
       new Prisma.PrismaClientKnownRequestError("x", { code, clientVersion: "test" });
@@ -2215,7 +2215,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     });
 
     it.each(["P2028", "P2034"])(
-      "asks the admin to check the status when the no-card bed reconcile hits %s after the move committed",
+      "answers %s from the no-card move as nothing saved: the status and the beds commit together",
       async (code) => {
         mocks.bookingFindUnique.mockResolvedValue(makeBooking({ payment: null }));
         mocks.reconcile.mockRejectedValueOnce(contention(code));
@@ -2225,12 +2225,8 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
         expect(res.status).toBe(503);
         expect(res.headers.get("Retry-After")).toBe("2");
         await expect(res.json()).resolves.toEqual({
-          error: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
+          error: TRANSACTION_CONTENDED_MESSAGE,
           code: TRANSACTION_CONTENDED_CODE,
-        });
-        expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-          where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
-          data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
         });
       },
     );

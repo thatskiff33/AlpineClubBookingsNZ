@@ -82,6 +82,7 @@ import {
 } from "@/lib/waitlist-offer-checks";
 import { clubTodayAsStoredDate } from "@/lib/waitlist-stay-ended";
 import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
+import { automaticReviewReason } from "@/lib/review-reason-label";
 
 // Cross-lodge waitlist support (ADR-004). The processor consults these
 // helpers when a member has opted into alternate lodges: the quote decides
@@ -730,8 +731,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       expectedArrivalTime: entry.expectedArrivalTime ?? undefined,
       cancelIfGuestsBumped: entry.cancelIfGuestsBumped,
       // Stored only when the new booking needs a review; the member cannot write one here.
-      memberReviewJustification:
-        entry.memberReviewJustification?.trim() || "Automatic: no adult has agreed to stay at this lodge, and the waitlist entry had no written reason.",
+      memberReviewJustification: entry.memberReviewJustification?.trim() || automaticReviewReason("no adult has agreed to stay at this lodge, and the waitlist entry had no written reason."),
       lodgeId: offeredLodgeId,
       status,
       shouldBePending,

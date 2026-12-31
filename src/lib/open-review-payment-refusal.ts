@@ -14,6 +14,17 @@ export const OPEN_REVIEW_BLOCKS_PAYMENT_BODY = Object.freeze({
   error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE,
 });
 
+/**
+ * What an outside job gets from the saved-card charge while an officer has yet to
+ * decide a child's nights with no adult (`INV-HOST-058`). Nothing was written and
+ * nothing failed: the job records the booking as waiting and does not retry it as a
+ * failure.
+ */
+export const WAITS_FOR_OFFICER_BODY = Object.freeze({
+  code: "WAITS_FOR_OFFICER",
+  error: "This booking waits for an officer's review. Nothing was charged or changed.",
+});
+
 export function isOpenReviewPaymentRefusal(value: unknown): boolean {
   return (
     !!value &&

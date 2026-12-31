@@ -127,6 +127,11 @@ vi.mock("@/lib/adult-member-hosting-review", () => ({
 vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: h.settleHostingCoverage,
 }));
+// What a yes does to an open review is `children-need-an-adult-confirm.realdb.test.ts`'s.
+vi.mock("@/lib/adult-supervision-consent", () => ({
+  loadConsentParty: vi.fn(async () => ({})),
+  settleReviewsAfterAgreement: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: h.processWaitlist }));
 vi.mock("@/lib/audit", () => ({ logAudit: h.logAudit }));
 vi.mock("@/lib/xero-booking-edit-settlement", () => ({ queueXeroBookingEditSettlement: h.queueXero }));

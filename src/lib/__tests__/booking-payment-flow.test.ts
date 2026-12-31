@@ -1,21 +1,63 @@
+import { BookingStatus } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import {
   canCreateImmediatePaymentIntent,
   getBookingPaymentMode,
+  HOLD_PAID_NOW_WHERE,
+  isHoldPaidNow,
+  isOwnAmountDueNow,
   isUnpaidConfirmedWholeLodge,
   buildUnpaidConfirmedWholeLodgeWhere,
 } from "@/lib/booking-payment-flow";
 
 describe("getBookingPaymentMode", () => {
-  it("uses setup mode only for pending bookings", () => {
-    expect(getBookingPaymentMode("PENDING")).toBe("setup");
+  it("saves a card only for a hold that still has a non-member", () => {
+    expect(getBookingPaymentMode({ status: "PENDING", hasNonMembers: true })).toBe("setup");
+    expect(getBookingPaymentMode({ status: "PENDING", hasNonMembers: false })).toBe("payment");
   });
 
-  it("uses payment mode for payment-pending bookings with lifecycle already decided", () => {
-    expect(getBookingPaymentMode("PAYMENT_PENDING")).toBe("payment");
-    expect(getBookingPaymentMode("CONFIRMED")).toBe("payment");
-    expect(getBookingPaymentMode("DRAFT")).toBe("payment");
-    expect(getBookingPaymentMode("PAID")).toBe("payment");
+  it.each(["PAYMENT_PENDING", "CONFIRMED", "DRAFT", "PAID"])("takes a payment for a %s booking, whoever is on it", (status) => {
+    expect(getBookingPaymentMode({ status, hasNonMembers: true })).toBe("payment");
+    expect(getBookingPaymentMode({ status, hasNonMembers: false })).toBe("payment");
+  });
+});
+
+describe("isHoldPaidNow (INV-HOST-058)", () => {
+  it.each([
+    [{ status: "PENDING", hasNonMembers: false }, true],
+    [{ status: "PENDING", hasNonMembers: true }, false],
+    [{ status: "PENDING" }, false],
+    [{ status: "PENDING", hasNonMembers: false, organiserSettled: true }, false],
+    [{ status: "PAYMENT_PENDING", hasNonMembers: false }, false],
+  ])("%o: %s", (booking, paidNow) => {
+    expect(isHoldPaidNow(booking)).toBe(paidNow);
+  });
+
+  it("answers the same as its query form, whatever the status, party and settler", () => {
+    for (const status of Object.values(BookingStatus)) {
+      for (const hasNonMembers of [true, false]) {
+        for (const organiserSettled of [true, false]) {
+          const booking = { status, hasNonMembers, organiserSettled };
+          const matched = Object.entries(HOLD_PAID_NOW_WHERE).every(([field, value]) => booking[field as keyof typeof booking] === value);
+          expect(matched, JSON.stringify(booking)).toBe(isHoldPaidNow(booking));
+        }
+      }
+    }
+  });
+});
+
+describe("isOwnAmountDueNow (INV-PAY-119, INV-HOST-058)", () => {
+  const hold = { status: "PENDING", hasNonMembers: false, organiserSettled: false, payment: null };
+
+  it.each([
+    ["a hold with only members left", hold, 20_000, true],
+    ["the same hold with nothing to pay", hold, 0, false],
+    ["a hold still waiting on a non-member", { ...hold, hasNonMembers: true }, 20_000, false],
+    ["a hold its organiser pays for", { ...hold, organiserSettled: true }, 20_000, false],
+    ["an ordinary unpaid booking", { ...hold, status: "PAYMENT_PENDING" }, 20_000, true],
+    ["a paid booking", { ...hold, status: "PAID", payment: { status: "SUCCEEDED" } }, 20_000, false],
+  ])("%s", (_name, booking, dueCents, due) => {
+    expect(isOwnAmountDueNow(booking, dueCents)).toBe(due);
   });
 });
 
