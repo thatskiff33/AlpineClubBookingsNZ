@@ -231,14 +231,14 @@ export default function RefundRequestsPage() {
   // #1769a honesty rule ("only ask when an email would send") is satisfied here
   // by the fact that an email always would.
   const [notifyChoice, setNotifyChoice] = useState<
-    { id: string; status: "APPROVED" | "REJECTED"; noEmails: boolean } | null
+    { id: string; status: "APPROVED" | "REJECTED"; noEmails: boolean; heldAmountCents?: number } | null
   >(null)
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false)
   const approvedAmountCents = parseDecimalDollarsToCents(approvedAmount)
   const rejectingAppeal = notifyChoice?.status === "REJECTED"
   // ALP-1230 (`INV-PAY-195`): a refund the app held has its own answers and words, never an appeal's.
-  const heldWords = notifyChoice && isHeldRefundRequestId(notifyChoice.id)
-    ? heldRefundConfirmation(notifyChoice.status, formatCents(refundRequests.find((request) => request.id === notifyChoice.id)?.requestedAmountCents ?? 0, format))
+  const heldWords = notifyChoice?.heldAmountCents !== undefined
+    ? heldRefundConfirmation(notifyChoice.status, formatCents(notifyChoice.heldAmountCents, format))
     : null
   const currentParams = new URLSearchParams(searchParams.toString())
   currentParams.delete("status")
@@ -318,7 +318,7 @@ export default function RefundRequestsPage() {
     // off the already-loaded queue row — no extra fetch per action.
     setNotifyChoice({
       id,
-      status,
+      status, heldAmountCents,
       noEmails:
         refundRequests.find((request) => request.id === id)?.booking
           .noEmails === true,

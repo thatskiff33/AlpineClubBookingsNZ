@@ -1577,6 +1577,15 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: sets its credit notes against it again, as this release's own reopen does (ALP-1230)", async () => {
+    const { setNotesAgainstReopenedHandBack } = await import("@/lib/xero-inbound/uncounted-note-refunds");
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, paymentId: "payment-1" });
+
+    await expect(finishing(closureDoor())).resolves.toBe("closed");
+
+    expect(setNotesAgainstReopenedHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { bookingId: "booking-1", paymentId: "payment-1" });
+  });
+
   it("any other refusal of the door is the door's answer: nothing is finished and nothing retried", async () => {
     const refusal = new Error("This refund has already been dealt with.");
     const door = vi.fn(async () => { throw refusal; });

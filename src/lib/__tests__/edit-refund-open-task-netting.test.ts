@@ -32,9 +32,9 @@ import { noReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { requireCalendarDate } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import {
-  openNonCancellationHandBackCents,
   refundableCashNetOfOpenHandBacks,
 } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import { calculateCancellationPreview } from "@/lib/policies/booking-route-decisions";
 

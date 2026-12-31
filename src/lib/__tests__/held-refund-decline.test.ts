@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { $transaction: async (run: (tx: unknown) => unknown) => run({ $executeRaw: m.lock1, refundRequest: { findUniqueOrThrow: async () => m.request } }) },
 }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn() }));
-vi.mock("@/lib/member-money/doors", () => ({ lockBookingRowForOwnerRead: m.booking }));
+vi.mock("@/lib/booking-row-lock", () => ({ lockBookingRowForOwnerRead: m.booking }));
 vi.mock("@/lib/payment-transactions", () => ({ lockPaymentForRefundedTotal: m.payment }));
 vi.mock("@/lib/xero-inbound/count-second-refund", () => ({ countSecondRefund: m.count }));
 vi.mock("@/lib/xero-inbound/unproved-note-refund", () => ({ readHeldMarker: vi.fn() }));

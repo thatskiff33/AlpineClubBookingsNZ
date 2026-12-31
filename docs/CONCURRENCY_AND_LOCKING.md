@@ -11363,10 +11363,10 @@ against the matrix. No advisory key is added, and no order changes
   the new reason out until the new version answers. An old server's own later
   task, sized without the refund, stands and is not re-sized.
 - **A bank transfer refund held for an officer's check** (ALP-1230,
-  `INV-PAY-195`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Three
+  `INV-PAY-195`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Four
   places take locks they did not, all below: the decline of a held request, an
-  acceptance's booking row, and the `Payment` row where a dismissal had not
-  taken it. The paid cancel files or raises the held `RefundRequest` and its
+  acceptance's booking row, and the `Payment` row where a dismissal or a reopen
+  had not taken it. The paid cancel files or raises the held `RefundRequest` and its
   marker in its claim, under `lock(1)`, the lodge and member credit keys and the
   `Payment` row it holds; an edit does in `applyPaymentAdjustments`, under the
   door's `lock(1)`. So one request waits at a time, and its number is the count

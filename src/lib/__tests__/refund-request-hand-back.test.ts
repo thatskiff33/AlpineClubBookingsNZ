@@ -9,12 +9,12 @@ import { describe, expect, it, vi } from "vitest";
 import { honourSelect } from "@/lib/__tests__/helpers/prisma-mocks";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
-  openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
   refundAppealApprovalCeiling,
   refundAppealHandedBackParts,
   totalRefundAppealHandedBackCents,
 } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import {
   isInternetBankingLateCashCredit,
   sumInternetBankingLateCashCreditCents,

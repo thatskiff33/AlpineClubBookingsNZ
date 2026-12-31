@@ -7,6 +7,7 @@
 import type { Prisma } from "@prisma/client";
 import { CLUB_BOOKINGS_NAME } from "@/config/club-identity";
 import { heldRefundAnsweredSentence } from "@/lib/booking-modified-email-copy";
+import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDate } from "@/lib/club-time";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -15,7 +16,6 @@ import { composeOptionalEmailLine } from "@/lib/email-message-notes";
 import { heldRefundAnsweredTemplate } from "@/lib/email-templates/refunds";
 import { renderEmailHtml } from "@/lib/email-theme";
 import logger from "@/lib/logger";
-import { lockBookingRowForOwnerRead } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";

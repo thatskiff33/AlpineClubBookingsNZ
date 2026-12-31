@@ -37,6 +37,7 @@ import {
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { readWaitingHeldRequest } from "./held-refund-answers";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
 import { readNoteOnlyBesideRows, type UnclearRefundNote } from "./note-only-beside-rows";
@@ -132,7 +133,7 @@ export async function fileHeldBankRefund(tx: Tx, held: HeldBankRefund, newlyHeld
     await raiseHeldMarker(tx, held, waiting.requestId, { cents, fromEditCents: fromEdit ? newlyHeldCents : 0 });
     return { requestId: waiting.requestId, cents };
   }
-  const filed = await tx.refundRequest.count({ where: { bookingId, id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } } });
+  const filed = await tx.refundRequest.count({ where: { bookingId, id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) } });
   const id = heldRefundRequestId(bookingId, filed + 1);
   await tx.refundRequest.create({ data: { id, bookingId, memberId, reason: HELD_REFUND_REQUEST_REASON, requestedAmountCents: cents } });
   await writeMarker(tx, held, { refundRequestId: id, manualRefundTaskId: null, cents, fromEditCents: fromEdit ? cents : 0, owedIfSecondCents: null });

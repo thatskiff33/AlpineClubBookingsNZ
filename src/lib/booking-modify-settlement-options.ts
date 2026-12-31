@@ -25,10 +25,8 @@ import {
 import { ApiError } from "@/lib/api-error";
 import { effectiveOrganiserPaidChangeFeeCents } from "@/lib/organiser-extra-state";
 import { BookingModificationSettlementMethodRequiredError } from "@/lib/booking-modify-settlement-required";
-import {
-  refundableCashNetOfOpenHandBacks,
-  type OpenNonCancellationHandBackDb,
-} from "@/lib/edit-refund-hand-back";
+import { refundableCashNetOfOpenHandBacks } from "@/lib/edit-refund-hand-back";
+import type { OpenNonCancellationHandBackDb } from "@/lib/open-non-cancellation-hand-backs";
 import { cardPlanHeldBackCents, readCardPlanHeldBack, readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";

@@ -14,6 +14,7 @@
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
 import { HELD_REFUND_REQUEST_ID_PREFIX, heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 
 type HeldRefundAnswerDb = Pick<Prisma.TransactionClient, "bookingEvent" | "refundRequest" | "manualRefundTask">;
@@ -59,7 +60,7 @@ export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: s
 /** The booking's held request still waiting for an answer: at most one, as a second is added to it. */
 export async function readWaitingHeldRequest(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string): Promise<{ requestId: string; cents: number } | null> {
   const request = await db.refundRequest.findFirst({
-    where: { bookingId, status: "PENDING", id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } },
+    where: { bookingId, status: "PENDING", id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) },
     select: { id: true, requestedAmountCents: true },
   });
   return request && { requestId: request.id, cents: request.requestedAmountCents ?? 0 };
@@ -68,7 +69,7 @@ export async function readWaitingHeldRequest(db: Pick<Prisma.TransactionClient, 
 /** What a held request still waiting promises on a payment, for a cap on another refund; `exceptId` is the one being answered. */
 export async function waitingHeldRefundCents(db: Pick<Prisma.TransactionClient, "refundRequest">, paymentId: string, exceptId?: string): Promise<number> {
   const waiting = await db.refundRequest.aggregate({
-    where: { booking: { payment: { id: paymentId } }, status: "PENDING", id: { startsWith: HELD_REFUND_REQUEST_ID_PREFIX, ...(exceptId ? { not: exceptId } : {}) } },
+    where: { booking: { payment: { id: paymentId } }, status: "PENDING", id: { ...exactPrefix(HELD_REFUND_REQUEST_ID_PREFIX), ...(exceptId ? { not: exceptId } : {}) } },
     _sum: { requestedAmountCents: true },
   });
   return waiting._sum.requestedAmountCents ?? 0;
@@ -77,7 +78,7 @@ export async function waitingHeldRefundCents(db: Pick<Prisma.TransactionClient, 
 /** Where the booking's latest held refund request stands, for a page that holds none of its requests. */
 export async function latestHeldRefundStatus(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string) {
   const request = await db.refundRequest.findFirst({
-    where: { bookingId, id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } },
+    where: { bookingId, id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { status: true },
   });

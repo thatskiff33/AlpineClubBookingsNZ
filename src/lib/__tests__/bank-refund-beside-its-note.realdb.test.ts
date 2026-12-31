@@ -49,7 +49,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     await prisma.member.update({ where: { id: names.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
     await prisma.lodgeSettings.create({ data: { id: names.lodgeId, lodgeId: names.lodgeId, capacity: 200 } });
     await prisma.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100, creditRefundPercentage: 100 } });
-    await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true } });
+    await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true }, select: { id: true } });
   });
   beforeEach(async () => { b = await paidBooking(); });
   afterEach(async () => {

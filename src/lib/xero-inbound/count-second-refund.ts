@@ -25,7 +25,6 @@ import { refundedTotalStatus } from "./modification-note-refunds";
 import { restOfCheckedRefundReason } from "@/lib/bank-refund-held-note";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
-import { decideBankTransferRefundedTotal } from "./retire-unlisted-credit-note-allocations";
 import { readHeldMarker, rewriteHeldMarker } from "./unproved-note-refund";
 
 type Tx = Prisma.TransactionClient;
@@ -62,6 +61,8 @@ export async function countSecondRefund(tx: Tx, { bookingId, ...about }: { booki
   const countedAt = new Date().toISOString();
   await rewriteHeldMarker(tx, read, (seen) => ({ ...seen, secondRefundCountedAt: countedAt, notes: seen.notes.map((note) => ({ ...note, countedCents: counted.get(note.creditNoteId) ?? 0 })) }));
   if (live) {
+    // Loaded here: it reaches the dismissal this file is called from, through the notes several payments share.
+    const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
     await decideBankTransferRefundedTotal(tx, { id: payment.id, invoiceId: null, creditNoteId: null }, true);
     return;
   }

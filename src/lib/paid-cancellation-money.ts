@@ -25,7 +25,7 @@ import {
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { cardPlanHeldBackCents, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
-import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/open-non-cancellation-hand-backs";
 import { splitHeldRefund } from "@/lib/held-refund-request";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
