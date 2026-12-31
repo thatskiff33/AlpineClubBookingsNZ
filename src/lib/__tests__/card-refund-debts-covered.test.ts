@@ -165,6 +165,15 @@ describe("a refund made by hand that nobody can explain (ALP-1242)", () => {
     expect(after([hand("re_1")], planless)).toEqual([]);
     expect(after([hand("re_1"), app], sent)).toEqual([]);
     expect(after([hand("re_1"), hand("re_2"), app], sent)).toEqual(["re_2"]);
+    // What it took is not there for a refund an officer says repaid that row: that one came to more, and covers the next.
+    const named = [{ stripeRefundId: "re_z", answered: true, source: "officer", paymentRecoveryOperationId: "S", sliceIndex: null }] as unknown as CardRefundLiveAnswerRow[];
+    const z = hand("re_z", { paymentTransactionId: "txn-2" });
+    const both = (refunds: Refund[]) => holding([sent, next], refunds, { answers: named, made: { re_app: cardRefundOperationRefundMetadata(sent) as Record<string, string> } });
+    expect(both([hand("re_1"), z, app])).toEqual(["re_z"]);
+    expect(both([z, app])).toEqual([]);
+    // One that stored its plan after Stripe refused its first request took as much off.
+    const planned = { ...sent, allocationPlan: [slice("re_app", { amountCents: 50_000 })] } as unknown as PaymentRecoveryOperation;
+    expect(after([hand("re_1"), app], planned)).toEqual([]);
   });
 
   /** 25.00 by hand before B's 40.00 was raised: it fits nothing. */

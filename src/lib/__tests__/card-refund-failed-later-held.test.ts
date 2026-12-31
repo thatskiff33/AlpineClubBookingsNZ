@@ -9,9 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterAlertMessage, failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError } from "@/lib/card-refund-failed-later-copy";
 import { type FailureDecided, paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
-import { APP_REFUND_HOLD_REASON, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, madeOutsideAppSentence, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, madeOutsideAppSentence, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import { tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -92,7 +92,7 @@ describe("the refund a held row was held for fails too", () => {
     // What nobody can explain is no less unexplained: the row still waits for the same answer, and is not to be paid by bank meanwhile.
     expect(await tell(heldTx([waiting], elsewhere), [{ stripeRefundId: "re_dash", owedOn: [] }], [], before)).toEqual([]);
     const tx = heldTx([waiting]);
-    expect(await tell(tx, [{ stripeRefundId: "re_own", owedOn: [] }])).toEqual([ON_HELD]);
+    expect(await tell(tx, [{ stripeRefundId: "re_own", owedOn: [] }])).toEqual([{ ...ON_HELD, onlyAsked: true }]);
     expect(heldOnUnexplainedRefund(String(words(tx)[0]?.lastError))).toBe(true);
   });
 
@@ -331,7 +331,22 @@ describe("what the held row says then", () => {
     expect(unexplainedRefundsIn(`${refundsToCheckSentence(["re_hand"])} Another hold.`)).toEqual([]);
     // One of the app's own that may now pay the slice joins the refunds to check, and is not said to be made by hand.
     const paid = stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), alone, ["re_app"]);
+    // Those words send an officer to pay it, so no answer sends it after them.
+    expect([stoppedOnlyToAsk({ status: "FAILED", lastError: alone }), stoppedOnlyToAsk({ status: "FAILED", lastError: paid })]).toEqual([true, false]);
     expect([refundsToCheckIn(paid), unexplainedRefundsIn(paid)]).toEqual([["re_hand", "re_2", "re_app"], ["re_hand", "re_2"]]);
+  });
+
+  it("MUTATION: sends nobody to pay one the app had stopped only to ask, which it still sends: on the row, however often it is written, and in the officers' alert (ALP-1242)", () => {
+    const asks = `${refundsToCheckSentence(["re_hand", "re_2"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
+    const failed = (id: string, before: string) => heldRowRefundFailedLastError({ toCheck: ["re_hand", "re_2"], failed: [id], before, sizedOnLedger: false, onlyAsked: true });
+    const text = failed("re_2", failed("re_hand", asks));
+    expect(stoppedOnlyToAsk({ status: "FAILED", lastError: text })).toBe(true);
+    expect(unexplainedRefundsIn(text)).toEqual(["re_hand", "re_2"]);
+    const alert = failedLaterAlertMessage({ outcome: "owed-on-held-row", operationId: "B", bookingId: "b-1", paymentIntentId: null, amountCents: 8_000, stripeRefundId: "re_hand", onlyAsked: true }, "$80.00");
+    for (const words of [text, alert]) {
+      expect(words).toContain(STILL_SENT_AFTER_ASKING);
+      expect(words).not.toContain("pay them another way");
+    }
   });
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {

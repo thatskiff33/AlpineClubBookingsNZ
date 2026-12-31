@@ -3,7 +3,7 @@ import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { heldOnRefundsBeyondDebts, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { heldOnRefundsBeyondDebts, refundsToCheckIn, stoppedOnlyToAsk } from "@/lib/card-refund-hold-refunds";
 import type { MovedDebt } from "@/lib/card-refund-moved-debt";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -124,11 +124,11 @@ export async function tellOfHeldRows(
     const owedCents = owing.find((each) => each.row.id === row.id)?.owedCents;
     if (owedCents === undefined) continue;
     const toCheck = [...new Set([...refundsToCheckIn(row.lastError), ...failed])];
-    const text = heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError, sizedOnLedger: isSizedOnLedger(row) });
+    const text = heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError, sizedOnLedger: isSizedOnLedger(row), onlyAsked: stoppedOnlyToAsk(row) });
     if (!(await rewrite(row, text))) return { lost: { stripeRefundId: failed[0]!, operationId: row.id } };
     const [first, ...others] = failed.filter((id) => !saidOf(id, row.id));
     if (first === undefined) continue;
-    told.push({ outcome: "owed-on-held-row", operationId: row.id, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedCents, stripeRefundId: first, ...(others.length > 0 ? { otherRefundIds: others } : {}) });
+    told.push({ outcome: "owed-on-held-row", operationId: row.id, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedCents, stripeRefundId: first, ...(others.length > 0 ? { otherRefundIds: others } : {}), ...(stoppedOnlyToAsk(row) ? { onlyAsked: true as const } : {}) });
   }
   // The row's own alert names all it owes, so one that names the same row for no more would only repeat it, as would the one
   // its moved slice left. One about a refund that is not the club's does not: it says which refund, and not to pay for both.

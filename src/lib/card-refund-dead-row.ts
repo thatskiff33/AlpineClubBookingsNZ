@@ -28,7 +28,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, stoppedOnlyToAsk, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -437,7 +437,7 @@ export function failedLaterRefusal(
   if (failedLater.length === 0) return null;
   // ALP-1242: an answer still sends this one, so paying it by bank first could pay it twice.
   if (stoppedOnlyToAsk(operation)) {
-    return "The app still sends this card refund once it knows what the Stripe refund it names was for, so do not pay it another way. Use Record the Stripe refund, or Try the card again if there is none left to record. If you have already paid the member, do neither: write the payment in Comments on the member's record, and tell whoever looks after the site.";
+    return STILL_SENT_AFTER_ASKING;
   }
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
   return saysWaitingWillNotHelp(operation.lastError)

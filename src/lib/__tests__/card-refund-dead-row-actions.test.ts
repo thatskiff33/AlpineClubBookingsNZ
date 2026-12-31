@@ -91,7 +91,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { APP_REFUND_HOLD_REASON, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -406,7 +406,10 @@ describe("Try the card again (decision 5)", () => {
   it("MUTATION: finds the rows an answer put back by their last such entry, and no other row", async () => {
     const entry = (entityId: string, ...ids: string[]) => ({ entityId, metadata: ids.length > 0 ? { releasedByStripeRefundIds: ids } : { owedCents: 1 } });
     const findMany = vi.fn(async () => [entry("op-1", "re_x", "re_y"), entry("op-2", "re_x"), entry("op-3", "re_z"), entry("op-2"), { entityId: "op-4", metadata: null }]);
-    expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1", "op-2", "op-3", "op-4", "op-5"], "re_x")).toEqual(new Set(["op-1"]));
+    expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1", "op-2", "op-3", "op-4", "op-5"], "re_x")).toEqual(new Map([["op-1", { onlyAsked: false }]]));
+    // The entry says too where the app had stopped it only to ask, which outlives a try (ALP-1242).
+    findMany.mockResolvedValue([{ entityId: "op-1", metadata: { releasedByStripeRefundIds: ["re_x"], stoppedOnlyToAsk: true } }]);
+    expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1"], "re_x")).toEqual(new Map([["op-1", { onlyAsked: true }]]));
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { action: "booking-payment.card-refund.try-card-again", entityType: "PaymentRecoveryOperation", entityId: { in: ["op-1", "op-2", "op-3", "op-4", "op-5"] } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -564,9 +567,21 @@ describe("the words a card refund held on a hand-made refund keeps when they are
   });
 
   it("MUTATION: undone while it waits to be sent, it is held to ask again only where the app had stopped it only to ask", () => {
-    expect(only(heldAgainAfterUndo(releasedByAnswersAbout(["re_2"], true), "re_2"))).toBe(true);
-    expect(only(heldAgainAfterUndo(releasedByAnswersAbout(["re_2"]), "re_2"))).toBe(false);
-    expect(heldAgainAfterUndo(`x ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}`, "re_2")).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+    for (const before of [releasedByAnswersAbout(["re_2"]), "Stripe: rate limited"]) {
+      expect(only(heldAgainAfterUndo(before, "re_2", true))).toBe(true);
+      expect(only(heldAgainAfterUndo(before, "re_2", false))).toBe(false);
+    }
+    expect(heldAgainAfterUndo(`x ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}`, "re_2", true)).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+  });
+
+  it("MUTATION: a refund whose answer is undone is asked about again beside any other hold, and the others it asks about stay", () => {
+    const covered = `${refundsToCheckSentence(["re_own", "re_2"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
+    for (const [before, asked] of [[`${covered}${madeOutsideAppSentence(["re_2"])}`, ["re_2", "re_3"]], [covered, ["re_3"]], [asks, ["re_2", "re_3"]]] as const) {
+      const text = alsoHeldOn(before, "re_3");
+      expect(handMadeRefundsToCheckIn(text)).toEqual(asked);
+      expect(refundsToCheckIn(text)).toEqual([...refundsToCheckIn(before), "re_3"]);
+      expect(alsoHeldOn(text, "re_3")).toBe(text);
+    }
   });
 });
 

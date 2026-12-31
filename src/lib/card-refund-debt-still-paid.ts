@@ -508,14 +508,26 @@ export function refundsBeyondDebtsOn({
   const kept = new Map(keptAtClose);
   const unexplained = new Map<string, number>();
   const unexplainedOn = (row: Row) => unexplained.get(row.id) ?? centsClosedUnexplained(now, row, { carriedTo, bankCloses, keptAtClose });
+  const inOrder = [...counted.values()].sort(compareRecordedCardRefunds);
   /**
-   * What refunds have taken off each row sized on its charge's ledger: off what the runner sends, or sent, for it. One made by hand on that
-   * charge is accounted for there, whatever an officer would say it was for, so it holds neither that row nor another.
+   * Refunds made by hand on a replaced card payment's charge that its refund has already taken off what it sends, or sent: the charge had that
+   * much less to give back. Each is accounted for there, whatever an officer would say it was for, so it holds neither that row nor another.
+   * Read first, off the same cents as a refund an officer names for the row (`unexplained`): what these paid of it, that one did not.
    */
-  const takenOnLedger = new Map([...planless.values()].filter((row) => row.type === SUPERSEDED_REFUND_OPERATION_TYPE).map((row) => [row.id, isOpen(row) ? row.amountCents - (unsentOnLedger.get(row.id) ?? row.amountCents) : unexplainedOn(row)]));
+  const takenOnCharge = new Set<string>();
+  const takenWhileOpen = new Map<string, number>();
+  const takenOn = (row: Row) => (isOpen(row) ? takenWhileOpen.get(row.id) ?? row.amountCents - (unsentOnLedger.get(row.id) ?? refundSliceCents(parseRefundAllocationPlan(row.allocationPlan) ?? [])) : unexplainedOn(row));
+  for (const { stripeRefundId: id, paymentTransactionId, amountCents } of inOrder) {
+    if (!listed.has(id) || marked.has(id) || placedOn.has(id) || paidNone.has(id) || namedDebts.has(id) || !madeOutsideApp({ metadata: listed.get(id)?.metadata ?? null })) continue;
+    if (madeFor(counted.get(id)!).length > 0) continue;
+    const took = rows.find((row) => row.type === SUPERSEDED_REFUND_OPERATION_TYPE && row.paymentTransactionId === paymentTransactionId && takenOn(row) >= amountCents);
+    if (!took) continue;
+    takenOnCharge.add(id);
+    (isOpen(took) ? takenWhileOpen : unexplained).set(took.id, takenOn(took) - amountCents);
+  }
   /** What a refund an officer named a debt for pays of this row, where that debt is on it. */
   const onThisRow = new Map<string, number>();
-  for (const refund of [...counted.values()].sort(compareRecordedCardRefunds)) {
+  for (const refund of inOrder) {
     const id = refund.stripeRefundId;
     // Marked on a row a bank transfer had already paid, it paid that debt a second time, whoever named it.
     const debtId = links.setAside.has(id) ? undefined : namedDebts.get(id);
@@ -527,12 +539,7 @@ export function refundsBeyondDebtsOn({
     const ends = (named ? planSlices(named) : madeFor(refund)).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
     if (!named && ends.length === 0) {
       // Counted toward a row by its charge alone, it is that row's progress.
-      if ((on && !paidLate) || !nobodyCanExplain(refund)) continue;
-      const tookIt = [...planless.values()].find((row) => row.paymentTransactionId === refund.paymentTransactionId && (takenOnLedger.get(row.id) ?? 0) >= refund.amountCents);
-      if (tookIt) {
-        takenOnLedger.set(tookIt.id, takenOnLedger.get(tookIt.id)! - refund.amountCents);
-        continue;
-      }
+      if ((on && !paidLate) || takenOnCharge.has(id) || !nobodyCanExplain(refund)) continue;
       withNoReason.add(id);
     }
     // What a bank close counted it as paying it did pay there, and the bank did not.

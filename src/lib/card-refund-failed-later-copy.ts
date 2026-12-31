@@ -3,7 +3,7 @@
  * on the row that owes it again, and in the officers' alert. Pure.
  */
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
-import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STILL_SENT_AFTER_ASKING, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE, HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 
 /** A decision about one failed-later refund, for the alert after commit. */
@@ -38,6 +38,8 @@ export type FailedLaterCardRefundDebt = {
   stripeRefundId: string;
   /** `owed-on-held-row`: the row's other refunds that the same delivery reported failed. */
   otherRefundIds?: string[];
+  /** `owed-on-held-row`: the app had stopped that row only to ask, and still sends it (`stoppedOnlyToAsk`). */
+  onlyAsked?: true;
   /** `not-resent-may-be-held`: all that row still owes, which need not be the refund's amount. */
   rowOwesCents?: number;
 };
@@ -123,13 +125,15 @@ const SIZED_ROW_NOT_OFFERED_ADVICE = `If Stuck States does not offer Paid anothe
 /**
  * #5535: what a held row says once a refund it was held for has failed too. It starts as every hold does, so Stuck States goes
  * on naming the refunds to check, and keeps the reason of a hold on the app's own refund, which `heldOnAppRefund` reads back.
- * `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
+ * `onlyAsked` (`stoppedOnlyToAsk`): the app still sends it, so nobody is sent to pay it another way. `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
  */
-export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnLedger }: { toCheck: readonly string[]; failed: readonly string[]; before: string | null; sizedOnLedger: boolean }): string {
+export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnLedger, onlyAsked = false }: { toCheck: readonly string[]; failed: readonly string[]; before: string | null; sizedOnLedger: boolean; onlyAsked?: boolean }): string {
   const rest = failed.length < toCheck.length ? " Check each of the others in Stripe: one that shows failed there paid nothing either." : "";
   const partClose = before?.includes(AFTER_A_PART_CLOSE) ? ` One of this debt's card refunds was closed "Paid another way": ${AFTER_A_PART_CLOSE}` : "";
+  const failure = `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.`;
+  if (onlyAsked) return `${failure} ${STILL_SENT_AFTER_ASKING} (#5535).${whyHeldBefore(before)}`;
   const notOffered = sizedOnLedger ? SIZED_ROW_NOT_OFFERED_ADVICE : HELD_ROW_NO_BANK_CLOSE_ADVICE;
-  return `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.${rest} This card refund still reads as owed. ${OFFICER_MAY_HAVE_PAID} ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
+  return `${failure}${rest} This card refund still reads as owed. ${OFFICER_MAY_HAVE_PAID} ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
 }
 
 /** ALP-1242: it still waits for an officer's answer, about the refunds its words said were made by hand: the row can now name refunds of the app's own beside them. */
@@ -144,9 +148,9 @@ const whyUnexplained = (before: string | null) =>
 const whyHeldBefore = (before: string | null) =>
   `${heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : ""}${heldOnRefundsBeyondDebts(before) ? ` Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` : ""}${heldOnUnexplainedRefund(before) ? whyUnexplained(before) : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
 
-/** #5535: `text` on a row held on refunds whose slice moved and which other refunds (`paidBy`) may now pay: all are named first, as every hold does. */
+/** #5535: `text` on a row held on refunds whose slice moved and which other refunds (`paidBy`) may now pay: all are named first, as every hold does. Its words send an officer to pay it, so they say one may have. */
 export function stillHeldLastError(text: string, before: string | null, paidBy: readonly string[]): string {
-  return `${refundsToCheckSentence([...new Set([...refundsToCheckIn(before), ...paidBy])])} ${text}${whyHeldBefore(before)}`;
+  return `${refundsToCheckSentence([...new Set([...refundsToCheckIn(before), ...paidBy])])} ${text} ${OFFICER_MAY_HAVE_PAID}${whyHeldBefore(before)}`;
 }
 
 /** What a failed refund the app does not ask for again means in Xero. */
@@ -194,6 +198,7 @@ export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount:
       return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed, so no money went back. The app had counted it on a card refund on this booking, which owes ${amount} again. ${PAY_IF_LISTED}.`;
     case "owed-on-held-row": {
       const failed = [debt.stripeRefundId, ...(debt.otherRefundIds ?? [])].join(" and ");
+      if (debt.onlyAsked) return `Stripe accepted card refund ${failed} and later reported ${debt.otherRefundIds?.length ? "them" : "it"} failed, so no money went back. Another card refund on this booking, which the app is holding, still owes ${amount}. ${STILL_SENT_AFTER_ASKING}`;
       return `Stripe accepted card refund ${failed} and later reported ${["it", "both"][debt.otherRefundIds?.length ?? 0] ?? "all of them"} failed, so no money went back. Another card refund on this booking, which the app has stopped trying, still reads as owing ${amount}: in Stuck States it says to check ${failed}. If you were told to leave it there while ${failed} counted, that no longer holds. ${ADD_UP_BEFORE_PAYING} If they are still short, this is how to settle it. ${PAY_IF_LISTED}. ${IF_ALREADY_PAID}.`;
     }
     case "owed-elsewhere":
