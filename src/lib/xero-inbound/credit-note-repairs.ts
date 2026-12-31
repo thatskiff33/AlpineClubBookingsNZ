@@ -900,10 +900,7 @@ export async function repairAccountCreditAllocationBusinessState(
         target.invoiceId,
         tx,
         format,
-        {
-          providerTarget: { xeroCreditNoteId: creditNoteId, amountCents: target.amountCents },
-          creditLedgerMemberId,
-        },
+        { providerTarget: { xeroCreditNoteId: creditNoteId, amountCents: target.amountCents }, creditLedgerMemberId },
       );
 
       // Provider-aware slice reconciliation is append-only at the credit-ledger

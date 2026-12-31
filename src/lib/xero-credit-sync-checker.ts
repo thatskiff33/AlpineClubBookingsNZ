@@ -313,6 +313,21 @@ async function readMemberCreditOnInvoice(
   };
 }
 
+/**
+ * Whether officers were told of a cancelled booking's difference (ALP-1408): of
+ * exactly this position, and the app has recorded it as it stands. A later
+ * change the sync never recorded can bring Xero back to a position told before.
+ */
+async function differenceWasTold(
+  db: typeof prisma,
+  booking: { id: string; status: BookingStatus },
+  at: { appliedCents: number; xeroCents: number; recordedCents: number },
+  now: Date
+): Promise<boolean> {
+  if (booking.status !== CANCELLED_BOOKING_STATUS || at.recordedCents !== at.xeroCents) return false;
+  return creditPositionWasTold(db, booking.id, { appliedCents: at.appliedCents, allocatedCents: at.xeroCents }, now);
+}
+
 function isCompletePassSummary(summary: unknown): boolean {
   return (
     !!summary &&
@@ -572,13 +587,7 @@ export async function reconcileXeroCreditSync(
       checkedBookings += 1;
       continue;
     }
-    // Told, and recorded as it stands: a later change the sync never recorded can
-    // bring Xero back to a position officers were told of before (ALP-1408).
-    if (
-      booking.status === CANCELLED_BOOKING_STATUS &&
-      recordedCents === xeroCents &&
-      (await creditPositionWasTold(db, bookingId, { appliedCents: freshAppliedCents, allocatedCents: xeroCents }, now))
-    ) {
+    if (await differenceWasTold(db, booking, { appliedCents: freshAppliedCents, xeroCents, recordedCents }, now)) {
       checkedBookings += 1;
       continue;
     }

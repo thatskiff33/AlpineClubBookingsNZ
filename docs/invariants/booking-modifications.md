@@ -822,8 +822,7 @@ lots, cross-checked against the note's ACTIVE allocation links. That fallback
 fails closed (no write, identical to the pre-#1925 skip) whenever the member is
 not uniquely identifiable, a slice is missing its funding lot or booking, an
 active link references a slice/payment outside the stamped set, or no active link
-proves the allocation existed; tombstoned links never resurrect a repair, except
-to record what Xero shows again for a cancelled booking (`INV-PAY-194`). Every
+proves the allocation existed; tombstoned links reopen no live booking. Every
 repaired amount is still derived downstream from the provider targets and precise
 slices, so the fallback introduces no amount guess of its own.
 Applied-credit provider allocation child operations retain their parent booking,
