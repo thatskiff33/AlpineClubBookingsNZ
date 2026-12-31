@@ -88,3 +88,8 @@ e4eac8500116a49c88b064d0f2fcafb185fad3c6:src/app/(authenticated)/book/_hooks/__t
 # label for the "card refund still owed" case. Not a credential; the file now
 # builds it rather than quoting it.
 aaadbe3268b516f3d46b5607e3e1ec8bc142e98d:src/lib/__tests__/recounted-refunded-total.realdb.test.ts:generic-api-key:195
+
+# ALP-1385 (PR #6241): a realdb suite's made-up CRON_SECRET, set only for its own
+# calls. A plain test value, not a credential; the suite now builds it rather than
+# quoting it.
+37545722a84d29f087e83fc1164be7227066a249:src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts:generic-api-key:53

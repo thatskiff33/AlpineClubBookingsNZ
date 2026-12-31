@@ -7,6 +7,7 @@ import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access
 import type { BoundClubTime } from "@/lib/club-time";
 import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
 import { editSkipsBookingLifecycle } from "@/lib/booking-edit-policy";
+import { reviewReasonLabel } from "@/lib/review-reason-label";
 
 /**
  * WHO MADE IT AND WHAT WAS ASKED (#2958): the created-on-behalf note, the
@@ -108,7 +109,7 @@ export function BookingReviewNotices({
           )}
           {booking.memberReviewJustification && (
             <p>
-              <span className="font-medium">Your reason:</span>{" "}
+              <span className="font-medium">{reviewReasonLabel(booking.memberReviewJustification, "Your reason")}:</span>{" "}
               {booking.memberReviewJustification}
             </p>
           )}

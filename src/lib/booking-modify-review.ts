@@ -29,6 +29,7 @@ import {
 } from "@/lib/booking-modify-validation";
 import { adultSupervisionReviewReason } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
+import { automaticReviewReason } from "@/lib/review-reason-label";
 
 /** The review columns of a booking, as a change writes them. */
 export interface SupervisionReviewColumns {
@@ -68,7 +69,7 @@ export type ReviewedBooking = Pick<
 export interface SupervisionReviewDoor {
   /** Recorded as the officer's note when their own change is the approval. */
   approvedNote?: string;
-  /** The reason written for somebody nobody can ask, given the nights. */
+  /** The reason written for somebody nobody can ask, given the nights: `automaticReviewReason`'s text. */
   automaticReason?: (nights: string) => string;
   /** A parked booking keeps its open review even with no gap left: only an officer releases it. */
   parkedKeepsReview?: boolean;
@@ -80,7 +81,7 @@ export interface SupervisionReviewDoor {
  */
 export const LINKED_MOVE_DEPENDENT_DOOR: SupervisionReviewDoor = {
   automaticReason: (nights) =>
-    `Automatic: this booking was moved together with another one, which left a child with no adult on ${nights}.`,
+    `this booking was moved together with another one, which left a child with no adult on ${nights}.`,
   parkedKeepsReview: true,
 };
 
@@ -239,7 +240,7 @@ export function resolveModifyReviewUpdate({
     };
   }
 
-  const reason = justification || door.automaticReason?.(describeSupervisionNights(nights, format));
+  const reason = justification || (door.automaticReason && automaticReviewReason(door.automaticReason(describeSupervisionNights(nights, format))));
   if (!reason) throw new BookingModifyReviewJustificationRequiredError();
   return {
     ...review,

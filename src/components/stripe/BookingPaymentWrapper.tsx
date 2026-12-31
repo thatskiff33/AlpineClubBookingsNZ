@@ -34,6 +34,7 @@ import {
   SWITCHED_TO_INTERNET_BANKING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, isOpenReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { MEMBER_CONFIRM_QUESTION, uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import { BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, isBelowStripeMinimum } from "@/lib/stripe-charge-currency";
 
 /**
@@ -79,6 +80,8 @@ interface BookingPaymentWrapperProps {
   amountCents: number;
   paymentMode: BookingPaymentMode;
   onPaymentComplete: () => void;
+  /** Shows the nights a child has no adult, with a way to ask an officer (`INV-HOST-058`). */
+  onUncoveredNights?: (childNights: UncoveredChildNights[], earlierPaymentGoingBack: boolean) => void;
 }
 
 /**
@@ -96,6 +99,7 @@ export default function BookingPaymentWrapper({
   amountCents,
   paymentMode,
   onPaymentComplete,
+  onUncoveredNights,
 }: BookingPaymentWrapperProps) {
   const format = useClubFormat();
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -245,6 +249,7 @@ export default function BookingPaymentWrapper({
   }
 
   const handleAlreadyComplete = useEffectEvent(() => onPaymentComplete());
+  const showUncoveredNights = useEffectEvent((childNights: UncoveredChildNights[], goingBack: boolean) => onUncoveredNights?.(childNights, goingBack));
   const confirmReturnedPayment = useEffectEvent((paymentIntentId: string) => handleReturnedPayment(paymentIntentId));
 
   useEffect(() => {
@@ -342,6 +347,14 @@ export default function BookingPaymentWrapper({
           if (refusal) {
             setRecoveryHeading(refusal.heading);
             setInitRecoveryError(refusal.message);
+            return;
+          }
+          // `INV-HOST-058`: a child has a night with no adult. Nothing was spent.
+          const childNights = uncoveredChildrenAsked(response.status, data);
+          if (childNights) {
+            setRecoveryHeading("A child needs an adult every night");
+            setInitRecoveryError(MEMBER_CONFIRM_QUESTION);
+            showUncoveredNights(childNights, data.previousPaymentRefunding === true);
             return;
           }
           // #3567: an earlier payment is still processing. The server's own copy,
