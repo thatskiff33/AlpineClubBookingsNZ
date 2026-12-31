@@ -29,4 +29,5 @@ Mutation evidence (ALP-1374), each change undone once and the named tests seen r
 The bed-count mutation was run on the suite's final 25 cases, the others on the 22 it had
 before. The three added cases came from an independent review of `050d90a371` (capacity, locks
 and `INV-SSOT`), which found that gap and two errors in the docs, all fixed here, and no fault
-in the comparison or the locks. The fix itself was checked by those cases, not reviewed again.
+in the comparison or the locks. A second review read the whole branch, that fix included, and
+changed only a comment.
