@@ -202,7 +202,7 @@ describe("INV-PAY-143: whole-lodge unpaid readers load the shared include and po
     const read = (file: string) => stripComments(readFileSync(file, "utf8"));
     const route = read("src/app/api/admin/bookings/[id]/review/route.ts");
     expect(route).toMatch(/tx\.booking\.findUnique\(\{\s*where: \{ id: bookingId \},\s*include: WAITLIST_APPROVAL_INCLUDE,\s*\}\)/);
-    expect(route).toMatch(/const current = await loadPendingReviewUnderEligibilityLocks\([\s\S]*approveWaitlistStay\(tx, current,/);
+    expect(route).toMatch(/const current = await loadPendingReviewUnderEligibilityLocks\([\s\S]*approveParkedStay\(tx, current,/);
     expect(read("src/lib/waitlist-accepted-price.ts")).toMatch(
       new RegExp(`WAITLIST_APPROVAL_INCLUDE = \\{\\s*\\.\\.\\.${SHARED_INCLUDE},\\s*promoRedemptions: `),
     );
