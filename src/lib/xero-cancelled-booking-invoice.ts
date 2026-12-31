@@ -35,7 +35,7 @@ import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbo
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
-import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
+import { readRefundCreditNoteGap, readRefundCreditNoteGapWithEvidence } from "@/lib/xero-refund-credit-note-gap";
 import { isRefundNoteGapPayment } from "@/lib/xero-refund-note-gap-standing";
 import { isRefundCreditNoteLinkCancelledInXero } from "@/lib/xero-refund-note-status";
 import { completeXeroSyncOperation } from "@/lib/xero-sync";
@@ -108,12 +108,13 @@ type CardPayment = { id: string; bookingId: string; amountCents: number; refunde
  * for an officer, one they said needs none, or one of money the invoice never
  * received.
  */
-async function refundsCarriedByOwnNote(payment: CardPayment): Promise<number> {
-  if (payment.refundedAmountCents <= 0) return 0;
-  const gap = await readRefundCreditNoteGap(payment);
+async function refundsCarriedByOwnNote(payment: CardPayment) {
+  if (payment.refundedAmountCents <= 0) return { carriedCents: 0, neverReceived: new Set<string>() };
+  const { gap, eligible } = await readRefundCreditNoteGapWithEvidence(payment);
   const credit = await readAccountCreditNote(payment);
-  const cents = gap.cashRefundCents - gap.awaitingOfficerCents - gap.noneNeededCents + (credit.state === "withdrawn" ? 0 : credit.cents);
-  return Math.min(payment.refundedAmountCents, Math.max(0, cents));
+  const cash = Math.max(0, gap.cashRefundCents - eligible.lateCaptureEligibleCents - gap.awaitingOfficerCents - gap.noneNeededCents);
+  const cents = cash + (credit.state === "withdrawn" ? 0 : credit.cents);
+  return { carriedCents: Math.min(payment.refundedAmountCents, cents), neverReceived: new Set(eligible.neverReceivedPaymentIntentIds) };
 }
 
 /** A card capture the invoice's payment may hold, as the create's snapshot read it. */
@@ -132,10 +133,10 @@ export async function cardMoneyForCancelledBooking(
 ): Promise<{ netCapturedCents: number; capturesAtBuild: CaptureAtBuild[] }> {
   const late = await findLateCaptureIntentsOnPayment(payment.id, captures.map((capture) => capture.paymentIntentId));
   const lateCents = captures.reduce((sum, capture) => sum + (late.has(capture.paymentIntentId) ? capture.netCents : 0), 0);
-  const carriedCents = await refundsCarriedByOwnNote(payment);
+  const { carriedCents, neverReceived } = await refundsCarriedByOwnNote(payment);
   let left = carriedCents;
   const capturesAtBuild = captures.filter((capture) => !late.has(capture.paymentIntentId)).map((capture) => {
-    const carried = Math.min(left, capture.refundedCents);
+    const carried = neverReceived.has(capture.paymentIntentId) ? 0 : Math.min(left, capture.refundedCents);
     left -= carried;
     return { ...capture, netCents: capture.netCents + carried, refundedCents: capture.refundedCents - carried };
   });

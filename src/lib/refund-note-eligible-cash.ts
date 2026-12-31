@@ -64,6 +64,7 @@ export interface RefundNoteEligibleCash {
   evidence: StripeCashRefundEvidence;
   /** Cash refunds of late captures the app never recorded in Xero, or above what it recorded: no note answers them. */
   lateCaptureExcludedCents: number;
+  lateCaptureEligibleCents: number;
   /** #4322: cash refunds of card captures the booking's invoice never received: no note answers them. */
   neverReceivedExcludedCents: number;
   /** The captures those refunds were of (`findCapturesXeroNeverReceived`), for a reader that must name them. */
@@ -90,6 +91,7 @@ export async function resolveRefundNoteEligibleCash(
     return {
       evidence,
       lateCaptureExcludedCents: 0,
+      lateCaptureEligibleCents: 0,
       neverReceivedExcludedCents: 0,
       neverReceivedPaymentIntentIds: [],
       eligibleCashCents: evidence.cashRefundCents,
@@ -99,10 +101,13 @@ export async function resolveRefundNoteEligibleCash(
   const intents = [...centsByIntent.keys()];
   const lateIntents = await findLateCaptureIntentsOnPayment(payment.id, intents, db);
   let lateCaptureExcludedCents = 0;
+  let lateCaptureEligibleCents = 0;
   for (const intent of lateIntents) {
     const refundedCents = centsByIntent.get(intent) ?? 0;
     const receipt = await readLateCaptureXeroReceipt(intent, db);
-    lateCaptureExcludedCents += refundedCents - lateCaptureNotableRefundCents(receipt, refundedCents);
+    const notableCents = lateCaptureNotableRefundCents(receipt, refundedCents);
+    lateCaptureEligibleCents += notableCents;
+    lateCaptureExcludedCents += refundedCents - notableCents;
   }
   // #4322: of the rest, the captures the booking's invoice never received. A
   // late capture is never asked about, so each refund is left out once.
@@ -112,6 +117,7 @@ export async function resolveRefundNoteEligibleCash(
   return {
     evidence,
     lateCaptureExcludedCents,
+    lateCaptureEligibleCents,
     neverReceivedExcludedCents,
     neverReceivedPaymentIntentIds,
     eligibleCashCents: Math.max(0, evidence.cashRefundCents - lateCaptureExcludedCents - neverReceivedExcludedCents),

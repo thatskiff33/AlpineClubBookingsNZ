@@ -724,6 +724,39 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await invoiceRow()).toMatchObject({ status: "CANCELLED" });
     });
 
+    it("an older duplicate's refund stays off the invoice when the winning capture has its own refund", async () => {
+      const { buildDuplicateCaptureRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      const { resolveRefundNoteEligibleCash } = await import("@/lib/refund-note-eligible-cash");
+      await failedThenCancelled(75);
+      const intent = "pi_race1294_duplicate";
+      const original = await h.prisma.paymentTransaction.findFirstOrThrow({ where: { stripePaymentIntentId: INTENT } });
+      const duplicate = await h.prisma.paymentTransaction.create({ data: { paymentId: h.PAYMENT, kind: "PRIMARY", source: "STRIPE", status: "REFUNDED", stripePaymentIntentId: intent, amountCents: 20_000, refundedAmountCents: 20_000, createdAt: new Date(original.createdAt.getTime() - 1000) } });
+      await h.prisma.paymentRecoveryOperation.create({ data: { type: "REFUND_SUPERSEDED_PAYMENT", status: "SUCCEEDED", bookingId: h.BOOKING, paymentId: h.PAYMENT, paymentIntentId: intent, amountCents: 20_000, idempotencyKey: buildDuplicateCaptureRefundRecoveryIdempotencyKey(h.BOOKING, intent) } });
+      await h.prisma.paymentRefund.create({ data: { paymentId: h.PAYMENT, paymentTransactionId: duplicate.id, stripeRefundId: "re_race1294_duplicate", stripePaymentIntentId: intent, amountCents: 20_000, currency: "nzd" } });
+      const payment = await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { amountCents: 40_000, refundedAmountCents: 35_000 } });
+      expect(await resolveRefundNoteEligibleCash(payment)).toMatchObject({ eligibleCashCents: 15_000, neverReceivedPaymentIntentIds: [intent] });
+      await retryInvoice();
+      expect(await resolveRefundNoteEligibleCash(payment)).toMatchObject({ eligibleCashCents: 15_000, neverReceivedPaymentIntentIds: [intent] });
+      expect(h.noteCents()).toEqual([15_000]);
+      expect(books()).toEqual({ bank: 5_000, income: 5_000 });
+    });
+
+    it("a refund of a separately recorded late capture adds no money to the first invoice", async () => {
+      const { KEPT_LATE_CAPTURE_INVOICE_ROLE } = await import("@/lib/late-capture-kept-xero-rules");
+      const { cardMoneyForCancelledBooking } = await import("@/lib/xero-cancelled-booking-invoice");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      await failedThenCancelled(75);
+      await lateCaptureKept();
+      const intent = "pi_race1294_late";
+      const task = await h.prisma.manualRefundTask.create({ data: { bookingId: h.BOOKING, paymentId: h.PAYMENT, amountCents: 20_000, kind: "DELETED_BOOKING_LATE_CAPTURE", status: "DISMISSED", reason: "Late capture kept", lateCaptureApprovalIntentId: intent } });
+      await h.prisma.xeroObjectLink.create({ data: { localModel: "ManualRefundTask", localId: task.id, xeroObjectType: "INVOICE", role: KEPT_LATE_CAPTURE_INVOICE_ROLE, xeroObjectId: "race-1294-kept", active: true, metadata: { amountCents: 20_000 } } });
+      const capture = await h.prisma.paymentTransaction.update({ where: { stripePaymentIntentId: intent }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 10_000 } });
+      await h.prisma.paymentRefund.create({ data: { paymentId: h.PAYMENT, paymentTransactionId: capture.id, stripeRefundId: "re_race1294_late", stripePaymentIntentId: intent, amountCents: 10_000, currency: "nzd" } });
+      const payment = await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { refundedAmountCents: 25_000, status: "PARTIALLY_REFUNDED" } });
+      expect(await readRefundCreditNoteGap(payment)).toMatchObject({ cashRefundCents: 25_000 });
+      expect(await cardMoneyForCancelledBooking(payment, [{ paymentIntentId: INTENT, netCents: 5_000, refundedCents: 15_000 }, { paymentIntentId: intent, netCents: 10_000, refundedCents: 10_000 }])).toMatchObject({ netCapturedCents: 20_000 });
+    });
+
     it("MUTATION: beside a refund whose note was voided: neither that refund nor the late money is put on the invoice", async () => {
       await failedThenCancelled(75);
       await lateCaptureKept();
