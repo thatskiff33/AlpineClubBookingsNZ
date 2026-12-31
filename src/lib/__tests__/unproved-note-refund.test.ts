@@ -35,7 +35,7 @@ let otherOpenTasks: Array<{ id: string; amountCents: number; raisedAmountCents: 
 const tx = {
   booking: { findUniqueOrThrow: async () => payment.booking },
   payment: { findUnique: async () => payment, findUniqueOrThrow: async () => payment, update: writes.payment },
-  refundRequest: { findFirst: async () => waiting, count: async () => 1, create: writes.request, updateMany: writes.raise },
+  refundRequest: { findFirst: async () => waiting, findMany: async () => (waiting ? [waiting] : []), count: async () => 1, create: writes.request, updateMany: writes.raise },
   bookingEvent: { create: writes.event, findFirst: async () => marker, findMany: async () => otherMarkers, updateMany: writes.eventUpdate },
   manualRefundTask: { create: writes.task, findUniqueOrThrow: async () => checkedTask, findMany: async () => otherOpenTasks },
 } as never;
@@ -61,6 +61,15 @@ describe("how much is held", () => {
     await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 20_000, memberId: "member-1" });
     payment.refundedAmountCents = 35_000;
     await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 5_000 });
+  });
+
+  it("MUTATION: less what an open task about the same note would not owe either, as the caller nets that task whole", async () => {
+    otherOpenTasks = [{ id: "task-2", amountCents: 5_000, raisedAmountCents: 5_000 }];
+    otherMarkers = [{ snapshot: { kind: "bank_refund_held", manualRefundTaskId: "task-2", owedIfSecondCents: 2_000, notes: [{ creditNoteId: "note-1", cents: 20_000 }] } }];
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 17_000, leftAloneIfSecondCents: 17_000 });
+    // Never below what is gone or promised already.
+    waiting = { id: "held_booking-1_1", requestedAmountCents: 19_000 };
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ spokenForCents: 19_000, leftAloneIfSecondCents: 19_000 });
   });
 
   it("MUTATION: never less than a waiting request promises, even once its note is gone", async () => {
@@ -225,6 +234,14 @@ describe("a task that carried the check, dismissed as raised in error", () => {
     otherMarkers = [{ snapshot: { kind: "bank_refund_held", manualRefundTaskId: "task-2", owedIfSecondCents, notes: [{ creditNoteId: "note-9", cents }] } }];
     await dismiss();
     expect(m.ceiling.mock.calls.map((call) => call[2])).toEqual([{ countingNotes: true, notOwedCents: 0 }, { notOwedCents: 0 }]);
+  });
+
+  it("MUTATION: nor does a waiting held request about the note, which it answers too", async () => {
+    checked(15_000);
+    waiting = { id: "held_booking-1_1", requestedAmountCents: 2_500 };
+    otherMarkers = [{ snapshot: { kind: "bank_refund_held", refundRequestId: "held_booking-1_1", manualRefundTaskId: null, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", cents: 20_000 }] } }];
+    await dismiss();
+    expect(m.ceiling.mock.calls.map((call) => call[2])).toEqual([{ countingNotes: true, notOwedCents: 2_500 }, { notOwedCents: 2_500 }]);
   });
 
   it("MUTATION: a note another answer has counted is not counted again", async () => {

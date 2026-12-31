@@ -38,7 +38,7 @@ import {
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
-import { readWaitingHeldRequest } from "./held-refund-answers";
+import { notOwedIfSecondCents, readWaitingHeldRequest } from "./held-refund-answers";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
 import { readNoteOnlyBesideRows, type UnclearRefundNote } from "./note-only-beside-rows";
 import { readUncountedNoteRefunds } from "./uncounted-note-refunds";
@@ -93,7 +93,9 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   const promisedCents = waiting?.cents ?? 0;
   const doubtedCents = Math.max(promisedCents, notes.reduce((sum, note) => sum + note.cents, 0));
   const spokenForCents = Math.min(leftCents, uncountedCents + promisedCents);
-  const leftAloneIfSecondCents = Math.min(leftCents, uncountedCents + doubtedCents);
+  // The caller nets every open task whole; one about these notes would owe less of it if they were a second refund.
+  const notOwedCents = await notOwedIfSecondCents(db, payment.bookingId, { notes });
+  const leftAloneIfSecondCents = Math.max(spokenForCents, Math.min(leftCents, uncountedCents + doubtedCents - notOwedCents));
   if (leftAloneIfSecondCents === 0) return null;
   const booking = await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { memberId: true, organiserSettled: true } });
   const memberId = officerPays || booking.organiserSettled ? null : bookingOwner(booking).memberId;

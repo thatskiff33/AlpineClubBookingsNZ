@@ -311,8 +311,8 @@ export async function editHandBackCashCeiling(
   if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0, noteToCheckCents: 0 };
   const paidFrom = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, source: true } });
   const heldCents = (paidFrom && (await readHeldBankRefund(db, paidFrom))?.leftAloneIfSecondCents) || 0;
-  const openCents = Math.max(0, (await openNonCancellationHandBackCents(db, paymentId)) - notOwedCents);
-  const handBackCents = openCents + heldCents;
+  const openCents = await openNonCancellationHandBackCents(db, paymentId);
+  const handBackCents = Math.max(0, openCents + heldCents - notOwedCents);
   const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
   const ceilingCents = getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents);
   return {
@@ -501,7 +501,7 @@ export async function refundAppealApprovalCeiling(
   /**
    * ALP-1230 (`INV-PAY-195`): `answeringRequestId` is the held request being answered, which leaves itself out of what
    * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free.
-   * `notOwedCents`: what of the open hand-backs the answer being recorded says nobody is owed (`count-second-refund.ts`).
+   * `notOwedCents`: what of the open hand-backs and the waiting request the answer being recorded says nobody is owed (`notOwedIfSecondCents`).
    */
   { answeringRequestId, countingNotes = false, notOwedCents = 0 }: { answeringRequestId?: string; countingNotes?: boolean; notOwedCents?: number } = {},
 ): Promise<{
@@ -521,7 +521,7 @@ export async function refundAppealApprovalCeiling(
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(handedBack) - notOwedCents) + heldBack.totalCents + heldCents),
+    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(handedBack) + heldCents - notOwedCents) + heldBack.totalCents),
     handedBack,
     payment: fresh,
     uncountedNoteCents,

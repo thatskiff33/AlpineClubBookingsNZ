@@ -417,6 +417,44 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
       });
 
+      describe("under a 50% policy, with a $150 note that turns out to be a second refund", () => {
+        const policy = (percent: number) => prisma.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: percent, creditRefundPercentage: percent } });
+        beforeEach(async () => {
+          await b.cutNight();
+          await b.payOpenTask();
+          await b.typedNote(15_000);
+          await policy(50);
+        });
+        afterEach(async () => { await policy(100); });
+        // $400 less the $200 and the $150 leaves $50: 50% of it for the edit, and 50% of the $25 then left for the cancel.
+        const OWED = { paid: [20_000], toPay: [1_250, 2_500], credit: [] };
+        const given = async () => { const { toPay, ...rest } = await b.given(); return { ...rest, toPay: toPay.map((cents) => cents ?? 0).sort((x, y) => x - y) }; };
+
+        it.each([["edit", "cancel"], ["cancel", "edit"]] as const)("MUTATION: an organisation is owed what a member is: the %s's task dismissed, then the %s's", async (first, then) => {
+          await b.ownedByOrganisation();
+          await b.removeGuestByBatch("card");
+          await b.cancel(50);
+          expect(await given()).toEqual({ paid: [20_000], toPay: [5_000, 5_000], credit: [] });
+          await b.dismissOpenTask("raised-in-error", first);
+          await b.dismissOpenTask("raised-in-error", then);
+          expect(await given()).toEqual(OWED);
+          expect(await b.shown()).toMatchObject({ refunded: 35_000, onRows: 35_000 });
+        });
+
+        it.each([["the task", true], ["the held request", false]] as const)("MUTATION: a held request beside a cash-settled cancel's task leaves the same owed, %s answered first", async (_name, taskFirst) => {
+          await b.removeGuestByBatch("card");
+          expect(await b.requests()).toEqual([HELD(2_500)]);
+          await prisma.payment.update({ where: { id: b.paymentId }, data: { manuallyMarkedPaidAt: new Date() } });
+          await b.cancel(50);
+          expect(await given()).toEqual({ paid: [20_000], toPay: [2_500, 5_000], credit: [] });
+          if (taskFirst) await b.dismissOpenTask("raised-in-error", "cancel");
+          expect((await b.answer({ status: "REJECTED" })).http).toBe(200);
+          if (!taskFirst) await b.dismissOpenTask("raised-in-error", "cancel");
+          expect(await given()).toEqual(OWED);
+          expect(await b.shown()).toMatchObject({ refunded: 35_000, onRows: 35_000 });
+        });
+      });
+
       it("MUTATION: dismissed because the member declined it, the note is not counted as a refund", async () => {
         await b.ownedByOrganisation();
         await unclear();

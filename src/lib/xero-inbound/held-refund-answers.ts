@@ -57,6 +57,41 @@ export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: s
   return byNote;
 }
 
+/**
+ * What is still promised by the other questions about these notes that nobody would owe if one of them is a second
+ * refund: of an open task, all but its own `owedIfSecondCents`; of a waiting request, all of it (`withRequests`, for a
+ * caller that nets the request apart from the notes). Never more than the notes in common. A refund sized or counted as
+ * if the note were a second one adds this back, so it does not depend on which question is answered first.
+ */
+export async function notOwedIfSecondCents(
+  db: HeldRefundAnswerDb,
+  bookingId: string,
+  { notes, exceptMarkerId, withRequests = false }: { notes: ReadonlyArray<{ creditNoteId: string }>; exceptMarkerId?: string; withRequests?: boolean },
+): Promise<number> {
+  if (notes.length === 0) return 0;
+  const about = new Set(notes.map(({ creditNoteId }) => creditNoteId));
+  const markers = await db.bookingEvent.findMany({
+    where: { bookingId, type: BookingEventType.CANCELLED, ...(exceptMarkerId ? { id: { not: exceptMarkerId } } : {}), snapshot: { path: ["kind"], equals: BANK_REFUND_HELD_EVENT_KIND } },
+    select: { snapshot: true },
+  });
+  const asked = markers.flatMap(({ snapshot }) => {
+    const other = asBankRefundHeldSnapshot(snapshot);
+    const sharedCents = other?.notes.reduce((sum, note) => (about.has(note.creditNoteId) ? sum + note.cents : sum), 0) ?? 0;
+    return other && sharedCents > 0 ? [{ ...other, sharedCents }] : [];
+  });
+  const ofTasks = new Map(asked.flatMap((one) => (one.manualRefundTaskId ? [[one.manualRefundTaskId, one] as const] : [])));
+  const ofRequests = new Map(asked.flatMap((one) => (withRequests && one.refundRequestId ? [[one.refundRequestId, one] as const] : [])));
+  const tasks = ofTasks.size === 0 ? [] : await db.manualRefundTask.findMany({ where: { id: { in: [...ofTasks.keys()] }, status: "OPEN" }, select: { id: true, amountCents: true, raisedAmountCents: true } });
+  const requests = ofRequests.size === 0 ? [] : await db.refundRequest.findMany({ where: { id: { in: [...ofRequests.keys()] }, status: "PENDING" }, select: { id: true, requestedAmountCents: true } });
+  const taskCents = tasks.reduce((sum, { id, amountCents, raisedAmountCents }) => {
+    const { sharedCents, owedIfSecondCents } = ofTasks.get(id)!;
+    const owedCents = amountCents ?? 0;
+    // Measured from what it was raised for, as a lost dispute may have lowered it since.
+    return sum + Math.min(owedCents, sharedCents, Math.max(0, (raisedAmountCents ?? owedCents) - (owedIfSecondCents ?? 0)));
+  }, 0);
+  return requests.reduce((sum, { id, requestedAmountCents }) => sum + Math.min(requestedAmountCents ?? 0, ofRequests.get(id)!.sharedCents), taskCents);
+}
+
 /** The booking's held request still waiting for an answer: at most one, as a second is added to it. */
 export async function readWaitingHeldRequest(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string): Promise<{ requestId: string; cents: number } | null> {
   const request = await db.refundRequest.findFirst({

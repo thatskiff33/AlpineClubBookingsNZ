@@ -11387,8 +11387,8 @@ against the matrix. No advisory key is added, and no order changes
   decline is a new `lock(1)` site (`declineHeldRefund`). A task that carried the
   check, dismissed as raised in error, counts the note and raises any rest in
   that dismissal's own transaction, under the same three locks it already holds.
-  Another open task about the note is read there too, so the order they are
-  answered in changes nothing (`notOwedByOtherTasks`).
+  Another open task or waiting request about the note is read there too, so the
+  order they are answered in changes nothing (`notOwedIfSecondCents`).
   A note's link commits before the recount that adds it, so a cancel, a group
   cancel, an edit and both ceilings leave alone what a recount would add to the
   stored total (`readUncountedNoteRefundCents`). A dismissal decides a live
