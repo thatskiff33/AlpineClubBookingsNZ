@@ -68,7 +68,7 @@ it("MUTATION: a refund back on the list because its note was voided is listed on
 it("MUTATION: lists a note older than every other refund, or one called a second refund, but never one asked about or a later one nobody has asked about", async () => {
   stored = 45_000;
   tasks = [task("a", "COMPLETED", 20_000, 5)];
-  mocks.notes.mockResolvedValue([note("older", 5_000, 4), note("second", 20_000, 7, "second"), note("asked", 20_000, 8), note("later", 20_000, 9)]);
+  mocks.notes.mockResolvedValue([note("older", 5_000, 4), note("second", 20_000, 7, "second"), note("asked", 20_000, 3), note("later", 20_000, 9)]);
   await expect(listed(["asked"])).resolves.toEqual([["note", 5_000, "04"], ["by-hand", 20_000, "06"], ["note", 20_000, "07"]]);
 });
 
