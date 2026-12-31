@@ -1,0 +1,33 @@
+/**
+ * ALP-1384 (`INV-LOCKOUT-042`): what one edit did about the booking's beds, and
+ * so what becomes of an officer's earlier approval to let it in over capacity.
+ * Every edit that writes the approval reads this one answer.
+ */
+export type EditBedCheck =
+  /** The party fits its nights, so no approval is needed any more. */
+  | "fits"
+  /** Over capacity, and an officer said yes to it in this edit. */
+  | "overbooked"
+  /** Not checked, because no guest or night moved: the approval still describes the booking. */
+  | "beds-unchanged"
+  /** Not checked, because the status holds no beds (a draft, a waitlist entry): nobody has approved these nights. */
+  | "status-holds-no-beds";
+
+/** The two answers an edit gives without asking whether the lodge has room. */
+export type SkippedBedCheck = Extract<EditBedCheck, "beds-unchanged" | "status-holds-no-beds">;
+
+/** The approval columns this edit writes on the booking; none when the approval stands. */
+export function capacityOverrideAfterEdit(
+  bedCheck: EditBedCheck,
+  officerId: string,
+): { capacityOverriddenAt?: Date | null; capacityOverriddenByMemberId?: string | null } {
+  switch (bedCheck) {
+    case "beds-unchanged":
+      return {};
+    case "overbooked":
+      return { capacityOverriddenAt: new Date(), capacityOverriddenByMemberId: officerId };
+    case "fits":
+    case "status-holds-no-beds":
+      return { capacityOverriddenAt: null, capacityOverriddenByMemberId: null };
+  }
+}

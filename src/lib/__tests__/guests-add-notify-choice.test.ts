@@ -402,6 +402,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// ALP-1384 (`INV-LOCKOUT-042`): this door checks the beds for the party it leaves,
+// so an earlier overbooking approval no longer describes the booking.
+describe("POST /api/bookings/[id]/guests and an officer's overbooking approval", () => {
+  const APPROVED = { capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z"), capacityOverriddenByMemberId: "officer" };
+
+  async function add() {
+    const tx = makeTx(makeBooking(APPROVED));
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
+    const res = await POST(guestsRequest({ guests: [NON_MEMBER_GUEST] }), params);
+    return { res, tx };
+  }
+
+  it("is cleared when the bigger party fits", async () => {
+    const { res, tx } = await add();
+    expect(res.status).toBe(200);
+    expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({ capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+  });
+
+  it("is left alone when the add is refused for beds", async () => {
+    mockedCheckCapacityForGuestRanges.mockResolvedValue({ available: false, minAvailable: -1, nightDetails: [] } as any);
+    const { res, tx } = await add();
+    expect(res.status).toBe(400);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/bookings/[id]/guests notify choice (#1769b)", () => {
   // #5407 item 42: the first case to call the route pays for loading its module graph; timed out at 5,000ms on a busy host.
   it("emails the member and records no notify field on a member self-add without the flag", async () => {

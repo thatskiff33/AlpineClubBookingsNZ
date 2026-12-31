@@ -9,7 +9,8 @@
  * approval, the batch edit, the two admin routes and the payment link.
  *
  * ALP-1282 (`INV-LOCKOUT-042`) adds the same promise for the overbooking approval
- * of an ordinary booking, on the same two beds.
+ * of an ordinary booking, on the same two beds, and ALP-1384 that a guest added
+ * within capacity ends it.
  *
  * The lodge has two beds and one approved request for two guests fills them.
  * The nights belong to this suite's own lodge, whose own booking period sets the
@@ -83,6 +84,7 @@ let tokens: typeof import("@/lib/action-tokens");
 let clubTime: typeof import("@/lib/club-time");
 let reviewRoute: (typeof import("@/app/api/admin/bookings/[id]/review/route"))["PATCH"];
 let confirmRoute: (typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"))["POST"];
+let guestAddRoute: (typeof import("@/app/api/bookings/[id]/guests/route"))["POST"];
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 async function clean(): Promise<void> {
@@ -203,6 +205,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     clubTime = await import("@/lib/club-time");
     ({ PATCH: reviewRoute } = await import("@/app/api/admin/bookings/[id]/review/route"));
     ({ POST: confirmRoute } = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"));
+    ({ POST: guestAddRoute } = await import("@/app/api/bookings/[id]/guests/route"));
     await clean();
     await prisma.member.upsert({ where: { id: OFFICER }, create: {
       id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Request", lastName: "Officer",
@@ -311,8 +314,8 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     const marker = { capacityOverriddenAt: day("2026-06-30"), capacityOverriddenByMemberId: OFFICER };
     const OCTOBER: Stay = ["2026-10-01", "2026-10-04"];
 
-    /** One unpaid guest on September's nights, where another party has both beds. */
-    async function overbooked(stamp: Partial<typeof marker> = marker): Promise<Editable> {
+    /** One unpaid guest on September's nights, with both the lodge's beds free. */
+    async function stamped(stamp: Partial<typeof marker> = marker): Promise<Editable> {
       const nights = ["2026-09-01", "2026-09-02", "2026-09-03"];
       const owner = await prisma.member.create({ data: {
         email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Ordinary", lastName: "Owner",
@@ -326,9 +329,19 @@ async function expectBedsKept(booking: Approved): Promise<void> {
           priceCents: 15_000, nights: { create: nights.map((night) => ({ stayDate: day(night), priceCents: 5_000, priceSource: "SOLD" })) },
         } },
       } });
-      await approvedBooking(SEPTEMBER);
       return read(id);
     }
+    /** The same booking, where another party has both beds. */
+    async function overbooked(stamp?: Partial<typeof marker>): Promise<Editable> {
+      const booking = await stamped(stamp);
+      await approvedBooking(SEPTEMBER);
+      return booking;
+    }
+    const addGuest = (booking: Editable) =>
+      guestAddRoute(
+        post("POST", { guests: [{ firstName: "Ann", lastName: "Two", ageTier: "ADULT", isMember: false }], notifyMember: false }),
+        { params: Promise.resolve({ id: booking.id }) },
+      );
     const officerMove = ([checkIn, checkOut]: Stay): BatchModifyInput => ({ checkIn, checkOut, adminOverride: true, pricingMode: "recalculate" });
 
     it.each([
@@ -356,6 +369,26 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       const letIn = await read(booking.id);
       expect(letIn).toMatchObject({ checkIn: day(SEPTEMBER[0]), capacityOverriddenAt: expect.any(Date), capacityOverriddenByMemberId: OFFICER });
       expect(letIn.capacityOverriddenAt).not.toEqual(marker.capacityOverriddenAt);
+    });
+
+    // ALP-1384: the guest-add door checks the beds as the batch edit does.
+    it("loses the approval when a guest is added and the party fits, so it cannot pay once its beds have gone", async () => {
+      const booking = await stamped();
+      const added = await addGuest(booking);
+      expect(added.status, await added.clone().text()).toBe(200);
+      await approvedBooking(SEPTEMBER);
+      await expect(payByLink(booking.id)).rejects.toMatchObject({ status: 409 });
+      const after = await read(booking.id);
+      expect(after).toMatchObject({ status: "PAYMENT_PENDING", capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+      expect(after.guests).toHaveLength(2);
+    });
+
+    it("keeps the approval when a guest is refused because the lodge is full", async () => {
+      const booking = await overbooked();
+      expect((await addGuest(booking)).status).toBe(400);
+      const after = await read(booking.id);
+      expect(after).toMatchObject(marker);
+      expect(after.guests).toHaveLength(1);
     });
   });
 

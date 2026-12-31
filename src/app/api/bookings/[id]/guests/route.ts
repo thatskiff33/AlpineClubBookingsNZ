@@ -12,6 +12,7 @@ import {
   dependantIdentitySpeaksOnBehalf,
   standaloneAddGuestDependantRefusalMessage,
 } from "@/lib/booking-dependant-identity-doors";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import {
   type AgeTier,
@@ -975,6 +976,8 @@ export async function POST(
           nonMemberHoldUntil,
           ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
+          // Refused above unless the bigger party fits (ALP-1384, `INV-LOCKOUT-042`).
+          ...capacityOverrideAfterEdit("fits", session.user.id),
         },
         include: { guests: true, payment: true },
       });

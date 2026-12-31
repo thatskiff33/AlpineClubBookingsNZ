@@ -135,6 +135,7 @@ import {
   rosterOperationalDayRange,
 } from "@/lib/roster-lock";
 import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
@@ -1033,8 +1034,7 @@ export async function modifyBookingDates({
         // prior stamp when the modification moved the booking back within
         // capacity — otherwise a stale flag from the old nights would suppress
         // a legitimate cancel when the new nights later fill.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        ...capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id),
       },
       include: { guests: true, payment: true },
     });
@@ -1880,8 +1880,10 @@ export async function adminShiftBookingDates({
         // prior stamp when the shift moved the booking back within capacity (or
         // into a status that holds no bed), so a stale flag can't suppress a
         // legitimate cancel on the new nights later.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        ...capacityOverrideAfterEdit(
+          capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
+          actor.id,
+        ),
       },
       include: { guests: true, payment: true },
     });
