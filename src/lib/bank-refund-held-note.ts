@@ -30,8 +30,21 @@ export function heldRefundNote(facts: HeldRefundNoteFacts): string {
   const check = heldRefundCheckSentence(facts);
   return facts.held
     ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If the member was refunded once, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If the bank shows a second refund, choose "Second refund" and nothing more is paid.`
-    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If there was only one refund, pay it. If the bank shows a second refund, do not pay it: dismiss the task and say why.`;
+    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If there was only one refund, pay it. If the bank shows a second refund, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
 }
+
+const HELD_CHECK_MARK = " CHECK FIRST: ";
+
+/** Whether a refund task carries the check, so dismissing it as raised in error says the note was a second refund. */
+export const carriesHeldCheck = (task: { reason: string | null }): boolean => task.reason?.includes(HELD_CHECK_MARK) ?? false;
+
+/** The reason of the task for what a second refund left owed (`count-second-refund.ts`). */
+export const restOfCheckedRefundReason = (bookingId: string): string =>
+  `The rest of a bank transfer refund on booking ${bookingId}. An officer found that a second refund had already gone, so this is only what is still owed. Pay it, then mark it paid.`;
+
+/** Added to the officer's message once that dismissal is recorded. */
+export const secondRefundCountedMessage = (stillOwed: string | null): string =>
+  stillOwed ? `The second refund is counted, and the ${stillOwed} still owed is back on the list.` : "The second refund is counted, and nothing more is owed.";
 
 /**
  * The line of a refund task that carries the check itself, after the reason it was raised with. The reason gives way to
@@ -41,6 +54,6 @@ export function reasonWithHeldCheck(reason: string, check: { notes: ReadonlyArra
   if (!check) return reason.slice(0, maxLength);
   const [first, ...others] = check.notes.map(({ creditNoteNumber }) => creditNoteNumber ?? "with no number");
   const named = `Xero credit note ${first}${others.length > 0 ? ` and ${others.length} more` : ""}`;
-  const line = ` CHECK FIRST: ${named} may be for a refund already made, or for a second one. Check the club's bank account before you pay. If a second refund has already gone, do not pay this: dismiss it.`;
+  const line = `${HELD_CHECK_MARK}${named} may be for a refund already made, or for a second one. Check the club's bank account before you pay. If a second refund has already gone, do not pay this: dismiss it as "Raised in error", and the app puts back anything still owed.`;
   return `${reason.slice(0, maxLength - line.length)}${line}`;
 }

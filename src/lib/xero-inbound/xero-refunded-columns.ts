@@ -86,8 +86,7 @@ export async function decideXeroRefundedColumns(
   },
 ): Promise<XeroRefundedColumns> {
   const { payment } = input;
-  // ALP-1230: with nothing refunded yet, no refund on the rows can be repeated by a note.
-  const beside = payment.source === PaymentSource.INTERNET_BANKING && payment.refundedAmountCents > 0 ? await readNoteOnlyBesideRows(store, payment.id) : null;
+  const beside = payment.source === PaymentSource.INTERNET_BANKING ? await readNoteOnlyBesideRows(store, payment.id) : null;
   const clamped = Math.min(Math.max(input.decidedCents - (beside?.unclearCents ?? 0), 0), payment.amountCents);
   let cents = clamped;
   let cardFloorAlert: CardLedgerFloorAlert | null = null;

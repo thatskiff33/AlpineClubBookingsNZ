@@ -1,3 +1,4 @@
+import { type HeldRefundToTell, tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
@@ -128,8 +129,8 @@ export type MemberGuestConsentOutcome =
    * email quotes it to the booking owner, so a second calculation here would be a
    * second chance to tell them the wrong number.
    */
-  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
-  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit; heldRefund?: HeldRefundToTell }
+  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit; heldRefund?: HeldRefundToTell }
   /** Claimed, but the guest is still on the booking and an admin must act. */
   | {
       outcome: "BLOCKED";
@@ -377,6 +378,8 @@ async function removeClaimedConsentGuest(
   xeroSettlement: GuestRemovalXeroSettlement;
   askRetirement: RemoveBookingGuestResult | undefined;
   paymentRequest: SilentEditPaymentRequestEdit;
+  /** ALP-1230 (`INV-PAY-194`): a refund this removal put on hold, for the officers' notice after commit. */
+  heldRefund: HeldRefundToTell;
 }> {
   try {
     const result = await removeBookingGuestInTransaction({
@@ -412,6 +415,7 @@ async function removeClaimedConsentGuest(
           ? result
           : undefined,
       paymentRequest: guestRemovalPaymentRequestEdit(result),
+      heldRefund: { paymentId: result.paymentId, heldForCheckCents: result.heldForCheckCents, refundCheckRaised: result.refundCheckRaised },
     };
   } catch (err) {
     const refusal = consentRemovalRefusalMessage(err);
@@ -696,6 +700,7 @@ export async function respondToMemberGuestConsent(params: {
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
         paymentRequest: removal.paymentRequest,
+        heldRefund: removal.heldRefund,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -839,6 +844,7 @@ export async function expireMemberGuestConsent(params: {
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
         paymentRequest: removal.paymentRequest,
+        heldRefund: removal.heldRefund,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -1041,6 +1047,9 @@ async function runConsentAfterCommitSteps(
       logger.error({ err, bookingId, guestId }, "Failed to queue Xero settlement for a member-guest consent removal");
     }
   }
+
+  // ALP-1230: after the Xero step, and not awaited, for the same reason. Never throws.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.heldRefund) void tellOfficersOfHeldEditRefund(outcome.heldRefund, format);
 
   await notifyMemberGuestConsentOutcome({
     format,

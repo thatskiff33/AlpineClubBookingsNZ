@@ -259,6 +259,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   function capStore(openCents: number | null, creditCents: number | null, fresh: object | null = payment) {
     return {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: openCents } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: creditCents } })) },
       // #4124: the card-debt read and the payment read; no open card-refund debt.
@@ -344,6 +345,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("#4124 server: an open card-refund debt comes off the appeal ceiling, read before the payment", async () => {
     const store = {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       payment: { findUnique: vi.fn(async () => ({ ...payment, dashboardRefundAnswers: [], recoveryOperations: [owingOperation], refunds: [] })) },
@@ -362,6 +364,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("#4124 review F1: the parts keep the card debt apart, and the total sums all three", async () => {
     const store = {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 1000 } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
       payment: { findUnique: vi.fn(async () => ({ ...payment, dashboardRefundAnswers: [], recoveryOperations: [owingOperation], refunds: [] })) },
@@ -383,6 +386,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
       { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 10000, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [], ...payOne },
     ];
     return {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 2000 } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
       // ALP-1054: no card refund is reserved and unrecorded on these charges.

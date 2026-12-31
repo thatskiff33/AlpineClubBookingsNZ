@@ -1,7 +1,10 @@
+import type { Prisma } from "@prisma/client";
 import { reductionLeftAfterAskCents, type ReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import { reductionCardBasisCents, type BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
+import type { LoadedBookingForModify } from "@/lib/booking-modify-validation";
+import { heldEditBasis } from "@/lib/held-edit-refund";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   assertEditQuotedFigures,
@@ -24,7 +27,7 @@ type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0
  * member's preview figures, it refuses here (`assertEditQuotedFigures`).
  */
 export async function readEditQuotedFigures(
-  db: GiveBackRead["db"],
+  db: GiveBackRead["db"] & Prisma.TransactionClient,
   {
     booking,
     price,
@@ -33,7 +36,7 @@ export async function readEditQuotedFigures(
     todayAtClub,
     quoted,
   }: {
-    booking: GiveBackRead["booking"] & BookingOwnerSource;
+    booking: GiveBackRead["booking"] & BookingOwnerSource & Pick<LoadedBookingForModify, "status" | "payment">;
     price: EditQuotedPriceFigures;
     reduction: ReductionAgainstUnpaidAsk;
     settlementOptions: BookingModificationSettlementOptions | null;
@@ -43,11 +46,13 @@ export async function readEditQuotedFigures(
     quoted?: EditQuotedFigures;
   },
 ): Promise<EditQuotedFigures> {
+  // ALP-1230: held cash is the bank payment's to return, never applied credit's, here as in the settlement.
+  const { basisCents: heldBasisCents } = await heldEditBasis(db, { booking, reduction });
   const appliedCreditGiveBackCents = await previewPaidReductionCreditGiveBackCents({
     booking,
     ownerMemberId: bookingOwner(booking).memberId ?? null,
     reductionCents: reductionLeftAfterAskCents(reduction),
-    cardBasisCents: reductionCardBasisCents(settlementOptions),
+    cardBasisCents: heldBasisCents + reductionCardBasisCents(settlementOptions),
     todayAtClub,
     db,
   });

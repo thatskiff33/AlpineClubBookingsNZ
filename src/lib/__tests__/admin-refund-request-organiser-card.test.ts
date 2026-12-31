@@ -181,7 +181,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         paymentTransaction: { findMany: vi.fn(async () => []) },
         manualRefundTask: { aggregate: mocks.manualRefundTaskAggregate },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
-        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
+        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
         payment: { findUnique: mocks.paymentFindUnique },
       }),
     );
@@ -384,7 +384,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         $executeRaw: mocks.executeRaw,
         manualRefundTask: { aggregate: mocks.manualRefundTaskAggregate },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
-        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
+        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
         payment: { findUnique: mocks.paymentFindUnique },
         groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue({ ...SETTLEMENT, status: "SUCCEEDED", refundPlan: null }) },
         paymentRecoveryOperation: {

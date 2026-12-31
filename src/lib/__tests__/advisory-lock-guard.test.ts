@@ -103,6 +103,10 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
+    site: "declineHeldRefund#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "ALP-1230: an officer closes a held bank transfer refund as a second refund, so its credit note's cents are counted on the payment with the claim. Global, the booking row, then the Payment row, in the approval's own order. Excludes the cancels and edits that add to the request or size a refund, the approval and a hand-back's close; the note and the refund cap are read under them. No provider call; the email goes after the commit.",
+  },
+  {
     site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
     reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover, and decide each bank payment's refunded total before the commit, so a cancel or an appeal waiting on this key reads it.",
   },

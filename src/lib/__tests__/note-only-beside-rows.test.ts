@@ -20,8 +20,9 @@ const note = (id: string, cents: number | null, since: Date | null) => ({ linked
 let rowsCents: number;
 let status: "PAID" | "CANCELLED";
 let tasks: Array<{ kind: string; occurrenceKey: string; amountCents: number; createdAt: Date }>;
+let openCents: number;
 let credits: Array<{ amountCents: number; createdAt: Date }>;
-let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number }> }>;
+let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number }>; secondRefundCountedAt?: string }>;
 let requests: Array<{ id: string; status: string }>;
 let checkTasks: Array<{ id: string; status: string }>;
 
@@ -33,7 +34,7 @@ const tx = {
   payment: { findUniqueOrThrow: async () => ({ bookingId: "booking-1", booking: { status } }) },
   bookingEvent: { findMany: async () => asked.map((one) => ({ snapshot: { kind: "bank_refund_held", ...one } })) },
   refundRequest: { findMany: async () => requests },
-  manualRefundTask: { findMany: async ({ where }: { where: { id?: unknown } }) => (where.id ? checkTasks : tasks) },
+  manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: openCents } }), findMany: async ({ where }: { where: { id?: unknown } }) => (where.id ? checkTasks : tasks) },
   memberCredit: { findMany: async () => credits },
 } as never;
 const read = async () => {
@@ -47,6 +48,7 @@ const askedAbout = (id: string, cents: number, answer: string) => {
 
 beforeEach(() => {
   rowsCents = 20_000;
+  openCents = 0;
   status = "PAID";
   tasks = [editRefund(20_000, day(10))];
   credits = [];
@@ -109,7 +111,16 @@ describe("beside a $200 refund on the rows", () => {
   });
 });
 
-it("MUTATION: with nothing on the rows, no note can repeat anything", async () => {
+it("MUTATION: a note recorded since an edit's refund still on the refund list may be that refund, sent before it was marked paid", async () => {
+  rowsCents = 0;
+  openCents = 20_000;
+  unnamed([note("a", 20_000, day(11))]);
+  await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 20_000, heldCents: 20_000 });
+  unnamed([note("a", 20_000, day(9))]);
+  await expect(read()).resolves.toEqual({ provedCents: 20_000, unclearCents: 0, heldCents: 0 });
+});
+
+it("MUTATION: with no refund made or promised, no note can repeat anything", async () => {
   rowsCents = 0;
   unnamed([note("a", 20_000, day(11))]);
   await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 0, heldCents: 0 });
@@ -138,11 +149,21 @@ describe("once an officer was asked", () => {
   it.each([
     ["OPEN", 20_000, 20_000],
     ["COMPLETED", 20_000, 0],
-    ["DISMISSED", 0, 0],
-  ])("reads a check carried by a refund task: %s", async (taskStatus, unclearCents, heldCents) => {
+    // For any reason but a second refund, nobody has answered.
+    ["DISMISSED", 20_000, 20_000],
+  ])("MUTATION: reads a check carried by a refund task: %s", async (taskStatus, unclearCents, heldCents) => {
     asked = [{ refundRequestId: null, manualRefundTaskId: "task-1", notes: [{ creditNoteId: "a", cents: 20_000 }] }];
     checkTasks = [{ id: "task-1", status: taskStatus }];
     await expect(read()).resolves.toMatchObject({ unclearCents, heldCents });
+  });
+
+  it("MUTATION: a task's dismissal that counted the second refund answers it, whatever another task about the note says", async () => {
+    asked = [
+      { refundRequestId: null, manualRefundTaskId: "task-1", notes: [{ creditNoteId: "a", cents: 20_000 }], secondRefundCountedAt: "2026-06-30T00:00:00.000Z" },
+      { refundRequestId: null, manualRefundTaskId: "task-2", notes: [{ creditNoteId: "a", cents: 20_000 }] },
+    ];
+    checkTasks = [{ id: "task-1", status: "DISMISSED" }, { id: "task-2", status: "OPEN" }];
+    await expect(read()).resolves.toEqual({ provedCents: 20_000, unclearCents: 0, heldCents: 0 });
   });
 
   it.each([

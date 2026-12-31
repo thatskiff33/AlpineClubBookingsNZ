@@ -213,7 +213,10 @@ credit note has been voided in Xero since, the page says so.
 Where an officer pays the refund anyway (an organisation's booking, a booking the
 group organiser paid for by bank transfer, or a cash payment that is cancelled),
 nothing is put on hold. The refund task says **CHECK FIRST** and names the credit
-note. If a second refund has already gone, dismiss the task.
+note. If a second refund has already gone, dismiss the task and choose **Raised in
+error**. The app then counts that refund. If the credit note was for less than the
+task, the part still owed comes back on the list as a new task. Any other reason
+says nothing about the credit note, so the app asks again at the next refund.
 
 The app never holds a refund when it is sure: there is no credit note, the credit
 note is older than every other refund on the booking, or it is the one the app

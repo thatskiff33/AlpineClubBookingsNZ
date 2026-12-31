@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { buildShiftPreviewResponse } from "@/lib/booking-shift-preview";
 import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
+import { editRefundPartlyHeld } from "@/lib/held-edit-refund";
 import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
@@ -2266,6 +2267,7 @@ export async function POST(
     unpaidAskOffsetCents: reduction.offsetCents,
     askLeftCents: reduction.askLeftCents,
     appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents,
+    refundPartlyHeld: await editRefundPartlyHeld(prisma, { booking, reduction }), // ALP-1230
     // #2266: create-flow parity (api/bookings/quote/route.ts) — the member's
     // live balance so the edit panel can offer credit against the new price.
     availableCreditCents,

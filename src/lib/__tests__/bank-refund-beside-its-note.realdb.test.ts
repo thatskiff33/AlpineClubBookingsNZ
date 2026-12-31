@@ -19,6 +19,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanHistories, seedHistoryFixtures } from "./support/booking-ledger-history";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { heldBankRefundBookings } from "./support/held-bank-refund";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
@@ -326,9 +327,98 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(task).toMatchObject({ amountCents: 10_000, reason: expect.stringContaining("CHECK FIRST") });
         expect(await b.requests()).toEqual([]);
       });
+
+      it("MUTATION: an edit's task dismissed as a second refund is counted, so a later cancel gives nothing more", async () => {
+        await b.ownedByOrganisation();
+        await unclear();
+        await b.removeGuestByBatch("card");
+        expect(await b.dismissOpenTask("raised-in-error")).toContain("The second refund is counted, and nothing more is owed.");
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", leftForAnEdit: 0 });
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+      });
+
+      it("MUTATION: an edit's task can still say so after the booking is cancelled, and two tasks about one note count it once", async () => {
+        await b.ownedByOrganisation();
+        await unclear();
+        await b.removeGuestByBatch("card");
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [10_000, 10_000], credit: [] });
+        await b.dismissOpenTask("raised-in-error");
+        await b.dismissOpenTask("raised-in-error");
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("MUTATION: a note smaller than the task: what is still owed goes back on the list", async () => {
+        await b.ownedByOrganisation();
+        await b.cutNight();
+        await b.payOpenTask();
+        await b.typedNote(5_000);
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [20_000], credit: [] });
+        expect(await b.dismissOpenTask("raised-in-error")).toContain("$150.00 still owed is back on the list");
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [15_000], credit: [] });
+        await b.payOpenTask();
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("MUTATION: dismissed because the member declined it, the note is not counted as a refund", async () => {
+        await b.ownedByOrganisation();
+        await unclear();
+        await b.cancel();
+        await b.dismissOpenTask("club-keeps");
+        await b.syncNote(b.noteIdOf(1), 20_000);
+        expect(await b.shown()).toMatchObject({ refunded: 20_000 });
+      });
+    });
+
+    describe("a note typed for an edit's refund before it is marked paid", () => {
+      beforeEach(async () => {
+        await b.cutNight();
+        await b.typedNote(20_000);
+      });
+
+      it("MUTATION: the cancel holds the other $200 instead of losing it", async () => {
+        expect(await b.shown()).toMatchObject({ refunded: 0 });
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(20_000)]);
+        await b.payOpenTask();
+        expect((await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 })).http).toBe(200);
+        await b.payOpenTask();
+        expect(await b.given()).toEqual({ paid: [20_000, 20_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("marked paid, it is counted once", async () => {
+        await b.payOpenTask();
+        await b.syncNote(b.noteIdOf(1), 20_000);
+        expect(await b.shown()).toMatchObject({ refunded: 20_000, onRows: 20_000 });
+      });
     });
 
     describe("on a live booking, at a second edit", () => {
+      it("MUTATION: no other refund by hand can be sized on what waits", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        const { editHandBackCashCeiling, refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+        expect(await editHandBackCashCeiling(prisma, b.paymentId)).toMatchObject({ ceilingCents: 10_000 });
+        const payment = { id: b.paymentId, bookingId: b.id };
+        expect(await refundAppealApprovalCeiling(prisma, payment)).toMatchObject({ ceilingCents: 10_000 });
+        expect(await refundAppealApprovalCeiling(prisma, payment, { answeringRequestId: `held_${b.id}_1` })).toMatchObject({ ceilingCents: 20_000 });
+      });
+
+      it("MUTATION: raised by a cancel after its email went, it is not emailed again", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        const { sendOwedBankRefundHeldAlerts } = await import("@/lib/xero-inbound/unproved-note-refund");
+        await sendOwedBankRefundHeldAlerts({ paymentId: b.paymentId }, CLUB_FORMAT_TEST);
+        const [before] = await b.markers();
+        expect(before!.alertSentAt).not.toBeNull();
+        await b.cancel();
+        expect(await b.markers()).toMatchObject([{ alertSentAt: before!.alertSentAt, cents: 20_000, fromEditCents: 10_000 }]);
+      });
+
       it("MUTATION: the guest door holds it as well", async () => {
         await unclear();
         expect(await b.removeGuestByItsOwnDoor(undefined)).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: 0, heldForCheckCents: 10_000 });

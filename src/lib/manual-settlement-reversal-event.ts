@@ -433,8 +433,14 @@ export interface BankRefundHeldEventSnapshot {
   manualRefundTaskId: string | null;
   /** The refund in question, in integer cents. */
   cents: number;
-  /** The credit notes nobody can place, each with the cents that may be a refund already on record. */
-  notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null }>;
+  /** A held request: the part an edit of a live booking owes, whose price cut the member's account already shows. */
+  fromEditCents: number;
+  /** A task: what of it is still owed if a second refund has gone; null for a request, which holds only what is in doubt. */
+  owedIfSecondCents: number | null;
+  /** The credit notes nobody can place, each with the cents that may be a refund already on record, and what a "second refund" answer here counted. */
+  notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null; countedCents?: number }>;
+  /** When an officer's "second refund" was counted (ISO); null until then, and on any other answer. */
+  secondRefundCountedAt: string | null;
   /** When the first refund those notes may be for was raised (ISO). */
   refundRaisedAt: string | null;
   /** As the notices above. */

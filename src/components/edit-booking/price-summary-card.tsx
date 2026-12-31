@@ -11,7 +11,7 @@ import {
   editRefundRouteOf,
   type EditRefundRoute,
 } from "@/lib/edit-refund-route";
-import { disputedRefundSentence, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
+import { disputedRefundSentence, HELD_REFUND_EDIT_NOTE, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { heldForDisputeSettlementCents } from "@/lib/edit-dispute-held-settlement";
 import type { PromoAction } from "@/components/edit-booking/hooks/use-promo-selection";
 import type { PromoInfo, QuoteResult, SettlementOptions } from "@/components/edit-booking/types";
@@ -462,6 +462,10 @@ export function PriceSummaryCard({
                 Returned as account credit:{" "}
                 <span className="font-medium">{formatCents(quote.appliedCreditGiveBackCents ?? 0, format)}</span>
               </p>
+            )}
+
+            {quote.refundPartlyHeld && (
+              <p className="rounded-md border p-3 text-sm" data-testid="held-refund-note">{HELD_REFUND_EDIT_NOTE}</p>
             )}
 
             {!quote.promoStillValid && promoAction.type === "keep" && promo && (

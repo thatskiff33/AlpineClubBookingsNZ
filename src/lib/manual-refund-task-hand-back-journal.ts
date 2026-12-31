@@ -3,6 +3,7 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { isGroupOrganiserHandBackTask, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
+import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
 import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
@@ -232,7 +233,8 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  *   a card shortfall's bank part, and an approved appeal's bank part, which it cancels: owner decision, 26 Dec 2026,
  *   #5740) except an edit's refund (owner decision, 14 Nov 2026, Q3): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
- *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
+ *   back (`INV-PAY-117`; the door's own after-cancel refusal says so), except one that carries a check (ALP-1230,
+ *   `INV-PAY-194`): there it says the money had already gone back, and counts it.
  * - "The money never arrived": only on a late bank transfer's hand-back (`INV-PAY-188`), whose receipt it sets to 0.
  */
 export function handBackDismissReasons(task: PaymentHandBackTask, context: HandBackDisputeContext, bookingCancelled: boolean): HandBackDismissReason[] {
@@ -252,7 +254,7 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
   if (!dismissal.asksReason) return [];
   return HAND_BACK_DISMISS_REASONS.filter((reason) => {
     if (reason === "club-keeps") return clubKeepsExclusion(task) === null;
-    if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled);
+    if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled) || carriesHeldCheck(task);
     if (reason === "never-arrived") return isLateCashHandBack(task);
     return true;
   });

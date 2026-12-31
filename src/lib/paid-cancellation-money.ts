@@ -192,8 +192,8 @@ export function paidCancellationMoney({
 /**
  * ALP-1230 (`INV-PAY-194`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
  * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
- * alone, asked once with only what a waiting request already promises and once
- * with everything held, so the held part is exactly the refund the policy would
+ * alone, asked once with only what is already gone or promised and once with
+ * everything in doubt, so the held part is exactly the refund the policy would
  * have paid of it. Everything else - the fee, the applied-credit slice, the
  * base - is the first answer's: what is held is still this refund's, so it must
  * neither charge the fee twice nor free applied credit in its place.
@@ -203,13 +203,14 @@ export function paidCancellationMoney({
  * include it; the CANCELLED event says how much of that is only on hold.
  */
 export function moneyWithHeldRefund(
-  held: { heldCents: number; waiting: { cents: number } | null } | null,
+  held: { spokenForCents: number; heldCents: number; leftAloneIfSecondCents: number } | null,
   sizeLeavingAlone: (cents: number) => PaidCancellationMoney,
-): { money: PaidCancellationMoney; newlyHeldCents: number } {
-  const promisedCents = held?.waiting?.cents ?? 0;
-  const whole = sizeLeavingAlone(promisedCents);
-  if (!held || held.heldCents <= promisedCents) return { money: whole, newlyHeldCents: 0 };
-  const paidNow = sizeLeavingAlone(held.heldCents).refundAmountCents;
+): { money: PaidCancellationMoney; newlyHeldCents: number; owedIfSecondCents: number } {
+  const spokenForCents = held?.spokenForCents ?? 0;
+  const whole = sizeLeavingAlone(spokenForCents);
+  const owedIfSecondCents = held ? Math.min(whole.refundAmountCents, sizeLeavingAlone(held.leftAloneIfSecondCents).refundAmountCents) : whole.refundAmountCents;
+  if (!held || held.heldCents <= spokenForCents) return { money: whole, newlyHeldCents: 0, owedIfSecondCents };
+  const paidNow = owedIfSecondCents;
   const newlyHeldCents = Math.max(0, whole.refundAmountCents - paidNow);
   return {
     money: {
@@ -220,5 +221,6 @@ export function moneyWithHeldRefund(
       policyKeptCents: whole.policyKeptCents + newlyHeldCents,
     },
     newlyHeldCents,
+    owedIfSecondCents,
   };
 }

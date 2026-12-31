@@ -8,7 +8,7 @@
  */
 
 /** No other writer sets this prefix: a member's own request takes a generated id. */
-const HELD_REFUND_REQUEST_ID_PREFIX = "held_";
+export const HELD_REFUND_REQUEST_ID_PREFIX = "held_";
 
 /** The booking's nth held request. The id makes filing one twice a single row. */
 export const heldRefundRequestId = (bookingId: string, nth: number): string => `${heldRefundRequestIdPrefixOf(bookingId)}${nth}`;

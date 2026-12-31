@@ -74,6 +74,21 @@ function rewriteIfUnchanged(id: string, seen: OwedAlertSnapshot, next: OwedAlert
   });
 }
 
+const RECORD_SENT_TRIES = 3;
+
+/**
+ * Record the alert sent on the claim that sent it. A writer may have changed the rest of the marker while it went (a held
+ * refund raised by a later cancel, ALP-1230), so what is there now is kept, as long as the claim is still this sender's.
+ */
+async function recordSent<Snapshot extends OwedAlertSnapshot>(id: string, claimed: Snapshot, asSnapshot: (value: unknown) => Snapshot | null): Promise<void> {
+  let seen: Snapshot | null = claimed;
+  for (let tries = 0; tries < RECORD_SENT_TRIES && seen && seen.alertClaimedAt === claimed.alertClaimedAt; tries += 1) {
+    if ((await rewriteIfUnchanged(id, seen, { ...seen, alertSentAt: new Date().toISOString() })).count === 1) return;
+    seen = asSnapshot((await prisma.bookingEvent.findUnique({ where: { id }, select: { snapshot: true } }))?.snapshot);
+  }
+  logger.warn({ markerId: id }, "An owed alert went out but its marker had moved on; it may be sent once more after its claim expires");
+}
+
 /**
  * Send every alert of this kind still owed in `scope`, each claimed first and
  * sent only on a won claim. Returns how many it recorded sent. Never throws for
@@ -115,7 +130,7 @@ export async function sendOwedMarkerAlerts<Snapshot extends OwedAlertSnapshot>(a
       continue;
     }
     sent += 1;
-    await rewriteIfUnchanged(row.id, claimed, { ...claimed, alertSentAt: new Date().toISOString() }).catch((err: unknown) =>
+    await recordSent(row.id, claimed, alert.asSnapshot).catch((err: unknown) =>
       logger.error({ err, markerId: row.id }, `Sent ${alert.name} but could not record it; it may be sent once more after its claim expires`),
     );
   }

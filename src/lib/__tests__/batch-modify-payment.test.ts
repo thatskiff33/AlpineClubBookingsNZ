@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // #5238: these cases pin the save's own writes, driven through the route, not
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
+// ALP-1230: no credit note stands beside these payments' rows.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
   requireEditQuotedFigures: () => {},
@@ -155,6 +157,7 @@ vi.mock("@/lib/booking-ledger-credit-sync", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
     manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })), findMany: vi.fn().mockResolvedValue([]) },
     paymentRecoveryOperation: {
       findUnique: (...args: unknown[]) => mockRecoveryOperationFindUnique(...args),
@@ -622,6 +625,7 @@ function makeTx(booking: ReturnType<typeof makeBooking>) {
     },
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
     paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
+    refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
     manualRefundTask: {
       // #3827 (`INV-PAY-117`): no open edit refund hand-back on file.
       aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })),

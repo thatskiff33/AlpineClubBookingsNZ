@@ -20,7 +20,8 @@ import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { formatCents } from "@/lib/utils";
-import { countSecondRefund } from "@/lib/xero-inbound/unproved-note-refund";
+import { countSecondRefund } from "@/lib/xero-inbound/count-second-refund";
+import { readHeldMarker } from "@/lib/xero-inbound/unproved-note-refund";
 
 /**
  * Declined: the credit note was a second refund, so its cents go onto the payment with the claim, under the approval's
@@ -29,19 +30,26 @@ import { countSecondRefund } from "@/lib/xero-inbound/unproved-note-refund";
 export async function declineHeldRefund(
   { refundRequestId, bookingId, paymentId }: { refundRequestId: string; bookingId: string; paymentId: string },
   claim: (tx: Prisma.TransactionClient) => Promise<{ count: number }>,
-): Promise<{ count: number } | { contended: NonNullable<ReturnType<typeof transactionContendedResponse>> }> {
+): Promise<{ count: number; declinedCents: number } | { contended: NonNullable<ReturnType<typeof transactionContendedResponse>> }> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockBookingRowForOwnerRead(tx, bookingId);
     await lockPaymentForRefundedTotal(tx, paymentId);
     const claimed = await claim(tx);
     if (claimed.count === 1) await countSecondRefund(tx, { bookingId, refundRequestId });
-    return claimed;
+    // As it stood when it was claimed: a cancel can have added to it since the page was read.
+    const { requestedAmountCents } = await tx.refundRequest.findUniqueOrThrow({ where: { id: refundRequestId }, select: { requestedAmountCents: true } });
+    return { count: claimed.count, declinedCents: requestedAmountCents ?? 0 };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
     const contended = transactionContendedResponse(err, "Held refund decline contended for the lock(1) budget", { context: { refundRequestId } });
     if (contended) return { contended };
     throw err;
   });
+}
+
+/** What of a held request an edit of the live booking owed, for its journal posting (`raiseRefundRequestHandBack`). */
+export async function heldRequestEditCents(tx: Prisma.TransactionClient, about: { bookingId: string; refundRequestId: string }): Promise<number> {
+  return (await readHeldMarker(tx, about.bookingId, about))?.snapshot.fromEditCents ?? 0;
 }
 
 /** The answer, in its own email, never the appeal's. Best effort, as the appeal's two are. */

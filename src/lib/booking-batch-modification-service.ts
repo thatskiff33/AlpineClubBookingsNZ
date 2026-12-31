@@ -190,6 +190,7 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
   accountCreditAmountCents: number;
   /** #3809: applied credit the reduction gave back, as account credit. */
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; // ALP-1230
   /** F20 (#1887): an UNPAID booking's applied credit above its new worth, returned to the balance. */
   refundedExcessCreditCents: number;
   additionalAmountCents: number;
@@ -1997,7 +1998,7 @@ export async function modifyBookingBatch({
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
       xeroRefundAmountCents: payments.xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
-      heldForCheckCents: payments.heldForCheckCents,
+      heldForCheckCents: payments.heldForCheckCents, refundCheckRaised: payments.refundCheck !== null,
       ownCardRefund,
       refundedExcessCreditCents: lifecycle.refundedExcessCreditCents,
       organiserChildRefund: payments.organiserChildRefund,

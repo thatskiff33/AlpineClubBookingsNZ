@@ -44,6 +44,10 @@ export function heldRefundSentence(amount: string): string {
   return `${amount} is on hold while the club checks whether it has already been refunded to you. The club will let you know.`;
 }
 
+/** Before a change is saved, which decides how much: some of its refund will wait as above. */
+export const HELD_REFUND_EDIT_NOTE =
+  "Part of this refund will be on hold while the club checks whether it has already been refunded. The club will let you know.";
+
 /** The same refund once an officer has answered: still owed, so paid by bank transfer, or already refunded. */
 export function heldRefundAnsweredSentence(amount: string, answer: "still_owed" | "already_refunded"): string {
   return answer === "still_owed"

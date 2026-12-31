@@ -20,7 +20,7 @@ const size = (percent: number, { feeCents = 0, creditCents = 0 } = {}) => (leftA
     openNonCancellationHandBackCents: leftAloneCents, finalPriceCents: 20_000 + creditCents, appliedCreditCents: creditCents, restoresToMemberLedger: true,
     days: 10, policy: policyOf(percent, feeCents), refundMethod: "credit", capAppliedCredit: false,
   });
-const held = (heldCents: number, waitingCents = 0) => ({ heldCents, waiting: waitingCents ? { cents: waitingCents } : null });
+const held = (heldCents: number, waitingCents = 0) => ({ spokenForCents: waitingCents, heldCents, leftAloneIfSecondCents: heldCents, waiting: waitingCents ? { cents: waitingCents } : null });
 
 describe("the cancel's money", () => {
   it.each([[100, 20_000], [50, 10_000], [0, 0]])("MUTATION: at %i%% holds exactly what the policy would have paid", (percent, newlyHeldCents) => {
@@ -54,6 +54,12 @@ describe("the cancel's money", () => {
     // Nothing more held: what it promises is left alone and the rest is paid.
     const { money, newlyHeldCents } = moneyWithHeldRefund(held(10_000, 10_000), size(100));
     expect([money.refundAmountCents, newlyHeldCents]).toEqual([10_000, 0]);
+  });
+
+  it("MUTATION: where an officer's task pays it all, says what of it a second refund would leave owed", () => {
+    const officer = { spokenForCents: 0, heldCents: 0, leftAloneIfSecondCents: 5_000 };
+    expect(moneyWithHeldRefund(officer, size(100))).toMatchObject({ money: { refundAmountCents: 20_000 }, newlyHeldCents: 0, owedIfSecondCents: 15_000 });
+    expect(moneyWithHeldRefund(null, size(100)).owedIfSecondCents).toBe(20_000);
   });
 });
 

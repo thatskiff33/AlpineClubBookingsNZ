@@ -63,7 +63,8 @@ import {
 } from "@/lib/organiser-child-refund";
 import { ORGANISER_CHILD_CHARGE_REFUSAL, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-cancel-in-progress";
-import { holdEditRefund } from "@/lib/held-edit-refund";
+import { holdEditRefund, NOTHING_HELD } from "@/lib/held-edit-refund";
+import type { HeldTaskCheck } from "@/lib/xero-inbound/unproved-note-refund";
 import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 
 export type PaymentAdjustmentResult = {
@@ -99,6 +100,8 @@ export type PaymentAdjustmentResult = {
   appliedCreditGivenBackCents: number;
   /** ALP-1230 (`INV-PAY-194`): what is on hold while an officer checks a credit note, where this edit added to it; paid by nobody yet. */
   heldForCheckCents: number;
+  /** ALP-1230: where an officer's refund task pays this edit's refund, the credit note it has to check first (`raiseEditRefundHandBackIfOwed`). */
+  refundCheck: HeldTaskCheck | null;
   /** #3809: the settlement of applied credit (null where not reached), on the edit's history row (`creditGiveBackHistory`); a later cancel caps by it (`INV-PAY-115`). */
   appliedCreditGiveBack: PaidReductionCreditGiveBack | null;
   /**
@@ -258,7 +261,7 @@ export async function applyPaymentAdjustments(
   // ALP-1230 (`INV-PAY-194`): the part held while an officer checks a credit note, filed as a request in this transaction.
   const held = hasSettledPayment
     ? await holdEditRefund(tx, { booking, reduction, settlementMethod, todayAtClub, untiered: reductionUntiered || appliedCreditReturnedByCaller })
-    : { basisCents: 0, heldForCheckCents: 0 };
+    : NOTHING_HELD;
 
   // INV-PAY-154: decide under the door's global/lodge locks; the quote's read only shaped the choices.
   // OPEN/LOST disputes send the whole reduction to the treasurer; options that found a hold keep it (they offered no choice).
@@ -443,6 +446,7 @@ export async function applyPaymentAdjustments(
       selectedSettlement.policyRetainedAmountCents +
       (creditGiveBack ? creditGiveBack.basisCents - creditGiveBack.givenBackCents : 0),
     heldForCheckCents: held.heldForCheckCents,
+    refundCheck: held.refundCheck,
     appliedCreditGivenBackCents: creditGiveBack?.givenBackCents ?? 0,
     appliedCreditGiveBack: creditGiveBack,
     organiserChildRefund,

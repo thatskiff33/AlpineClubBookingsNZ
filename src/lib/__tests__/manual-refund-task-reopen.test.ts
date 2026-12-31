@@ -186,6 +186,7 @@ const tx = {
     calls.push(`lock:${String(sql?.raw?.join("") ?? sql?.strings?.join("") ?? a[0])}`);
     return mocks.executeRaw(...a);
   },
+  refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
   manualRefundTask: {
     findUnique: (...a: unknown[]) => {
       calls.push("findUnique");

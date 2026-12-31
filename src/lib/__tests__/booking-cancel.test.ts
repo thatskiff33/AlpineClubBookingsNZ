@@ -449,7 +449,7 @@ describe("cancelBooking credit refunds", () => {
               update: mocks.paymentUpdate,
               findUnique: mocks.txPaymentFindUnique,
             },
-            refundRequest: { findFirst: vi.fn(async () => null) }, // ALP-1230: no refund on hold
+            refundRequest: { findFirst: vi.fn(async () => null), aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
             paymentTransaction: {
               findFirst: mocks.txPaymentTransactionFindFirst,
               findMany: mocks.txPaymentTransactionFindMany,

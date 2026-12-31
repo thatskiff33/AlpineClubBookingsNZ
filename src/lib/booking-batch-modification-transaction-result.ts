@@ -108,7 +108,7 @@ export type BatchModificationTransactionResult =
     xeroAdditionalAmountCents: number;
     xeroRefundAmountCents: number;
     appliedCreditGivenBackCents: number;
-    heldForCheckCents: number; // ALP-1230
+    heldForCheckCents: number; refundCheckRaised: boolean; // ALP-1230
     refundedExcessCreditCents: number; // F20 (#1887): an unpaid booking's applied credit the lower price freed
     settlementMethod: BookingModificationSettlementMethod | null;
     policyRetainedAmountCents: number;
@@ -180,6 +180,7 @@ export function batchModificationResultFacts(result: BatchModificationTransactio
     refundAmountCents: result.refundAmountCents,
     accountCreditAmountCents: result.accountCreditAmountCents,
     appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+    heldForCheckCents: result.heldForCheckCents,
     refundedExcessCreditCents: result.refundedExcessCreditCents,
     additionalAmountCents: result.additionalAmountCents,
     billedToOrganiserCents: result.billedToOrganiserCents,

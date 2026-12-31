@@ -2273,7 +2273,7 @@ was never raised, or a void already answered with its cash kept
 (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
 and an edit's $40 paid back are $400, whether or not the edit's own note is in
 Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
-recorded after a refund on the rows may be that refund's paperwork, so its cents
+recorded after a refund on the rows, or one still on the refund list, may be that refund's paperwork, so its cents
 come off what the links count until an officer answers the held refund request.
 The payment's own live refund note now opens the recount and the audit
 (`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert

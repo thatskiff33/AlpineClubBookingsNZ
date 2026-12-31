@@ -50,7 +50,7 @@ import {
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { isHeldRefundRequestId } from "@/lib/held-refund-request";
-import { declineHeldRefund, emailHeldRefundAnswer } from "@/lib/held-refund-review";
+import { declineHeldRefund, emailHeldRefundAnswer, heldRequestEditCents } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
@@ -211,7 +211,7 @@ export async function PUT(
         ceilingCents: maxRefundable,
         handedBack,
         payment: lockedPayment,
-      } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
+      } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id }, { answeringRequestId: id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
       // by card has no transaction of its own to plan a refund from - the money
       // sits in the organiser's combined payment, so its appeal is refunded out
@@ -280,7 +280,8 @@ export async function PUT(
       // original refunds (the PaymentRefund ledger dedupes on refund id). This
       // also makes the inline path deterministic. Planned here, under the lock,
       // because the part it cannot carry decides the task below.
-      const plan = await planStripeRefundAllocation({
+      // ALP-1230: a held refund is the bank transfer's own money and its member is told so, so none of it goes to a card.
+      const plan = held ? { slices: [], plannedAmountCents: 0 } : await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
@@ -307,6 +308,7 @@ export async function PUT(
           refundRequestId: id,
           amountCents: bankTransferCents, booking: { ...booking, payment: lockedPayment }, // #3949: names the payee
           journal, actorMemberId: session.user.id,
+          ...(held ? { owedByEditCents: await heldRequestEditCents(tx, { bookingId: booking.id, refundRequestId: id }) } : {}),
         });
         // A row already holds this request's key (left by an earlier approval
         // of it), so nobody would be asked to send this money. Refuse rather
@@ -637,7 +639,9 @@ export async function PUT(
       },
     });
     // ALP-1230 (`INV-PAY-194`): declining a held request says its credit note was a second refund, which goes onto the payment.
-    const rejected = held && payment ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id }, declineClaim) : await declineClaim(prisma);
+    const rejected = held && payment
+      ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id }, declineClaim)
+      : { ...(await declineClaim(prisma)), declinedCents: 0 };
     if ("contended" in rejected) return rejected.contended;
 
     if (rejected.count !== 1) {
@@ -683,7 +687,7 @@ export async function PUT(
 
     // Email the member unless the admin chose not to notify (#1792).
     if (held) {
-      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: refundRequest.requestedAmountCents ?? 0, answer: "already_refunded", adminNotes: adminNotes ?? null }, money.format);
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: rejected.declinedCents, answer: "already_refunded", adminNotes: adminNotes ?? null }, money.format);
     } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,

@@ -140,7 +140,7 @@ import type { CancelBookingResponse } from "@/lib/booking-cancel-result";
 import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 import { keptAfterCreditRestore } from "@/lib/cancellation-kept-after-restore";
 import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
-import { fileHeldBankRefund, type HeldBankRefund, readHeldBankRefund, recordHeldCheckOnTask, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
+import { fileHeldBankRefund, type HeldBankRefund, type HeldTaskCheck, heldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
 import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { heldRefundSentence } from "@/lib/booking-modified-email-copy";
 
@@ -494,6 +494,15 @@ async function performBookingCancellation(input: CancellationInput): Promise<Can
     return { status: 409, error };
   }
 
+  const answer = await settlePaidCancellation({ ctx, claim });
+  // ALP-1230 (`INV-PAY-194`): a refund held or to be checked is told to the officers now, after the refund's own steps, so
+  // a slow mail server holds up none of them; the inbound cron sends one lost here.
+  await sendOwedBankRefundHeldAlerts({ paymentId: claim.payment.id }, ctx.format).catch((err) => logger.error({ err, bookingId: ctx.bookingId }, "Failed to send the held refund's notice"));
+  return answer;
+}
+
+/** After the claim: what every route does, then the claimed route's own settlement. */
+async function settlePaidCancellation({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): Promise<CancelBookingResponse> {
   await runPaidCancellationAfterCommit({ ctx, claim });
 
   if (claim.branch === "manual") return settleManual({ ctx, claim });
@@ -1738,11 +1747,11 @@ async function claimPaidCancellation(
     // refund would then look like one the note may repeat.
     const heldRefund = await readHeldBankRefund(tx, payment, { officerPays: disposition.manualDisposition });
     await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction);
-    const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents } =
+    const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents, owedIfSecondCents } =
       await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack, heldRefund });
     const { paidAmountCents, refundableBaseCents } = money;
     // ALP-1230: one request for exactly what the policy would have paid of the held money, filed with the claim.
-    const heldRequest = heldRefund ? await fileHeldBankRefund(tx, heldRefund, newlyHeldCents) : null;
+    const heldRequest = heldRefund ? await fileHeldBankRefund(tx, heldRefund, newlyHeldCents, { fromEdit: false }) : null;
     if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0 || newlyHeldCents > 0)) throw new CancelRefundRefusedError();
 
     // Idempotent-by-claim credit restore: only reached once per claim. The
@@ -1805,7 +1814,7 @@ async function claimPaidCancellation(
     });
     const { manualRefundTaskId, cancellationCreditId, payeeName } = await writePaidCancellationRoute({
       tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-      days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack, heldRefund,
+      days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack, refundCheck: heldTaskCheck(heldRefund, { payCents: refundAmountCents, owedIfSecondCents }),
     });
 
     // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the
@@ -2001,6 +2010,7 @@ type PaidCancellationFrozenMoney = {
   money: PaidCancellationMoney;
   cardPlanHeldBack: CardPlanHeldBack; // ALP-1048: the money's hold-back reading, handed to the claim's card plan
   newlyHeldCents: number; // ALP-1230: the part of this refund put on hold, the money above sized without it
+  owedIfSecondCents: number; // ALP-1230: what of the refund is owed if every unclear credit note was a second refund
 };
 
 /** The refund plan frozen from the claim's locked reads. Reads only: the claim owns every write. */
@@ -2055,7 +2065,7 @@ async function freezePaidCancellationMoney(
     refundMethod,
     capAppliedCredit,
   });
-  const { money, newlyHeldCents } = moneyWithHeldRefund(heldRefund, moneyLeavingAlone);
+  const { money, newlyHeldCents, owedIfSecondCents } = moneyWithHeldRefund(heldRefund, moneyLeavingAlone);
   // #2397 (F8), DECIDED, not accidental. When a cash settlement recorded LESS
   // than the booking's price because the money did not cover an outstanding
   // addition, `payment.amountCents` is the smaller figure, so
@@ -2079,7 +2089,7 @@ async function freezePaidCancellationMoney(
   // The alternative — tiering the credit slice off the booking's PRICE rather
   // than the amount paid — would charge a member who paid in full more
   // cancellation fee than one who underpaid, which is worse.
-  return { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents };
+  return { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents, owedIfSecondCents };
 }
 
 /** The group's own cancellation debt for this joiner, when the group's cancel already owes its refund. */
@@ -2182,13 +2192,13 @@ type PaidCancellationRouteWrites = { manualRefundTaskId: string | null; cancella
 async function writePaidCancellationRoute(
   {
     tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-    days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack, heldRefund,
+    days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack, refundCheck,
   }: {
     tx: Prisma.TransactionClient; journal: CancellationContext["journal"]; bookingId: string; sessionUserId: string;
     fresh: PaidCancellationBooking; payment: Payment; branch: PaidCancellationBranch; refundMethod: CancelRefundMethod;
     refundAmountCents: number; refundableBaseCents: number; refundPercentage: number;
     days: number; policy: PaidCancellationFrozenMoney["policy"]; organiserByHand: boolean; organisationByHand: boolean; organiserExtraState: OrganiserExtraState | null;
-    disputed: boolean; disputeHold: CaptureDisputeHold; cardPlanHeldBack: CardPlanHeldBack; heldRefund: HeldBankRefund | null;
+    disputed: boolean; disputeHold: CaptureDisputeHold; cardPlanHeldBack: CardPlanHeldBack; refundCheck: HeldTaskCheck | null; // ALP-1230: what the task's payer checks first
   },
 ): Promise<PaidCancellationRouteWrites> {
   let manualRefundTaskId: string | null = null;
@@ -2204,8 +2214,6 @@ async function writePaidCancellationRoute(
       fixedFeeCents: refundMethod === "credit" ? tier.creditFixedFeeCents : tier.fixedFeeCents, createdByMemberId: sessionUserId });
   }
   if (branch === "manual") {
-    // ALP-1230 (`INV-PAY-194`): this task pays the refund, so it carries the check an unclear credit note asks for.
-    const check = heldRefund && heldRefund.notes.length > 0 ? heldRefund : null;
     const task = await tx.manualRefundTask.create({
       data: {
         bookingId,
@@ -2218,12 +2226,12 @@ async function writePaidCancellationRoute(
         raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
         reason: reasonWithHeldCheck(disputed && !organiserByHand
           ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
-          : cancellationHandBackReason({ bookingId, refundPercentage, payee: organisationByHand ? "organisation" : organiserByHand ? "organiser" : "member", payeeName }), check, MANUAL_REFUND_TASK_REASON_MAX),
+          : cancellationHandBackReason({ bookingId, refundPercentage, payee: organisationByHand ? "organisation" : organiserByHand ? "organiser" : "member", payeeName }), refundCheck?.held ?? null, MANUAL_REFUND_TASK_REASON_MAX),
       },
       select: { id: true },
     });
     manualRefundTaskId = task.id;
-    if (check) await recordHeldCheckOnTask(tx, check, { id: task.id, cents: refundAmountCents });
+    if (refundCheck) await recordHeldCheckOnTask(tx, refundCheck, { id: task.id, cents: refundAmountCents });
     if (organiserExtraState && organiserExtraState.invoices.length > 0) await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id, scopeId: `cancel:${bookingId}` });
     // #4516 (M4d): the hand-back's refund debt, beside the task, under this claim's lock(1).
     await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: refundAmountCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
@@ -2261,9 +2269,6 @@ async function runPaidCancellationAfterCommit({ ctx, claim }: { ctx: Cancellatio
     const { firstName, lastName } = bookingOwner(fresh).member;
     alertCancelCardShortfall({ memberName: `${firstName} ${lastName}`, booking: fresh, shortfall: cardShortfall, days, refundPercentage, refundAmountCents, memberEmailed: notifyMember }, format);
   }
-
-  // ALP-1230 (`INV-PAY-194`): a refund held or to be checked is told to the officers now; the inbound cron sends one lost here.
-  await sendOwedBankRefundHeldAlerts({ paymentId: payment.id }, format).catch((err) => logger.error({ err, bookingId }, "Failed to send the held refund's notice"));
 
   // #3643: the unpaid rest's clearing note was queued in the claim; kick it.
   await kickClearingNoteForUnpaidRest(bookingId, clearingOperationId);
@@ -2306,7 +2311,7 @@ async function runPaidCancellationAfterCommit({ ctx, claim }: { ctx: Cancellatio
 // refund is planned — a cash settlement has no card slice to plan against.
 function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): CancelBookingResponse {
   const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
-  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, days, manualRefundTaskId, payeeName, organisationByHand, disputes } = claim;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, days, manualRefundTaskId, payeeName, organisationByHand, disputes, heldForCheckCents } = claim;
   // #3949 (owner decision, 22 Oct 2026): a joiner's place the organiser paid for by Internet Banking - the hand-back is the organiser's.
   const toOrganiser = paidByOrganiserInternetBanking({ ...fresh, payment });
   // #4911 (`INV-PAY-154`): handed to the treasurer because the cardholder disputes the card payment.
@@ -2351,7 +2356,7 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
       format,
       toOrganiser ? "organiser_by_hand" : disputed ? "disputed" : "manual",
       creditRestoredCents,
-      fresh.lodgeId
+      fresh.lodgeId, undefined, undefined, undefined, heldForCheckCents, // ALP-1230: an earlier edit's, still waiting
     ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email"));
   }
 
@@ -2388,7 +2393,8 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
       creditRestoredCents: creditRestoredCents || undefined,
       manualRefundTaskId: manualRefundTaskId ?? undefined,
       ...(disputed ? { refundDisputed: true as const } : {}),
-      message: words.message,
+      ...(heldForCheckCents > 0 ? { heldForCheckCents } : {}),
+      message: heldForCheckCents > 0 ? `${words.message} ${heldRefundSentence(formatCents(heldForCheckCents, format))}` : words.message,
     },
   };
 }

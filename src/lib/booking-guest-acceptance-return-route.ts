@@ -15,6 +15,7 @@ import {
   type BookingModificationSettlementOptions,
 } from "@/lib/booking-modify-settlement";
 import { fullReductionLockedReads, refundableCashForModification } from "@/lib/booking-modify-settlement-options";
+import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { heldEditBasis } from "@/lib/held-edit-refund";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment, isSettledBookingStatus } from "@/lib/booking-payment-state";
@@ -96,9 +97,11 @@ export async function fullReductionReturnRoute(
     return null;
   }
   // ALP-1230 (`INV-PAY-194`): the cash on hold comes back as cash, once an officer has checked, so it is cash here too.
-  const heldCents = capturedCash ? (await heldEditBasis(tx, { booking, reduction })).basisCents : 0;
+  const { basisCents: heldCents } = await heldEditBasis(tx, { booking, reduction });
   const cashCents = (settlementOptions?.basisAmountCents ?? 0) + heldCents;
   if (cashCents > 0 && cashCents === reductionCents) {
+    // ALP-1230: the booking row before the held request is filed, as a member merge takes them; it is updated here anyway.
+    if (heldCents > 0) await lockBookingRowForOwnerRead(tx, booking.id);
     return { kind: "money-back", settlementOptions, creditRemainder: null };
   }
   const creditHolder = bookingOwner(booking).memberId;

@@ -320,10 +320,13 @@ describe("what an appeal's hand-back hands on once raised (#4516)", () => {
     await expect(appealRaise(store, JOURNAL, "officer-1")).resolves.toBe(1);
     expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
     expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, {
-      bookingId: "booking-1", taskId: "task-1", amountCents: 2500, origin: "OFFICER", actorMemberId: "officer-1", debtorRead: "booking-row", concession: true,
+      bookingId: "booking-1", taskId: "task-1", amountCents: 2500, origin: "OFFICER", actorMemberId: "officer-1", debtorRead: "booking-row", concessionCents: 2500,
     });
     await appealRaise(handBackStore(), JOURNAL);
     expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ actorMemberId: null }));
+    // ALP-1230: what an edit owed of a held request is no concession.
+    await raiseRefundRequestHandBack(handBackStore() as never, { bookingId: "booking-1", paymentId: "pay-1", refundRequestId: "held_booking-1_1", amountCents: 2500, booking: MEMBER_PAID, journal: JOURNAL as never, owedByEditCents: 1000 });
+    expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ concessionCents: 1500 }));
   });
 
   it("without the journal: reads nothing back and posts nothing", async () => {
@@ -478,8 +481,9 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     { ...handBack, id: "task-dismissed", status: "DISMISSED", occurrenceKey: "edit-refund-hand-back:mod-0", amountCents: 3000 },
     { ...handBack, id: "task-elsewhere", paymentId: "pay-2", occurrenceKey: "edit-refund-hand-back:mod-9", amountCents: 7000 },
   ];
-  function capStore(rows: Row[] = payments, taskRows: Row[] = tasks) {
+  function capStore(rows: Row[] = payments, taskRows: Row[] = tasks, waitingCents = 0) {
     return {
+      refundRequest: { aggregate: async () => ({ _sum: { requestedAmountCents: waitingCents || null } }) },
       payment: { findUnique: findRow(rows, "Payment") },
       manualRefundTask: {
         // Sums only what `_sum` asks for, as the client does.
@@ -497,6 +501,11 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     const refused = assertByHandReviewRefundWithinUnpromisedCash(capStore() as never, "pay-1", 9001);
     await expect(refused).rejects.toBeInstanceOf(ManualBookingPaymentError);
     await expect(refused).rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE });
+  });
+
+  it("MUTATION: ALP-1230 - nor may it take what a refund on hold promises", async () => {
+    await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(payments, tasks, 5000) as never, "pay-1", 4000)).resolves.toBeUndefined();
+    await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(payments, tasks, 5000) as never, "pay-1", 4001)).rejects.toMatchObject({ status: 400 });
   });
 
   it("a payment with nothing captured caps it at nothing", async () => {

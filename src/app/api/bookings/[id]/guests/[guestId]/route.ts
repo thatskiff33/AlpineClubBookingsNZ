@@ -406,6 +406,7 @@ export async function DELETE(
       priceDiffCents: result.priceDiffCents,
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
+      heldForCheckCents: result.heldForCheckCents,
       settlementMethod: result.settlementMethod,
       policyRetainedAmountCents: result.policyRetainedAmountCents,
       stripeRefundId: refund.stripeRefundId ?? null,

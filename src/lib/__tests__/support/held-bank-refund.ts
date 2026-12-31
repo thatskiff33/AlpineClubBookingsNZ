@@ -128,6 +128,13 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         await resolveManualRefundTask({ taskId: task.id, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST);
       },
 
+      /** The officer closes the oldest open refund with one of the four reasons, and what they are told. */
+      async dismissOpenTask(reason: "raised-in-error" | "club-keeps") {
+        const { dismissHandBackWithReason } = await import("@/lib/manual-refund-task-dismiss-reason");
+        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, status: "OPEN" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+        return (await dismissHandBackWithReason({ taskId: task.id, reason, note: "Checked the bank account", handedBackInCash: null, actingMemberId: names.officerId }, CLUB_FORMAT_TEST)).message;
+      },
+
       /** Every note the app has queued for this booking, raised in the fake Xero and read back, in cents. */
       async raiseQueuedNotes(): Promise<number[]> {
         const raised: number[] = [];

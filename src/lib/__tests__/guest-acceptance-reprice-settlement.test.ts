@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
 
 // #5061 follow-up: no capture here is disputed; the edit's hold is proved in
 // `stripe-dispute-edit.realdb.test.ts`.
+// ALP-1230: no credit note stands beside these payments' rows.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   paymentDisputedCaptureCents: async () => ({ cents: 0, disputes: [] }),
@@ -210,6 +212,7 @@ function tx(loaded: ReturnType<typeof booking>) {
     },
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
     paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
+    refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
     manualRefundTask: {
       aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })),
       createMany: vi.fn(async () => ({ count: 1 })),

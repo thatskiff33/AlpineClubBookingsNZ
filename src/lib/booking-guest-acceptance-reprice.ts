@@ -151,6 +151,7 @@ export type GuestAcceptanceReprice =
       accountCreditAmountCents: number;
       /** ALP-1230 (`INV-PAY-194`): on hold while an officer checks a credit note. */
       heldForCheckCents: number;
+      refundCheckRaised: boolean;
       xeroRefundAmountCents: number;
       xeroAdditionalAmountCents: number;
       settlementMethod: "card" | "credit" | null;
@@ -319,6 +320,7 @@ export async function repriceBookingAfterGuestAcceptance(
       organiserChildRefund: null,
       accountCreditAmountCents: 0,
       heldForCheckCents: 0,
+      refundCheckRaised: false,
       xeroRefundAmountCents: 0,
       xeroAdditionalAmountCents: 0,
       settlementMethod: null,
@@ -520,6 +522,7 @@ export async function repriceBookingAfterGuestAcceptance(
       : null,
     accountCreditAmountCents: paymentImpact.accountCreditAmountCents,
     heldForCheckCents: paymentImpact.heldForCheckCents,
+    refundCheckRaised: paymentImpact.refundCheck !== null,
     xeroRefundAmountCents: paymentImpact.xeroRefundAmountCents,
     xeroAdditionalAmountCents: paymentImpact.xeroAdditionalAmountCents,
     settlementMethod: paymentImpact.settlementMethod,

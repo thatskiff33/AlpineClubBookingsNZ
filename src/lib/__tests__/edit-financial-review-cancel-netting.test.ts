@@ -475,6 +475,17 @@ describe("#3835 review: the cancellation's own frozen figures", () => {
     expect(store.bookingEvent.findFirst).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: ALP-1230 - the part the cancel put on hold is returned or promised too, so a review pays none of it again", async () => {
+    cancelledAt(20_000, 0, TIERS[0]!.rule);
+    Object.assign(snapshotOf(), { settledAmountCents: 5_000, heldRefund: { refundRequestId: "held_booking-1_1", cents: 15_000, notRetainedCents: 15_000 } });
+    await expect(owed()).resolves.toBe(0);
+    // At half the policy the cancellation is reproduced from both parts, never refused as unreadable.
+    cancelledAt(20_000, 0, TIERS[1]!.rule);
+    const wholeCents = snapshotOf().settledAmountCents as number;
+    Object.assign(snapshotOf(), { settledAmountCents: wholeCents - 3_000, heldRefund: { refundRequestId: "held_booking-1_1", cents: 3_000, notRetainedCents: 3_000 } });
+    await expect(owed()).resolves.toBe(TIERS[1]!.owedCents);
+  });
+
   it("MUTATION: counts siblings settled AFTER the cancel by the ids it froze, not by the clock", async () => {
     cancelledAt(20_000, 0, TIERS[1]!.rule);
     snapshotOf().completedReviewTaskIds = ["task-before"];

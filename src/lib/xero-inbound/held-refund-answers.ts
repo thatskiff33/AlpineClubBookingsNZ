@@ -5,13 +5,15 @@
  * state of what it raised, never copied, so the two cannot disagree:
  *
  * - a held refund request: approved is the same refund, declined a second one;
- * - a refund task that carried the check itself: paid is the same refund,
- *   dismissed a second one.
+ * - a refund task that carried the check itself: paid is the same refund. It is
+ *   a second one only where its dismissal said so and counted the note
+ *   (`secondRefundCountedAt`, `count-second-refund.ts`). Dismissed for any other
+ *   reason (the member declined it, say), nobody has answered.
  *
  * Reads only.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
-import { heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
+import { HELD_REFUND_REQUEST_ID_PREFIX, heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
 import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 
 type HeldRefundAnswerDb = Pick<Prisma.TransactionClient, "bookingEvent" | "refundRequest" | "manualRefundTask">;
@@ -23,9 +25,10 @@ export type HeldRefundAnswer = {
 };
 
 const REQUEST_ANSWER = { PENDING: "waiting", APPROVED: "same", REJECTED: "second" } as const;
-const TASK_ANSWER = { OPEN: "waiting", COMPLETED: "same", DISMISSED: "second" } as const;
+const TASK_ANSWER = { OPEN: "waiting", COMPLETED: "same", DISMISSED: "waiting" } as const;
+const ANSWER_ORDER = { waiting: 0, same: 1, second: 2 } as const;
 
-/** By Xero credit note id. A note asked about twice is answered by the later question. */
+/** By Xero credit note id. A note asked about twice is answered as soon as either question is. */
 export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: string): Promise<Map<string, HeldRefundAnswer>> {
   const markers = await db.bookingEvent.findMany({
     where: { bookingId, type: BookingEventType.CANCELLED, snapshot: { path: ["kind"], equals: BANK_REFUND_HELD_EVENT_KIND } },
@@ -42,12 +45,33 @@ export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: s
     ...requests.map(({ id, status }) => [id, REQUEST_ANSWER[status]] as const),
     ...tasks.map(({ id, status }) => [id, TASK_ANSWER[status]] as const),
   ]);
-  return new Map(
-    asked.flatMap(({ refundRequestId, manualRefundTaskId, notes }) => {
-      const answer = answers.get(refundRequestId ?? manualRefundTaskId ?? "") ?? "waiting";
-      return notes.map(({ creditNoteId, cents }) => [creditNoteId, { answer, cents }] as const);
-    }),
-  );
+  const byNote = new Map<string, HeldRefundAnswer>();
+  for (const { refundRequestId, manualRefundTaskId, notes, secondRefundCountedAt } of asked) {
+    const answer = secondRefundCountedAt ? "second" : (answers.get(refundRequestId ?? manualRefundTaskId ?? "") ?? "waiting");
+    for (const { creditNoteId, cents } of notes) {
+      const known = byNote.get(creditNoteId);
+      if (!known || ANSWER_ORDER[answer] >= ANSWER_ORDER[known.answer]) byNote.set(creditNoteId, { answer, cents });
+    }
+  }
+  return byNote;
+}
+
+/** The booking's held request still waiting for an answer: at most one, as a second is added to it. */
+export async function readWaitingHeldRequest(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string): Promise<{ requestId: string; cents: number } | null> {
+  const request = await db.refundRequest.findFirst({
+    where: { bookingId, status: "PENDING", id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } },
+    select: { id: true, requestedAmountCents: true },
+  });
+  return request && { requestId: request.id, cents: request.requestedAmountCents ?? 0 };
+}
+
+/** What a held request still waiting promises on a payment, for a cap on another refund; `exceptId` is the one being answered. */
+export async function waitingHeldRefundCents(db: Pick<Prisma.TransactionClient, "refundRequest">, paymentId: string, exceptId?: string): Promise<number> {
+  const waiting = await db.refundRequest.aggregate({
+    where: { booking: { payment: { id: paymentId } }, status: "PENDING", id: { startsWith: HELD_REFUND_REQUEST_ID_PREFIX, ...(exceptId ? { not: exceptId } : {}) } },
+    _sum: { requestedAmountCents: true },
+  });
+  return waiting._sum.requestedAmountCents ?? 0;
 }
 
 /** Where the booking's latest held refund request stands, for a page that holds none of its requests. */

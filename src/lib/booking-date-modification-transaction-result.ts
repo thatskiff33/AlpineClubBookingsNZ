@@ -52,7 +52,7 @@ export type DateModificationTransactionResult =
     paymentReference: string | null;
     xeroRefundAmountCents: number;
     appliedCreditGivenBackCents: number;
-    heldForCheckCents: number; // ALP-1230
+    heldForCheckCents: number; refundCheckRaised: boolean; // ALP-1230
     xeroAdditionalAmountCents: number;
     // F20 (#1887): the reprice landed the booking fully credit-covered and it
     // was auto-confirmed at $0, so the primary Xero invoice must be created.
@@ -69,6 +69,7 @@ export type DateModificationResponse = {
   accountCreditAmountCents: number;
   /** #3809: applied credit the reduction gave back, as account credit. */
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; // ALP-1230
   settlementMethod: BookingModificationSettlementMethod | null;
   policyRetainedAmountCents: number;
   additionalAmountCents: number;

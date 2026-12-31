@@ -317,6 +317,7 @@ export const BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE: ConnectionShape = {
   netChargeCents: true,
   unpaidAskOffsetCents: true,
   askLeftCents: true,
+  refundPartlyHeld: true,
   appliedCreditGiveBackCents: true,
   availableCreditCents: true,
   capacityAvailable: true,

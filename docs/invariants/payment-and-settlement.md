@@ -5804,31 +5804,32 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 **Related: `INV-PAY-117`**, **`INV-PAY-118`**, **`INV-PAY-126`**, **`INV-PAY-172`**, **`INV-PAY-189`**, **`INV-PAY-192`**.
 
 - **A live bank transfer's refunded total adds the refunds only its notes
-  record to those on its rows** (ALP-1230), never the larger of the two
+  record to those on its rows** (ALP-1230), never the larger
   (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`).
 - **Proved:** a live note naming no hand-back, recorded before any refund on
-  the rows was raised, or its cents above those refunds.
+  the rows or still on the refund list was raised, or its cents above those.
 - **Unclear:** one recorded since, up to those refunds, even where the app made
   that refund's own note; every note, where rows are unexplained or
-  [INV-PAY-192] doubts all. It never adds to the total until declined.
+  [INV-PAY-192] doubts all. It never adds to the total until answered second.
 - **Held, not paid**
   ([owner, 31 Dec 2026](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8243774427)):
   a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
-  would have paid, in its transaction. A later one adds to it. No other refund
-  is sized on it.
+  would have paid, off one reading. A later one adds to it.
+  No other refund is sized on it.
 - **Answered per note.** Approve: the same refund, paid as `INV-PAY-118`, for
-  the held amount only. Decline: a second refund; its live cents go onto the
-  payment.
+  the held amount only, by bank. Decline: a second refund, its live cents counted
+  once (`countSecondRefund`).
 - **An officer's own task** (organisation, organiser, cash settlement, dispute)
-  carries the check instead. Paid is the same refund; dismissed, a second.
-- **Officers get one email**, unmuteable, from the `bank_refund_held` marker.
-- **Members are told it is on hold** (`heldRefundSentence`), never retained,
-  "no refund applies" or their appeal.
-- Once CANCELLED, the rows carry the total: nothing is added or newly doubted.
+  carries the check. Paid is the same refund; only "Raised in error" says a
+  second, counted, any rest owed a new task.
+- **Officers get one unmuteable email**, from the `bank_refund_held` marker.
+- **Members are told it is on hold** (`heldRefundSentence`), never kept or an
+  appeal.
+- Once CANCELLED the rows carry the total: nothing is added or doubted.
 - `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`); no new key.
-- **Limits.** An answer can't be undone in the app. Bookings already cancelled
-  are not re-sized. A note set aside or resolved by hand with no link counts
-  nowhere here.
+- **Limits.** An answer can't be undone. Old cancellations are not
+  re-sized. A cancel that holds nothing asks nothing; the note's next sync counts
+  it. A note set aside, or resolved by hand with no link, counts nowhere.
 - Pinned by `bank-refund-beside-its-note.realdb.test.ts`,
   `note-only-beside-rows.test.ts`, `unproved-note-refund.test.ts`,
   `refunded-total-beside-its-note.test.ts`, `held-refund-money.test.ts`.
