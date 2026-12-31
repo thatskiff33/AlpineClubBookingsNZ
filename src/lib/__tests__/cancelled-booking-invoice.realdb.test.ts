@@ -220,6 +220,12 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     await h.nothingWaiting();
   }
 
+  /** What the late bank transfer rules say only this payment's refund notes record (ALP-1245, `INV-PAY-192`). */
+  const noteOnly = async () => {
+    const { readNoteOnlyRefunds } = await import("@/lib/xero-inbound/note-only-refunds");
+    return h.prisma.$transaction((tx) => readNoteOnlyRefunds(tx, h.PAYMENT));
+  };
+
   describe("nothing was paid", () => {
     it("MUTATION: its invoice failed, then it was cancelled: Retry raises and emails nothing, closes the operation and says why", async () => {
       await h.internetBankingBooking(20_000);
@@ -347,6 +353,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(h.noteCents()).toEqual(notes);
       expect(books()).toEqual({ bank: kept, income: kept });
+      // The card's own refund is on the invoice through its refund record, so the note-only reading must not hold it as well.
+      expect(await noteOnly()).toMatchObject({ cents: 0 });
       // The link says the invoice received the whole capture, so a refund of it is one a note may answer.
       expect((await invoiceRow()).requestPayload).toMatchObject({ primaryInvoiceBilledFee: { primaryInvoiceCashCents: 20_000, paymentIntentIdsRecordedAtLink: [INTENT], paymentIntentIdsRefundedAtBuild: [] } });
       expect(mail.asked).toEqual([]);
@@ -408,7 +416,24 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await retryInvoice();
       expect(invoices()).toMatchObject([{ totalCents: 20_000, amountDueCents: 0 }]);
       expect(h.noteCents()).toEqual([15_000]);
+      expect(await noteOnly()).toMatchObject({ cents: 0 });
       expect(books()).toEqual({ bank: 5_000, income: 5_000 });
+      await askingAgainAddsNothing();
+    });
+
+    it("beside what only a note records (ALP-1245): 50 dollars given back with a hand-made note and no card refund are on the invoice once, and the 150 kept is what Xero shows", async () => {
+      await failedThenCancelled(0);
+      const note = h.fake.createCreditNote("note-only", h.contact(), 5_000).creditNoteID;
+      h.fake.payCreditNote("note-only-refund", note, 5_000);
+      await h.prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: h.PAYMENT, xeroObjectType: "CREDIT_NOTE", xeroObjectId: note, xeroObjectNumber: "CN-HAND", role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "PAID", amountCents: 5_000 } } });
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000 } });
+      expect(await noteOnly()).toEqual({ cents: 5_000, doubt: null });
+      await retryInvoice();
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.paymentCents()).toEqual([5_000, 20_000]);
+      expect(books()).toEqual({ bank: 15_000, income: 15_000 });
+      expect(await noteOnly()).toEqual({ cents: 5_000, doubt: null });
+      expect(await tasks()).toEqual([]);
       await askingAgainAddsNothing();
     });
 
@@ -724,7 +749,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await invoiceRow()).toMatchObject({ status: "CANCELLED" });
     });
 
-    it("an older duplicate's refund stays off the invoice when the winning capture has its own refund", async () => {
+    it("MUTATION: an older duplicate's refund stays off the invoice when the winning capture has its own refund", async () => {
       const { buildDuplicateCaptureRefundRecoveryIdempotencyKey } = await import("@/lib/payment-recovery-keys");
       const { resolveRefundNoteEligibleCash } = await import("@/lib/refund-note-eligible-cash");
       await failedThenCancelled(75);
@@ -741,7 +766,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(books()).toEqual({ bank: 5_000, income: 5_000 });
     });
 
-    it("a refund of a separately recorded late capture adds no money to the first invoice", async () => {
+    it("MUTATION: a refund of a separately recorded late capture adds no money to the first invoice", async () => {
       const { KEPT_LATE_CAPTURE_INVOICE_ROLE } = await import("@/lib/late-capture-kept-xero-rules");
       const { cardMoneyForCancelledBooking } = await import("@/lib/xero-cancelled-booking-invoice");
       const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");

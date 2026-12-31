@@ -254,7 +254,8 @@ while the member was looking at the pay step. Any booking held in
 `AWAITING_REVIEW -> PAYMENT_PENDING` release instead — a transition only the
 officer review route (`/api/admin/bookings/[id]/review`) writes, since every
 edit door refuses `AWAITING_REVIEW` (#3500, `INV-MOD-013`); that release path claims
-capacity before it settles, honouring a persisted capacity override (#1771),
+capacity before it settles (`checkBedsForPayment`: a booking whose beds are
+already its own may pay on a full lodge, #1771, ALP-1288),
 and refuses with a 409 (election intact, nothing charged) when the beds are
 gone. `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
@@ -333,8 +334,8 @@ Admin capacity hold interaction (#1764): Hold is admin-only
 PAYMENT_PENDING booking that does not already hold capacity, taken under the
 per-lodge advisory lock with a capacity re-check (409 CAPACITY_EXCEEDED unless
 an explicit overbook is confirmed, mirroring force-confirm). Unhold (`DELETE`
-on the same route) releases the beds and is refused (409) once the booking
-holds capacity naturally — releasing a paid/confirmed booking's capacity stays
+on the same route) takes the same lock, releases the beds and is refused (409)
+once the booking holds capacity naturally — releasing a paid/confirmed booking's capacity stays
 impossible. A natural transition (payment success -> PAID etc.) needs no hold
 handshake: the filter's clauses are OR'd, so capacity is counted exactly once
 and the hold record simply becomes inert; if a settlement failure later
@@ -350,8 +351,10 @@ booking can no longer bump it. One deliberate exception (owner-ratified, #1317):
 an accepted-but-unpaid hold is NOT protected against a *capacity reduction* — if
 an admin lowers the lodge capacity for those nights below what is booked, the
 `cron-confirm-pending` job bumps/cancels the still-unpaid hold at its hold
-deadline (no charge). Only an admin capacity cut can reclaim the bed; competing
-member bookings still cannot. The admin "Confirm pending guests" override is
+deadline (no charge). While it is `PENDING`, only an admin capacity cut can
+reclaim the bed; competing member bookings, and a party an officer lets in over
+capacity, cannot (`bedsLostToCapacityCut`, ALP-1288). Releasing one parked for
+review asks again (`INV-MOD-013`). The admin "Confirm pending guests" override is
 hidden, and refused with a 409, on such a booking when money is owed and there is
 no saved card: its beds are already held, and the override would release them
 (ALP-1255). Otherwise the override
@@ -1456,9 +1459,10 @@ values).
 only when the override fires, never cleared on cancel). The payment-time and
 settlement capacity re-checks — `markBookingPaymentSucceeded`, payment links,
 `cron-confirm-pending`, `charge-saved-method`, `switch-to-internet-banking`, the
-Internet Banking invoice-paid reconcile, and group settlement — now consult
-`bookingHasCapacityOverride` and, when set, settle/advance the booking to its
-correct terminal state (PAID / CONFIRMED / payment proceeds) instead of
+Internet Banking invoice-paid reconcile, and group settlement — ask
+`checkBedsForPayment` and, when the stamp is set or the booking holds its beds
+([ALP-1288](CAPACITY_MODEL.md#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288)),
+settle/advance the booking to its correct terminal state (PAID / CONFIRMED / payment proceeds) instead of
 cancelling+refunding, 409ing, or bumping it. Previously a *priced* overridden
 booking self-destructed when payment landed over capacity; $0/credit-covered
 overridden creates settled at create time and were never affected. The
@@ -2509,6 +2513,8 @@ cash = the invoice's cash, less each task closed as never arrived whose recorded
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
   + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
+  + each refund only its Xero credit note records (ALP-1245, `INV-PAY-192`), or, where the receipts answer, only its
+    cents above them; the first late transfer itself is sized less the same cents
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
@@ -2527,6 +2533,9 @@ already dealt with = what was credited or handed back as late, or, when an earli
   cash that rests on a task closed as raised in error, and one of that task's payments is gone or none was recorded
   -> no task for that part; the same marker under its second reason, once until the invoice lists a payment
      no notice listed (or, unlisted, a higher total)
+  such a refund took some of the new cash, or one cannot be proved
+  -> the task for what is left (not proved: at most the new cash), or none; the same marker under its third reason,
+     once per payment, reason and cents
 ```
 
 **A late transfer's task closed as "The money never arrived"** (ALP-1136,
@@ -6181,7 +6190,7 @@ a booking's own invoice, answered (ALP-1294) -> still RUNNING, the invoice named
   still naming it, and its next run links that invoice and sends none. The id not
   written -> FAILED, XERO_WRITE_UNANSWERED, before any payment or email
 a booking's own invoice, the booking cancelled before it was sent and nothing
-  captured settled by the cancel (`INV-PAY-192`) -> CANCELLED
+  captured settled by the cancel (`INV-PAY-193`) -> CANCELLED
   (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the

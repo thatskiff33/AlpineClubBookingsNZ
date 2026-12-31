@@ -42,8 +42,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - It is a SIBLING ENTRY POINT into the one settlement body in
   `payment-reconciliation.ts`, not a second settlement path: it executes the
   same lock ordering, the same post-lock re-read, the same
-  `checkCapacityForGuestRanges` with its #1771 persisted-override carve-out,
-  the same status-fenced PAID claim, the same bed reconciliation and the same
+  bed check (`checkBedsForPayment`, `INV-LOCKOUT-042`), the same status-fenced
+  PAID claim, the same bed reconciliation and the same
   durable `MEMBER_PAID` / `NON_MEMBER_CONFIRMED` event. It composes a THIRD
   lock tier (global → per-lodge → MEMBER-CREDIT) and derives the settlement
   amount itself: no client-supplied amount is ever accepted, and the mirror
@@ -950,7 +950,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
-  not backfilled. Uninvoiced at cancel: `INV-PAY-192`.
+  not backfilled. Uninvoiced at cancel: `INV-PAY-193`.
 
 ## INV-PAY-106
 
@@ -992,7 +992,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
-(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-192`**.
+(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-193`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -1365,10 +1365,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   transaction, alerting once.
 - **Cash arriving AFTER a mint, or after an organisation's hand-back, never
   credits automatically, and is owed once** (ALP-1117,
-  `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
-  holds beyond the other bookings' credits and what this cancellation already
+  `oweLaterCashAfterCancel`). Once its cash reads in full, what it
+  holds beyond other bookings' credits and what this cancellation already
   credited or handed back ([INV-PAY-184] when neither, [INV-PAY-188] once
-  closed) raises one hand-back task,
+  closed, [INV-PAY-192] noted) raises one hand-back task,
   keyed on the payment and that cash total, and a further PRIMARY receipt. Never sized from the payment's own amount
   (`later-cash-after-cancel.realdb.test.ts`).
 - Cash-classified evidence that quantifies to zero on a never-settled payment
@@ -1379,7 +1379,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-184
 
 **Related: `INV-PAY-025`** (what a later transfer raises), **`INV-PAY-107`**,
-**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**.
+**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**, **`INV-PAY-192`**.
 
 - **Money that reaches a cancelled booking's invoice after a cancel that settled
   an earlier transfer is owed back once** (ALP-1131). With no late credit or
@@ -1412,7 +1412,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 ## INV-PAY-188
 
-**Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**.
+**Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**, **`INV-PAY-192`**.
 
 - **A closed late-transfer task stands only for its own Xero payments**
   (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only) and its
@@ -5657,7 +5657,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026, option C), without a second officer: Finance edit, fresh sign-in, a
@@ -5689,7 +5689,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **Recount after commit** (`reconcileHandMadeNoteAfterRecording`); a late
   void still applies. `retirementUndone.recountOwed` lets a retry finish.
   Card cash never changes; account-credit
-  notes are excluded.
+  notes excluded.
 - Pinned by `xero-refund-note-undo-retirement.test.ts`,
   `xero-refund-note-undo-retirement.realdb.test.ts` and
   `xero-refund-note-undo-retirement-route.test.ts`.
@@ -5734,6 +5734,39 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `dead-card-refunds-panel.test.tsx`.
 
 ## INV-PAY-192
+
+**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**.
+
+- **Count refunds recorded only by Xero notes once** when sizing late transfers
+  on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
+- **What counts:** the payment's live `REFUND_CREDIT_NOTE` notes, and those
+  resolved by hand, that name no hand-back (`namesNoHandBack`). Never a
+  correction, account credit or a card refund's note.
+- **The first late transfer** is credited or owed less those cents, never below
+  zero; its alert gives the sum. Other
+  bookings there leave those cents out too (`cashOfOtherBookings`).
+- **A later one** adds them to what was dealt with. With no late credit or task
+  on record the receipts hold them, so only cents above come off.
+- **Not proved, never guessed** (`doubt`): a released hold's old clearing note, a
+  hand-back no note names (completed, or open when the note was made; never an
+  edit's), a card refund beside it, a retired, voided or set-aside note, no readable amount, an
+  edit's own refund note, a dismissed task that with the note exceeds the
+  receipts (counted once). A later transfer
+  then raises at most unreceipted cash.
+- **Officers are told of what is left out**, once per payment, reason and cents,
+  by `ib_late_cash_unproved`'s third reason (`noteRefund`), never
+  [INV-PAY-184]'s; else the alert, or [INV-PAY-184]'s notice, names the doubt. No
+  task is zero or negative.
+- **No re-sizing:** raised tasks stand; the next transfer raises what they leave.
+- Reads only, under the settle's locks (`INV-LOCK-001` to `INV-LOCK-003`).
+- **Limits.** With no amount read, a first transfer beside an old clearing note
+  still loses its cents. A doubted note beside a readable first transfer takes
+  nothing off; another booking's is ignored. An older server misreads the third
+  reason.
+- Pinned by `later-cash-note-only-refund.realdb.test.ts`,
+  `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
+
+## INV-PAY-193
 
 **Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`** (its
 decision), **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one

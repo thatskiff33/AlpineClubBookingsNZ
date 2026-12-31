@@ -3362,8 +3362,9 @@ Both arms of that transaction take both booking-tier locks. The DRAFT arm
 capacity-checks (DRAFT-scoped exemption: a DRAFT can never carry a persisted
 override) and claims `DRAFT -> PAYMENT_PENDING` with a status-guarded
 `updateMany`. The already-`PAYMENT_PENDING` arm — an admin-released
-`AWAITING_REVIEW` booking — re-checks capacity too and honours a persisted
-override (#1771), which that arm CAN carry: it may settle the booking at $0
+`AWAITING_REVIEW` booking — re-checks capacity too (`checkBedsForPayment`) and
+lets a booking whose beds are already its own pay on a full lodge (#1771,
+ALP-1288), which on that arm it CAN be: it may settle the booking at $0
 below, and a settle without a capacity claim is exactly what the other settle
 paths refuse to do. On a capacity refusal it 409s; nothing was charged, so
 nothing is cancelled or refunded.
@@ -8437,9 +8438,10 @@ and one opened between the read and the write keeps them too. Every door that op
 or answers a review takes `lock(1)`, as this cancel does, so that is a second guard;
 the race runs in `group-clean-up-open-review.realdb.test.ts`. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
 cancelled between its read and its write answers 409 and is not audited, and one that
-reads the booking already cancelled is refused there. Releasing a hold takes no
-advisory lock, because freeing beds cannot overbook. Its `updateMany` requires the
-status and hold it read on a booking not deleted, so a payment or settle that saves
+reads the booking already cancelled is refused there. Releasing a hold takes the
+lodge key too, [for the payment doors' sake](#releasing-an-officers-hold-as-a-payment-arrives-alp-1288);
+against the reaper it is again the row that orders them. Its `updateMany` requires the
+status and hold it read on a booking not deleted, so a cancel that saves
 first makes it answer 409, with no audit row (ALP-1195). A settlement release
 clears no hold and acts on CONFIRMED children, whom the hold route refuses. Both
 orders run in `group-clean-up-capacity-hold-race.realdb.test.ts`. Two
@@ -8577,6 +8579,43 @@ and pairing rewrites with proven held guest ids after naming shifts request
 positions. Missing or inconsistent accepted snapshots refuse conversion before
 effects. Provider calls are outside
 these transactions.
+
+### Releasing an officer's hold as a payment arrives (ALP-1288)
+
+A payment door lets a booking pay on a full lodge because of the beds it holds
+(`checkBedsForPayment`), and it reads that hold under the lodge's capacity key.
+So everything that takes the beds away from a live booking must be ordered
+against that read:
+
+- **The officer's release** (`DELETE .../capacity-hold`) reads the immutable
+  `lodgeId`, takes `acquireLodgeCapacityLock` alone, then reads the booking and
+  writes with its guarded `updateMany`. It moves no money and no lifecycle, so it
+  does not take `lock(1)` (`INV-LOCK-001`); the doors that do take it first
+  (`INV-LOCK-002`), so the two cannot deadlock. A release that commits first is
+  seen by the door: on a full lodge the payment is refused, or given back (unless
+  the booking is also stamped as let in over capacity, which a release leaves). A
+  payment that commits first makes the release answer 409, unaudited. Without
+  the key the door could read the hold, wait on the row, and pay a booking whose
+  release had already been given and audited.
+- **An officer placing a hold** (`POST .../capacity-hold`), which may stamp the
+  booking as let in over capacity, takes the lodge key alone as well.
+- **Every other writer** that ends a booking, sends it back to an earlier status,
+  or edits its nights or its over-capacity stamp (the cancels, return to
+  waitlist, the bank-transfer hold expiry, a released saved-card claim, a
+  reversed manual payment, the edits) takes `lock(1)`, then the lodge key, before
+  it writes the booking.
+- **A settlement release** (`releaseConfirmedChildrenInTx`) takes `lock(1)`, then
+  each joiner's lodge key, and reads after both.
+- **The group clean-up's cancel** takes `lock(1)` only, so it can cancel a joiner
+  while a payment link, which counts beds under the lodge key only, still reads
+  the hold. No money can follow: the link attaches its new card payment under
+  `lock(1)` (`attachMintedCardIntent`), re-reads the status, and refuses and
+  cancels it. The doors that settle take `lock(1)` themselves.
+
+`held-booking-pays-when-overbooked.realdb.test.ts` races the officer's release
+against a card payment, a bank transfer, "record as paid" and a group settle in
+both orders, and the clean-up against the link in the order that could go wrong.
+The settlement release is proved in sequence, not raced.
 
 ### Provisional reservations for held policy-exception requests (#2365)
 
@@ -11268,6 +11307,30 @@ against the matrix. No advisory key is added, and no order changes
   after the commit by the marker's own claim, one conditional write and no lock
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
+- **The same settle, beside a refund only its Xero note records** (ALP-1245,
+  `INV-PAY-192`). No key, order or row lock is added. Under the locks above
+  `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
+  completed and open tasks, its card refunds and its edits' notes, all plainly. An undo of
+  a retirement, a hand-back's close, an answer recorded by hand and a cancel hold
+  `lock(1)`; a void of the payment's refund note, and the record of a note the app
+  has just made, take the `Payment` row. Each is seen whole or not at all. Other
+  link writes take neither: an inbound reading of a live note, a completion
+  written again, the nightly link cleanup. One can switch a link on or off beside
+  the settle, so the reader counts a note it knows by id from its first read only, and a link
+  that is off without a void is a doubt, never dropped. One that commits just
+  after the read is missed as if the settle had finished first; a task raised by
+  then is not re-sized, and only the next transfer counts it. The settle may write the notice
+  marker as well as a task, in the same transaction; two deliveries queue on
+  `lock(1)` and the second finds the first's. It reads the refund notes of other
+  payments on the invoice too (`cashOfOtherBookings`), whose `Payment` rows it does
+  not hold: a void there is one link write, seen or not.
+  While a deploy runs both versions, or after a rollback, an old server does not
+  know the marker's third reason. It takes such a notice for `INV-PAY-184`'s, so
+  it raises no task for that payment and tells the officers of the cash instead.
+  If it sends the notice, the email says no task was raised and gives the cash
+  above the receipts. Its readers of a booking's CANCELLED events do not leave
+  the new reason out until the new version answers. An old server's own later
+  task, sized without the refund, stands and is not re-sized.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

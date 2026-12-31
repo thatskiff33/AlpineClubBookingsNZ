@@ -775,7 +775,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       // The locked read carries the card columns.
       expect(mockBookingFindUnique).toHaveBeenCalledWith({
         where: { id: "booking-1" },
-        include: { guests: { include: { nights: true } }, payment: true },
+        include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
       });
       expect(mockPaymentTransactionCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({ paymentMethodId: "pm_replaced" }),
@@ -1223,15 +1223,15 @@ describe("POST /api/payments/charge-saved-method", () => {
     );
   });
 
-  // #1771 — a booking deliberately admitted over the ceiling by an admin carries
-  // a persisted capacityOverriddenAt marker. The saved-card preflight must NOT
-  // 409 it: the charge proceeds (and markBookingPaymentSucceeded, which honours
-  // the same override, settles it).
-  it("charges an over-capacity booking with a persisted capacity override instead of 409ing (#1771)", async () => {
+  // #1771, ALP-1288 — a booking an officer let in over capacity, or an approved
+  // request still holding its beds, is charged on a full lodge, not refused.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: new Date("2026-06-01"), capacityOverriddenByMemberId: "admin-1" }],
+    ["holding its beds as an approved request", { originBookingRequest: { id: "request-1" } }],
+  ])("charges a booking on a full lodge when it is one %s", async (_which, keepsBeds) => {
     mockBookingFindUnique.mockResolvedValue(
       makeBooking({
-        capacityOverriddenAt: new Date("2026-06-01"),
-        capacityOverriddenByMemberId: "admin-1",
+        ...keepsBeds,
         guests: [{ id: "guest-1", stayStart: new Date("2026-07-10"), stayEnd: new Date("2026-07-12") }],
       }),
     );

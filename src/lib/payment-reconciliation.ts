@@ -38,7 +38,8 @@ import { RefusedCardRefundError, type RefundAttempt } from "@/lib/refused-card-r
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { alertCaptureKeptWithoutRecordedSettler, judgeCaptureOnPaidBooking, recordNewCaptureAlertOwed } from "@/lib/duplicate-capture-guard";
 import { CLEAR_SETTLING_TRANSACTION, findSettlingInternetBankingTransactionId, recordSettlingTransaction } from "@/lib/payment-settler";
-import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { findAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import {
   deriveBookingAppliedCreditCents,
@@ -77,7 +78,6 @@ import { supersededMachineryOwnsCapture } from "@/lib/superseded-capture-ownersh
 import { reportSupersededCaptureRefused } from "@/lib/superseded-capture-refusal";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import {
-  bookingHasCapacityOverride,
   isPaidLikeBookingStatus,
   RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
   RELEASE_WHOLE_LODGE_HOLD_UPDATE,
@@ -491,7 +491,7 @@ async function prepareManualSettlement(
 /**
  * The ONE booking-settlement body (#2262 guard 1). Both the Stripe capture and
  * the admin's manual cash settlement execute it, so the lock ordering, the
- * post-lock re-read, the capacity check with its #1771 override carve-out, the
+ * post-lock re-read, the bed check (`checkBedsForPayment`), the
  * status-fenced PAID claim and the bed reconciliation are literally the same
  * lines for both — there is no sibling path that can drift.
  *
@@ -549,6 +549,7 @@ async function settleBookingPaymentInTransaction(
         organisation: { select: { name: true, email: true } },
         // #3750: a change fee recorded on the payment is part of the worth.
         payment: { select: { changeFeeCents: true } },
+        originBookingRequest: { select: { id: true } },
       },
     });
 
@@ -896,47 +897,8 @@ async function settleBookingPaymentInTransaction(
       throw new Error("Payment amount does not match booking total");
     }
 
-    const capacity = await checkCapacityForGuestRanges(
-      bookingLodgeId,
-      booking.checkIn,
-      booking.checkOut,
-      booking.guests,
-      booking.id,
-      tx
-    );
-
-    // Since #737/#738 a PENDING booking holds no capacity, so there is no
-    // synchronous bump that could free a real bed. An all-member booking that
-    // does not fit against committed bookings is cancelled-and-refunded here,
-    // never bumped into a full lodge (issue #738, carried over from R1). The
-    // non-member portion of a mixed party is now its own provisional booking.
-    if (!capacity.available && bookingHasCapacityOverride(booking)) {
-      // Persisted capacity override (#1771): this booking was deliberately
-      // admitted above the ceiling by an admin. Settle it instead of cancelling
-      // — fall through to the PAID update below.
-      //
-      // Whole-lodge hold (ADR-001, issue #118) is DELIBERATELY not enforced on
-      // this settle path (and the other persisted-override settlements: cron-
-      // confirm-pending, switch-to-internet-banking, charge-saved-method,
-      // payment-link, xero-inbound invoice-paid-effects, group-settlement).
-      // Those settle a PRE-EXISTING overridden booking; a hold may have been
-      // placed over it AFTERWARDS. Per ADR-001 decision 1 (conflicts are
-      // allowed, surfaced, and manually resolved — no auto-displacement/refusal)
-      // an already-admitted booking is not a "new admission", so auto-refusing
-      // it here would contradict decision 1. The hold blocks only NEW admissions
-      // (decision 5), enforced at the admission choke points (booking-create,
-      // date/modify-plan, and the admin allowOverbook routes force-confirm /
-      // confirm-pending-guests / capacity-hold).
-      logger.info(
-        { bookingId: booking.id },
-        "Settling an over-capacity booking with a persisted capacity override (#1771); skipping the capacity cancel"
-      );
-    }
-    if (
-      !capacity.available &&
-      !bookingHasCapacityOverride(booking) &&
-      isOfficerSettlement(settlement)
-    ) {
+    const { mayPay } = await checkBedsForPayment(tx, bookingLodgeId, booking);
+    if (!mayPay && isOfficerSettlement(settlement)) {
       // B5 (#2262), owner-decided 28 Jul: REFUSE, do not mirror the Stripe
       // path's cancel-and-refund. No in-system money fact exists yet — the
       // transaction throws, nothing is written, and the admin still holds the
@@ -951,8 +913,7 @@ async function settleBookingPaymentInTransaction(
       );
     }
     if (
-      !capacity.available &&
-      !bookingHasCapacityOverride(booking) &&
+      !mayPay &&
       settlement.kind === "stripe"
     ) {
       const { paymentIntentId, amountCents } = settlement;
@@ -969,9 +930,8 @@ async function settleBookingPaymentInTransaction(
           ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
           // Best-effort field clearing (#177): this settlement capacity-cancel
           // has no per-booking audit context, so it mirrors the capacity-hold
-          // sibling — clear the stale hold, no released audit. NB this is the
-          // NON-override branch; the documented decision-1 carve-out settlement
-          // (the override branch above) is untouched.
+          // sibling — clear the stale hold, no released audit. A booking whose
+          // beds are its own never gets here (`checkBedsForPayment`).
           ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
         },
       });
@@ -2063,7 +2023,7 @@ export async function settleBookingByDeposit({
  *
  * A SIBLING ENTRY POINT into the settlement core above, not a second settlement
  * path: it executes the same lock ordering, the same post-lock re-read, the
- * same capacity check with its #1771 override carve-out, the same status-fenced
+ * same bed check (`checkBedsForPayment`), the same status-fenced
  * PAID claim and the same bed reconciliation as a Stripe capture, diverging only
  * where a Stripe intent id is intrinsically involved.
  *

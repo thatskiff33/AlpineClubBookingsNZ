@@ -294,7 +294,17 @@ member is told the club will arrange their refund.
    for the same transfer. Refunds raised on that payment afterwards can be refused
    too, even one that is owed. Check the bank statement and follow the message; it
    may send you to the treasurer (ALP-1136).
-   This applies to every hand-back the club pays by bank transfer or in cash:
+   When a bank transfer arrives after a cancellation, the app takes off any refund
+   it knows only from its Xero credit note, so the same money does not go back
+   twice (ALP-1245). If it can't tell whether such a refund was really paid, the
+   task is for the new transfer's own money at most, and an email, *Money on a
+   cancelled booking's invoice*, asks you to check the rest. Tasks raised before
+   that change keep their old amount: before paying one for a later transfer,
+   start with the bank transfer money received and take off the refunds already
+   sent, the account credit already given and anything the club kept under its
+   policy, counting each once. If the task is for more than what is left, return
+   only what is left.
+   The reasons above apply to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund
    shortfall's part to check can still be dismissed, once you have confirmed

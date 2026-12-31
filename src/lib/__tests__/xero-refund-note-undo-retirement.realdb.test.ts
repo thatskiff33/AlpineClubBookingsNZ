@@ -2071,6 +2071,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       const email = await import("@/lib/email");
       vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(undefined as never);
       vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+      vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
       await db.organisation.create({ data: { id: ORGANISATION_ID, name: "Race 5678 School", email: `${ORGANISATION_ID}@example.invalid` } });
       await db.booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID } });
     });
@@ -2140,20 +2141,93 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await unpaid();
       await deliver([PAID]);
       const [first] = await items();
-      // Raised before the retirement (the frozen clock gives both one time), and for the $80 left, so only the sum is asked.
-      await db.manualRefundTask.update({ where: { id: first.id }, data: { amountCents: PAID - REFUND, createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+      // The app sizes it for the $80 the note leaves (ALP-1245).
+      expect(first).toMatchObject({ status: "OPEN", amountCents: PAID - REFUND });
+      // Raised before the retirement (the frozen clock gives both one time), so only the sum is asked.
+      await db.manualRefundTask.update({ where: { id: first.id }, data: { createdAt: new Date("2026-06-15T00:00:00.000Z") } });
       await retireAgainstDemo(noteId);
       await connectClub();
       await deliver([PAID, 50_00]);
       const later = (await items())[1];
       expect(later).toMatchObject({ status: "OPEN", amountCents: 50_00 });
-      expect(await books()).toMatchObject({ refunded: 0, detail: 0 });
+      // The first transfer's settle wrote the $120 to the receipt beside its $80 item, so a retirement leaves it there.
+      expect(await books()).toMatchObject({ refunded: REFUND, detail: REFUND, noted: 0 });
       // The second transfer raised what was paid to $250.00, so $120.00 + $80.00 + $50.00 fits to the cent.
       await undoLink(noteId);
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
       expect(await taskStatus(later.id)).toBe("OPEN");
       await markPaid(later.id);
       expect(await items()).toMatchObject([{ status: "OPEN" }, { status: "COMPLETED", amountCents: 50_00 }]);
+    });
+
+    /** ALP-1245 (`INV-PAY-192`): the $80 item from a first transfer nobody could read, and the note retired since. */
+    async function firstTransferThenRetired(): Promise<string> {
+      const noteId = await knownFromItsNote();
+      await undoLink(noteId);
+      await unpaid();
+      await deliver([null]);
+      const [first] = await items();
+      expect(first).toMatchObject({ status: "OPEN", amountCents: PAID - REFUND });
+      await db.manualRefundTask.update({ where: { id: first.id }, data: { createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+      await retireAgainstDemo(noteId);
+      await connectClub();
+      return noteId;
+    }
+    /** What the officers are told beside a refund only its note records: why, and how much. */
+    const told = async () => (await db.bookingEvent.findMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: "ib_late_cash_unproved" } }, select: { amountCents: true, snapshot: true } }))
+      .map((row) => ({ cents: row.amountCents, why: (row.snapshot as { noteRefund?: { reason: string } }).noteRefund?.reason }));
+    const amounts = async () => (await items()).map((item) => item.amountCents ?? 0).sort((a, b) => a - b);
+
+    it("MUTATION (retired, later transfer, undone): the second transfer owes its own $50, officers hear once of the $120 in doubt, and the undo leaves both as they are", async () => {
+      const noteId = await firstTransferThenRetired();
+      await deliver([PAID, 50_00]);
+      await deliver([PAID, 50_00]);
+      expect(await amounts()).toEqual([50_00, PAID - REFUND]);
+      expect(await told()).toEqual([{ cents: REFUND, why: "retired" }]);
+      await undoLink(noteId);
+      await deliver([PAID, 50_00]);
+      expect(await amounts()).toEqual([50_00, PAID - REFUND]);
+      expect(await told()).toHaveLength(1);
+      // $120.00 + $80.00 + $50.00 on $250.00 received.
+      expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
+    });
+
+    /** `first` stopped at the Payment row with `lock(1)` taken, `second` queued behind it, then both let go. */
+    async function queued(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const blocked = (count: number) => vi.waitFor(async () => {
+        const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+        expect(Number(waiting)).toBeGreaterThanOrEqual(count);
+      }, { timeout: 15_000, interval: 50 });
+      let locked = () => {};
+      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      const holding = rivalDb.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`; locked(); await held; }, { timeout: 60_000 });
+      await Promise.race([ready, holding]);
+      const runs: Array<Promise<unknown>> = [];
+      try {
+        for (const [index, run] of [first, second].entries()) {
+          const started = run();
+          started.catch(() => undefined);
+          runs.push(started);
+          await blocked(index + 1);
+        }
+      } finally {
+        release();
+        await holding;
+      }
+      await Promise.all(runs);
+    }
+
+    it.each(["the transfer first", "the undo first"] as const)("MUTATION (undo queued beside a later transfer, %s): one item for 50 dollars, and 250 in all", async (order) => {
+      const noteId = await firstTransferThenRetired();
+      const [transfer, undone] = [() => deliver([PAID, 50_00]), () => undoLink(noteId)];
+      if (order === "the transfer first") await queued(transfer, undone);
+      else await queued(undone, transfer);
+      expect(await told()).toEqual(order === "the transfer first" ? [{ cents: REFUND, why: "retired" }] : []);
+      await deliver([PAID, 50_00]);
+      expect(await amounts()).toEqual([50_00, PAID - REFUND]);
+      expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
     });
   });
 

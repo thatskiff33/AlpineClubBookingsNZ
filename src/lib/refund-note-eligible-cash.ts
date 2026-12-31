@@ -64,6 +64,7 @@ export interface RefundNoteEligibleCash {
   evidence: StripeCashRefundEvidence;
   /** Cash refunds of late captures the app never recorded in Xero, or above what it recorded: no note answers them. */
   lateCaptureExcludedCents: number;
+  /** ALP-1294: the rest of their refunds, which notes on those captures' own receipts answer: part of `eligibleCashCents`, never of the booking invoice's money. */
   lateCaptureEligibleCents: number;
   /** #4322: cash refunds of card captures the booking's invoice never received: no note answers them. */
   neverReceivedExcludedCents: number;

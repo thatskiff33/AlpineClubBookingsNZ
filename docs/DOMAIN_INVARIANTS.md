@@ -426,8 +426,9 @@ Prefix `INV-PAY`.
 | `INV-PAY-186` | A card refund the payment's other refunds already cover is held |
 | `INV-PAY-187` | A grant's duplicate clears by ordinary or named deduction, or approved mark |
 | `INV-PAY-189` | Finance undoes a mistaken refund-note retirement without another payout or note |
-| `INV-PAY-192` | A cancelled booking with no invoice gets one only for settled money |
+| `INV-PAY-193` | A cancelled booking with no invoice gets one only for settled money |
 | `INV-PAY-190` | An officer's answer sends only what a hand-made refund left owed |
+| `INV-PAY-192` | A refund only its Xero note records counts once |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

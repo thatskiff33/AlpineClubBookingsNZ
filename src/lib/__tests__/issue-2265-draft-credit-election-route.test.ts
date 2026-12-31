@@ -532,12 +532,17 @@ describe("#2265 the pay step honours the election made when the draft was saved"
     expect(memberBalance()).toBe(20_000);
   });
 
-  it("settles an over-capacity booking that carries a persisted override", async () => {
+  // #1771, ALP-1288: its beds are already its own, so a full lodge does not
+  // refuse the settle.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: new Date("2026-07-01") }],
+    ["whose beds an officer is holding", { adminCapacityHoldAt: new Date("2026-07-01") }],
+  ])("settles on a full lodge for a booking %s", async (_which, keepsBeds) => {
     const live = arrangeDraft(
       {
         ...makeDraft(PRICE_CENTS),
         status: "PAYMENT_PENDING",
-        capacityOverriddenAt: new Date("2026-07-01"),
+        ...keepsBeds,
       } as ReturnType<typeof makeDraft>,
       20_000,
     );
@@ -549,8 +554,6 @@ describe("#2265 the pay step honours the election made when the draft was saved"
     const res = await createPaymentIntentRoute(payRequest());
     const data = await res.json();
 
-    // #1771: an admin deliberately admitted this booking above the ceiling, so
-    // a payment-time re-check must settle it, not refuse it.
     expect(res.status).toBe(200);
     expect(data.alreadyPaid).toBe(true);
     expect(live.status).toBe("PAID");

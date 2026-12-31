@@ -107,6 +107,12 @@ type CardPayment = { id: string; bookingId: string; amountCents: number; refunde
  * refund no note will answer stays off the invoice's payment instead: one held
  * for an officer, one they said needs none, or one of money the invoice never
  * received.
+ *
+ * Read from the card's own refund records, through the one gap reader, and never
+ * from what the notes say: a refund whose note is still to come counts too.
+ * `readNoteOnlyRefunds` (`INV-PAY-192`) answers the other question, what a bank
+ * transfer gave back that ONLY a note records, and proves no cents beside a card
+ * refund. So the two never add the same refund.
  */
 async function refundsCarriedByOwnNote(payment: CardPayment) {
   if (payment.refundedAmountCents <= 0) return { carriedCents: 0, neverReceived: new Set<string>() };
