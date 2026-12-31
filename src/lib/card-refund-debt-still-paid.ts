@@ -120,7 +120,8 @@ export function openSliceMadeFor(
 /**
  * ALP-1286: the open row that already owes what this refund of the app's own was made for, raised when the refund a bank close had counted
  * on that slice failed first (`readFailedAfterAnswer`). The app can record its own only after that: the slice is then marked with it, or
- * with nothing, and its failure owes nothing more. Null where any slice it could have been made for is not owed so. `filled`: the slice it
+ * with nothing, and its failure owes nothing more. A row that does not say which debt it owes (`carriedDebt`) is only believed where its maker
+ * has one slice of that charge and amount: of several, it may owe another. Null where any slice it could have been made for is not owed so. `filled`: the slice it
  * reads as paying, which says which it was made for where its sender has several alike.
  */
 export function rowOwingSliceCountedAtClose(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }, filled: { operationId: string; sliceIndex: number } | null): Row | null {
@@ -128,7 +129,8 @@ export function rowOwingSliceCountedAtClose(payment: Payment, senderIds: readonl
   const paid = fits.filter(({ row, sliceIndex }) => row.id === filled?.operationId && sliceIndex === filled.sliceIndex);
   const owing = (paid.length > 0 ? paid : fits).map(({ row, slice }) => {
     if (isOpen(row) || (slice?.madeRefundId ?? refund.id) !== refund.id) return undefined;
-    const isOwedBy = (owed: RefundAllocationSlice) => slice === null || (owed.carriedDebt === undefined ? sameCardDebt(owed, slice) : owed.carriedDebt === raisedDebtKey(row.idempotencyKey, slice));
+    const isOnlyOne = slice !== null && planSlices(row).filter((each) => sameCardDebt(each.slice, slice)).length === 1;
+    const isOwedBy = (owed: RefundAllocationSlice) => slice === null || (owed.carriedDebt === undefined ? isOnlyOne && sameCardDebt(owed, slice) : owed.carriedDebt === raisedDebtKey(row.idempotencyKey, slice));
     return payment.recoveryOperations.find((raised) => isOpen(raised) && slicesOwedAgainOf([raised], row.id).some((each) => isOwedBy(each.slice)));
   });
   return owing.every((row) => row !== undefined) ? (owing[0] ?? null) : null;

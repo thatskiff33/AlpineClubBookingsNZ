@@ -360,7 +360,9 @@ async function findOwner(
     if (owedAlready) {
       return { madeBy: null, filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt: "still-owed", stillPaid: null, owedOn: [owedAlready.id], failingToo: [], owingMore: openRowsOwingMore(counted, failed), recordedAt };
     }
-    const movedDebt = await whereMovedDebtIs({
+    // ALP-1286: a part close left a slice it counted another refund on where it was, so no row it raised owes that one.
+    const isLeftWhereCounted = filled !== null && senderIds.includes(filled.operation.id) && parseRefundAllocationPlan(filled.operation.allocationPlan)?.[filled.sliceIndex]?.countedAtClose !== undefined;
+    const movedDebt = isLeftWhereCounted ? null : await whereMovedDebtIs({
       rows,
       carriedTo,
       senderIds,

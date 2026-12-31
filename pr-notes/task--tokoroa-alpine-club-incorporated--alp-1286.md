@@ -35,4 +35,6 @@ Each guard was removed once in a scratch copy, the test named was seen to fail, 
 - nothing owed is decided as before: "is decided as before where nobody answered"
 - a row that already owes what a late refund was for raises no second one: "MUTATION: the hand-made one fails before the late one is even recorded, nobody having said what it was for: it is on one row, still, once both have failed" (PostgreSQL)
 - only while that row is open, only the same part, and not a part marked with another refund: "MUTATION: is none where that row has closed, none was raised, it owes another part, or the slice is another refund's"
+- a row that does not say which of two equal parts it owes is not taken to owe the other: "MUTATION: one for each of two equal parts: the row raised for the first to fail does not owe the second's" (PostgreSQL)
 - of two parts alike, the one it reads as paying: "MUTATION: of two parts alike, asks only of the one it reads as paying, and with none, of both"
+- a part a part-paid close counted another refund on is not owed by the row raised for the rest: "MUTATION: with no reply to say so, the bank having paid only $10.00 of the $20.00, whose rest is on a row of its own: hand-made first: the $70.00 is owed once when both have failed" (PostgreSQL)

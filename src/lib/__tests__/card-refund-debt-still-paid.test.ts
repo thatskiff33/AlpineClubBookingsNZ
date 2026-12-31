@@ -229,6 +229,10 @@ describe("the row that already owes what a late refund of the app's own was for"
     expect(found([counted({ madeRefundId: "re_app" }), owing()])).toBeUndefined();
   });
 
+  it("MUTATION: is none where it does not say which of two parts alike it owes, whichever the late one reads as paying", () => {
+    for (const sliceIndex of [0, 1]) expect(found([counted({}, [slice()]), owing({}, { carriedDebt: undefined })], { operationId: "op-edit", sliceIndex })).toBeUndefined();
+  });
+
   it("MUTATION: of two parts alike, asks only of the one it reads as paying, and with none, of both", () => {
     const two = counted({}, [slice()]);
     const one = owing({}, { carriedDebt: "first" });

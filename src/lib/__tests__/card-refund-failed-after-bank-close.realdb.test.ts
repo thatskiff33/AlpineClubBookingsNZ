@@ -2,8 +2,9 @@ import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
-import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { refundProvider } from "./support/part-repaid-provider";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -85,7 +86,7 @@ type Provider = Awaited<ReturnType<typeof paidByCard>>["provider"];
 /** An edit owing these parts back by card on a row of its own, raised at that minute. It failed once and waits for its retry. */
 async function owes(paid: Paid, edit: string, minute: number, parts: Array<number | { amountCents: number; charge: Charge }>): Promise<Row> {
   const id = `${paid.id}-${edit}`;
-  const allocationPlan = parts.map((part) => (typeof part === "number" ? { paymentTransactionId: paid.charge.id, amountCents: part } : { paymentTransactionId: part.charge.id, amountCents: part.amountCents }));
+  const allocationPlan = onOwnKeys(parts.map((part) => (typeof part === "number" ? { paymentTransactionId: paid.charge.id, amountCents: part } : { paymentTransactionId: part.charge.id, amountCents: part.amountCents })));
   await db.paymentRecoveryOperation.create({ data: {
     id, type: "REFUND_BOOKING_MODIFICATION", bookingId: paid.id, paymentId: paid.paymentId, paymentIntentId: paid.charge.intentId, amountCents: allocationPlan.reduce((cents, each) => cents + each.amountCents, 0),
     allocationPlan, idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`, status: "FAILED", attempts: 1, nextRetryAt: dateAt(6_000), createdAt: dateAt(minute),
@@ -183,12 +184,13 @@ async function closedOnX() {
 
 /**
  * F's fifth attempt stalls inside Stripe for over 30 minutes, so the sweep gives the row up. X lands, the bank pays F's $20.00 and closes
- * it, and only then does the attempt end: Stripe has refunded both parts of F. `beforeItEnds` runs between the close and that.
+ * it, and only then does the attempt end: Stripe has refunded every part of F. `beforeItEnds` runs between the close and that. `parts`: how
+ * many of $70.00 F owes beside the $20.00, each paid by a hand-made refund of its own (`x`, then `more`).
  */
-async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<void>, beforeItEnds?: (made: { paid: Paid; provider: Provider; r: Row; f: Row; x: Stripe.Refund }) => Promise<void>) {
+async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<void>, beforeItEnds?: (made: { paid: Paid; provider: Provider; r: Row; f: Row; x: Stripe.Refund }) => Promise<void>, parts = 1) {
   const { paid, provider } = await paidByCard();
   const r = await owes(paid, "R", 0, [LEFT]);
-  const f = await owes(paid, "F", 1, [LEFT, BANK]);
+  const f = await owes(paid, "F", 1, [...Array<number>(parts).fill(LEFT), BANK]);
   await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS - 1 } });
   const refund = stripeRaceHooks.refund!;
   let end!: () => void;
@@ -211,6 +213,8 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
   await recovery.processPaymentRecoveryOperations();
   expect(await rowOf(f.id)).toMatchObject({ status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
   const x = await madeByHand(paid, provider, "X", 41);
+  const more: Stripe.Refund[] = [];
+  for (let part = 2; part <= parts; part += 1) more.push(await madeByHand(paid, provider, `X${part}`, 41));
   await beforeClose?.(r);
   clock(45);
   await paidByBank(paid, f, BANK);
@@ -218,8 +222,8 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
   clock(70);
   end();
   await running;
-  const l = provider.kept.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA]?.includes(f.id) && each.amount === LEFT)!;
-  return { paid, provider, r, f, x, l };
+  const late = provider.kept.filter((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA]?.includes(f.id) && each.amount === LEFT);
+  return { paid, provider, r, f, x, l: late[0]!, late, more };
 }
 
 (RUN ? describe : describe.skip)("a hand-made refund a bank close counted on fails, on PostgreSQL (ALP-1286)", { timeout: 60_000 }, () => {
@@ -502,6 +506,53 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
       expect([only!.owes, more]).toEqual([["X", [7_000, "F"]], []]);
       expect(only!.row.lastError).toContain(l.id);
       await vi.waitFor(() => expect(alerts.mock.calls.map(([args]) => (args as { operationId?: string }).operationId)).toContain(only!.row.id));
+    });
+
+    /** F owes $70.00 and $20.00, the bank pays that much of the $20.00, and X is counted on the $70.00. The app's own refund of it, whose reply was lost, is recorded after. */
+    const recordedLate = async (bankCents: number, closedByEarlier = false) => {
+      const { paid, provider } = await paidByCard();
+      const f = await owes(paid, "F", 0, [LEFT, BANK]);
+      const row = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: f.id } });
+      const l = provider.app("L", 1, LEFT, refundSliceStripeIdempotencyKey(row.stripeKeyPrefix!, { paymentTransactionId: paid.charge.id, amountCents: LEFT }));
+      Object.assign(l.metadata!, cardRefundOperationRefundMetadata(row));
+      // The app is working on F, so it does not match X to it by itself.
+      await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { status: "PROCESSING", processingStartedAt: dateAt(2) } });
+      const x = provider.dashboard("X", 2);
+      clock(3);
+      await webhook(paid, [x]);
+      clock(10);
+      await paidByBank(paid, f, bankCents);
+      expect((await planOf(f.id))[0]!.countedAtClose).toBe(x.id);
+      if (closedByEarlier) await asEarlierRelease(f);
+      clock(20);
+      await webhook(paid, provider.kept);
+      return { paid, provider, x, l };
+    };
+
+    it.each([
+      ["the bank having paid only $10.00 of the $20.00, whose rest is on a row of its own: hand-made first", 1_000, false, ["x", "l"]],
+      ["the bank having paid only $10.00 of the $20.00, whose rest is on a row of its own: late one first", 1_000, false, ["l", "x"]],
+      ["an earlier release having closed it: hand-made first", 2_000, true, ["x", "l"]],
+      ["an earlier release having closed it: late one first", 2_000, true, ["l", "x"]],
+    ] as const)("MUTATION: with no reply to say so, %s: the $70.00 is owed once when both have failed", async (_how, bank, closedByEarlier, order) => {
+      const made = await recordedLate(bank, closedByEarlier);
+      for (const [index, which] of order.entries()) await fail(made.paid, made.provider, [made[which]], { minute: 90 + index });
+      await expectSum(made.paid, made.provider, { owed: 9_000, stripe: 0, bank, listed: 9_000 - bank });
+    });
+
+    // F owes $70.00 twice. A hand-made refund paid each, and the stalled attempt sends both again. R's $70.00 is never sent.
+    it("MUTATION: one for each of two equal parts: the row raised for the first to fail does not owe the second's", async () => {
+      const { paid, provider, f, x, late, more } = await stalledWorkerEndsAfterClose(undefined, undefined, 2);
+      expect((await planOf(f.id)).map((slice) => slice.countedAtClose)).toEqual([x.id, more[0]!.id, undefined]);
+      const owed = { ...start, owed: 23_000, over: TWICE };
+      // The late ones pay F, so by its amount one of the hand-made two reads as paying R until they fail.
+      await expectSum(paid, provider, { ...owed, over: TWICE + LEFT, stripe: 30_000, listed: 0 });
+      await fail(paid, provider, [x, ...more]);
+      await expectSum(paid, provider, { ...owed, stripe: 16_000, listed: 7_000 });
+      await fail(paid, provider, [late[0]!], { minute: 95 });
+      await expectSum(paid, provider, { ...owed, stripe: 9_000, listed: 14_000 });
+      await fail(paid, provider, [late[1]!], { minute: 100 });
+      await expectSum(paid, provider, { ...owed, stripe: 2_000, listed: 21_000 });
     });
 
     it.each([
