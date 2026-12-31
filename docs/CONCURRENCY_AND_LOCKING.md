@@ -309,7 +309,7 @@ refusal commits what came before it. No key, tier, order, guarded claim or budge
 changed. Raced in `waitlist-nights-left.realdb.test.ts`.
 
 **The officer's approval of a waitlist stay held for review** takes the passed
-nights off too (`approveWaitlistStay`), inside the review claim's own transaction
+nights off too (`approveParkedStay`), inside the review claim's own transaction
 and on its `LOCK1_HOLDER_TRANSACTION_BUDGET`. Order: `lock(1)`, the immutable
 lodge key, the guarded review claim, the booking's promo rows
 (`INV-MONEY-023`), then the member's credit ledger when credit above the new
@@ -321,6 +321,14 @@ pay is settled here as well: capacity check under the lodge key, a second
 check. Every refusal THROWS, so the review claim rolls back with everything else.
 The invoice request, the superseded card attempts and the email run after the
 commit.
+
+**The approval of any other parked booking that owes nothing** and has no payment
+row settles in the same place (`INV-MOD-065`), through the same
+`settleReleasedStay`: same transaction, budget, order and guarded claim. What it
+owes is read from the credit ledger under those locks. The capacity check covers
+the nights still to come, so a finished stay runs none. A booking request's own
+booking is left alone. No key, tier or order was added. Raced in
+`waitlist-nights-left.realdb.test.ts`.
 
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
@@ -8208,10 +8216,12 @@ none of them a waitlist confirmation.
    defect rather than a policy.
 3. `adminShiftBookingDates` — no $0 settle at all, releasing a free `PENDING`
    non-member hold with every price field left as booked.
-4. An admin review approval (`admin/bookings/[id]/review/route.ts`) — no price
-   check, and `booking-create.ts` deliberately skips the $0 auto-`PAID` settle
-   under `review.blockForReview`, so the booking it releases provably has no
-   payment row.
+4. An admin review approval (`admin/bookings/[id]/review/route.ts`) of a free
+   booking that belongs to a booking request, which it releases without a settle,
+   or of one whose review opened without parking it, because a guest left a full
+   lodge (`reviewParkLacksBeds`): its status stays `PAYMENT_PENDING`.
+   Until ALP-1324 it did so for any free booking parked for review, and rows it
+   left then are still in the shape; now it books those (`INV-MOD-065`).
 5. The group settlement reaper — a price-blind `CONFIRMED -> PAYMENT_PENDING`
    revert of a never-billed `ORGANISER_PAYS` child.
 6. A guest ADD releasing a free `PENDING` non-member hold
