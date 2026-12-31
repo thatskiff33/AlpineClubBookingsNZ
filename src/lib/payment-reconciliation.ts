@@ -115,6 +115,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
+import { deliverLodgeFullNotices, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import { PAYABLE_SUCCESS_STATUS_LIST, settleableStatusesFor } from "@/lib/payment-settleable-statuses";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
 
@@ -955,9 +956,9 @@ async function settleBookingPaymentInTransaction(
       // either throw inside the helper or degenerate to a shared advisory key,
       // which is an `INV-LOCK` hazard that shows up only under concurrency.
       // #3792: the same id the member key above was taken on, never a re-read.
-      if (settleCreditLedgerMemberId) {
-        await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal);
-      }
+      const creditRestoredCents = settleCreditLedgerMemberId
+        ? await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal)
+        : 0;
       // #3611: the whole charge goes back, so nothing is kept; a booking already
       // confirmed on the ledger (a mark-paid since reversed) has its stay taken
       // back, under the lock(1) this settle took first.
@@ -1014,6 +1015,7 @@ async function settleBookingPaymentInTransaction(
         bumpedBookingIds: [] as string[],
         refundPlan,
         plannedRefundCents, shortfallTaskRaised,
+        chargedCents: amountCents, creditRestoredCents,
       };
     }
 
@@ -1449,6 +1451,14 @@ async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookin
     await postRefundObligation(tx, journal, { bookingId, scope: "capture-return", id: settlement.paymentIntentId, amountCents: result.plannedRefundCents,
       origin: "APP", debtorRead: "plain" });
   }
+  // ALP-1376 (`INV-PAY-193`): the cancel owes its member's and officers' notices, recorded as this transaction's last write.
+  if (result.outcome === "capacity_failed") {
+    const { chargedCents, plannedRefundCents, creditRestoredCents } = result;
+    return { ...result, lodgeFullNotices: await recordLodgeFullNoticesOwed(tx, {
+      bookingId,
+      figures: { method: "card_pending", refundCents: chargedCents, checkCents: Math.max(0, chargedCents - plannedRefundCents), creditRestoredCents },
+    }) };
+  }
   // #5433 (D1): a fresh card PAID claim owes its caller's confirmation, recorded as this transaction's last write.
   return owePaidConfirmationAfterFreshClaim(tx, bookingId, settlement, result);
 }
@@ -1798,6 +1808,8 @@ export async function markBookingPaymentSucceeded({
         ),
     });
     const refundError = inlineCardRefundFailure(attempt, settled);
+    // ALP-1376: once the refund has been asked for, whichever way it went, so every card door sends the same two notices.
+    await deliverLodgeFullNotices(reconciliation.lodgeFullNotices, format);
     if (refundError === null) {
       return {
         outcome: "cancelled_refunded",

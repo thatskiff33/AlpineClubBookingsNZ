@@ -92,6 +92,8 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "booking-bumped",
     "booking-guests-cancelled",
     "booking-cancelled",
+    // ALP-1376: sent by src/lib/email/lodge-full-cancelled.ts, same `{ bookingId, recipientMemberId }` context.
+    "booking-lodge-full-cancelled",
     "split-guest-portion-cancelled",
     "booking-review-approved",
     "booking-review-approved-payment-link",
