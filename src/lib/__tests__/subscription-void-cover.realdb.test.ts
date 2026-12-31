@@ -470,6 +470,25 @@ const { balance, live, collected } = fixture;
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
   });
 
+  it("a look that waited while he was marked paid by hand leaves the debt, and the cash on it", async () => {
+    const { sam, own, chargeId } = await twoLiveInvoices();
+    fake.voidInvoice(own);
+    const { id } = await rowOf(sam);
+    await sync.releaseVoidedSubscriptionInvoice({ subscriptionId: id, memberId: sam.id, seasonYear: SEASON, voidedInvoiceId: own });
+    let settling: Promise<void> | undefined;
+    let marked: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      settling = settle.settleVoidedChargesOfRow({ id });
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      // The mark takes only the charge's row, so it commits while the look still waits.
+      marked = mark(id, "paid");
+      await vi.waitFor(async () => expect(await collected(chargeId)).toBe(11_500), { timeout: 10_000 });
+    }, { timeout: 20_000 });
+    await Promise.all([settling, marked]);
+    expect([await live(chargeId), await collected(chargeId), await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, 11_500, 0, QUIET]);
+  });
+
   it("the census names a cleared bill whose cover the app has lost, until the next look", async () => {
     const { sam, family, chargeId } = await clearedSam();
     await db.xeroObjectLink.updateMany({ where: { xeroObjectId: family, localModel: "MemberSubscription" }, data: { active: false } });
