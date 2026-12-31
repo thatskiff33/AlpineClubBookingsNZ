@@ -95,14 +95,21 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
 /**
  * ALP-1370: of `restCents` an officer is asked to answer, what the separate
  * "paid twice" email (`alertTakenBackInvoicesPaidAgain`) already asks about, so
- * nobody refunds or records it a second time. Null where that email has none of it.
+ * nobody refunds or records it a second time. An invoice whose amount cannot be
+ * read names no figure, only the doubt. Null where that email has none of it.
  */
 export async function paidTwiceNote(paymentIntentId: string, restCents: number): Promise<string | null> {
+  if (restCents <= 0) return null;
   const takenBack = await prisma.xeroSyncOperation.findMany({ where: supplementaryInvoicesTakenBackFromWhere(paymentIntentId), select: { requestPayload: true } });
-  const takenBackCents = takenBack.reduce((sum, row) => sum + (billedCentsOf(row.requestPayload) ?? 0), 0);
-  const sameCents = Math.min(takenBackCents, restCents);
+  if (takenBack.length === 0) return null;
+  const format = await clubFormatValues();
+  const rest = formatCents(restCents, format);
+  const billed = takenBack.map((row) => billedCentsOf(row.requestPayload));
+  const email = "as in the separate email saying a booking change was paid twice by card. Refund, credit or record it once, not once for each email.";
+  if (billed.some((cents) => cents == null)) return `Some of the ${rest} still to record may be the same money ${email}`;
+  const sameCents = Math.min(billed.reduce<number>((sum, cents) => sum + (cents ?? 0), 0), restCents);
   if (sameCents <= 0) return null;
-  return `${formatCents(sameCents, await clubFormatValues())} of it is the same money as in the separate email saying a booking change was paid twice by card. Refund, credit or record it once, not once for each email.`;
+  return `Of the ${rest} still to record, ${formatCents(sameCents, format)} is the same money ${email}`;
 }
 
 /** ALP-1370: the payment's own figures, for a refusal that could not read what another invoice records of it. */

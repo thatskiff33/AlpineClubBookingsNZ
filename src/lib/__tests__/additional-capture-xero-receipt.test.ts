@@ -141,6 +141,7 @@ import {
 } from "@/lib/additional-capture-receipt-gate";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
 import { buildEditFinancialReviewChargeReason } from "@/lib/payment-recovery-keys";
+import { supplementaryInvoicesTakenBackFromWhere } from "@/lib/supplementary-invoice-parked-from";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
@@ -1000,7 +1001,7 @@ describe("recordAdditionalCaptureReceipt", () => {
 
     describe("a change paid twice, which has an email of its own", () => {
       const SAME = "is the same money as in the separate email saying a booking change was paid twice by card";
-      const takenBack = (cents: number) => ({ id: "op_middle", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_middle", priceDiffCents: cents, changeFeeCents: 0, recordPayment: true, paymentIntentId: "pi_middle", takenBackFromPaymentIntentId: "pi_change" } });
+      const takenBack = (cents: number | null) => ({ id: "op_middle", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_middle", priceDiffCents: cents, changeFeeCents: 0, recordPayment: true, paymentIntentId: "pi_middle", takenBackFromPaymentIntentId: "pi_change" } });
       const told = () => mocks.sendAdminXeroSyncErrorAlert.mock.calls.map((call) => call[0].errorMessage as string);
       beforeEach(() => {
         mocks.findUniqueTransaction.mockResolvedValue(capture({ carriedAskCents: 5000 }));
@@ -1012,21 +1013,21 @@ describe("recordAdditionalCaptureReceipt", () => {
       it("MUTATION: the money left over is said to be that email's", async () => {
         invoices = { [PRIMARY]: { amountDue: 9000 } };
         await run();
-        expect(told()).toEqual([expect.stringContaining(`The remaining $40.00 is not on any Xero invoice. $40.00 of it ${SAME}`)]);
+        expect(told()).toEqual([expect.stringContaining(`The remaining $40.00 is not on any Xero invoice. Of the $40.00 still to record, $40.00 ${SAME}`)]);
       });
 
       it("and where nothing fits, only that much of the rest is", async () => {
         invoices = { [PRIMARY]: { amountDue: 0 } };
         await run();
         expectRefused("nothing-due");
-        expect(told()).toEqual([expect.stringMatching(/the other \$50\.00.*\$40\.00 of it is the same money/)]);
+        expect(told()).toEqual([expect.stringMatching(/the other \$50\.00.*Of the \$50\.00 still to record, \$40\.00 is the same money/)]);
       });
 
       it("never more than is left over", async () => {
         invoices = { [PRIMARY]: { amountDue: 9000 } };
         mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 3000, heldForGap: false, primaryMayTakeCents: 3000, alreadyRecordedCents: 3000 }));
         await run();
-        expect(told()).toEqual([expect.stringContaining(`$20.00 of it ${SAME}`)]);
+        expect(told()).toEqual([expect.stringContaining(`Of the $20.00 still to record, $20.00 ${SAME}`)]);
       });
 
       it("a stored plan refused for the officer to record by hand says so too", async () => {
@@ -1035,7 +1036,18 @@ describe("recordAdditionalCaptureReceipt", () => {
         invoices = { [PRIMARY]: { amountDue: 0 } };
         await run();
         expectRefused("figures-changed");
-        expect(told()).toEqual([expect.stringContaining(`$40.00 of it ${SAME}`)]);
+        expect(told()).toEqual([expect.stringContaining(`Of the $50.00 still to record, $40.00 ${SAME}`)]);
+      });
+
+      it("where one invoice's amount cannot be read, says only that some may be, never a figure that is too low", async () => {
+        invoices = { [PRIMARY]: { amountDue: 9000 } };
+        mocks.findManyOperation.mockResolvedValue([takenBack(1000), takenBack(null)]);
+        await run();
+        expect(told()).toEqual([expect.stringContaining("Some of the $40.00 still to record may be the same money as in the separate email")]);
+      });
+
+      it("never counts a cancelled invoice: it records nothing", () => {
+        expect(supplementaryInvoicesTakenBackFromWhere("pi_change")).toMatchObject({ status: { not: "CANCELLED" } });
       });
 
       it("nothing is said of it where every cent was recorded, or no change was paid twice", async () => {

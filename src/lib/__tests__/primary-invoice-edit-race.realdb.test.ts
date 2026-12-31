@@ -192,6 +192,8 @@ async function clean(): Promise<void> {
   await prisma.bookingGuestNight.deleteMany({ where: { bookingGuest: { bookingId: BOOKING_ID } } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.booking.deleteMany({ where: { id: BOOKING_ID } });
+  // The once-ever "paid twice" alert stays owed here (no officer can receive it), and another suite's sweep would send it.
+  await prisma.alertCooldown.deleteMany({ where: { key: { contains: `:${BOOKING_ID}:` } } });
   if (enqueueErrors.length > 0) {
     throw new AggregateError(enqueueErrors, "#3980: a fixture's Xero enqueue failed; all work drained and owned fixtures cleaned");
   }
@@ -1493,7 +1495,7 @@ async function reviewTasks() {
         expect(await memberPays()).toMatchObject({ amountCents: 60_000, carriedAskCents: 30_000 });
         await runOutbox();
         await checkPayments(own, [10_000], 30_000);
-        expect(xero.alerts).toEqual([expect.stringContaining("was paid twice by card"), expect.stringMatching(/remaining \$200\.00 is not on any Xero invoice\. \$200\.00 of it is the same money as in the separate email/)]);
+        expect(xero.alerts).toEqual([expect.stringContaining("was paid twice by card"), expect.stringMatching(/remaining \$200\.00 is not on any Xero invoice\. Of the \$200\.00 still to record, \$200\.00 is the same money as in the separate email/)]);
       }, 60_000);
 
       it.each(["half of a split booking", "joiner in a group who pays for their own place"])("the %s: a linked booking's own unpaid invoice claims nothing", async (which) => {

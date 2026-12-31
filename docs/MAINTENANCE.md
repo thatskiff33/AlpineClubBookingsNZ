@@ -1942,7 +1942,10 @@ cause and **Retry**. The tool's own missing-supplementary-invoice action raises
 that invoice unpaid where the change's capture is recorded, or may be being
 recorded, by its receipt (its Xero payment linked, the operation running, or its
 payment already decided); a receipt that has decided nothing yet then records the
-payment against that unpaid invoice. A **Retry** of a change's supplementary
+payment against that unpaid invoice. If that receipt was refused, press
+**Retry** on it once the invoice is raised, and it pays it. If it has already
+finished, nothing pays the raised invoice: record on it by hand the amount the
+officer's email gave (ALP-1370). A **Retry** of a change's supplementary
 invoice whose card payment its own receipt records raises it unpaid, and says
 so. That holds for an officer's review charge
 too (its change is read from the charge), and for an older capture whose change
