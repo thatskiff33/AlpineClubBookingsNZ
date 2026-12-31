@@ -1,5 +1,5 @@
 /**
- * ALP-1376 (`INV-PAY-194`): A BOOKING CANCELLED BECAUSE THE LODGE WAS FULL WHEN
+ * ALP-1376 (`INV-PAY-193`): A BOOKING CANCELLED BECAUSE THE LODGE WAS FULL WHEN
  * ITS PAYMENT ARRIVED OWES ITS OWNER AN EMAIL, AND THE OFFICERS A NOTICE.
  *
  * A booking that holds no beds can be paid after the lodge has filled. The
@@ -27,9 +27,9 @@
  * recovery row by the booking page's own reader (`readCancelledCardRefund`) as
  * each notice is sent. Once nothing will send it (its retries are used up, it
  * failed later) it is "to check", and what an officer has since paid back another
- * way says so. An email
- * that said "on its way", failed to send, and is no longer true when the email
- * retry job reaches it is retired, not sent
+ * way says so. A
+ * member's email that failed to send, and no longer says what is so when the
+ * email retry job reaches it, is retired, not sent
  * (`lodgeFullCancelledEmailStillWanted`), and the officers are alerted instead.
  * A payload that cannot be read names no figure at all. Stated limit: a bank
  * transfer's hand-back, or the part of a charge to check, that is paid before a
@@ -48,7 +48,6 @@
 import { BookingStatus, Prisma } from "@prisma/client";
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
-import { saysCardRefundOnItsWay } from "@/lib/booking-modified-email-copy";
 import { alertOfficersBookingNoticeUnsent, OWED_BOOKING_NOTICE_SELECT, owedNoticeOwnerName } from "@/lib/booking-notice-unsent-alert";
 import { bookingOwner } from "@/lib/booking-owner";
 import { readCancelledCardRefund } from "@/lib/cancel-card-refund-shortfall-status";
@@ -59,11 +58,11 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { sendAdminLodgeFullBookingCancelledAlert, sendBookingLodgeFullCancelledEmail } from "@/lib/email/lodge-full-cancelled";
 import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE } from "@/lib/email/owed-notice-templates";
-import { saysOwnBookingStillConfirmed } from "@/lib/email-message-notes";
+import { emailPlainTextFromHtml } from "@/lib/email/plain-text";
 import type { EmailStillWantedCheck } from "@/lib/email/retry-still-wanted";
 import { holdEndedMemberSendBy, holdEndedMovedOn } from "@/lib/hold-ended-cancellation-notices";
-import { LODGE_FULL_REFUND_METHODS, type LodgeFullCancellationFigures } from "@/lib/lodge-full-cancellation-figures";
-import type { LodgeFullCancelledPlace } from "@/lib/lodge-full-cancelled-place";
+import { LODGE_FULL_REFUND_METHODS, lodgeFullRefundMessage, type LodgeFullCancellationFigures } from "@/lib/lodge-full-cancellation-figures";
+import { LODGE_FULL_PLACE_COPY, type LodgeFullCancelledPlace } from "@/lib/lodge-full-cancelled-place";
 import logger from "@/lib/logger";
 import {
   deliverOwedNotice,
@@ -92,6 +91,7 @@ import {
 } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
 import { isSameOwnerSplitHalf } from "@/lib/split-guest-children";
+import { formatCents } from "@/lib/utils";
 
 type Audience = "member" | "officers";
 
@@ -173,12 +173,6 @@ function figuresOf({ payload }: OwedNoticeMarker): LodgeFullCancellationFigures 
   const isCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   if (method && isCents(refundCents) && isCents(checkCents) && isCents(creditRestoredCents)) return { method, refundCents, checkCents, creditRestoredCents };
   return { method: "club_to_check", refundCents: 0, checkCents: 0, creditRestoredCents: 0 };
-}
-
-/** Whether the cancel's card refund still stands as sent or to be sent, so that "on its way" is true. */
-async function isCardRefundOnItsWay(bookingId: string): Promise<boolean> {
-  const { cardRefundState, cardRefundFailedLater } = await readCancelledCardRefund(bookingId);
-  return (cardRefundState === "on-its-way" || cardRefundState === "settled") && !cardRefundFailedLater?.length;
 }
 
 /**
@@ -362,20 +356,32 @@ export async function deliverLodgeFullNotices(owed: OwedLodgeFullNotices, format
 }
 
 /**
- * The email retry job's question before it replays a failed copy
- * (`email/retry-still-wanted.ts`): no, once the booking is no longer cancelled,
- * or once the copy says a card refund is on its way that nothing will send any
- * more, or that the member's own half stands when it does not. The retired row reads as not delivered, so the owed notice's next sweep
- * alerts the officers.
+ * The email retry job's question before it replays a failed copy of the member's
+ * email (`email/retry-still-wanted.ts`): no, once the booking is no longer
+ * cancelled, or once the copy does not say what this module would say now of the
+ * refund or of whose place it was. Both sentences are required in an edited body
+ * and rendered whole, so the club's own wording is compared the same way. The
+ * retired row reads as not delivered, so the owed notice's next sweep alerts the
+ * officers; with no notice still owed nobody would be told, so the copy goes.
+ *
+ * The officers' own copy is not asked about: their notice is settled once a
+ * failed copy is the retry job's (`owed-notice/officer-alert.ts`), so retiring
+ * that copy could leave them told nothing.
  */
 export const lodgeFullCancelledEmailStillWanted: EmailStillWantedCheck = async ({ id, bookingId }) => {
   if (!bookingId) return true;
   const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true, deletedAt: true, ...PLACE_SELECT } });
   const movedOn = booking ? holdEndedMovedOn(booking) : "the booking is gone";
   if (!booking || movedOn) return movedOn ?? true;
+  const markers = await prisma.owedNotice.findMany({ where: { kind: KIND.member, subjectId: bookingId } });
+  const marker = markers.find((each) => durableEmailLogId(BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, memberKey(each)) === id);
   const copy = await prisma.emailLog.findUnique({ where: { id }, select: { htmlBody: true, bookingRetryHtmlBody: true } });
-  const copySays = (promise: (body: string) => boolean) => [copy?.htmlBody, copy?.bookingRetryHtmlBody].some((body) => body && promise(body));
-  if (copySays(saysOwnBookingStillConfirmed) && lodgeFullCancelledPlace(booking) !== "guests-own-confirmed") return "the member's own booking is no longer confirmed";
-  if (!copySays(saysCardRefundOnItsWay)) return true;
-  return (await isCardRefundOnItsWay(bookingId)) || "its card refund is no longer on its way";
+  const html = copy?.bookingRetryHtmlBody ?? copy?.htmlBody;
+  if (!marker || !html) return true;
+  const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const said = inOneLine(emailPlainTextFromHtml(html));
+  if (!said.includes(inOneLine(LODGE_FULL_PLACE_COPY[lodgeFullCancelledPlace(booking)].memberNote))) return "what it says of the member's place is no longer so";
+  const format = await clubFormatValues();
+  const refundNow = lodgeFullRefundMessage(await figuresNow(marker), (cents) => formatCents(cents, format));
+  return said.includes(inOneLine(refundNow)) || "what it says of the refund is no longer so";
 };

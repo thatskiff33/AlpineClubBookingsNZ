@@ -4,7 +4,7 @@ import { vi } from "vitest";
  * An in-memory `OwedNotice` table for unit tests (#5433), answering the
  * shapes `owed-notice/store.ts` writes: `createMany` with `skipDuplicates`
  * (a row already there is left as it is, as ON CONFLICT DO NOTHING leaves
- * it), an exact `id`, `kind` (or `{ notIn }`), `stampedAt` as an exact
+ * it), an exact `id`, `subjectId`, `kind` (or `{ notIn }`), `stampedAt` as an exact
  * instant or `{ lte }`, `createdAt: { lt }`, and `attempts: { increment }`. Its delegate methods are `vi.fn`s, so a test
  * can assert calls or make one fail. The real table, its primary key and the
  * claim's exclusivity are proved against PostgreSQL in the `.realdb` suites.
@@ -22,10 +22,11 @@ export interface StoredOwedNotice {
 }
 
 type StampFilter = Date | { lte?: Date };
-type OwedWhere = { id?: string; kind?: string | { notIn: string[] }; stampedAt?: StampFilter; createdAt?: { lt: Date } };
+type OwedWhere = { id?: string; subjectId?: string; kind?: string | { notIn: string[] }; stampedAt?: StampFilter; createdAt?: { lt: Date } };
 
 function matches(row: StoredOwedNotice, where: OwedWhere): boolean {
   if (where.id !== undefined && where.id !== row.id) return false;
+  if (where.subjectId !== undefined && where.subjectId !== row.subjectId) return false;
   if (typeof where.kind === "string" && where.kind !== row.kind) return false;
   if (typeof where.kind === "object" && where.kind.notIn.includes(row.kind)) return false;
   if (where.createdAt && !(row.createdAt < where.createdAt.lt)) return false;

@@ -1,5 +1,5 @@
 /**
- * ALP-1376 (`INV-PAY-194`): a booking cancelled because the lodge was full when
+ * ALP-1376 (`INV-PAY-193`): a booking cancelled because the lodge was full when
  * its payment arrived tells its owner once and the officers once, whichever door
  * the payment came through and however many report it, and the email says what
  * really went back. Against real PostgreSQL.

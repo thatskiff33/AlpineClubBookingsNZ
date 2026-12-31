@@ -886,7 +886,9 @@ ask for a payment that would be refused.
 > paid for their guests' part of a booking and only that part was cancelled, they
 > say so, and whether the member's own place still stands. Keep
 > `{{cancelledPlaceNote}}` and the two money sentences if you edit the wording,
-> and do not add that the member has no place: it is not always so. It replaces **Booking Cancelled** for these bank
+> and do not add that the member has no place: it is not always so. Your own
+> subject, here and in the officers' notice, needs `{{cancelledHeading}}`; the page
+> does not save one without it. It replaces **Booking Cancelled** for these bank
 > transfers, so wording you saved for that message does not apply here.
 >
 > Officers get one new notice too, **Admin Lodge Full Booking Cancelled**, which

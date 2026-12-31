@@ -7940,7 +7940,7 @@ the sweep are the bump's, above, with the member's event key
 returned and takes no lock or transaction of its own.
 
 A payment that finds the lodge full records its cancellation's two notices the
-same way (ALP-1376, `INV-PAY-194`, `recordLodgeFullNoticesOwed`): one
+same way (ALP-1376, `INV-PAY-193`, `recordLodgeFullNoticesOwed`): one
 `OwedNotice` insert of two rows on primary keys derived from the kind, the
 booking and the cancel time. For a card it is the last write of
 `settleAndPostBookingReceipts`, after the guarded void, the credit restore, the

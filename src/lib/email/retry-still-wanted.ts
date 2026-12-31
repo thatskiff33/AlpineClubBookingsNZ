@@ -7,8 +7,8 @@
  * about has moved on (a waitlist offer that was confirmed, declined, cancelled
  * or lapsed states a deadline that no longer exists; an officers' complaint
  * alert reports a block that has since been lifted, #5568; a payment request
- * states an amount the booking may no longer owe; a lodge-full cancellation says a
- * card refund is on its way that Stripe has since given up on, ALP-1376). Those templates register
+ * states an amount the booking may no longer owe; a lodge-full cancellation says
+ * where a refund and the member's own place stood, ALP-1376). Those templates register
  * a check here, keyed by template name, and the job retires an unwanted row
  * instead of sending it. Every other template has no entry and is untouched.
  *

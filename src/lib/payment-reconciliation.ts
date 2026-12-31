@@ -1420,7 +1420,7 @@ async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookin
     await postRefundObligation(tx, journal, { bookingId, scope: "capture-return", id: settlement.paymentIntentId, amountCents: result.plannedRefundCents,
       origin: "APP", debtorRead: "plain" });
   }
-  // ALP-1376 (`INV-PAY-194`): the cancel owes its member's and officers' notices, recorded as this transaction's last write.
+  // ALP-1376 (`INV-PAY-193`): the cancel owes its member's and officers' notices, recorded as this transaction's last write.
   if (result.outcome === "capacity_failed") {
     const { chargedCents, plannedRefundCents, creditRestoredCents } = result;
     return { ...result, lodgeFullNotices: await recordLodgeFullNoticesOwed(tx, {

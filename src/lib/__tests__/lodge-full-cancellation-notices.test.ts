@@ -1,5 +1,5 @@
 /**
- * ALP-1376 (`INV-PAY-194`): what the two notices of a lodge-full cancellation say
+ * ALP-1376 (`INV-PAY-193`): what the two notices of a lodge-full cancellation say
  * about the money and about whose place it was, as things stand when each is sent;
  * the keyed delivery and the sweep's own steps over an in-memory table; and the
  * fallbacks no database case reaches: a payload nobody can read, and a
@@ -31,6 +31,11 @@ import type { Prisma } from "@prisma/client";
 
 import { lodgeFullGoingBack, lodgeFullRefundMessage, type LodgeFullCancellationFigures } from "@/lib/lodge-full-cancellation-figures";
 import { deliverLodgeFullNotices, LODGE_FULL_NOTICE_DELIVERERS, lodgeFullCancelledEmailStillWanted, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
+import { LODGE_FULL_PLACE_COPY, type LodgeFullCancelledPlace } from "@/lib/lodge-full-cancelled-place";
+import { LODGE_FULL_NOTICE_DEFAULTS } from "@/lib/email-message-lodge-full-notices";
+import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
+import { escapeHtml } from "@/lib/email-templates/escape";
+import { bookingLodgeFullCancelledTemplate } from "@/lib/email-templates/lodge-full-cancelled";
 import { formatCents } from "@/lib/utils";
 import { owedNoticeTableSource, sweepOwedNotice, type OwedNoticeDeliverer } from "@/lib/owed-notice/deliver";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -97,6 +102,10 @@ describe("a card refund's wording when the notice is sent", () => {
       "$100.00 to the card, $80.00 already paid back another way, $60.00 checked and closed, $60.00 for the club to check"],
     ["part paid back another way, the rest still owed", { cardRefundState: "paid-another-way", cardRefundClose: { paidBackCents: 8_000, unpaidCents: 0, madeCents: 0, stillOwed: on("stalled", 16_000) } },
       "$80.00 could not go back to your card and was paid back to you another way; the club will be in touch about the remaining $220.00.", "$80.00 already paid back another way, $220.00 for the club to check"],
+    ["part paid back another way, the rest being sent again", { cardRefundState: "paid-another-way", cardRefundClose: { paidBackCents: 8_000, unpaidCents: 0, madeCents: 0, stillOwed: on("on-its-way", 16_000) } },
+      "$160.00 is on its way to your original payment method; $80.00 could not go back to your card and was paid back to you another way; the club will be in touch about the remaining $60.00.", "$160.00 to the card, $80.00 already paid back another way, $60.00 for the club to check"],
+    ["part paid back another way, and part of what was made failed later", { cardRefundState: "paid-another-way", cardRefundClose: { paidBackCents: 14_000, unpaidCents: 0, madeCents: 10_000 }, cardRefundFailedLater: [on("stalled", 4_000)] },
+      "$60.00 is on its way to your original payment method; $140.00 could not go back to your card and was paid back to you another way; the club will be in touch about the remaining $100.00.", "$60.00 to the card, $140.00 already paid back another way, $100.00 for the club to check"],
     ["taken, failed later, then paid back another way", { cardRefundState: "settled", cardRefundFailedLater: [on("paid-another-way", 24_000, { paidBackCents: 24_000 })] },
       "$240.00 could not go back to your card and was paid back to you another way; the club will be in touch about the remaining $60.00.", "$240.00 already paid back another way, $60.00 for the club to check"],
     ["taken, then a part failed later and is stuck", { cardRefundState: "settled", cardRefundFailedLater: [on("stalled", 4_000)] },
@@ -167,25 +176,57 @@ it("a send that fails keeps each notice owed", async () => {
 });
 
 describe("whether the retry job may send a failed copy again", () => {
-  const ON_ITS_WAY = "<p>A refund of $300.00 is on its way to your original payment method.</p>";
-  const ask = (bookingId: string | null = "bk") => lodgeFullCancelledEmailStillWanted({ id: "row", bookingId, reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT });
-  const copySays = (htmlBody: string | null, bookingRetryHtmlBody: string | null = null) => mocks.emailRow.mockResolvedValue({ htmlBody, bookingRetryHtmlBody });
+  const OWN = { id: "own", memberId: "mem", status: "PAID", deletedAt: null };
+  const SPLIT = { ...BOOKING, parentBookingId: "own", parentBooking: OWN };
+  const ALL = { ...CARD, checkCents: 0 };
+  /** The copy as the default template writes it, and as a club's own wording does, round the same two sentences. */
+  const COPIES = {
+    "the default wording": (figures: LodgeFullCancellationFigures, place: LodgeFullCancelledPlace) =>
+      bookingLodgeFullCancelledTemplate({ firstName: "Sam", checkIn: BOOKING.checkIn, checkOut: BOOKING.checkOut, figures, place, recipientCanBookOnline: true, calendarNote: "" }, CLUB_FORMAT_TEST),
+    "a club's own wording": (figures: LodgeFullCancellationFigures, place: LodgeFullCancelledPlace) =>
+      `<div>Kia ora Sam,<br>sorry: <b>${escapeHtml(LODGE_FULL_PLACE_COPY[place].memberNote)}</b><ul><li>Money: ${escapeHtml(lodgeFullRefundMessage(figures, money))}</li></ul>See you on the hill.</div>`,
+  };
+  /** The row left by a send that failed: its copy, and the notice still owed, with the figures the cancel recorded. */
+  async function failedCopy(copy: { htmlBody: string | null; bookingRetryHtmlBody?: string | null }, figures: LodgeFullCancellationFigures) {
+    const { cancelledAt } = await recordLodgeFullNoticesOwed({ owedNotice: owed.store.delegate } as never, { bookingId: "bk", figures });
+    mocks.emailRow.mockResolvedValue({ bookingRetryHtmlBody: null, ...copy });
+    return `email:booking-lodge-full-cancelled:bk:${cancelledAt.getTime()}`;
+  }
+  const ask = (id: string, bookingId: string | null = "bk") => lodgeFullCancelledEmailStillWanted({ id, bookingId, reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT });
+  const REFUND_CHANGED = "what it says of the refund is no longer so";
+  const PLACE_CHANGED = "what it says of the member's place is no longer so";
+  const PART_FAILED = { cardRefundState: "settled", cardRefundFailedLater: [{ amountCents: 4_000, state: "stalled" }] };
+  const REPAID = { cardRefundState: "paid-another-way", cardRefundClose: { paidBackCents: 30_000, unpaidCents: 0, madeCents: 0 } };
 
-  it("yes while the refund it calls on its way still is", async () => {
-    copySays(ON_ITS_WAY);
-    expect(await ask()).toBe(true);
+  describe.each(Object.entries(COPIES))("%s", (_wording, write) => {
+    it.each([
+      ["the refund is still on its way", CARD, CARD, { cardRefundState: "on-its-way" }, true],
+      ["the refund was given up on", ALL, ALL, { cardRefundState: "stalled" }, REFUND_CHANGED],
+      ["a part had already failed, and it says so", CARD, { ...CARD, checkCents: 10_000 }, PART_FAILED, true],
+      ["a part has failed since", CARD, CARD, PART_FAILED, REFUND_CHANGED],
+      ["it is still for the club to check", ALL, { ...ALL, checkCents: 30_000 }, { cardRefundState: "stalled" }, true],
+      ["the club has since repaid what it said it would be in touch about", ALL, { ...ALL, checkCents: 30_000 }, REPAID, REFUND_CHANGED],
+    ] as const)("%s", async (_name, recorded, said, standing, wanted) => {
+      const id = await failedCopy({ htmlBody: write(said, "whole") }, recorded);
+      mocks.cardRefund.mockResolvedValue(standing);
+      expect(await ask(id)).toBe(wanted);
+    });
+
+    it.each([
+      ["the member's own half still stands", "guests-own-confirmed", OWN, true],
+      ["their own half was cancelled since", "guests-own-confirmed", { ...OWN, status: "CANCELLED" }, PLACE_CHANGED],
+      ["their own half has been put right since it said they had no place", "whole", OWN, PLACE_CHANGED],
+    ] as const)("%s", async (_name, said, parentBooking, wanted) => {
+      const id = await failedCopy({ htmlBody: write(CARD, said) }, CARD);
+      mocks.booking.mockResolvedValue({ ...SPLIT, parentBooking });
+      expect(await ask(id)).toBe(wanted);
+    });
   });
 
-  it.each([["its body", ON_ITS_WAY, null], ["its booking copy", null, ON_ITS_WAY]])("no once that refund is given up on, read from %s", async (_name, html, retry) => {
-    copySays(html, retry);
+  it("reads the booking copy the retry job would send, not the other", async () => {
+    const id = await failedCopy({ htmlBody: COPIES["the default wording"](ALL, "whole"), bookingRetryHtmlBody: COPIES["the default wording"]({ ...ALL, checkCents: 30_000 }, "whole") }, ALL);
     mocks.cardRefund.mockResolvedValue({ cardRefundState: "stalled" });
-    expect(await ask()).toBe("its card refund is no longer on its way");
-  });
-
-  it("yes for a copy that promised no card refund, whatever became of one", async () => {
-    copySays("<p>The club will be in touch about the $300.00 refund.</p>");
-    mocks.cardRefund.mockResolvedValue({ cardRefundState: "stalled" });
-    expect(await ask()).toBe(true);
+    expect(await ask(id)).toBe(true);
   });
 
   it.each([
@@ -193,13 +234,34 @@ describe("whether the retry job may send a failed copy again", () => {
     ["deleted", { ...BOOKING, deletedAt: AT }, "the booking was deleted"],
     ["gone", null, "the booking is gone"],
   ])("no once the booking is %s", async (_name, booking, why) => {
-    copySays(ON_ITS_WAY);
+    const id = await failedCopy({ htmlBody: COPIES["the default wording"](CARD, "whole") }, CARD);
     mocks.booking.mockResolvedValue(booking);
-    expect(await ask()).toBe(why);
+    expect(await ask(id)).toBe(why);
   });
 
-  it("yes for a row with no booking, which nothing here can judge", async () => {
-    expect(await ask(null)).toBe(true);
+  it("yes where nothing is left to compare with: no booking, no notice still owed for that email, or no copy", async () => {
+    const id = await failedCopy({ htmlBody: "<p>anything</p>" }, CARD);
+    expect(await ask(id, null)).toBe(true);
+    expect(await ask("email:booking-lodge-full-cancelled:bk:1")).toBe(true);
+    mocks.emailRow.mockResolvedValue({ htmlBody: null, bookingRetryHtmlBody: null });
+    expect(await ask(id)).toBe(true);
+  });
+});
+
+/** An edited template must keep whose place was cancelled, in the body and in the subject. */
+describe.each(["booking-lodge-full-cancelled", "admin-lodge-full-booking-cancelled"] as const)("%s as a club may save it", (templateName) => {
+  const { defaultSubject, defaultBody } = LODGE_FULL_NOTICE_DEFAULTS[templateName];
+
+  it("needs {{cancelledPlaceNote}} in the body", () => {
+    expect(validateEmailTemplateContent({ templateName, subject: "", bodyText: defaultBody }).issues).toEqual([]);
+    expect(validateEmailTemplateContent({ templateName, subject: "", bodyText: defaultBody.replace("{{cancelledPlaceNote}}", "your booking is cancelled.") }).missingRequiredTokens).toEqual(["cancelledPlaceNote"]);
+  });
+
+  it("needs {{cancelledHeading}} in the subject, which a member whose own place stands would otherwise misread", () => {
+    expect(validateEmailTemplateContent({ templateName, subject: defaultSubject, bodyText: defaultBody }).issues).toEqual([]);
+    const typedByHand = validateEmailTemplateContent({ templateName, subject: "Your booking is cancelled, the lodge was full", bodyText: defaultBody });
+    expect(typedByHand.missingRequiredSubjectTokens).toEqual(["cancelledHeading"]);
+    expect(typedByHand.issues.map(({ message }) => message).join()).toContain("only their guests' place");
   });
 });
 
@@ -225,15 +287,6 @@ describe("whose place was cancelled", () => {
     expect(mocks.member.mock.calls[0]![0].place).toBe(place);
     expect(mocks.officers.mock.calls[0]![0].place).toBe(place);
     expect(mocks.unsent.mock.calls[0]![1]).toBe(place === "whole" ? "lodge-full-cancelled" : "lodge-full-guests-cancelled");
-  });
-
-  it.each([
-    ["still stands", own("PAID"), true],
-    ["was cancelled since", own("CANCELLED"), "the member's own booking is no longer confirmed"],
-  ])("a failed copy saying the own half remains confirmed, when it %s", async (_name, parentBooking, wanted) => {
-    mocks.booking.mockResolvedValue({ ...BOOKING, parentBookingId: "own", parentBooking });
-    mocks.emailRow.mockResolvedValue({ htmlBody: "<p>your own booking is unaffected and remains confirmed.</p>", bookingRetryHtmlBody: null });
-    expect(await lodgeFullCancelledEmailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT })).toBe(wanted);
   });
 });
 

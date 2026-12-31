@@ -1380,7 +1380,7 @@ describe("markBookingPaymentSucceeded", () => {
       );
     });
 
-    describe("the notices the cancellation owes (ALP-1376, INV-PAY-194)", () => {
+    describe("the notices the cancellation owes (ALP-1376, INV-PAY-193)", () => {
       const settle = () => markBookingPaymentSucceeded({
         format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_race", amountCents: 10000, paymentMethodId: "pm_123",
       });

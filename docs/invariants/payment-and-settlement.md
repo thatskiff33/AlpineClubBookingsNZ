@@ -5766,7 +5766,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
 
-## INV-PAY-194
+## INV-PAY-193
 
 **Related: `INV-PAY-135`**, **`INV-PAY-117`**, **`INV-INT-004`**, **`INV-LOCKOUT-042`**.
 
@@ -5788,8 +5788,9 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **Never told they have no place when they do.** The guests' half of a split
   booking (never a group joiner's) says only that half went, and that the
   member's own stands only while it does (`lodgeFullCancelledPlace`).
-- **A failed copy** promising either is retired, not replayed, once it is
-  untrue, and the officers are alerted.
+- **A failed copy of the member's email** is retired, not replayed, once it no
+  longer says what is so of the refund or their place; officers are alerted.
+  Theirs is replayed: retiring it could leave them told nothing.
 - **A door that refuses before money moves** owes nothing.
 - The officers' "Payment Failed" alert goes for a bank transfer only when there
   is something to check.

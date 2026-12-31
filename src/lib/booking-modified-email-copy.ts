@@ -332,11 +332,6 @@ export function cardRefundOnItsWay(amount: string, whose: OwnCardWhose = "your")
   return `${amount} is on its way to ${whose} original payment method`;
 }
 
-/** ALP-1376: whether an email already written says so, for a retry that must not repeat it once it has stopped being true. */
-export function saysCardRefundOnItsWay(body: string): boolean {
-  return body.includes(cardRefundOnItsWay("").trim());
-}
-
 /** #4097: the card refund not made yet, as a clause (`INV-SSOT`). */
 function ownCardRefundPendingClause(amount: string, whose: OwnCardWhose = "your"): string {
   return `A refund of ${cardRefundOnItsWay(amount, whose)}`;
