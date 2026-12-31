@@ -2,6 +2,7 @@ import type { ManualRefundTaskKind, ManualRefundTaskStatus } from "@prisma/clien
 import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
 import { sumInternetBankingLateCashCreditCents } from "@/lib/internet-banking-late-cash-credit";
 import type { CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { cardRefundOwedBesideSupersededHeldBack, NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
@@ -331,6 +332,16 @@ export function refundRequestIdOfHandBack(task: {
   if (!isRefundRequestHandBackTask(task) || task.occurrenceKey === null) return null;
   const id = task.occurrenceKey.slice(REFUND_REQUEST_HAND_BACK_KEY_PREFIX.length);
   return id.length > 0 ? id : null;
+}
+
+/**
+ * An approved APPEAL's hand-back: money given back beyond what the cancellation owed, posted against goodwill. Never a
+ * refund the app held (ALP-1230, `INV-PAY-195`), which the policy or an edit owed: a member who declines that one
+ * leaves the club booking income, as with any refund it owed.
+ */
+export function isAppealHandBackTask(task: { kind: ManualRefundTaskKind | string | null; occurrenceKey: string | null }): boolean {
+  const requestId = refundRequestIdOfHandBack(task);
+  return requestId !== null && !isHeldRefundRequestId(requestId);
 }
 
 /**

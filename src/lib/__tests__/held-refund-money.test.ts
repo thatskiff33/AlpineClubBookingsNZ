@@ -42,11 +42,12 @@ describe("the cancel's money", () => {
     expect(money.creditToRestoreCents).toBe(whole.creditToRestoreCents);
   });
 
-  it("MUTATION: the ledger shows the held part as kept until it is approved", () => {
-    const whole = size(100)(0);
-    const { money } = moneyWithHeldRefund(held(20_000), size(100));
-    expect(money.ledgerKeptCents).toBe(whole.ledgerKeptCents + 20_000);
-    expect(money.policyKeptCents - whole.policyKeptCents).toBe(20_000);
+  it("MUTATION: the held part is never kept: no fee, and no GST on one, is posted for money the policy owes", () => {
+    const whole = size(50)(0);
+    const { money, newlyHeldCents } = moneyWithHeldRefund(held(20_000), size(50));
+    expect(newlyHeldCents).toBe(10_000);
+    expect(money).toEqual({ ...whole, refundAmountCents: whole.refundAmountCents - 10_000 });
+    expect([money.ledgerKeptCents, money.policyKeptCents, money.retainedAmountCents]).toEqual([10_000, 10_000, 10_000]);
   });
 
   it("MUTATION: a request already waiting keeps its amount, and only the rest is newly held", () => {

@@ -52,7 +52,7 @@ const HAND_BACK_OWED = "Refund owed, to be paid by bank or in cash";
 const APPEAL_HAND_BACK_OWED = "Refund owed: an approved appeal's concession, to be paid by bank or in cash";
 
 /**
- * R05 for one hand-back task. Returns the obligation's key, or null when nothing posts. `concessionCents` is an approved
+ * R05 for one hand-back task. Returns the obligation's key, or null when nothing posts. `concession` is an approved
  * appeal's bank part: its give-back posts against approved goodwill first, by the same rule as the appeal's card
  * part (`postRefundObligation`'s concession legs, design R05), so the member's receivable is left at zero once paid.
  */
@@ -63,13 +63,12 @@ export async function postHandBackObligation(tx: Db, context: BookingJournalCont
   origin: MemberMoneyOrigin;
   actorMemberId?: string | null;
   debtorRead: "booking-row" | "plain";
-  /** How much of it is that concession; none of it when left out. */
-  concessionCents?: number;
+  concession?: boolean;
 }): Promise<MemberMoneyEventKey | null> {
   return postRefundObligation(tx, context, {
     bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
     origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: input.debtorRead,
-    concessionCents: input.concessionCents, reason: input.concessionCents ? APPEAL_HAND_BACK_OWED : HAND_BACK_OWED,
+    concession: input.concession, reason: input.concession ? APPEAL_HAND_BACK_OWED : HAND_BACK_OWED,
   });
 }
 
@@ -100,7 +99,7 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
     const reversed = await lastReversedHandBackObligation(tx, input.taskId);
     if (!reversed) return null;
     await postRefundObligation(tx, context, { bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
-      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", concessionCents: reversed.concessionCents, reason: input.reason });
+      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: reversed.concession, reason: input.reason });
     return "reposted";
   }
   const rest = await memberMoneyChainTip(tx, memberMoneyEventKeys.handBackRestWithdrawn(input.taskId));
@@ -117,11 +116,11 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
 }
 
 /**
- * #5480: the hand-back R05 a dismissal last reversed, or null when the chain never posted one. `concessionCents` is
- * what its batch posted against goodwill, so the restore posts the debt exactly as the dismissal withdrew it and
+ * #5480: the hand-back R05 a dismissal last reversed, or null when the chain never posted one. `concession` is
+ * whether its batch carried goodwill legs, so the restore posts the debt exactly as the dismissal withdrew it and
  * never decides the concession a second time from the task (`INV-SSOT`).
  */
-async function lastReversedHandBackObligation(tx: Db, taskId: string): Promise<{ eventKey: MemberMoneyEventKey; concessionCents: number } | null> {
+async function lastReversedHandBackObligation(tx: Db, taskId: string): Promise<{ eventKey: MemberMoneyEventKey; concession: boolean } | null> {
   const reversedR05s: { eventKey: MemberMoneyEventKey; journalId: string }[] = [];
   await walkMemberMoneyChain(memberMoneyEventKeys.refundObligation("hand-back", taskId), async (eventKey) => {
     const journal = (await tx.memberMoneyEvent.findUnique({ where: { eventKey },
@@ -131,8 +130,8 @@ async function lastReversedHandBackObligation(tx: Db, taskId: string): Promise<{
   });
   const reversed = reversedR05s.at(-1);
   if (!reversed) return null;
-  const goodwill = await tx.memberMoneyLine.aggregate({ where: { journalId: reversed.journalId, account: "GOODWILL" }, _sum: { amountCents: true } });
-  return { eventKey: reversed.eventKey, concessionCents: goodwill._sum.amountCents ?? 0 };
+  const goodwill = await tx.memberMoneyLine.count({ where: { journalId: reversed.journalId, account: "GOODWILL" } });
+  return { eventKey: reversed.eventKey, concession: goodwill > 0 };
 }
 
 /**
@@ -170,7 +169,7 @@ export async function lowerReopenedHandBackObligation(tx: Db, context: BookingJo
   await withdrawRefundObligation(tx, context, withdrawal);
   const reversed = await lastReversedHandBackObligation(tx, input.taskId);
   await postRefundObligation(tx, context, { bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
-    origin: "OFFICER", actorMemberId: input.actorMemberId, debtorRead: "booking-row", concessionCents: reversed?.concessionCents, reason: input.reason });
+    origin: "OFFICER", actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: reversed?.concession, reason: input.reason });
   return true;
 }
 

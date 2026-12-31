@@ -9,6 +9,7 @@ import { vi } from "vitest";
 import { createHistoryBooking, historyNames } from "./booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { syncFakeXeroCreditNote } from "./fake-xero-credit-note-sync";
+import { memberMoneyTestContext } from "./member-money-fixtures";
 import { backendPid, untilBlockedBy } from "./race-lock-waits";
 import { raiseQueuedNote } from "./fake-xero-note-worker";
 
@@ -32,6 +33,22 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
     return bookingDoors({ id, paymentId, invoiceId });
   }
 
+  /** The same booking, confirmed and paid as today's doors do it: its charge and its receipt are in the member money journal. */
+  async function journalledBooking() {
+    const db = database();
+    const booking = await paidBooking();
+    const { postBookingConfirmationLedgerLines, readConfirmationBooking } = await import("@/lib/booking-ledger-confirmation-sync");
+    const { syncBookingLedgerSettlements } = await import("@/lib/booking-ledger-settlement-sync");
+    const { postBookingReceipts } = await import("@/lib/member-money/doors");
+    const journal = memberMoneyTestContext();
+    await db.$transaction(async (tx) => {
+      await postBookingConfirmationLedgerLines(tx, await readConfirmationBooking(tx, booking.id), journal);
+      await syncBookingLedgerSettlements({ paymentId: booking.paymentId, store: tx });
+      await postBookingReceipts(tx, journal, { paymentId: booking.paymentId, decision: { transactionIds: [`${booking.id}-txn`], collect: true } });
+    });
+    return booking;
+  }
+
   function bookingDoors({ id, paymentId, invoiceId }: { id: string; paymentId: string; invoiceId: string }) {
     const db = database();
     const noteIdOf = (nth: number) => `${id}-typed-${nth}`;
@@ -44,6 +61,8 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         updatedDateUTC: new Date(voided ? "2026-06-30T12:00:00Z" : "2026-06-30T11:00:00Z"),
         allocations: applied && !voided ? [{ invoice: { invoiceID: invoiceId }, amount: cents / 100 }] : [], payments: [],
       });
+
+    const editIds = async () => (await db.bookingModification.findMany({ where: { bookingId: id }, select: { id: true } })).map((edit) => edit.id);
 
     const oldestOpenTask = async (raisedBy?: "edit" | "cancel") => {
       const { isEditRefundHandBackTask } = await import("@/lib/manual-refund-task-settlement-rules");
@@ -171,7 +190,7 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       async raiseQueuedNotes(): Promise<number[]> {
         const raised: number[] = [];
         for (;;) {
-          const edits = (await db.bookingModification.findMany({ where: { bookingId: id }, select: { id: true } })).map((edit) => edit.id);
+          const edits = await editIds();
           const row = await db.xeroSyncOperation.findFirst({ where: { status: "PENDING", localId: { in: [paymentId, ...edits] }, entityType: "CREDIT_NOTE" } });
           if (!row) return raised;
           const noteId = `${id}-raised-${row.id}`;
@@ -184,7 +203,7 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       },
 
       /** The edit's own note will never be raised. */
-      failQueuedNotes: () => db.xeroSyncOperation.updateMany({ where: { status: "PENDING", localModel: "BookingModification" }, data: { status: "FAILED", replayable: false } }),
+      failQueuedNotes: async () => db.xeroSyncOperation.updateMany({ where: { status: "PENDING", localModel: "BookingModification", localId: { in: await editIds() } }, data: { status: "FAILED", replayable: false } }),
 
       async cancel(percent = 100, fixedFeeCents = 0) {
         const cancellation = await import("@/lib/cancellation");
@@ -250,6 +269,23 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         return readHeldRefundState(db, id);
       },
 
+      /** The booking's member money: what the member's account shows (a credit, negative, is owed to them), what the club earned with its GST, and goodwill. */
+      async books() {
+        const lines = await db.memberMoneyLine.findMany({ where: { bookingId: id }, select: { account: true, side: true, amountCents: true, grossCents: true } });
+        const total = (account: string, credit: 1 | -1) => lines.filter((line) => line.account === account).reduce((sum, line) => sum + (line.side === "CREDIT" ? credit : -credit) * (line.grossCents ?? line.amountCents), 0);
+        return { member: total("MEMBER_RECEIVABLE", -1), toPay: total("REFUND_PAYABLE", 1), earned: total("BOOKING_REVENUE", 1), goodwill: total("GOODWILL", -1) };
+      },
+
+      /** What the money census says of the booking: the reasons it names for a difference, and anything it can't explain. */
+      async census() {
+        const { censusBookingLedgerProjection } = await import("@/lib/booking-ledger-projection-census-store");
+        const report = await censusBookingLedgerProjection(db);
+        return {
+          named: Object.entries(report.classes).flatMap(([name, found]) => (found?.instances ?? []).filter((one) => one.bookingId === id).map((one) => `${name}:${one.identity} ${one.cents}`)),
+          unexplained: [...report.integrity.findings.filter((one) => one.bookingId === id).map((one) => one.kind), ...report.disagreements.filter((one) => one.bookingId === id).map((one) => `${one.identity} ${one.columnCents}/${one.ledgerCents}`)],
+        };
+      },
+
       requests: async () =>
         (await db.refundRequest.findMany({ where: { bookingId: id }, orderBy: { id: "asc" } })).map((request) => ({ id: request.id.replace(id, "B"), status: request.status, cents: request.requestedAmountCents })),
       markers: async () =>
@@ -257,5 +293,5 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
     };
   }
 
-  return { names, paidBooking };
+  return { names, paidBooking, journalledBooking };
 }

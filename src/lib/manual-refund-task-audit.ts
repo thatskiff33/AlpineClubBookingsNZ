@@ -11,7 +11,7 @@ import {
 } from "@/lib/manual-refund-task-copy";
 import {
   isPartPaymentReviewTask,
-  isRefundRequestHandBackTask,
+  isAppealHandBackTask,
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
@@ -122,7 +122,7 @@ export async function recordManualRefundTaskClosureAudit({
         resolution === "completed"
           ? completionSummary(completionSettlementShape(settlementRoute))
           : dismissReason === "club-keeps"
-            ? memberDeclinedWords(isRefundRequestHandBackTask(task)).auditSummary
+            ? memberDeclinedWords(isAppealHandBackTask(task)).auditSummary
           : dismissReason === "raised-in-error"
             ? "Bank or cash refund cancelled as raised in error"
           : dismissReason === "never-arrived"

@@ -644,7 +644,9 @@ hand-back, and never from the lines. A closed card refund counts only for what
 stands behind it, so a by-hand refund that is not the appeal's stays a
 disagreement (`INV-PAY-118`). An appeal's hand-back is never the
 cancel's in-flight or dismissed one, nor is its card refund still retrying the
-cancel's in-flight refund, because the cancel never netted either. A hand-back
+cancel's in-flight refund, because the cancel never netted either. A refund the app holds (ALP-1230,
+`INV-PAY-195`) is no appeal: nothing was kept for it, so while it waits, and on
+its task once approved, it is the cancel's in-flight hand-back. A hand-back
 dismissed as raised in error (#5355) may duplicate one another task or line
 already accounts for, so the residual is tried with it counted and then
 without; one the member declined always counts. An unpaid,

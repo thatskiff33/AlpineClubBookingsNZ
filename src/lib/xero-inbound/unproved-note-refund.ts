@@ -126,22 +126,21 @@ const noteSnapshots = (notes: readonly UnclearRefundNote[]): BankRefundHeldEvent
 /**
  * File a request for what this refund newly holds, or add it to the one waiting, and answer the request as it now
  * stands; null when none waits. Under the caller's `lock(1)`, so one request at a time waits and its number is the next.
- * `fromEdit`: a live booking's edit owes it, which the journal posts apart from a cancel's (`raiseRefundRequestHandBack`).
  */
-export async function fileHeldBankRefund(tx: Tx, held: HeldBankRefund, newlyHeldCents: number, { fromEdit }: { fromEdit: boolean }): Promise<{ requestId: string; cents: number } | null> {
+export async function fileHeldBankRefund(tx: Tx, held: HeldBankRefund, newlyHeldCents: number): Promise<{ requestId: string; cents: number } | null> {
   const { bookingId, memberId, waiting } = held;
   if (newlyHeldCents <= 0 || memberId === null) return waiting;
   const cents = (waiting?.cents ?? 0) + newlyHeldCents;
   if (waiting) {
     const raised = await tx.refundRequest.updateMany({ where: { id: waiting.requestId, status: "PENDING", requestedAmountCents: waiting.cents }, data: { requestedAmountCents: cents } });
     if (raised.count !== 1) throw new Error(`Held refund request moved under lock(1) (ALP-1230): ${waiting.requestId}`);
-    await raiseHeldMarker(tx, held, waiting.requestId, { cents, fromEditCents: fromEdit ? newlyHeldCents : 0 });
+    await raiseHeldMarker(tx, held, waiting.requestId, cents);
     return { requestId: waiting.requestId, cents };
   }
   const filed = await tx.refundRequest.count({ where: { bookingId, id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) } });
   const id = heldRefundRequestId(bookingId, filed + 1);
   await tx.refundRequest.create({ data: { id, bookingId, memberId, reason: HELD_REFUND_REQUEST_REASON, requestedAmountCents: cents } });
-  await writeMarker(tx, held, { refundRequestId: id, manualRefundTaskId: null, cents, fromEditCents: fromEdit ? cents : 0, owedIfSecondCents: null });
+  await writeMarker(tx, held, { refundRequestId: id, manualRefundTaskId: null, cents, owedIfSecondCents: null });
   return { requestId: id, cents };
 }
 
@@ -155,10 +154,10 @@ export function heldTaskCheck(held: HeldBankRefund | null, { payCents, owedIfSec
 
 /** The task that pays this refund carries the check: its notes are named beside it, and the officers get the same email. */
 export async function recordHeldCheckOnTask(tx: Tx, { held, owedIfSecondCents }: HeldTaskCheck, task: { id: string; cents: number }): Promise<void> {
-  await writeMarker(tx, held, { refundRequestId: null, manualRefundTaskId: task.id, cents: task.cents, fromEditCents: 0, owedIfSecondCents });
+  await writeMarker(tx, held, { refundRequestId: null, manualRefundTaskId: task.id, cents: task.cents, owedIfSecondCents });
 }
 
-async function writeMarker(tx: Tx, held: HeldBankRefund, asked: Pick<BankRefundHeldEventSnapshot, "refundRequestId" | "manualRefundTaskId" | "cents" | "fromEditCents" | "owedIfSecondCents">): Promise<void> {
+async function writeMarker(tx: Tx, held: HeldBankRefund, asked: Pick<BankRefundHeldEventSnapshot, "refundRequestId" | "manualRefundTaskId" | "cents" | "owedIfSecondCents">): Promise<void> {
   const snapshot: BankRefundHeldEventSnapshot = {
     kind: BANK_REFUND_HELD_EVENT_KIND,
     paymentId: held.paymentId,
@@ -185,12 +184,11 @@ async function writeMarker(tx: Tx, held: HeldBankRefund, asked: Pick<BankRefundH
  * One marker for a request, however often it is raised: the officers are emailed once and read the amount on the page.
  * The email's sender may be claiming it or recording it sent, so each write is conditional on the marker as read.
  */
-async function raiseHeldMarker(tx: Tx, held: HeldBankRefund, refundRequestId: string, raised: { cents: number; fromEditCents: number }): Promise<void> {
+async function raiseHeldMarker(tx: Tx, held: HeldBankRefund, refundRequestId: string, cents: number): Promise<void> {
   const still = noteSnapshots(held.notes);
   await rewriteHeldMarker(tx, () => readHeldMarker(tx, held.bookingId, { refundRequestId }), (seen) => ({
     ...seen,
-    cents: raised.cents,
-    fromEditCents: seen.fromEditCents + raised.fromEditCents,
+    cents,
     notes: [...seen.notes.filter((note) => !still.some(({ creditNoteId }) => creditNoteId === note.creditNoteId)), ...still],
   }));
 }

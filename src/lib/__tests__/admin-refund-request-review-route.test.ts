@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => ({
   settleRefundRequestCardRefundRow: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
 }));
 
-const heldMocks = vi.hoisted(() => ({ declineHeldRefund: vi.fn(), emailHeldRefundAnswer: vi.fn(), heldRequestEditCents: vi.fn() }));
+const heldMocks = vi.hoisted(() => ({ declineHeldRefund: vi.fn(), emailHeldRefundAnswer: vi.fn() }));
 // ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
 vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/held-refund-review", () => heldMocks);
@@ -620,15 +620,14 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         paidBy("INTERNET_BANKING");
       });
 
-      it("MUTATION: approved, all of it goes on the refund list and none to a card the payment also holds, and what an edit owed is no concession", async () => {
+      it("MUTATION: approved, all of it goes on the refund list and none to a card the payment also holds, and none of it is a concession: the club owed it", async () => {
         stripePlans(1000);
-        heldMocks.heldRequestEditCents.mockResolvedValue(500);
         mocks.manualRefundTaskFindUniqueOrThrow.mockResolvedValueOnce({ id: "hand-back-1", amountCents: 2500 });
         expect((await answer({ status: "APPROVED", approvedAmountCents: 2500 })).status).toBe(200);
         expect(mocks.planStripeRefundAllocation).not.toHaveBeenCalled();
         expect(mocks.manualRefundTaskCreateMany.mock.calls[0]![0].data[0]).toMatchObject({ amountCents: 2500 });
         const { postHandBackObligation } = await import("@/lib/member-money/doors");
-        expect(vi.mocked(postHandBackObligation)).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ concessionCents: 2000 }));
+        expect(vi.mocked(postHandBackObligation)).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ concession: false }));
         expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "still_owed" }), expect.anything());
         expect(mocks.sendEmail).not.toHaveBeenCalled();
       });
@@ -673,7 +672,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       // like the card part's (Dr goodwill), so the member's receivable is left at zero once it is paid.
       const { postHandBackObligation } = await import("@/lib/member-money/doors");
       expect(vi.mocked(postHandBackObligation)).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), expect.objectContaining({
-        bookingId: "booking_1", taskId: "hand-back-1", amountCents: 2500, concessionCents: 2500, debtorRead: "booking-row", actorMemberId: "admin_1" }));
+        bookingId: "booking_1", taskId: "hand-back-1", amountCents: 2500, concession: true, debtorRead: "booking-row", actorMemberId: "admin_1" }));
       expect(mocks.manualRefundTaskCreateMany).toHaveBeenCalledTimes(1);
       expect(mocks.manualRefundTaskCreateMany).toHaveBeenCalledWith({
         data: [

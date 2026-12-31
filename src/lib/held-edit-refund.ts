@@ -79,7 +79,7 @@ export async function holdEditRefund(tx: Prisma.TransactionClient, edit: HeldEdi
   const { basisCents, held, wholeCents, owedIfSecondCents, newlyHeldCents } = sized;
   const refundCheck = heldTaskCheck(held, { payCents: wholeCents, owedIfSecondCents });
   if (basisCents <= 0) return { ...NOTHING_HELD, refundCheck };
-  const request = await fileHeldBankRefund(tx, held, newlyHeldCents, { fromEdit: true });
+  const request = await fileHeldBankRefund(tx, held, newlyHeldCents);
   return { basisCents, heldForCheckCents: newlyHeldCents > 0 ? (request?.cents ?? 0) : 0, refundCheck };
 }
 

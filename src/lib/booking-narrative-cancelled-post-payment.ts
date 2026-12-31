@@ -347,12 +347,11 @@ export function buildCancelledPostPaymentNarrative(
   const settledAmountCents = capacityRace && settlementEvent
     ? Math.min(settlementEvents.reduce((sum, event) => sum + (event.amountCents ?? 0), 0), paidAmountCents)
     : settlementEvent?.amountCents ?? snapshot?.settledAmountCents ?? 0;
-  // ALP-1230 (`INV-PAY-195`): money on hold is not retained, and once answered it was owed or had already gone.
+  const retainedAmountCents =
+    snapshot?.retainedAmountCents ??
+    Math.max(paidAmountCents - settledAmountCents, 0);
+  // ALP-1230 (`INV-PAY-195`): money on hold, never in what was retained.
   const heldRefund = snapshot?.heldRefund;
-  const retainedAmountCents = Math.max(
-    0,
-    (snapshot?.retainedAmountCents ?? Math.max(paidAmountCents - settledAmountCents, 0)) - (heldRefund?.notRetainedCents ?? 0),
-  );
 
   const paidOn = club.instantDate(paidEvent.occurredAt);
   const cancelOn = cancelEvent

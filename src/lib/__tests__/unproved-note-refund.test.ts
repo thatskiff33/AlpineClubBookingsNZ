@@ -48,7 +48,7 @@ beforeEach(() => {
   otherOpenTasks = [];
   writes.eventUpdate.mockResolvedValue({ count: 1 });
   writes.task.mockResolvedValue({ id: "rest-1" });
-  marker = { id: "marker-1", snapshot: { kind: "bank_refund_held", paymentId: "payment-1", refundRequestId: "held_booking-1_1", cents: 10_000, fromEditCents: 0, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null }] } };
+  marker = { id: "marker-1", snapshot: { kind: "bank_refund_held", paymentId: "payment-1", refundRequestId: "held_booking-1_1", cents: 10_000, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null }] } };
   m.beside.mockResolvedValue({ rowsCents: 20_000, provedCents: 0, unclear: [NOTE], refundRaisedAt: new Date("2026-06-10T00:00:00.000Z") });
   m.unnamed.mockResolvedValue({ unnamed: [{ linkedNoteId: "note-1", number: "CN-1", cents: 20_000, since: null }] });
   m.uncounted.mockResolvedValue({ cents: 0, storedCents: 0, rowsCents: 0 });
@@ -101,9 +101,6 @@ describe("how much is held", () => {
   });
 });
 
-const CANCEL = { fromEdit: false };
-const EDIT = { fromEdit: true };
-
 it("MUTATION: what the notes show that the stored total has not caught up with is left alone, and held for nobody", async () => {
   m.beside.mockResolvedValue({ rowsCents: 20_000, provedCents: 5_000, unclear: [], refundRaisedAt: null });
   m.uncounted.mockResolvedValue({ cents: 5_000, storedCents: 21_000, rowsCents: 19_000 });
@@ -117,24 +114,24 @@ describe("the request", () => {
   const held = (over: Partial<HeldBankRefund> = {}): HeldBankRefund => ({ bookingId: "booking-1", paymentId: "payment-1", memberId: "member-1", waiting: null, spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, notes: [NOTE], refundRaisedAt: null, uncountedCents: 0, asRead: { storedCents: 20_000, rowsCents: 20_000 }, ...over });
 
   it("MUTATION: one for exactly the refund held, numbered after the last, with the marker the email is owed on", async () => {
-    await expect(fileHeldBankRefund(tx, held(), 10_000, CANCEL)).resolves.toEqual({ requestId: "held_booking-1_2", cents: 10_000 });
+    await expect(fileHeldBankRefund(tx, held(), 10_000)).resolves.toEqual({ requestId: "held_booking-1_2", cents: 10_000 });
     expect(writes.request).toHaveBeenCalledWith({ data: expect.objectContaining({ id: "held_booking-1_2", memberId: "member-1", requestedAmountCents: 10_000 }) });
     expect(writes.event.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { refundRequestId: "held_booking-1_2", alertSentAt: null, notes: [{ creditNoteId: "note-1", cents: 20_000 }] } });
   });
 
   it("MUTATION: added to the one waiting, only while it is as it was read", async () => {
     const both = held({ waiting: { requestId: "held_booking-1_1", cents: 10_000 } });
-    await expect(fileHeldBankRefund(tx, both, 10_000, EDIT)).resolves.toEqual({ requestId: "held_booking-1_1", cents: 20_000 });
+    await expect(fileHeldBankRefund(tx, both, 10_000)).resolves.toEqual({ requestId: "held_booking-1_1", cents: 20_000 });
     expect(writes.raise).toHaveBeenCalledWith({ where: { id: "held_booking-1_1", status: "PENDING", requestedAmountCents: 10_000 }, data: { requestedAmountCents: 20_000 } });
     expect(writes.request).not.toHaveBeenCalled();
-    expect(writes.eventUpdate.mock.calls[0]![0].data).toMatchObject({ amountCents: 20_000, snapshot: { cents: 20_000, fromEditCents: 10_000 } });
+    expect(writes.eventUpdate.mock.calls[0]![0].data).toMatchObject({ amountCents: 20_000, snapshot: { cents: 20_000 } });
     writes.raise.mockResolvedValue({ count: 0 });
-    await expect(fileHeldBankRefund(tx, both, 10_000, EDIT)).rejects.toThrow("moved under lock(1)");
+    await expect(fileHeldBankRefund(tx, both, 10_000)).rejects.toThrow("moved under lock(1)");
   });
 
   it("none where nothing is newly held, or nobody could be paid", async () => {
-    await expect(fileHeldBankRefund(tx, held(), 0, CANCEL)).resolves.toBeNull();
-    await expect(fileHeldBankRefund(tx, held({ memberId: null }), 10_000, CANCEL)).resolves.toBeNull();
+    await expect(fileHeldBankRefund(tx, held(), 0)).resolves.toBeNull();
+    await expect(fileHeldBankRefund(tx, held({ memberId: null }), 10_000)).resolves.toBeNull();
     expect(writes.request).not.toHaveBeenCalled();
     expect(writes.event).not.toHaveBeenCalled();
   });

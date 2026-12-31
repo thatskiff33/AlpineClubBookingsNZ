@@ -21,7 +21,6 @@ import { prisma } from "@/lib/prisma";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { formatCents } from "@/lib/utils";
 import { countSecondRefund } from "@/lib/xero-inbound/count-second-refund";
-import { readHeldMarker } from "@/lib/xero-inbound/unproved-note-refund";
 
 /**
  * Declined: the credit note was a second refund, so its cents go onto the payment with the claim, under the approval's
@@ -46,11 +45,6 @@ export async function declineHeldRefund(
     if (contended) return { contended };
     throw err;
   });
-}
-
-/** What of a held request an edit of the live booking owed, for its journal posting (`raiseRefundRequestHandBack`). */
-export async function heldRequestEditCents(tx: Prisma.TransactionClient, about: { bookingId: string; refundRequestId: string }): Promise<number> {
-  return (await readHeldMarker(tx, about.bookingId, about))?.snapshot.fromEditCents ?? 0;
 }
 
 /** The answer, in its own email, never the appeal's. Best effort, as the appeal's two are. */

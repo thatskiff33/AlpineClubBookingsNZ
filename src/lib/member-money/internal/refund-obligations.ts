@@ -46,8 +46,6 @@ export interface RefundObligationDoor {
    * (design R05; #4075 keeps the kept fee as charged), then the transfer. Both in the one batch.
    */
   concession?: boolean;
-  /** The part of the debt that is that give-back, where it is not all of it (ALP-1230). `concession` is all of it. */
-  concessionCents?: number;
   evidence?: MemberMoneyEvidence;
   /**
    * The batch's reason. Card doors leave it unset ("Refund owed by card"); a hand-back or a review paid by hand
@@ -85,11 +83,9 @@ export async function postRefundObligation(tx: Db, context: BookingJournalContex
   const booking = { bookingId: door.bookingId, lodgeId };
   const evidence: MemberMoneyEvidence = { scope: door.scope, id: door.id, ...door.evidence };
   const leg = { type: "amount" as const, amountCents: door.amountCents, booking, evidence };
-  const concessionCents = door.concession ? door.amountCents : Math.min(door.concessionCents ?? 0, door.amountCents);
-  const concessionLeg = { ...leg, amountCents: concessionCents };
   const legs: MemberMoneyLegPlan[] = [
-    ...(concessionCents > 0 ? [{ ...concessionLeg, account: "GOODWILL" as const, side: "DEBIT" as const },
-      { ...concessionLeg, account: "MEMBER_RECEIVABLE" as const, side: "CREDIT" as const, debtor }] : []),
+    ...(door.concession ? [{ ...leg, account: "GOODWILL" as const, side: "DEBIT" as const },
+      { ...leg, account: "MEMBER_RECEIVABLE" as const, side: "CREDIT" as const, debtor }] : []),
     { ...leg, account: "MEMBER_RECEIVABLE", side: "DEBIT", debtor },
     { ...leg, account: "REFUND_PAYABLE", side: "CREDIT", debtor, obligationKey: chain.next },
   ];

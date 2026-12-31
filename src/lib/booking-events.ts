@@ -70,8 +70,8 @@ export interface CancellationEventSnapshot {
    * the part the club checks first. Absent otherwise.
    */
   cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
-  /** ALP-1230 (`INV-PAY-195`): the held refund request beside this cancel, and how much of `retainedAmountCents` is only on hold in it. */
-  heldRefund?: { refundRequestId: string; cents: number; notRetainedCents: number };
+  /** ALP-1230 (`INV-PAY-195`): the held refund request beside this cancel, and how much of it this cancel put there: neither refunded nor in `retainedAmountCents`. */
+  heldRefund?: { refundRequestId: string; cents: number; newlyHeldCents: number };
   /**
    * #4125: the system cancelled it, not the member - the dates filled up while
    * payment was completing (the capacity race). Absent on a member's cancel.

@@ -142,7 +142,7 @@ import { keptAfterCreditRestore } from "@/lib/cancellation-kept-after-restore";
 import { countNotesBeforeCancel, recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 import { fileHeldBankRefund, type HeldBankRefund, type HeldTaskCheck, heldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
 import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
-import { heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { heldRefundRecipientOf, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 
 async function reconcileCancelledBookingBedAllocations(
   booking: { id: string; checkIn: Date; checkOut: Date },
@@ -1619,7 +1619,7 @@ type PaidCancellationClaim = Pick<
   clearingOperationId: string | null;
   branch: PaidCancellationBranch;
   organisationByHand: boolean; // ALP-1161
-  heldForCheckCents: number; // ALP-1230: what the booking's held refund request is for, waiting for an officer
+  heldForCheckCents: number; heldSentence: string; // ALP-1230: what the booking's held refund request is for, waiting for an officer, as this canceller reads it
   disputes: HoldingDispute[];
 };
 
@@ -1751,7 +1751,7 @@ async function claimPaidCancellation(
       await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack, heldRefund });
     const { paidAmountCents, refundableBaseCents } = money;
     // ALP-1230: one request for exactly what the policy would have paid of the held money, filed with the claim.
-    const heldRequest = heldRefund ? await fileHeldBankRefund(tx, heldRefund, newlyHeldCents, { fromEdit: false }) : null;
+    const heldRequest = heldRefund ? await fileHeldBankRefund(tx, heldRefund, newlyHeldCents) : null;
     if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0 || newlyHeldCents > 0)) throw new CancelRefundRefusedError();
 
     // Idempotent-by-claim credit restore: only reached once per claim. The
@@ -1911,8 +1911,8 @@ async function claimPaidCancellation(
       tier: { refundMethod, refundableBaseCents }, // #3835: what the tier ran on
       ...(cardShortfall ? { cardShortfall: { cardCents: cardShortfall.cardCents, bankCents: cardShortfall.bank?.cents ?? 0, checkCents: cardShortfall.check?.cents ?? 0 } } : {}),
       changeFeeCents: payment.changeFeeCents,
-      retainedAmountCents,
-      ...(heldRequest ? { heldRefund: { refundRequestId: heldRequest.requestId, cents: heldRequest.cents, notRetainedCents: newlyHeldCents } } : {}), // ALP-1230: never told as kept
+      retainedAmountCents, // ALP-1230: less what is on hold beside it
+      ...(heldRequest ? { heldRefund: { refundRequestId: heldRequest.requestId, cents: heldRequest.cents, newlyHeldCents } } : {}),
       ledger: {
         keptCents: ledgerKeptCents,
         policyKeptCents: money.policyKeptCents,
@@ -1938,7 +1938,7 @@ async function claimPaidCancellation(
       cardShortfall,
       manualRefundTaskId, cancellationCreditId,
       payeeName, organisationByHand,
-      clearingOperationId, heldForCheckCents: heldRequest?.cents ?? 0,
+      clearingOperationId, heldForCheckCents: heldRequest?.cents ?? 0, heldSentence: heldRefundSentence(formatCents(heldRequest?.cents ?? 0, format), heldRefundRecipientOf(cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId))),
       branch,
       disputes: disputed ? disputeHold.disputes : [],
       organiserChildDebtId,
@@ -2394,7 +2394,7 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
       manualRefundTaskId: manualRefundTaskId ?? undefined,
       ...(disputed ? { refundDisputed: true as const } : {}),
       ...(heldForCheckCents > 0 ? { heldForCheckCents } : {}),
-      message: heldForCheckCents > 0 ? `${words.message} ${heldRefundSentence(formatCents(heldForCheckCents, format))}` : words.message,
+      message: heldForCheckCents > 0 ? `${words.message} ${claim.heldSentence}` : words.message,
     },
   };
 }
@@ -2476,7 +2476,7 @@ async function settleCredit({ ctx, claim }: { ctx: CancellationContext; claim: P
       creditRestoredCents: creditRestoredCents || undefined,
       ...(heldForCheckCents > 0 ? { heldForCheckCents } : {}),
       message: heldForCheckCents > 0
-        ? `Booking cancelled. A credit of ${formatCents(refundAmountCents, format)} was added to your account. ${heldRefundSentence(formatCents(heldForCheckCents, format))}`
+        ? `Booking cancelled. A credit of ${formatCents(refundAmountCents, format)} was added to ${cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId)} account. ${claim.heldSentence}`
         : `Booking cancelled. ${refundPercentage}% credit of ${formatCents(refundAmountCents, format)} added to your account.`,
     },
   };
@@ -2786,7 +2786,7 @@ function settleNoRefund({ ctx, claim }: { ctx: CancellationContext; claim: PaidC
       message: groupRefundNote
         ? `Booking cancelled. ${groupRefundNote}`
         : heldForCheckCents > 0
-        ? `Booking cancelled. ${heldRefundSentence(formatCents(heldForCheckCents, format))}`
+        ? `Booking cancelled. ${claim.heldSentence}`
         : "Booking cancelled. No refund applicable per cancellation policy.",
     },
   };

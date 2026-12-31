@@ -21,6 +21,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { cleanHistories, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { heldBankRefundBookings } from "./support/held-bank-refund";
+import { HAND_BACK_CLUB_KEEPS_NOT_OFFERED, memberDeclinedWords } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 
@@ -33,7 +34,7 @@ const PREFIX = "race-alp1230-";
 
 let prisma: PrismaClient;
 let priorModules: { xeroIntegration: boolean } | null = null;
-const { names, paidBooking } = heldBankRefundBookings(PREFIX, () => prisma);
+const { names, paidBooking, journalledBooking } = heldBankRefundBookings(PREFIX, () => prisma);
 type Doors = Awaited<ReturnType<typeof paidBooking>>;
 
 const HELD = (cents: number, status = "PENDING", nth = 1) => ({ id: `held_B_${nth}`, status, cents });
@@ -57,22 +58,30 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
   afterEach(async () => {
     vi.restoreAllMocks();
     raceSession.current = null;
-    await prisma.xeroSyncOperation.deleteMany({ where: { status: "PENDING" } });
+    await prisma.xeroSyncOperation.deleteMany({ where: { status: "PENDING", ...(await localIds()) } });
   });
   afterAll(async () => {
     if (!prisma) return;
-    await clean();
-    // Left on, a later suite on this database queues Xero work it does not expect.
-    if (priorModules) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorModules, select: { id: true } });
-    else await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
-    await prisma.$disconnect();
+    try {
+      await clean();
+    } finally {
+      // Left on, a later suite on this database queues Xero work it does not expect. Put back even where the clean-up throws.
+      if (priorModules) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorModules, select: { id: true } });
+      else await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
+      await prisma.$disconnect();
+    }
   });
+
+  /** What Xero work and links of this file's own bookings, payments and edits are filed under. */
+  async function localIds() {
+    const edits = await prisma.bookingModification.findMany({ where: { bookingId: { startsWith: PREFIX } }, select: { id: true } });
+    return { OR: [{ localId: { startsWith: PREFIX } }, { localId: { in: edits.map((edit) => edit.id) } }] };
+  }
 
   /** Only this file's rows: every booking, payment and edit it makes carries its prefix, or belongs to one that does. */
   async function clean() {
     const ours = { startsWith: PREFIX };
-    const edits = (await prisma.bookingModification.findMany({ where: { bookingId: ours }, select: { id: true } })).map((edit) => edit.id);
-    const localId = { OR: [{ localId: ours }, { localId: { in: edits } }] };
+    const localId = await localIds();
     await prisma.memberCreditNoteAllocation.deleteMany({ where: { memberCredit: { memberId: ours } } });
     await prisma.xeroObjectLink.deleteMany({ where: { OR: [localId, { xeroObjectId: ours }] } });
     await prisma.xeroSyncOperation.deleteMany({ where: localId });
@@ -121,6 +130,61 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.shown()).toMatchObject({ refunded: 40_000 });
       await b.cancel();
       expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [4_000] });
+    });
+  });
+
+  describe("what the club's books say of a refund on hold (its charge and receipt journalled)", () => {
+    /** $200 back by an edit and paid, a $200 note typed since, then the cancel, which holds what the policy owes of the other $200. */
+    async function cancelledWithNote(percent: number) {
+      b = await journalledBooking();
+      await b.cutNight();
+      await b.payOpenTask();
+      await b.typedNote(20_000);
+      await b.cancel(percent);
+    }
+
+    it("MUTATION: at 100% no fee and no GST is posted for it, held, approved and paid, and approving it is no goodwill", async () => {
+      await cancelledWithNote(100);
+      expect(await b.requests()).toEqual([HELD(20_000)]);
+      expect(await b.books()).toEqual({ member: -20_000, toPay: 0, earned: 0, goodwill: 0 });
+      expect(await b.census()).toEqual({ named: ["REFUND_MIRROR_HAND_BACK:REFUNDED 20000", "IN_FLIGHT_HAND_BACK:PRICE 20000"], unexplained: [] });
+      expect(await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 })).toMatchObject({ http: 200 });
+      expect(await b.books()).toEqual({ member: 0, toPay: 20_000, earned: 0, goodwill: 0 });
+      expect(await b.census()).toEqual({ named: ["REFUND_MIRROR_HAND_BACK:REFUNDED 20000", "IN_FLIGHT_HAND_BACK:PRICE 20000"], unexplained: [] });
+      await b.payOpenTask();
+      expect(await b.books()).toEqual({ member: 0, toPay: 0, earned: 0, goodwill: 0 });
+      expect(await b.census()).toEqual({ named: ["REFUND_MIRROR_HAND_BACK:REFUNDED 40000"], unexplained: [] });
+    });
+
+    it("MUTATION: at 50% the club earns the $100 fee and no more, whichever way it is answered", async () => {
+      await cancelledWithNote(50);
+      expect(await b.requests()).toEqual([HELD(10_000)]);
+      expect(await b.books()).toEqual({ member: -10_000, toPay: 0, earned: 10_000, goodwill: 0 });
+      expect(await b.answer({ status: "REJECTED" })).toMatchObject({ http: 200 });
+      // The bank's second $200 is a refund only its note records, so no line of ours pays it, as with any such note.
+      expect(await b.books()).toEqual({ member: -10_000, toPay: 0, earned: 10_000, goodwill: 0 });
+    });
+
+    it("MUTATION: approved, then declined by the member, the club has kept it: it is booking income, and its page says so", async () => {
+      await cancelledWithNote(100);
+      await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 });
+      expect(await b.dismissOpenTask("club-keeps")).toBe(memberDeclinedWords(false).message);
+      expect(await b.books()).toEqual({ member: 0, toPay: 0, earned: 20_000, goodwill: 0 });
+      expect((await b.census()).unexplained).toEqual([]);
+      expect(await b.story()).toBe("declined");
+    });
+
+    it("MUTATION: held at an edit of a live booking, it is still the member's, approved as no goodwill, and is not the club's to keep", async () => {
+      b = await journalledBooking();
+      await b.cutNight();
+      await b.payOpenTask();
+      await b.typedNote(20_000);
+      await b.removeGuestByBatch("card");
+      expect(await b.requests()).toEqual([HELD(10_000)]);
+      expect(await b.books()).toEqual({ member: -10_000, toPay: 0, earned: 10_000, goodwill: 0 });
+      await b.answer({ status: "APPROVED", approvedAmountCents: 10_000 });
+      expect(await b.books()).toEqual({ member: 0, toPay: 10_000, earned: 10_000, goodwill: 0 });
+      await expect(b.dismissOpenTask("club-keeps")).rejects.toThrow(HAND_BACK_CLUB_KEEPS_NOT_OFFERED.edit);
     });
   });
 
@@ -700,7 +764,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
           return markers;
         }, { timeout: 10_000 });
         await b.cancel();
-        expect(await b.markers()).toMatchObject([{ alertSentAt: before!.alertSentAt, cents: 20_000, fromEditCents: 10_000 }]);
+        expect(await b.markers()).toMatchObject([{ alertSentAt: before!.alertSentAt, cents: 20_000 }]);
         expect(send).toHaveBeenCalledTimes(1);
         send.mockRestore();
       });

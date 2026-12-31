@@ -322,13 +322,13 @@ describe("what an appeal's hand-back hands on once raised (#4516)", () => {
     await expect(appealRaise(store, JOURNAL, "officer-1")).resolves.toBe(1);
     expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
     expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, {
-      bookingId: "booking-1", taskId: "task-1", amountCents: 2500, origin: "OFFICER", actorMemberId: "officer-1", debtorRead: "booking-row", concessionCents: 2500,
+      bookingId: "booking-1", taskId: "task-1", amountCents: 2500, origin: "OFFICER", actorMemberId: "officer-1", debtorRead: "booking-row", concession: true,
     });
     await appealRaise(handBackStore(), JOURNAL);
     expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ actorMemberId: null }));
-    // ALP-1230: what an edit owed of a held request is no concession.
-    await raiseRefundRequestHandBack(handBackStore() as never, { bookingId: "booking-1", paymentId: "pay-1", refundRequestId: "held_booking-1_1", amountCents: 2500, booking: MEMBER_PAID, journal: JOURNAL as never, owedByEditCents: 1000 });
-    expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ concessionCents: 1500 }));
+    // ALP-1230: a refund the app held was owed all along, so none of it is a concession.
+    await raiseRefundRequestHandBack(handBackStore() as never, { bookingId: "booking-1", paymentId: "pay-1", refundRequestId: "held_booking-1_1", amountCents: 2500, booking: MEMBER_PAID, journal: JOURNAL as never });
+    expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ concession: false }));
   });
 
   it("without the journal: reads nothing back and posts nothing", async () => {

@@ -23,6 +23,7 @@ import {
   isEditRefundHandBackTask,
   isNonCancellationHandBackCompletedEvent,
   isNonCancellationHandBackTask,
+  isAppealHandBackTask,
   isRefundRequestHandBackTask,
   NON_CANCELLATION_HAND_BACK_WHERE,
   nonCancellationHandBackCompletedSnapshot,
@@ -126,6 +127,10 @@ describe("telling an appeal's hand-back apart (INV-PAY-118)", () => {
     expect(isRefundRequestHandBackTask(edit)).toBe(false);
     expect(isRefundRequestHandBackTask(cancellation)).toBe(false);
     expect(isRefundRequestHandBackTask({ kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: APPEAL_KEY })).toBe(false);
+    // ALP-1230 MUTATION: an approved refund the app had held is a refund request's, and no appeal's.
+    const held = { ...appeal, occurrenceKey: refundRequestHandBackOccurrenceKey("held_booking-1_1") };
+    expect(isRefundRequestHandBackTask(held)).toBe(true);
+    expect([appeal, held, edit, cancellation].map(isAppealHandBackTask)).toEqual([true, false, false, false]);
   });
 
   it("counts as a non-cancellation hand-back, but not as an edit's", () => {
@@ -240,6 +245,10 @@ describe("the queue payload marks an appeal's hand-back for the card", () => {
     const appealPayload = toOpenManualRefundTaskPayload(row, null);
     expect(appealPayload.refundRequestHandBack).toBe(true);
     expect(appealPayload.editRefundHandBack).toBe(false);
+    expect(appealPayload.heldRefundHandBack).toBe(false);
+    // ALP-1230 MUTATION: one the app held is marked, so a decline of it reads as money the club keeps.
+    const heldKey = refundRequestHandBackOccurrenceKey("held_booking-1_1");
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: heldKey }, null)).toMatchObject({ refundRequestHandBack: true, heldRefundHandBack: true });
     const editPayload = toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "edit-refund-hand-back:m" }, null);
     expect(editPayload.refundRequestHandBack).toBe(false);
     expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null }, null).refundRequestHandBack).toBe(false);

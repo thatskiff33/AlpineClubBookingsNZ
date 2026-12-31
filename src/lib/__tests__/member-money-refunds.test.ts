@@ -79,8 +79,8 @@ async function setup(input: { owner?: MemberMoneyDebtor; db?: MemberMoneyMemoryD
         { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 10_000 - kept, booking: at, debtor: owner, evidence: {} },
       ] });
   };
-  const r05 = (scope: CardRefundObligationRef["scope"], scopeId: string, amountCents: number, extra: { concession?: boolean; concessionCents?: number; debtorRead?: "booking-row" | "plain" } = {}) =>
-    postRefundObligation(db.tx, context, { bookingId: id, scope, id: scopeId, amountCents, origin: "APP", debtorRead: extra.debtorRead ?? "booking-row", concession: extra.concession, concessionCents: extra.concessionCents });
+  const r05 = (scope: CardRefundObligationRef["scope"], scopeId: string, amountCents: number, extra: { concession?: boolean; debtorRead?: "booking-row" | "plain" } = {}) =>
+    postRefundObligation(db.tx, context, { bookingId: id, scope, id: scopeId, amountCents, origin: "APP", debtorRead: extra.debtorRead ?? "booking-row", concession: extra.concession });
   /** A key's sender: the cancel's own prefix, or (a test key) what comes before its first underscore. */
   const senderOf = (attemptKey: string) => attemptKey.startsWith(`booking_cancel_refund_${id}`) ? `booking_cancel_refund_${id}` : attemptKey.split("_")[0]!;
   const reserve = (row: { id: string }, obligation: CardRefundObligationRef, attemptKey: string, amountCents: number, planAttemptKeys = [attemptKey], senderKeyPrefix = senderOf(attemptKey)) =>
@@ -135,13 +135,6 @@ describe("R05 at a card refund door", () => {
     await t.r05("refund-request", "appeal-1", 1_500, { concession: true });
     const lines = t.db.rows("memberMoneyLine", { journalId: t.journalOf(R05("refund-request", "appeal-1"))!.id }).map((l) => `${l.side} ${l.account} ${l.amountCents}`).sort();
     expect(lines).toEqual(["CREDIT MEMBER_RECEIVABLE 1500", "CREDIT REFUND_PAYABLE 1500", "DEBIT GOODWILL 1500", "DEBIT MEMBER_RECEIVABLE 1500"]);
-  });
-
-  it("MUTATION: posts only the part that is a concession against goodwill, where an edit already credited the rest (ALP-1230)", async () => {
-    const t = await cancelled();
-    await t.r05("refund-request", "held-1", 1_500, { concessionCents: 500 });
-    const lines = t.db.rows("memberMoneyLine", { journalId: t.journalOf(R05("refund-request", "held-1"))!.id }).map((l) => `${l.side} ${l.account} ${l.amountCents}`).sort();
-    expect(lines).toEqual(["CREDIT MEMBER_RECEIVABLE 500", "CREDIT REFUND_PAYABLE 1500", "DEBIT GOODWILL 500", "DEBIT MEMBER_RECEIVABLE 1500"]);
   });
 
   it("posts nothing for an inactive journal, a booking outside the population, or no money", async () => {

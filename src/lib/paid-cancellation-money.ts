@@ -197,9 +197,10 @@ export function paidCancellationMoney({
  * base - is the first answer's: what is held is still this refund's, so it must
  * neither charge the fee twice nor free applied credit in its place.
  *
- * The booking ledger shows the held part as kept until it is approved, as it
- * does for any refund request, so both kept figures and `retainedAmountCents`
- * include it; the CANCELLED event says how much of that is only on hold.
+ * What is held is not kept: no kept figure and no cancellation fee includes it,
+ * so no income or GST is posted for money the policy owes. The member's account
+ * and the booking ledger show it still owed until an officer answers, as they do
+ * an edit's; the CANCELLED event says how much is on hold.
  */
 export function moneyWithHeldRefund(
   held: { spokenForCents: number; heldCents: number; leftAloneIfSecondCents: number } | null,
@@ -208,13 +209,7 @@ export function moneyWithHeldRefund(
   const whole = sizeLeavingAlone(held?.spokenForCents ?? 0);
   const { owedIfSecondCents, newlyHeldCents } = splitHeldRefund(held, (cents) => sizeLeavingAlone(cents).refundAmountCents);
   return {
-    money: {
-      ...whole,
-      refundAmountCents: whole.refundAmountCents - newlyHeldCents,
-      retainedAmountCents: whole.retainedAmountCents + newlyHeldCents,
-      ledgerKeptCents: whole.ledgerKeptCents + newlyHeldCents,
-      policyKeptCents: whole.policyKeptCents + newlyHeldCents,
-    },
+    money: { ...whole, refundAmountCents: whole.refundAmountCents - newlyHeldCents },
     newlyHeldCents,
     owedIfSecondCents,
   };

@@ -50,7 +50,7 @@ import {
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { APPEAL_CEILING_NOTE_REASON, heldRefundAmountMovedMessage, isHeldRefundRequestId } from "@/lib/held-refund-request";
-import { declineHeldRefund, emailHeldRefundAnswer, heldRequestEditCents } from "@/lib/held-refund-review";
+import { declineHeldRefund, emailHeldRefundAnswer } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
@@ -309,7 +309,6 @@ export async function PUT(
           refundRequestId: id,
           amountCents: bankTransferCents, booking: { ...booking, payment: lockedPayment }, // #3949: names the payee
           journal, actorMemberId: session.user.id,
-          ...(held ? { owedByEditCents: await heldRequestEditCents(tx, { bookingId: booking.id, refundRequestId: id }) } : {}),
         });
         // A row already holds this request's key (left by an earlier approval
         // of it), so nobody would be asked to send this money. Refuse rather

@@ -361,6 +361,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     partPaymentReview: true,
     editRefundHandBack: true,
     refundRequestHandBack: true,
+    heldRefundHandBack: true,
     paidToGroupOrganiser: true,
     groupOrganiserHandBack: true,
     journalHandBackDismissRefusal: true,

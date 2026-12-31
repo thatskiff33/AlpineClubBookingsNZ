@@ -220,8 +220,6 @@ export async function raiseRefundRequestHandBack(
     /** #4516 (M4d): the approval's journal context. Present, the bank part's refund debt posts with the task. */
     journal?: BookingJournalContext | null;
     actorMemberId?: string | null;
-    /** ALP-1230: of a held request, what an edit of the live booking owed: its price cut already credited the member, so it is no concession. */
-    owedByEditCents?: number;
   },
 ): Promise<number> {
   const { bookingId, paymentId, refundRequestId, amountCents, booking } = params;
@@ -249,8 +247,9 @@ export async function raiseRefundRequestHandBack(
   if (params.journal) {
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(refundRequestId) }, select: { id: true, amountCents: true } });
     if (task.amountCents) {
-      // An appeal's give-back is a concession, as the card part's is (refund-requests/[id]/route.ts, design R05).
-      await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "OFFICER", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row", concessionCents: Math.max(0, task.amountCents - (params.owedByEditCents ?? 0)) });
+      // An appeal's give-back is a concession, as the card part's is (refund-requests/[id]/route.ts, design R05). A held
+      // refund (ALP-1230) is not: the policy or the edit owed it, and no fee was posted for it, so the member's account still holds it.
+      await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "OFFICER", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row", concession: !isHeldRefundRequestId(refundRequestId) });
     }
   }
   return raised.count;

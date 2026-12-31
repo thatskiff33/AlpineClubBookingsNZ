@@ -7,7 +7,7 @@ import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
 import { answerCheckedTaskAsSecondRefund } from "@/lib/xero-inbound/count-second-refund";
 import { countNotesOfDismissedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
-import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { cancelCardShortfallPart, isAppealHandBackTask, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
   groupHandBackShareId, lockBookingRowForOwnerRead, lowerReopenedHandBackObligation, postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut,
@@ -250,7 +250,8 @@ function disputedHandBackDismissal(task: PaymentHandBackTask, context: HandBackD
  * - "Paid another way" and "not now", always.
  * - "The member declined, so the club keeps it": on any such hand-back with an amount to keep (a cancellation's own,
  *   a card shortfall's bank part, and an approved appeal's bank part, which it cancels: owner decision, 26 Dec 2026,
- *   #5740) except an edit's refund (owner decision, 14 Nov 2026, Q3): `clubKeepsExclusion`.
+ *   #5740) except a refund an edit of a live booking owes (owner decision, 14 Nov 2026, Q3), one the app held for it
+ *   included (ALP-1230): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so), except one that carries a check (ALP-1230,
  *   `INV-PAY-195`): there it says the money had already gone back, and counts it.
@@ -273,7 +274,7 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
   if (!dismissal.asksReason) return [];
   if (dismissal.onlyAnswersHeldCheck) return ["raised-in-error"];
   return HAND_BACK_DISMISS_REASONS.filter((reason) => {
-    if (reason === "club-keeps") return clubKeepsExclusion(task) === null;
+    if (reason === "club-keeps") return clubKeepsExclusion(task, bookingCancelled) === null;
     if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled) || carriesHeldCheck(task);
     if (reason === "never-arrived") return isLateCashHandBack(task);
     return true;
@@ -284,8 +285,8 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
  * Why "the club keeps it" is not offered on a task, or null where it is: the one rule the dialog's list and the door's
  * refusal both read (`INV-SSOT`, review LOW 4), each exclusion with its own message (`HAND_BACK_CLUB_KEEPS_NOT_OFFERED`).
  */
-function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
-  if (isEditRefundHandBackTask(task)) return "edit";
+function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }, bookingCancelled: boolean): ClubKeepsExclusion | null {
+  if (isEditRefundHandBackTask(task) || (!bookingCancelled && isRefundRequestHandBackTask(task) && !isAppealHandBackTask(task))) return "edit";
   // Defensive: no such task asks a reason today (neither is a journal hand-back), so nothing reaches this line.
   if (isNonCancellationHandBackTask(task) && !isRefundRequestHandBackTask(task)) return "other-refund";
   return (task.amountCents ?? 0) > 0 ? null : "no-amount";
@@ -353,9 +354,9 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
   }
   if (reason === null || reason === "paid-another-way" || reason === "not-now") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
   if (reason === "never-arrived" && !isLateCashHandBack(task)) throw new ManualBookingPaymentError(HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH, 400);
-  const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
+  const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task, task.booking.status === "CANCELLED") : null;
   if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
-  const declinedAppeal = reason === "club-keeps" && isRefundRequestHandBackTask(task);
+  const declinedAppeal = reason === "club-keeps" && isAppealHandBackTask(task);
   return { ...dismissal, withdraws: reason !== "club-keeps" || declinedAppeal, declinedAppeal, answersHeldCheck: reason === "raised-in-error" && carriesHeldCheck(task), outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 

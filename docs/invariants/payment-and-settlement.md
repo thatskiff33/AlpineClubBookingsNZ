@@ -5849,12 +5849,12 @@ A booking cancelled before invoicing (ALP-1294):
 - **Unclear:** one recorded since, up to those refunds, even where the app made
   that refund's own note; every note, where rows are unexplained or
   [INV-PAY-192] doubts all. Added only once answered second.
-- **A failed card refund's note** is neither if app-raised; else held
-  (`readFailedCardRefundNotes`).
+- **A failed card refund's note** is neither if app-raised; any other of its
+  cents is held (`readFailedCardRefundNotes`).
 - **Held, not paid**
   ([owner, 31 Dec 2026](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8243774427)):
   a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
-  would have paid. Later ones add to it.
+  would have paid; later ones add. Owed: no fee, no goodwill.
 - **Answered per note**, for the amount shown or 409. Approve: the same refund,
   paid as `INV-PAY-118`, by bank. Decline: a second refund, its live cents
   counted once (`countSecondRefund`).
