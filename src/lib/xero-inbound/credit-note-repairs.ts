@@ -661,7 +661,7 @@ async function assertBalanceCoversRise(tx: Prisma.TransactionClient, rise: { cre
     balanceCents += (slices._sum.amountCents ?? 0) - amountCents;
   }
   if (balanceCents >= 0) return;
-  throw new Error(`Cannot repair applied credit note ${rise.creditNoteId} for booking ${rise.bookingId}: Xero allocates ${formatCents(rise.takenCents, format)} more account credit to it than is recorded, and the member's credit is ${formatCents(-balanceCents, format)} short of that. Nothing was changed.`);
+  throw new Error(`Cannot repair applied credit note ${rise.creditNoteId} for booking ${rise.bookingId}: Xero allocates ${formatCents(rise.takenCents, format)} more account credit to it than is recorded, and the member's credit is ${formatCents(-balanceCents, format)} short of that. Nothing was changed for this booking.`);
 }
 
 export async function repairAccountCreditAllocationBusinessState(

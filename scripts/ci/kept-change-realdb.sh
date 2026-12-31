@@ -57,6 +57,8 @@ files=(
   src/lib/__tests__/xero-card-payment-recovery.realdb.test.ts
   # ALP-1294: a booking cancelled before it had its invoice, what is then raised, and a link save that loses its lock.
   src/lib/__tests__/cancelled-booking-invoice.realdb.test.ts
+  # ALP-1430: a credit note the app made from one or two credits, synced from Xero, and the give-back and cancel after it.
+  src/lib/__tests__/xero-minted-credit-note-sync.realdb.test.ts
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts

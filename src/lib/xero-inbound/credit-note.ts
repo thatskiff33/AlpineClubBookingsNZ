@@ -41,6 +41,7 @@ export class XeroCreditNoteNotFoundError extends Error {
 
 /** The note as Xero holds it now; an empty answer or a 404 is `XeroCreditNoteNotFoundError` (#5233). */
 async function readXeroCreditNote(creditNoteId: string) {
+  const askedAt = new Date();
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
     () => xero.accountingApi.getCreditNote(tenantId, creditNoteId),
@@ -56,7 +57,7 @@ async function readXeroCreditNote(creditNoteId: string) {
   });
   const creditNote = response.body.creditNotes?.[0];
   if (!creditNote?.creditNoteID) throw new XeroCreditNoteNotFoundError(creditNoteId);
-  return { xero, tenantId, creditNote: creditNote as typeof creditNote & { creditNoteID: string } };
+  return { xero, tenantId, creditNote: creditNote as typeof creditNote & { creditNoteID: string }, askedAt };
 }
 
 /** The applied-credit repair of what the reading allocates; `readingMetadata` is refused when the account-credit row has moved past it (#4347). */
@@ -69,8 +70,7 @@ async function repairAllocationsOfReading({ creditNoteId, noteIsMatched, allocat
 }
 
 export async function reconcileXeroCreditNote(creditNoteId: string) {
-  const askedAt = new Date();
-  const { xero, tenantId, creditNote } = await readXeroCreditNote(creditNoteId);
+  const { xero, tenantId, creditNote, askedAt } = await readXeroCreditNote(creditNoteId);
 
   // #5233: the one rule shared with the operator's retirement of a note Xero cannot find.
   // #4288: each stamped with its UpdatedDateUTC; F4 (#1354): merged over the outbound inputs.

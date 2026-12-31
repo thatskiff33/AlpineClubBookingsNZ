@@ -10139,7 +10139,18 @@ booking allocated before note slices were kept has no total before, so its first
 sync after the cancel can tell of a change that is not one, or miss a cut that
 is. A cancelled booking with no applied row gets none, so the repair records the
 note's allocation as the locked member's, and refuses unless that member has
-exactly one funding lot on the note.
+exactly one funding lot on the note, or the app made the note from that member's
+credit.
+Which credits give or get the difference (`shareNoteTarget`, `INV-PAY-196`), what
+they have free and whether the balance covers a rise are all read under that key.
+So is whether the booking is still that member's: the owner that named the key is
+read before it, and a member merge that held the key may have moved both. A repair
+that finds slices beside applied rows not yet stamped throws busy: the allocation
+engine writes its slices, calls Xero, and stamps last, each under the key, and in
+between both hold the same cents. One reading's bookings are repaired in one
+transaction each, so a move between two bookings can leave the balance below zero
+until the second commits; a rise is allowed that only as far as the rest of the
+reading restores it. If the second fails, the event is retried and finishes it.
 A note with no allocation recorded now, which Xero shows again on an invoice its
 ended allocation links name, reaches the repair for cancelled bookings only: the
 status is read under the member key, and a live booking is left alone.

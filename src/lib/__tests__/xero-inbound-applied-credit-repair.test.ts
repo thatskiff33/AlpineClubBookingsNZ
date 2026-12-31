@@ -316,7 +316,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     }
 
     it("MUTATION: is refused whole, naming the rise and how much is short", async () => {
-      await expect(raised(-1)).rejects.toThrow("Xero allocates $10.00 more account credit to it than is recorded, and the member's credit is $0.01 short of that. Nothing was changed.");
+      await expect(raised(-1)).rejects.toThrow("Xero allocates $10.00 more account credit to it than is recorded, and the member's credit is $0.01 short of that. Nothing was changed for this booking.");
       expect(h.paymentUpdate).not.toHaveBeenCalled();
     });
 

@@ -808,9 +808,9 @@ When a later unstamped application makes the booking net-negative again, any
 active or inactive allocation-link history for the old note/invoice remains a
 tombstone and still blocks reconstruction; only provider-observed inbound repair
 may recreate working state.
-Inbound provider-observed increases/decreases reconcile the precise slice and
-append a signed offset instead of rewriting the historical negative application;
-superseded allocation links are deactivated, not erased.
+Inbound provider-observed increases/decreases reconcile the slices
+(`INV-PAY-196`) and append a signed offset, never rewriting the historical
+application; superseded links are deactivated, not erased.
 Because Xero omits zero allocations from credit-note responses, inbound repair
 also diffs active applied-credit allocation links and treats a previously linked
 invoice that is now absent as a provider-observed zero target.
