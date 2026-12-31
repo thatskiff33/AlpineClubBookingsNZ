@@ -5901,6 +5901,16 @@ services, and
 `xero-inbound/invoice-paid-effects.ts`. Skipping step 3 (acting on the pre-lock
 snapshot) is a TOCTOU.
 
+The children's rule at a confirm (`INV-HOST-058`) is judged on that same snapshot:
+`judgeAtConfirm` takes no lock and reads the club's choice and the other half of a
+split booking on the caller's client. It runs in `confirm-draft`, the pay step's
+draft arm and, for a `PENDING` booking, its card offer check (lodge key only, no write), `resolveHoldWindowUnderLock`, the three confirm-pending-guests branches and
+`charge-saved-method`, the rest all global then lodge. The confirm-pending-guests branch with
+no saved card (`moveHoldToPaymentOwed`) now holds both keys too, because the party it
+judges can change, and its bed reconcile commits with the move. An invited adult's yes
+(`INV-HOST-059`) settles the review under the locks its answer already holds. No key or
+order is new (`INV-LOCK-001` to `INV-LOCK-003`).
+
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the
 per-lodge lock, then re-reads status, hold state and dates. Both set-time

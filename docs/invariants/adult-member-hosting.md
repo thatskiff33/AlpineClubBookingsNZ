@@ -1264,6 +1264,8 @@ compliant indefinitely.
   move judges each half as it moves, those with an agreed adult first
   (`coverMovesFirst`). It opens no review the finished move does not need on an unpaid
   half, but can email officers about one on a paid half. It never misses one.
+- **A confirm judges its own booking only** (`INV-HOST-058`), with the other half's
+  adults, and never writes the other half.
 - **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
   on the nights left, with a member asked again there not yet an adult
   (`INV-GUEST-021`).
@@ -1276,7 +1278,8 @@ compliant indefinitely.
   uncovered nights before and after. A gap that was already there, on a booking
   from before the rule or made while it was off, is left alone. The one exception is
   a review marked as needed that nobody was asked for (`adminReviewStatus` null):
-  the next edit settles it, or the booking could never be paid.
+  the next edit settles it, or the booking could never be paid. A confirm is not an
+  edit: it asks about old gaps too (`INV-HOST-058`).
 - **An approval covers the nights it was shown.** `Booking.adultSupervisionEvidence`
   holds the open child-nights and the decided ones, by guest id. An approval with
   none is older than the rule and covers the nights the children held then; the
@@ -1313,3 +1316,48 @@ compliant indefinitely.
 
   Pins: `children-need-an-adult.realdb.test.ts`,
   `adult-member-hosting-call-sites.test.ts`.
+
+### INV-HOST-058
+
+- **A booking is judged again when it is confirmed or charged**, under the locks and
+  before any money, link or bed: a draft (free, sent to an officer, or at its card
+  payment), a hold the job confirms or its member pays, and an officer's confirm or
+  saved-card charge. A child's night with no agreed adult that no officer has decided
+  stops it, however old the gap.
+- **A member** is answered 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the nights,
+  and edits the booking or sends it with a reason. A draft parks with its beds, or stays
+  a draft when the lodge is full (`INV-MOD-013`); a hold stays PENDING. Sending never
+  confirms: with every night covered it is 409 `ADULT_SUPERVISION_NIGHTS_COVERED`.
+- **A hold whose last non-member has gone** is paid by its owner now (`isHoldPaidNow`).
+- **The hold job** opens the review and leaves the booking PENDING, its hold unchanged.
+  A gap never cancels it, but an ordinary hold keeps no beds meanwhile, so the lodge can
+  fill. The run that ends an unpaid stay after its check-in day does not ask.
+- **Officers get one email**, owed until sent, and dropped once the booking is paid or
+  cancelled. The member gets none for a stopped hold; their booking page says it.
+- **An officer's confirm** asks for the reason, given for the nights shown
+  (`INV-HOST-057`), and records the approval with an audit entry once its claim is won.
+  A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`; nothing is written.
+- **What an officer approved is never asked again** (`INV-HOST-056`). A booking already
+  awaiting payment, or paid, is not judged here.
+- **Not covered yet** (ALP-1415): a hold paid by a guest payment link before it is due,
+  and one an officer records as paid.
+
+  One helper: `judgeAtConfirm` (`src/lib/adult-supervision-confirm.ts`). Pin:
+  `children-need-an-adult-confirm.realdb.test.ts`.
+
+### INV-HOST-059
+
+- **An invited adult's yes settles a review still waiting**, in the same transaction,
+  on their booking and on the other half of a split one: it clears when every child's
+  night now has an adult, else it shrinks to the nights left. Status, price and hold
+  stay; a paid booking can check in.
+- **One exception on a split booking:** an old review with no stored nights, on a half
+  whose child the other half now covers, stays for an officer. It is from before the
+  halves were read together, so nothing says which nights it was for.
+- **A booking parked in AWAITING_REVIEW keeps its review**, with no night left on the
+  card, because only an officer releases it (`INV-MOD-013`).
+- **A review an officer approved or declined is left as it is.** An approval made from
+  a card that listed the nights the yes covered is out of date (`INV-HOST-057`).
+
+  One home: `settleReviewsAfterAgreement` (`src/lib/adult-supervision-consent.ts`).
+  Pin: `children-need-an-adult-confirm.realdb.test.ts`.

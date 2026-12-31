@@ -41,7 +41,7 @@ const booking = {
   organisationId: null,
   organisation: null,
   lodge: { name: "Lodge" },
-  guests: [{ memberId: "guest-1", consentStatus: "ACCEPTED" }],
+  guests: [{ memberId: "guest-1", consentStatus: "ACCEPTED", nights: [] }],
   notes: "",
   expectedArrivalTime: null,
   finalPriceCents: 0,

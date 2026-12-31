@@ -239,7 +239,7 @@ export function supervisionChange(
 
 const OTHER_HALF_DOOR = {
   automaticReason: (nights: string) =>
-    `Automatic: a change to the other half of this booking left a child with no adult on ${nights}.`,
+    `a change to the other half of this booking left a child with no adult on ${nights}.`,
   parkedKeepsReview: true,
 };
 

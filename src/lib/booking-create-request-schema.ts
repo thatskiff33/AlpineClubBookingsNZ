@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ADULT_SUPERVISION_REASON_MAX } from "@/lib/adult-supervision-question";
 import { ARRIVAL_TIME_ERROR_MESSAGE, ARRIVAL_TIME_PATTERN } from "@/lib/arrival-time";
 import { bookingAttemptSchema } from "@/lib/booking-create-attempt";
 import { bookingCreateCoreShape } from "@/lib/booking-create-fields";
@@ -72,7 +73,7 @@ export const createBookingSchema = z.object({
   // decided for minimum stay, and this field does nothing for them.
   adultMemberHostingReason: z.string().trim().min(1).max(500).optional(),
   // The same for a child's nights with no adult (`INV-HOST-054`), on the same terms.
-  adultSupervisionReason: z.string().trim().min(1).max(500).optional(),
+  adultSupervisionReason: z.string().trim().min(1).max(ADULT_SUPERVISION_REASON_MAX).optional(),
   paymentMethod: z
     .enum(BOOKING_PAYMENT_METHOD_VALUES)
     .optional()

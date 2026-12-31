@@ -93,6 +93,17 @@ it.each([
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
+// `INV-HOST-058`: no job charges it any more, so a saved card does not mean it is arranged.
+it.each([null, { stripeCustomerId: "customer", stripeSetupIntentId: "setup", stripePaymentMethodId: "card" }])(
+  "asks for payment now on a hold whose last non-member has gone (%j)", async (payment) => {
+    mocks.member.mockResolvedValue({ ...member, canLogin: true });
+    mocks.read.mockResolvedValue({ ...booking, originBookingRequest: null, hasNonMembers: false, payment });
+    expect(await notify()).toBe("sent");
+    const { html, templateData } = mocks.send.mock.calls[0][0];
+    expect(html).toContain("Complete Payment");
+    expect(templateData.approvalNote).toBe("an admin has approved your booking. You can now complete payment to confirm it.");
+  });
+
 it("tells the owner of an approved draft that no beds are held and when it is removed (ALP-1283)", async () => {
   mocks.member.mockResolvedValue({ ...member, canLogin: true });
   mocks.read.mockResolvedValue({ ...booking, status: "DRAFT", originBookingRequest: null, draftExpiresAt: new Date("2026-07-04T00:00:00.000Z") });

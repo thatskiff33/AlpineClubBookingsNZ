@@ -3,8 +3,9 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import { getCapacityGuestRanges } from "@/lib/booking-create-guests";
 import type { DraftBookingInput } from "@/lib/booking-create-types";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
+import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
 
-const DRAFT_LIFETIME_MS = 72 * 60 * 60 * 1000;
+const DRAFT_LIFETIME_MS = DRAFT_LIFETIME_HOURS * 60 * 60 * 1000;
 
 /**
  * ALP-1283 (`INV-MOD-013`): where a new draft lands. A member's draft that trips

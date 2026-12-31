@@ -13,8 +13,8 @@ import {
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { approveConfirmGap, reviewAtHeldConfirm, supervisionAnswerShape } from "@/lib/adult-supervision-confirm";
+import { WAITS_FOR_OFFICER_BODY } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
@@ -61,6 +61,8 @@ import {
 
 const ChargeSavedMethodSchema = z.object({
   bookingId: z.string().min(1),
+  // `INV-HOST-058`: an officer's reason for a child's nights with no adult, and the nights they saw.
+  ...supervisionAnswerShape,
 });
 
 /**
@@ -79,6 +81,10 @@ const ChargeSavedMethodSchema = z.object({
  * cancelling the booking under a charge in flight. With the key gone, the
  * ledger guard only holds if every path writes its attempt row under the same
  * locks — so this route joins the claim. The locks are released before Stripe.
+ *
+ * `INV-HOST-058`: while a booking waits for an officer to review it, a caller with the
+ * job's secret gets 409 `WAITS_FOR_OFFICER`. Nothing was written and nobody alerted:
+ * record it as waiting, and do not retry it as a failure.
  */
 export async function POST(request: NextRequest) {
   let paymentSucceeded = false;
@@ -139,7 +145,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid input", details: parsed.error.flatten() }, { status: 400 });
     }
 
-    const { bookingId } = parsed.data;
+    const { bookingId, ...answer } = parsed.data;
+    // Whoever sends the job's secret is the job, signed in or not: it approves nothing.
+    const officerId = !isAuthorizedCron && isAdmin ? session?.user?.id : undefined;
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -206,9 +214,11 @@ export async function POST(request: NextRequest) {
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
-        // ALP-1276 (`INV-MOD-013`): an officer decides the review before any charge.
-        if (openReviewBlocksNewPayment(locked)) {
-          return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
+        // An open review, or a child's night no officer has decided (`INV-HOST-058`).
+        const review = await reviewAtHeldConfirm(tx, locked, { officer: officerId !== undefined, answer, format });
+        if (review.refusal) {
+          const { status, ...refusal } = review.refusal;
+          return { refusal, status };
         }
         // #3267: the card to charge is the one on the row UNDER THE LOCKS, not
         // the pre-lock snapshot — a replacement mint (#3266) or a retire
@@ -241,6 +251,7 @@ export async function POST(request: NextRequest) {
         if (claimed.count === 0) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
+        if (review.approval && officerId) await approveConfirmGap(tx, locked, { ...review.approval, format, officerId });
         await reconcileBedAllocationsForBookingWithLodgeLockHeld({
           bookingId,
           db: tx,
@@ -319,7 +330,12 @@ export async function POST(request: NextRequest) {
       throw claimErr;
     }
 
-    if ("refusal" in claim) return NextResponse.json(claim.refusal, { status: claim.status });
+    if ("refusal" in claim && claim.refusal) {
+      if ("code" in claim.refusal && claim.refusal.code === WAITS_FOR_OFFICER_BODY.code) {
+        logger.info({ bookingId }, "charge-saved-method: the booking waits for an officer's review; nothing was written");
+      }
+      return NextResponse.json(claim.refusal, { status: claim.status });
+    }
     if ("error" in claim) {
       return NextResponse.json({ error: claim.error }, { status: claim.status });
     }
