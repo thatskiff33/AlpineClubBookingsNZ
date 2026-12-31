@@ -61,6 +61,13 @@ The **Your authenticator was reset** email (#4618) is account-security mail,
 like the password-reset and email-change notices. It goes to the member whose
 authenticator and passkeys were reset, and no booking flag withholds it.
 
+**Booking Cancelled: Lodge Full When Payment Arrived** (ALP-1376) is an ordinary
+admin template here, on by default. It tells officers that a card payment or bank
+transfer arrived after the lodge had filled, so the booking was cancelled, and
+what goes back. Set it to *Do not email* if your club does not want it; the
+member is still told, and money an officer has to deal with still raises its own
+alert. Each officer can also turn it off with their payment failure preference.
+
 The three "not sent" alerts, **Booking confirmation not sent**, **Waitlist
 email not sent** and **Booking email not sent** (#5433), are ordinary admin
 templates here. Each tells officers that an email a member was owed did not
