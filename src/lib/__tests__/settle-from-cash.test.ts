@@ -20,6 +20,7 @@ vi.mock("@/lib/xero-inbound/refund-request-paid-back", () => ({ readRefundReques
 vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
   const read = async (tx: unknown, readNotes: (db: unknown) => Promise<unknown>) => ({ notesCounted: await readNotes(tx), centsByPayment: leaves.failedCardCents });
   return {
+    readFailedLaterCardRefunds: async () => [],
     readFailedCardRefundRecountCentsIn: (tx: unknown, _payments: unknown, readNotes: (db: unknown) => Promise<unknown>) => read(tx, readNotes),
     readFailedCardRefundRecountCentsByPayment: () => {
       throw new Error("the settle decides on its own transaction, never the root client's snapshot");

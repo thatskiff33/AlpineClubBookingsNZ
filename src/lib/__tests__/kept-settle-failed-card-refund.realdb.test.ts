@@ -241,11 +241,11 @@ let refundCreatedSeconds = 0;
     }
 
     /** $300 by bank and $100 by card, an $80 card refund Stripe failed and a $30 one that stood, both noted, then the settle. */
-    async function settledAfterAFailedRefund({ typed = false, later = true } = {}) {
+    async function settledAfterAFailedRefund({ typed = false, later = true, noteCents = FAILED_CENTS } = {}) {
       await seedPayment();
       const made = await stripeRefund(FAILED_REFUND, FAILED_CENTS, "succeeded");
       await syncCharge([made]);
-      await refundNote(FAILED_NOTE, FAILED_CENTS, { typed });
+      await refundNote(FAILED_NOTE, noteCents, { typed });
       expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
       await syncCharge([await stripeRefund(FAILED_REFUND, FAILED_CENTS, "failed"), ...(later ? [await stripeRefund(LATER_REFUND, LATER_CENTS, "succeeded", null)] : [])]);
       if (later) await refundNote(LATER_NOTE, LATER_CENTS);
@@ -302,16 +302,21 @@ let refundCreatedSeconds = 0;
     });
 
     it.each([
-      ["names no refund", {}],
-      ["names the card refund", { refundAmountCents: FAILED_CENTS, cardRefundId: FAILED_REFUND }],
-    ])("MUTATION (ALP-1230): nor does the app's own queued row make it the app's note by closing against it, where the row %s", async (_name, requestPayload) => {
-      await settledAfterAFailedRefund({ typed: true });
+      ["names no refund", {}, FAILED_CENTS],
+      ["says it was a card refund", { refundMethod: "card" }, FAILED_CENTS],
+      ["says so, and the note is for $75", { refundMethod: "card" }, 7_500],
+      ["names an edit review's task too", { refundMethod: "card", reviewTaskId: "review-4449f" }, FAILED_CENTS],
+    ])("MUTATION (ALP-1230): nor does the app's own queued row make it the app's note by closing against it, where the row %s", async (_name, requestPayload, noteCents) => {
+      await settledAfterAFailedRefund({ typed: true, noteCents });
       await prisma.xeroSyncOperation.create({
         data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: FAILED_NOTE, correlationKey: "covered-4449f", idempotencyKey: "covered-4449f", requestPayload, responsePayload: { existingCreditNoteId: FAILED_NOTE, coveredByExistingNote: true } },
       });
       await recount();
+      // Nothing proves it was sent, so late cash takes nothing off for it, and the officers are told of a doubt.
+      const { readNoteOnlyRefunds } = await import("@/lib/xero-inbound/note-only-refunds");
+      expect(await readNoteOnlyRefunds(prisma as never, PAYMENT_ID)).toEqual({ cents: 0, doubt: "may-be-recorded" });
       const { requests } = await cancelledInFull();
-      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + FAILED_CENTS, status: "PENDING" }]);
+      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + noteCents, status: "PENDING" }]);
     });
 
     it("MUTATION (#4449 item 1): the keep subtracts the $80 failure from the $80 and $30 notes, leaving the $30 that went back", async () => {

@@ -30,7 +30,6 @@ import {
   isCoveredByExistingNoteRow,
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteLinks,
-  readRefundNoteRowAndRaiser,
   recordedRefundNoteAmountCents,
   refundNoteIdSetsOf,
 } from "@/lib/xero-refund-note-status";
@@ -59,12 +58,17 @@ const isCardRefundRow = (row: { requestPayload: unknown; correlationKey?: string
   row !== null && (cardRefundIdOfNoteRow(row) !== null || readCashRefundMethod(asRecord(row.requestPayload)) === "card");
 
 /**
- * ALP-1230 (`INV-PAY-195`): whether the card refund whose row closed against this note is one Stripe failed later. The app
- * raised no note for it, so this one was typed into Xero: maybe the same cents, sent by bank instead.
+ * The row whose note this is, and whether the app raised it (ALP-1230, `INV-PAY-195`). A row that only closed as covered by
+ * a note carries its id too, though somebody typed that note into Xero; a row that raised it is taken first.
  */
-async function answersFailedCardRefund(tx: Tx, paymentId: string, note: NoteOnlyReading["cardNotes"][number]): Promise<boolean> {
-  const failures = await readFailedLaterCardRefunds([paymentId], tx);
-  return failures.some(({ stripeRefundId, amountCents }) => (note.cardRefundId === null ? amountCents === note.cents : stripeRefundId === note.cardRefundId));
+async function readNoteRow(tx: Tx, paymentId: string, creditNoteId: string) {
+  const rows = await tx.xeroSyncOperation.findMany({
+    where: { entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, xeroObjectId: creditNoteId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, requestPayload: true, responsePayload: true, correlationKey: true },
+  });
+  const raiser = rows.find((row) => !isCoveredByExistingNoteRow(row));
+  return { row: raiser ?? rows[0] ?? null, raisedByApp: raiser !== undefined };
 }
 
 /** Whether a booking change's live note records a refund that was paid, rather than a correction, a credit or one still owed. */
@@ -115,12 +119,16 @@ export type UnnamedRefundNote = {
   number: string | null;
   cents: number | null;
   since: Date | null;
-  /** Whether a row of the app's raised it; false for one typed into Xero, a row that only closed against it included. */
+  /** Whether a row of the app's raised it; false for one typed into Xero, which a row may since have closed against. */
   raisedByApp: boolean;
 };
 
 export type NoteOnlyReading = NoteOnlyRefunds & {
-  /** Every standing note that names no hand-back, before any doubt leaves one out. */
+  /**
+   * Every standing note that names no hand-back, before any doubt leaves one out. With them, each note typed into Xero that
+   * a card refund's row closed against, where Stripe failed a card refund later: it may be that money sent by bank instead.
+   * `cents` never holds one of those, as nothing proves it.
+   */
   unnamed: UnnamedRefundNote[];
   /** The doubt that is about every unnamed note, since nothing says which one it is about. */
   aboutEveryNote: Extract<LateCashNoteRefundDoubt, "may-be-recorded" | "hold-released"> | null;
@@ -158,19 +166,23 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
   const everyUnnamed: UnnamedRefundNote[] = [];
   const cardNotes: NoteOnlyReading["cardNotes"] = [];
   const fallenNotes: NoteOnlyReading["fallenNotes"] = [];
+  const typedBesideFailure: UnnamedRefundNote[] = [];
   for (const link of links) {
+    const { row, raisedByApp } = await readNoteRow(tx, paymentId, link.xeroObjectId);
+    const typedForCard = !raisedByApp && isCardRefundRow(row) && live.has(link.xeroObjectId) && !asRecord(link.metadata)?.handBackTaskId;
+    if (typedForCard && (await readFailedLaterCardRefunds([paymentId], tx)).length > 0) {
+      typedBesideFailure.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });
+      doubts.add("may-be-recorded");
+      continue;
+    }
     const taskId = await noteHandBackTaskId(tx, paymentId, link);
     if (taskId !== null) {
       named.add(taskId);
       continue;
     }
-    const { row, raisedByApp } = await readRefundNoteRowAndRaiser(paymentId, link.xeroObjectId, tx);
     if (isCardRefundRow(row)) {
-      const cardNote = { cardRefundId: cardRefundIdOfNoteRow(row!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) };
-      if (raisedByApp || !(await answersFailedCardRefund(tx, paymentId, cardNote))) {
-        cardNotes.push(cardNote);
-        continue;
-      }
+      cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(row!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) });
+      continue;
     }
     if (!live.has(link.xeroObjectId)) fallenNotes.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
     if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });
@@ -199,7 +211,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
   let cents = unnamed.reduce((sum, one) => sum + Math.max(0, one.cents ?? 0), 0);
   // These two put every unnamed note in doubt, since nothing says which one it is about.
   let aboutEveryNote: NoteOnlyReading["aboutEveryNote"] = null;
-  if (everyUnnamed.length > 0) {
+  if (everyUnnamed.length + typedBesideFailure.length > 0) {
     if (payment.internetBankingHoldReleasedAt) aboutEveryNote = "hold-released";
     if (await mayBeRecordedAlready(tx, paymentId, named)) aboutEveryNote = "may-be-recorded";
   }
@@ -210,5 +222,5 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
       cents = 0;
     }
   }
-  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null, unnamed: everyUnnamed, aboutEveryNote, cardNotes, fallenNotes };
+  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null, unnamed: [...everyUnnamed, ...typedBesideFailure], aboutEveryNote, cardNotes, fallenNotes };
 }
