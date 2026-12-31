@@ -5,6 +5,7 @@ import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contrac
 import { adminHref } from "@/lib/admin-hubs";
 import { BANK_TRANSFER_ALERT_DEFAULTS } from "@/lib/email-message-bank-transfer-alerts";
 import { EXTERNAL_ALERT_DEFAULTS } from "@/lib/email-message-external-alerts";
+import { REFUND_ANSWER_DEFAULTS } from "@/lib/email-message-refund-answers";
 import { BOOKING_CHANGE_INVOICE_NOTICE_DEFAULTS } from "@/lib/email-message-invoice-notices";
 
 const EMAIL_AUDIT_DEFAULTS_BASE = {
@@ -442,18 +443,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Booking Change Request: {{memberName}}",
     "defaultBody": "Booking Change Request Submitted\n\n{{memberName}} has requested an admin-reviewed booking change for a locked same-day or past-night period.\n\nMember: {{memberName}}\nEmail: {{memberEmail}}\nBooking: {{bookingId}}\nCurrent check-in: {{checkIn}}\nCurrent check-out: {{checkOut}}\nRequested change: {{requestedSummary}}\n\n{{reasonNote}}Review Request: {{reviewUrl}}"
   },
-  "refund-request-approved": {
-    "defaultSubject": "Refund Appeal Approved — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Refund Appeal Approved\n\nHi {{firstName}},\n\nYour refund appeal for your booking ({{checkIn}} - {{checkOut}}) has been approved. {{refundSentence}}\n\n{{adminNotesLine}}If you have questions, contact the club at {{SUPPORT_EMAIL}}."
-  },
-  "refund-request-declined": {
-    "defaultSubject": "Refund Appeal Update — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Refund Appeal Update\n\nHi {{firstName}},\n\nYour refund appeal for your booking ({{checkIn}} - {{checkOut}}) was not approved at this time.\n\n{{adminNotesLine}}If you have questions, contact the club at {{SUPPORT_EMAIL}}."
-  },
-  "held-refund-answered": {
-    "defaultSubject": "Your refund on hold — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Your Refund on Hold\n\nHi {{firstName}},\n\nPart of the refund for your booking ({{checkIn}} - {{checkOut}}) was on hold. {{heldRefundAnswer}}\n\n{{adminNotesLine}}If you have questions, contact the club at {{SUPPORT_EMAIL}}."
-  },
+  ...REFUND_ANSWER_DEFAULTS,
   "admin-server-version-paused": {
     "defaultSubject": "Alpine Central Server version differs - syncing is paused",
     "defaultBody": "Central Server Version\n\nA daily notice while syncing with the Alpine Central Server is paused.\n\n{{serverVersionNote}}\n\nThis site is built for server version {{serverVersionExpected}}; the server reports {{serverVersionActual}}.\n\nOpen Alpine Central Server setup: {{BASE_URL}}" + adminHref("alpine-server-setup")

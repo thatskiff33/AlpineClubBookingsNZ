@@ -23,7 +23,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import type { BookingNarrative, NarrativeEvent } from "@/lib/booking-narrative";
 import { formatCents } from "@/lib/utils";
-import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { cardRefundClause, withClubFollowUp } from "@/lib/booking-card-refund-copy";
 import { declinedRefundKeptClause, raisedInErrorClosedClause } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CAPACITY_RACE_REFUND_EVENT_REASON, isCancelCardRefundEvent, isMadeBeforePaidAnotherWayEvent } from "@/lib/cancel-card-refund-event-reason";
