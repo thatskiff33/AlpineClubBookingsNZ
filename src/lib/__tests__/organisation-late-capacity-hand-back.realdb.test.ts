@@ -13,13 +13,15 @@
  * The already-cancelled arm is run beside it wherever the rule is one rule:
  * both raise the task through `handBackOrganisationLateCash` (`INV-SSOT`).
  *
- * No provider is called: the emails are spied on, and the Xero notes are read
+ * No provider is called: the alert and the cancellation notices' delivery are spied on, and the Xero notes are read
  * as the outbox rows that would send them. Ordinary Vitest runs skip the whole
  * file. It reuses the guarded, disposable loopback PostgreSQL the shard
  * provisions (#1881); it cleans its own `race-1111-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OwedLodgeFullNotices } from "@/lib/lodge-full-cancellation-notices";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
 import { organisationLateCash, type ReportedCash } from "./support/organisation-late-cash";
 
@@ -125,17 +127,13 @@ async function chargedOnTheJournal(): Promise<void> {
 
 (RUN ? describe : describe.skip)("an organisation's bank transfer that arrives with no beds left, against PostgreSQL (ALP-1111)", { timeout: 60_000 }, () => {
   let alert: ReturnType<typeof vi.spyOn>;
-  let cancelledEmail: ReturnType<typeof vi.spyOn>;
+  let cancelledNotice: ReturnType<typeof vi.spyOn>;
 
   const alertsNow = () => (alert.mock.calls as unknown[][]).map((call) => call[0] as { amountCents: number; memberName: string; errorMessage: string });
-  /** The cancellation email's own refund line, as the organisation reads it. */
+  /** The cancellation email's own refund line, as the organisation reads it, from the notice handed to the delivery (ALP-1376). */
   async function emailedRefundLines(): Promise<string[]> {
-    const { bookingCancelledRefundSentence } = await import("@/lib/booking-modified-email-copy");
-    const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-    return (cancelledEmail.mock.calls as unknown[][]).map((call) => {
-      const [refundCents, method, shortfall] = [call[5] as number, call[7] as Parameters<typeof bookingCancelledRefundSentence>[2], call[12] as { bankCents: number; checkCents: number } | undefined];
-      return bookingCancelledRefundSentence(refundCents, dollars(refundCents), method, shortfall && { ...shortfall, formatAmount: dollars });
-    });
+    const { lodgeFullRefundMessage } = await import("@/lib/lodge-full-cancellation-figures");
+    return (cancelledNotice.mock.calls as unknown[][]).map((call) => lodgeFullRefundMessage((call[0] as OwedLodgeFullNotices).figures, CLUB_FORMAT_TEST));
   }
 
   beforeAll(async () => {
@@ -148,12 +146,12 @@ async function chargedOnTheJournal(): Promise<void> {
     await clean();
     const email = await import("@/lib/email");
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(undefined as never);
-    cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+    cancelledNotice = vi.spyOn(await import("@/lib/lodge-full-cancellation-notices"), "deliverLodgeFullNotices").mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     alert.mockRestore();
-    cancelledEmail.mockRestore();
+    cancelledNotice.mockRestore();
   });
 
   afterAll(async () => {
@@ -214,7 +212,7 @@ async function chargedOnTheJournal(): Promise<void> {
     await arrives("NO BEDS LEFT", () => deliverCash(30_000));
     expect([await tasksNow(), await paymentFigures(), await eventTypes(), await queuedNotes()]).toEqual(closed);
     expect(alertsNow()).toHaveLength(1);
-    expect(cancelledEmail).toHaveBeenCalledTimes(1);
+    expect(cancelledNotice).toHaveBeenCalledTimes(1);
   });
 
   it.each(ARMS)("MUTATION TASK ALREADY CLOSED, %s: a closed hand-back for the payment is not raised again, though the payment never settled", async (arm) => {
@@ -373,7 +371,7 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(await handBackDebtCount()).toBe(1);
       expect(await prisma.paymentTransaction.aggregate({ where: { paymentId: PAYMENT_ID }, _sum: { refundedAmountCents: true } })).toEqual({ _sum: { refundedAmountCents: 10_000 } });
       expect(alertsNow()).toHaveLength(1);
-      expect(cancelledEmail).toHaveBeenCalledTimes(arm === "NO BEDS LEFT" ? 1 : 0);
+      expect(cancelledNotice).toHaveBeenCalledTimes(arm === "NO BEDS LEFT" ? 1 : 0);
     });
   });
 
@@ -470,7 +468,7 @@ async function chargedOnTheJournal(): Promise<void> {
     expect(await listed()).toEqual([]);
   });
 
-  it("A MEMBER'S BOOKING is unchanged: the $300 is credited, its note queued, and the email says so", async () => {
+  it("A MEMBER'S BOOKING: the $300 is credited, its note queued, and the email says so", async () => {
     await bookInvoicedAndCutTo(30_000);
     await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAYMENT_PENDING" } });
     await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldSlots: false } });
@@ -479,7 +477,8 @@ async function chargedOnTheJournal(): Promise<void> {
     expect(await prisma.memberCredit.findMany({ where: { sourceBookingId: BOOKING_ID }, select: { memberId: true, amountCents: true } })).toEqual([{ memberId: MEMBER_ID, amountCents: 30_000 }]);
     expect(await queuedNotes()).toEqual([{ queueType: "ACCOUNT_CREDIT_NOTE", cents: 30_000 }]);
     expect(await eventTypes()).toEqual(["CANCELLED", "CREDITED"]);
-    expect(alertsNow()[0].errorMessage).toContain("member account credit was created");
+    // ALP-1376: nothing is left to check, so the officers get their own notice of the cancellation and no payment alert.
+    expect(alertsNow()).toEqual([]);
     expect(await emailedRefundLines()).toEqual(["A credit of $300.00 has been added to your account for future bookings."]);
   });
 });

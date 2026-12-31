@@ -384,6 +384,9 @@ vi.mock("@/lib/email", () => ({
   sendAdminLateCashAfterCancelAlert: vi.fn().mockResolvedValue("delivered"),
 }));
 
+// ALP-1376: the late-capacity cancel's owed notices; on a database, `lodge-full-cancellation-notices.realdb.test.ts`.
+vi.mock("@/lib/lodge-full-cancellation-notices", () => ({ recordLodgeFullNoticesOwed: vi.fn(), deliverLodgeFullNotices: vi.fn() }));
+
 vi.mock("@/lib/capacity", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/capacity");
 
@@ -547,6 +550,7 @@ import {
   sendBookingCancelledEmail,
   sendBookingConfirmedEmail,
 } from "@/lib/email";
+import { deliverLodgeFullNotices, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import logger from "@/lib/logger";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
@@ -561,6 +565,7 @@ describe("processStoredXeroInboundEvents", () => {
       status: "sent",
     } as Awaited<ReturnType<typeof sendBookingConfirmedEmail>>);
     vi.mocked(sendBookingCancelledEmail).mockResolvedValue(undefined);
+    vi.mocked(recordLodgeFullNoticesOwed).mockImplementation(async (_tx, cancellation) => ({ ...cancellation, cancelledAt: new Date(0), recorded: true }));
     // #3635: the alert returns `sendToAdmins`' result for once-only callers.
     vi.mocked(sendAdminPaymentFailureAlert).mockResolvedValue({
       deliveryAllowed: true,
@@ -2418,15 +2423,13 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({ bookingId: "booking_ib_cap", type: "CREDITED", amountCents: 8000 }),
     );
-    // The member is told about the restored credit, and so is the admin.
-    expect(sendBookingCancelledEmail).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
-      12345, expect.anything(), "credit", 8000, expect.anything(), "in-full",
-    );
-    expect(sendAdminPaymentFailureAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ errorMessage: expect.stringContaining("credit the booking had applied was restored to the member in full") }),
-      expect.anything(),
-    );
+    // ALP-1376: both notices are owed in the cancel's own transaction, naming the restored credit too, and
+    // delivered after it. Nothing is left to check, so no "Payment Failed" alert goes.
+    const cancellation = { bookingId: "booking_ib_cap", figures: { method: "credit", refundCents: 12345, checkCents: 0, creditRestoredCents: 8000 } };
+    expect(recordLodgeFullNoticesOwed).toHaveBeenCalledExactlyOnceWith(txRef.current, cancellation);
+    expect(deliverLodgeFullNotices).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(cancellation), expect.anything());
+    expect(sendBookingCancelledEmail).not.toHaveBeenCalled();
+    expect(sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
   });
 
   // #3792: the restore runs under the per-member credit-ledger lock, taken
@@ -3043,18 +3046,9 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "CREDITED", amountCents: 6172 })
     );
-    expect(sendBookingCancelledEmail).toHaveBeenCalledWith(
-      { bookingId: "booking_ib_cap", recipientMemberId: "mem_cap" },
-      "member@example.com",
-      "Alice",
-      expect.any(Date),
-      expect.any(Date),
-      6172,
+    expect(deliverLodgeFullNotices).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: "booking_ib_cap", figures: { method: "credit", refundCents: 6172, checkCents: 0, creditRestoredCents: 0 } }),
       CLUB_FORMAT_TEST,
-      "credit",
-      0,
-      "lodge_ib_cap",
-      "in-full",
     );
     // #19: the late-capacity-failure waitlist re-processing is scoped to the
     // cancelled booking's own lodge, not the default lodge.
