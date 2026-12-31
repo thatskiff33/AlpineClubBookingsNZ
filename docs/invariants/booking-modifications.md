@@ -200,7 +200,11 @@ arrive in and whatever gaps they hold: `deriveStayEnvelopeFromNights` in
 `src/lib/stay-envelope-from-nights.ts` [INV-DATE-012] is the one definition
 the create and modification writers share. A guest stay range outside the
 current envelope is not rejected —
-it auto-expands the booking's dates (issue #713). The database enforces the
+it auto-expands the booking's dates (issue #713). So when the booking editor
+sends night sets and the typed dates change, `fitPartyNights`
+(`src/components/edit-booking/fit-guest-nights.ts`) refits every guest's nights
+to those dates: none falls outside them, a gap inside them is kept, and some
+guest covers each changed end (ALP-1311). The database enforces the
 envelope as a safety net with deferred constraint triggers
 (`BookingGuest_stay_range_within_booking`,
 `Booking_dates_consistent_with_guests`) that validate at COMMIT, so a
