@@ -10791,7 +10791,9 @@ sent an officer to pay the member: another hold says so, or an answer found that
 cannot send the row, which adds that to its words by the same compare-and-set. Where the
 payment only holds too little, or a failure leaves that and nothing to ask, what is added
 is that an officer was told to pay it (`toldToPayByBank`): "Paid another way" closes the
-row under its own locks, and no re-arm sends it, whatever comes back to the payment.
+row under its own locks, and no re-arm sends it, whatever comes back to the payment. A
+replaced payment's refund closes by bank only whole, so it keeps its words instead and can
+be tried again once the payment has room.
 The club's money and date format and the marker migration's finish are plain reads: the
 first before the transaction opens (`INV-LOCK-004`), the second inside it, of
 `_prisma_migrations`, taking no lock another writer waits on.

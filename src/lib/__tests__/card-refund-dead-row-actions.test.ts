@@ -589,6 +589,15 @@ describe("the words a card refund held on a hand-made refund keeps when they are
     for (const status of ["PENDING", "FAILED", "PROCESSING"]) expect(refusal(status, 6_000)).toContain("Settle that one first. Then close this row with Paid another way");
   });
 
+  it("MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that close refuses", () => {
+    const row = { id: "op-1", type: "REFUND_SUPERSEDED_PAYMENT", status: "FAILED", idempotencyKey: "refund_superseded_payment_pi_old", allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 55_000 }], paymentTransactionId: "txn-old", paymentIntentId: null, lastError: asks };
+    for (const status of ["PENDING", "SUCCEEDED"]) {
+      const refusal = (owedCents: number) => failedLaterRefusal({ recoveryOperations: [{ id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status }] } as never, row as never, { unsent: [], ownCents: 55_000, owedCents } as never, []);
+      expect(refusal(35_000)).toMatch(/closes only whole, so do not pay it by bank\..*procedure C/);
+      expect(refusal(55_000)).toBe(STILL_SENT_AFTER_ASKING);
+    }
+  });
+
   it("MUTATION: once an officer was told to pay one by bank, that is how it closes, and the card is never tried again, however much room comes back", () => {
     const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", paymentId: "p-1", amountCents: 8_000, idempotencyKey: "booking_modification_refund_m1", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], paymentTransactionId: null, paymentIntentId: null };
     const said = `${asks} ${TOLD_TO_PAY_BY_BANK}`;

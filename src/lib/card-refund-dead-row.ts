@@ -459,6 +459,7 @@ export function failedLaterRefusal(
   // bank is the only way left, once no failed refund is still to go back.
   if (stoppedOnlyToAsk(operation) || toldToPayByBank(operation)) {
     if (owed.owedCents === owed.ownCents && !toldToPayByBank(operation)) return STILL_SENT_AFTER_ASKING;
+    if (!closesByBankForLess(operation)) return `This payment holds less than this card refund, which closes only whole, so do not pay it by bank. ${SUPERSEDED_PAYMENT_SHORT_HINT}`;
     return failedLater.some(({ status }) => isOpenCardRefundOperationStatus(status)) ? FAILED_REFUND_GOES_FIRST : null;
   }
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
