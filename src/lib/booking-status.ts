@@ -302,12 +302,35 @@ export function bookingHoldsCapacity(booking: {
  * payment-time / settlement capacity re-check must NOT cancel/refund, 409, or
  * bump the booking — it was deliberately admitted above the lodge ceiling by an
  * admin. Set at every over-capacity admission site (create/modify/force-confirm/
- * capacity-hold); read at every re-check site.
+ * capacity-hold). A payment door does not read it alone: it asks
+ * `bookingKeepsItsBeds`, through `checkBedsForPayment`.
  */
 export function bookingHasCapacityOverride(booking: {
   capacityOverriddenAt: Date | null;
 }): boolean {
   return booking.capacityOverriddenAt != null;
+}
+
+/**
+ * ALP-1288 (`INV-LOCKOUT-042`): are this booking's beds its own whatever anyone
+ * else has been given since? Yes when it holds them (`bookingHoldsCapacity`), or
+ * when an officer let it in over capacity. Someone overbooked later never costs
+ * it the right to pay.
+ */
+export function bookingKeepsItsBeds(booking: {
+  status: string;
+  originBookingRequest: { id: string } | null;
+  adminCapacityHoldAt: Date | null;
+  capacityOverriddenAt: Date | null;
+}): boolean {
+  return (
+    bookingHasCapacityOverride(booking) ||
+    bookingHoldsCapacity({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
+    })
+  );
 }
 
 /**

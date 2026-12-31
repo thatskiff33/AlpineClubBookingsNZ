@@ -199,6 +199,10 @@ const NON_OCCUPANCY_READERS: Array<{
     file: "src/lib/hut-leader-stayed-nights.ts",
     why: "decides which nights are school nights, for which kinds of leader may lead them (#3819); which nights NEED a leader reads the narrower accepted-and-CONFIRMED rule (#3821), not this; no bed count",
   },
+  {
+    file: "src/lib/payment-bed-check.ts",
+    why: "asks whether a cut in capacity, not an overbooking, left a night short (ALP-1288, INV-ADDPAY-007): it reads the bookings let in WITHIN capacity, leaving out every other term on purpose. Every bed count it answers from is checkCapacityForGuestRanges's, and this only says why that count came out short",
+  },
 ];
 
 /**
@@ -247,6 +251,10 @@ const PER_NIGHT_GUEST_COUNTERS: Array<{ file: string; why: string }> = [
   {
     file: "src/lib/booking-edit-freed-nights.ts",
     why: "compares ONE booking's guests on each night before an edit with those after, to say which nights the edit freed (ALP-1219); never summed across bookings and never compared against lodge capacity, which the offer pass it starts checks for itself",
+  },
+  {
+    file: "src/lib/payment-bed-check.ts",
+    why: "asks whether a cut in capacity, not an overbooking, left a night short (ALP-1288, INV-ADDPAY-007): it sums the bookings let in WITHIN capacity (guests and a school hold's unnamed adults) and leaves out the ones let in over it, custodians and policy-exception reservations, so it is not how many beds are taken. Every bed count it answers from is checkCapacityForGuestRanges's, and this only says why that count came out short",
   },
 ];
 

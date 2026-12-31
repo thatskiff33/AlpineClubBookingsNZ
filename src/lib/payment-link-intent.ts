@@ -11,8 +11,8 @@ import {
   bookingOwner,
   bookingOwnerProviderMetadata,
 } from "@/lib/booking-owner";
-import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
-import { bookingHasCapacityOverride } from "@/lib/booking-status";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import { formatCents } from "@/lib/utils";
@@ -344,7 +344,7 @@ export async function createPaymentIntentForPaymentLink(
       where: { id: booking.id },
       // Load per-night sets (issue #713) so a non-contiguous booking is
       // capacity-checked on the nights it actually occupies.
-      include: { guests: { include: { nights: true } } },
+      include: { guests: { include: { nights: true } }, originBookingRequest: { select: { id: true } } },
     });
 
     if (!freshBooking || !isPayableByLink(freshBooking.status)) {
@@ -400,25 +400,7 @@ export async function createPaymentIntentForPaymentLink(
       throw new PaymentLinkError(REVOKED_LINK_MESSAGE, 410);
     }
 
-    const capacity = await checkCapacityForGuestRanges(
-      bookingLodgeId,
-      freshBooking.checkIn,
-      freshBooking.checkOut,
-      freshBooking.guests,
-      booking.id,
-      tx
-    );
-
-    if (!capacity.available && bookingHasCapacityOverride(freshBooking)) {
-      // Persisted capacity override (#1771): the booking was deliberately
-      // admitted above the ceiling by an admin, so a payment link must not 409
-      // it — fall through and let the payment proceed.
-      logger.info(
-        { bookingId: booking.id },
-        "Paying an over-capacity booking with a persisted capacity override (#1771); skipping the payment-link capacity block"
-      );
-    }
-    if (!capacity.available && !bookingHasCapacityOverride(freshBooking)) {
+    if (!(await checkBedsForPayment(tx, bookingLodgeId, freshBooking)).mayPay) {
       throw new PaymentLinkError(
         "Not enough beds remain available for these dates. Please contact the club.",
         409

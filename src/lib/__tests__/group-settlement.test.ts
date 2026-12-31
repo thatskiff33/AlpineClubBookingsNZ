@@ -647,10 +647,12 @@ describe("createGroupSettlementIntent", () => {
     expect(JSON.parse(JSON.stringify(details.fullNights))).toEqual(["2026-07-01"]);
   });
 
-  // #1771 — defensive: a child that somehow carried a persisted capacity
-  // override must SETTLE rather than 409, keeping the override invariant total
-  // even though group children cannot be overridden today.
-  it("settles a child carrying a persisted capacity override instead of aborting on capacity (#1771)", async () => {
+  // #1771, ALP-1288 — a full lodge does not stop the settle for a joiner whose
+  // beds are already their own.
+  it.each([
+    ["let in over capacity", { capacityOverriddenAt: new Date("2026-06-01") }],
+    ["whose beds an officer is holding", { adminCapacityHoldAt: new Date("2026-06-01") }],
+  ])("settles on a full lodge for a joiner %s", async (_which, keepsBeds) => {
     mocks.groupBookingFindUnique.mockResolvedValue(organiserPaysGroup());
     mocks.bookingFindMany.mockResolvedValue([
       { id: "child-1", finalPriceCents: 4500, status: BookingStatus.PAYMENT_PENDING },
@@ -660,7 +662,7 @@ describe("createGroupSettlementIntent", () => {
       status: BookingStatus.PAYMENT_PENDING,
       checkIn: new Date("2026-07-01"),
       checkOut: new Date("2026-07-03"),
-      capacityOverriddenAt: new Date("2026-06-01"),
+      ...keepsBeds,
       guests: [],
     });
     mocks.checkCapacity.mockResolvedValue({

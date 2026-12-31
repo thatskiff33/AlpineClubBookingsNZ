@@ -195,6 +195,8 @@ files=(
   src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
   # ALP-1269: a waiting member offered, accepting or confirmed by hand after a night has passed, and two accepts at once.
   src/lib/__tests__/waitlist-nights-left.realdb.test.ts
+  # ALP-1288: a booking that holds its beds pays by every door though others were overbooked onto its nights, and an officer's release raced against each payment.
+  src/lib/__tests__/held-booking-pays-when-overbooked.realdb.test.ts
   # ALP-1363: an invited member's answer, or none, when a waitlist offer moves the party to another lodge.
   src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts
   # ALP-1161: an organisation's paid bank transfer cancelled by an officer or a rejection: handed back by hand once, as the preview said; its card payment goes back to the card.
