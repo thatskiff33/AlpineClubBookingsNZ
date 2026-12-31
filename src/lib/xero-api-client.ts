@@ -37,10 +37,10 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
-import { earlierXeroTries } from "@/lib/xero-json";
+import { earlierXeroTries, xeroWriteWentUnanswered } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
-import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
+import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -746,6 +746,10 @@ export async function withXeroRetry<T>(
         throw err;
       }
 
+      // ALP-1270: a write with no answer at all counts like a 5xx, or every queued document would go out into the same outage and be held.
+      if (armTransientBreaker && !statusCode && (xeroWriteWentUnanswered(err) || (err instanceof XeroRequestTimedOutError && err.code))) {
+        rememberXeroTransientOutage(XERO_TRANSIENT_FAILURE_COOLDOWN_SEC);
+      }
       throw tries.mark(err);
     }
   }

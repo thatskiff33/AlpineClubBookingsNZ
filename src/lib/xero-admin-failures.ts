@@ -1,9 +1,12 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { readRetryOfOperationId } from "@/lib/refund-note-retry-group";
 import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { asRecord, readString } from "@/lib/xero-json";
+import { ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { parseXeroOperationRequeueOriginalId } from "@/lib/xero-operation-queue";
+import { settlesOtherSends } from "@/lib/xero-unanswered-write";
 
 const REDACTED_SECRET = "[REDACTED]";
 
@@ -39,8 +42,11 @@ type FailedOperation = Pick<
 >;
 
 function readOriginalOperationId(
-  operation: Pick<FailedOperation, "correlationKey" | "requestPayload">
+  operation: Pick<FailedOperation, "operationType" | "correlationKey" | "requestPayload">
 ): string | null {
+  // ALP-1270: a refund note's Retry sends it on a row of its own, which names the row it runs again.
+  if (operation.operationType !== "REQUEUE") return readRetryOfOperationId(operation.requestPayload);
+
   // The correlation key is authoritative: it is never redacted, whereas the
   // requestPayload copy can be rewritten to "[REDACTED]" for ids containing a
   // phone-like run of digits. Fall back to the payload only for legacy rows.
@@ -71,10 +77,6 @@ function buildRootKey(
   operationsById: Map<string, FailedOperation>,
   seen = new Set<string>()
 ): string {
-  if (operation.operationType !== "REQUEUE") {
-    return buildFallbackRootKey(operation);
-  }
-
   const originalOperationId = readOriginalOperationId(operation);
   if (!originalOperationId || seen.has(originalOperationId)) {
     return buildFallbackRootKey(operation);
@@ -82,7 +84,7 @@ function buildRootKey(
 
   const originalOperation = operationsById.get(originalOperationId);
   if (!originalOperation) {
-    return `requeue:${originalOperationId}`;
+    return operation.operationType === "REQUEUE" ? `requeue:${originalOperationId}` : buildFallbackRootKey(operation);
   }
 
   const nextSeen = new Set(seen);
@@ -149,6 +151,23 @@ export async function resolveFailedXeroOperationStates(
       failedOperationIndex.set(operation.id, operation);
     }
   }
+
+  // ALP-1270: a credit note's later sends that settled it, on rows of their own: one that made the note, or one Xero never
+  // answered that an officer has resolved. Neither is a failure in this list, and each settles the rows before it.
+  const anchorIds = [...new Set(failedOperations.flatMap((operation) => (operation.entityType === "CREDIT_NOTE" && operation.localId ? [operation.localId] : [])))];
+  const settlingSends = anchorIds.length === 0 ? [] : await prisma.xeroSyncOperation.findMany({
+    where: {
+      entityType: "CREDIT_NOTE", operationType: "CREATE", localId: { in: anchorIds },
+      OR: [{ status: "SUCCEEDED" }, { lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] }, manuallyResolvedAt: { not: null } }],
+    },
+  });
+  for (const send of settlingSends) {
+    if (!failedOperationIndex.has(send.id)) failedOperationIndex.set(send.id, send);
+  }
+  const settles = (send: XeroSyncOperation, operation: XeroSyncOperation) =>
+    settlesOtherSends(send, operation) || (send.status === "SUCCEEDED" && send.xeroObjectId !== null && send.createdAt >= operation.createdAt);
+  const settledBy = (rootKey: string, operations: XeroSyncOperation[]) =>
+    settlingSends.find((send) => buildRootKey(send, failedOperationIndex) === rootKey && operations.every((operation) => settles(send, operation)));
 
   const rootKeysByOperationId = new Map<string, string>();
   for (const operation of failedOperations) {
@@ -325,6 +344,8 @@ export async function resolveFailedXeroOperationStates(
 
     if (groupCorrelationKey && succeededByCorrelation.has(groupCorrelationKey)) {
       repairedReason = "A later successful run already repaired this issue.";
+    } else if (settledBy(rootKey, ordered)) {
+      repairedReason = "A later send of this same document settled it.";
     } else if (
       representative.entityType === "CONTACT"
       && representative.localModel === "Member"

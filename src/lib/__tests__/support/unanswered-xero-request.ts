@@ -15,7 +15,7 @@ export function xeroRequestGoesOut(method: "POST" | "GET" = "POST"): { method: s
 }
 
 /** What xero-node rejects with, as the JSON text it is: status 0 and Node's own words where there was no answer. */
-export const xeroRejection = (statusCode: number, body: unknown): string => JSON.stringify({ response: { statusCode, body, headers: {} }, body });
+export const xeroRejection = (statusCode: number, body: unknown, headers: Record<string, string> = {}): string => JSON.stringify({ response: { statusCode, body, headers }, body });
 
 /**
  * ALP-1198: what a mocked accounting write does when Xero never answers. It

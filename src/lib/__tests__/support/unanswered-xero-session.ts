@@ -9,20 +9,30 @@ type Session = { xero: XeroClient; tenantId: string };
 export type LostAnswer = "made" | "never-arrived";
 
 /**
- * How the call ends (ALP-1198, ALP-1270). Every one but the last leaves the app
- * not knowing whether Xero has what was sent. A 5xx is answered to the app's
+ * How the call ends (ALP-1198, ALP-1270). Each of these leaves the app not
+ * knowing whether Xero has what was sent. A 5xx is answered to the app's
  * repeat too. The dead worker's call never returns: see the harness's `workerDies`.
  */
 export const UNCLEAR_ENDINGS = ["time-out", "dropped", "503", "dead worker"] as const;
-export type Ending = (typeof UNCLEAR_ENDINGS)[number] | "never opened";
-const CALLS_IT_ENDS: Partial<Record<Ending, number>> = { "503": 2 };
+export type Ending = (typeof UNCLEAR_ENDINGS)[number] | Refusal;
+/** And each of these leaves nothing in Xero, and the app knows it. A 429 is answered to all of the app's repeats. */
+type Refusal = "never opened" | "timed out opening" | "400" | "429";
+const CALLS_IT_ENDS: Partial<Record<Ending, number>> = { "503": 2, "429": 4 };
+const REJECTIONS: Record<Exclude<Ending, "time-out" | "dead worker">, string> = {
+  dropped: xeroRejection(0, "read ECONNRESET"),
+  "503": xeroRejection(503, { Title: "Service unavailable", Status: 503 }),
+  "never opened": xeroRejection(0, "connect ECONNREFUSED 127.0.0.1:443"),
+  "timed out opening": xeroRejection(0, "connect ETIMEDOUT 203.0.113.1:443"),
+  "400": xeroRejection(400, { Message: "Account code '999' is not a valid code" }),
+  "429": xeroRejection(429, { Title: "Too many requests" }, { "retry-after": "0" }),
+};
+const LEAVES_NOTHING: readonly Ending[] = ["never opened", "timed out opening", "400", "429"];
 
 function end(ending: Ending): Promise<never> {
   if (ending === "dead worker") return new Promise(() => undefined);
   if (ending === "time-out") throw new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true);
   // xero-node rejects with JSON text, not an Error.
-  const text = ending === "503" ? xeroRejection(503, { Title: "Service unavailable", Status: 503 }) : xeroRejection(0, ending === "dropped" ? "read ECONNRESET" : "connect ECONNREFUSED 127.0.0.1:443");
-  return Promise.reject(text as unknown as Error);
+  return Promise.reject(REJECTIONS[ending] as unknown as Error);
 }
 
 /**
@@ -48,7 +58,7 @@ export function withLostAnswers(session: Session) {
         xeroRequestGoesOut(writes ? "POST" : "GET");
         if (next.reached + 1 >= next.ends) lost.delete(name);
         else lost.set(name, { ...next, reached: next.reached + 1 });
-        if (next.answer === "made" && next.ending !== "never opened" && next.reached === 0) await Reflect.apply(method, api, args);
+        if (next.answer === "made" && !LEAVES_NOTHING.includes(next.ending) && next.reached === 0) await Reflect.apply(method, api, args);
         return end(next.ending);
       };
     },

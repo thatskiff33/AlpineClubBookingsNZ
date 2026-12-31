@@ -190,8 +190,8 @@ export function xeroAnsweredWithRefusal(value: unknown): boolean {
 
 /**
  * ALP-1154: whether a failed call never opened a connection to Xero, so nothing
- * it carried can be there: the address refused it, or its name could not be
- * looked up. Read from the text xero-node rejects with for such a call
+ * it carried can be there: the address refused it or never answered as it was
+ * being opened, or its name could not be looked up. Read from the text xero-node rejects with for such a call
  * (`response.statusCode` 0 and Node's own message as `response.body`). Not where
  * an earlier try in the same call went unanswered. Anything else with no status
  * (a reset, a time-out, several addresses refused at once) stays unknown.
@@ -200,7 +200,20 @@ export function xeroConnectionNeverOpened(value: unknown): boolean {
   const reply = asRecord(parsedStoredResponse(value));
   if (!reply || reply[EARLIER_TRY_UNANSWERED_MARK] === true) return false;
   const response = asRecord(reply.response);
-  return response?.statusCode === 0 && typeof response.body === "string" && /^(connect ECONNREFUSED|getaddrinfo (ENOTFOUND|EAI_AGAIN)) /.test(response.body);
+  return response?.statusCode === 0 && typeof response.body === "string" && /^(connect (ECONNREFUSED|ETIMEDOUT)|getaddrinfo (ENOTFOUND|EAI_AGAIN)) /.test(response.body);
+}
+
+/**
+ * ALP-1270: whether a stored response, by itself, leaves it open that Xero made
+ * what was sent: Xero's own error (5xx, 408), a connection that dropped, or an
+ * earlier try of the call that ended so. For a row that failed before such an
+ * ending had a code of its own. An error of the app's own says nothing here.
+ */
+export function storedResponseLeavesDoubt(value: unknown): boolean {
+  const reply = asRecord(parsedStoredResponse(value));
+  if (reply?.[EARLIER_TRY_UNANSWERED_MARK] === true) return true;
+  const status = asRecord(reply?.response)?.statusCode;
+  return typeof status === "number" && !xeroAnsweredWithRefusal(value) && !xeroConnectionNeverOpened(value);
 }
 
 /** ALP-1154: whether a failed create's error or stored response shows it left nothing in Xero: Xero refused it, or it never got there. */

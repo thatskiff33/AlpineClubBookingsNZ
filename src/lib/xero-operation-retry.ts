@@ -75,6 +75,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
+import { otherSendRetryRefusal } from "@/lib/xero-unanswered-write";
 import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -1366,6 +1367,9 @@ export async function retryXeroSyncOperation(
     throw unsupportedRetryError(operation, retryMeta.reason);
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
+  // ALP-1270 (`INV-INT-058`): asked again as it runs. Another send of this document may have gone unanswered, or been resolved, since the Retry was queued.
+  const otherSend = await otherSendRetryRefusal(operation);
+  if (otherSend) throw new XeroOperationRetryError(otherSend, 409);
 
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);
   if (organiserExtra) {
@@ -1865,7 +1869,7 @@ export async function retryXeroSyncOperation(
 
       await xero.createUnappliedXeroCreditNote(operation.localId!, retryInput.amountCents, format, {
         createdByMemberId,
-        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, // #4685
+        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, retryOfOperationId: operation.id, // #4685, ALP-1270
       });
       return { message: "Retried Xero account-credit note creation." };
     }
@@ -1949,7 +1953,7 @@ export async function retryXeroSyncOperation(
           bookingModificationId: operation.localId!,
           // #3791: a review task's share rebuilds its own task-scoped key.
           reviewTaskId: retriedReviewTaskId,
-          createdByMemberId,
+          createdByMemberId, retryOfOperationId: operation.id, // ALP-1270
           format,
         });
         return { message: "Retried Xero modification account-credit note creation." };

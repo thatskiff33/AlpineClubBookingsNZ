@@ -106,7 +106,8 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
     ["the name lookup failed for now", "getaddrinfo EAI_AGAIN api.xero.com", true],
     ["the connection was reset", "read ECONNRESET", false],
     ["the connection closed with no answer", "socket hang up", false],
-    ["the connection timed out as it opened", "connect ETIMEDOUT 203.0.113.1:443", false],
+    ["the connection timed out as it opened", "connect ETIMEDOUT 203.0.113.1:443", true],
+    ["an open connection timed out", "read ETIMEDOUT", false],
     ["several addresses each refused it", "", false],
   ])("MUTATION: with no status, only a connection that never opened shows nothing was sent: %s (item 9)", (_which, body, nothingSent) => {
     const thrown = JSON.stringify({ response: { statusCode: 0, body }, body });
@@ -200,6 +201,19 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
         const wrapped = new Error(String(failed));
         expect(namedXeroErrorCode(wrapped) === XERO_WRITE_UNANSWERED_ERROR_CODE).toBe(inDoubt);
         expect(xeroWriteWentUnanswered(sanitizeForJson(wrapped))).toBe(inDoubt);
+      });
+
+      it.each([["a write whose connection dropped", write, cut, true], ["a read whose connection dropped", read, cut, false], ["a write Xero refused", write, status(400), false]])("MUTATION: %s: starts the pause a 5xx starts: %s", async (_which, send, behaviour, pauses) => {
+        await failure(send, behaviour);
+        const next = await withXeroRetry(async () => "sent").catch((error: Error) => error.name);
+        expect(next).toBe(pauses ? "XeroTransientOutageError" : "sent");
+      });
+
+      it("a caller that asked for no pause starts none", async () => {
+        answer = cut;
+        const xero = await client();
+        await withXeroRetry(() => write(xero), { armTransientBreaker: false }).catch(() => undefined);
+        await expect(withXeroRetry(async () => "sent")).resolves.toBe("sent");
       });
 
       it("MUTATION: a refusal that names the invoice it was for is still a refusal", async () => {

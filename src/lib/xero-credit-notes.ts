@@ -176,6 +176,8 @@ function readLinkWatermarkCents(metadata: unknown): number | null {
 
 export interface CreateXeroUnappliedCreditNoteOptions
   extends FindOrCreateXeroContactOptions {
+  /** ALP-1270: the row an officer's Retry runs again, recorded on the new row: an edit's note is queued under one key and sent under another. */
+  retryOfOperationId?: string;
   syncOperation?: XeroOperationClaim;
   bookingModificationId?: string;
   /**
@@ -993,24 +995,24 @@ export async function createUnappliedXeroCreditNote(
   let operationId = queuedOperationId;
   let operationClaim = queuedOperation;
   // #3791: the executed payload keeps what an operator retry reads back - the
-  // amount (which is in the Xero key) and, on a queued row, its queue shape -
+  // amount (which is in the Xero key) and its queue shape -
   // as the invoice-allocated builder's does. Without them a retry of a review's
   // note fell back to its parked anchor's net, which is 0, and threw.
   const retryFields = {
     refundAmountCents,
-    ...(queuedOperationId
-      ? bookingModificationId
-        ? {
-            queueType: XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
-            bookingId: payment.booking.id,
-            paymentId,
-            bookingModificationId,
-          }
-        : { queueType: XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE }
-      : {}),
+    // ALP-1270: on a Retry's own row too. Without its kind, that row's own Retry and Resolve took an edit's note for one against the invoice.
+    ...(bookingModificationId
+      ? {
+          queueType: XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
+          bookingId: payment.booking.id,
+          paymentId,
+          bookingModificationId,
+        }
+      : { queueType: XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE }),
     ...(reviewTaskId ? { reviewTaskId } : {}),
     // #4685: kept on the executed shape too, so a retry stamps the same credit.
     ...(memberCreditId ? { memberCreditId } : {}),
+    ...retryOfOperationStamp(options?.retryOfOperationId),
   };
   const requestPayload = {
     creditNotes: [buildCreditNote(contactId)],
@@ -1144,6 +1146,8 @@ export async function createUnappliedXeroCreditNoteForModification(params: {
   reviewTaskId?: string;
   createdByMemberId?: string;
   syncOperation?: XeroOperationClaim;
+  /** ALP-1270: see `CreateXeroUnappliedCreditNoteOptions.retryOfOperationId`. */
+  retryOfOperationId?: string;
   /**
    * The club's format (#3565), for any amount a line description renders (a
    * promotion delta reads "reduced by $20.00" on the Xero line). Resolved once
@@ -1160,6 +1164,7 @@ export async function createUnappliedXeroCreditNoteForModification(params: {
       syncOperation: params.syncOperation,
       bookingModificationId: params.bookingModificationId,
       reviewTaskId: params.reviewTaskId,
+      retryOfOperationId: params.retryOfOperationId,
     },
   );
 }

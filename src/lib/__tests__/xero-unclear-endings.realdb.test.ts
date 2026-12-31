@@ -70,6 +70,18 @@ async function refundedCardBooking() {
     },
   });
 }
+/** A paid 200 dollar booking whose invoice is in Xero, and a change of `cents` on it, given back as account credit where `credit` says so. */
+async function invoicedBooking(cents: number, credit: "CANCELLATION_REFUND" | "BOOKING_MODIFICATION_REFUND" | null) {
+  const invoiceId = h.fake.createInvoice("booking", await linkedContact(), 20_000).invoiceID;
+  await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
+  await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, source: "INTERNET_BANKING", status: "SUCCEEDED", xeroInvoiceId: invoiceId } });
+  if (credit !== "CANCELLATION_REFUND") await h.prisma.bookingModification.create({ data: { id: `${P}-edit`, bookingId: h.BOOKING, memberId: h.MEMBER, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -cents } });
+  if (credit) {
+    await h.prisma.memberCredit.create({
+      data: { id: `${P}-credit`, memberId: h.MEMBER, amountCents: cents, description: "Held note", type: credit, sourceBookingId: h.BOOKING, ...(credit === "BOOKING_MODIFICATION_REFUND" ? { sourceBookingModificationId: `${P}-edit` } : {}) },
+    });
+  }
+}
 /** The nightly check, three days on, and what it queued. */
 async function nightlyCheck() {
   h.later(3 * 24 * 60);
@@ -80,6 +92,9 @@ async function nightlyCheck() {
   await vi.waitFor(async () => {
     await h.runWorkers();
     await h.nothingWaiting();
+    // The journal's record of a note is written just after its operation is closed.
+    const notes = await h.prisma.xeroSyncOperation.count({ where: { ...h.ours(), entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED" } });
+    expect(await h.prisma.memberMoneyExportManifest.count({ where: { bookingId: h.BOOKING } })).toBeGreaterThanOrEqual(notes);
   }, { timeout: 20_000 });
 }
 
@@ -160,9 +175,124 @@ async function nightlyCheck() {
     expect(h.invoiceCents()).toEqual([20_000]);
   });
 
+  it("MUTATION: a connection that timed out as it opened holds nothing either", async () => {
+    await invoiceEnds("timed out opening");
+    await queueInvoice();
+    await h.runWorkers();
+    expect(h.invoiceCents()).toEqual([20_000]);
+  });
+
+  describe("a credit note sent again by an officer's Retry, on a row of its own", () => {
+    /** Each note the app sends on a new row when it is retried, and what it needs first. */
+    const NOTES: Array<{ name: string; cents: number; backsCredit: boolean; seed(): Promise<void>; queue(): Promise<unknown> }> = [
+      { name: "a card refund's note", cents: 5_000, backsCredit: false, seed: refundedCardBooking, queue: () => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, {}) },
+      { name: "a cancelled booking's account credit note", cents: 5_000, backsCredit: true, seed: () => invoicedBooking(5_000, "CANCELLATION_REFUND"), queue: () => h.outbox.enqueueXeroAccountCreditNoteOperation(h.PAYMENT, 5_000, { memberCreditId: `${P}-credit` }) },
+      { name: "a change's credit note", cents: 3_000, backsCredit: false, seed: () => invoicedBooking(3_000, null), queue: () => h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }) },
+      { name: "a change's account credit note", cents: 3_000, backsCredit: true, seed: () => invoicedBooking(3_000, "BOOKING_MODIFICATION_REFUND"), queue: () => h.outbox.enqueueXeroModificationAccountCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }) },
+    ];
+    const cases = NOTES.flatMap((note) => (["429", "400", "503"] as const).map((first) => ({ note, name: note.name, first })));
+    const noteRows = () => h.prisma.xeroSyncOperation.findMany({ where: { ...h.ours(), entityType: "CREDIT_NOTE", operationType: "CREATE" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    const stillToDo = async () => {
+      const { getFailedXeroOperationOverview } = await import("@/lib/xero-admin-failures");
+      return (await getFailedXeroOperationOverview()).activeOperations.filter((row) => row.entityType === "CREDIT_NOTE").map((row) => row.id);
+    };
+
+    /** The first send ends as `first` says, with nothing in Xero; the officer's Retry of it is then cut off. */
+    async function retryCutOff(note: (typeof NOTES)[number], first: Ending, answer: "made" | "never-arrived") {
+      await note.seed();
+      h.xero.loseNext("createCreditNotes", "never-arrived", 0, first);
+      await note.queue();
+      await h.runInto(first);
+      const [original] = await noteRows();
+      expect(original).toMatchObject({ status: "FAILED" });
+      h.xero.loseNext("createCreditNotes", answer, 0, "dropped");
+      await h.queueRetry(original!.id);
+      await h.runInto("dropped");
+      const last = (await noteRows()).at(-1)!;
+      expect(last.id).not.toBe(original!.id);
+      expect(last).toMatchObject({ status: "FAILED", lastErrorCode: "XERO_WRITE_UNANSWERED" });
+      expect(h.noteCents()).toEqual(answer === "made" ? [note.cents] : []);
+      return { original: original!, last };
+    }
+
+    it.each(cases)("MUTATION: $name, first $first, then made and cut off: only the last row may be acted on, and its Resolve settles the first", async ({ note, first }) => {
+      const { original, last } = await retryCutOff(note, first, "made");
+      await expect(h.queueRetry(original.id)).rejects.toThrow(`operation ${last.id}`);
+      expect(await stillToDo()).toEqual([last.id]);
+      expect(await retryAll()).toMatchObject({ queued: 0 });
+      const asksNumber = note.backsCredit || note.name.includes("refund");
+      expect(await h.resolve(last.id, asksNumber ? await h.noteNumber() : undefined)).toMatchObject({ status: 200 });
+      expect(await stillToDo()).toEqual([]);
+      await expect(h.queueRetry(original.id)).rejects.toThrow(/An officer has resolved the last send/);
+      await note.queue();
+      await h.runWorkers();
+      expect(h.noteCents()).toEqual([note.cents]);
+      if (note.backsCredit) expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+    });
+
+    it.each(cases)("$name, first $first, then cut off and not there: the last row's Retry makes one, and nothing is left to retry", async ({ note, first }) => {
+      const { original, last } = await retryCutOff(note, first, "never-arrived");
+      await h.retry(last.id);
+      expect(h.noteCents()).toEqual([note.cents]);
+      expect(await stillToDo()).toEqual([]);
+      await h.queueRetry(original.id).catch(() => undefined);
+      await h.runWorkers();
+      expect(h.noteCents()).toEqual([note.cents]);
+      if (note.backsCredit) {
+        expect(h.allocationCents()).toEqual([]);
+        expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+      }
+    });
+
+    it.each(NOTES)("MUTATION: $name: a Retry queued before the last send was cut off is refused as it runs", async (note) => {
+      await note.seed();
+      h.xero.loseNext("createCreditNotes", "never-arrived", 0, "400");
+      await note.queue();
+      await h.runInto("400");
+      h.xero.loseNext("createCreditNotes", "never-arrived", 0, "400");
+      await h.retry((await noteRows())[0]!.id);
+      const refused = await noteRows();
+      expect(refused).toHaveLength(2);
+      for (const row of refused) {
+        await h.queueRetry(row.id);
+        h.later(1);
+      }
+      h.xero.loseNext("createCreditNotes", "made", 0, "dropped");
+      await h.runInto("dropped");
+      await h.runWorkers();
+      expect(h.noteCents()).toEqual([note.cents]);
+    });
+
+    it.each(["429", "400", "503"] as const)("a booking's invoice and a joining fee, first %s, use their own row again: the Retry of it is never refused", async (first) => {
+      const fee = () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" });
+      await h.internetBankingBooking(20_000);
+      const cents: number[] = [];
+      for (const [queue, amount] of [[() => queueInvoice(), 20_000], [fee, 5_000]] as const) {
+        h.xero.loseNext("createInvoices", "never-arrived", 0, first);
+        await queue();
+        await h.runInto(first);
+        const { id } = (await invoiceRows()).at(-1)!;
+        h.xero.loseNext("createInvoices", "never-arrived", 0, "dropped");
+        await h.queueRetry(id);
+        await h.runInto("dropped");
+        await h.retry(id);
+        cents.push(amount);
+        expect(h.invoiceCents()).toEqual(cents);
+      }
+    });
+  });
+
+  it("MUTATION: an invoice that failed with a 503 before this release is left out of Retry all, though its row keeps the old code", async () => {
+    await invoiceEnds("503");
+    const [held] = await invoiceRows();
+    await h.prisma.xeroSyncOperation.update({ where: { id: held!.id }, data: { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} }, earlierTryUnanswered: true } } });
+    expect(await retryAll()).toMatchObject({ queued: 0, skippedOperations: [{ reason: expect.stringContaining("may already be in Xero") }] });
+    expect(h.invoiceCents()).toEqual([20_000]);
+  });
+
   describe("an hour's outage of Xero, with 40 invoices queued", () => {
-    /** Xero answers 503 to every write, or to every read, for 60 minutes; the cron runs every 15. Returns each invoice row's outcome, counted. */
-    async function outage(down: "writes" | "reads") {
+    /** Xero answers 503 to every write, or to every read, or drops every write's connection, for 60 minutes; the cron runs every 15. Returns each invoice row's outcome, counted. */
+    async function outage(down: "writes" | "reads" | "dropped writes") {
       // The app remembers a contact it has checked in Xero, so each outage gets one it has not met.
       h.fake.createContact(`before-${down}`, "Somebody Else");
       if (down === "reads") h.fake.createContact("before-reads-too", "Another Person");
@@ -174,9 +304,9 @@ async function nightlyCheck() {
           if (typeof method !== "function" || typeof name !== "string") return method;
           return async (...args: unknown[]) => {
             const writes = /^(create|update|delete)/.test(name);
-            if (writes !== (down === "writes")) return Reflect.apply(method, api, args);
+            if (writes !== (down !== "reads")) return Reflect.apply(method, api, args);
             xeroRequestGoesOut(writes ? "POST" : "GET");
-            throw xeroRejection(503, { Title: "Service unavailable", Status: 503 });
+            throw down === "dropped writes" ? xeroRejection(0, "read ECONNRESET") : xeroRejection(503, { Title: "Service unavailable", Status: 503 });
           };
         },
       });
@@ -199,6 +329,11 @@ async function nightlyCheck() {
 
     it("writes fail: the first of each run is held, and the app's own cooldown returns the rest to the queue", async () => {
       expect(await outage("writes")).toEqual({ "FAILED XERO_WRITE_UNANSWERED": 4, "PENDING null": 36 });
+    });
+
+    it("MUTATION: connections drop: the same, and not one more document is told to the officers", async () => {
+      expect(await outage("dropped writes")).toEqual({ "FAILED XERO_WRITE_UNANSWERED": 4, "PENDING null": 36 });
+      expect(await h.toldOf()).toHaveLength(4);
     });
 
     it("reads fail: nothing went out, so none is held", async () => {
