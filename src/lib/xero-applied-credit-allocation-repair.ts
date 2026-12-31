@@ -1,17 +1,20 @@
 import { CreditType, Prisma } from "@prisma/client";
-import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_ALLOCATION_ROLES } from "./xero-applied-credit-link-roles";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
-import { buildSyntheticAllocationLinkId } from "@/lib/xero-inbound/amounts";
 import { writtenDownCentsByCreditNote } from "@/lib/xero-credit-note-write-down";
-import { findFundingLotsForNote } from "@/lib/xero-applied-credit-slice-lookup";
+import { ensureNoteAllocationProvenance, metadataRecord } from "@/lib/xero-applied-credit-allocation-provenance";
+import { type CreditNoteSlice, findUniqueFundingLot, shareNoteTarget } from "@/lib/xero-applied-credit-note-share";
+import { bookingOfMembersRemainderNote } from "@/lib/xero-remainder-note";
 
 type RepairDb = Prisma.TransactionClient;
 
 export interface ProviderAppliedCreditTarget {
   xeroCreditNoteId: string;
   amountCents: number;
+  /** Other invoices of the same payment whose cents of this note `amountCents` already counts. */
+  otherInvoiceIds?: readonly string[];
 }
 
 interface AppliedCreditRepairOptions {
@@ -20,153 +23,14 @@ interface AppliedCreditRepairOptions {
    * The member whose credit ledger the caller holds locked. It says whose credit
    * a provider target is only where the booking has no applied row to say so: a
    * cancelled booking takes none (ALP-1408). The note must still be that
-   * member's one funding lot.
+   * member's one funding lot, or one the app made from that member's lots.
    */
   creditLedgerMemberId?: string;
-}
-
-type Slice = {
-  id: string;
-  memberCreditId: string;
-  xeroCreditNoteId: string;
-  amountCents: number;
-  createdAt: Date;
-};
-
-function metadataRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-async function ensureAllocationProvenance(params: {
-  db: RepairDb;
-  slice: Slice;
-  invoiceId: string;
-  changed: boolean;
-  allowMissing: boolean;
-}) {
-  const activeLinks = await params.db.xeroObjectLink.findMany({
-    where: {
-      localModel: "MemberCreditNoteAllocation",
-      localId: params.slice.id,
-      xeroObjectType: "ALLOCATION",
-      role: APPLIED_CREDIT_ALLOCATION_ROLE,
-      active: true,
-    },
-    select: { id: true, metadata: true },
-  });
-
-  if (!params.changed && activeLinks.length > 0) {
-    for (const link of activeLinks) {
-      const metadata = metadataRecord(link.metadata);
-      const cents =
-        typeof metadata?.rowTargetCents === "number"
-          ? metadata.rowTargetCents
-          : metadata?.amountCents;
-      if (
-        metadata?.creditNoteId !== params.slice.xeroCreditNoteId ||
-        metadata?.invoiceId !== params.invoiceId ||
-        cents !== params.slice.amountCents
-      ) {
-        throw new Error(
-          `Applied-credit allocation slice ${params.slice.id} has mismatched active Xero provenance`,
-        );
-      }
-    }
-    return;
-  }
-
-  if (activeLinks.length === 0 && !params.allowMissing) {
-    throw new Error(
-      `Applied-credit allocation slice ${params.slice.id} has no active Xero provenance`,
-    );
-  }
-
-  if (activeLinks.length > 0) {
-    await params.db.xeroObjectLink.updateMany({
-      where: { id: { in: activeLinks.map((link) => link.id) } },
-      data: { active: false },
-    });
-  }
-
-  if (params.slice.amountCents <= 0) return;
-  const syntheticBaseId = buildSyntheticAllocationLinkId(
-    params.slice.xeroCreditNoteId,
-    params.invoiceId,
-    params.slice.amountCents,
-  );
-  // Never reactivate a superseded synthetic link when a later manual edit
-  // returns to an old amount: include the immediately superseded anchors in
-  // the replacement identity so inactive provenance remains immutable history.
-  const syntheticAllocationId =
-    params.changed && activeLinks.length > 0
-      ? `${syntheticBaseId}:after:${activeLinks
-          .map((link) => link.id)
-          .sort()
-          .join(",")}`
-      : syntheticBaseId;
-  await params.db.xeroObjectLink.upsert({
-    where: {
-      localModel_localId_xeroObjectType_xeroObjectId_role: {
-        localModel: "MemberCreditNoteAllocation",
-        localId: params.slice.id,
-        xeroObjectType: "ALLOCATION",
-        xeroObjectId: syntheticAllocationId,
-        role: APPLIED_CREDIT_ALLOCATION_ROLE,
-      },
-    },
-    create: {
-      localModel: "MemberCreditNoteAllocation",
-      localId: params.slice.id,
-      xeroObjectType: "ALLOCATION",
-      xeroObjectId: syntheticAllocationId,
-      role: APPLIED_CREDIT_ALLOCATION_ROLE,
-      active: true,
-      metadata: {
-        creditNoteId: params.slice.xeroCreditNoteId,
-        invoiceId: params.invoiceId,
-        amountCents: params.slice.amountCents,
-        rowTargetCents: params.slice.amountCents,
-        repairedFromStampedMemberCredit: true,
-        providerTargetReconciled: params.changed,
-      },
-    },
-    update: {
-      active: true,
-      metadata: {
-        creditNoteId: params.slice.xeroCreditNoteId,
-        invoiceId: params.invoiceId,
-        amountCents: params.slice.amountCents,
-        rowTargetCents: params.slice.amountCents,
-        repairedFromStampedMemberCredit: true,
-        providerTargetReconciled: params.changed,
-      },
-    },
-  });
-}
-
-async function findUniqueFundingLot(params: {
-  db: RepairDb;
-  memberId: string;
-  xeroCreditNoteId: string;
-}) {
-  const lots = await findFundingLotsForNote(params.db, params.memberId, params.xeroCreditNoteId);
-  // "Exactly one positive funding lot" said as a first with no rest, so the
-  // lot this returns is a value the check already holds (#2800).
-  const [lot, ...extraLots] = lots;
-  if (lot === undefined || extraLots.length > 0) {
-    throw new Error(
-      `Cannot repair applied credit note ${params.xeroCreditNoteId}: expected one positive funding lot, found ${lots.length}`,
-    );
-  }
-  return lot;
 }
 
 async function assertSliceFitsFundingLot(params: {
   db: RepairDb;
   memberId: string;
-  sliceId?: string;
   memberCreditId: string;
   fundingCents: number;
   targetCents: number;
@@ -175,10 +39,7 @@ async function assertSliceFitsFundingLot(params: {
   format: ClubFormat;
 }) {
   const allocated = await params.db.memberCreditNoteAllocation.aggregate({
-    where: {
-      memberCreditId: params.memberCreditId,
-      ...(params.sliceId ? { id: { not: params.sliceId } } : {}),
-    },
+    where: { memberCreditId: params.memberCreditId },
     _sum: { amountCents: true },
   });
   // #4219: credit written down because its note was used outside the app is gone.
@@ -198,6 +59,56 @@ async function assertSliceFitsFundingLot(params: {
 }
 
 /**
+ * One credit note's slices on the booking brought to the amount Xero shows, with
+ * their record in Xero. `shareNoteTarget` says which credit gives what. Superseded
+ * records are ended, never erased. Returns how many slices were created.
+ */
+async function recordProviderTarget(
+  db: RepairDb,
+  format: ClubFormat,
+  input: { bookingId: string; invoiceId: string; memberId: string | undefined; slices: readonly CreditNoteSlice[]; target: ProviderAppliedCreditTarget },
+): Promise<number> {
+  const { bookingId, invoiceId, memberId, target } = input;
+  const { xeroCreditNoteId } = target;
+  if (!Number.isInteger(target.amountCents) || target.amountCents < 0) {
+    throw new Error("Provider applied-credit target must be non-negative integer cents");
+  }
+  if (target.amountCents === 0 && !input.slices.some((slice) => slice.xeroCreditNoteId === xeroCreditNoteId)) return 0;
+  if (!memberId) {
+    throw new Error(`Cannot repair applied credit note ${xeroCreditNoteId}: no member ledger row proves ownership`);
+  }
+  const mintedForBookingId = await bookingOfMembersRemainderNote(db, xeroCreditNoteId, memberId);
+  const shares = await shareNoteTarget(db, {
+    bookingId, memberId, xeroCreditNoteId, targetCents: target.amountCents, bookingSlices: input.slices, minted: mintedForBookingId !== null, format,
+  });
+
+  let created = 0;
+  const written: Array<{ id: string; amountCents: number; changed: boolean }> = [];
+  for (const { memberCreditId, current, amountCents } of shares) {
+    if (current === null) {
+      const { id } = await db.memberCreditNoteAllocation.create({
+        data: { memberCreditId, xeroCreditNoteId, appliedToBookingId: bookingId, amountCents },
+        select: { id: true, createdAt: true },
+      });
+      written.push({ id, amountCents, changed: true });
+      created += 1;
+      continue;
+    }
+    const changed = current.amountCents !== amountCents;
+    if (changed && amountCents === 0) await db.memberCreditNoteAllocation.delete({ where: { id: current.id } });
+    else if (changed) await db.memberCreditNoteAllocation.update({ where: { id: current.id }, data: { amountCents } });
+    written.push({ id: current.id, amountCents, changed });
+  }
+  await ensureNoteAllocationProvenance(db, {
+    xeroCreditNoteId, invoiceId, otherInvoiceIds: target.otherInvoiceIds, slices: written,
+    // The app writes a minted note's slices before it allocates the note. With no record yet, that
+    // allocation is still running and writes its own: one made here would stand beside it.
+    allowMissing: mintedForBookingId !== bookingId || shares.every((share) => share.current === null),
+  });
+  return created;
+}
+
+/**
  * Compatibility repair for inbound/legacy applied-credit rows that predate the
  * precise per-note slice ledger. Callers already hold the member-credit lock.
  *
@@ -207,9 +118,9 @@ async function assertSliceFitsFundingLot(params: {
  * total until the durable deallocation converges. Any other mismatch fails
  * closed. Cents an overpayment or prepayment covers (#5204) are in the ledger
  * rows but never in a note slice, so the slices answer for the rest. With a
- * provider target (only the inbound Xero path), one unambiguous
- * slice is reconciled to that observed amount while old links are deactivated,
- * preserving both ledger history and allocation-link history.
+ * provider target (only the inbound Xero path), the note's slices are brought to
+ * that observed amount (`recordProviderTarget`, `INV-PAY-196`), preserving both
+ * ledger history and allocation-link history.
  */
 export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
   bookingId: string,
@@ -254,7 +165,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
     -appliedRows.reduce((sum, row) => sum + row.amountCents, 0),
   );
 
-  let slices = (await db.memberCreditNoteAllocation.findMany({
+  const slices: CreditNoteSlice[] = await db.memberCreditNoteAllocation.findMany({
     where: { appliedToBookingId: bookingId },
     select: {
       id: true,
@@ -264,135 +175,12 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
       createdAt: true,
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  })) as Slice[];
-  let created = 0;
+  });
 
-  const providerTarget = options?.providerTarget;
-  if (providerTarget) {
-    const ownerMemberId = memberIds[0] ?? options?.creditLedgerMemberId;
-    if (!Number.isInteger(providerTarget.amountCents) || providerTarget.amountCents < 0) {
-      throw new Error("Provider applied-credit target must be non-negative integer cents");
-    }
-    const noteSlices = slices.filter(
-      (slice) => slice.xeroCreditNoteId === providerTarget.xeroCreditNoteId,
-    );
-    // At most one local slice may carry this credit note; reading it is what
-    // says which of the three cases this is — none, one, or ambiguous (#2800).
-    const [current, ...extraNoteSlices] = noteSlices;
-    if (extraNoteSlices.length > 0) {
-      throw new Error(
-        `Cannot reconcile provider target for ${providerTarget.xeroCreditNoteId}: ${noteSlices.length} local slices are ambiguous`,
-      );
-    }
-
-    if (current === undefined && providerTarget.amountCents > 0) {
-      const memberId = ownerMemberId;
-      if (!memberId) {
-        throw new Error(
-          `Cannot repair applied credit note ${providerTarget.xeroCreditNoteId}: no member ledger row proves ownership`,
-        );
-      }
-      const lot = await findUniqueFundingLot({
-        db,
-        memberId,
-        xeroCreditNoteId: providerTarget.xeroCreditNoteId,
-      });
-      await assertSliceFitsFundingLot({
-        db,
-        memberId,
-        memberCreditId: lot.id,
-        fundingCents: lot.amountCents,
-        targetCents: providerTarget.amountCents,
-        bookingId,
-        xeroCreditNoteId: providerTarget.xeroCreditNoteId,
-        format,
-      });
-      const allocation = await db.memberCreditNoteAllocation.create({
-        data: {
-          memberCreditId: lot.id,
-          xeroCreditNoteId: providerTarget.xeroCreditNoteId,
-          appliedToBookingId: bookingId,
-          amountCents: providerTarget.amountCents,
-        },
-        select: { id: true, createdAt: true },
-      });
-      const slice: Slice = {
-        id: allocation.id,
-        memberCreditId: lot.id,
-        xeroCreditNoteId: providerTarget.xeroCreditNoteId,
-        amountCents: providerTarget.amountCents,
-        createdAt: allocation.createdAt,
-      };
-      slices = [...slices, slice];
-      await ensureAllocationProvenance({
-        db,
-        slice,
-        invoiceId,
-        changed: true,
-        allowMissing: true,
-      });
-      created += 1;
-    } else if (current !== undefined) {
-      const lot = await db.memberCredit.findUnique({
-        where: { id: current.memberCreditId },
-        select: { amountCents: true, memberId: true, xeroCreditNoteId: true },
-      });
-      if (
-        !lot ||
-        lot.memberId !== ownerMemberId ||
-        lot.xeroCreditNoteId !== providerTarget.xeroCreditNoteId
-      ) {
-        throw new Error(
-          `Applied-credit allocation slice ${current.id} has invalid funding provenance`,
-        );
-      }
-      await assertSliceFitsFundingLot({
-        db,
-        memberId: lot.memberId,
-        sliceId: current.id,
-        memberCreditId: current.memberCreditId,
-        fundingCents: lot.amountCents,
-        targetCents: providerTarget.amountCents,
-        bookingId,
-        xeroCreditNoteId: providerTarget.xeroCreditNoteId,
-        format,
-      });
-      const changed = current.amountCents !== providerTarget.amountCents;
-      if (changed && providerTarget.amountCents === 0) {
-        await ensureAllocationProvenance({
-          db,
-          slice: { ...current, amountCents: 0 },
-          invoiceId,
-          changed: true,
-          allowMissing: true,
-        });
-        await db.memberCreditNoteAllocation.delete({ where: { id: current.id } });
-        slices = slices.filter((slice) => slice.id !== current.id);
-      } else {
-        const next = changed
-          ? await db.memberCreditNoteAllocation.update({
-              where: { id: current.id },
-              data: { amountCents: providerTarget.amountCents },
-              select: {
-                id: true,
-                memberCreditId: true,
-                xeroCreditNoteId: true,
-                amountCents: true,
-                createdAt: true,
-              },
-            })
-          : current;
-        slices = slices.map((slice) => (slice.id === current.id ? next : slice));
-        await ensureAllocationProvenance({
-          db,
-          slice: next,
-          invoiceId,
-          changed,
-          allowMissing: true,
-        });
-      }
-    }
-    return created;
+  if (options?.providerTarget) {
+    return recordProviderTarget(db, format, {
+      bookingId, invoiceId, memberId: memberIds[0] ?? options.creditLedgerMemberId, slices, target: options.providerTarget,
+    });
   }
 
   // #5204: the applied rows count overpayment-backed cents too. Those are
@@ -411,13 +199,10 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
         `Existing applied-credit slices for booking ${bookingId} total ${formatCents(existingTotal, format)} but ledger permits ${formatCents(desiredNoteCents, format)}..${formatCents(upperBound, format)}`,
       );
     }
-    for (const slice of slices) {
-      await ensureAllocationProvenance({
-        db,
-        slice,
-        invoiceId,
-        changed: false,
-        allowMissing: false,
+    for (const xeroCreditNoteId of new Set(slices.map((slice) => slice.xeroCreditNoteId))) {
+      const held = slices.filter((slice) => slice.xeroCreditNoteId === xeroCreditNoteId);
+      await ensureNoteAllocationProvenance(db, {
+        xeroCreditNoteId, invoiceId, allowMissing: false, slices: held.map(({ id, amountCents }) => ({ id, amountCents, changed: false })),
       });
     }
     return 0;
@@ -448,12 +233,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
   const historicalLinks = await db.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
-      role: {
-        in: [
-          APPLIED_CREDIT_ALLOCATION_ROLE,
-          APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE,
-        ],
-      },
+      role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       metadata: { path: ["invoiceId"], equals: invoiceId },
     },
     select: { id: true, active: true, metadata: true },
@@ -467,11 +247,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
       `Cannot reconstruct applied credit note ${xeroCreditNoteId} for booking ${bookingId}: ${matchingHistory.length} active/inactive allocation-history tombstone(s) prove prior provider handling; require provider-observed repair`,
     );
   }
-  const lot = await findUniqueFundingLot({
-    db,
-    memberId: owningMemberId,
-    xeroCreditNoteId,
-  });
+  const lot = await findUniqueFundingLot(db, owningMemberId, xeroCreditNoteId);
   await assertSliceFitsFundingLot({
     db,
     memberId: owningMemberId,
@@ -491,18 +267,8 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
     },
     select: { id: true, createdAt: true },
   });
-  await ensureAllocationProvenance({
-    db,
-    invoiceId,
-    changed: false,
-    allowMissing: true,
-    slice: {
-      id: allocation.id,
-      memberCreditId: lot.id,
-      xeroCreditNoteId,
-      amountCents,
-      createdAt: allocation.createdAt,
-    },
+  await ensureNoteAllocationProvenance(db, {
+    xeroCreditNoteId, invoiceId, allowMissing: true, slices: [{ id: allocation.id, amountCents, changed: false }],
   });
   return 1;
 }

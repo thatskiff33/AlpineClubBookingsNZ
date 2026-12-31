@@ -5,6 +5,7 @@
  */
 import type { CreditType, Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { formatCents } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -202,6 +203,28 @@ export function fillLotsInOrder(
     outstanding -= slice;
   }
   return { slices, outstanding };
+}
+
+/**
+ * THE RELEASE (`INV-SSOT`, `INV-PAY-196`): `releaseCents` taken off a booking's
+ * slices newest first, ties by the higher `id`, each giving up to all it holds.
+ * What each slice then holds, by id; a slice left with nothing is 0. The app's
+ * own give-back (`planAppliedCreditDeallocation`) and the inbound sync of a cut
+ * made in Xero (`shareNoteTarget`) both release by it. Never throws: more than
+ * the slices hold empties them all.
+ */
+export function releaseNewestSlicesFirst(
+  slices: readonly { id: string; amountCents: number; createdAt: Date }[],
+  releaseCents: number,
+): Map<string, number> {
+  let toRelease = Math.max(0, releaseCents);
+  const heldAfter = new Map<string, number>();
+  for (const slice of [...slices].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || compareOrdinal(b.id, a.id))) {
+    const released = Math.min(slice.amountCents, toRelease);
+    heldAfter.set(slice.id, slice.amountCents - released);
+    toRelease -= released;
+  }
+  return heldAfter;
 }
 
 // ---------------------------------------------------------------------------
