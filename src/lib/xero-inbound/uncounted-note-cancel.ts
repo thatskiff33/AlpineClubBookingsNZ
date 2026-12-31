@@ -35,6 +35,7 @@ import {
   IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   type IbUncountedNoteSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
+import { isPaidByBankTransfer } from "@/lib/payment-transaction-status";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { readStoppedNotes } from "./stopped-note-cents";
 import { writeUncountedNoteMarker } from "./uncounted-note-excess";
@@ -48,8 +49,15 @@ import { readUncountedNoteRefundCents } from "./uncounted-note-refunds";
  */
 export async function countNotesBeforeCancel(tx: Prisma.TransactionClient, payment: Payment): Promise<Payment> {
   if (payment.source !== PaymentSource.INTERNET_BANKING || (await readUncountedNoteRefundCents(tx, payment.id)) === 0) return payment;
-  // The recount itself, not the note sync's write, which starts from the stored total and so can leave a correction off.
-  await reconcilePaymentAggregates({ paymentId: payment.id, store: tx });
+  const transactions = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { kind: true, source: true, status: true } });
+  if (isPaidByBankTransfer({ source: payment.source, transactions })) {
+    // The recount itself, not the note sync's write, which starts from the stored total and so can leave a correction off.
+    await reconcilePaymentAggregates({ paymentId: payment.id, store: tx });
+  } else {
+    // A joiner the organiser paid for has no receipt of its own, so a recount would store its rows alone.
+    const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
+    await decideBankTransferRefundedTotal(tx, { id: payment.id, invoiceId: null, creditNoteId: null }, true);
+  }
   return tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
 }
 

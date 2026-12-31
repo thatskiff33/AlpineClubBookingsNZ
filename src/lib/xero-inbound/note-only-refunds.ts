@@ -114,6 +114,8 @@ export type NoteOnlyReading = NoteOnlyRefunds & {
   aboutEveryNote: Extract<LateCashNoteRefundDoubt, "may-be-recorded" | "hold-released"> | null;
   /** The notes whose raising row says they were a card refund's, voided ones too, with the refund it names, if any. */
   cardNotes: Array<{ cardRefundId: string | null; cents: number | null }>;
+  /** Notes that name nothing and no longer stand (voided, retired or set aside). */
+  fallenNotes: Array<{ cents: number | null; since: Date }>;
 };
 
 /** What the payment gave back that only its refund notes record, and the first reason any of it is not proved. */
@@ -143,6 +145,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
 
   const everyUnnamed: UnnamedRefundNote[] = [];
   const cardNotes: NoteOnlyReading["cardNotes"] = [];
+  const fallenNotes: NoteOnlyReading["fallenNotes"] = [];
   for (const link of links) {
     const taskId = await noteHandBackTaskId(tx, paymentId, link);
     if (taskId !== null) {
@@ -154,6 +157,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
       cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(raisedBy!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) });
       continue;
     }
+    if (!live.has(link.xeroObjectId)) fallenNotes.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
     if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
@@ -191,5 +195,5 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
       cents = 0;
     }
   }
-  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null, unnamed: everyUnnamed, aboutEveryNote, cardNotes };
+  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null, unnamed: everyUnnamed, aboutEveryNote, cardNotes, fallenNotes };
 }

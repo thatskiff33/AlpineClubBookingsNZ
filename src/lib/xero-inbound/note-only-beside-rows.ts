@@ -43,6 +43,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { readFailedLaterCardRefunds } from "@/lib/xero-inbound/failed-card-refund-recount";
 import { type HeldRefundAnswer, readHeldRefundAnswers } from "@/lib/xero-inbound/held-refund-answers";
 import { type NoteOnlyReading, readUnnamedRefundNotes } from "@/lib/xero-inbound/note-only-refunds";
@@ -84,7 +85,7 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
   const onRecordCents = rowsCents + openCents;
   // With no refund made or promised there is nothing a note could repeat: what the links count is the total.
   if (onRecordCents === 0) return nothingBeside(rowsCents);
-  const { unnamed, aboutEveryNote, cardNotes } = await readUnnamedRefundNotes(tx, paymentId);
+  const { unnamed, aboutEveryNote, cardNotes, fallenNotes } = await readUnnamedRefundNotes(tx, paymentId);
   const notes = unnamed.flatMap((note) => (note.linkedNoteId === null ? [] : [{ ...note, creditNoteId: note.linkedNoteId }]));
   if (notes.length === 0) return nothingBeside(rowsCents);
 
@@ -105,7 +106,7 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
   const explainedCents = refunds.reduce((sum, refund) => sum + refund.cents, 0);
   const everyNoteInDoubt = aboutEveryNote !== null || onRecordCents > explainedCents;
   const unclear: UnclearRefundNote[] = [];
-  const failedCard = await readFailedCardRefundNotes(tx, paymentId, notes, cardNotes, answers);
+  const failedCard = await readFailedCardRefundNotes(tx, paymentId, notes, { cardNotes, fallenNotes }, answers);
   let provedCents = 0;
   let takenCents = 0;
   // In the order they were recorded, so each is set against the refunds that came before it, once.
@@ -135,26 +136,34 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
  * paperwork (`isItsNote`), neither counted nor asked about. Where no note is, `leftFor` says how much of a later note
  * may be it, which is held like any other doubt. An older bank refund's note is never either: the card refund did not
  * exist yet. Nor is one an officer has called a second refund.
+ *
+ * OF SEVERAL SUCH NOTES the latest is taken, the failures latest first too: the one it leaves is then the one recorded
+ * before an edit's refund, which counts, so too much is never paid out. Where a note that no longer stands could have
+ * been its paperwork, none is taken: what stands may be another refund, so an officer is asked.
  */
 async function readFailedCardRefundNotes(
   tx: Tx,
   paymentId: string,
   notes: ReadonlyArray<{ creditNoteId: string; cents: number | null; since: Date | null }>,
-  cardNotes: NoteOnlyReading["cardNotes"],
+  { cardNotes, fallenNotes }: Pick<NoteOnlyReading, "cardNotes" | "fallenNotes">,
   answers: ReadonlyMap<string, HeldRefundAnswer>,
 ) {
   const spareCardNotes = cardNotes.flatMap((note) => (note.cardRefundId === null ? [note.cents] : []));
   const itsNotes = new Set<string>();
   const withoutNote: Array<{ madeAt: Date; leftCents: number }> = [];
   const mayBe = (since: Date | null, madeAt: Date) => since === null || since >= madeAt;
-  for (const { stripeRefundId, amountCents, madeAt } of await readFailedLaterCardRefunds([paymentId], tx)) {
+  const at = (since: Date | null) => since?.getTime() ?? 0;
+  const latestFirst = [...notes].sort((a, b) => at(b.since) - at(a.since) || compareOrdinal(b.creditNoteId, a.creditNoteId));
+  const failures = [...(await readFailedLaterCardRefunds([paymentId], tx))].sort((a, b) => at(b.madeAt) - at(a.madeAt));
+  for (const { stripeRefundId, amountCents, madeAt } of failures) {
     if (cardNotes.some((note) => note.cardRefundId === stripeRefundId)) continue;
     const spare = spareCardNotes.indexOf(amountCents);
     if (spare >= 0) {
       spareCardNotes.splice(spare, 1);
       continue;
     }
-    const its = notes.find((note) => note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
+    const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) === amountCents && mayBe(note.since, madeAt));
+    const its = mayHaveFallen ? undefined : latestFirst.find((note) => note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
     if (its) itsNotes.add(its.creditNoteId);
     else withoutNote.push({ madeAt, leftCents: amountCents });
   }
