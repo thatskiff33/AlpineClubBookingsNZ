@@ -40,11 +40,12 @@ export function withLostAnswers(session: Session) {
       return async (...args: unknown[]) => {
         const writes = /^(create|update|delete)/.test(name);
         if (writes) sent.push(name);
-        // The app's limit learns of every request, as it does from the real client.
-        xeroRequestGoesOut(writes ? "POST" : "GET");
         const next = lost.get(name);
         if (next && next.skip > 0) lost.set(name, { ...next, skip: next.skip - 1 });
         if (!next || next.skip > 0) return Reflect.apply(method, api, args);
+        // The app's limit learns that this request went out, as it does from the real client. Any other
+        // call is the fake's to answer, and its refusals carry no status for the app to know them by.
+        xeroRequestGoesOut(writes ? "POST" : "GET");
         if (next.reached + 1 >= next.ends) lost.delete(name);
         else lost.set(name, { ...next, reached: next.reached + 1 });
         if (next.answer === "made" && next.ending !== "never opened" && next.reached === 0) await Reflect.apply(method, api, args);

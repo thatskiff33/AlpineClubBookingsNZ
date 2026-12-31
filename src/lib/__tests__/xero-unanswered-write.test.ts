@@ -17,10 +17,10 @@ vi.mock("@/lib/prisma", async () => {
 
 import { isXeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
-import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { ENDED_WITHOUT_AN_ANSWER_CODES, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { assertNoUnansweredRefundNote, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof findUnansweredCreateHolding>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -44,7 +44,6 @@ describe("a create Xero never answered (ALP-1198)", () => {
   it.each([
     ["a booking invoice", {}],
     ["a group invoice", { queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1", correlationKey: "group:1" }],
-    ["a joining fee invoice", { queueType: "ENTRANCE_FEE_INVOICE", correlationKey: "fee:1" }],
     ["an account credit note", { entityType: "CREDIT_NOTE", queueType: "ACCOUNT_CREDIT_NOTE", correlationKey: "note:1" }],
     ["an allocation", { entityType: "ALLOCATION", operationType: "ALLOCATE", queueType: "APPLIED_CREDIT_ALLOCATION", correlationKey: "allocation:1" }],
   ])("MUTATION: holds a later copy of %s", async (_which, over) => {
@@ -55,12 +54,36 @@ describe("a create Xero never answered (ALP-1198)", () => {
 
   it.each([
     ["an update, which makes nothing new", { operationType: "UPDATE" }],
+    ["a joining fee invoice, which looks in Xero first", { queueType: "ENTRANCE_FEE_INVOICE", correlationKey: "fee:1" }],
     ["a subscription invoice, which looks in Xero first", { queueType: XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE }],
     ["an extra invoice, which has its own gate", { queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE }],
   ])("MUTATION: does not hold %s", async (_which, over) => {
     db.rows = [unanswered("first", over)];
     expect(await findUnansweredCreateHolding(row("copy", over))).toBeNull();
     expect(isUnansweredXeroCreate(unanswered("first", over))).toBe(false);
+  });
+
+  it.each(ENDED_WITHOUT_AN_ANSWER_CODES)("MUTATION: %s holds a copy, keeps out of Retry all and, once resolved, stands for a later copy (ALP-1270)", async (lastErrorCode) => {
+    const first = unanswered("first", { lastErrorCode });
+    db.rows = [first];
+    expect(isUnansweredXeroCreate(first)).toBe(true);
+    expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
+    expect(await unansweredCreateRetryRefusal(first as never, { unattended: true })).toContain("Retry all never sends it again");
+    const note = { entityType: "CREDIT_NOTE", queueType: "ACCOUNT_CREDIT_NOTE", correlationKey: "note:1" };
+    db.rows = [unanswered("first", { ...note, lastErrorCode, manuallyResolvedAt: at(8) })];
+    expect(await findResolvedUnansweredCreate(row("copy", { ...note, createdAt: at(10) }))).toMatchObject({ id: "first" });
+  });
+
+  it("MUTATION: a booking invoice whose row names what Xero made holds no copy and may go with Retry all, once the document itself is what failed (ALP-1270)", async () => {
+    const named = { xeroObjectId: "inv-1", requestPayload: { invoiceNamedByApp: true } };
+    const first = unanswered("first", named);
+    db.rows = [first];
+    expect(await findUnansweredCreateHolding(copy)).toBeNull();
+    expect(await unansweredCreateRetryRefusal(first as never, { unattended: true })).toBeNull();
+    // An id with no mark is another writer's, and a PARTIAL row's payment is still in doubt.
+    db.rows = [unanswered("first", { xeroObjectId: "inv-1" })];
+    expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
+    expect(await unansweredCreateRetryRefusal(unanswered("first", { ...named, status: "PARTIAL" }) as never, { unattended: true })).toContain("Retry all never sends it again");
   });
 
   it.each([

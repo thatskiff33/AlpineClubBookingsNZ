@@ -454,6 +454,8 @@ const HELD: HeldKind[] = [
     seed: async () => { await subscriptionInvoice(12_000); await cancellationRequest(); },
     queue: queueMembershipCancellation,
     lost: "createCreditNoteAllocation", documents: () => h.allocationCents(), cents: 12_000, says: /The app looks in Xero first/, found: "retry",
+    // The job's own row failed with it, and speaks of the credit note, which is there either way.
+    workerDied: { says: CHECK_THEN_RESOLVE, found: "resolve" },
   },
   {
     name: "an age-group change's credit note",
@@ -523,6 +525,10 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     } else if (["FAILED", "PARTIAL"].includes((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status)) {
       await h.retry(row.id);
     }
+    const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
+    // A dead worker leaves the job's row and its step's failed both, so the officer retries the step too: it looks in Xero first.
+    const step = ending === "dead worker" ? await firstUnsettledUnansweredCreate(h.ours(), h.prisma) : null;
+    if (step) await h.retry(step.id);
     expect(kind.documents()).toEqual([kind.cents]);
     await kind.recorded?.(answer);
 
@@ -534,7 +540,6 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     expect(kind.documents()).toEqual([kind.cents]);
     await kind.recorded?.(answer);
     await h.nothingWaiting();
-    const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
     expect(await firstUnsettledUnansweredCreate(h.ours(), h.prisma)).toBeNull();
 
     await kind.after?.(answer);

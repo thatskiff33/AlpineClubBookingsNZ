@@ -47,7 +47,7 @@ describe("one alert for each money document Xero never answered for (ALP-1198)",
         kind: "xero-sync-error",
         errorType: "XERO_WRITE_UNANSWERED",
         operation: "CREATE INVOICE for Booking booking-1 (outbox operation op-1)",
-        errorMessage: expect.stringMatching(/^Xero did not answer in time when the app sent this invoice, so it may or may not be there\. Check it in Xero before anything is sent again/),
+        errorMessage: expect.stringMatching(/^Xero gave no clear answer when the app sent this invoice, so it may or may not be there\. Check it in Xero before anything is sent again/),
       }),
     }));
     expect(mocks.repeated).toHaveBeenCalledTimes(1);
@@ -67,7 +67,7 @@ describe("one alert for each money document Xero never answered for (ALP-1198)",
     mocks.row.mockResolvedValue(operation());
     await completeXeroSyncOperation(xeroClaim("op-1"), { status: "PARTIAL", xeroObjectType: "INVOICE", xeroObjectId: "inv-1", xeroObjectNumber: "INV-0001", responsePayload: { invoice: {}, paymentError: cut() } });
     expect(mocks.alert).toHaveBeenCalledTimes(1);
-    expect(mocks.alert).toHaveBeenCalledWith(expect.objectContaining({ alert: expect.objectContaining({ errorMessage: expect.stringMatching(/^Xero made invoice INV-0001 but did not answer the payment or allocation/) }) }));
+    expect(mocks.alert).toHaveBeenCalledWith(expect.objectContaining({ alert: expect.objectContaining({ errorMessage: expect.stringMatching(/^Xero made invoice INV-0001 but gave no clear answer to the payment or allocation/) }) }));
   });
 
   it.each<[string, Partial<XeroSyncOperation>, unknown?]>([

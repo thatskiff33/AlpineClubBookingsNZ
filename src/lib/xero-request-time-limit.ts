@@ -100,7 +100,9 @@ export async function withXeroRequestTimeLimit<T>(limitMs: number, request: () =
     if (limit.signal.aborted && !getXeroErrorStatusCode(error)) {
       throw new XeroRequestTimedOutError(limitMs, scope.wrote);
     }
-    throw scope.wrote && !createLeftNothingInXero(error) ? markXeroWriteUnanswered(error) : error;
+    // A time-out of a limit inside this one says so itself, by its code.
+    if (error instanceof XeroRequestTimedOutError || !scope.wrote || createLeftNothingInXero(error)) throw error;
+    throw markXeroWriteUnanswered(error);
   } finally {
     clearTimeout(timer);
   }
