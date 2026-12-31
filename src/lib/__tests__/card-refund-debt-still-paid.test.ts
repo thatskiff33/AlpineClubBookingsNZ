@@ -9,8 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
-import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { centsClosedUnexplained, equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, refundTakingFreedSlice, rowOwingSliceCountedAtClose } from "@/lib/card-refund-debt-still-paid";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
@@ -178,6 +179,64 @@ describe("the refund that would pay an open row's slice once the one marked on i
   it("MUTATION: had counted on another open row, which owes it instead, and not one that already owed", () => {
     const [owing, counted] = [equal("op-owing", 2), equal("op-counted", 1)];
     expect(taking(payment([owing, counted, marked], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [{ operationId: "op-counted", cents: OWED }] });
+  });
+});
+
+// ALP-1286: a bank payment closed 60.00, 40.00 of it counted on a dashboard refund that has failed since. The app's own 40.00 landed after the close.
+describe("what a bank close left unexplained, once the app's own refund lands late", () => {
+  const closes = { carriedTo: new Map(), bankCloses: new Map([["op-edit", { closedAt: at(30), paidCents: 2_000 }]]), keptAtClose: new Map() };
+  /** Stripe made it before the close; the app recorded it at that minute. */
+  const left = (over: object, options?: Parameters<typeof centsClosedUnexplained>[3], recordedMinute = 40) => {
+    const closed = row({ amountCents: 6_000, allocationPlan: [slice(undefined, over), { ...DEBT, amountCents: 2_000 }] });
+    return centsClosedUnexplained(payment([closed], [failed("re_dash", 5), refund("re_own", recordedMinute, { stripeCreatedAt: at(10) })]), closed, closes, options);
+  };
+  const late = { countsLateOnCounted: true };
+
+  it("MUTATION: is paid by it only for a failure that asks, whether or not the row is marked with it", () => {
+    for (const mark of [{}, { madeRefundId: "re_own" }]) {
+      expect(left({ countedAtClose: "re_dash", ...mark }, late)).toBe(0);
+      expect(left({ countedAtClose: "re_dash", ...mark })).toBe(OWED);
+    }
+  });
+
+  it("MUTATION: and only on a part the close counted a refund on; one recorded before the close always pays", () => {
+    expect(left({}, late)).toBe(OWED);
+    expect(left({}, undefined, 10)).toBe(0);
+  });
+});
+
+// ALP-1286: the dashboard refund that close counted on failed first, and the row raised for it owes the 40.00. The app's own then lands, and fails.
+describe("the row that already owes what a late refund of the app's own was for", () => {
+  const counted = (mark: object = {}, more: object[] = []) => row({ allocationPlan: [slice(undefined, { countedAtClose: "re_dash", ...mark }), ...more] as unknown as Prisma.JsonArray });
+  const owing = (over: Partial<PaymentRecoveryOperation> = {}, owed: object = {}) =>
+    raisedFor("re_dash", { allocationPlan: [slice(undefined, { madeByOperationId: "op-edit", carriedDebt: raisedDebtKey(row().idempotencyKey, slice()), ...owed })], ...over });
+  const found = (rows: PaymentRecoveryOperation[], filled: { operationId: string; sliceIndex: number } | null = null) =>
+    rowOwingSliceCountedAtClose(payment(rows, [failed("re_dash", 5), failed("re_own", 20)]), ["op-edit"], { id: "re_own", ...DEBT, sliceKey: undefined }, filled)?.id;
+
+  it("MUTATION: is the one raised for the refund the close counted there, whether or not the slice is marked with the late one", () => {
+    expect(found([counted(), owing()])).toBe("op-re_dash");
+    expect(found([counted({ madeRefundId: "re_own" }), owing()], { operationId: "op-edit", sliceIndex: 0 })).toBe("op-re_dash");
+    // An earlier release's close names no debt on it; a replaced payment's row keeps no plan.
+    expect(found([row(), owing({}, { carriedDebt: undefined })])).toBe("op-re_dash");
+    const superseded = row({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" });
+    expect(found([superseded, owing({}, { carriedDebt: undefined, amountCents: 1_000 })])).toBe("op-re_dash");
+  });
+
+  it("MUTATION: is none where that row has closed, none was raised, it owes another part, or the slice is another refund's", () => {
+    expect(found([counted(), owing({ status: "SUCCEEDED", succeededAt: at(50) })])).toBeUndefined();
+    expect(found([counted()])).toBeUndefined();
+    expect(found([counted(), owing({}, { carriedDebt: "another" })])).toBeUndefined();
+    expect(found([counted({ madeRefundId: "re_app" }), owing()])).toBeUndefined();
+  });
+
+  it("MUTATION: of two parts alike, asks only of the one it reads as paying, and with none, of both", () => {
+    const two = counted({}, [slice()]);
+    const one = owing({}, { carriedDebt: "first" });
+    const first = row({ allocationPlan: [slice(undefined, { cutFrom: [{ ...DEBT, stripeKey: "first" }] }), slice(undefined, { cutFrom: [{ ...DEBT, stripeKey: "second" }] })] as unknown as Prisma.JsonArray });
+    expect(found([first, one], { operationId: "op-edit", sliceIndex: 0 })).toBe("op-re_dash");
+    expect(found([first, one], { operationId: "op-edit", sliceIndex: 1 })).toBeUndefined();
+    expect(found([first, one])).toBeUndefined();
+    expect(found([two, owing()], { operationId: "op-edit", sliceIndex: 0 })).toBe("op-re_dash");
   });
 });
 

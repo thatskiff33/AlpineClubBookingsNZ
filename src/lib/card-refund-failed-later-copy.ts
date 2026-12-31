@@ -16,7 +16,8 @@ export type FailedLaterCardRefundDebt = {
    * debts it could have been sent for has moved to another row; `raised-may-be-paid`
    * (#5535): another refund may have paid the same debt, or the booking's money was
    * worked out while both counted; `raised-officer-answered` (ALP-1203): made by hand, and an
-   * officer had recorded which card refund it repaid; `re-planned-dead`: moved on a row whose retries
+   * officer had recorded which card refund it repaid; `raised-counted-at-close` (ALP-1286): made by hand, and a bank
+   * payment closed a card refund without its amount because it counted; `re-planned-dead`: moved on a row whose retries
    * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
    * now pays the debt; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
@@ -31,7 +32,7 @@ export type FailedLaterCardRefundDebt = {
    * (`operationId`) held on it, or of that charge and amount, which may be the
    * same money.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "raised-officer-answered" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted" | "owed-on-held-row" | "not-resent-may-be-held";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "raised-officer-answered" | "raised-counted-at-close" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted" | "owed-on-held-row" | "not-resent-may-be-held";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -93,6 +94,14 @@ const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have 
 /** `INV-PAY-190`: what an officer does with the cents a hand-made refund had paid, once it has failed. */
 const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one. It is owed again, and the app does not send it. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
 
+/**
+ * ALP-1286: what an officer does with the cents a bank payment left to a hand-made refund, once that refund has failed. They may have paid
+ * it since, but no card refund records it, so it is listed until one does.
+ */
+const COUNTED_AT_CLOSE_STEPS = `A bank payment closed a card refund on this booking without that amount, because the app had counted this refund as paying it. The app does not send it. 1. Check whether the member has already had it. 2. If not, pay it by bank transfer. 3. Record it as Paid another way in Stuck States. If a bank transfer already paid it, go to step 3. If a card refund did, do not use Paid another way: tell whoever looks after the site. Never make a new refund in Stripe.`;
+/** `amount`: in words on the row, which shows its own figure. */
+const countedAtCloseMessage = (refundId: string, amount: string) => `Stripe refund ${refundId} failed, so ${amount} did not go back. ${COUNTED_AT_CLOSE_STEPS}`;
+
 /** What the row says, for a person reading it; nothing parses it. */
 export function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {
   if (outcome === "raised-dead") {
@@ -112,6 +121,9 @@ export function failedLaterLastError(refundId: string, outcome: FailedLaterCardR
   }
   if (outcome === "raised-officer-answered") {
     return `Stripe reported refund ${refundId} failed. ${REPAID_BY_HAND_CHECK} (ALP-1203).`;
+  }
+  if (outcome === "raised-counted-at-close") {
+    return `${countedAtCloseMessage(refundId, "the amount owed here")} (ALP-1286).`;
   }
   // #4104 review (D7): a row whose retries are already spent is never claimed again.
   if (outcome === "re-planned-dead") {
@@ -197,6 +209,8 @@ export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount:
       return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_BE_PAID_CHECK}.`;
     case "raised-officer-answered":
       return `Stripe reported card refund ${debt.stripeRefundId} failed, so ${amount} of what this booking was refunded did not go back. ${REPAID_BY_HAND_CHECK}.`;
+    case "raised-counted-at-close":
+      return countedAtCloseMessage(debt.stripeRefundId, amount);
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
