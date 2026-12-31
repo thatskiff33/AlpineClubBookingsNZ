@@ -17,6 +17,7 @@ import {
   cancelGroupHistory,
   createGroupHistory,
   GROUP_CHILD_CENTS,
+  GROUP_NIGHT_CENTS,
   groupHistory,
   groupHistoryStripe,
   runGroupChildRefund,
@@ -195,6 +196,141 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     expect(await stripeCash(g)).toBe(GROUP_CHILD_CENTS - BACK);
     expect(await refundCensus(id)).toEqual([]);
     expect(await groupCensus(g)).toEqual([]);
+  });
+
+  /**
+   * ALP-1367: the app's own steps to a second card payment on one settlement. Both joiners cancel at 100%, so the first
+   * payment goes back whole; the group stays open, so a third member joins and the organiser pays for them by card.
+   */
+  describe("two card payments on one open group", () => {
+    const g = groupHistory(PREFIX, "twice", "STRIPE", 2);
+    const JOINER = `${PREFIX}joiner`;
+    const JOIN_CODE = "M6BTWICE";
+    const SEASON = `${PREFIX}season`;
+    const SECOND = `${g.pi}_second`;
+    const FULL_TIER = `${PREFIX}full-tier`;
+    const COMPLETE_PROFILE = {
+      phoneCountryCode: "64", phoneAreaCode: "21", phoneNumber: "5550100", dateOfBirth: new Date("1980-01-01T00:00:00.000Z"),
+      streetAddressLine1: "1 Test Street", streetCity: "Wellington", streetRegion: "Wellington", streetPostalCode: "6011", streetCountry: "New Zealand",
+      postalAddressLine1: "1 Test Street", postalCity: "Wellington", postalRegion: "Wellington", postalPostalCode: "6011", postalCountry: "New Zealand",
+      onboardingConfirmedAt: new Date("2026-06-01T00:00:00.000Z"), profileCompletedAt: new Date("2026-06-01T00:00:00.000Z"), detailsConfirmedAt: new Date("2026-06-01T00:00:00.000Z"),
+    };
+
+    async function removeJoining() {
+      await db.season.deleteMany({ where: { id: SEASON } });
+      await db.lodgeSettings.deleteMany({ where: { lodgeId: names.lodgeId } });
+      await db.cancellationPolicy.deleteMany({ where: { id: FULL_TIER } });
+      await db.seasonalMembershipAssignment.deleteMany({ where: { memberId: JOINER } });
+      await db.memberSubscription.deleteMany({ where: { memberId: JOINER } });
+    }
+
+    beforeAll(async () => {
+      await removeJoining();
+      const full = await db.membershipType.findUniqueOrThrow({ where: { key: "FULL" } });
+      await db.member.deleteMany({ where: { id: JOINER } });
+      await db.member.create({ data: { id: JOINER, email: `${JOINER}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Late", lastName: "Joiner", ageTier: "ADULT",
+        emailVerified: true, canLogin: true, ...COMPLETE_PROFILE, detailsConfirmedByMemberId: JOINER } });
+      await db.seasonalMembershipAssignment.create({ data: { memberId: JOINER, seasonYear: 2027, membershipTypeId: full.id } });
+      await db.memberSubscription.create({ data: { memberId: JOINER, seasonYear: 2027, status: "PAID", paidAt: new Date("2026-06-01T00:00:00.000Z") } });
+      await db.lodgeSettings.create({ data: { id: names.lodgeId, lodgeId: names.lodgeId, capacity: 8 } });
+      await db.season.create({ data: { id: SEASON, name: "M6b season", lodgeId: names.lodgeId, type: "WINTER", active: true,
+        startDate: new Date("2027-09-01T00:00:00.000Z"), endDate: new Date("2027-10-31T00:00:00.000Z"),
+        membershipTypeRates: { create: (["ADULT", null] as const).map((ageTier) => ({ membershipTypeId: full.id, ageTier, pricePerNightCents: GROUP_NIGHT_CENTS })) } } });
+      // 457 days before the stay on 1 July 2026, 446 on 12 July.
+      await db.cancellationPolicy.create({ data: { id: FULL_TIER, lodgeId: names.lodgeId, daysBeforeStay: 450, refundPercentage: 100, fixedFeeCents: 0 } });
+    }, 60_000);
+    afterAll(async () => {
+      resetStripeRaceHooks();
+      await removeJoining();
+      await cleanHistories(db, PREFIX);
+      await db.member.deleteMany({ where: { id: JOINER } });
+      await seedHistoryFixtures(db, PREFIX);
+    }, 60_000);
+
+    it("records each payment once, and reserves the second joiner's refund against the second before Stripe is asked", async () => {
+      vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      const { joinGroupBookingAsMember } = await import("@/lib/group-booking");
+      const { applyGroupSettlementSucceeded, createGroupSettlementIntent } = await import("@/lib/group-settlement");
+      const stripe = groupHistoryStripe();
+      /** What the journal held open against each payment at the moment Stripe was asked for money out of it. */
+      const asked: { intent: string; cents: number; reserved: number[] }[] = [];
+      stripeRaceHooks.refund = async (input) => {
+        const open = await db.memberMoneyRefundReservation.findMany({ where: { stripePaymentIntentId: input.paymentIntentId, release: null } });
+        asked.push({ intent: input.paymentIntentId, cents: input.amountCents, reserved: open.map((row) => row.amountCents) });
+        return stripe.processRefund(input);
+      };
+      stripeRaceHooks.customer = async () => ({ id: "cus_m6b" });
+      stripeRaceHooks.create = async (input) => ({ id: SECOND, client_secret: `${SECOND}_secret`, amount: input.amountCents, status: "requires_payment_method" });
+      const cancel = (id: string) => cancelBooking(id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST);
+      const settlement = () => db.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } });
+
+      await createGroupHistory(db, names, g, JOIN_CODE);
+      await settleGroupHistory(g);
+      await cancel(g.children[0]!);
+      expect(await settlement()).toMatchObject({ status: "PARTIALLY_REFUNDED" });
+      await cancel(g.children[1]!);
+      expect(await settlement()).toMatchObject({ status: "REFUNDED", stripePaymentIntentId: g.pi });
+      expect(await db.groupBooking.findUniqueOrThrow({ where: { id: g.group } })).toMatchObject({ status: "OPEN" });
+
+      const joined = await joinGroupBookingAsMember({ code: JOIN_CODE, guests: [{ firstName: "Late", lastName: "Joiner", ageTier: "ADULT", isMember: true, memberId: JOINER }] }, JOINER, "USER");
+      expect(joined).toMatchObject({ organiserSettled: true, finalPriceCents: GROUP_CHILD_CENTS });
+      expect(await createGroupSettlementIntent(JOIN_CODE, names.memberId)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
+      // The same settlement row, moved to the new payment by the app; unpaid, it is no gap in the journal.
+      expect(await settlement()).toMatchObject({ status: "PENDING", stripePaymentIntentId: SECOND, amountCents: GROUP_CHILD_CENTS });
+      expect(await groupCensus(g)).toEqual([]);
+
+      const capture = { id: SECOND, amount: GROUP_CHILD_CENTS, latest_charge: { refunded: false } as Stripe.Charge };
+      // Two deliveries at once: the lock lets one of them settle the joiner.
+      const deliveries = await Promise.all([applyGroupSettlementSucceeded(capture, CLUB_FORMAT_TEST), applyGroupSettlementSucceeded(capture, CLUB_FORMAT_TEST)]);
+      expect(deliveries.flatMap((delivery) => delivery.settledBookingIds)).toEqual([joined.bookingId]);
+      expect(await applyGroupSettlementSucceeded(capture, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "already_settled" });
+
+      const receipts = await db.memberMoneyEvent.findMany({ where: { eventKey: { startsWith: `group-receipt:${g.settlement}` } }, orderBy: { eventKey: "asc" },
+        select: { eventKey: true, journal: { select: { lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { bookingId: true, amountCents: true }, orderBy: { bookingId: "asc" } } } } } });
+      expect(receipts.map((row) => [row.eventKey, row.journal!.lines.map((line) => [line.bookingId, line.amountCents])])).toEqual([
+        [`group-receipt:${g.settlement}`, g.children.map((id) => [id, GROUP_CHILD_CENTS])],
+        [`group-receipt:${g.settlement}:stripe:${SECOND}`, [[joined.bookingId, GROUP_CHILD_CENTS]]],
+      ]);
+      const bridge = await db.memberMoneySourceLink.findFirstOrThrow({ where: { bookingLedgerLine: { bookingId: joined.bookingId, side: "SETTLEMENT", anchorId: g.settlement } },
+        select: { journal: { select: { event: { select: { eventKey: true } } } } } });
+      expect(bridge.journal.event.eventKey).toBe(`group-receipt:${g.settlement}:stripe:${SECOND}`);
+      expect((await totals(joined.bookingId)).collected).toBe(GROUP_CHILD_CENTS);
+      expect(await groupCensus(g)).toEqual([]);
+
+      vi.setSystemTime(new Date("2026-07-12T00:00:00.000Z"));
+      await cancel(joined.bookingId);
+      expect(asked).toEqual([...g.children.map(() => ({ intent: g.pi, cents: GROUP_CHILD_CENTS, reserved: [GROUP_CHILD_CENTS] })), { intent: SECOND, cents: BACK, reserved: [BACK] }]);
+      expect(await family(owedKey("cancellation", joined.bookingId), joined.bookingId)).toMatchObject({ funded: BACK, paid: BACK, reserved: 0 });
+      const answered = await db.memberMoneyRefundReservation.findMany({ where: { stripePaymentIntentId: SECOND }, include: { release: true } });
+      expect(answered.map((row) => [row.amountCents, row.release?.reason])).toEqual([[BACK, "ANSWERED"]]);
+      for (const id of [...g.children, joined.bookingId]) expect(await refundCensus(id)).toEqual([]);
+      expect(await groupCensus(g)).toEqual([]);
+    });
+  });
+
+  it("a succeeded refund refreshed by one cent is listed by the booking refund census, which writes nothing", async () => {
+    vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+    const g = await settledGroup("cent", "STRIPE", 1);
+    const id = g.children[0]!;
+    resetStripeRaceHooks();
+    await cancelGroupHistory(names, g);
+    const [debt] = await debts(g);
+    await runGroupChildRefund(db, debt!.id, groupHistoryStripe());
+    expect(await refundCensus(id)).toEqual([]);
+    const refund = await db.paymentRefund.findFirstOrThrow({ where: { payment: { bookingId: id } } });
+    // Stripe's own later copy of the same succeeded refund, a cent more, through the webhook's recorder.
+    const { recordOrganiserChildRefundStatus } = await import("@/lib/organiser-child-refund-executor");
+    await recordOrganiserChildRefundStatus({ paymentId: refund.paymentId, stripePaymentIntentId: g.pi }, { id: refund.stripeRefundId, amount: BACK + 1, currency: "nzd", status: "succeeded",
+      created: 1_782_864_000, payment_intent: g.pi, metadata: { organiserChildRefundKey: debt!.idempotencyKey } } as unknown as Stripe.Refund);
+    expect(await db.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refund.stripeRefundId } })).toMatchObject({ amountCents: BACK + 1, status: "succeeded" });
+    const readOnly = () => db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return readBookingRefundCensus(tx, refund.paymentId);
+    });
+    const drift = [{ bookingId: id, identity: refund.stripeRefundId, kind: "CARD_REFUND_AMOUNT_DRIFT", cents: 1, rowCents: BACK + 1, journalCents: BACK }];
+    expect(await readOnly()).toEqual(drift);
+    expect(await readOnly()).toEqual(drift);
   });
 
   it("an Internet Banking group's one hand-back is owed and paid once per joiner", async () => {

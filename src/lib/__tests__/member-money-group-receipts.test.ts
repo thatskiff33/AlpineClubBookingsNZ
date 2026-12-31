@@ -5,7 +5,8 @@
  * separately prove the settle's locks, the legacy sync and PostgreSQL's deferred checks.
  */
 import { describe, expect, it } from "vitest";
-import { groupSettlementPopulationIds, memberMoneyEventKeys as keys, postMemberMoneyEvent } from "@/lib/member-money";
+import { groupSettlementPopulationIds, memberMoneyEventKeys as keys, postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money";
+import { readSettlementGroupReceipts } from "@/lib/member-money/internal/stripe-clearing-read";
 import { GROUP_TEST_CONTEXT as context, GROUP_TEST_INVOICE as INVOICE, GROUP_TEST_LODGE as LODGE, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal as setup } from "./support/member-money-group-fixture";
 
 const INACTIVE = { inactive: "unusable-currency", detail: "test club's currency cannot be charged" } as const;
@@ -79,6 +80,216 @@ describe("M6a group settlement receipt", () => {
     expect(await g.findings()).toEqual([["GROUP_REFUND_EXCEEDS_SHARE", "a", "a-share", 1_000]]);
     g.db.rows("groupBookingSettlement")[0]!.amountCents = 11_000;
     expect((await g.findings()).slice(0, 2)).toEqual([["GROUP_RECEIPT_AMOUNT_DRIFT", null, SETTLEMENT, 1_000], ["GROUP_SHARE_AMOUNT_DRIFT", null, SETTLEMENT, 1_000]]);
+  });
+});
+
+describe("ALP-1367: a settlement paid again by card", () => {
+  const FIRST = keys.groupReceipt(SETTLEMENT);
+  const SECOND = keys.groupCardReceipt(SETTLEMENT, "pi_second");
+  const cardGroup = async (children = { a: { cents: 6_000 }, b: { cents: 4_000 } }) => {
+    const g = await setup(Object.fromEntries(Object.entries(children).map(([id, child]) => [id, { ...child, kind: "CARD_CAPTURE" as const }])));
+    await g.settle();
+    return g;
+  };
+  const receipts = (g: Awaited<ReturnType<typeof setup>>) => g.db.rows("memberMoneyEvent").map((e) => String(e.eventKey)).filter((key) => key.startsWith("group-receipt:"));
+
+  it("MUTATION: the same intent replays, a different intent posts once, each with its own cash, joiners and bridges", async () => {
+    const g = await cardGroup();
+    const { replay } = await g.payAgain({ c: { cents: 4_500 } });
+    expect(receipts(g)).toEqual([FIRST, SECOND]);
+    expect(g.legs(SECOND)).toEqual([["MEMBER_RECEIVABLE", "CREDIT", 4_500, "member-c", "c"], ["STRIPE_CLEARING", "DEBIT", 4_500, null, null]]);
+    expect(g.creditEvidence(SECOND)).toMatchObject({ stripePaymentIntentId: "pi_second", settlementId: SETTLEMENT });
+    expect([g.bridged("a-share", g.journalOf(FIRST)!.id), g.bridged("c-share", g.journalOf(SECOND)!.id)]).toEqual([true, true]);
+    expect([g.collected("a"), g.collected("b"), g.collected("c")]).toEqual([6_000, 4_000, 4_500]);
+    expect(await g.census()).toEqual([]);
+    const writes = g.db.writes.length;
+    await replay();
+    expect(g.db.writes.length).toBe(writes);
+  });
+
+  it("MUTATION: tells payments of equal totals apart, and never posts the first again once a second has replaced it", async () => {
+    const g = await cardGroup();
+    await g.payAgain({ c: { cents: 10_000 } });
+    expect(receipts(g)).toEqual([FIRST, SECOND]);
+    const settlement = g.db.rows("groupBookingSettlement")[0]!;
+    settlement.stripePaymentIntentId = "pi_group";
+    const writes = g.db.writes.length;
+    await g.settle();
+    expect(g.db.writes.length).toBe(writes);
+  });
+
+  it("MUTATION: a receipt since reversed still says its payment was recorded", async () => {
+    const g = await cardGroup();
+    const { replay } = await g.payAgain({ c: { cents: 4_500 } });
+    // Its joiner's collection comes off first, as any receipt's does.
+    for (const key of [keys.groupCollect(SETTLEMENT, "c"), SECOND]) {
+      const id = g.journalOf(key)!.id as string;
+      await reverseMemberMoneyJournal(g.db.tx, context, { reversesJournalId: id, origin: "OFFICER", source: { kind: "PROVIDER_FACT", id: SETTLEMENT, version: `test:${key}` }, reason: "Synthetic reversal" });
+    }
+    await replay();
+    expect(receipts(g)).toEqual([FIRST, SECOND]);
+    expect(await g.findings()).toContainEqual(["GROUP_RECEIPT_AMOUNT_DRIFT", null, SETTLEMENT, 0]);
+  });
+
+  it("MUTATION: posts nothing where a receipt's evidence does not say which payment it was, and the census lists the gap", async () => {
+    const g = await cardGroup();
+    for (const line of g.db.rows("memberMoneyLine", { journalId: g.journalOf(FIRST)!.id })) line.evidence = {};
+    await g.payAgain({ c: { cents: 4_500 } });
+    expect(receipts(g)).toEqual([FIRST]);
+    const found = await g.findings();
+    expect(found).toContainEqual(["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 4_500]);
+    expect(found).toContainEqual(["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500]);
+  });
+
+  it("MUTATION: a receipt whose key names another payment than its cash is proven of neither, so nothing more posts", async () => {
+    const g = await cardGroup();
+    await g.payAgain({ c: { cents: 4_500 } });
+    const evidence = g.db.rows("memberMoneyLine", { journalId: g.journalOf(SECOND)!.id, side: "DEBIT" })[0]!.evidence as Record<string, unknown>;
+    evidence.stripePaymentIntentId = "pi_other";
+    expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([
+      { eventKey: FIRST, payment: { kind: "CARD", intent: "pi_group" } }, { eventKey: SECOND, payment: { kind: "UNPROVEN" } }]);
+    await g.payAgain({ d: { cents: 3_000 } }, { intent: "pi_third" });
+    expect(receipts(g)).toEqual([FIRST, SECOND]);
+  });
+
+  it("gives a card payment after a bank one its own receipt; a bank payment after a card one has none, and the census says so", async () => {
+    const bank = await setup({ a: { cents: 6_000 } });
+    await bank.settle();
+    await bank.payAgain({ c: { cents: 4_500 } });
+    expect(receipts(bank)).toEqual([FIRST, SECOND]);
+    expect(await bank.census()).toEqual([]);
+    const card = await cardGroup();
+    await card.payAgain({ c: { cents: 4_500 } }, { intent: null });
+    expect(receipts(card)).toEqual([FIRST]);
+    expect(await card.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 4_500], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500]]);
+  });
+
+  describe("the census reads each payment on its own", () => {
+    const paidTwice = async () => {
+      const g = await cardGroup();
+      await g.payAgain({ c: { cents: 4_500 } });
+      expect(await g.census()).toEqual([]);
+      return g;
+    };
+    const cash = (g: Awaited<ReturnType<typeof setup>>, key: string) => g.db.rows("memberMoneyLine", { journalId: g.journalOf(key)!.id, side: "DEBIT" })[0]!;
+
+    it("MUTATION: an earlier payment is held to its own shares, the current one to the settlement's total", async () => {
+      const g = await paidTwice();
+      cash(g, FIRST).amountCents = 9_000;
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_AMOUNT_DRIFT", null, "pi_group", 1_000]]);
+      cash(g, FIRST).amountCents = 10_000;
+      g.db.rows("groupBookingSettlement")[0]!.amountCents = 5_000;
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_AMOUNT_DRIFT", null, SETTLEMENT, 500], ["GROUP_SHARE_AMOUNT_DRIFT", null, SETTLEMENT, 500]]);
+    });
+
+    it("a new payment minted and not yet paid is no gap", async () => {
+      const g = await cardGroup();
+      Object.assign(g.db.rows("groupBookingSettlement")[0]!, { status: "PENDING", stripePaymentIntentId: "pi_unpaid", amountCents: 4_500 });
+      expect(await g.census()).toEqual([]);
+    });
+
+    it("MUTATION: names a payment with no receipt, by its own shares alone", async () => {
+      const g = await cardGroup();
+      // As before ALP-1367: the settle wrote the second payment's share, and no receipt.
+      const { shares } = await g.payAgain({ c: { cents: 4_500, charge: null } });
+      expect(shares).toHaveLength(1);
+      expect(receipts(g)).toEqual([FIRST]);
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 4_500], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500]]);
+    });
+
+    /** A settled group whose settle posted no receipt, and the refunds Stripe made out of a payment. */
+    const unreceipted = (kind: "CARD_CAPTURE" | "BANK_RECEIPT" = "CARD_CAPTURE") => setup({ a: { cents: 6_000, kind }, b: { cents: 4_000, kind } });
+    const refund = (g: Awaited<ReturnType<typeof setup>>, child: string, cents: number, intent: string | null) => g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`,
+      stripeRefundId: `re_${child}`, stripePaymentIntentId: intent, amountCents: cents, status: "succeeded", stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+
+    it("MUTATION: a group paid once with a share line missing is listed at what it paid, and its refunds are not over it", async () => {
+      const g = await unreceipted();
+      const lines = g.db.tables.bookingLedgerLine!;
+      lines.splice(lines.findIndex((line) => line.id === "a-share"), 1);
+      await g.settle();
+      expect(receipts(g)).toEqual([]);
+      refund(g, "a", 6_000, "pi_group");
+      refund(g, "b", 4_000, "pi_group");
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000], ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000],
+        ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 10_000]]);
+    });
+
+    it("an earlier payment with no receipt keeps its own sum beside a current one that has its receipt", async () => {
+      const g = await unreceipted();
+      refund(g, "a", 6_000, "pi_group");
+      refund(g, "b", 4_000, "pi_group");
+      await g.payAgain({ c: { cents: 4_500 } });
+      expect(receipts(g)).toEqual([FIRST]);
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000],
+        ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000], ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 10_000]]);
+    });
+
+    it("MUTATION: two card payments with no receipt are listed apart, the old shares never against the current total", async () => {
+      const g = await unreceipted();
+      refund(g, "a", 6_000, "pi_group");
+      refund(g, "b", 4_000, "pi_group");
+      // The second payment took 5000; its share says 4500, so nothing posts and only the total says what it took.
+      await g.payAgain({ c: { cents: 4_500 } }, { amountCents: 5_000 });
+      refund(g, "c", 4_500, "pi_second");
+      expect(receipts(g)).toEqual([]);
+      expect(await g.findings()).toEqual([
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000], ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000],
+        ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 10_000],
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 5_000], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500], ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 4_500]]);
+    });
+
+    it("MUTATION: bank shares are never the current card payment's", async () => {
+      const g = await unreceipted("BANK_RECEIPT");
+      await g.payAgain({ c: { cents: 4_500, charge: null } });
+      expect((await g.findings()).filter(([kind]) => kind === "GROUP_RECEIPT_WITHOUT_EVENT").map((finding) => finding[3])).toEqual([10_000, 4_500]);
+    });
+
+    it("MUTATION: card shares are never the current bank payment's, though no card refund says which payment they were", async () => {
+      const g = await unreceipted();
+      await g.payAgain({ c: { cents: 4_500, charge: null } }, { intent: null });
+      expect(await g.findings()).toEqual([
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000], ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000],
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 4_500], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500]]);
+    });
+
+    it("MUTATION: a card refund naming no payment moves no share, and counts against the payment that paid for its joiner", async () => {
+      const g = await unreceipted();
+      refund(g, "a", 6_000, "pi_group");
+      refund(g, "b", 4_000, "pi_group");
+      await g.payAgain({ c: { cents: 4_500 } }, { amountCents: 5_000 });
+      refund(g, "c", 2_250, null);
+      expect(await g.findings()).toEqual([
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000], ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000],
+        ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 10_000],
+        ["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 5_000], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500], ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 2_250]]);
+    });
+
+    it("MUTATION: a refund of a joiner's own card payment says nothing of the group's", async () => {
+      const g = await unreceipted();
+      g.db.seed("paymentTransaction", { id: "a-own", paymentId: "a-payment", source: "STRIPE", kind: "ADDITIONAL", status: "REFUNDED", amountCents: 700, stripePaymentIntentId: "pi_own" });
+      refund(g, "a", 700, "pi_own");
+      g.db.rows("paymentRefund")[0]!.paymentTransactionId = "a-own";
+      // The settle posted nothing, and its settlement says it took 10500.
+      g.db.rows("groupBookingSettlement")[0]!.amountCents = 10_500;
+      expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_500],
+        ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000], ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000]]);
+    });
+
+    it("MUTATION: shares no receipt covers are not a new payment's until it is captured", async () => {
+      const g = await unreceipted();
+      Object.assign(g.db.rows("groupBookingSettlement")[0]!, { status: "PENDING", stripePaymentIntentId: "pi_unpaid", amountCents: 4_500 });
+      expect((await g.findings())[0]).toEqual(["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 10_000]);
+    });
+
+    it("MUTATION: names a joiner two receipts credit, and one payment two receipts name", async () => {
+      const g = await paidTwice();
+      const [credit] = g.db.rows("memberMoneyLine", { journalId: g.journalOf(SECOND)!.id, bookingId: "c" });
+      g.db.seed("memberMoneyLine", { ...credit, id: "second-credit", bookingId: "a" });
+      expect(await g.findings()).toContainEqual(["GROUP_CHILD_COUNTED_TWICE", "a", "a-share", 4_500]);
+      const twice = await paidTwice();
+      cash(twice, FIRST).evidence = { stripePaymentIntentId: "pi_second" };
+      expect(await twice.findings()).toContainEqual(["GROUP_CAPTURE_COUNTED_TWICE", null, "pi_second", 4_500]);
+    });
   });
 });
 

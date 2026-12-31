@@ -30,25 +30,30 @@ export async function groupJournal(children: Record<string, GroupTestChild>, inp
   db.seed("groupBooking", { id: "group", organiserBookingId: "organiser" });
   db.seed("groupBookingSettlement", { id: GROUP_TEST_SETTLEMENT, groupBookingId: "group", source: kind === "CARD_CAPTURE" ? "STRIPE" : "INTERNET_BANKING", status: "SUCCEEDED", amountCents, paidAt: new Date("2026-06-20T01:00:00.000Z"),
     stripePaymentIntentId: kind === "CARD_CAPTURE" ? "pi_group" : null, xeroInvoiceId: kind === "CARD_CAPTURE" ? null : "invoice-group" });
-  const postings: BookingLedgerPosting[] = [];
-  for (const [id, child] of Object.entries(children)) {
-    const at = { bookingId: id, lodgeId: GROUP_TEST_LODGE };
-    const debtor = { kind: "MEMBER" as const, memberId: `member-${id}` };
-    db.seed("booking", { id, lodgeId: GROUP_TEST_LODGE, memberId: debtor.memberId, organiserSettled: true, parentBookingId: "organiser" });
-    db.seed("payment", { id: `${id}-payment`, bookingId: id });
-    db.seed("groupBookingJoin", { id: `${id}-join`, groupBookingId: "group", bookingId: id });
-    const root = keys.bookingCharge(id);
-    const charge = child.charge === undefined ? child.cents : child.charge;
-    if (charge !== null) await postMemberMoneyEvent(db.tx, GROUP_TEST_CONTEXT, { kind: "CHARGE", eventKey: root, origin: "APP", source: { kind: "BOOKING", id, version: "1" },
-      reason: "Synthetic R01", obligations: [{ key: root, kind: "CHARGE", debtor, faceCents: charge, evidence: {} }], legs: [
-        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: charge, booking: at, debtor, obligationKey: root, evidence: {} },
-        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: charge, booking: at, chargeIdentity: `booking:${id}:nights`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
-      ] });
-    const postingKey = groupSettlementShareKey(GROUP_TEST_SETTLEMENT, id);
-    db.seed("bookingLedgerLine", { id: `${id}-share`, ...at, side: "SETTLEMENT", kind: child.kind ?? kind, anchorKind: "GROUP_SETTLEMENT", anchorId: GROUP_TEST_SETTLEMENT,
-      amountCents: child.cents, postedAt: new Date("2026-06-20T01:00:00.000Z"), postingKey });
-    postings.push({ postingKey, unitCents: child.cents } as BookingLedgerPosting);
-  }
+  /** Each joiner's R01 and the share line the legacy settle wrote for it, and the settle's own postings of them. */
+  const seedShares = async (paidFor: Record<string, GroupTestChild>, shareKind: ShareKind) => {
+    const postings: BookingLedgerPosting[] = [];
+    for (const [id, child] of Object.entries(paidFor)) {
+      const at = { bookingId: id, lodgeId: GROUP_TEST_LODGE };
+      const debtor = { kind: "MEMBER" as const, memberId: `member-${id}` };
+      db.seed("booking", { id, lodgeId: GROUP_TEST_LODGE, memberId: debtor.memberId, organiserSettled: true, parentBookingId: "organiser" });
+      db.seed("payment", { id: `${id}-payment`, bookingId: id });
+      db.seed("groupBookingJoin", { id: `${id}-join`, groupBookingId: "group", bookingId: id });
+      const root = keys.bookingCharge(id);
+      const charge = child.charge === undefined ? child.cents : child.charge;
+      if (charge !== null) await postMemberMoneyEvent(db.tx, GROUP_TEST_CONTEXT, { kind: "CHARGE", eventKey: root, origin: "APP", source: { kind: "BOOKING", id, version: "1" },
+        reason: "Synthetic R01", obligations: [{ key: root, kind: "CHARGE", debtor, faceCents: charge, evidence: {} }], legs: [
+          { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: charge, booking: at, debtor, obligationKey: root, evidence: {} },
+          { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: charge, booking: at, chargeIdentity: `booking:${id}:nights`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+        ] });
+      const postingKey = groupSettlementShareKey(GROUP_TEST_SETTLEMENT, id);
+      db.seed("bookingLedgerLine", { id: `${id}-share`, ...at, side: "SETTLEMENT", kind: child.kind ?? shareKind, anchorKind: "GROUP_SETTLEMENT", anchorId: GROUP_TEST_SETTLEMENT,
+        amountCents: child.cents, postedAt: new Date("2026-06-20T01:00:00.000Z"), postingKey });
+      postings.push({ postingKey, unitCents: child.cents } as BookingLedgerPosting);
+    }
+    return postings;
+  };
+  const postings = await seedShares(children, kind);
   let sequence = 0;
   const rows = (model: string, where: Record<string, unknown> = {}) => db.rows(model, where);
   const journalOf = (eventKey: string) => {
@@ -57,6 +62,20 @@ export async function groupJournal(children: Record<string, GroupTestChild>, inp
   };
   return {
     db, postings,
+    /**
+     * The settlement moved to a later payment for joiners who came after, as the app moves it, and settled by it. The
+     * first payment's evidence stays on its own receipt. `replay` delivers the same payment again.
+     */
+    async payAgain(paidFor: Record<string, GroupTestChild>, payment: { intent?: string | null; amountCents?: number } = {}) {
+      const intent = payment.intent === undefined ? "pi_second" : payment.intent;
+      const shares = await seedShares(paidFor, intent ? "CARD_CAPTURE" : "BANK_RECEIPT");
+      const total = payment.amountCents ?? Object.values(paidFor).reduce((sum, child) => sum + child.cents, 0);
+      const source = intent ? "STRIPE" as const : "INTERNET_BANKING" as const;
+      Object.assign(rows("groupBookingSettlement")[0]!, { source, stripePaymentIntentId: intent, xeroInvoiceId: intent ? null : "invoice-second", amountCents: total });
+      const replay = () => postGroupSettlementReceipt(db.tx, GROUP_TEST_CONTEXT, { id: GROUP_TEST_SETTLEMENT, source, amountCents: total }, shares);
+      await replay();
+      return { replay, shares, total };
+    },
     settle: (receiptDate?: Parameters<typeof postGroupSettlementReceipt>[4], journal: BookingJournalContext = GROUP_TEST_CONTEXT, shares = postings) =>
       postGroupSettlementReceipt(db.tx, journal, { id: GROUP_TEST_SETTLEMENT, source: kind === "CARD_CAPTURE" ? "STRIPE" : "INTERNET_BANKING", amountCents }, shares, receiptDate),
     /** A later organiser-invoice cash row on one child, and the settlement line the legacy sync wrote for it. */

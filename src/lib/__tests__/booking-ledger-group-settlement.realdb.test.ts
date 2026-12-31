@@ -369,7 +369,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } })).status).toBe("SUCCEEDED");
       expect(await prisma.memberMoneyEvent.count({ where: { eventKey: money.memberMoneyEventKeys.groupReceipt(g.settlement) } })).toBe(0);
       expect(await prisma.$transaction((tx) => money.readGroupSettlementCensus(tx, g.settlement)))
-        .toContainEqual(expect.objectContaining({ kind: "GROUP_RECEIPT_WITHOUT_EVENT", settlementId: g.settlement }));
+        .toContainEqual({ kind: "GROUP_RECEIPT_WITHOUT_EVENT", settlementId: g.settlement, bookingId: null, identity: g.settlement, cents: 2 * CHILD_CENTS });
     });
 
     it("CARD: the real settle confirms each child on the ledger and posts its share under the settlement; owed(b) is zero", async () => {

@@ -2645,6 +2645,10 @@ paying a debt when its record no longer says so: an answer an older release
 undid without the journal, or one left standing on a refund Stripe failed.
 `--reconcile` puts it right, with one exception: a refund whose own cash entry
 was posted as paying the debt stays listed, and a developer must look at it.
+`CARD_REFUND_AMOUNT_DRIFT` is a succeeded card refund whose recorded cents differ
+from what the journal took out of Stripe for it. `rowCents` is the refund record,
+`journalCents` the journal, and `cents` the first less the second. Nothing here
+corrects it: compare both with Stripe and give it to a developer.
 `CARD_REFUND_WITHOUT_EVENT`
 is a counted refund the next cash-writer run on its payment posts. Since Ledger
 M6b (#4518) this command also follows a joiner's refunds out of a group

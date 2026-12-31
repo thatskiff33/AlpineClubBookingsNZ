@@ -119,10 +119,20 @@ export class MemberMoneyMemoryDb {
       $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
         const text = sql.join("?");
         if (text.includes("pg_locks")) return [{ held: this.globalLockHeld }];
+        if (text.includes(`AS "settlementId"`)) return this.groupReceiptCashLegs(values.find(Array.isArray) as string[]);
         if (!text.includes("member_money_application_state")) throw new Error(`memory db: unmodelled $queryRaw ${text}`);
         return [{ state: this.applicationState(values[0] as string) }];
       },
     } as unknown as Prisma.TransactionClient;
+  }
+
+  /** `readStripeGroupReceiptKeys`' statement (ALP-1367), whose text `stripe-balance-classification.test.ts` pins. */
+  private groupReceiptCashLegs(intents: readonly string[]): Row[] {
+    return this.tables.memberMoneyLine!.filter((line) => line.account === "STRIPE_CLEARING" && line.side === "DEBIT").flatMap((line) => {
+      const event = this.rows("memberMoneyEvent", { journal: { is: { id: line.journalId } } })[0]!;
+      const intent = (line.evidence as Row | null)?.[CAPTURE_EVIDENCE_KEYS.receipt];
+      return String(event.eventKey).startsWith("group-receipt:") && intents.includes(intent as string) ? [{ intent, eventKey: event.eventKey, settlementId: event.sourceIdentity }] : [];
+    });
   }
 
   /** Rows are only ever added, so a savepoint is each table's rows, and rolling back to it puts them back. */

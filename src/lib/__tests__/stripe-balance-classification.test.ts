@@ -1,5 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { memberMoneyEventKeys, readStripeGroupReceiptKeys } from "@/lib/member-money";
 import {
   classifyStripeBalanceTransaction,
   readStripeClassificationIds,
@@ -80,26 +81,42 @@ describe("classifyStripeBalanceTransaction (#5069)", () => {
 
 
 describe("group Stripe receipts (#4518 finding 8)", () => {
-  it("maps only the settlement's current intent, then requires its receipt to be journalled", async () => {
-    const groupKey = memberMoneyEventKeys.groupReceipt("settlement-1");
-    const settlements = vi.fn().mockResolvedValue([{ id: "settlement-1", stripePaymentIntentId: "pi-group" }]);
+  it("maps each payment a posted receipt's own cash names, then requires that receipt to be journalled", async () => {
+    const first = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const later = memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-later");
+    const leg = (eventKey: string, intent: string, settlementId = "settlement-1") => ({ intent, eventKey, settlementId });
+    // Evidence that names a payment its receipt's key does not matches nothing.
+    const legs = vi.fn().mockResolvedValue([leg(first, "pi-group"), leg(later, "pi-later"),
+      leg(memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-key"), "pi-other")]);
     const ids = await readStripeClassificationIds({
-      groupBookingSettlement: { findMany: settlements },
+      $queryRaw: legs,
       unrecognisedStripePayment: { findMany: vi.fn().mockResolvedValue([]) },
       stripeDispute: { findMany: vi.fn().mockResolvedValue([]) },
-    } as never, ["pi-group", "pi-group", "pi-old"]);
-    expect(settlements).toHaveBeenCalledWith({
-      where: { stripePaymentIntentId: { in: ["pi-group", "pi-old"] }, source: "STRIPE" },
-      select: { id: true, stripePaymentIntentId: true },
-    });
-    expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", groupKey]]));
-    const groupContext = { ...context, ...ids, journalledEventKeys: new Set([groupKey]), unrecognisedPaymentIds: new Set(["pi-group"]) };
-    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), groupContext))
-      .toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey: groupKey, reversal: false }, fee: null });
-    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-old" }), groupContext).journal).toBeNull();
+    } as never, ["pi-group", "pi-group", "pi-later", "pi-unposted"]);
+    expect(legs).toHaveBeenCalledOnce();
+    const [strings, ...values] = legs.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const statement = Prisma.sql(strings, ...values);
+    const text = statement.sql.replace(/\s+/g, " ");
+    expect(text).toContain(`WHERE l.account = 'STRIPE_CLEARING' AND l.side = 'DEBIT' AND starts_with(m."eventKey", ?::text) AND l.evidence ->> ?::text = ANY(?::text[]) ORDER BY l.id`);
+    // Every id is in the one bound array, never in the text.
+    expect(statement.values).toEqual(["stripePaymentIntentId", "group-receipt:", "stripePaymentIntentId", ["pi-group", "pi-later", "pi-unposted"]]);
+    expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", first], ["pi-later", later]]));
+    const groupContext = { ...context, ...ids, journalledEventKeys: new Set([first, later]), unrecognisedPaymentIds: new Set(["pi-group"]) };
+    for (const [paymentIntentId, eventKey] of [["pi-group", first], ["pi-later", later]] as const) {
+      expect(classifyStripeBalanceTransaction(facts({ paymentIntentId }), groupContext)).toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey, reversal: false }, fee: null });
+    }
+    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-unposted" }), groupContext).journal).toBeNull();
     expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), { ...groupContext,
       journalledEventKeys: new Set(), unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_CAPTURE_NOT_JOURNALLED");
     expect(classifyStripeBalanceTransaction(facts({ type: "refund", paymentIntentId: "pi-group", stripeRefundId: "re-group" }),
       { ...groupContext, unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_REFUND_NOT_JOURNALLED");
+  });
+
+  it("asks nothing for no ids, and a long list in one read", async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([]);
+    await readStripeGroupReceiptKeys({ $queryRaw } as never, []);
+    expect($queryRaw).not.toHaveBeenCalled();
+    await readStripeGroupReceiptKeys({ $queryRaw } as never, Array.from({ length: 70_000 }, (_, n) => `pi-${n}`));
+    expect($queryRaw).toHaveBeenCalledOnce();
   });
 });
