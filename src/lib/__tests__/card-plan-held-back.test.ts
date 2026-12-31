@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { cardPlanHeldBack, cardPlanHeldBackByTransaction, cardPlanHeldBackCents, readCardPlanHeldBack, readUnrowedReservedCentsOnCharge, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
+import { cardRefundOwedBesideSupersededHeldBack, NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
@@ -318,8 +319,21 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
     // MUTATION: drop the owed part and this reads 5_000, a cancellation refunding cash the open rows will send.
     expect(cardPlanHeldBackCents(held)).toBe(19_000);
     // A's superseded $300.00 and an open row owing $100.00 of it again: held once, never $400.00.
-    const whole = { byTransaction: new Map([["txn-a", 30_000]]), totalCents: 30_000 };
+    const whole = { byTransaction: new Map([["txn-a", 30_000]]), totalCents: 30_000, owedAgainByTransaction: new Map([["txn-a", 10_000]]) };
     expect(cardPlanHeldBackCents(cardPlanHeldBack({ superseded: whole, payment: owedPayment([owing("op-1", "txn-a", 10_000)]), charges }))).toBe(30_000);
+  });
+
+  it("MUTATION (ALP-1230): a refund owed past what its charge can still give is left alone whole, the figure an approval's ceiling nets", () => {
+    // The charge took $300 and $250 of it has gone back since; $80 is still owed out of it, and only $50 is there.
+    const short = charge("txn-a", 30_000, 5, 25_000);
+    const payment = owedPayment([owing("op-1", "txn-a", 8_000)]);
+    const held = cardPlanHeldBack({ superseded: { byTransaction: new Map(), totalCents: 0 }, payment, charges: [chargeB, short] });
+    expect(held).toMatchObject({ owedHeldCents: 5_000, owedCents: 8_000 });
+    expect(cardPlanHeldBackCents(held)).toBe(8_000);
+    expect(cardRefundOwedBesideSupersededHeldBack(payment, NO_SUPERSEDED_HELD_BACK)).toBe(8_000);
+    // The card plan itself still takes only what is on each charge, and the runner's own row reads the charges alone.
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 5_000 });
+    expect(cardPlanHeldBack({ superseded: held.superseded, payment, charges: [chargeB, short], planningOperationId: "op-2" })).not.toHaveProperty("owedCents");
   });
 
   it("a payment that is not there holds the superseded hold-back alone", () => {

@@ -146,10 +146,10 @@ describe("beside a card refund Stripe failed later", () => {
     await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
   });
 
-  it("MUTATION: only one note is, and never one from before it was made", async () => {
+  it("MUTATION: never one from before it was made, which leaves the other its own", async () => {
     failedRefund(5_000, day(5));
-    unnamed([note("older", 5_000, day(4)), note("its", 5_000, day(6)), note("another", 5_000, day(7))]);
-    await expect(read()).resolves.toEqual({ provedCents: 10_000, unclearCents: 0, heldCents: 0 });
+    unnamed([note("older", 5_000, day(4)), note("its", 5_000, day(6))]);
+    await expect(read()).resolves.toEqual({ provedCents: 5_000, unclearCents: 0, heldCents: 0 });
   });
 
   it("MUTATION: nor one an officer has called a second refund", async () => {
@@ -159,13 +159,28 @@ describe("beside a card refund Stripe failed later", () => {
     await expect(read()).resolves.toMatchObject({ provedCents: 5_000 });
   });
 
-  it("MUTATION: of two notes of its cents the latest is, so the one before the edit's refund counts and nothing is asked", async () => {
+  it("MUTATION: of two notes of its cents nothing says which is, a typed one included, so one is taken for it and the other is asked about, never counted", async () => {
     failedRefund();
     const [before, after] = [note("before", 5_000, day(2)), note("after", 5_000, day(11))];
-    for (const list of [[before, after], [after, before]]) {
+    for (const list of [[before, after], [after, before], [{ ...before, raisedByApp: false }, after], [before, { ...after, raisedByApp: false }]]) {
       unnamed(list);
-      await expect(read()).resolves.toEqual({ provedCents: 5_000, unclearCents: 0, heldCents: 0 });
+      await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
     }
+    // With no other refund on record too.
+    rowsCents = 0;
+    tasks = [];
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
+    // Neither is the app's, so neither is taken for it.
+    unnamed([before, after].map((one) => ({ ...one, raisedByApp: false })));
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 10_000, heldCents: 10_000 });
+  });
+
+  it("MUTATION: so it is with three notes and two failures; one an officer has called a second refund is out of it", async () => {
+    failed.readFailedLaterCardRefunds.mockResolvedValue(["re_1", "re_2"].map((stripeRefundId) => ({ paymentId: "payment-1", stripeRefundId, amountCents: 5_000, madeAt: day(1) })));
+    unnamed([note("a", 5_000, day(2)), note("b", 5_000, day(12)), note("c", 5_000, day(13))]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
+    askedAbout("b", 5_000, "REJECTED");
+    await expect(read()).resolves.toEqual({ provedCents: 5_000, unclearCents: 0, heldCents: 0 });
   });
 
   it("MUTATION: two failed refunds of the same cents take a note each", async () => {

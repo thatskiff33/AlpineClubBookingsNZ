@@ -121,7 +121,7 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
     // "The same refund" was said of the cents asked about, so it never stretches to more of the note.
     const doubtableCents = known?.answer === "second" ? 0 : Math.min(noteCents, known?.answer === "same" ? known.cents : Infinity);
     const repeatedCents = Math.min(doubtableCents, repeatableCents);
-    const unclearCents = repeatedCents + failedCard.leftFor(note.since, doubtableCents - repeatedCents);
+    const unclearCents = failedCard.inDoubt(note.creditNoteId) ? doubtableCents : repeatedCents + failedCard.leftFor(note.since, doubtableCents - repeatedCents);
     provedCents += Math.max(0, noteCents - unclearCents);
     if (unclearCents === 0) continue;
     takenCents += repeatedCents;
@@ -139,9 +139,10 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
  * is held like any other doubt. An older bank refund's note is never either: the card refund did not
  * exist yet. Nor is one an officer has called a second refund.
  *
- * OF SEVERAL SUCH NOTES the latest is taken, the failures latest first too: the one it leaves is then the one recorded
- * before an edit's refund, which counts, so too much is never paid out. Where a note that no longer stands could have
- * been its paperwork, none is taken: what stands may be another refund, so an officer is asked.
+ * WHERE MORE NOTES of its cents stand than failed refunds of those cents, typed ones included, nothing says what the rest
+ * are: another refund, or paperwork raised twice. Each failure takes the latest the app raised, which of equal notes it is
+ * making no difference to the money, and an officer is asked about every other (`inDoubt`), whenever it was recorded.
+ * Where a note that no longer stands could have been its paperwork, none is taken: what stands may be another refund.
  */
 async function readFailedCardRefundNotes(
   tx: Tx,
@@ -152,25 +153,34 @@ async function readFailedCardRefundNotes(
 ) {
   const spareCardNotes = cardNotes.flatMap((note) => (note.cardRefundId === null ? [note.cents] : []));
   const itsNotes = new Set<string>();
+  const spareNotes = new Set<string>();
   const withoutNote: Array<{ madeAt: Date; leftCents: number }> = [];
   const mayBe = (since: Date | null, madeAt: Date) => since === null || since >= madeAt;
   const at = (since: Date | null) => since?.getTime() ?? 0;
   const latestFirst = [...notes].sort((a, b) => at(b.since) - at(a.since) || compareOrdinal(b.creditNoteId, a.creditNoteId));
   const failures = [...(await readFailedLaterCardRefunds([paymentId], tx))].sort((a, b) => at(b.madeAt) - at(a.madeAt));
-  for (const { stripeRefundId, amountCents, madeAt } of failures) {
-    if (cardNotes.some((note) => note.cardRefundId === stripeRefundId)) continue;
+  const unanswered = failures.filter(({ stripeRefundId, amountCents }) => {
+    if (cardNotes.some((note) => note.cardRefundId === stripeRefundId)) return false;
     const spare = spareCardNotes.indexOf(amountCents);
-    if (spare >= 0) {
-      spareCardNotes.splice(spare, 1);
-      continue;
-    }
+    if (spare >= 0) spareCardNotes.splice(spare, 1);
+    return spare < 0;
+  });
+  const couldBe = ({ amountCents, madeAt }: (typeof failures)[number]) =>
+    latestFirst.filter((note) => note.cents === amountCents && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
+  for (const failure of unanswered) {
+    const { amountCents, madeAt } = failure;
+    const sameCents = unanswered.filter((other) => other.amountCents === amountCents);
+    const candidates = new Set(sameCents.flatMap(couldBe));
+    if (candidates.size > sameCents.length) for (const note of candidates) spareNotes.add(note.creditNoteId);
     const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) >= amountCents && mayBe(note.since, madeAt));
-    const its = mayHaveFallen ? undefined : latestFirst.find((note) => note.raisedByApp && note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
+    const its = mayHaveFallen ? undefined : couldBe(failure).find((note) => note.raisedByApp && !itsNotes.has(note.creditNoteId));
     if (its) itsNotes.add(its.creditNoteId);
     else withoutNote.push({ madeAt, leftCents: amountCents });
   }
   return {
     isItsNote: (creditNoteId: string): boolean => itsNotes.has(creditNoteId),
+    /** One of more notes than there are failed refunds of its cents, and not the one taken for any. */
+    inDoubt: (creditNoteId: string): boolean => spareNotes.has(creditNoteId) && !itsNotes.has(creditNoteId),
     /** Up to `wantedCents` of a note recorded at `since`, each failed refund's cents used once. */
     leftFor(since: Date | null, wantedCents: number): number {
       let foundCents = 0;

@@ -51,7 +51,7 @@ import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { cardRefundOwedBesideSupersededHeldBack, openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { compareLedgerRowsNewestFirst, compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
 import { isCapturedTransactionStatus, isStripeTransaction, planCardRefundFromLedger } from "@/lib/payment-transactions";
@@ -69,6 +69,12 @@ export type CardPlanHeldBack = {
   byTransaction: Map<string, number>;
   /** What `byTransaction` holds beyond the superseded hold-back: the cash open card refund rows owe, and refunds with no row have reserved (ALP-1054). */
   owedHeldCents: number;
+  /**
+   * ALP-1230 (`INV-SSOT`): all that open card refund rows owe beside the superseded hold-back, the figure an approval's
+   * ceiling nets (`cardRefundOwedBesideSupersededHeldBack`), where it is more than their charges can still give, so more
+   * than `owedHeldCents`. Absent where the charges hold it all.
+   */
+  owedCents?: number;
 };
 
 /**
@@ -227,17 +233,22 @@ export function cardPlanHeldBack(input: {
   const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, supersededOwedAgainHeldByTransaction: superseded.owedAgainHeldByTransaction, payment, ...rest });
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
-  return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };
+  const owedHeldCents = Math.max(0, heldCents - superseded.totalCents);
+  // The runner's own row is not cash another door owes, so its plan reads the charges alone.
+  const owedCents = rest.planningOperationId === undefined ? cardRefundOwedBesideSupersededHeldBack(payment, superseded) : 0;
+  return { superseded, byTransaction, owedHeldCents, ...(owedCents > owedHeldCents ? { owedCents } : {}) };
 }
 
 /**
  * ALP-1035, ALP-1048 (`INV-PAY-117`, `INV-PAY-150`): the cents of the payment a door's money basis leaves alone, the
  * superseded hold-back and what open card refund rows owe (and refunds with no row have reserved), each cent once: the
  * merged per-charge figure, so a superseded capture's own refund row is held as the hold-back, never again as owed
- * (ALP-1036's answer). The edit's refundable cash and a cancellation's refundable base both net it. Pure.
+ * (ALP-1036's answer). The edit's refundable cash and a cancellation's refundable base both net it. ALP-1230: a refund
+ * owed beyond what its charge can still give (`owedCents`) is owed out of the rest of the payment, so it is left alone
+ * whole: the approval of what a cancel holds nets the same, and could not pay a hold sized on less. Pure.
  */
 export function cardPlanHeldBackCents(heldBack: CardPlanHeldBack): number {
-  return heldBack.superseded.totalCents + heldBack.owedHeldCents;
+  return heldBack.superseded.totalCents + (heldBack.owedCents ?? heldBack.owedHeldCents);
 }
 
 /**

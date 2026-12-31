@@ -1003,7 +1003,7 @@ export async function recordStripeRefundsAgainstTransaction({
     );
     const capOverflow = await readCardRefundCapOverflow(db, { paymentId, paymentTransactionId, discardedCents, recordedRefundCents: ledgerRefundedAmountCents, previousCents, nextCents }); // #4154 M1, F2: logged; the officers alerted after the commit
 
-    const payment = await reconcilePaymentAggregates({ paymentId, store: db });
+    let payment = await reconcilePaymentAggregates({ paymentId, store: db });
 
     // #4516 (M4c): R12 for each refund that counts, applied only through the reservation its own key names, and
     // R13 for one that counted and failed, under the Payment row taken first, before its debt is kept owed below.
@@ -1013,6 +1013,9 @@ export async function recordStripeRefundsAgainstTransaction({
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
+    // ALP-1230 (`INV-PAY-195`): the count above could not know of that failure yet, and still took the refund's own note
+    // for a refund. Counted again now it is on record, or a cancel straight after would keep money that never went back.
+    if (failedLater.length > 0) payment = await reconcilePaymentAggregates({ paymentId, store: db });
     // `INV-PAY-190`: that can hand what the failed refund paid to another an officer named, so the journal of that one's answer follows here, not in Stripe's next delivery.
     if (journal && failedLater.length > 0) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys });
 

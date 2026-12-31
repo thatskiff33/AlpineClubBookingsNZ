@@ -2284,12 +2284,16 @@ recorded after a refund on the rows, or one still on the refund list, may be tha
 come off what the links count until an officer answers the held refund request.
 A card refund Stripe failed later leaves its note in Xero, and one that names no
 refund reads as a bank refund. It is matched to a note the app raised for exactly
-its cents since it was made, the latest first, and that note is neither counted
-nor asked about (`readFailedCardRefundNotes`). A note typed into Xero never
-matches: it may be the same cents sent by bank instead. Where no note matches, or a voided
-one may have been its own, that much of a later note is held like any other doubt.
-The officer answering a held refund compares the bank with every refund the app has
-on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
+its cents since it was made, and that note is neither counted nor asked about
+(`readFailedCardRefundNotes`). A note typed into Xero never matches: it may be the
+same cents sent by bank instead. Where more notes of those cents stand than such
+failures, each failure still takes one, and every other is held, whenever it was
+recorded, because nothing says what it is. Where no note matches, or a voided one
+may have been its own, that much of a later note is held like any other doubt. The
+total is counted again once the failure itself is on record, or a cancel straight
+after would still take the refund's own note for money that went back.
+The officer answering a held refund compares the bank and the cash records with every
+refund the app has on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
 not at the bank, and a note may be the paperwork for either of two that are. The
 note asked about is in the list in no form, even once another question's answer
 has counted it as a second refund.

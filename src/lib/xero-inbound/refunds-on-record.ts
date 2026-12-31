@@ -35,6 +35,9 @@ import { readRefundNotesBesideFailures } from "./note-only-beside-rows";
 
 type Tx = Prisma.TransactionClient;
 
+/** So refunds paid at the same moment are listed in the order they were raised, on every read. */
+const OLDEST_FIRST = [{ createdAt: "asc" }, { id: "asc" }] satisfies Array<{ createdAt: "asc" } | { id: "asc" }>;
+
 export async function readRefundsOnRecord(
   db: Tx,
   { bookingId, paymentId, aboutNoteIds, exceptTaskId }: { bookingId: string; paymentId: string; aboutNoteIds: readonly string[]; /** The refund task the question is on: it is what waits to be paid. */ exceptTaskId?: string },
@@ -48,14 +51,15 @@ export async function readRefundsOnRecord(
       ...(exceptTaskId ? { NOT: { id: exceptTaskId } } : {}),
     },
     select: { id: true, status: true, amountCents: true, createdAt: true, completedAt: true, reviewContext: true },
+    orderBy: OLDEST_FIRST,
   });
   // A voided note's refund is asked about again on a task of its own, while the first one stays completed. That task says
   // whether the money went, dismissed ones too: then it did not.
   const askedAgain = new Set(everyTask.flatMap((task) => readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []));
   const tasks = everyTask.filter((task) => task.status !== "DISMISSED" && !askedAgain.has(task.id));
   const inCash = await readHandBacksPaidInCash(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
-  const credits = await db.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true } });
-  const cards = await db.paymentRefund.findMany({ where: { paymentId, status: { notIn: [...EXCLUDED_LEDGER_REFUND_STATUSES] } }, select: { amountCents: true, createdAt: true, stripeCreatedAt: true } });
+  const credits = await db.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true }, orderBy: OLDEST_FIRST });
+  const cards = await db.paymentRefund.findMany({ where: { paymentId, status: { notIn: [...EXCLUDED_LEDGER_REFUND_STATUSES] } }, select: { amountCents: true, createdAt: true, stripeCreatedAt: true }, orderBy: OLDEST_FIRST });
   const about = new Set(aboutNoteIds);
   const listed: Array<RefundOnRecord & { sort: number }> = [];
   const add = (how: RefundOnRecord["how"], cents: number | null, at: Date | null, creditNoteNumber: string | null = null) => {
