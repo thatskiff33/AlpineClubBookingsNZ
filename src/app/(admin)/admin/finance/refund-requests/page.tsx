@@ -301,7 +301,7 @@ export default function RefundRequestsPage() {
   function startRefundNotifyChoice(id: string, status: "APPROVED" | "REJECTED", heldAmountCents?: number) {
     clearActionFailure()
     if (heldAmountCents !== undefined) {
-      // ALP-1230: paid for exactly what is on hold, so there is no amount to type.
+      // ALP-1230: answered for exactly what is on hold, so there is no amount to type.
       setReviewingRefundId(null)
       setAdminNotes("")
       setApprovedAmount(formatCentsPlain(heldAmountCents))
@@ -369,6 +369,7 @@ export default function RefundRequestsPage() {
         // #2259: the silenced path deliberately sends ABSENT, so the mailer's
         // gate withholds AND records rather than the route skipping the send.
         ...(notifyMember !== undefined ? { notifyMember } : {}),
+        ...(status === "REJECTED" && isHeldRefundRequestId(id) ? { heldAmountCents: approvedAmountCents } : {}), // ALP-1230: the amount this answers
       }
 
       if (status === "APPROVED") {

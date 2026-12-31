@@ -31,12 +31,13 @@ const writes = { request: vi.fn(), raise: vi.fn(), event: vi.fn(), eventUpdate: 
 const CHECKED_TASK = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null as string | null, reviewContext: null, booking: { status: "CANCELLED" } };
 let checkedTask = CHECKED_TASK;
 let otherMarkers: Array<{ snapshot: Record<string, unknown> }>;
+let otherOpenTasks: Array<{ id: string; amountCents: number; raisedAmountCents: number | null }>;
 const tx = {
   booking: { findUniqueOrThrow: async () => payment.booking },
   payment: { findUnique: async () => payment, findUniqueOrThrow: async () => payment, update: writes.payment },
   refundRequest: { findFirst: async () => waiting, count: async () => 1, create: writes.request, updateMany: writes.raise },
   bookingEvent: { create: writes.event, findFirst: async () => marker, findMany: async () => otherMarkers, updateMany: writes.eventUpdate },
-  manualRefundTask: { create: writes.task, findUniqueOrThrow: async () => checkedTask },
+  manualRefundTask: { create: writes.task, findUniqueOrThrow: async () => checkedTask, findMany: async () => otherOpenTasks },
 } as never;
 
 beforeEach(() => {
@@ -44,6 +45,7 @@ beforeEach(() => {
   payment = { id: "payment-1", bookingId: "booking-1", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 20_000, booking: { memberId: "member-1", organiserSettled: false, status: "PAID" } };
   waiting = null;
   otherMarkers = [];
+  otherOpenTasks = [];
   writes.eventUpdate.mockResolvedValue({ count: 1 });
   writes.task.mockResolvedValue({ id: "rest-1" });
   marker = { id: "marker-1", snapshot: { kind: "bank_refund_held", paymentId: "payment-1", refundRequestId: "held_booking-1_1", cents: 10_000, fromEditCents: 0, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null }] } };
@@ -205,6 +207,24 @@ describe("a task that carried the check, dismissed as raised in error", () => {
     marker = null;
     await expect(dismiss()).resolves.toBeNull();
     expect(writes.payment).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // $100 raised, $30 still owed if the note is a second refund: $70 is owed to nobody.
+    ["what it was raised for", 10_000, 10_000, 3_000, 20_000, 7_000],
+    ["no more than a lost dispute has left on it", 5_000, 10_000, 3_000, 20_000, 5_000],
+    ["no more than the notes in common", 10_000, 10_000, 3_000, 4_000, 4_000],
+  ])("MUTATION: another open task about the note crowds out only what it is owed: %s", async (_name, amountCents, raisedAmountCents, owedIfSecondCents, cents, notOwedCents) => {
+    checked(15_000);
+    otherOpenTasks = [{ id: "task-2", amountCents, raisedAmountCents }];
+    otherMarkers = [{ snapshot: { kind: "bank_refund_held", manualRefundTaskId: "task-2", owedIfSecondCents, notes: [{ creditNoteId: "note-1", cents }, { creditNoteId: "note-9", cents: 50_000 }] } }];
+    await dismiss();
+    expect(m.ceiling.mock.calls.map((call) => call[2])).toEqual([{ countingNotes: true, notOwedCents }, { notOwedCents }]);
+    // One about other notes still holds all of its money.
+    m.ceiling.mockClear();
+    otherMarkers = [{ snapshot: { kind: "bank_refund_held", manualRefundTaskId: "task-2", owedIfSecondCents, notes: [{ creditNoteId: "note-9", cents }] } }];
+    await dismiss();
+    expect(m.ceiling.mock.calls.map((call) => call[2])).toEqual([{ countingNotes: true, notOwedCents: 0 }, { notOwedCents: 0 }]);
   });
 
   it("MUTATION: a note another answer has counted is not counted again", async () => {

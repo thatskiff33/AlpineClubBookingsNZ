@@ -56,6 +56,10 @@ export function splitHeldRefund(
   return { wholeCents, owedIfSecondCents, newlyHeldCents: holds ? wholeCents - owedIfSecondCents : 0 };
 }
 
+/** Why either answer is refused once a later cancel or edit has added to the request. */
+export const heldRefundAmountMovedMessage = (amount: string): string =>
+  `The amount on hold is now ${amount}, and it can only be answered in full. Reload the page, check what it asks about, and answer it again.`;
+
 /** Added to an approval's refusal where a credit note lowers what can still be refunded. */
 export const APPEAL_CEILING_NOTE_REASON =
   ". A credit note in Xero shows money already refunded on this booking. If it repeats a refund already recorded here, void it in Xero, wait for the app to read it, then try again.";

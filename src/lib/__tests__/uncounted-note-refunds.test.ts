@@ -12,7 +12,7 @@ vi.mock("@/lib/xero-inbound/live-note-link", () => ({ hasLiveNoteLink: m.linked 
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: m.recount }));
 vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({ decideBankTransferRefundedTotal: m.decide }));
 
-import { countNotesOfDismissedHandBack, readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { countNotesOfDismissedHandBack, readUncountedNoteRefundCents, setNotesAgainstReopenedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
 
 let payment: { id: string; source: string; refundedAmountCents: number };
 let status: string;
@@ -61,5 +61,25 @@ it("MUTATION: a refund task dismissed has a live booking's total decided again, 
   payment.refundedAmountCents = 46_000;
   status = "CANCELLED";
   await close();
+  expect(m.decide).not.toHaveBeenCalled();
+});
+
+it("MUTATION: one put back on the list has a live bank transfer's total decided again, and says when no capture proves it", async () => {
+  const reopen = () => setNotesAgainstReopenedHandBack(db, { bookingId: "booking-1", paymentId: "payment-1" });
+  // Nothing uncounted: the stored total is too high, which only deciding it again can show.
+  payment.refundedAmountCents = 60_000;
+  m.decide.mockResolvedValue({ floorAlert: null, leftUnproven: true });
+  await expect(reopen()).resolves.toBe(true);
+  expect(m.locked.mock.invocationCallOrder[0]!).toBeLessThan(m.decide.mock.invocationCallOrder[0]!);
+  expect(m.decide).toHaveBeenCalledWith(db, { id: "payment-1", invoiceId: null, creditNoteId: null }, true);
+  m.decide.mockClear();
+  m.linked.mockResolvedValue(false);
+  await expect(reopen()).resolves.toBe(false);
+  m.linked.mockResolvedValue(true);
+  payment.source = "STRIPE";
+  await expect(reopen()).resolves.toBe(false);
+  payment.source = "INTERNET_BANKING";
+  status = "CANCELLED";
+  await expect(reopen()).resolves.toBe(false);
   expect(m.decide).not.toHaveBeenCalled();
 });

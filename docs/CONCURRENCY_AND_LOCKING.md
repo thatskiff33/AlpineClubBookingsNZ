@@ -7076,7 +7076,9 @@ orders them. **The bounded-exception rule that keeps the closure path key-free
 has nothing to apply to here**: the reopen calls no provider, sends no email,
 writes no allocation and re-prices nothing — the transaction reads, takes the
 row locks above, runs one status-fenced `updateMany`, restores or lowers the
-debt and writes one audit row, all local. One advisory key (`lock(1)`),
+debt, decides a live bank transfer's refunded total again (ALP-1230,
+`INV-PAY-195`: the `Payment` row, before the audit row) and writes one audit
+row, all local. One advisory key (`lock(1)`),
 composing with no narrower tier, so `INV-LOCK-002`'s global -> lodge -> member
 order is satisfied trivially and no cycle is reachable. Registered as
 `reopenInTransaction#1` in `advisory-lock-guard.test.ts`.
@@ -11378,18 +11380,24 @@ against the matrix. No advisory key is added, and no order changes
   member merge orders them. The approval is any request's, and re-reads the held
   amount under its locks: one a cancel raised meanwhile answers 409. The decline
   of a held request, unlike an appeal's, takes `lock(1)`, the booking row and
-  the `Payment` row, in the approval's order, claims the request, then counts
-  the notes still live: on a live booking the total is decided again, on a
+  the `Payment` row, in the approval's order, re-reads the held amount and
+  answers 409 where it is not the one the officer was shown, claims the request,
+  then counts the notes still live: on a live booking the total is decided again, on a
   cancelled one it is folded onto the rows. A lost claim writes neither. That
   decline is a new `lock(1)` site (`declineHeldRefund`). A task that carried the
   check, dismissed as raised in error, counts the note and raises any rest in
   that dismissal's own transaction, under the same three locks it already holds.
+  Another open task about the note is read there too, so the order they are
+  answered in changes nothing (`notOwedByOtherTasks`).
   A note's link commits before the recount that adds it, so a cancel, a group
   cancel, an edit and both ceilings leave alone what a recount would add to the
   stored total (`readUncountedNoteRefundCents`). A dismissal decides a live
   booking's total again in its own transaction, under its `lock(1)` and the
-  `Payment` row (`countNotesOfDismissedHandBack`); a completion never does, as
-  its refund is not on the rows yet. A hand-back's close takes `lock(1)`, so it
+  `Payment` row (`countNotesOfDismissedHandBack`), and a reopen does after its
+  claim and before its audit row, under its `lock(1)`, booking row where it takes
+  one, and the `Payment` row (`setNotesAgainstReopenedHandBack`), so the note is
+  set against the refund again; a completion never does, as its refund is not on
+  the rows yet. A hand-back's close takes `lock(1)`, so it
   is seen whole. The email goes after the commit by the marker's own claim
   (`owed-marker-alerts.ts`), and is closed unsent once the question is answered;
   a request raised meanwhile rewrites the marker only as it read it, and the

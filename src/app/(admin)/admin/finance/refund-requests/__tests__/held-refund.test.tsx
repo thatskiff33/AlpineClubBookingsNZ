@@ -56,7 +56,7 @@ it("says what to check: the credit note, when it came, and when the earlier refu
 
 it.each([
   ["Same refund: pay $200.00", "Pay $200.00?", "Pay and email member", { status: "APPROVED", approvedAmountCents: 20_000, notifyMember: true }],
-  ["Second refund: pay nothing", "Close this as a second refund?", "Close and email member", { status: "REJECTED", notifyMember: true }],
+  ["Second refund: pay nothing", "Close this as a second refund?", "Close and email member", { status: "REJECTED", heldAmountCents: 20_000, notifyMember: true }],
 ])("MUTATION: %s asks to confirm, then sends exactly that answer", async (answer, title, confirm, body) => {
   render(<RefundRequestsPage />);
   fireEvent.click(await screen.findByRole("button", { name: answer }));

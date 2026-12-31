@@ -25,20 +25,21 @@ import { readHeldMarker } from "@/lib/xero-inbound/unproved-note-refund";
 
 /**
  * Declined: the credit note was a second refund, so its cents go onto the payment with the claim, under the approval's
- * own locks in its order. A lost claim counts nothing. An appeal's decline moves no money and takes none of these.
+ * own locks in its order. A lost claim counts nothing, and neither does an answer to another amount (`answeredCents`, what
+ * the officer was shown): a cancel or an edit has added to the request since, with a note they may not have checked. An appeal's decline moves no money and takes none of these.
  */
 export async function declineHeldRefund(
-  { refundRequestId, bookingId, paymentId }: { refundRequestId: string; bookingId: string; paymentId: string },
+  { refundRequestId, bookingId, paymentId, answeredCents }: { refundRequestId: string; bookingId: string; paymentId: string; answeredCents: number | undefined },
   claim: (tx: Prisma.TransactionClient) => Promise<{ count: number }>,
-): Promise<{ count: number; declinedCents: number } | { contended: NonNullable<ReturnType<typeof transactionContendedResponse>> }> {
+): Promise<{ count: number; declinedCents: number } | { movedToCents: number } | { contended: NonNullable<ReturnType<typeof transactionContendedResponse>> }> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockBookingRowForOwnerRead(tx, bookingId);
     await lockPaymentForRefundedTotal(tx, paymentId);
+    const { status, requestedAmountCents } = await tx.refundRequest.findUniqueOrThrow({ where: { id: refundRequestId }, select: { status: true, requestedAmountCents: true } });
+    if (status === "PENDING" && requestedAmountCents !== answeredCents) return { movedToCents: requestedAmountCents ?? 0 };
     const claimed = await claim(tx);
     if (claimed.count === 1) await countSecondRefund(tx, { bookingId, refundRequestId });
-    // As it stood when it was claimed: a cancel can have added to it since the page was read.
-    const { requestedAmountCents } = await tx.refundRequest.findUniqueOrThrow({ where: { id: refundRequestId }, select: { requestedAmountCents: true } });
     return { count: claimed.count, declinedCents: requestedAmountCents ?? 0 };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
     const contended = transactionContendedResponse(err, "Held refund decline contended for the lock(1) budget", { context: { refundRequestId } });

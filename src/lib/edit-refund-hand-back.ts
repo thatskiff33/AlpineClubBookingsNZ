@@ -342,11 +342,13 @@ export async function refundableCashNetOfOpenHandBacks(
 export async function editHandBackCashCeiling(
   db: Prisma.TransactionClient,
   paymentId: string | null | undefined,
+  /** ALP-1230: `notOwedCents` as `refundAppealApprovalCeiling`'s. */
+  { notOwedCents = 0 }: { notOwedCents?: number } = {},
 ): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number; noteToCheckCents: number }> {
   if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0, noteToCheckCents: 0 };
   const paidFrom = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, source: true } });
   const heldCents = (paidFrom && (await readHeldBankRefund(db, paidFrom))?.leftAloneIfSecondCents) || 0;
-  const openCents = await openNonCancellationHandBackCents(db, paymentId);
+  const openCents = Math.max(0, (await openNonCancellationHandBackCents(db, paymentId)) - notOwedCents);
   const handBackCents = openCents + heldCents;
   const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
   const ceilingCents = getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents);
@@ -536,8 +538,9 @@ export async function refundAppealApprovalCeiling(
   /**
    * ALP-1230 (`INV-PAY-195`): `answeringRequestId` is the held request being answered, which leaves itself out of what
    * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free.
+   * `notOwedCents`: what of the open hand-backs the answer being recorded says nobody is owed (`count-second-refund.ts`).
    */
-  { answeringRequestId, countingNotes = false }: { answeringRequestId?: string; countingNotes?: boolean } = {},
+  { answeringRequestId, countingNotes = false, notOwedCents = 0 }: { answeringRequestId?: string; countingNotes?: boolean; notOwedCents?: number } = {},
 ): Promise<{
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
@@ -555,7 +558,7 @@ export async function refundAppealApprovalCeiling(
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents + heldCents),
+    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(handedBack) - notOwedCents) + heldBack.totalCents + heldCents),
     handedBack,
     payment: fresh,
     uncountedNoteCents,

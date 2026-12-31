@@ -316,10 +316,14 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
         expect(await b.requests()).toEqual([HELD(10_000, "REJECTED")]);
       });
-      it("the cancel, then a decline behind it: the whole note counts", async () => {
+      it("MUTATION: the cancel, then a decline behind it: the old amount is refused and nothing is counted, then the whole note counts", async () => {
         await unclear();
         await b.removeGuestByBatch(undefined);
-        await b.overlapping(() => b.cancel(), () => b.answer({ status: "REJECTED" }));
+        const [, answered] = await b.overlapping(() => b.cancel(), () => b.answer({ status: "REJECTED" }));
+        expect(answered).toMatchObject({ http: 409, error: expect.stringContaining("The amount on hold is now $200.00") });
+        await HELD_WHOLE();
+        expect(await b.shown()).toMatchObject({ refunded: 20_000 });
+        expect((await b.answer({ status: "REJECTED" })).http).toBe(200);
         expect(await b.requests()).toEqual([HELD(20_000, "REJECTED")]);
         expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
       });
@@ -392,6 +396,27 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
       });
 
+      it.each([
+        ["the edit's first", "edit", "cancel"],
+        ["the cancel's first", "cancel", "edit"],
+      ] as const)("MUTATION: two tasks about one note smaller than they are leave the same part owed, %s", async (_name, first, then) => {
+        await b.ownedByOrganisation();
+        await b.cutNight();
+        await b.payOpenTask();
+        await b.typedNote(12_000);
+        await b.removeGuestByBatch("card");
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [10_000, 10_000], credit: [] });
+        await b.dismissOpenTask("raised-in-error", first);
+        // The other task is answered too, so paying it as well is refused: only $80 is left.
+        await expect(b.payOpenTask(then)).rejects.toThrow();
+        await b.dismissOpenTask("raised-in-error", then);
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [8_000], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 32_000, onRows: 32_000 });
+        await b.payOpenTask();
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
       it("MUTATION: dismissed because the member declined it, the note is not counted as a refund", async () => {
         await b.ownedByOrganisation();
         await unclear();
@@ -438,6 +463,18 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.shown()).toMatchObject({ refunded: 30_000, status: "PARTIALLY_REFUNDED" });
       await b.cancel();
       expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [10_000] });
+    });
+
+    it("MUTATION: put back on the list, its note is set against it again, so a cancel still pays or holds everything owed", async () => {
+      await b.cutNight();
+      await b.typedNote(20_000);
+      await b.dismissOpenTask("raised-in-error");
+      expect(await b.shown()).toMatchObject({ refunded: 20_000 });
+      await b.reopenDismissedTask();
+      expect(await b.shown()).toMatchObject({ refunded: 0, status: "SUCCEEDED" });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [], toPay: [20_000], credit: [] });
+      expect(await b.requests()).toEqual([HELD(20_000)]);
     });
 
     describe("on a live booking, at a second edit", () => {

@@ -638,16 +638,24 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
       });
 
-      it("MUTATION: declined, the member is told the amount as it stood when it was closed", async () => {
-        heldMocks.declineHeldRefund.mockResolvedValue({ count: 1, declinedCents: 4000 });
-        expect((await answer({ status: "REJECTED" })).status).toBe(200);
-        expect(heldMocks.declineHeldRefund).toHaveBeenCalledWith({ refundRequestId: HELD_ID, bookingId: "booking_1", paymentId: "payment_1" }, expect.any(Function));
-        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 4000, answer: "already_refunded" }), expect.anything());
+      it("MUTATION: declined for the amount the officer was shown, which the member is told", async () => {
+        heldMocks.declineHeldRefund.mockResolvedValue({ count: 1, declinedCents: 2500 });
+        expect((await answer({ status: "REJECTED", heldAmountCents: 2500 })).status).toBe(200);
+        expect(heldMocks.declineHeldRefund).toHaveBeenCalledWith({ refundRequestId: HELD_ID, bookingId: "booking_1", paymentId: "payment_1", answeredCents: 2500 }, expect.any(Function));
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "already_refunded" }), expect.anything());
+      });
+
+      it("MUTATION: a decline of an amount raised since is refused, and nobody is emailed", async () => {
+        heldMocks.declineHeldRefund.mockResolvedValue({ movedToCents: 4000 });
+        const response = await answer({ status: "REJECTED", heldAmountCents: 2500 });
+        expect(response.status).toBe(409);
+        expect((await response.json()).error).toContain("The amount on hold is now $40.00");
+        expect(heldMocks.emailHeldRefundAnswer).not.toHaveBeenCalled();
       });
 
       it("declined twice, the second is told it was already reviewed", async () => {
         heldMocks.declineHeldRefund.mockResolvedValue({ count: 0, declinedCents: 2500 });
-        expect((await answer({ status: "REJECTED" })).status).toBe(409);
+        expect((await answer({ status: "REJECTED", heldAmountCents: 2500 })).status).toBe(409);
         expect(heldMocks.emailHeldRefundAnswer).not.toHaveBeenCalled();
       });
     });

@@ -46,6 +46,14 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         allocations: applied && !voided ? [{ invoice: { invoiceID: invoiceId }, amount: cents / 100 }] : [], payments: [],
       });
 
+    const oldestOpenTask = async (raisedBy?: "edit" | "cancel") => {
+      const { isEditRefundHandBackTask } = await import("@/lib/manual-refund-task-settlement-rules");
+      const open = await db.manualRefundTask.findMany({ where: { bookingId: id, status: "OPEN" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+      const task = open.find((one) => raisedBy === undefined || isEditRefundHandBackTask(one) === (raisedBy === "edit"));
+      if (!task) throw new Error(`No open refund (${raisedBy ?? "any"})`);
+      return task;
+    };
+
     return {
       id, paymentId, noteIdOf, syncNote,
 
@@ -121,18 +129,25 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         return [await firstRun, await secondRun!];
       },
 
-      /** The treasurer marks the oldest open refund paid. */
-      async payOpenTask() {
+      /** The treasurer marks the oldest open refund paid, or the oldest an edit or a cancel raised. */
+      async payOpenTask(raisedBy?: "edit" | "cancel") {
         const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
-        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, status: "OPEN" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+        const task = await oldestOpenTask(raisedBy);
         await resolveManualRefundTask({ taskId: task.id, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST);
       },
 
-      /** The officer closes the oldest open refund with one of the four reasons, and what they are told. */
-      async dismissOpenTask(reason: "raised-in-error" | "club-keeps") {
+      /** The officer closes the oldest open refund, or the oldest an edit or a cancel raised, with one of the four reasons, and what they are told. */
+      async dismissOpenTask(reason: "raised-in-error" | "club-keeps", raisedBy?: "edit" | "cancel") {
         const { dismissHandBackWithReason } = await import("@/lib/manual-refund-task-dismiss-reason");
-        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, status: "OPEN" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+        const task = await oldestOpenTask(raisedBy);
         return (await dismissHandBackWithReason({ taskId: task.id, reason, note: "Checked the bank account", handedBackInCash: null, actingMemberId: names.officerId }, CLUB_FORMAT_TEST)).message;
+      },
+
+      /** The officer puts the one dismissed refund back on the list. */
+      async reopenDismissedTask() {
+        const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, status: "DISMISSED" } });
+        await reopenManualRefundTask({ taskId: task.id, actingMemberId: names.officerId, note: "Closed by mistake" });
       },
 
       /** Every note the app has queued for this booking, raised in the fake Xero and read back, in cents. */
@@ -165,15 +180,16 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         }
       },
 
-      /** The officer's answer through the real route. */
+      /** The officer's answer through the real route. A decline is of the amount the page shows when it is pressed. */
       async answer(body: { status: "APPROVED"; approvedAmountCents: number } | { status: "REJECTED" }, nth = 1) {
         const { raceSession } = await import("./race-session-double");
         const { NextRequest } = await import("next/server");
         const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
         raceSession.current = { user: { id: names.officerId, role: "ADMIN" } } as never;
         const requestId = `held_${id}_${nth}`;
+        const heldAmountCents = body.status === "REJECTED" ? (await db.refundRequest.findUniqueOrThrow({ where: { id: requestId }, select: { requestedAmountCents: true } })).requestedAmountCents : undefined;
         const response = await PUT(
-          new NextRequest(`http://localhost/api/admin/refund-requests/${requestId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ notifyMember: false, ...body }) }),
+          new NextRequest(`http://localhost/api/admin/refund-requests/${requestId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ notifyMember: false, heldAmountCents, ...body }) }),
           { params: Promise.resolve({ id: requestId }) },
         );
         return { http: response.status, error: ((await response.json()) as { error?: string }).error };

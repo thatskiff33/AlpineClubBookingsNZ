@@ -5,6 +5,10 @@
  * raised in error. That task can be for more than the note, so what a second
  * refund leaves owed goes back on the refund list as a task of its own.
  *
+ * Another open task can ask about the same note, and this answers it too: what
+ * that task would not owe is not promised to anybody (`notOwedByOtherTasks`), so
+ * the count and the rest come out the same whichever task is dismissed first.
+ *
  * Only a note Xero still holds counts: one voided since gave nothing back.
  *
  * Every write is in its caller's transaction, after its claim and under its
@@ -12,7 +16,7 @@
  */
 import { BookingStatus, ManualRefundTaskKind, type Prisma } from "@prisma/client";
 import { editHandBackCashCeiling, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
-import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
+import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND, type BankRefundHeldEventSnapshot } from "@/lib/manual-settlement-reversal-event";
 import { isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { type BookingJournalContext, postHandBackObligation } from "@/lib/member-money/doors";
 import { writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
@@ -45,7 +49,7 @@ export async function countSecondRefund(tx: Tx, { bookingId, ...about }: { booki
   const standing = new Map(unnamed.map((note) => [note.linkedNoteId, note]));
   const already = await countedByOtherAnswers(tx, bookingId, marker.id);
   const live = booking.status !== BookingStatus.CANCELLED;
-  let leftToCount = live ? Infinity : (await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId }, { countingNotes: true })).ceilingCents;
+  let leftToCount = live ? Infinity : (await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId }, { countingNotes: true, notOwedCents: await notOwedByOtherTasks(tx, bookingId, marker) })).ceilingCents;
   const counted = new Map<string, number>();
   for (const { creditNoteId, cents } of notes) {
     const note = standing.get(creditNoteId);
@@ -81,6 +85,28 @@ async function countedByOtherAnswers(tx: Tx, bookingId: string, markerId: string
 }
 
 /**
+ * What other open tasks about these notes would not owe now one of them is a second refund. Each of those tasks still
+ * has its own answer to give, and can't be paid past what is left on the payment meanwhile.
+ */
+async function notOwedByOtherTasks(tx: Tx, bookingId: string, answered: { id: string; snapshot: BankRefundHeldEventSnapshot }): Promise<number> {
+  const about = new Set(answered.snapshot.notes.map(({ creditNoteId }) => creditNoteId));
+  const markers = await tx.bookingEvent.findMany({ where: { bookingId, id: { not: answered.id }, snapshot: { path: ["kind"], equals: BANK_REFUND_HELD_EVENT_KIND } }, select: { snapshot: true } });
+  const asked = new Map(markers.flatMap(({ snapshot }) => {
+    const other = asBankRefundHeldSnapshot(snapshot);
+    const sharedCents = other?.notes.reduce((sum, note) => (about.has(note.creditNoteId) ? sum + note.cents : sum), 0) ?? 0;
+    return other?.manualRefundTaskId && sharedCents > 0 ? [[other.manualRefundTaskId, { sharedCents, owedIfSecondCents: other.owedIfSecondCents ?? 0 }] as const] : [];
+  }));
+  if (asked.size === 0) return 0;
+  const open = await tx.manualRefundTask.findMany({ where: { id: { in: [...asked.keys()] }, status: "OPEN" }, select: { id: true, amountCents: true, raisedAmountCents: true } });
+  return open.reduce((sum, { id, amountCents, raisedAmountCents }) => {
+    const { sharedCents, owedIfSecondCents } = asked.get(id)!;
+    const owedCents = amountCents ?? 0;
+    // Measured from what it was raised for, as a lost dispute may have lowered it since; never more than the notes in common.
+    return sum + Math.min(owedCents, sharedCents, Math.max(0, (raisedAmountCents ?? owedCents) - owedIfSecondCents));
+  }, 0);
+}
+
+/**
  * A task that carried the check was dismissed as raised in error: the note was a second refund. Counts it, and raises
  * what is still owed as a task of its own. Answers that amount, or null where the task carried no check.
  */
@@ -96,9 +122,10 @@ export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJo
   if (marker.snapshot.secondRefundCountedAt) return null;
   await countSecondRefund(tx, { bookingId, manualRefundTaskId: id });
   const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id }, select: { kind: true, occurrenceKey: true, reviewContext: true, booking: { select: { status: true } } } });
+  const notOwedCents = await notOwedByOtherTasks(tx, bookingId, marker);
   const { ceilingCents } = task.booking.status === BookingStatus.CANCELLED
-    ? await refundAppealApprovalCeiling(tx, { id: paymentId, bookingId })
-    : await editHandBackCashCeiling(tx, paymentId);
+    ? await refundAppealApprovalCeiling(tx, { id: paymentId, bookingId }, { notOwedCents })
+    : await editHandBackCashCeiling(tx, paymentId, { notOwedCents });
   const stillOwedCents = Math.min(Math.max(0, (marker.snapshot.owedIfSecondCents ?? 0) - lossTakenCents), ceilingCents);
   if (stillOwedCents <= 0) return { stillOwedCents: 0 };
   const rest = await tx.manualRefundTask.create({

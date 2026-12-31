@@ -46,10 +46,27 @@ export async function readUncountedNoteRefunds(db: Tx, paymentId: string): Promi
  * cancelled booking's notes are never set against a task nobody asked about, so nothing changes there.
  */
 export async function countNotesOfDismissedHandBack(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<void> {
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } });
-  if (booking.status === BookingStatus.CANCELLED) return;
+  if (await isCancelled(tx, bookingId)) return;
   await lockPaymentForRefundedTotal(tx, paymentId);
   if ((await readUncountedNoteRefundCents(tx, paymentId)) === 0) return;
   const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
   await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId: null, creditNoteId: null }, true);
 }
+
+/**
+ * After a dismissed refund task of a live booking is put back on the list: a note may be its paperwork again, so what the
+ * dismissal counted comes off the total in the reopen's transaction, under its `lock(1)`, booking row and then the Payment
+ * row. Left on, a cancel would take the refund and the note off as two. Answers whether the total fell to nothing with no
+ * proof of capture, for a recount after the commit (`recountUnprovenPayments`).
+ */
+export async function setNotesAgainstReopenedHandBack(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<boolean> {
+  if (await isCancelled(tx, bookingId)) return false;
+  await lockPaymentForRefundedTotal(tx, paymentId);
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, source: true, xeroInvoiceId: true } });
+  if (!payment || payment.source !== PaymentSource.INTERNET_BANKING || !(await hasLiveNoteLink(tx, payment))) return false;
+  const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
+  return (await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId: null, creditNoteId: null }, true)).leftUnproven;
+}
+
+const isCancelled = async (tx: Tx, bookingId: string): Promise<boolean> =>
+  (await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).status === BookingStatus.CANCELLED;

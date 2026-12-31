@@ -49,7 +49,7 @@ import {
 } from "@/lib/organiser-child-appeal-refund";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { APPEAL_CEILING_NOTE_REASON, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { APPEAL_CEILING_NOTE_REASON, heldRefundAmountMovedMessage, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { declineHeldRefund, emailHeldRefundAnswer, heldRequestEditCents } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
@@ -106,7 +106,7 @@ export async function PUT(
     return NextResponse.json({ error: "Validation failed", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { status, adminNotes, approvedAmountCents, notifyMember } = parsed.data;
+  const { status, adminNotes, approvedAmountCents, heldAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
   const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
@@ -375,10 +375,7 @@ export async function PUT(
     if (capped.kind === "contended") return capped.response;
 
     if (capped.kind === "heldAmountMoved") {
-      return NextResponse.json(
-        { error: `The amount on hold is ${money.cents(capped.heldCents)}, and it can only be paid in full. Reload the page and answer it again.` },
-        { status: 409 }
-      );
+      return NextResponse.json({ error: heldRefundAmountMovedMessage(money.cents(capped.heldCents)) }, { status: 409 });
     }
 
     if (capped.kind === "exceeds") {
@@ -641,9 +638,10 @@ export async function PUT(
     });
     // ALP-1230 (`INV-PAY-195`): declining a held request says its credit note was a second refund, which goes onto the payment.
     const rejected = held && payment
-      ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id }, declineClaim)
+      ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id, answeredCents: heldAmountCents }, declineClaim)
       : { ...(await declineClaim(prisma)), declinedCents: 0 };
     if ("contended" in rejected) return rejected.contended;
+    if ("movedToCents" in rejected) return NextResponse.json({ error: heldRefundAmountMovedMessage(money.cents(rejected.movedToCents)) }, { status: 409 });
 
     if (rejected.count !== 1) {
       return NextResponse.json(

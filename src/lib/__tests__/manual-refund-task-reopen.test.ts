@@ -167,12 +167,12 @@ import {
   LATE_WIN_REOPEN_NOT_WON_MESSAGE,
   LATE_WIN_REOPEN_PART_FREE_MESSAGE,
   REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE,
-  ReopenCountedByCancellationError,
   UNFINISHED_REOPEN_RACED_MESSAGE,
   finishingUnfinishedReopen,
   reopenHandBackAfterLateWin,
   reopenManualRefundTask,
 } from "@/lib/manual-refund-task-reopen";
+import { ReopenCountedByCancellationError } from "@/lib/reopen-counted-by-cancellation-error";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_RETRYING, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
@@ -320,6 +320,17 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
     // the record of the decision being questioned, and overwriting it with the
     // reopen's reason would destroy the thing under review.
     expect(written).not.toHaveProperty("note");
+  });
+
+  it("MUTATION: sets its credit notes against it again, after a won claim only (ALP-1230, INV-PAY-195)", async () => {
+    const { setNotesAgainstReopenedHandBack } = await import("@/lib/xero-inbound/uncounted-note-refunds");
+    mocks.findUnique.mockResolvedValue({ ...DISMISSED_BY_OFFICER, paymentId: "payment-1" });
+    await reopen();
+    expect(setNotesAgainstReopenedHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { bookingId: "booking-1", paymentId: "payment-1" });
+    vi.mocked(setNotesAgainstReopenedHandBack).mockClear();
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(reopen()).rejects.toThrow();
+    expect(setNotesAgainstReopenedHandBack).not.toHaveBeenCalled();
   });
 
   it("audits who undid what, and why - the only place the closure now survives", async () => {

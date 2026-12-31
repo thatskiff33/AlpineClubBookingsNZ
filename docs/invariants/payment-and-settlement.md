@@ -5848,19 +5848,20 @@ A booking cancelled before invoicing (ALP-1294):
 - **Held, not paid**
   ([owner, 31 Dec 2026](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8243774427)):
   a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
-  would have paid, off one reading. A later one adds to it.
-- **Answered per note.** Approve: the same refund, paid as `INV-PAY-118`, for
-  the held amount only, by bank. Decline: a second refund, its live cents counted
-  once (`countSecondRefund`).
+  would have paid. A later one adds to it.
+- **Answered per note**, for the amount shown or 409. Approve: the same refund,
+  paid as `INV-PAY-118`, by bank. Decline: a second refund, its live cents
+  counted once (`countSecondRefund`).
 - **An officer's own task** (organisation, organiser; a cash-settled or disputed
   cancel) carries the check. Paid is the same refund; only "Raised in error" says
-  a second, counted, any rest owed a new task.
+  a second, counted, any rest owed a new task. Reopening one uncounts
+  notes.
 - **Every other refund leaves alone** unanswered notes and what notes show
   beyond the stored total (`readUncountedNoteRefundCents`).
 - **Officers get one unmuteable email**; **members are told it is on hold**
   (`heldRefundSentence`), never kept or an appeal.
 - Once CANCELLED the rows carry the total: nothing is added.
-- `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`); no new key.
+- `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** An answer can't be undone. Old cancellations are not re-sized. A
   cancel that holds nothing, and a group cancel, ask nothing. A note set aside,
   or hand-resolved with no link, counts nowhere.
