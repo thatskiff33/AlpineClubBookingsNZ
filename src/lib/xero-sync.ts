@@ -963,8 +963,7 @@ export async function completeXeroSyncOperation(
   options?: { store?: Prisma.TransactionClient; retryClaim?: true; alert?: false; replacedByHand?: (tx: Prisma.TransactionClient) => Promise<boolean> } & KeepResolvedByHand,
 ): Promise<(XeroSyncOperation & { deferredPostCommit?: () => Promise<void> }) | null> {
   const operationId = claim.id;
-  // #2314: organisation-agnostic in the column, organisation applied on read —
-  // see the note on the object-link funnel above.
+  // #2314: organisation-agnostic in the column, organisation applied on read — see the note on the object-link funnel above.
   const xeroObjectUrl = stripXeroOrgShortCode(
     completion.xeroObjectUrl ??
       (completion.xeroObjectType && completion.xeroObjectId
@@ -1010,7 +1009,9 @@ export async function completeXeroSyncOperation(
     // #4279: on the won claim, under the Payment row taken first, before the links normalise against it.
     if (completion.canonicalRefundNote) await adoptCanonicalRefundNote(completion.canonicalRefundNote, tx);
 
-    for (const link of completion.extraLinks ?? []) await upsertXeroObjectLinkWithClient(tx, link);
+    for (const link of completion.extraLinks ?? []) {
+      await upsertXeroObjectLinkWithClient(tx, link);
+    }
     linksRecorded = true;
 
     return operation;
