@@ -435,6 +435,10 @@ export function failedLaterRefusal(
       : null;
   }
   if (failedLater.length === 0) return null;
+  // ALP-1242: an answer still sends this one, so paying it by bank first could pay it twice.
+  if (stoppedOnlyToAsk(operation)) {
+    return "The app still sends this card refund once it knows what the Stripe refund it names was for, so do not pay it another way. Use Record the Stripe refund, or Try the card again if there is none left to record. If you have already paid the member, do neither: write the payment in Comments on the member's record, and tell whoever looks after the site.";
+  }
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
   return saysWaitingWillNotHelp(operation.lastError)
     ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. If a transfer already made is not in Comments on the member's record, write it there and do not pay it again. Pay only what is short, write that there too, and tell whoever looks after the site."

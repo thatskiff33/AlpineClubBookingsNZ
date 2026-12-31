@@ -19,7 +19,7 @@ import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE, type HoldWords } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, heldAgainWords, refundsToCheckIn, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -192,7 +192,7 @@ export async function settleAnsweredRows(
       if (outcome.kind === "late" || !sameIds(refundsToCheckIn(row.lastError), outcome.on)) {
         const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on)
           : await holdOnRefundsBeyondDebts(tx, outcome, { payment: debts.payment, listed: listed ?? recordedAnsweredRefunds(debts, stripeRefundId), words });
-        const lastError = lastErrorSuggestsStripeMayHaveRefunded(row.lastError) ? `${hold.message} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : hold.message;
+        const lastError = heldAgainWords(hold.message, row.lastError, outcome.kind === "held" ? outcome.unexplained : []);
         // Its own time is kept (`updatedAt`): what a cut slice's rest waits out is counted from when the runner last had the row.
         const written = await tx.paymentRecoveryOperation.updateMany({
           where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },

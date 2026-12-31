@@ -23,7 +23,7 @@ import {
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { releasedByAnswerAbout } from "@/lib/card-refund-dead-row-actions";
-import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, heldAgainAfterUndo } from "@/lib/card-refund-hold-refunds";
 import { readHoldWords } from "@/lib/card-refund-hold-words";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -232,9 +232,7 @@ async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer
 async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert> {
   const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
   if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-  // A try that timed out may have reached Stripe: the words that say so stay with the row.
-  const mayHaveGone = lastErrorSuggestsStripeMayHaveRefunded(operation.lastError) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : "";
-  const message = alsoHeldOn(`The Stripe refund link was undone, so automatic retries stay stopped.${mayHaveGone}`, prior.stripeRefundId);
+  const message = heldAgainAfterUndo(operation.lastError, prior.stripeRefundId);
   const outcome = await markPaymentRecoveryOperationFailed({
     operation: full,
     message,

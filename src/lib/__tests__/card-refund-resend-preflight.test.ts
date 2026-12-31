@@ -631,7 +631,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       const plan = [{ paymentTransactionId: "transaction-test", amountCents: 4_000, failedRefundIds: ["re_failed"] }];
       evidence([ownRow({ allocationPlan: plan })], [byHand("re_hand")]);
       const { message } = await failure({ ...args, plan });
-      expect(message).toContain("If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app can't record that here, because this one re-sends a refund Stripe failed: pay nothing more, and tell whoever looks after the site.");
+      expect(message).toContain("If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app can't record that here, because this one re-sends a refund Stripe failed: do not pay that amount again, and tell whoever looks after the site, who can say what is still owed.");
       expect(message).not.toContain("$15.00");
     });
 

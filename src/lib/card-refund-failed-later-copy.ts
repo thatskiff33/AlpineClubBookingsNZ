@@ -3,7 +3,7 @@
  * on the row that owes it again, and in the officers' alert. Pure.
  */
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
-import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE, HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 
 /** A decision about one failed-later refund, for the alert after commit. */
@@ -129,7 +129,7 @@ export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnL
   const rest = failed.length < toCheck.length ? " Check each of the others in Stripe: one that shows failed there paid nothing either." : "";
   const partClose = before?.includes(AFTER_A_PART_CLOSE) ? ` One of this debt's card refunds was closed "Paid another way": ${AFTER_A_PART_CLOSE}` : "";
   const notOffered = sizedOnLedger ? SIZED_ROW_NOT_OFFERED_ADVICE : HELD_ROW_NO_BANK_CLOSE_ADVICE;
-  return `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.${rest} This card refund still reads as owed. An officer may have paid it already, so it is not asked for again automatically. ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
+  return `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.${rest} This card refund still reads as owed. ${OFFICER_MAY_HAVE_PAID} ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
 }
 
 /** ALP-1242: it still waits for an officer's answer, about the refunds its words said were made by hand: the row can now name refunds of the app's own beside them. */

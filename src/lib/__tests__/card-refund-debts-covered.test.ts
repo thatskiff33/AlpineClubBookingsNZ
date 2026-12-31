@@ -13,7 +13,7 @@ import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
-import { buildBookingCancellationRefundIdempotencyKey, buildBookingModificationRefundRecoveryIdempotencyKey, buildCapacityClaimFailedRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildBookingCancellationRefundIdempotencyKey, buildBookingModificationRefundRecoveryIdempotencyKey, buildCapacityClaimFailedRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 const OWED = 4_000;
@@ -157,6 +157,14 @@ describe("a refund made by hand that nobody can explain (ALP-1242)", () => {
     expect(held([hand("re_1"), hand("re_2")], 50_000)).toEqual(["re_2"]);
     expect(held([hand("re_1", { paymentTransactionId: "txn-2" })], 50_000)).toEqual(["re_1"]);
     expect(held([hand("re_1")], 60_000)).toEqual(["re_1"]);
+    // Nor does it hold another card refund, while that row waits or once it has gone; one that row did not take does.
+    const sent = { ...planless, status: "SUCCEEDED", succeededAt: at(10), idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1") } as PaymentRecoveryOperation;
+    const next = row("N", 12);
+    const app = refund("re_app", 10, { amountCents: 50_000 });
+    const after = (refunds: Refund[], of: PaymentRecoveryOperation, sends = 50_000) => holding([of, next], refunds, { unsentOnLedger: new Map([["S", sends]]), made: { re_app: cardRefundOperationRefundMetadata(sent) as Record<string, string> } });
+    expect(after([hand("re_1")], planless)).toEqual([]);
+    expect(after([hand("re_1"), app], sent)).toEqual([]);
+    expect(after([hand("re_1"), hand("re_2"), app], sent)).toEqual(["re_2"]);
   });
 
   /** 25.00 by hand before B's 40.00 was raised: it fits nothing. */

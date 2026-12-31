@@ -91,7 +91,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { APP_REFUND_HOLD_REASON, madeOutsideAppSentence, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -546,6 +546,30 @@ describe("Try the card again (decision 5)", () => {
   });
 });
 
+describe("the words a card refund held on a hand-made refund keeps when they are written again (ALP-1242)", () => {
+  const asks = `${refundsToCheckSentence(["re_2"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
+  const only = (lastError: string) => stoppedOnlyToAsk({ status: "FAILED", lastError });
+
+  it("MUTATION: held again by an answer, it keeps the app's own refund, that an officer may have paid it, and that Stripe may have made it: the app was not about to send it", () => {
+    const again = (before: string) => heldAgainWords(asks, before, ["re_2"]);
+    expect([again(asks), only(again(asks))]).toEqual([asks, true]);
+    for (const kept of [APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, STRIPE_MAY_HAVE_REFUNDED_BEFORE]) {
+      const once = again(`${refundsToCheckSentence(["re_own", "re_2"])} ${kept}`);
+      for (const text of [once, again(once)]) {
+        expect(text.split(kept)).toHaveLength(2);
+        expect(unexplainedRefundsIn(text)).toEqual(["re_2"]);
+      }
+    }
+    expect([only(again(APP_REFUND_HOLD_REASON)), only(again(OFFICER_MAY_HAVE_PAID))]).toEqual([false, false]);
+  });
+
+  it("MUTATION: undone while it waits to be sent, it is held to ask again only where the app had stopped it only to ask", () => {
+    expect(only(heldAgainAfterUndo(releasedByAnswersAbout(["re_2"], true), "re_2"))).toBe(true);
+    expect(only(heldAgainAfterUndo(releasedByAnswersAbout(["re_2"]), "re_2"))).toBe(false);
+    expect(heldAgainAfterUndo(`x ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}`, "re_2")).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+  });
+});
+
 describe("tryCardAgainRefusal: when a re-arm could pay the member more than is owed", () => {
   const owed = { ownCents: 15_000, owedCents: 15_000 };
   const own = {
@@ -741,6 +765,8 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       // Held for the app's own refund too, or never the runner's: it was not about to send it.
       expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${APP_REFUND_HOLD_REASON}` }, owed)).not.toBeNull();
       expect(tryCardAgainRefusal(others(failedLater), { ...row, status: "PENDING" }, owed)).not.toBeNull();
+      // Its words have since sent an officer to pay it another way.
+      expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${OFFICER_MAY_HAVE_PAID}` }, owed)).not.toBeNull();
       // What would pay the member twice, or a different amount, is refused all the same.
       expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` }, owed)).toMatch(/Stripe may have made this refund after all/);
       expect(tryCardAgainRefusal(others(failedLater), row, { ownCents: 15_000, owedCents: 10_000 })).toMatch(/holds less than this refund would send/);

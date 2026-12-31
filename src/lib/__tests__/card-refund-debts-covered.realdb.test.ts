@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -1086,8 +1086,61 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         const b = await owes(paid, "B", 9);
         clock(10);
         await expectWaiting(provider, b, [hand]);
+        // The answer sends it, so nobody is told to pay it by bank first.
+        expect((await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)?.paidAnotherWayRefusal).toContain("do not pay it another way. Use Record the Stripe refund");
         expect(await said(paid, b, hand, { paysNone: true, told: OWED })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
         expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED + 2_500]);
+      });
+
+      it("MUTATION: the same, answered by mistake that it repaid B, undone, and then goodwill: B's $80.00 still goes", async () => {
+        const { paid, provider, sent } = await failedLater();
+        clock(2);
+        await fails(paid, provider, sent.id);
+        clock(3);
+        await run((await owedAgain(sent))[0]!);
+        const hand = provider.dashboard("hand", 5, 2_500);
+        const b = await owes(paid, "B", 9);
+        clock(10);
+        await expectWaiting(provider, b, [hand]);
+        expect(await said(paid, b, hand, { told: 5_500 })).toMatchObject([{ kind: "part", sendCents: 5_500, reason: null }]);
+        clock(11);
+        await undo(b, hand);
+        expect((await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)?.refundsToExplain).toEqual([hand.id]);
+        expect(await said(paid, b, hand, { paysNone: true, told: OWED })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
+        clock(60);
+        await run(b);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED + 2_500]);
+      });
+
+      it("MUTATION: held for the app's own refund first, which failed and sent an officer to pay it: no later answer sends it", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const early = provider.dashboard("early", 1, 2_500);
+        const a = await owes(paid, "A", 2);
+        provider.answers.lost = 1;
+        clock(3);
+        // The door sends A before anyone asks, and its reply is lost: the early refund is not listed yet.
+        const [seen] = provider.kept.splice(0, 1);
+        expect(await run(a)).toBe("failed");
+        const own = provider.kept[0]!;
+        const x = provider.dashboard("X", 4);
+        clock(5);
+        await webhook(paid, [x]);
+        await run(a);
+        clock(6);
+        await fails(paid, provider, x.id);
+        const [again] = await owedAgain(x);
+        provider.kept.push(seen!);
+        const late = provider.dashboard("late", 8, 1_100);
+        clock(9);
+        expect(await run(again!)).toBe("failed");
+        expect((await rowOf(again!.id)).lastError).toContain(APP_REFUND_HOLD_REASON);
+        clock(10);
+        await fails(paid, provider, own.id);
+        await said(paid, again!, late, { paysNone: true });
+        expect((await rowOf(again!.id)).lastError).toContain(OFFICER_MAY_HAVE_PAID);
+        expect(await said(paid, again!, early, { paysNone: true })).toMatchObject([{ sendCents: 0, reason: expect.stringContaining("for a person to settle") }]);
+        expect([provider.asked.length, provider.out()]).toEqual([1, 3_600]);
       });
 
       it("the refund fails while B is held: B still goes on the answer, once, and so does the one owed again", async () => {
@@ -1144,7 +1197,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
     describe("an answer undone after its card refund closed can be given again, though the refund was made before the debt", () => {
       const owedAfterUndo = async (paid: Paid) => (await db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId, idempotencyKey: { startsWith: "card_refund_still_owed_answer-" } } }))[0]!;
 
-      it.each([["the row it is owed on now", true], ["the first row", false]])("MUTATION: $80.00 of $80.00, said of %s: it closes with $80.00 out, and is not paid by bank before the question is answered", async (_which, now) => {
+      it.each([["the row it is owed on now", true], ["the first row", false]])("MUTATION: $80.00 of $80.00, said of %s: the question is offered again, and it closes with $80.00 out", async (_which, now) => {
         const { paid, provider, hand, b } = await byHandFirst(OWED);
         await said(paid, b, hand);
         clock(11);
@@ -1189,6 +1242,9 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       await run(b); // sent; its notice to the officers has nobody to go to here, so the run itself is tried again
       expect([provider.asked.length, provider.out()]).toEqual([1, CHARGED]);
       expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: hand.id } })).toBe(0);
+      const next = await owes(paid, "N", 12);
+      clock(13);
+      expect([await run(next), provider.out()]).toEqual(["succeeded", CHARGED + OWED]);
     });
 
     it.each(["failed", "canceled"] as const)("Stripe %s the $50.00 before anyone answers: the held row says so, still shows the $80.00, and is sent in full once retried", async (status) => {

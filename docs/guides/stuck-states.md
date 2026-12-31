@@ -905,9 +905,15 @@ One answer is enough. A refund you called goodwill holds no later card refund.
 asked you about so far. If the app then finds another refund made by hand that nobody
 has explained, it sends nothing, says so straight away and asks about that one too.
 
-**If the held card refund re-sends one that Stripe failed,** the app sends it when you
-record goodwill, but can't record that the hand-made refund repaid it. If it did, pay
-nothing more and tell whoever looks after the site.
+**If the held card refund re-sends one that Stripe failed,** the app can't record that
+the hand-made refund repaid it. If it did, do not pay that amount again. If the window
+offers the first card refund of that money, say it repaid that one: the row then says how
+much may already be paid, and what is left to pay. Otherwise tell whoever looks after the
+site.
+
+**A row that says the app sent nothing and to check a refund** is a different hold, on a
+refund made by hand after the club owed the money. If Stripe has also failed a refund on
+that payment, goodwill does not send it. Follow what the row says.
 
 **What is not held:**
 

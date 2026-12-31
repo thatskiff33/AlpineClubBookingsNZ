@@ -17,7 +17,7 @@ import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
-import { releasedByAnswersAbout } from "@/lib/card-refund-hold-refunds";
+import { releasedByAnswersAbout, stoppedOnlyToAsk } from "@/lib/card-refund-hold-refunds";
 import { sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { markSlice } from "@/lib/card-refund-plan-write";
@@ -261,7 +261,7 @@ export async function rearmDeadCardRefundRow(
   const sendAt = answeredRowDueAt(operation, parseRefundAllocationPlan(operation.allocationPlan), new Date());
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: deadRowClaimWhere(operation),
-    data: { ...rearmedPaymentRecoveryOperationData(sendAt), lastError: input.releasedBy ? releasedByAnswersAbout(input.releasedBy) : null },
+    data: { ...rearmedPaymentRecoveryOperationData(sendAt), lastError: input.releasedBy ? releasedByAnswersAbout(input.releasedBy, stoppedOnlyToAsk(operation)) : null },
   });
   if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
 

@@ -55,7 +55,7 @@ export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund
   const left = Math.max(0, owedCents - refunds.reduce((sum, { amountCents }) => sum + amountCents, 0));
   const [goodwill, repaid, wait] = refunds.length === 1 ? ["If it was goodwill", "If it repaid this card refund", ""]
     : ["If they were all goodwill", "If they all repaid this card refund", " Nothing is sent until every one has an answer."];
-  const outcome = resendsFailure ? "the app can't record that here, because this one re-sends a refund Stripe failed: pay nothing more, and tell whoever looks after the site"
+  const outcome = resendsFailure ? "the app can't record that here, because this one re-sends a refund Stripe failed: do not pay that amount again, and tell whoever looks after the site, who can say what is still owed"
     : `the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}`;
   return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing, and the member may still be owed ${words.money(owedCents)}. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, the app then sends ${words.money(owedCents)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
 }
@@ -146,12 +146,26 @@ export function heldOnUnexplainedRefund(lastError: string | null): boolean {
   return lastError?.includes(UNEXPLAINED_REFUND_HOLD_REASON) ?? false;
 }
 
+/** What a held row says once a refund it was held on has failed: a person may have settled it since, with nothing to show for it here. */
+export const OFFICER_MAY_HAVE_PAID = "An officer may have paid it already, so it is not asked for again automatically.";
+
 /**
  * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner
- * had the row, unlike one born dead). Once nothing is left to ask, it sends as it would have (owner, 27 Dec 2026, #5535).
+ * had the row, unlike one born dead). Once nothing is left to ask, it sends as it would have (owner, 27 Dec 2026, #5535). Not once the row's
+ * words have sent an officer to pay it another way. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`).
  */
 export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
-  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError);
+  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID);
+
+/**
+ * A hold's words where an officer's answer leaves the row held, with what the words before them said that still bears on sending it: a hold for
+ * the app's own refund, that an officer may have paid it, and that Stripe may have refunded it. `byHand`: the refunds an officer can still answer for.
+ */
+export function heldAgainWords(message: string, before: string | null, byHand: readonly string[]): string {
+  const appRefund = heldOnAppRefund(before) && !heldOnAppRefund(message) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}${message.includes(MADE_OUTSIDE_APP) ? "" : madeOutsideAppSentence(byHand)}` : "";
+  const paid = before?.includes(OFFICER_MAY_HAVE_PAID) ? ` ${OFFICER_MAY_HAVE_PAID}` : "";
+  return `${message}${appRefund}${paid}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
+}
 
 /** The refunds such a row asks about, as its words name them; an answer or a failure since is the caller's to read. */
 export const unexplainedRefundsIn = (lastError: string | null): string[] => (heldOnUnexplainedRefund(lastError) ? handMadeRefundsToCheckIn(lastError) : []);
@@ -188,7 +202,14 @@ export function alsoHeldOn(lastError: string | null, stripeRefundId: string): st
 export const RELEASED_BY_ANSWERS = "Released by an officer's answer about Stripe: ";
 
 /** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, for that list. An Undo reads the audit entry instead, which outlives a try (`releasedByAnswerAbout`). */
-export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `${RELEASED_BY_ANSWERS}${stripeRefundIds.join(", ")}.`;
+export const releasedByAnswersAbout = (stripeRefundIds: readonly string[], onlyAsked = false): string => `${RELEASED_BY_ANSWERS}${stripeRefundIds.join(", ")}.${onlyAsked ? ` ${STOPPED_ONLY_TO_ASK}` : ""}`;
+
+/** What it says too where the app had stopped only to ask (`stoppedOnlyToAsk`), so an Undo holds it again as the same (`heldAgainAfterUndo`). */
+const STOPPED_ONLY_TO_ASK = "The app had stopped it only to ask what they were for.";
+
+/** What a row waiting to be sent after an answer says once that answer is undone. A try that timed out may have reached Stripe: the words that say so stay. */
+export const heldAgainAfterUndo = (before: string | null, stripeRefundId: string): string =>
+  alsoHeldOn(`The Stripe refund link was undone, so automatic retries stay stopped.${before?.includes(STOPPED_ONLY_TO_ASK) ? ` ${UNEXPLAINED_REFUND_HOLD_REASON}` : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`, stripeRefundId);
 
 /** Those refunds, or none where no answer released it. */
 export function releasedByAnswersIn(lastError: string | null): string[] {

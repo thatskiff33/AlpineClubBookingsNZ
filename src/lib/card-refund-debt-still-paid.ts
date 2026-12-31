@@ -501,10 +501,6 @@ export function refundsBeyondDebtsOn({
     madeOutsideApp({ metadata: listed.get(refund.stripeRefundId)?.metadata ?? null }) && !namedDebts.has(refund.stripeRefundId) &&
     madeSinceUnexplainedCutoff(refund, unexplainedSinceSeconds) && !(decidedBy !== null && refund.createdAt < decidedBy);
 
-  /** What refunds have already taken off what the runner sends for a row it sizes on its charge's ledger: no answer about one of them changes that. */
-  const self = rows.find((row) => row.id === operationId);
-  let takenOnLedger = self ? self.amountCents - (unsentOnLedger.get(operationId) ?? self.amountCents) : 0;
-
   /** What each unpaid slice still has room for, shared by every refund that could have been made for it. */
   const room = new Map<string, number>();
   const spare = new Map<string, number>();
@@ -512,6 +508,11 @@ export function refundsBeyondDebtsOn({
   const kept = new Map(keptAtClose);
   const unexplained = new Map<string, number>();
   const unexplainedOn = (row: Row) => unexplained.get(row.id) ?? centsClosedUnexplained(now, row, { carriedTo, bankCloses, keptAtClose });
+  /**
+   * What refunds have taken off each row sized on its charge's ledger: off what the runner sends, or sent, for it. One made by hand on that
+   * charge is accounted for there, whatever an officer would say it was for, so it holds neither that row nor another.
+   */
+  const takenOnLedger = new Map([...planless.values()].filter((row) => row.type === SUPERSEDED_REFUND_OPERATION_TYPE).map((row) => [row.id, isOpen(row) ? row.amountCents - (unsentOnLedger.get(row.id) ?? row.amountCents) : unexplainedOn(row)]));
   /** What a refund an officer named a debt for pays of this row, where that debt is on it. */
   const onThisRow = new Map<string, number>();
   for (const refund of [...counted.values()].sort(compareRecordedCardRefunds)) {
@@ -527,8 +528,9 @@ export function refundsBeyondDebtsOn({
     if (!named && ends.length === 0) {
       // Counted toward a row by its charge alone, it is that row's progress.
       if ((on && !paidLate) || !nobodyCanExplain(refund)) continue;
-      if (refund.paymentTransactionId === self?.paymentTransactionId && refund.amountCents <= takenOnLedger) {
-        takenOnLedger -= refund.amountCents;
+      const tookIt = [...planless.values()].find((row) => row.paymentTransactionId === refund.paymentTransactionId && (takenOnLedger.get(row.id) ?? 0) >= refund.amountCents);
+      if (tookIt) {
+        takenOnLedger.set(tookIt.id, takenOnLedger.get(tookIt.id)! - refund.amountCents);
         continue;
       }
       withNoReason.add(id);
