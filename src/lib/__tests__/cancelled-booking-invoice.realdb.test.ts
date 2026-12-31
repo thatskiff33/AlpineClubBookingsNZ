@@ -1017,6 +1017,15 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           await twoDailyPassesSay([]);
         });
 
+        it("three syncs of one removal at once: told once, and quiet", async () => {
+          const { note, invoice } = await fiftyApplied();
+          reallocate(note, invoice, 0);
+          await Promise.all([appSync(note), appSync(note), appSync(note)]);
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+          await twoDailyPassesSay([]);
+          await nothingMoved(10_000, 5_000);
+        });
+
         it("MUTATION: two notes, 120 and 80 dollars, both changed before either is synced: each told once, and quiet after both", async () => {
           const invoice = await allocatedThenCancelled(0, [12_000, 8_000]);
           syncAlert.mockClear();

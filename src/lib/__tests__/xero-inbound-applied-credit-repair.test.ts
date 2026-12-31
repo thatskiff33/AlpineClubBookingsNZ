@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cancellationRestoreRow, memberCreditReads } from "./support/cancellation-restore-rows";
+import { createAlertCooldownFake } from "./helpers/alert-cooldown-fake";
+import { UNMUTEABLE_ALERT_SENT } from "@/lib/email/admin-alert-send-result";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
 const h = vi.hoisted(() => {
@@ -44,11 +46,13 @@ const h = vi.hoisted(() => {
     memberCreditCashReturn: { aggregate: cashReturnAggregate },
     payment: { findUnique: paymentFindUnique, update: paymentUpdate },
     xeroSyncOperation: { findMany: operationFindMany },
+    alertCooldown: {} as Record<string, unknown>,
   };
   const prisma = {
     payment: { findMany: paymentFindMany },
     xeroObjectLink: { findMany: linkFindMany },
     memberCreditNoteAllocation: { findMany: sliceFindMany },
+    alertCooldown: {} as Record<string, unknown>,
     $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
   };
   return {
@@ -99,6 +103,8 @@ vi.mock("@/lib/xero-inbound/object-links", () => ({
   findActiveXeroObjectLinks: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: h.notifyXeroSyncError }));
+// ALP-1408: the settled guard's alert goes out through its own claim, never the hourly one; one double hears both.
+vi.mock("@/lib/email", () => ({ sendAdminXeroSyncErrorAlert: h.notifyXeroSyncError }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: h.createAuditLog }));
 vi.mock("@/lib/logger", () => ({
   default: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -116,9 +122,16 @@ function noteAllocations(beforeCents: number, afterCents: number) {
     .mockResolvedValue({ _sum: { amountCents: afterCents } });
 }
 
+/** `AlertCooldown`, which holds what is owed and what was told. */
+const cooldown = createAlertCooldownFake();
+
 describe("provider-aware inbound applied-credit repair", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    cooldown.reset();
+    h.tx.alertCooldown = cooldown.delegate;
+    h.prisma.alertCooldown = cooldown.delegate;
+    h.notifyXeroSyncError.mockResolvedValue(UNMUTEABLE_ALERT_SENT);
     h.tx.booking.findUnique.mockResolvedValue({ status: "PAID" });
     h.operationFindMany.mockResolvedValue([]);
     h.linkFindMany.mockResolvedValue([]);
@@ -561,6 +574,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       it("records the 50 dollars as the locked member's, moves no credit, and tells officers once", async () => {
         const rows = await realRepair([{ id: "lot-1", memberId: "member-1", amountCents: 15_000 }]);
         expect(await sync("cn-1", 5_000)).toEqual(["increased $50.00"]);
+        expect(message()).toContain("was increased in Xero by $50.00, but booking booking-1 is cancelled and had used no account credit. The member's balance was left as it is: debiting it would charge the member for a cancelled booking.");
         expect(rows).toMatchObject([{ memberCreditId: "lot-1", appliedToBookingId: "booking-1", amountCents: 5_000 }]);
         expect(await sync("cn-1", 5_000)).toEqual([]);
       });
@@ -570,6 +584,30 @@ describe("provider-aware inbound applied-credit repair", () => {
         await expect(sync("cn-1", 5_000)).rejects.toThrow("expected one positive funding lot, found 0");
         expect(rows).toEqual([]);
       });
+    });
+
+    it("owes the alert in the transaction that records the change, so a stop before the send does not lose it", async () => {
+      cancelled({ appliedCents: 5_000, restoredCents: 0, allocated: { "cn-1": 5_000 } });
+      const run = h.prisma.$transaction.getMockImplementation()!;
+      let atCommit: string[] = [];
+      h.prisma.$transaction.mockImplementationOnce(async (callback) => {
+        await run(callback);
+        atCommit = [...cooldown.rows.keys()];
+        throw new Error("the process stopped as the transaction committed");
+      });
+      await expect(sync("cn-1", 0)).rejects.toThrow("the process stopped");
+      expect(h.notifyXeroSyncError).not.toHaveBeenCalled();
+      expect(atCommit).toEqual([
+        expect.stringMatching(/^once-ever-owed:cancelled-booking-credit-change:booking-1:/),
+        expect.stringMatching(/^cancelled-booking-credit-record:booking-1:1:5000:0:start:/),
+      ]);
+    });
+
+    it("a cut of a hand-made allocation on a booking that used no credit never says credit was kept", async () => {
+      cancelled({ appliedCents: 0, restoredCents: 0, allocated: { "cn-1": 5_000 }, marked: false });
+      expect(await sync("cn-1", 0)).toEqual(["reduced $50.00"]);
+      expect(message()).toContain("had used no account credit. The member's balance was left as it is: crediting it would give the member credit the booking never used.");
+      expect(message()).not.toContain("cancellation gave");
     });
 
     it("reads the total before the slice repair, under the member's lock", async () => {
