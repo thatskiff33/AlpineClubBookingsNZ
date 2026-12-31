@@ -5857,17 +5857,16 @@ A booking cancelled before invoicing (ALP-1294):
   a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
   would have paid; later ones add. Owed: no fee, no goodwill.
 - **Answered per note**, for the amount shown or 409. Approve: the same refund,
-  paid as `INV-PAY-118`, by bank. Decline: a second refund, its live cents
-  counted once (`countSecondRefund`).
+  paid as `INV-PAY-118`, by bank. Decline: a second refund, counted once
+  (`countSecondRefund`).
 - **An officer's own task** (organisation, organiser; a cash-settled or disputed
   cancel) carries the check. Paid is the same refund; only "Raised in error" says
-  a second, counted, any rest a new task; reopening uncounts
-  notes.
+  a second, any rest a new task; reopening uncounts notes.
 - **Every other refund leaves alone** unanswered notes and what notes show
   beyond the stored total (`readUncountedNoteRefundCents`).
 - **Officers get one unmuteable email**; **members hear it is on hold**
   (`heldRefundSentence`), never kept or an appeal.
-- The cancel recounts first (`countNotesBeforeCancel`); then rows carry all.
+- The cancel recounts first (`countNotesBeforeCancel`).
 - `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** No answer is undone; old cancellations are not re-sized. A
   cancel holding nothing, and a group cancel, ask nothing. A note set aside,

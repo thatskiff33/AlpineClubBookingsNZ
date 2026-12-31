@@ -175,6 +175,14 @@ describe("beside a card refund Stripe failed later", () => {
     await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 10_000, heldCents: 10_000 });
   });
 
+  it("MUTATION: a second refund of those cents that failed later, with no note of its own, settles nothing about a note older than it", async () => {
+    unnamed([note("a", 5_000, day(2)), note("b", 5_000, day(3))]);
+    failedRefund();
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
+    failed.readFailedLaterCardRefunds.mockResolvedValue([1, 9].map((on) => ({ paymentId: "payment-1", stripeRefundId: `re_${on}`, amountCents: 5_000, madeAt: day(on) })));
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
+  });
+
   it("MUTATION: so it is with three notes and two failures; one an officer has called a second refund is out of it", async () => {
     failed.readFailedLaterCardRefunds.mockResolvedValue(["re_1", "re_2"].map((stripeRefundId) => ({ paymentId: "payment-1", stripeRefundId, amountCents: 5_000, madeAt: day(1) })));
     unnamed([note("a", 5_000, day(2)), note("b", 5_000, day(12)), note("c", 5_000, day(13))]);

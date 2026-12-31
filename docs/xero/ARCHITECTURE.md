@@ -2287,8 +2287,8 @@ A card refund Stripe failed later leaves its note in Xero, and one that names no
 refund reads as a bank refund. It is matched to a note the app raised for exactly
 its cents since it was made, and that note is neither counted nor asked about
 (`readFailedCardRefundNotes`). A note typed into Xero never matches: it may be the
-same cents sent by bank instead. Where more notes of those cents stand than such
-failures, each failure still takes one, and every other is held, whenever it was
+same cents sent by bank instead. Where more notes of those cents stand, each
+failure still takes one, and every other it could have had is held, whenever it was
 recorded, because nothing says what it is. Where no note matches, or a voided one
 may have been its own, that much of a later note is held like any other doubt. The
 total is counted again once the failure itself is on record, or a cancel straight

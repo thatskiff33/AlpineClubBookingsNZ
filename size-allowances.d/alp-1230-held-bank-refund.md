@@ -16,7 +16,7 @@ lines: 1049
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 file: src/app/api/admin/refund-requests/[id]/route.ts
-lines: 733
+lines: 732
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 file: src/app/api/bookings/[id]/guests/[guestId]/route.ts
@@ -92,9 +92,13 @@ lines: 465
 reason: one line of the summary, beside the refund choice it qualifies.
 
 file: src/components/admin/manual-refund-task-queue.tsx
-lines: 1137
+lines: 1138
 reason: the refunds an officer compares with the bank are their own component (`refunds-on-record.tsx`). What is left is its field on the row's type, its import, and one line where the row already shows its reason.
 
 function: src/components/admin/manual-refund-task-queue.tsx#ManualRefundTaskQueue
 lines: 739
 reason: the one line that shows that list beside the task's reason.
+
+file: src/lib/payment-transactions.ts
+lines: 1967
+reason: one call and its comment. The recount has to run where the failure of a card refund has just been put on record, inside this transaction and under its Payment row.
