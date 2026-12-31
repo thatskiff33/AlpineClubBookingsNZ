@@ -892,6 +892,8 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
     expect(mocks.enqueueXeroRefund).toHaveBeenCalledWith("pay-ib", 3000, { createdByMemberId: ORGANISER, store: txClient });
+    // Before the total is read again, so a recount landing between the two is in one of them.
+    expect(noteHeld.mock.invocationCallOrder.at(-1)!).toBeLessThan(heldBack.readRefundedAfterCardPlanHeldBack.mock.invocationCallOrder.at(-1)!);
   });
 
   it("does not act on a settlement created after cancellation observed null under the fence", async () => {

@@ -9,14 +9,14 @@ import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import { sendAdminRefundRequestAlert } from "@/lib/email";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
-import { refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
+import { refundAppealApprovalCeiling, totalRefundAppealHandedBackCents } from "@/lib/edit-refund-hand-back";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { deletedBookingRefusalResponse } from "@/lib/deleted-booking-refusal";
 import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
 import { MEMBER_REFUND_APPEAL_SELECT, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
-import { HELD_REFUND_BLOCKS_APPEAL_MESSAGE, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { ALREADY_REFUNDED_BLOCKS_APPEAL_MESSAGE, HELD_REFUND_BLOCKS_APPEAL_MESSAGE, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
   REFUND_APPEAL_CONNECTION_SHAPE,
@@ -175,8 +175,8 @@ export async function POST(
     return NextResponse.json({ error: ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE }, { status: 409 });
   }
   const organiserCardCeiling = organiserCard?.ceilingCents ?? null;
-  const maxRefundable =
-    organiserCardCeiling ?? (await refundAppealApprovalCeiling(prisma, booking.payment)).ceilingCents; // #4872: the approval's own figure
+  const ownCeiling = organiserCardCeiling === null ? await refundAppealApprovalCeiling(prisma, booking.payment) : null; // #4872: the approval's own figure
+  const maxRefundable = organiserCardCeiling ?? ownCeiling?.ceilingCents ?? 0;
   if (organiserCardCeiling !== null && maxRefundable <= 0) {
     return NextResponse.json(
       {
@@ -189,7 +189,7 @@ export async function POST(
   if (maxRefundable <= 0) {
     return NextResponse.json(
       {
-        error:
+        error: ownCeiling && ownCeiling.uncountedNoteCents > 0 && totalRefundAppealHandedBackCents(ownCeiling.handedBack) === 0 ? ALREADY_REFUNDED_BLOCKS_APPEAL_MESSAGE :
           "Everything still refundable on this booking is already being returned to you, to your card, by bank transfer or as account credit, so there is nothing further to appeal for.",
       },
       { status: 400 }

@@ -32,6 +32,10 @@ export const HELD_REFUND_CLOSED_DETAIL = "The club found this money had already 
 export const HELD_REFUND_BLOCKS_APPEAL_MESSAGE =
   "Part of your refund is on hold while the club checks whether it has already been refunded to you. The club will let you know. You can appeal after that.";
 
+/** Why a member cannot appeal for money a credit note shows has gone back already. */
+export const ALREADY_REFUNDED_BLOCKS_APPEAL_MESSAGE =
+  "The club's records show that what was left on this booking has already been refunded, so there is nothing further to appeal for. If you have not received it, contact the club.";
+
 /** The two answers, as the officer's buttons and their confirmation say them. */
 export const heldRefundSameLabel = (amount: string): string => `Same refund: pay ${amount}`;
 export const HELD_REFUND_SECOND_LABEL = "Second refund: pay nothing";
