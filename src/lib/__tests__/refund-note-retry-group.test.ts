@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { readRetryOfOperationId, refundNoteRetryGroups, retryOfOperationStamp } from "@/lib/refund-note-retry-group";
 import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
 
-const row = (id: string, correlationKey: string | null, retryOf?: string) => ({
+const row = (id: string, correlationKey: string | null, retryOf?: string, day = 1) => ({
   id,
+  createdAt: new Date(Date.UTC(2026, 5, day)),
   correlationKey,
   requestPayload: { refundAmountCents: 100, ...retryOfOperationStamp(retryOf) },
 });
@@ -25,7 +26,7 @@ describe("refundNoteRetryGroups", () => {
     expect(groups.get("x")).toBe("x");
   });
 
-  const named = (id: string, correlationKey: string, names: object, retryOf?: string) => ({ ...row(id, correlationKey, retryOf), requestPayload: { ...row(id, correlationKey, retryOf).requestPayload, ...names } });
+  const named = (id: string, correlationKey: string, names: object, day = 1) => ({ ...row(id, correlationKey, undefined, day), requestPayload: { ...row(id, correlationKey).requestPayload, ...names } });
 
   it("MUTATION (ALP-1270): two retries under one key stay with the originals they name, and so does one under another original's key", () => {
     const groups = refundNoteRetryGroups([row("a", "k1"), row("b", "k2"), row("retry-a", "total", "a"), row("retry-b", "total", "b"), row("late-b", "k1", "b")]);
@@ -39,6 +40,28 @@ describe("refundNoteRetryGroups", () => {
     expect(groups.get("a")).not.toBe(groups.get("b"));
     expect(groups.get("a2")).toBe(groups.get("a"));
     expect(groups.get("none")).toBe(groups.get("a"));
+  });
+
+  const orders = <T,>(rows: T[]): T[][] => (rows.length < 2 ? [rows] : rows.flatMap((first, at) => orders(rows.filter((_, index) => index !== at)).map((rest) => [first, ...rest])));
+  /** Which rows are together, whatever the group is called. */
+  const together = (rows: Parameters<typeof refundNoteRetryGroups>[0]) => {
+    const groups = refundNoteRetryGroups(rows);
+    return [...new Set(groups.values())].map((group) => rows.filter(({ id }) => groups.get(id) === group).map(({ id }) => id).sort().join("+")).sort();
+  };
+
+  it.each([
+    ["the oldest", 1, 2, 3, ["a+none", "b"]],
+    ["the newest, so it goes with the older of the two", 3, 1, 2, ["a+none", "b"]],
+    ["between them", 2, 3, 1, ["a", "b+none"]],
+    ["made in the same moment, so the id decides", 1, 1, 1, ["a+none", "b"]],
+  ])("MUTATION (ALP-1270): a row that names nothing, %s, is grouped the same in every order the rows are read in", (_which, noneDay, aDay, bDay, expected) => {
+    const rows = [named("none", "k", {}, noneDay), named("a", "k", { cardRefundId: "1" }, aDay), named("b", "k", { cardRefundId: "2" }, bDay)];
+    expect(orders(rows)).toHaveLength(6);
+    for (const order of orders(rows)) expect(together(order)).toEqual(expected);
+  });
+
+  it("MUTATION (ALP-1270): what a later row names becomes its note's: one that names another refund is not taken in through the row that named none", () => {
+    expect(together([named("none", "k", {}, 1), named("a", "k", { cardRefundId: "1" }, 2), named("b", "k", { cardRefundId: "2" }, 3), named("a2", "k", { cardRefundId: "1" }, 4)])).toEqual(["a+a2+none", "b"]);
   });
 
   it("a retry whose original is not among the rows stands alone; a row with no key and no original is its own group", () => {

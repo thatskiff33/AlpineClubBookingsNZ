@@ -63,14 +63,21 @@ const readRaisedFor = (requestPayload: unknown): Map<string, string> => {
 /** Whether the row says which refund or hand-back its note is for. */
 export const namesWhatItWasRaisedFor = (requestPayload: unknown): boolean => readRaisedFor(requestPayload).size > 0;
 
-type RetryGroupRow = { id: string; correlationKey: string | null; requestPayload: unknown };
+type RetryGroupRow = { id: string; createdAt: Date; correlationKey: string | null; requestPayload: unknown };
+
+/** The order a payment's note rows are counted in, so no total depends on the order they were read in. */
+export const oldestFirst = (a: Pick<RetryGroupRow, "id" | "createdAt">, b: Pick<RetryGroupRow, "id" | "createdAt">): number =>
+  a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
 
 /**
  * Each row's retry group, as the id of one row in it. A row named by no other
  * and naming none is its own group. Only the rows given are linked: a retry
- * whose original is not among them stands alone.
+ * whose original is not among them stands alone. A row that names nothing joins
+ * the oldest note under its key, so they are taken oldest first here, whatever
+ * order the caller read them in.
  */
-export function refundNoteRetryGroups(rows: ReadonlyArray<RetryGroupRow>): Map<string, string> {
+export function refundNoteRetryGroups(given: ReadonlyArray<RetryGroupRow>): Map<string, string> {
+  const rows = [...given].sort(oldestFirst);
   const parent = new Map(rows.map((row) => [row.id, row.id]));
   const find = (id: string): string => {
     let root = id;

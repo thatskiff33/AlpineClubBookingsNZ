@@ -146,7 +146,7 @@ export async function resolveFailedXeroOperationStates(
     for (const operation of originals) failedOperationIndex.set(operation.id, operation);
   }
 
-  const { settles, noteStands } = await readNoteSettlement(settlingSends);
+  const { settles, noteStands, mayOnlyShareAKey } = await readNoteSettlement(settlingSends);
   const settledBy = (rootKey: string, operations: XeroSyncOperation[]) =>
     settlingSends.find((send) => buildRootKey(send, failedOperationIndex) === rootKey && operations.every((operation) => settles(send, operation)));
 
@@ -276,17 +276,14 @@ export async function resolveFailedXeroOperationStates(
       }),
     ]);
 
-  // ALP-1270: a credit note's run speaks for its key only while the note it made stands, and never where it is another document's retry.
-  const speaksForItsKey = (run: (typeof succeededOperations)[number]): boolean => {
-    const send = run.entityType === "CREDIT_NOTE" ? failedOperationIndex.get(run.id) : undefined;
-    return !send || ((run.xeroObjectId === null || noteStands(run)) && buildRootKey(send, failedOperationIndex) === `correlation:${run.correlationKey}`);
+  // ALP-1270: a credit note's run speaks for its key only while the note it made stands, never where it is another document's
+  // retry, and never for a refund that failed after it finished and may only have come to the same key.
+  const speaksForItsKey = (run: (typeof succeededOperations)[number], failures: XeroSyncOperation[]): boolean => {
+    const send = run.entityType === "CREDIT_NOTE" ? settlingSends.find(({ id }) => id === run.id) : undefined;
+    return !send || ((run.xeroObjectId === null || noteStands(run)) && buildRootKey(send, failedOperationIndex) === `correlation:${run.correlationKey}` && !failures.some((failure) => mayOnlyShareAKey(send, failure)));
   };
-  const succeededByCorrelation = new Set(
-    succeededOperations
-      .filter(speaksForItsKey)
-      .map((operation) => operation.correlationKey)
-      .filter((correlationKey): correlationKey is string => Boolean(correlationKey))
-  );
+  const repairedByItsKey = (correlationKey: string, failures: XeroSyncOperation[]) =>
+    succeededOperations.some((run) => run.correlationKey === correlationKey && speaksForItsKey(run, failures));
   const memberIdsWithContact = new Set(
     members
       .filter((member) => Boolean(member.xeroContactId))
@@ -332,7 +329,7 @@ export async function resolveFailedXeroOperationStates(
 
     let repairedReason: string | null = null;
 
-    if (groupCorrelationKey && succeededByCorrelation.has(groupCorrelationKey)) {
+    if (groupCorrelationKey && repairedByItsKey(groupCorrelationKey, ordered)) {
       repairedReason = "A later successful run already repaired this issue.";
     } else if (settledBy(rootKey, ordered)) {
       repairedReason = "A later send of this same document settled it.";

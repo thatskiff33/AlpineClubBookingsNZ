@@ -153,10 +153,18 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     later(1);
   }
 
+  let stalled: Promise<unknown> = Promise.resolve();
+  /** The worker `workerDies` left was only stalled: it hears Xero's answer now, and finishes what it was doing. */
+  async function workerComesBack() {
+    xero.answerLate();
+    await stalled;
+    later(1);
+  }
+
   /** The outbox's worker dies in the send `loseNext` left hanging, and an officer resets the stale rows. */
   async function workerDies() {
     later(6);
-    void outbox.processQueuedXeroOutboxOperations({ limit: 50 }).catch(() => undefined);
+    stalled = outbox.processQueuedXeroOutboxOperations({ limit: 50 }).catch(() => undefined);
     await vi.waitFor(() => expect(xero.allLost(), "the worker never reached the send it dies in").toBe(true), { timeout: 20_000 });
     later(16);
     const { staleRunningXeroOperationFilter, STALE_RUNNING_XERO_OPERATION_BULK_RESET_MESSAGE, writeStaleRunningXeroOperationReset } = await import("@/lib/xero-stale-operations");
@@ -310,6 +318,6 @@ export function unansweredCreatesHarness(P: string, raceDbUrl: string) {
     get xero() { return xero; },
     get role() { return role; },
     ours: () => ({ id: { notIn: notOurs } }),
-    later, runWorkers, runInto, statuses, unansweredRow, markNonReplayable, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
+    later, runWorkers, runInto, workerComesBack, statuses, unansweredRow, markNonReplayable, resolve, queueRetry, retry, memberPays, creditIsApplied, reprice, priceChanges, bookingOfTwoNights, internetBankingBooking, groupSettlement, nothingWaiting, noteNumber, invoiceNumber, contact, allocationCents, noteCents, invoiceCents, paymentCents,
   };
 }

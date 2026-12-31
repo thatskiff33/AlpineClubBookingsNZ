@@ -19,14 +19,18 @@
   On upgrade, operations already failed by **Mark failed** or **Reset stale
   running**, and not settled since, start to hold further copies too. Ones that
   failed earlier with a dropped connection or a Xero error are left out of **Retry
-  all** where the app can tell, but **Retry** on one of them still sends it: check
-  Xero first.
+  all** where the app can tell, a credit note also where a later Retry of it
+  failed for another reason. **Retry** on one of them still sends it: check Xero
+  first. The app cannot tell for an invoice that was retried since, because the
+  Retry's error replaced the first.
 
   A credit note's **Retry** sends it as a new operation. If that one is cut off
   too, only the new operation can be retried, once you have looked in Xero. If it
   is stuck as running, mark it failed first.
   Before, **Retry** on the old one could make a second note. Once you resolve a
-  later operation for a note, the earlier ones for that note are settled too.
+  later operation for a note, the earlier ones for that note are settled too. So
+  they are once any operation has made the note, even one that finished late, or
+  one that has still to put the note on its invoice.
   Two refunds of one payment are kept apart, so settling one never holds back the
   other's credit note.
 

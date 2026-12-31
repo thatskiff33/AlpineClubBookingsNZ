@@ -11,7 +11,8 @@ export type LostAnswer = "made" | "never-arrived";
 /**
  * How the call ends (ALP-1198, ALP-1270). Each of these leaves the app not
  * knowing whether Xero has what was sent. A 5xx is answered to the app's
- * repeat too. The dead worker's call never returns: see the harness's `workerDies`.
+ * repeat too. The dead worker's call does not return (the harness's `workerDies`)
+ * unless `answerLate` lets it.
  */
 export const UNCLEAR_ENDINGS = ["time-out", "dropped", "503", "dead worker"] as const;
 export type Ending = (typeof UNCLEAR_ENDINGS)[number] | Refusal;
@@ -28,8 +29,7 @@ const REJECTIONS: Record<Exclude<Ending, "time-out" | "dead worker">, string> = 
 };
 const LEAVES_NOTHING: readonly Ending[] = ["never opened", "timed out opening", "400", "429"];
 
-function end(ending: Ending): Promise<never> {
-  if (ending === "dead worker") return new Promise(() => undefined);
+function end(ending: Exclude<Ending, "dead worker">): Promise<never> {
   if (ending === "time-out") throw new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true);
   // xero-node rejects with JSON text, not an Error.
   return Promise.reject(REJECTIONS[ending] as unknown as Error);
@@ -43,6 +43,8 @@ function end(ending: Ending): Promise<never> {
 export function withLostAnswers(session: Session) {
   const lost = new Map<string, { answer: LostAnswer; skip: number; ending: Ending; ends: number; reached: number }>();
   const sent: string[] = [];
+  /** The calls of dead workers, each given its answer when called. */
+  const hanging: Array<() => void> = [];
   const accountingApi = new Proxy(session.xero.accountingApi, {
     get(api, name, receiver) {
       const method: unknown = Reflect.get(api, name, receiver);
@@ -58,7 +60,9 @@ export function withLostAnswers(session: Session) {
         xeroRequestGoesOut(writes ? "POST" : "GET");
         if (next.reached + 1 >= next.ends) lost.delete(name);
         else lost.set(name, { ...next, reached: next.reached + 1 });
-        if (next.answer === "made" && !LEAVES_NOTHING.includes(next.ending) && next.reached === 0) await Reflect.apply(method, api, args);
+        const made = next.answer === "made" && !LEAVES_NOTHING.includes(next.ending) && next.reached === 0;
+        const answer: unknown = made ? await Reflect.apply(method, api, args) : undefined;
+        if (next.ending === "dead worker") return new Promise((resolve) => hanging.push(() => resolve(answer)));
         return end(next.ending);
       };
     },
@@ -70,6 +74,8 @@ export function withLostAnswers(session: Session) {
     loseNext: (method: keyof Api & string, answer: LostAnswer, skip = 0, ending: Ending = "time-out") => { lost.set(method, { answer, skip, ending, ends: CALLS_IT_ENDS[ending] ?? 1, reached: 0 }); },
     /** Every loss asked for has happened: a test whose cut never ran proves nothing. */
     allLost: () => lost.size === 0,
+    /** The dead workers were only stalled: each now hears what Xero made. */
+    answerLate: () => { for (const answer of hanging.splice(0)) answer(); },
     sent,
     forget: () => { sent.length = 0; },
   };

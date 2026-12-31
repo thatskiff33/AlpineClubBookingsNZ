@@ -6229,14 +6229,16 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit, its connection
   a row of its own: while that one is unanswered, Retry on any other row of the
   note is refused (409), and settling it settles them, whatever code it carries
   (`readNoteSettlement`; a note sized from the payment only where that send went
-  unanswered). A retry belongs to the row it names, never to another refund's that
+  unanswered). So does a send that made the note and finished after the other was
+  made, SUCCEEDED or PARTIAL. A retry belongs to the row it names, never to another refund's that
   shares its key (`refundNoteRetryGroups`). Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
   (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
   invoice -> back to PENDING (GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT) while an
   earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses
-  it; Retry on the row itself runs it, and a group's invoice only 10 minutes
+  it, and a credit note any send of which failed so before the ending had a code
+  and is not settled; Retry on the row itself runs it, and a group's invoice only 10 minutes
   after it failed. A copy queued after an officer resolved the row -> CANCELLED
   too, so a credit note's or an invoice's second copy never goes out
 the same row -> resolved: a note that backs a member's credit takes its number,

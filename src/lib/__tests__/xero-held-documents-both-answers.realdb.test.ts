@@ -27,6 +27,7 @@ import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { UNCLEAR_ENDINGS, type LostAnswer } from "./support/unanswered-xero-session";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
+import { memberBilling } from "./support/unanswered-member-billing";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
@@ -70,22 +71,7 @@ interface HeldKind {
 }
 
 const DAY = new Date("2026-06-01T00:00:00.000Z");
-const YEAR_END = new Date("2027-03-31T00:00:00.000Z");
-
-/** The member's contact in Xero, linked, as it is once any invoice of theirs is raised. */
-async function linkedContact(): Promise<string> {
-  const contact = h.fake.createContact("contact", "Una Swered").contactID;
-  await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
-  return contact;
-}
-
-/** An issued subscription invoice the member owes. */
-async function subscriptionInvoice(cents: number): Promise<{ subscriptionId: string; invoiceId: string }> {
-  const invoiceId = h.fake.createInvoice("subscription", await linkedContact(), cents).invoiceID;
-  const subscriptionId = `${P}-subscription`;
-  await h.prisma.memberSubscription.create({ data: { id: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, status: "UNPAID", xeroInvoiceId: invoiceId, xeroInvoiceNumber: `INV-${P}` } });
-  return { subscriptionId, invoiceId };
-}
+const { linkedContact, subscriptionInvoice, confirmedCharge, queueSubscriptionInvoice, ageUpCredit, queueAgeUpCredit, ageUpCreditOnInvoice } = memberBilling(P, () => h);
 
 /** A paid booking whose 200 dollar invoice is in Xero. */
 async function invoicedBooking(source: "STRIPE" | "INTERNET_BANKING" = "INTERNET_BANKING") {
@@ -105,60 +91,9 @@ const credit = (cents: number, data: { type: "CANCELLATION_REFUND" | "BOOKING_MO
 const creditIsBackedByItsNote = async () =>
   expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes.at(-1)!.creditNoteID);
 
-async function ageUpCredit() {
-  const { subscriptionId, invoiceId } = await subscriptionInvoice(12_000);
-  const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
-  await h.prisma.membershipSubscriptionCharge.create({
-    data: {
-      id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "EMAILED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
-      annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END,
-      recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30, invoiceReference: `${P}-charge`, xeroInvoiceId: invoiceId,
-    },
-  });
-  await h.prisma.memberSubscriptionAgeUpAdjustment.create({
-    data: {
-      id: `${P}-adjustment`, memberSubscriptionId: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, ageUpDate: DAY, kind: "CREDIT", fromAgeTier: "YOUTH", toAgeTier: "ADULT",
-      coveredMonths: 10, fromAnnualCents: 9_000, toAnnualCents: 6_000, amountCents: 2_500, description: "Moved to a cheaper age group", seasonChargeId: `${P}-charge`,
-    },
-  });
-}
-const adjustmentId = `${P}-adjustment`;
-/** As the billing confirm queues it. */
-async function queueAgeUpCredit() {
-  const { startXeroSyncOperation } = await import("@/lib/xero-sync");
-  const { buildAgeUpCreditPayload } = await import("@/lib/age-up-credit-payload");
-  const { ageUpCreditIdempotencyKey } = await import("@/lib/subscription-age-up-billing");
-  const key = ageUpCreditIdempotencyKey(adjustmentId);
-  return startXeroSyncOperation({
-    direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "MemberSubscriptionAgeUpAdjustment", localId: adjustmentId, status: "PENDING",
-    idempotencyKey: key, correlationKey: key, requestPayload: buildAgeUpCreditPayload(adjustmentId),
-  });
-}
-/** The season invoice is reduced once, and the credit is finished. */
-const ageUpCreditOnInvoice = async () => {
-  expect([h.noteCents(), h.allocationCents()]).toEqual([[2_500], [2_500]]);
-  expect(await h.prisma.memberSubscriptionAgeUpAdjustment.findUniqueOrThrow({ where: { id: adjustmentId } })).toMatchObject({ status: "CREDITED_ON_INVOICE", xeroCreditNoteId: h.fake.snapshot().creditNotes[0]!.creditNoteID });
-};
-
 async function cancellationRequest() {
   await h.prisma.membershipCancellationRequest.create({ data: { id: `${P}-request`, requestedByMemberId: h.MEMBER, participants: { create: { id: `${P}-participant`, memberId: h.MEMBER } } } });
 }
-/** The season's 120 dollar charge, confirmed and not invoiced yet. */
-async function confirmedCharge() {
-  await linkedContact();
-  const subscriptionId = `${P}-subscription`;
-  await h.prisma.memberSubscription.create({ data: { id: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, status: "NOT_INVOICED" } });
-  const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
-  await h.prisma.membershipSubscriptionCharge.create({
-    data: {
-      id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "QUEUED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
-      annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END, recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30,
-      invoiceReference: `${P}-charge`, xeroAccountCode: "203", coverage: { create: { subscriptionId, memberId: h.MEMBER, memberName: "Una Swered" } },
-    },
-  });
-}
-const queueSubscriptionInvoice = async () => (await import("@/lib/xero-subscription-invoices")).enqueueMembershipSubscriptionChargeOperation(`${P}-charge`);
-
 const queueMembershipCancellation = () =>
   h.outbox.enqueueXeroMembershipCancellationCreditNoteOperation({ subscriptionId: `${P}-subscription`, requestId: `${P}-request`, participantId: `${P}-participant` });
 

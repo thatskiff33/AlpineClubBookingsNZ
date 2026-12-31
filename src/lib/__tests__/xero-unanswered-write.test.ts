@@ -121,6 +121,71 @@ describe("a create Xero never answered (ALP-1198)", () => {
       expect(await otherSendRetryRefusal(original)).toBeNull();
     });
 
+    const NOTE_1 = { xeroObjectType: "CREDIT_NOTE", xeroObjectId: "note-1", active: true, metadata: null };
+    const madeNote = { status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" };
+
+    it.each([
+      ["finished after this one was made", at(25), true],
+      ["finished before this one was made", at(15), false],
+    ])("MUTATION: an earlier send whose note stands settles a Retry of it only where it %s", async (_which, completedAt, settled) => {
+      const { original, last } = sent(ACCOUNT, {}, "400");
+      const refused = { ...last, lastErrorCode: "400" };
+      db.rows = [{ ...original, ...madeNote, completedAt }, refused];
+      db.links = [NOTE_1];
+      const answer = await otherSendRetryRefusal(refused);
+      if (settled) expect(answer).toContain("operation original");
+      else expect(answer).toBeNull();
+    });
+
+    it("MUTATION: a note that is made but not yet applied keeps the first send from making another", async () => {
+      const { original, last } = sent(ACCOUNT, {}, "400");
+      db.rows = [original, { ...last, ...madeNote, status: "PARTIAL" }];
+      db.links = [NOTE_1];
+      expect(await otherSendRetryRefusal(original)).toContain("operation last");
+    });
+
+    it("MUTATION: a card refund's note is not refused because a note under its key was made, which may be another refund's; a refund request's own is", async () => {
+      const refund = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 };
+      const refusalOf = (names: object) => {
+        const { original, last } = sent(NOTE, { ...refund, ...names }, "400");
+        db.rows = [{ ...original, requestPayload: { ...refund, ...names } }, { ...last, ...madeNote }];
+        db.links = [NOTE_1];
+        return otherSendRetryRefusal(db.rows[0] as never);
+      };
+      expect(await refusalOf({})).toBeNull();
+      expect(await refusalOf({ refundRequestId: "request_1" })).toContain("made by a later send");
+    });
+
+    describe("Retry all, where an older send of the note failed in doubt before such an ending had a code", () => {
+      const inDoubt = { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} } } };
+      const retryAll = async (kind: Record<string, unknown>, fields: object, over: object = {}, ...more: Array<Record<string, unknown>>) => {
+        const { original, last } = sent(kind, fields, "503");
+        const older = { ...original, ...inDoubt, requestPayload: { ...fields, creditNotes: [{}] }, ...over };
+        const refused = { ...last, lastErrorCode: "429", responsePayload: { response: { statusCode: 429, body: {} } } };
+        db.rows = [older, refused, ...more];
+        expect(await unansweredCreateRetryRefusal(refused as never, { unattended: false })).toBeNull();
+        return unansweredCreateRetryRefusal(refused as never, { unattended: true });
+      };
+      it.each(KINDS)("MUTATION: %s is left out, though the row shown says 429, and an officer may still retry it alone", async (_name, kind, fields) => {
+        expect(await retryAll(kind, fields)).toContain("operation original, which failed with an error of Xero's own");
+      });
+      it.each(KINDS)("MUTATION: %s goes where that send was refused, or never went out", async (_name, kind, fields) => {
+        expect(await retryAll(kind, fields, { lastErrorCode: "400", responsePayload: { response: { statusCode: 400, body: {} } } })).toBeNull();
+        expect(await retryAll(kind, fields, { requestPayload: fields })).toBeNull();
+      });
+      it("MUTATION: another refund's send in doubt does not stop this one", async () => {
+        const task = (id: string) => ({ queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000, reviewTaskId: id });
+        const other = unanswered("other", { ...NOTE, ...inDoubt, correlationKey: "queued:1", requestPayload: { ...task("b"), creditNotes: [{}] } });
+        expect(await retryAll(NOTE, task("a"), { lastErrorCode: "400", responsePayload: { response: { statusCode: 400, body: {} } } }, other)).toBeNull();
+      });
+      it("MUTATION: once the officer has resolved that send, only a note sized from the payment goes on, and counts it", async () => {
+        const { original, last } = sent(NOTE, { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 }, "503");
+        const refused = { ...last, lastErrorCode: "429" };
+        db.rows = [{ ...original, ...inDoubt, requestPayload: { ...(original.requestPayload as object), creditNotes: [{}] }, manuallyResolvedAt: at(30) }, refused];
+        expect(await unansweredCreateRetryRefusal(refused as never, { unattended: true })).toBeNull();
+      });
+    });
+
     it("MUTATION: a later send that made the note but not its allocation may be retried, once the first is resolved", async () => {
       const { original, last } = sent(ACCOUNT, {}, XERO_WRITE_UNANSWERED_ERROR_CODE);
       const made = { ...last, status: "PARTIAL" as const, lastErrorCode: null, xeroObjectId: "note-1" };
@@ -210,6 +275,10 @@ describe("a create Xero never answered (ALP-1198)", () => {
     const before = (statusCode: number) => ({ ...held, lastErrorCode: String(statusCode), requestPayload: { invoices: [{}] }, responsePayload: { response: { statusCode, body: {} } }, replayable: true });
     expect(unansweredInvoiceResolveRefusal(before(503))).toContain("cannot be marked resolved");
     expect(unansweredInvoiceResolveRefusal(before(400))).toBeNull();
+    // A subscription's row stores only its queue type, whatever it sent. A group's stores its request, so one that has none was never sent.
+    const unstored = unansweredInvoiceResolveRefusal({ ...before(503), requestPayload: { queueType: "SUBSCRIPTION_INVOICE" } });
+    if (localModel === "GroupBookingSettlement") expect(unstored).toBeNull();
+    else expect(unstored).toContain("cannot be marked resolved");
   });
 
   it("MUTATION: a booking invoice whose row names what Xero made holds no copy and may go with Retry all, once the document itself is what failed (ALP-1270)", async () => {

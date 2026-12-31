@@ -110,6 +110,32 @@ describe("getFailedXeroOperationOverview", () => {
       linked();
       expect(await active(othersRetry, other, first)).toEqual(["first"]);
     });
+    it("MUTATION: a first send that comes back with its note after its Retry was refused leaves nothing to deal with", async () => {
+      linked();
+      const back = note("first", 1, { status: "SUCCEEDED", xeroObjectId: "note-1", completedAt: at(3) });
+      expect(await active(last({ lastErrorCode: "400" }), back)).toEqual([]);
+      // Its note went under a key of its own, and the Retry names it.
+      expect(await active(last({ lastErrorCode: "400" }), { ...back, correlationKey: null })).toEqual([]);
+    });
+    it("MUTATION: a refund's note made earlier does not hide a refund that failed later and only shares its key; a change's own note, whose key is its alone, does", async () => {
+      linked();
+      const refund = { queueType: "REFUND_CREDIT_NOTE", requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 }, correlationKey: "total:5000" };
+      const made = { status: "SUCCEEDED", xeroObjectId: "note-1", completedAt: at(2) };
+      const later = note("later", 3, { ...refund, lastErrorCode: "400" });
+      expect(await active(later, note("earlier", 1, { ...refund, ...made }))).toEqual(["later"]);
+      expect(await active(later, note("earlier", 1, { ...refund, ...made, completedAt: at(4) }))).toEqual([]);
+      const change = { localModel: "BookingModification", localId: "edit_1", queueType: "MODIFICATION_CREDIT_NOTE", correlationKey: "edit:1" };
+      expect(await active(note("later", 3, change), note("earlier", 1, { ...change, ...made }))).toEqual([]);
+    });
+    it("MUTATION: a Retry of a Retry whose rows are no longer in the list is traced back to the first, and a send under the first one's key settles it", async () => {
+      linked();
+      const gone = { status: "CANCELLED" };
+      const second = note("second", 2, { ...gone, requestPayload: { retryOfOperationId: "first" } });
+      const third = note("third", 3, { lastErrorCode: "400", requestPayload: { retryOfOperationId: "second" } });
+      const again = note("again", 4, { status: "SUCCEEDED", xeroObjectId: "note-1", correlationKey: "note:first" });
+      expect(await active(third, second, note("first", 1, gone))).toEqual(["third"]);
+      expect(await active(again, third, second, note("first", 1, gone))).toEqual([]);
+    });
     it("another refund's note on the same payment is still to be dealt with", async () => {
       expect(await active(note("other", 1, { lastErrorCode: "400" }), last({ manuallyResolvedAt: at(3) }), first)).toEqual(["other"]);
     });

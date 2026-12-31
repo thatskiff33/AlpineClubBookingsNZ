@@ -257,7 +257,7 @@ async function handResolvedRetryGroups(paymentId: string, liveNoteIds: ReadonlyS
   const rows =
     (await db.xeroSyncOperation.findMany({
       where: paymentRefundNoteCreateRowsWhere(paymentId),
-      select: { id: true, correlationKey: true, requestPayload: true, xeroObjectId: true },
+      select: { id: true, createdAt: true, correlationKey: true, requestPayload: true, xeroObjectId: true },
     })) ?? [];
   const groupOf = refundNoteRetryGroups(rows);
   const counted = new Set(rows.flatMap((row) => (row.xeroObjectId && liveNoteIds.has(row.xeroObjectId) ? [groupOf.get(row.id)!] : [])));
