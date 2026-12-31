@@ -6,7 +6,9 @@ import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { DraftReviewRequest } from "@/components/draft-review-request";
 import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
+import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 
 interface ConfirmDraftButtonProps {
   bookingId: string;
@@ -19,6 +21,8 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [errorAttention, setErrorAttention] = useState(0);
+  /** The nights with no adult the route asked about (`INV-HOST-058`). */
+  const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
 
   async function handleConfirm() {
     setConfirming(true);
@@ -33,6 +37,11 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
       router.refresh();
       return;
     }
+    const childNights = uncoveredChildrenAsked(reply.status, reply.body);
+    if (childNights) {
+      setUncovered(childNights);
+      return;
+    }
     setError(reply.message);
     setErrorAttention((value) => value + 1);
   }
@@ -42,6 +51,11 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
       <CardHeader>
         <CardTitle headingLevel={2}>Confirm Booking</CardTitle>
       </CardHeader>
+      {uncovered ? (
+        <CardContent>
+          <DraftReviewRequest bookingId={bookingId} audience={audience} childNights={uncovered} />
+        </CardContent>
+      ) : (
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
           This is a saved draft with no charge. Click below to confirm your booking.
@@ -55,6 +69,7 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
           {confirming ? "Confirming..." : "Confirm Booking"}
         </Button>
       </CardContent>
+      )}
     </Card>
   );
 }

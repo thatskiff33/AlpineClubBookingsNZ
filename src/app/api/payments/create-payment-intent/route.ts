@@ -64,7 +64,7 @@ import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -75,6 +75,7 @@ import {
   PaymentIntentCapacityError,
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
+  refuseUndecidedDraft,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
 
@@ -268,14 +269,8 @@ export async function POST(request: NextRequest) {
                 throw new PaymentIntentConflictError();
               }
 
-              // #2266: the review invariant, CHECKED, not just stated — a
-              // review-flagged booking is created in (or edit-parked to)
-              // AWAITING_REVIEW, or left a DRAFT when a guest leaves a full
-              // lodge (ALP-1276), so a DRAFT with an unresolved review must
-              // never advance. Fail closed on any non-APPROVED review state.
-              if (openReviewBlocksNewPayment(freshBooking)) {
-                throw new PaymentIntentReviewPendingError();
-              }
+              // #2266, `INV-HOST-058`: no open review, and no child's night that needs one.
+              await refuseUndecidedDraft(tx, freshBooking, format);
 
               const capacity = await checkCapacityForGuestRanges(
                 bookingLodgeId,
@@ -862,7 +857,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
-    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(OPEN_REVIEW_BLOCKS_PAYMENT_BODY, { status: 409 });
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.

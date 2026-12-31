@@ -64,12 +64,13 @@ export function alertAdminsOfNewBooking(
 }
 
 /**
- * The same email when a member accepts a waitlist offer for a party an officer
- * must review: officers were last told when it joined, perhaps weeks ago, and a
- * night that has passed can be what left it without an adult.
+ * The same email when a booking made earlier comes to need an officer's review: a
+ * member accepts a waitlist offer, sends a draft to an officer, or a hold is due and
+ * a child has a night with no adult. Officers were last told when it was made, if
+ * at all.
  * Never throws, for the reason at the top of this file.
  */
-export async function alertAdminsOfWaitlistAcceptToReview(bookingId: string, format: ClubFormat): Promise<void> {
+export async function alertAdminsOfBookingToReview(bookingId: string, format: ClubFormat): Promise<void> {
   try {
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -77,6 +78,6 @@ export async function alertAdminsOfWaitlistAcceptToReview(bookingId: string, for
     });
     if (booking) alertAdminsOfNewBooking(bookingOwner(booking).member, booking, format);
   } catch (err) {
-    logger.error({ err, bookingId }, "Failed to read a waitlist booking for its review alert");
+    logger.error({ err, bookingId }, "Failed to read a booking for its review alert");
   }
 }

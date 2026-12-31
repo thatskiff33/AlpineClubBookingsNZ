@@ -21,6 +21,8 @@ import {
   isSupersededChargeNotSettled,
   SUPERSEDED_CHARGE_NOT_SETTLED_MESSAGE,
 } from "@/lib/payment-recovery-contract";
+import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question";
+import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import { useClubFormat } from "@/components/club-format-provider";
 import {
   confirmPendingGuestsRefusalSentence,
@@ -162,6 +164,10 @@ export function ConfirmPendingGuestsButton({
   // confirmation would actually send the member a confirmation email.
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
 
+  // `INV-HOST-058`: the nights with no adult the route asked about, and why they are alright.
+  const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
+  const [reason, setReason] = useState("");
+
   // Mirror the server's branch order: a zero-dollar booking is confirmed at no
   // charge regardless of a card on file; otherwise a saved card is charged, and
   // without one the booking moves to payment-owed.
@@ -210,9 +216,10 @@ export function ConfirmPendingGuestsButton({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            notifyMember !== undefined ? { notifyMember } : {}
-          ),
+          body: JSON.stringify({
+            ...(notifyMember !== undefined ? { notifyMember } : {}),
+            ...(uncovered ? { adultSupervisionReason: reason.trim() } : {}),
+          }),
         }
       );
 
@@ -227,6 +234,12 @@ export function ConfirmPendingGuestsButton({
       }
 
       const data = await res.json().catch(() => ({}));
+      const childNights = uncoveredChildrenAsked(res.status, data);
+      if (childNights) {
+        setUncovered(childNights);
+        setConfirming(false);
+        return;
+      }
       // #5681: read before the guards below narrow `data` to their own shapes.
       const held: unknown = data.notifyChoiceHeld;
       if (isCancelledRefundRecovery(data)) {
@@ -341,14 +354,25 @@ export function ConfirmPendingGuestsButton({
             ) : undefined
           }
         />
+        {uncovered && !paymentRecoveryKind ? (
+          <UncoveredNightsQuestion
+            id={`confirm-pending-guests-${bookingId}`}
+            childNights={uncovered}
+            explanation="You can still confirm this booking. Say why it is alright, then confirm again. Your reason and your name are recorded against the booking, and the member can read this reason."
+            reasonLabel="Reason"
+            reason={reason}
+            onReasonChange={setReason}
+            disabled={confirming}
+          />
+        ) : null}
         {!paymentRecoveryKind ? (
           <ViewOnlyActionButton
             canEdit={canEdit}
             describeReason={false}
             onClick={handleConfirm}
-            disabled={confirming}
+            disabled={confirming || (uncovered !== null && !reason.trim())}
           >
-            {confirming ? "Confirming..." : "Confirm pending guests"}
+            {confirming ? "Confirming..." : uncovered ? "Record the reason and confirm" : "Confirm pending guests"}
           </ViewOnlyActionButton>
         ) : null}
       </CardContent>

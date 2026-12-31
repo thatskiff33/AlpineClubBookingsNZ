@@ -3,7 +3,10 @@
 // moved verbatim from that route to keep it under its size ceiling (#5145).
 import { NextResponse } from "next/server";
 
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { judgeAtConfirm, memberConfirmQuestion } from "@/lib/adult-supervision-confirm";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import type { ClubDateFormat } from "@/lib/club-time";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 
 export class PaymentIntentCapacityError extends Error {
@@ -37,10 +40,27 @@ export class CreditElectionIntentConflictError extends Error {}
  * rule is a child-safety gate, so the pay door checks it too.
  */
 export class PaymentIntentReviewPendingError extends Error {
-  constructor() {
-    super(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
+  /** `body` is what the 409 answers: an open review, or the nights that need one. */
+  constructor(readonly body: { error: string; code: string } = OPEN_REVIEW_BLOCKS_PAYMENT_BODY) {
+    super(body.error);
     this.name = "PaymentIntentReviewPendingError";
   }
+}
+
+/**
+ * The DRAFT arm's review question, before any credit is spent or card payment made:
+ * a review still open (#2266, fail closed on any non-APPROVED state: a DRAFT left by
+ * a guest leaving a full lodge can carry one, ALP-1276), or a child's night with no
+ * agreed adult that no officer has decided (`INV-HOST-058`).
+ */
+export async function refuseUndecidedDraft(
+  tx: Parameters<typeof judgeAtConfirm>[0],
+  draft: Parameters<typeof judgeAtConfirm>[1],
+  format: ClubDateFormat,
+): Promise<void> {
+  if (openReviewBlocksNewPayment(draft)) throw new PaymentIntentReviewPendingError();
+  const gap = await judgeAtConfirm(tx, draft);
+  if (gap) throw new PaymentIntentReviewPendingError(memberConfirmQuestion(gap, format));
 }
 
 /**

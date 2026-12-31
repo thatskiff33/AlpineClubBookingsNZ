@@ -10,6 +10,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 
+import { adultSupervisionReasonSchema } from "@/lib/adult-supervision-confirm";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
@@ -25,6 +26,9 @@ export const confirmPendingGuestsSchema = z.object({
   // false suppresses the confirmation email (only sent on the zero-amount and
   // charged-card outcomes). A non-boolean value is rejected with 400.
   notifyMember: z.boolean().optional(),
+  // `INV-HOST-058`: why a child may stay a night with no adult. Sent only after a
+  // 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` named the nights; the member can read it.
+  adultSupervisionReason: adultSupervisionReasonSchema,
 });
 
 /** This 409 carries dates alone; the ONE definition supplies them (#2930). */
@@ -120,7 +124,8 @@ export function requestBedsAlreadyHeld(
 
 /**
  * The 409 body for a refusal a locked branch returned: its error, plus the
- * `code`, `overbookDates` and `blockedNights` it carries when it carries them.
+ * `code`, `overbookDates`, `blockedNights` and children's nights it carries when it
+ * carries them.
  * `error` is optional in the type only: the callers' `"error" in` guard leaves
  * the success member in TypeScript's normalised union with `error?: undefined`,
  * exactly as the inline body this replaced read it.
@@ -130,6 +135,8 @@ export function lockedClaimRefusalBody(refusal: {
   code?: string;
   overbookDates?: string[];
   blockedNights?: string[];
+  details?: string;
+  adultSupervision?: object;
 }) {
   return {
     error: refusal.error,
@@ -139,6 +146,9 @@ export function lockedClaimRefusalBody(refusal: {
       : {}),
     ...("blockedNights" in refusal
       ? { blockedNights: refusal.blockedNights }
+      : {}),
+    ...("adultSupervision" in refusal
+      ? { details: refusal.details, adultSupervision: refusal.adultSupervision }
       : {}),
   };
 }
