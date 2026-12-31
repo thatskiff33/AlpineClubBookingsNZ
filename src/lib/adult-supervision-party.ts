@@ -26,6 +26,7 @@ import {
 } from "@/lib/adult-supervision";
 import {
   childNightsInBoth,
+  sameChildNights,
   supervisionEvidence,
   type AdultSupervisionEvidence,
 } from "@/lib/adult-supervision-evidence";
@@ -248,10 +249,7 @@ export async function writeOtherHalfReviews(
 ): Promise<NewlyBlockedBooking[]> {
   const blocked: NewlyBlockedBooking[] = [];
   for (const { booking, change } of otherHalves) {
-    const unchanged =
-      JSON.stringify(change.before.map(({ guestId, nights }) => [guestId, nights])) ===
-      JSON.stringify(change.after.map(({ guestId, nights }) => [guestId, nights]));
-    if (unchanged) continue;
+    if (sameChildNights(change.before, change.after)) continue;
     // Whoever makes the change was not shown this half's nights, so an officer's
     // change never approves them: it is always judged as a member's.
     const update = resolveModifyReviewUpdate({ booking, role: "USER", actorId, change, format, door: OTHER_HALF_DOOR });

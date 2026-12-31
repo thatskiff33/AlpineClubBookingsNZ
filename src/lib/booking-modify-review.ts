@@ -16,6 +16,7 @@ import {
   decidedChildNights,
   joinChildNights,
   parseSupervisionEvidence,
+  sameChildNights,
   supervisionEvidence,
   supervisionEvidenceJson,
   type AdultSupervisionEvidence,
@@ -86,9 +87,6 @@ const CLEARED: SupervisionReviewUpdate = Object.freeze({
   adultSupervisionEvidence: null,
   parkForReview: false,
 });
-
-const sameChildNights = (a: readonly ChildNights[], b: readonly ChildNights[]) =>
-  JSON.stringify(joinChildNights(a)) === JSON.stringify(joinChildNights(b));
 
 type JudgedChange = Pick<
   SupervisionChange,

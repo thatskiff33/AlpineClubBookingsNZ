@@ -433,7 +433,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
 
     fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
     await waitFor(() =>
-      expect(errorBox()).toHaveTextContent("Please add a reason for booking"),
+      expect(errorBox()).toHaveTextContent("Please say why no adult is staying with a child"),
     );
     await expectRecoveryAlertToHoldFocus(errorBox());
     // The box is about this field now, so the field points at it.
@@ -461,7 +461,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
 
     fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
     await waitFor(() =>
-      expect(errorBox()).toHaveTextContent("Please add a reason for booking"),
+      expect(errorBox()).toHaveTextContent("Please say why no adult is staying with a child"),
     );
     expect(reason).toHaveAttribute("aria-describedby", BOOKING_WIZARD_ERROR_ID);
 

@@ -166,7 +166,7 @@ type ReviewGate = {
 };
 
 /**
- * F27 / #1372 + #1422. A booking left with only under-18 guests (no adult) is
+ * F27 / #1372 + #1422. A booking left with a child's night no adult covers is
  * flagged for admin review and KEPT in its PAID status — never parked to
  * AWAITING_REVIEW, so the captured-money invariant (#1100) holds. While that
  * admin review is still PENDING the booking must be BLOCKED from lodge check-in

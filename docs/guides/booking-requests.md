@@ -7,8 +7,8 @@ Audience: Operator
 A four-tab console for the requests that need an officer's decision before they
 become (or change) a booking:
 
-- **Approvals** — new bookings flagged for review (for example minors booked
-  without an adult).
+- **Approvals** — new bookings flagged for review (for example a child
+  with a night no adult covers).
 - **Changes** — change requests on bookings whose dates are locked (same-day or
   past nights).
 - **Policy Exceptions** — members asking to be let past a booking rule (a
@@ -120,7 +120,7 @@ then Save or Cancel.
      before this was fixed, by accepting a waitlist offer with the review still
      open (before the same fix, or a free stay now), when an organiser's unpaid group payment was released, when the only
      adult took themselves off, or declined, while the lodge was full, or when a member saved a
-     draft with no adult while the lodge was full. The card says
+     draft with a child's night no adult covers while the lodge was full. The card says
      **No beds are held for this booking.** when that is so. It cannot
      be paid by the member until you decide; an officer can still record a
      payment already received, once the lodge has room. A `DRAFT` that is not paid is removed
@@ -760,7 +760,7 @@ being refused. Those asks land here.
 4. Open **Show the guests** before you decide. Approving puts that exact party
    on the booking, and the card's guest count cannot tell you that one of them
    is a member from outside the requester's family (they still have to be asked,
-   or the add is refused), or that the party is minors with no adult (which still
+   or the add is refused), or that a child has a night with no adult (which still
    goes to a child-safety review, and still blocks check-in until somebody
    clears it). If the list will not load, do not approve — try again.
 5. Click **Decide this request**. There are **two note fields**, and each one says

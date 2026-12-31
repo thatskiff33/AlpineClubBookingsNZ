@@ -14,6 +14,10 @@
   shown the nights and asked for a reason instead of being approved silently. The
   older date change now checks too.
 
+  The officers' email about a paid booking kept from check-in now says a child has a
+  night with no adult, not that the booking has only under-18 guests. A club that
+  has rewritten that email keeps its own wording.
+
   Bookings already made are not re-opened. An adult on another booking does not
   count for children yet. The settings file for hosting gains a last column,
   `childrenWithoutAdult`; files without it still import and leave the choice alone.

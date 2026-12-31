@@ -272,8 +272,8 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultBody": "Member Delete Request Rejected\n\nHi {{requesterName}},\n\nThe hard-delete request for {{memberName}} was not approved.\n\nReason:\n{{reason}}\n\n{{reviewNoteLine}}Open Member: {{reviewUrl}}\n\n{{CLUB_NAME}} — {{SUPPORT_EMAIL}}"
   },
   "admin-minors-review": {
-    "defaultSubject": "Review required: booking has only under-18 guests ({{memberName}})",
-    "defaultBody": "Booking Review Required\n\nA paid booking was edited and now has only under-18 guests. It is blocked from lodge check-in until an admin reviews it.\n\n{{reviewReason}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nReview Bookings: {{BASE_URL}}" + adminHref("bookings")
+    "defaultSubject": "Review required: a child has a night with no adult ({{memberName}})",
+    "defaultBody": "Booking Review Required\n\nA paid booking changed and a child on it now has a night with no adult who has agreed to come. It is blocked from lodge check-in until an admin reviews it.\n\n{{reviewReason}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nReview Bookings: {{BASE_URL}}" + adminHref("bookings")
   },
   "admin-owner-substitution": {
     "defaultSubject": "Owner substitution — reconcile Xero contact for booking request {{requestId}}",

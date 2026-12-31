@@ -59,6 +59,11 @@ function filterChildNights(from: readonly ChildNights[], other: readonly ChildNi
   );
 }
 
+/** Whether two lists hold the same nights for the same children, in any order. */
+export function sameChildNights(a: readonly ChildNights[], b: readonly ChildNights[]): boolean {
+  return JSON.stringify(joinChildNights(a)) === JSON.stringify(joinChildNights(b));
+}
+
 /** The child-nights of `from` that are not in `other`. */
 export function childNightsExcept(from: readonly ChildNights[], other: readonly ChildNights[]): ChildNights[] {
   return filterChildNights(from, other, false);

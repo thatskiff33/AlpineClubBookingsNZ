@@ -406,7 +406,7 @@ export class BookingPromoError extends Error {
 export class BookingReviewJustificationRequiredError extends Error {
   constructor() {
     super(
-      "A reason is required when booking minors without an adult guest. Please explain so an admin can review."
+      "A child on this booking would stay a night with no adult who has agreed to come. Please say why so an admin can review it."
     );
     this.name = "BookingReviewJustificationRequiredError";
   }
