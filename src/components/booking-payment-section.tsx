@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { type BookingPaymentMode } from "@/lib/booking-payment-flow";
 import BookingPaymentWrapper from "@/components/stripe/BookingPaymentWrapper";
@@ -38,7 +38,13 @@ export function BookingPaymentSection({
   /** #4300: an earlier payment is going back to the card, said above the question. */
   const [goingBack, setGoingBack] = useState(false);
   const [covered, setCovered] = useState("");
-  useEffect(() => setUncovered(null), [consentKey]);
+  // A draft goes back to its button: only a press moves it on to payment.
+  const dropQuestion = useEffectEvent(() => {
+    if (!uncovered) return;
+    setUncovered(null);
+    setIsOpen(showOnMount);
+  });
+  useEffect(() => dropQuestion(), [consentKey]);
   /** The payer pressed Continue; a section that opens with the page never takes focus. */
   const [pressed, setPressed] = useState(false);
   // ALP-569: a payer back from a redirect method is not asked to continue

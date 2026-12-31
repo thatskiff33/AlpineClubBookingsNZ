@@ -853,6 +853,8 @@ describe("consent columns have exactly one writer", () => {
       "the booking page reads the viewer's own consent row for the card, and the responders for the badges",
     "src/app/(authenticated)/bookings/[id]/_lib/booking-detail-editor-data.ts":
       "the booking page reads every row's consent for the edit panel's badges",
+    "src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx":
+      "drops a question about a child's nights when who has agreed to come changes (ALP-1385); writes nothing",
     "src/app/(authenticated)/bookings/[id]/_components/booking-consent-cards.tsx":
       "the consent card renders the viewer's own answer-by deadline",
     "src/app/(authenticated)/bookings/consent/[guestId]/page.tsx":

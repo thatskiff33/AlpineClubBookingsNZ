@@ -32,7 +32,7 @@
   - automatic reasons labelled as the member's: 2 red (`review-reason-label.test.ts`)
   - a lost consent claim settling the review anyway: 1 red (the consent route's `route.test.ts`)
   - fifth review's fixes. Which card a hold shows (`booking-hold-pay-card.test.tsx`): picked by status alone, 6 red; no payment card for a hold with no non-members left, 8 red; an organiser-settled place offered payment, 1 red; one with nothing to pay offered payment, 2 red; any hold offered the save-card form, 8 red; credit left off the amount, 1 red
-  - the page's key: nights not sorted, 1 red; guests not sorted, 1 red; consent put in it, 1 red. A question kept when consent changes: 2 red at the payment step, 2 red at the confirm step
+  - the page's key: nights not sorted, 1 red; guests not sorted, 1 red; consent put in it, 1 red. A question kept when consent changes: 2 red at the payment step, 1 red at the confirm step; a priced draft going back into payment without a press, 1 red
   - an earlier payment going back not said: 2 red at the pay route for the nights, 1 red each for an open review on a hold and on any other booking, 1 red each in the wrapper and the section
   - the officers' email sent about a paid booking: 7 red, and 1 red on PostgreSQL; the beds sentence chosen by cause first: 1 red (`booking-review-waiting-notice.test.ts`)
   - the approval email asking for a card on a hold that is paid now: 2 red; a saved card read as payment arranged: 1 red (`booking-review-approved-notice.test.ts`)
