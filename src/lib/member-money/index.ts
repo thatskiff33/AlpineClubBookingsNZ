@@ -67,3 +67,5 @@ export { readSubscriptionHeldCents } from "./internal/subscription-receipt-read"
 export { planJoiningFee, planSubscriptionCharge, planSubscriptionReceipt, planSubscriptionReduction, type SubscriptionChargeFacts } from "./internal/subscription-charges";
 // #4519 (M7): the owner-run, read-only comparison of every subscription charge with its journal.
 export { readSubscriptionCensus, type SubscriptionCensus, type SubscriptionCensusFault, type SubscriptionCensusNote } from "./internal/subscription-census";
+/** ALP-1230: how a hand-back marked paid went, for the officer comparing refunds with the bank (read-only). */
+export { readHandBackPaidAccounts } from "./internal/hand-backs";

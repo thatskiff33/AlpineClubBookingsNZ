@@ -26,7 +26,7 @@ import { CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE } from "
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { readHandBackPaidAccounts } from "@/lib/member-money";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { readRefundNotesBesideFailures } from "./note-only-beside-rows";
 
@@ -50,7 +50,7 @@ export async function readRefundsOnRecord(
   // whether the money went, dismissed ones too: then it did not.
   const askedAgain = new Set(everyTask.flatMap((task) => readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []));
   const tasks = everyTask.filter((task) => task.status !== "DISMISSED" && !askedAgain.has(task.id));
-  const paidAs = await readPaidAs(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
+  const paidAs = await readHandBackPaidAccounts(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
   const credits = await db.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true } });
   const cards = await db.paymentRefund.findMany({ where: { paymentId, status: { notIn: [...EXCLUDED_LEDGER_REFUND_STATUSES] } }, select: { amountCents: true, createdAt: true, stripeCreatedAt: true } });
   const about = new Set(aboutNoteIds);
@@ -58,7 +58,7 @@ export async function readRefundsOnRecord(
   const add = (how: RefundOnRecord["how"], cents: number | null, at: Date | null, creditNoteNumber: string | null = null) => {
     if ((cents ?? 0) > 0) listed.push({ how, cents: cents!, at: at?.toISOString() ?? null, creditNoteNumber, sort: at?.getTime() ?? 0 });
   };
-  for (const task of tasks) add(task.status === "OPEN" ? "to-pay" : (paidAs.get(task.id) ?? "by-hand"), task.amountCents, task.status === "OPEN" ? task.createdAt : (task.completedAt ?? task.createdAt));
+  for (const task of tasks) add(task.status === "OPEN" ? "to-pay" : paidHow(paidAs.get(task.id)), task.amountCents, task.status === "OPEN" ? task.createdAt : (task.completedAt ?? task.createdAt));
   for (const credit of credits) add("credit", credit.amountCents, credit.createdAt);
   for (const card of cards) add("card", card.amountCents, card.stripeCreatedAt ?? card.createdAt);
   const raisedAt = [...tasks, ...credits, ...cards.map((card) => ({ createdAt: card.stripeCreatedAt ?? card.createdAt }))].map(({ createdAt }) => createdAt.getTime());
@@ -78,13 +78,4 @@ export async function readRefundsOnRecord(
   ];
 }
 
-/** How each completed hand-back was paid, from its payment in the member money journal. Absent where the journal has none. */
-async function readPaidAs(db: Tx, taskIds: readonly string[]): Promise<Map<string, "bank" | "cash">> {
-  const taskOf = new Map(taskIds.map((id) => [memberMoneyEventKeys.handBackPaid(id) as string, id]));
-  if (taskOf.size === 0) return new Map();
-  const lines = await db.memberMoneyLine.findMany({
-    where: { account: { in: ["BANK", "CASH"] }, side: "CREDIT", journal: { event: { eventKey: { in: [...taskOf.keys()] } } } },
-    select: { account: true, journal: { select: { event: { select: { eventKey: true } } } } },
-  });
-  return new Map(lines.map(({ account, journal }) => [taskOf.get(journal.event.eventKey)!, account === "CASH" ? "cash" : "bank"] as const));
-}
+const paidHow = (account: "BANK" | "CASH" | undefined): RefundOnRecord["how"] => (account === "CASH" ? "cash" : account === "BANK" ? "bank" : "by-hand");

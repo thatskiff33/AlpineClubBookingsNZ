@@ -40,6 +40,10 @@ const ALLOWED: Record<string, string> = {
  * SQL function — so a general module cannot grow a journal access unreviewed.
  */
 const READERS: Record<string, { reason: string; importOnly: boolean }> = {
+  "src/lib/xero-inbound/refunds-on-record.ts": {
+    reason: "the list an officer compares with the bank says whether a hand-back marked paid went by bank or in cash (ALP-1230, read-only)",
+    importOnly: true,
+  },
   "scripts/member-money-refund-reservations.ts": {
     reason: "the owner's dry-run-first refund census; its reconcile, release and repair each post from their own module",
     importOnly: false,

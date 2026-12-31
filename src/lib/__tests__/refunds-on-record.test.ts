@@ -6,13 +6,13 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ notes: vi.fn(), recounted: vi.fn() }));
+const mocks = vi.hoisted(() => ({ notes: vi.fn(), recounted: vi.fn(), paidAccounts: vi.fn() }));
+vi.mock("@/lib/member-money", () => ({ readHandBackPaidAccounts: mocks.paidAccounts }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", () => ({ readRefundNotesBesideFailures: mocks.notes }));
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: mocks.recounted }));
 
 import { BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY } from "@/lib/bank-refund-void-follow-up-copy";
-import { memberMoneyEventKeys } from "@/lib/member-money";
 import { readRefundsOnRecord } from "@/lib/xero-inbound/refunds-on-record";
 
 const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
@@ -24,13 +24,11 @@ let stored: number;
 let tasks: ReturnType<typeof task>[];
 let credits: Array<{ amountCents: number; createdAt: Date }>;
 let cards: Array<{ amountCents: number; createdAt: Date; stripeCreatedAt: Date | null }>;
-let paidLines: Array<{ account: "BANK" | "CASH"; taskId: string }>;
 const db = {
   payment: { findUniqueOrThrow: async () => ({ id: "payment-1", refundedAmountCents: stored }) },
   manualRefundTask: { findMany: async () => tasks },
   memberCredit: { findMany: async () => credits },
   paymentRefund: { findMany: async () => cards },
-  memberMoneyLine: { findMany: async () => paidLines.map(({ account, taskId }) => ({ account, journal: { event: { eventKey: memberMoneyEventKeys.handBackPaid(taskId) } } })) },
 } as never;
 const listed = async (aboutNoteIds: string[] = []) =>
   (await readRefundsOnRecord(db, { bookingId: "booking-1", paymentId: "payment-1", aboutNoteIds })).map(({ how, cents, at }) => [how, cents, at?.slice(8, 10) ?? null]);
@@ -40,7 +38,7 @@ beforeEach(() => {
   tasks = [];
   credits = [];
   cards = [];
-  paidLines = [];
+  mocks.paidAccounts.mockResolvedValue(new Map());
   mocks.notes.mockResolvedValue([]);
   mocks.recounted.mockResolvedValue({ correctionCents: 0 });
 });
@@ -48,7 +46,7 @@ beforeEach(() => {
 it("MUTATION: says how each went, oldest first: bank or cash by the journal, neither where it says nothing, credit, card, or not yet paid", async () => {
   stored = 11_000;
   tasks = [task("a", "COMPLETED", 1_000, 1), task("b", "COMPLETED", 2_000, 3), task("c", "COMPLETED", 3_000, 5), task("d", "OPEN", 9_000, 9)];
-  paidLines = [{ account: "BANK", taskId: "a" }, { account: "CASH", taskId: "b" }];
+  mocks.paidAccounts.mockResolvedValue(new Map([["a", "BANK"], ["b", "CASH"]]));
   credits = [{ amountCents: 4_000, createdAt: day(7) }];
   cards = [{ amountCents: 1_000, createdAt: day(20), stripeCreatedAt: day(8) }];
   await expect(listed()).resolves.toEqual([["bank", 1_000, "02"], ["cash", 2_000, "04"], ["by-hand", 3_000, "06"], ["credit", 4_000, "07"], ["card", 1_000, "08"], ["to-pay", 9_000, "09"]]);
