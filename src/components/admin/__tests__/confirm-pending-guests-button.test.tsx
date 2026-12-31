@@ -112,7 +112,7 @@ describe("ConfirmPendingGuestsButton", () => {
       Response.json({ code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", error: "Asked.", adultSupervision: { nights: ["2026-09-05"], children: [{ name: "Kid Example", nights: ["2026-09-05"] }] } }, { status: 409 }),
       Response.json({ success: true }),
     ];
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => replies.shift()!);
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => replies.shift()!);
     vi.stubGlobal("fetch", fetchMock);
     render(<ConfirmPendingGuestsButton bookingId="b1" hasSavedPaymentMethod={false} savedCardChargeCents={10000} />);
 

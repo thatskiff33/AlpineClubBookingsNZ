@@ -55,7 +55,6 @@ const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const NOW = day("2026-07-01");
 const FRI = "2026-09-04";
 const SAT = "2026-09-05";
-const SUN = "2026-09-06";
 const after = (iso: string) => new Date(day(iso).getTime() + 86_400_000).toISOString().slice(0, 10);
 /** The hold ran out yesterday, so the job acts on it now. */
 const HELD = { status: "PENDING", nonMemberHoldUntil: day("2026-06-30") } as const;

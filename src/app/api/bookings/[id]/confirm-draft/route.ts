@@ -7,7 +7,8 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { auth } from "@/lib/auth";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
+import type { ClubFormat } from "@/lib/club-format";
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
@@ -68,6 +69,92 @@ import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-c
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
+
+/** The answer for a refusal thrown inside the transaction, or null for anything unexpected. */
+function refusedConfirmResponse(err: unknown, bookingId: string): NextResponse | null {
+  // The draft's one transaction rolled back (INV-LOCK-006).
+  const contended = transactionContendedResponse(
+    err,
+    "Draft confirmation contended for the lock(1) budget",
+    { context: { bookingId } },
+  );
+  if (contended) return contended;
+  const hostingRetry = hostingCoverageParticipantRetryResponse(err);
+  if (hostingRetry) return hostingRetry;
+  // #2576 §6/§7/§9, and #2569's own refusal. All three are `ApiError`s thrown
+  // from inside the transaction, so the draft is untouched by the time they reach
+  // here; each gets the body its own audience needs.
+  if (err instanceof AdultMemberHostingRequiredError) {
+    return NextResponse.json(buildAdultMemberHostingRefusalBody(err.violation), {
+      status: 409,
+    });
+  }
+  if (err instanceof SameOwnerCoverageWouldBreakError) {
+    return NextResponse.json(buildSameOwnerCoverageRefusalBody(err), {
+      status: 409,
+    });
+  }
+  if (err instanceof SameOwnerCoverageOverrideRequiredError) {
+    return NextResponse.json(
+      buildSameOwnerCoverageOverrideRequiredBody(err),
+      { status: 409 },
+    );
+  }
+  // `INV-HOST-058`: the nights, so the page can ask for a reason.
+  if (err instanceof SupervisionReasonRequiredError) {
+    return NextResponse.json(err.question, { status: err.status });
+  }
+  // Below its subclasses above. A worded refusal that rolled the claim back
+  // (ALP-1087); anything else stays a 500, which the screen calls unconfirmed.
+  if (err instanceof ApiError) {
+    return NextResponse.json({ error: err.message }, { status: err.status });
+  }
+  return null;
+}
+
+type ConfirmedDraft = Prisma.BookingGetPayload<{
+  include: { guests: true; member: true; organisation: { select: { name: true; email: true } }; promoRedemptions: { include: { promoCode: true } } };
+}>;
+
+/** The confirmation email and the invoice, once a free draft's confirm has committed. */
+function tellAndInvoiceConfirmedDraft(booking: ConfirmedDraft, actorMemberId: string, format: ClubFormat): void {
+  // Fire-and-forget: confirmation email + Xero invoice
+  sendBookingConfirmedEmail(
+    { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
+    bookingOwner(booking).member.email,
+    bookingOwner(booking).member.firstName,
+    booking.checkIn,
+    booking.checkOut,
+    booking.guests.length,
+    0,
+    format,
+    {
+      lodgeId: booking.lodgeId,
+      ...bookingPromoEmailFields(booking),
+    }
+  ).catch((err) => logger.error({ err, bookingId: booking.id }, "Failed to send confirmation email for confirmed draft"));
+
+  // The admin alert for review-flagged bookings is sent once at creation
+  // time; no second alert when a flagged draft is confirmed.
+
+  void enqueueXeroBookingInvoiceOperation(booking.id, {
+    createdByMemberId: actorMemberId,
+    invoiceEmailDelivery: null,
+  })
+    .then(async (queuedInvoice) => {
+      if (!queuedInvoice.queueOperationId) {
+        return;
+      }
+
+      await kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 });
+    })
+    .catch((err) =>
+      logger.error(
+        { err, bookingId: booking.id },
+        "Failed to queue Xero invoice for confirmed draft"
+      )
+    );
+}
 
 export async function POST(
   request: NextRequest,
@@ -380,43 +467,8 @@ export async function POST(
     return "confirmed" as const;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
-    // The draft's one transaction rolled back (INV-LOCK-006).
-    const contended = transactionContendedResponse(
-      err,
-      "Draft confirmation contended for the lock(1) budget",
-      { context: { bookingId: id } },
-    );
-    if (contended) return contended;
-    const hostingRetry = hostingCoverageParticipantRetryResponse(err);
-    if (hostingRetry) return hostingRetry;
-    // #2576 §6/§7/§9, and #2569's own refusal. All three are `ApiError`s thrown
-    // from inside the transaction, so the draft is untouched by the time they reach
-    // here; each gets the body its own audience needs.
-    if (err instanceof AdultMemberHostingRequiredError) {
-      return NextResponse.json(buildAdultMemberHostingRefusalBody(err.violation), {
-        status: 409,
-      });
-    }
-    if (err instanceof SameOwnerCoverageWouldBreakError) {
-      return NextResponse.json(buildSameOwnerCoverageRefusalBody(err), {
-        status: 409,
-      });
-    }
-    if (err instanceof SameOwnerCoverageOverrideRequiredError) {
-      return NextResponse.json(
-        buildSameOwnerCoverageOverrideRequiredBody(err),
-        { status: 409 },
-      );
-    }
-    // `INV-HOST-058`: the nights, so the page can ask for a reason.
-    if (err instanceof SupervisionReasonRequiredError) {
-      return NextResponse.json(err.question, { status: err.status });
-    }
-    // Below its subclasses above. A worded refusal that rolled the claim back
-    // (ALP-1087); anything else stays a 500, which the screen calls unconfirmed.
-    if (err instanceof ApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
+    const refused = refusedConfirmResponse(err, id);
+    if (refused) return refused;
     throw err;
   }
 
@@ -435,42 +487,6 @@ export async function POST(
     });
   }
 
-  // Fire-and-forget: confirmation email + Xero invoice
-  sendBookingConfirmedEmail(
-    { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
-    bookingOwner(booking).member.email,
-    bookingOwner(booking).member.firstName,
-    booking.checkIn,
-    booking.checkOut,
-    booking.guests.length,
-    0,
-    format,
-    {
-      lodgeId: booking.lodgeId,
-      ...bookingPromoEmailFields(booking),
-    }
-  ).catch((err) => logger.error({ err, bookingId: id }, "Failed to send confirmation email for confirmed draft"));
-
-  // The admin alert for review-flagged bookings is sent once at creation
-  // time; no second alert when a flagged draft is confirmed.
-
-  void enqueueXeroBookingInvoiceOperation(id, {
-    createdByMemberId: session.user.id,
-    invoiceEmailDelivery: null,
-  })
-    .then(async (queuedInvoice) => {
-      if (!queuedInvoice.queueOperationId) {
-        return;
-      }
-
-      await kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 });
-    })
-    .catch((err) =>
-      logger.error(
-        { err, bookingId: id },
-        "Failed to queue Xero invoice for confirmed draft"
-      )
-    );
-
+  tellAndInvoiceConfirmedDraft(booking, session.user.id, format);
   return NextResponse.json({ success: true, status: BookingStatus.PAID });
 }
