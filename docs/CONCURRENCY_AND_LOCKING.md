@@ -10710,6 +10710,14 @@ makes every check it makes for any row. No new advisory key, tier or order
   (`PROCESSING`). It does so for a refund the app had matched by itself too. If either write loses, the whole
   delivery rolls back and Stripe's retry decides it again. The journal is posted
   again after those moves, in the same transaction.
+- **A refund a bank close had counted on failing later** (ALP-1286) is decided there
+  too, under the Payment row alone. A close takes that row before it writes its record
+  and names the refunds it counted, so it has either committed, and is read, or waits
+  and reads the refund as failed. It adds plain reads and no key, order or site
+  (`INV-LOCK-001` to `INV-LOCK-003`). The refunds one delivery reports failed are decided
+  in one order whatever Stripe's: the app's own, then those made by hand, then those an
+  officer named a debt for. Each reads the rows raised before it, so a debt is raised once
+  (`card-refund-failed-after-bank-close.realdb.test.ts`).
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A

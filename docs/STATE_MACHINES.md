@@ -7198,6 +7198,18 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        nothing is raised. While the row still waits for another
                        answer, the row itself owes that difference and its
                        words say so; INV-PAY-190)
+(none) -> DEAD        (ALP-1286, a hand-made refund a "Paid another way" close
+                       had counted on (countedAtClose, or by its amount where
+                       the close named none) failing later: what the bank left
+                       to it is owed again once, on the same
+                       card_refund_failed_later_<refund>, born dead, whether or
+                       not an officer has said what it was for. With it goes
+                       what an officer's answer names, each debt once. Off it
+                       comes what pays that part now: a refund an officer named
+                       the row for, or the app's own recorded since the close.
+                       No row at $0.00. Where the app's own is first recorded
+                       after this row is raised, the row stays, for a check, and
+                       that one failing too raises no second; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after
@@ -7366,7 +7378,8 @@ that debt to was: the close's bank transfer may
 already have paid it, so an officer checks it. A refund naming no booking of
 the payment (made in the Stripe dashboard, or a legacy group refund) is taken
 out of the refunded total, alerted with its Stripe id and audited, never
-re-sent. Two ways
+re-sent, unless an answer or a bank close had counted on it (`INV-PAY-190`): that
+is owed on a dead row of its own. Two ways
 in: the `refund.failed` webhook (and `refund.updated` / `charge.refund.updated`
 where subscribed), and the payments cron, which reads each card refund still
 recorded `pending` back from Stripe, least recently read first. The officers
