@@ -1402,9 +1402,9 @@ describe("markBookingPaymentSucceeded", () => {
         lodgeFull.deliver.mockClear();
         mocks.restoreCreditFromBooking.mockResolvedValue(0);
         mocks.refundPaymentTransactions.mockRejectedValue(new Error("Stripe is unavailable (503)"));
-        mocks.sendAdminPaymentFailureAlert.mockImplementation(async () => { expect(lodgeFull.deliver).not.toHaveBeenCalled(); });
         expect((await settle()).outcome).toBe("cancelled_refund_failed");
         expect(mocks.sendAdminPaymentFailureAlert).toHaveBeenCalledOnce();
+        expect(mocks.sendAdminPaymentFailureAlert.mock.invocationCallOrder[0]).toBeLessThan(lodgeFull.deliver.mock.invocationCallOrder[0]!);
         expect(lodgeFull.deliver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ bookingId: "booking-1", recorded: true }), CLUB_FORMAT_TEST);
       });
 
