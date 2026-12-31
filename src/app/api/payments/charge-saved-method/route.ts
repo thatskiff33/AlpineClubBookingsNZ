@@ -34,11 +34,8 @@ import { getClientIp } from "@/lib/rate-limit-http";
 import { BookingStatus } from "@prisma/client";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
-import { bookingHasCapacityOverride } from "@/lib/booking-status";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { reusableSavedPaymentMethodOnRow } from "@/lib/saved-payment-method";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import {
@@ -204,7 +201,7 @@ export async function POST(request: NextRequest) {
         await acquireLodgeCapacityLock(tx, lodgeId);
         const locked = await tx.booking.findUnique({
           where: { id: bookingId },
-          include: { guests: { include: { nights: true } }, payment: true },
+          include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
         });
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
@@ -231,28 +228,11 @@ export async function POST(request: NextRequest) {
         }
         // #101: below the card minimum, refused on the post-lock figure before the claim or attempt row.
         if (localChargeRefusal(format, savedCardChargeCents(locked)) instanceof BelowStripeMinimumError) return { refusal: BELOW_STRIPE_MINIMUM_ADMIN_BODY, status: 409 };
-        const capacity = await checkCapacityForGuestRanges(
-          lodgeId,
-          locked.checkIn,
-          locked.checkOut,
-          locked.guests,
-          bookingId,
-          tx
-        );
-        if (!capacity.available && !bookingHasCapacityOverride(locked)) {
+        if (!(await checkBedsForPayment(tx, lodgeId, locked)).mayPay) {
           return {
             error: "Lodge capacity is no longer available for this booking." as const,
             status: 409,
           };
-        }
-        if (!capacity.available) {
-          // Persisted capacity override (#1771): admitted above the ceiling by
-          // an admin, so do not 409 the charge — proceed. The downstream
-          // markBookingPaymentSucceeded re-check honours the same override.
-          logger.info(
-            { bookingId },
-            "Charging an over-capacity booking with a persisted capacity override (#1771); skipping the capacity block"
-          );
         }
         const claimed = await tx.booking.updateMany({
           where: { id: bookingId, status: BookingStatus.PENDING },

@@ -1,3 +1,4 @@
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
@@ -27,7 +28,6 @@ import {
   checkCapacityForGuestRanges,
 } from "@/lib/capacity";
 import {
-  bookingHasCapacityOverride,
   IMMEDIATE_PAYMENT_BOOKING_STATUSES,
 } from "@/lib/booking-status";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -250,6 +250,7 @@ export async function POST(request: NextRequest) {
                 guests: { include: { nights: true } }, // per-night sets (issue #713)
                 // #3750: a change fee recorded on the payment is owed too.
                 payment: { select: { changeFeeCents: true } },
+                originBookingRequest: { select: { id: true } },
               },
             });
 
@@ -324,26 +325,7 @@ export async function POST(request: NextRequest) {
                 throw new PaymentIntentReviewPendingError();
               }
 
-              const capacity = await checkCapacityForGuestRanges(
-                bookingLodgeId,
-                freshBooking.checkIn,
-                freshBooking.checkOut,
-                freshBooking.guests,
-                bookingId,
-                tx
-              );
-
-              if (!capacity.available && bookingHasCapacityOverride(freshBooking)) {
-                // Persisted capacity override (#1771): a released
-                // AWAITING_REVIEW booking CAN carry one, unlike a DRAFT. It was
-                // deliberately admitted above the ceiling, so settle it rather
-                // than refuse — the same carve-out every other settle path makes.
-                logger.info(
-                  { bookingId },
-                  "Paying an over-capacity booking with a persisted capacity override (#1771); skipping the capacity block"
-                );
-              }
-              if (!capacity.available && !bookingHasCapacityOverride(freshBooking)) {
+              if (!(await checkBedsForPayment(tx, bookingLodgeId, freshBooking)).mayPay) {
                 // Refuse honestly. Nothing has been charged and nothing has been
                 // consumed, so — unlike markBookingPaymentSucceeded, which is
                 // cleaning up after a real capture — there is no reason to

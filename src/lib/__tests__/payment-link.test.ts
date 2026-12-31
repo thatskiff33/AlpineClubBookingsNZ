@@ -1912,16 +1912,18 @@ describe("createPaymentIntentForPaymentLink", () => {
     expect(mockedFindOrCreateCustomer).not.toHaveBeenCalled();
   });
 
-  // #1771 — a booking deliberately admitted over the ceiling by an admin carries
-  // a persisted capacityOverriddenAt marker. The payment-link capacity re-check
-  // must NOT 409 it: the payment proceeds and a fresh intent is minted.
-  it("pays an over-capacity booking with a persisted capacity override instead of 409ing (#1771)", async () => {
+  // #1771, ALP-1288 — someone else was overbooked onto its nights, but its beds
+  // are its own, so the link takes the payment.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z"), capacityOverriddenByMemberId: "admin-1" }],
+    ["whose beds an officer is holding", { status: "PAYMENT_PENDING", adminCapacityHoldAt: new Date("2026-06-01T00:00:00.000Z") }],
+    ["holding its beds as an approved request", { status: "PENDING", originBookingRequest: { id: "request-1" } }],
+  ])("takes the payment on a full lodge for a booking %s", async (_which, keepsBeds) => {
     mockedFindUnique.mockResolvedValue(baseLink() as never);
     vi.mocked(prisma.booking.findUnique).mockResolvedValue(
       baseBooking({
         guests: [{ id: "guest-1" }],
-        capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z"),
-        capacityOverriddenByMemberId: "admin-1",
+        ...keepsBeds,
       }) as never
     );
     mockedCheckCapacity.mockResolvedValue({ available: false, minAvailable: -1, nightDetails: [] } as never);

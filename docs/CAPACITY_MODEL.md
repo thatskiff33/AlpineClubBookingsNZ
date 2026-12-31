@@ -158,6 +158,8 @@ no orphaned hold records survive a cancellation. Both hold and unhold write
 audit rows (`booking.admin_capacity_hold.*`). Admin Unhold checks the status,
 hold time and officer again as it clears the hold. If any changed or the booking
 was deleted after the read, it returns 409 and writes no release audit row.
+It takes the lodge's capacity lock first, because
+[a payment is let through on this hold](#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288).
 
 ## Imported paid future bookings (#5005)
 
@@ -720,7 +722,8 @@ Enforcement lives in `capacity.ts` (the `wholeLodgeHeld` flag) and
   modification service (date-change + shift), and `booking-modify-plan` (batch +
   modify) throw `WholeLodgeHoldBlockedError` on a confirmed override.
 - **Admin `allowOverbook` routes** — `force-confirm`,
-  `confirm-pending-guests` (both the $0 and charge branches), and `capacity-hold`
+  `confirm-pending-guests` (both the $0 and charge branches, except for an
+  approved request, which already holds its beds), and `capacity-hold`
   return a 409 `WHOLE_LODGE_HOLD_BLOCKED` (with `blockedNights`) **regardless of
   `allowOverbook`**, before any status advance or charge.
 - **Partner-shared admission** (`checkCapacityForPartnerSharedAdmission`) rejects
@@ -737,12 +740,10 @@ Enforcement lives in `capacity.ts` (the `wholeLodgeHeld` flag) and
   nightly fullness alert fires (#2681). Before that it had no hold handling at
   all, and a lodge under an exclusive whole-lodge hold never triggered a warning.
 
-**Pre-existing overridden settlements are NOT refused.** A booking deliberately
-admitted above the ceiling (`bookingHasCapacityOverride`) may later have a hold
-placed over its nights; its settlement paths (payment-reconciliation,
-cron-confirm-pending, switch-to-internet-banking, charge-saved-method,
-payment-link, xero-inbound invoice-paid-effects, group-settlement) still settle
-it. Per ADR-001 decision 1 (conflicts allowed, surfaced, manually resolved — no
+**A booking already in is NOT refused.** A booking let in above the ceiling, or
+one that holds its beds, may later have a hold placed over its nights;
+[every payment door](#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288)
+still settles it. Per ADR-001 decision 1 (conflicts allowed, surfaced, manually resolved — no
 auto-displacement) an already-admitted booking is not a new admission, so the
 hold does not retroactively block it; the booking officer resolves the conflict.
 
@@ -966,12 +967,9 @@ hold cron silently bumped the unstamped child, a partial-drop against an
 explicit admin overbook.
 
 **Read-sites** (honour it → settle/proceed instead of cancel/refund/409/bump):
-`markBookingPaymentSucceeded` (settlement), `createPaymentIntentForPaymentLink`,
-the non-member-hold cron (`cron-confirm-pending`), `charge-saved-method`,
-`switch-to-internet-banking`, the Internet Banking invoice-paid reconcile
-(`xero-inbound/invoice-paid-effects`), and group settlement (defensive). Each
-falls through to the booking's correct terminal state (PAID / CONFIRMED /
-payment proceeds) and logs the skip. The officer review release of an unpaid
+every payment door, through
+[the one bed check at payment](#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288).
+The officer review release of an unpaid
 approved request (`requestBedsAtRelease`) honours it too, but settles nothing: it
 releases the stamped booking to PENDING without checking capacity, and logs
 nothing.
@@ -985,6 +983,65 @@ This fixes the former limitation where a *priced* overridden booking
 self-destructed (cancel + refund / 409 / bump) when payment landed while the
 lodge was still over capacity on its nights. ($0 and credit-covered overridden
 creates always settled at create time and were never affected.)
+
+### May this booking pay? The one bed check at payment (ALP-1288)
+
+A payment can arrive long after the booking was made, and somebody else may have
+been overbooked onto its nights since. Every payment door asks one function,
+`checkBedsForPayment` (`src/lib/payment-bed-check.ts`). It counts the stay
+against everybody else's beds, under the lodge's capacity lock, and a booking
+that does not fit may still pay when its beds are already its own
+(`bookingKeepsItsBeds`):
+
+- it holds them now, by any clause of
+  [the holding population](#which-bookings-consume-capacity-the-holding-population):
+  an officer's hold, an approved request nobody has paid for yet, a booking
+  parked for review; or
+- an officer let it in over capacity (the stamp above).
+
+Example: an officer holds two beds for Ana while she arranges payment. Another
+officer then overbooks a party of four onto the same nights. Ana still pays. The
+lodge is over capacity because of the second party, and that is for the officers
+to sort out.
+
+A booking that holds none is turned away at the doors that have taken no money
+yet, and given its money back at the two that hear about it afterwards:
+
+| Door | No beds of its own, and no room |
+|---|---|
+| Payment link; pay step spending account credit; saved-card charge; switch to bank transfer (when the club holds beds for one); officer's "record as paid"; organiser paying for a group | refused, 409, nothing changed |
+| Card payment captured | cancelled, card refunded |
+| Bank transfer arriving | cancelled, the money added to account credit, or owed back by hand when an organisation owns the booking |
+| Hold deadline job, on an ordinary `PENDING` booking | cancelled |
+
+An approved, unpaid request is therefore not cancelled at its deadline because
+the lodge is overbooked. Its deadline is extended and the officers are told, as on
+a lodge with room, until its check-in day ends. A cut in the lodge's capacity
+is different: the job still cancels such a request at its deadline when the lodge
+is too small for it and the other bookings let in within capacity. A booking let
+in over capacity, or a hut leader's bed, does not count towards that; a school
+hold's unnamed adults do, and a couple counts as one bed while the lodge has a
+double they may share
+(`INV-ADDPAY-007`, `bedsLostToCapacityCut`). Paying first ends that exposure.
+
+"Confirm pending guests now" lets a booking in, so it asks its own question
+(`capacityAtConfirm`): an approved request already holds its beds and is
+confirmed without an overbooking question or stamp, and any other `PENDING`
+booking is asked about as before.
+
+A whole-lodge hold placed on another booking afterwards is treated the same way.
+It stops further capacity (`INV-CAP-021`), not a booking already in: ADR-001
+decision 1 allows the clash and leaves it to the officers.
+
+Losing the beds loses the right. A released hold, or a group joiner put back to
+waiting for payment, holds nothing, so a full lodge refuses it. The exception is
+a hold that was itself placed over capacity: that stamps the booking, a release
+does not clear the stamp, and the booking may still pay. The release and
+the doors take the same lodge lock, so a booking is never released and then paid
+on the hold it lost
+([locking guide](CONCURRENCY_AND_LOCKING.md#releasing-an-officers-hold-as-a-payment-arrives-alp-1288)).
+A joiner whose officer's hold is still set when they are put back does hold
+their beds, and may pay.
 
 ## Behaviour change (introduced with #1653)
 

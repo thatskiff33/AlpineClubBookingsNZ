@@ -2078,10 +2078,9 @@ describe("processStoredXeroInboundEvents", () => {
     params: {
       amountPaid?: number;
       invoicePayments?: unknown[];
-      // #1771: set on the POST-lock (locked) booking so the reconcile reads a
-      // persisted capacity override. Defaults null -> the existing capacity-fail
-      // pin is byte-identical.
-      capacityOverriddenAt?: Date | null;
+      // #1771, ALP-1288: what makes the beds the booking's own, on the read
+      // under the lodge lock. Left out, the booking holds none.
+      keepsBeds?: { capacityOverriddenAt: Date } | { adminCapacityHoldAt: Date };
     } = {}
   ) {
     // Capture the exact transaction client the reconcile passes to its
@@ -2252,8 +2251,10 @@ describe("processStoredXeroInboundEvents", () => {
         finalPriceCents: 12345,
         discountCents: 0,
         promoAdjustmentCents: 0,
-        // #1771: null unless the caller marks this booking as an admin overbook.
-        capacityOverriddenAt: params.capacityOverriddenAt ?? null,
+        capacityOverriddenAt: null,
+        adminCapacityHoldAt: null,
+        originBookingRequest: null,
+        ...params.keepsBeds,
         guests: [{ id: "guest_cap", nights: [] }],
         member: {
           email: "member@example.com",
@@ -2548,13 +2549,14 @@ describe("processStoredXeroInboundEvents", () => {
     );
   });
 
-  // #1771 — a PAYMENT_PENDING Internet Banking booking deliberately admitted
-  // over the ceiling by an admin carries a persisted capacityOverriddenAt
-  // marker. A late payment landing over capacity must SETTLE it (status -> PAID),
-  // not cancel it and mint an offsetting credit note. (The non-overridden pin is
-  // the preceding cancel+mint test.)
-  it("settles an over-capacity Internet Banking booking with a persisted capacity override to PAID instead of cancelling and minting a credit (#1771)", async () => {
-    mockCapacityFailInboundEvent({ capacityOverriddenAt: new Date("2026-06-01") });
+  // #1771, ALP-1288 — a bank transfer arriving on a full lodge pays for a
+  // booking whose beds are already its own. The test before this one is the same
+  // transfer with no beds held: cancelled, and the money credited.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: new Date("2026-06-01") }],
+    ["whose beds an officer is holding", { adminCapacityHoldAt: new Date("2026-06-01") }],
+  ])("settles a bank transfer on a full lodge for a booking %s", async (_which, keepsBeds) => {
+    mockCapacityFailInboundEvent({ keepsBeds });
 
     await expect(processStoredXeroInboundEvents()).resolves.toEqual({
       found: 1,

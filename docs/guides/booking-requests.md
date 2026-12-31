@@ -203,9 +203,9 @@ then Save or Cancel.
    A warning that the lodge no longer has enough beds stays on screen until you
    close it. The booking is approved but holds no beds, so payment will be
    refused. Choose **Open booking** in the warning, then cancel it, or hold
-   capacity once beds are free. Choose **Hold and overbook** only if every other
-   party on those nights has paid and the lodge can sleep everyone: a party that
-   has not paid would be refused when it pays, then cancelled.
+   capacity once beds are free. Choose **Hold and overbook** only if the lodge
+   can sleep everyone: the parties already holding those beds keep them and can
+   still pay, even if they have not paid yet.
 
 ### Changes — decide a locked-period change request
 

@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Route coverage for Admin Hold / Admin Unhold (#1764):
@@ -49,6 +50,7 @@ vi.mock("@/lib/lodges", () => ({
 vi.mock("@/lib/logger", () => ({
   default: {
     error: mocks.loggerError,
+    warn: vi.fn(),
   },
 }));
 
@@ -457,6 +459,20 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
     });
   });
 
+  // ALP-1288: a payment door reads the hold under this lock and lets the booking
+  // pay because of it.
+  it("decides on the booking read after the lodge lock, not on the read that found the lodge", async () => {
+    mocks.tx.booking.findUnique.mockImplementation(async () =>
+      mocks.acquireLodgeCapacityLock.mock.calls.length === 0 ? heldBooking() : heldBooking({ status: "PAID" }),
+    );
+
+    const response = await DELETE(holdRequest({}, "DELETE"), routeParams());
+
+    expect(mocks.acquireLodgeCapacityLock).toHaveBeenCalledExactlyOnceWith(mocks.tx, "lodge-1");
+    expect(response.status).toBe(409);
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns 409 without auditing a release when the booking changed after the read", async () => {
     mocks.tx.booking.findUnique.mockResolvedValue(heldBooking());
     mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });
@@ -491,6 +507,16 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
     expect(response.status).toBe(409);
     expect(body.error).toMatch(/no admin capacity hold/i);
     expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  // ALP-1288: a payment can hold the lodge lock longer than the release may wait.
+  it("answers a retryable 503, not a failure, when it runs out of time waiting for the lodge lock", async () => {
+    mocks.transaction.mockRejectedValue(new Prisma.PrismaClientKnownRequestError("expired", { code: "P2028", clientVersion: "test" }));
+
+    const response = await DELETE(holdRequest({}, "DELETE"), routeParams());
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(/nothing was saved/i);
   });
 
   it("403s a non-admin caller", async () => {
