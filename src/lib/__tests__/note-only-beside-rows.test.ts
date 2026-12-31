@@ -183,6 +183,24 @@ describe("beside a card refund Stripe failed later", () => {
     await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
   });
 
+  it("MUTATION: one in doubt uses up none of the edit's refund, whose own note is still held whole", async () => {
+    failedRefund(5_000, day(1));
+    const typedIn = (id: string, cents: number, on: number) => ({ ...note(id, cents, day(on)), raisedByApp: false });
+    unnamed([note("its", 5_000, day(2)), typedIn("spare", 5_000, 11), typedIn("edit", 20_000, 12)]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 25_000, heldCents: 25_000 });
+  });
+
+  it("MUTATION: with no note taken for it, one of its exact cents answers for it before one of another amount, in either order", async () => {
+    rowsCents = 0;
+    tasks = [];
+    failedRefund(5_000, day(1));
+    const typedIn = (id: string, cents: number, on: number) => ({ ...note(id, cents, day(on)), raisedByApp: false });
+    for (const [other, exact] of [[3, 4], [4, 3]]) {
+      unnamed([typedIn("other", 3_000, other!), typedIn("exact", 5_000, exact!)]);
+      await expect(read()).resolves.toEqual({ provedCents: 3_000, unclearCents: 5_000, heldCents: 5_000 });
+    }
+  });
+
   it("MUTATION: so it is with three notes and two failures; one an officer has called a second refund is out of it", async () => {
     failed.readFailedLaterCardRefunds.mockResolvedValue(["re_1", "re_2"].map((stripeRefundId) => ({ paymentId: "payment-1", stripeRefundId, amountCents: 5_000, madeAt: day(1) })));
     unnamed([note("a", 5_000, day(2)), note("b", 5_000, day(12)), note("c", 5_000, day(13))]);

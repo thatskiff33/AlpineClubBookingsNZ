@@ -120,9 +120,10 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
     const noteCents = note.cents ?? (known?.answer === "second" ? known.cents : Math.min(repeatableCents, known?.answer === "same" ? known.cents : Infinity));
     // "The same refund" was said of the cents asked about, so it never stretches to more of the note.
     const doubtableCents = known?.answer === "second" ? 0 : Math.min(noteCents, known?.answer === "same" ? known.cents : Infinity);
-    const repeatedCents = Math.min(doubtableCents, repeatableCents);
-    const leftCents = failedCard.leftFor(note.since, doubtableCents - repeatedCents);
-    const unclearCents = failedCard.inDoubt(note.creditNoteId) ? doubtableCents : repeatedCents + leftCents;
+    // In doubt beside a failed card refund, it is held whole and uses up no other refund's cents: those may have a note of their own.
+    const inDoubt = failedCard.inDoubt(note.creditNoteId);
+    const repeatedCents = inDoubt ? 0 : Math.min(doubtableCents, repeatableCents);
+    const unclearCents = inDoubt ? doubtableCents : repeatedCents + failedCard.leftFor(note.since, doubtableCents - repeatedCents);
     provedCents += Math.max(0, noteCents - unclearCents);
     if (unclearCents === 0) continue;
     takenCents += repeatedCents;
@@ -156,6 +157,7 @@ async function readFailedCardRefundNotes(
   const spareCardNotes = cardNotes.flatMap((note) => (note.cardRefundId === null ? [note.cents] : []));
   const itsNotes = new Set<string>();
   const couldBeIts = new Set<string>();
+  const answeringFor = new Set<string>();
   const withoutNote: Array<{ madeAt: Date; leftCents: number }> = [];
   const mayBe = (since: Date | null, madeAt: Date) => since === null || since >= madeAt;
   const at = (since: Date | null) => since?.getTime() ?? 0;
@@ -175,7 +177,10 @@ async function readFailedCardRefundNotes(
     for (const note of candidates) couldBeIts.add(note.creditNoteId);
     const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) >= amountCents && mayBe(note.since, madeAt));
     const its = mayHaveFallen ? undefined : candidates.find((note) => note.raisedByApp && !itsNotes.has(note.creditNoteId));
+    // A note of its exact cents answers for it before one of another amount does, whichever came first.
+    const held = its ?? candidates.find((note) => !itsNotes.has(note.creditNoteId) && !answeringFor.has(note.creditNoteId));
     if (its) itsNotes.add(its.creditNoteId);
+    else if (held) answeringFor.add(held.creditNoteId);
     else withoutNote.push({ madeAt, leftCents: amountCents });
   }
   return {
