@@ -125,7 +125,7 @@ describe("the officers' words", () => {
 
   it("MUTATION: leaves room for what the longest reasons must say: check the dispute first, and who is paid", () => {
     const [bookingId, notes] = ["cmr1b6yo0005lc7peg7aagwjp", [{ creditNoteNumber: "CN-10042" }, { creditNoteNumber: "CN-10043" }]];
-    const disputes = [{ stripeDisputeId: "dp_1NhQ2eJ4kXvT9sLmB7cRzY0w", status: "NEEDS_RESPONSE" as const }];
+    const disputes = [{ stripeDisputeId: "dp_1NhQ2eJ4kXvT9sLmB7cRzY0w", status: "OPEN" as const }];
     const taskOf = (reason: string) => reasonWithHeldCheck(reason, { notes }, 500);
     expect(taskOf(disputedCancellationHandBackReason({ bookingId, refundPercentage: 100, disputes }))).toContain("check the dispute in Stripe before refunding");
     expect(taskOf(disputedEditRefundHandBackReason({ bookingId, editLabel: "guest removal", disputes }))).toContain("check the dispute in Stripe before refunding any of the difference.");
