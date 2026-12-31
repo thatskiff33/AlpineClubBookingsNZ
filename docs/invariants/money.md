@@ -1427,33 +1427,35 @@ Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.r
 
 **Related: `INV-MONEY-048`, `INV-MONEY-049`, `INV-MONEY-057`, `INV-PAY-114`.**
 
-What goes back out of a group organiser's one payment is owed on the JOINER's
-booking, by the joiner's owner, and funded only from that joiner's own credit on
-the group's receipt (#4518). Each card refund a joiner's edit, cancellation or
-approved appeal owes posts its R05 with its recovery row. Each sender then
-reserves it, under the key it is about to send, before Stripe is asked: a broken
-cap sends nothing, and the edit or cancellation stands. R12 and R13 follow
-Stripe's refund id. A combined refund frozen before #3653 posts nothing, and one
-with no receipt is sent and posts unapplied (M9, #4521).
+Money back out of a group organiser's payment is owed on the JOINER's
+booking, by the joiner's owner, and funded only from their own credit on
+that payment's receipt (#4518). Each card payment has its own receipt, matched by
+its own cash line ([ALP-1367](../design/member-money-ledger.md#m6b-group-refunds-and-hand-backs)).
+Each refund a joiner's edit, cancellation or approved appeal owes posts its R05
+with its recovery row. Each sender reserves it, under the key it will send, before
+Stripe is asked: a broken cap sends nothing; the edit or cancellation
+stands. R12 and R13 follow Stripe's refund id. A combined refund frozen before
+#3653 posts nothing; one with no receipt is sent and posts unapplied (M9, #4521).
 
 A group organiser's hand-back is one task and one debt per joiner, named
-`<task>:<booking>`; completing it posts one R14 per joiner. Shares that do not
-add up to the task post none, and the census lists them. Raced cash on a later
+`<task>:<booking>`; completing it posts one R14 per joiner. Shares not
+adding up to the task post none; the census lists them. Raced cash on a later
 invoice posts its R05 with its task; dismissing it leaves the debt open.
 
 A group card payment that settled nothing is held on the ORGANISER's booking
 (R06, R05 `capture-return`, a reservation), written under `lock(1)` before Stripe
-is asked. A refund staff make by hand in Stripe pays the same debt. If the payment
-settles its group after all, those come off first, whether or not the group can
-have a receipt, so its cash counts once. If a refund already answered them,
-both stand and the census names the payment.
+is asked. A refund staff make in Stripe pays the same debt. If the payment
+then settles its group, those come off first, even without a receipt, so
+its cash counts once. If a refund already answered them, both stand and the census
+names the payment.
 
-The refunds of one group payment never exceed it, and no joiner is counted
-twice; the censuses check both, except refunds paid another way. Stripe requests,
-Xero documents, shares and members' emails are unchanged.
+One payment's refunds never exceed it, and no joiner is counted twice; the
+censuses check both, except refunds paid another way. The read-only refund census
+lists succeeded card refunds whose cents differ from R12.
 
 Pins: `member-money-group-refunds.realdb.test.ts`,
-`member-money-group-refunds.test.ts`, `member-money-group-hand-backs.test.ts`,
+`member-money-group-refunds.test.ts`, `member-money-group-receipts.test.ts`,
+`member-money-group-hand-backs.test.ts`,
 `member-money-superseded-group-refund.test.ts`,
 `organiser-child-refund-obligation.test.ts`,
 `card-refund-obligation-census.test.ts`.
