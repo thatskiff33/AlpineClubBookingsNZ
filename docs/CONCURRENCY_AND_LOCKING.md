@@ -13967,3 +13967,54 @@ queues failures on the row and proves each is counted and the ceiling locks
 once, and queues a try with a correct code behind a write of the lock and
 proves it is refused. `two-factor-counted-try.realdb.test.ts` drives
 every route that takes a code and proves at most five are checked.
+
+## A member's second live subscription invoice: the season row, no advisory key (ALP-1343)
+
+`recordOtherLiveInvoices` (`subscription-other-live-invoice.ts`, `INV-MONEY-059`)
+runs inside two existing transactions, before each moves a season row onto a
+charge's own invoice: the invoice worker's save
+(`createXeroMembershipSubscriptionInvoice`), after its status-guarded charge
+claim, and the membership check's link (`checkMembershipStatus`), only when it
+follows a charge's invoice by id or by its immutable reference before the worker saves the id.
+
+It adds no advisory key (`INV-LOCK-001`); neither transaction takes one. The
+order is charge, `MemberSubscription` rows, `XeroObjectLink` rows, then the new
+`XeroSyncOperation` row (`INV-LOCK-002`). The check holds no charge row and
+starts at the season row. The rows are locked in id order,
+`SELECT 1 ... ORDER BY "id" FOR NO KEY UPDATE`, the strength their own update
+takes, and read again under the lock. So nothing can put another invoice on a
+row between that read and the move, and the two writers cannot both look for the
+task and find none.
+
+Xero is asked whether the other invoice is still live BEFORE the transaction
+opens, once per invoice, before creation on a new issue. The recorder skips
+voids, deletions and invoices the app recorded for a different purpose.
+One linked after that read was not asked about, so it counts as live. A worker
+whose charge claim is lost records nothing: the claim comes first.
+
+Counterparts (`INV-LOCK-003`). A void release (`releaseVoidedSubscriptionInvoice`)
+takes coverage, charge, season row, then links, and now retires the voided
+invoice under both roles. In the same statement it clears a row naming an other
+invoice already retired for that row, read before the transaction opens, because
+a retired one never returns. `retireVoidedOtherInvoices`, called by the scheduled
+refresh and the inbound invoice webhook, is one guarded `updateMany` on its own.
+A worker that read an invoice as live just before it was voided can record it
+after the webhook retired nothing; the next scheduled refresh lists that invoice
+as changed and retires it. An officer's paid mark and the season-key holders
+write these rows as before. The family hold reads the links with no lock, under
+the confirm's season key, as it reads the rows. Confirm also checks each covered
+row for an active other link just before adding it. A contact change or a member
+merge writes nothing here and releases nothing. An officer's exclusion
+(`excludeOtherSubscriptionInvoice`) locks the season row the same way, claims
+the one active link by row and invoice, and only if it won takes the row off
+that invoice, writes the audit entry and queues the hosting review, in that
+order. No advisory key. Without the row lock it would hold the link while it
+waits for the row, which deadlocks with a void. A check that chose the invoice
+before the exclusion and saves it after leaves the row on it until the next
+check, which clears it. The recorder
+uses create-only links and the webhook skips rewriting them, so a stale read
+cannot reactivate a retired link.
+
+`subscription-second-live-invoice.realdb.test.ts` proves the worker, a check that
+straddles it, a row paid while the worker is in Xero, and an invoice replaced
+meanwhile, on real PostgreSQL.

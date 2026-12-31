@@ -1457,3 +1457,37 @@ Pins: `member-money-group-refunds.realdb.test.ts`,
 `member-money-superseded-group-refund.test.ts`,
 `organiser-child-refund-obligation.test.ts`,
 `card-refund-obligation-census.test.ts`.
+
+## INV-MONEY-059
+
+A season row (`MemberSubscription`) names one Xero invoice. Where a charge's own
+invoice takes over a row already on a different live one, that other invoice is
+never lost silently: in the transaction that moves the row, or meets a paid row
+the worker leaves alone, it is kept as an active `XeroObjectLink` on the row,
+role `OTHER_SUBSCRIPTION_INVOICE`, and an officer is told by one Xero Operations
+review task (`SECOND_LIVE_SUBSCRIPTION_INVOICE`). The row still moves to the
+charge's invoice, which a cancellation credits.
+
+Both writers that move a row onto a charge's invoice do this through
+`subscription-other-live-invoice.ts`: the invoice worker, and a membership check
+that follows the charge by invoice id or, before it is saved, by its immutable
+reference. Skip the same invoice, a voided or deleted one and one recorded for
+another purpose, such as a joining fee. A failed Xero read counts as live.
+
+The new invoice is emailed straight away, as any is (owner decision,
+31 Dec 2026, ALP-1343). One task exists for each row and pair of invoices, ever:
+a resolved one is not raised again.
+
+Preview and confirm skip the member while another link is active, even just
+after the charge's invoice is voided. The family hold (`INV-MONEY-011`,
+`INV-MONEY-051`) judges each invoice separately. A `PER_MEMBER` fee at the
+season-start tier still lets the family through.
+
+A void or deletion retires the other link. A finance editor can exclude it for
+that member and season, with a payment audit entry, which also clears a row
+still naming it. Neither a webhook nor a check revives it, and a check clears a
+row still naming a retired one. Nothing else releases the hold: not a different
+Xero contact, a member merge or resolving the task.
+
+Pins: `subscription-second-live-invoice.realdb.test.ts`,
+`subscription-other-live-invoice.test.ts`.

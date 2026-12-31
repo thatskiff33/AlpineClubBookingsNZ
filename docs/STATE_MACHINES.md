@@ -3616,6 +3616,19 @@ new-member approval -> configured plan -> QUEUED
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
+  a covered season row already on ANOTHER live invoice -> row moves to this one (a PAID row stays); the other is
+  kept as an active OTHER_SUBSCRIPTION_INVOICE link on the row, and a REVIEW operation
+  SECOND_LIVE_SUBSCRIPTION_INVOICE is written FAILED, replayable false, once ever for that row and pair
+  (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
+    -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
+    -> own invoice voided -> active other link still stops a replacement bill for the member
+    -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
+       still naming that invoice -> NOT_INVOICED
+    -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
+  an invoice recorded for another purpose, such as a joining fee -> no other link or task
+  a membership check that began before that save and links the other invoice after it -> the next check follows the
+  charge's invoice, and records the same link and task
 INVOICE_CREATED -> email fails -> EMAIL_FAILED -> retry -> same invoice -> EMAILED
 outbox claim -> charge already invoiced AND emailed -> operation SUCCEEDED (skipped ALREADY_EMAILED; no provider call) (#3971)
 FAILED operation -> Xero Operations Retry -> same row PENDING, same correlation key (charge from localId, INV-INT-026)

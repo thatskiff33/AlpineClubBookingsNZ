@@ -148,6 +148,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
 | `INV-MONEY-058` | Organiser refunds are each joiner's own debt, funded from its share |
+| `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 
 ## Booking Dates And Capacity
 
