@@ -1,4 +1,4 @@
-import { checkBedsForPayment } from "@/lib/payment-bed-check";
+import { checkBedsForPayment, checkCardPaymentOffer } from "@/lib/payment-bed-check";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
@@ -549,6 +549,18 @@ export async function POST(request: NextRequest) {
       deferredGuestAmountCents: provisionalChild?.deferredAmountCents ?? null,
     };
 
+    // ALP-1378: asked before a card payment is offered, new or already started.
+    // The pay transaction above has counted this booking's beds when it ran.
+    const refuseUnlessMayPay = async () => {
+      if (draftTransition) return;
+      const offer = await prisma.$transaction((tx) =>
+        checkCardPaymentOffer(tx, booking.id, IMMEDIATE_PAYMENT_BOOKING_STATUSES, (freshBooking) => {
+          if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
+        }));
+      if (offer === "notPayable") throw new PaymentIntentConflictError();
+      if (offer === "noBeds") throw new PaymentIntentCapacityError();
+    };
+
     // Reuse or reconcile an existing PaymentIntent before creating a new one.
     // #1765 — set to the refunded intent's id when the pointed-to intent turns
     // out to be refund history; the block then falls through to mint a fresh
@@ -680,7 +692,10 @@ export async function POST(request: NextRequest) {
         if (reuseRefusal === "wait") return NextResponse.json({ ...SUPERSEDED_PAYMENT_PROCESSING_BODY, creditElection }, { status: 409 });
       } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
-        if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
+        if (intentAwaitsMember(existingIntent)) {
+          await refuseUnlessMayPay(); // One being paid is never refused here.
+          await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
+        }
         return NextResponse.json({
           clientSecret: existingIntent.client_secret,
           paymentIntentId: existingIntent.id,
@@ -700,6 +715,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
+    await refuseUnlessMayPay();
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being

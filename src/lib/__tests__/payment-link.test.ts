@@ -1943,6 +1943,76 @@ describe("createPaymentIntentForPaymentLink", () => {
     expect(mockedCreatePaymentIntent).toHaveBeenCalled();
   });
 
+  // ALP-1378: a card payment the payer started and has not finished is offered
+  // again only while the booking may still pay.
+  describe("a card payment already started, opened again", () => {
+    const SET = new Date("2026-06-01T00:00:00.000Z");
+    const opened = (status: string, underLock: unknown, booking = {}) => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING }, ...booking }) }) as never,
+      );
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underLock as never);
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status, client_secret: "secret_old", currency: "nzd", amount: 12000, payment_method: null } as never);
+      return createPaymentIntentForPaymentLink(RAW_TOKEN);
+    };
+    const leftAlone = () => {
+      expect(vi.mocked(prisma.paymentTransaction.updateMany)).not.toHaveBeenCalled();
+      expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+      expect(vi.mocked(cancelPaymentIntentIfCancellableWithResult)).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      mockedCheckCapacity.mockResolvedValue({ available: false, minAvailable: -1, nightDetails: [] } as never);
+    });
+
+    it("is refused when no beds are left, and left as it is", async () => {
+      await expect(opened("requires_payment_method", baseBooking())).rejects.toMatchObject({
+        status: 409, message: "Not enough beds remain available for these dates. Please contact the club.",
+      });
+      expect(mockedTransaction).toHaveBeenCalledTimes(1);
+      leftAlone();
+    });
+
+    it.each([
+      ["cancelled", baseBooking({ status: BookingStatus.CANCELLED })],
+      ["gone", null],
+    ])("is refused when the booking read under the lock is %s", async (_what, underLock) => {
+      await expect(opened("requires_payment_method", underLock)).rejects.toMatchObject({ status: 410 });
+      leftAlone();
+    });
+
+    it("is refused when the link was withdrawn just before", async () => {
+      const link = baseLink({ booking: baseBooking({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING } }) });
+      mockedFindUnique.mockResolvedValueOnce(link as never);
+      mockedFindUnique.mockResolvedValue({ revokedAt: SET } as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(baseBooking() as never);
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status: "requires_payment_method", client_secret: "secret_old", currency: "nzd", amount: 12000 } as never);
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject({ status: 410 });
+      leftAlone();
+    });
+
+    it("is refused, and the officers told, when saved credit is still to be spent", async () => {
+      await expect(opened("requires_payment_method", baseBooking({ creditElectionCents: 5000 }))).rejects.toMatchObject({ status: 409 });
+      expect(vi.mocked(sendAdminPaymentFailureAlert)).toHaveBeenCalledTimes(1);
+      leftAlone();
+    });
+
+    it.each([
+      ["an officer let it in over capacity", { capacityOverriddenAt: SET }],
+      ["an officer holds its beds", { status: "PAYMENT_PENDING", adminCapacityHoldAt: SET }],
+      ["it is an approved request", { originBookingRequest: { id: "request-1" } }],
+    ])("is offered on a full lodge when %s", async (_why, right) => {
+      await expect(opened("requires_payment_method", baseBooking(right))).resolves.toMatchObject({ paymentIntentId: "pi_old" });
+    });
+
+    it("is handed back uncounted while the bank is processing it, and recorded once it went through", async () => {
+      await expect(opened("processing", baseBooking())).resolves.toMatchObject({ paymentIntentId: "pi_old" });
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid" } as never);
+      await expect(opened("succeeded", baseBooking())).resolves.toEqual({ type: "alreadyPaid" });
+      expect(mockedCheckCapacity).not.toHaveBeenCalled();
+    });
+  });
+
   it("consumes the POST-lock re-read (not the pre-lock read) for the capacity check (H3)", async () => {
     // Pre-lock read is a lodgeId-only key select; the buggy order consumed its
     // stale dates/guests. Make the two in-transaction reads differ and prove
