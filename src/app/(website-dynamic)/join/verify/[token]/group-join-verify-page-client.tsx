@@ -74,7 +74,7 @@ const USED_LINK_SCREENS: Record<
   waiting: {
     icon: Clock,
     tone: "text-info-11",
-    heading: "You're confirmed, and waiting for a Booking Officer.",
+    heading: "Your email is confirmed. Your booking is waiting for a Booking Officer.",
     detail: () =>
       "A child in your party has no adult staying on some nights, so an officer needs to look at your booking. There is nothing to pay yet. We'll email you when they decide. You can open this link again to see where it has got to.",
   },
