@@ -647,10 +647,11 @@ let prisma: PrismaClient;
       expect(await cancel(A)).toBe(PAID_CENTS);
     });
 
-    it("THE LIMIT, raised after it: B is not counted again until a Xero note sync of A's, so B first gives back $400 and A $400, $800 in all", async () => {
+    it("MUTATION: raised after it, with no Xero note sync since: B's cancel reads what a recount would count (ALP-1230), so the same $750", async () => {
       await sharedNote({ a: "card", b: "bank" });
       await raiseA();
-      expect(await cancel(B)).toBe(PAID_CENTS);
+      // MUTATION: leave `readUncountedNoteRefunds` out of `readHeldBankRefund` and B gives back $400: $800 in all.
+      expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
       expect(await cancel(A)).toBe(PAID_CENTS);
     });
   });
