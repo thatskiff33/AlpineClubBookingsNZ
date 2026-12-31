@@ -34,7 +34,7 @@ function fixture(over: Partial<PaymentRecoveryOperation> = {}) {
     id: "pay-1", source: "STRIPE", _count: { transactions: 1 }, additionalAmountCents: 0, additionalPaymentStatus: null, booking: { status: "CONFIRMED", manualRefundTasks: [], creditsFromCancellation: [], creditsApplied: [], organiserSettled: false, parentBookingId: null }, status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 5_000,
     recoveryOperations: [row], refunds: [refund], dashboardRefundAnswers: [], transactions: [],
   } as unknown as DeadCardRefundPayment;
-  const debts = { payment, carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(), keptNothingAt: null } as unknown as DebtsTakenTogether;
+  const debts = { payment, carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: Number.NEGATIVE_INFINITY } as unknown as DebtsTakenTogether;
   const findUnique = vi.fn().mockResolvedValue(payment);
   const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;
   vi.mocked(readDebtsTakenTogether).mockResolvedValue(debts);
@@ -138,7 +138,7 @@ describe("answer options refuse with the same plan the writer uses", () => {
   it("still shows an answer recorded on the row, without options, where giving it again settles nothing", async () => {
     const { row, payment } = fixture({ status: "PROCESSING" });
     const choice = { stripeRefundId: "re_x", amountCents: 5_000, state: "pays-none" as const, answerId: "answer-1" };
-    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }], { ...listed, dashboardRefunds: [choice] })).dashboardRefunds).toEqual([choice]);
+    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }], { ...listed, dashboardRefunds: [choice] })).dashboardRefunds).toEqual([{ ...choice, madeAt: payment.refunds[0]!.stripeCreatedAt!.toISOString() }]);
   });
 
   it.each<[string, object]>([

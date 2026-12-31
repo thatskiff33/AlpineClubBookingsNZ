@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, claimFindUnique, paymentFindUnique, closesFindMany, cancelledFindFirst, liveAnswered, lockPayment, transaction, holdRow, calls } = vi.hoisted(() => ({
+const { list, record, updateMany, claimFindUnique, paymentFindUnique, closesFindMany, cancelledFindFirst, liveAnswered, lockPayment, transaction, holdRow, dashboardAnswerTable, migrationHistory, calls } = vi.hoisted(() => ({
   list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), closesFindMany: vi.fn(), cancelledFindFirst: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(), holdRow: vi.fn(),
+  /** The payment's stored questions and answers: none, unless a case says so. */
+  dashboardAnswerTable: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+  migrationHistory: vi.fn(),
   /** The Payment row lock, the evidence read and the mark, in the order they ran. */
   calls: [] as string[],
 }));
@@ -21,7 +24,7 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   lockPaymentForRefundedTotal: lockPayment,
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
 }));
-import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
@@ -63,7 +66,7 @@ const ledgerRow = (stripeRefundId: string, overrides: Record<string, unknown> = 
   stripeRefundId, paymentTransactionId: "transaction-test", amountCents: 4000, status: "succeeded", createdAt: new Date("2026-07-01T00:00:00.000Z"), stripeCreatedAt: arose, ...overrides,
 });
 /** What the evidence read finds under the Payment row. */
-const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds, dashboardRefundAnswers: [] });
+const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ id: "payment-test", recoveryOperations, refunds, dashboardRefundAnswers: [] });
 
 beforeEach(() => {
   calls.length = 0;
@@ -72,10 +75,14 @@ beforeEach(() => {
   claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
   lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
   paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [], dashboardRefundAnswers: [] }));
-  transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst } }));
+  transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst }, cardRefundDashboardAnswer: dashboardAnswerTable, $queryRaw: migrationHistory }));
   closesFindMany.mockReset().mockResolvedValue([]);
   cancelledFindFirst.mockReset().mockResolvedValue(null);
   liveAnswered.mockReset().mockResolvedValue([]);
+  dashboardAnswerTable.findMany.mockReset().mockResolvedValue([]);
+  dashboardAnswerTable.create.mockReset().mockResolvedValue({ id: "question" });
+  // No migration history: every refund counts as new.
+  migrationHistory.mockReset().mockResolvedValue([{ present: false }]);
   list.mockReset().mockResolvedValue([]);
   record.mockReset().mockResolvedValue({ readAsRefused: [], appliedCents: 4000, newlyCountedRefundIds: ["re_test"], payment: { id: "payment-test", source: "STRIPE" } });
   vi.mocked(queueRecordedCardRefundNotes).mockReset().mockResolvedValue({ queueOperationId: null });
@@ -499,7 +506,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
   it("MUTATION: lists and records the payment's other captured charge after the row's own, reads once under the Payment row in the app's one order of rows, and holds", async () => {
     transaction.mockImplementationOnce(async (work: (tx: unknown) => Promise<unknown>) => {
       expect(list).toHaveBeenCalledTimes(2);
-      return work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: async (query: unknown) => (calls.push("read"), paymentFindUnique(query)) }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst } });
+      return work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: async (query: unknown) => (calls.push("read"), paymentFindUnique(query)) }, manualRefundTask: { findMany: closesFindMany }, bookingEvent: { findFirst: cancelledFindFirst }, cardRefundDashboardAnswer: dashboardAnswerTable, $queryRaw: migrationHistory });
     });
     const error = await checkCardRefundResend(both).then(() => null, (reason: unknown) => reason);
     expect(error).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
@@ -555,6 +562,66 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     expect(message).toContain("Made outside the app, not by it: re_app. If that could have paid more than one debt, record which one it paid on Stuck States.");
     expect(message).not.toMatch(/\$|40\.00/);
     expect([refundsToCheckIn(message), heldOnRefundsBeyondDebts(message), heldOnAppRefund(message), saysWaitingWillNotHelp(message)]).toEqual([["re_app"], true, false, true]);
+  });
+
+  describe("a refund made by hand that nobody can explain (ALP-1242)", () => {
+    const made = Math.floor(arose.getTime() / 1000) - 60;
+    /** $25.00 by hand, a minute before this $40.00 was owed. */
+    const byHand = (id: string, amount = 2_500) => {
+      lists({ pi_test: [refund({ id, amount, created: made })] });
+      return ledgerRow(id, { amountCents: amount, stripeCreatedAt: new Date(made * 1000) });
+    };
+    const failure = async (checking = args) => (await checkCardRefundResend(checking).then(() => null, (reason: unknown) => reason)) as Error;
+
+    it("MUTATION: holds, asks one question about it in the same transaction before the row is written, and says which, how much, when and what each answer sends", async () => {
+      evidence([ownRow()], [byHand("re_hand")]);
+      dashboardAnswerTable.create.mockImplementation(async () => (calls.push("asked"), { id: "question" }));
+      const error = await failure();
+      expect(error).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
+      expect(calls).toEqual(["lock", "asked", "held"]);
+      expect(dashboardAnswerTable.create).toHaveBeenCalledExactlyOnceWith({ data: { paymentId: "payment-test", paymentTransactionId: "transaction-test", stripeRefundId: "re_hand", amountCents: 2_500, answered: false, source: "automatic" } });
+      expect(error.message).toBe(
+        `Stripe refund to check: re_hand. ${UNEXPLAINED_REFUND_HOLD_REASON} Stripe refund re_hand is $25.00, made on 30 Jun 2026. The app has sent nothing, and the member may still be owed $40.00. On Stuck States, use Record the Stripe refund to say what it was for. If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app sends only the $15.00 left. Do not pay the member another way before you answer. The app does not send a reminder.`,
+      );
+      expect([refundsToCheckIn(error.message), unexplainedRefundsIn(error.message), heldOnUnexplainedRefund(error.message), heldOnRefundsBeyondDebts(error.message), saysWaitingWillNotHelp(error.message), lastErrorSuggestsStripeMayHaveRefunded(error.message)])
+        .toEqual([["re_hand"], ["re_hand"], true, false, true, false]);
+    });
+
+    it("MUTATION: asks no second question about one that has a live one", async () => {
+      evidence([ownRow()], [byHand("re_hand")]);
+      dashboardAnswerTable.findMany.mockResolvedValue([{ stripeRefundId: "re_hand", answered: false }]);
+      expect(await failure()).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
+      expect(dashboardAnswerTable.create).not.toHaveBeenCalled();
+    });
+
+    it("says nothing is sent where it repaid all of this one", async () => {
+      evidence([ownRow()], [byHand("re_hand", 4_000)]);
+      expect((await failure()).message).toContain("If it repaid this card refund, the app sends nothing and closes it.");
+    });
+
+    it("MUTATION: keeps the advice to count everything where others hold the row too, and asks about the hand-made one", async () => {
+      evidence([paidTwice, ownRow()], [recorded("re_marked"), recorded("re_app"), byHand("re_hand")]);
+      const own = { metadata: { ...cardRefundOperationRefundMetadata(paidTwice), [REFUND_SLICE_KEY_METADATA]: "paid_row_transaction-other_4000" } };
+      lists({ pi_test: [refund({ id: "re_hand", amount: 2_500, created: made })], pi_other: [onOther("re_marked"), onOther("re_app", own)] });
+      const { message } = await failure(both);
+      expect([refundsToCheckIn(message).sort(), unexplainedRefundsIn(message), heldOnRefundsBeyondDebts(message)]).toEqual([["re_app", "re_hand"], ["re_hand"], true]);
+      expect(message).toContain("Count everything the member has had back");
+      expect(message).toContain("Stripe refund re_hand is $25.00, made on 30 Jun 2026.");
+      expect(message).not.toContain("the app then sends");
+      expect(dashboardAnswerTable.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: one made before the release that asks holds nothing, by the marker's second", async () => {
+      evidence([ownRow()], [byHand("re_hand")]);
+      const finished = (seconds: number) => migrationHistory.mockResolvedValueOnce([{ present: true }]).mockResolvedValueOnce([{ finished_at: new Date(seconds * 1000 + 999) }]);
+      finished(made + 1);
+      await expect(checkCardRefundResend(args)).resolves.toEqual(args.plan);
+      finished(made);
+      expect(await failure()).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
+      // The marker never finished here: none can be shown to be new.
+      migrationHistory.mockResolvedValueOnce([{ present: true }]).mockResolvedValueOnce([]);
+      await expect(checkCardRefundResend(args)).resolves.toEqual(args.plan);
+    });
   });
 
   it("does not say a refund the app made was made outside it", async () => {

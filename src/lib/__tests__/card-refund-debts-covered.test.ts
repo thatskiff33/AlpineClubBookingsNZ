@@ -13,7 +13,7 @@ import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { closedAfterHold, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
-import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildBookingCancellationRefundIdempotencyKey, buildBookingModificationRefundRecoveryIdempotencyKey, buildCapacityClaimFailedRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 5, 20, 0, minute));
 const OWED = 4_000;
@@ -41,10 +41,15 @@ const slicesOf = (of: PaymentRecoveryOperation) => of.allocationPlan as unknown 
 function holding(
   rows: PaymentRecoveryOperation[],
   refunds: Refund[],
-  over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankCloses" | "keptAtClose" | "unsentOnLedger" | "keptNothingAt" | "plan">> = {},
+  over: { sending?: string; answers?: CardRefundLiveAnswerRow[]; unlisted?: string[]; made?: Record<string, Record<string, string>>; planless?: boolean } & Partial<Pick<Rule, "carriedTo" | "bankCloses" | "keptAtClose" | "unsentOnLedger" | "keptNothingAt" | "cancelledAt" | "unexplainedSinceSeconds" | "plan">> = {},
 ) {
+  return [...reading(rows, refunds, over).cents.keys()];
+}
+
+/** The same, with the cents of each and which nobody can explain. */
+function reading(rows: PaymentRecoveryOperation[], refunds: Refund[], over: Parameters<typeof holding>[2] = {}) {
   const sending = rows.find((each) => each.id === over.sending) ?? rows.at(-1)!;
-  return [...refundsBeyondDebtsOn({
+  return refundsBeyondDebtsOn({
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows.map((each) => (each.id === sending.id ? { ...each, status: "PROCESSING" } : each)), refunds, dashboardRefundAnswers: over.answers ?? [] } as Rule["payment"],
     operationId: sending.id,
     plan: over.planless ? null : (over.plan ?? slicesOf(sending)),
@@ -54,7 +59,9 @@ function holding(
     keptAtClose: over.keptAtClose ?? new Map(),
     unsentOnLedger: over.unsentOnLedger ?? new Map(),
     keptNothingAt: over.keptNothingAt ?? null,
-  }).keys()];
+    cancelledAt: over.cancelledAt ?? null,
+    unexplainedSinceSeconds: over.unexplainedSinceSeconds ?? Number.NEGATIVE_INFINITY,
+  });
 }
 
 /** A closed on X after Y had paid it too, then B raised: 80.00 out for A's 40.00, and what is left over is B's 40.00. */
@@ -102,22 +109,28 @@ describe("which refunds hold a debt that others of the payment already cover", (
     expect(holding([A, C, B], [X, Y], { made, sending: "C" })).toEqual(["re_y"]);
   });
 
-  it("MUTATION: a refund that fits no debt is goodwill: another amount, another charge, or made before any debt was raised", () => {
-    for (const goodwill of [refund("re_y", 2, { amountCents: 1_000 }), refund("re_y", 2, { paymentTransactionId: "txn-2" }), refund("re_y", 2, { stripeCreatedAt: at(-1) })]) {
-      expect(holding([A, B], [X, goodwill])).toEqual([]);
+  it("MUTATION: one made by hand that fits no debt holds with all its cents, as one nobody can explain: another amount, another charge, or made before any debt was raised (ALP-1242)", () => {
+    for (const byHand of [refund("re_y", 2, { amountCents: 1_000 }), refund("re_y", 2, { paymentTransactionId: "txn-2" }), refund("re_y", 2, { stripeCreatedAt: at(-1) })]) {
+      const { cents, unexplained } = reading([A, B], [X, byHand]);
+      expect([...cents]).toEqual([["re_y", byHand.amountCents]]);
+      expect([...unexplained]).toEqual(["re_y"]);
     }
+    // One that fits a debt already paid is no question of what it was for.
+    expect([...reading([A, B], [X, Y]).unexplained]).toEqual([]);
   });
 
   it("MUTATION: a debt owed again on a later row dates from when it was first raised, and a refund from before that was not for it", () => {
     const again = (since: number) => closed("A", 5, 8, "re_x", { allocationPlan: [slice("re_x", { owedSince: at(since).toISOString() })] as unknown as Prisma.JsonArray });
-    expect(holding([again(1), B], [X, Y])).toEqual(["re_y"]);
-    expect(holding([again(3), B], [X, Y])).toEqual([]);
+    const explained = (since: number) => { const read = reading([again(since), B], [X, Y]); return [[...read.cents.keys()], [...read.unexplained]]; };
+    expect(explained(1)).toEqual([["re_y"], []]);
+    expect(explained(3)).toEqual([["re_y"], ["re_y"]]);
   });
 
   it("MUTATION: the debt that names a refund as its own is the one it was made for, whenever that was raised", () => {
     const named = closed("A", 5, 8, "re_x", { allocationPlan: [slice("re_x", { ownRefundIds: ["re_y"] })] as unknown as Prisma.JsonArray });
     expect(holding([named, B], [X, Y])).toEqual(["re_y"]);
-    expect(holding([closed("A", 5, 8, "re_x"), B], [X, Y])).toEqual([]);
+    expect([...reading([named, B], [X, Y]).unexplained]).toEqual([]);
+    expect([...reading([closed("A", 5, 8, "re_x"), B], [X, Y]).unexplained]).toEqual(["re_y"]);
   });
 
   it("MUTATION: the app's own refund was made for the debt whose key or request it carries, and for none where no row sent it", () => {
@@ -131,6 +144,78 @@ describe("which refunds hold a debt that others of the payment already cover", (
   it("a superseded charge's row keeps no plan, so a refund its request made is its progress, not cover", () => {
     const superseded = closed("S", 0, 4, undefined, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" });
     expect(holding([superseded, B], [X, Y], { made: { re_x: cardRefundOperationRefundMetadata(superseded), re_y: cardRefundOperationRefundMetadata(superseded) } })).toEqual([]);
+  });
+});
+
+describe("a refund made by hand that nobody can explain (ALP-1242)", () => {
+  /** 25.00 by hand before B's 40.00 was raised: it fits nothing. */
+  const U = refund("re_u", 5, { amountCents: 2_500 });
+  const cancelKey = buildBookingCancellationRefundIdempotencyKey("b-1");
+  const cancelled = at(20);
+
+  it("MUTATION: an officer's answer explains it, whichever it is", () => {
+    expect(holding([B], [U])).toEqual(["re_u"]);
+    expect(holding([B], [U], { answers: [paidNone("re_u")] })).toEqual([]);
+    // Named for a debt this payment no longer lists, it is still answered.
+    const gone = { stripeRefundId: "re_u", answered: true, source: "officer", paymentRecoveryOperationId: "gone", sliceIndex: null } as CardRefundLiveAnswerRow;
+    expect(holding([B], [U], { answers: [gone] })).toEqual([]);
+    // A question is no answer, whoever left it.
+    for (const source of ["automatic", "undo"] as const) expect(holding([B], [U], { answers: [{ ...gone, answered: false, source, paymentRecoveryOperationId: null }] })).toEqual(["re_u"]);
+  });
+
+  it("MUTATION: the app's own that fits nothing is another door's, and holds nothing", () => {
+    expect(holding([B], [U], { made: { re_u: { bookingId: "b-1", reason: "another_door" } } })).toEqual([]);
+    expect(holding([B], [U], { made: { re_u: { refundSliceKey: "someone_elses" } } })).toEqual([]);
+  });
+
+  it("MUTATION: one that failed, or that Stripe does not list, holds nothing", () => {
+    for (const status of ["failed", "canceled"]) expect(holding([B], [{ ...U, status }])).toEqual([]);
+    expect(holding([B], [U], { unlisted: ["re_u"] })).toEqual([]);
+  });
+
+  it("MUTATION: only one made in the cutoff's own second or later, by Stripe's time, else by when the app recorded it", () => {
+    const second = at(5).getTime() / 1000;
+    for (const [since, holds] of [[second - 1, true], [second, true], [second + 1, false]] as const) {
+      expect(holding([B], [U], { unexplainedSinceSeconds: since })).toEqual(holds ? ["re_u"] : []);
+      // Recorded long after: what counts is when Stripe made it.
+      expect(holding([B], [{ ...U, createdAt: at(8) }], { unexplainedSinceSeconds: since })).toEqual(holds ? ["re_u"] : []);
+      expect(holding([B], [{ ...U, createdAt: new Date(at(5).getTime() + 999), stripeCreatedAt: null }], { unexplainedSinceSeconds: since })).toEqual(holds ? ["re_u"] : []);
+    }
+    expect(holding([B], [U], { unexplainedSinceSeconds: Number.POSITIVE_INFINITY })).toEqual([]);
+    // The cutoff is for these alone: one that fits a debt already paid holds whenever it was made.
+    expect(holding([A, B], [X, Y], { unexplainedSinceSeconds: Number.POSITIVE_INFINITY })).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: counted toward a superseded charge's row by its charge, it is that row's progress; recorded after the bank had paid that row, it is not", () => {
+    const superseded = (over: Partial<PaymentRecoveryOperation> = {}) => row("S", 0, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", ...over });
+    for (const over of [{}, { status: "PROCESSING" }, { status: "SUCCEEDED", succeededAt: at(6) }] as const) expect(holding([superseded(over), B], [U])).toEqual([]);
+    const byBank = superseded({ status: "SUCCEEDED", succeededAt: at(6) });
+    const late = { ...U, createdAt: at(7) };
+    expect([...reading([byBank, B], [late], { bankCloses: byBankAt("S", 6) }).unexplained]).toEqual(["re_u"]);
+  });
+
+  it("MUTATION: a cancellation's own refund, and a row owing it again, is not held on one recorded before the cancellation; any other row is", () => {
+    const own = row("C", 20, { idempotencyKey: cancelKey });
+    const race = row("C", 20, { idempotencyKey: buildCapacityClaimFailedRefundRecoveryIdempotencyKey("b-1", "pi_1") });
+    const again = row("C2", 25, { idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_c"), allocationPlan: [slice(undefined, { madeByOperationId: "C" })] as unknown as Prisma.JsonArray });
+    const sent = closed("C", 20, 21, "re_c", { idempotencyKey: cancelKey });
+    for (const rows of [[own], [race], [sent, again]]) {
+      expect(holding(rows, [U], { cancelledAt: cancelled })).toEqual([]);
+      // Exactly as it happened is not before it; nor is one recorded after, though Stripe made it before.
+      for (const minute of [20, 22]) expect(holding(rows, [{ ...U, createdAt: at(minute) }], { cancelledAt: cancelled })).toEqual(["re_u"]);
+      expect(holding(rows, [U])).toEqual(["re_u"]);
+    }
+    expect(holding([B], [U], { cancelledAt: cancelled })).toEqual(["re_u"]);
+    expect(holding([sent, row("D", 25, { ...again, id: "D", allocationPlan: [slice(undefined, { madeByOperationId: "B" })] as unknown as Prisma.JsonArray })], [U], { cancelledAt: cancelled })).toEqual(["re_u"]);
+  });
+
+  it("a cancellation is still held on one that fits a debt paid twice, whenever that was recorded", () => {
+    expect(holding([A, row("C", 20, { idempotencyKey: cancelKey })], [X, Y], { cancelledAt: cancelled })).toEqual(["re_y"]);
+  });
+
+  it("one that kept nothing had counted it, so no debt from before is held on it either: all the money is going back", () => {
+    expect(holding([B], [U], { cancelledAt: cancelled, keptNothingAt: cancelled })).toEqual([]);
+    expect(holding([B], [{ ...U, createdAt: at(22) }], { cancelledAt: cancelled, keptNothingAt: cancelled })).toEqual(["re_u"]);
   });
 });
 
@@ -298,6 +383,14 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, held("B", 9, ["re_y"], sizes(13_000)), C], [X, Y])).toEqual([]);
     // Held on another refund, it takes none of this one.
     expect(holding([A, held("B", 9, ["re_other"]), C], [X, Y])).toEqual(["re_y"]);
+  });
+
+  it("MUTATION: a debt held on one nobody can explain keeps the cents it needs of it, and only the rest holds another (ALP-1242)", () => {
+    const by = (amountCents: number) => [refund("re_u", 5, { amountCents })];
+    const cents = (amountCents: number) => [...reading([held("B", 9, ["re_u"]), C], by(amountCents)).cents];
+    expect([cents(2_500), cents(OWED), cents(OWED + 1)]).toEqual([[], [], [["re_u", 1]]]);
+    // Not held yet, B keeps none of it: the first to ask is held, on all of it.
+    expect([...reading([B, C], by(2_500)).cents]).toEqual([["re_u", 2_500]]);
   });
 
   it("MUTATION: a held debt uses only what it needs, and a second refund left over holds the next", () => {
