@@ -68,7 +68,7 @@ const creditsOn = (receipt: Receipt, bookingId: string) =>
 /**
  * The uncovered shares an EARLIER payment than the settlement's own paid for, on what the record names, never amount or
  * date: a card refund of the joiner's share out of another payment, or bank cash on a card settlement and the reverse. A
- * settlement moves on only once every joiner is refunded in full, so an earlier card share has such a refund.
+ * share with neither stays with the current payment, whose cash is its settlement's total either way.
  */
 async function paidByAnEarlierPayment(tx: Db, settlement: Settlement, uncovered: readonly Share[]): Promise<ReadonlySet<string>> {
   const refunds = uncovered.length === 0 ? [] : await tx.paymentRefund.findMany({

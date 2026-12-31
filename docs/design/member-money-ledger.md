@@ -1628,7 +1628,9 @@ as recorded when any of the settlement's receipts names it, reversed or not. A l
 payment posts only when every earlier receipt proves it was for another one. Refunds,
 hand-backs, fees and the group census all use the receipt of the payment that paid
 for that joiner. A bank payment after a card one has no key of its own yet, so it posts
-no receipt and the group census lists it (ALP-1418).
+no receipt and the group census lists it (ALP-1418). A second bank payment after a first
+would post none either, but no way to reach one was found: after both hand-backs the app
+answers `already_settled`.
 
 Until Stripe answers, and again if the refund later fails, report v3 rightly lists
 the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
