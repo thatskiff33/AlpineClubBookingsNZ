@@ -31,7 +31,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { WAITLIST_APPROVAL_INCLUDE } from "@/lib/waitlist-accepted-price";
-import { approveWaitlistStay, finishWaitlistApproval, waitlistApprovalContext } from "@/lib/waitlist-review-approval";
+import { approveParkedStay, finishParkedApproval, parkedApprovalContext } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -168,7 +168,7 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
-    const waitlistContext = await waitlistApprovalContext(booking, format);
+    const parkedContext = await parkedApprovalContext(booking, format);
     // Approval can make a live booking eligible for the roster. Join the
     // roster's global -> immutable-lodge order, then re-read and claim under
     // those locks so it cannot validate the old PENDING state and insert later.
@@ -223,7 +223,7 @@ export async function PATCH(
           byMemberId: session.user.id,
         }));
 
-      const release = await approveWaitlistStay(tx, current, released.status ?? current.status, waitlistContext, session.user.id);
+      const release = await approveParkedStay(tx, current, released.status ?? current.status, parkedContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
       return { ...current, ...release?.booking, release, decidedNights: { supervision: uncoveredNights.flatMap(({ nights }) => nights), hosting: hostingDecided }, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
@@ -257,7 +257,7 @@ export async function PATCH(
     });
 
     const { release } = reviewedBooking;
-    await finishWaitlistApproval(bookingId, release, format, parsed.data.notifyMember !== false);
+    await finishParkedApproval(bookingId, release, format, parsed.data.notifyMember !== false);
 
     // #1790: approve always emails the member unless the admin chose not to
     // notify (default is notify; the suppression is audited above).
