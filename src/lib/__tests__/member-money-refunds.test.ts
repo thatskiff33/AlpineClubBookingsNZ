@@ -1156,6 +1156,59 @@ describe("the refund census and the rollback rules", () => {
     expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toEqual([]);
   });
 
+  describe("ALP-1367: succeeded refund cents differ from R12", () => {
+    const drift = (id: string, identity: string, rowCents: number, journalCents: number) =>
+      ({ bookingId: id, identity, kind: "CARD_REFUND_AMOUNT_DRIFT", cents: rowCents - journalCents, rowCents, journalCents });
+    /** The refund row refreshed from Stripe's later copy; its posted R12 never changes. */
+    const refresh = (t: Awaited<ReturnType<typeof cancelled>>, id: string, change: { amountCents?: number; status?: string }) =>
+      Object.assign(t.db.rows("paymentRefund", { stripeRefundId: id })[0]!, change);
+
+    it.each([[8_001, 1], [7_999, -1]])("MUTATION: an applied refund at %i is listed as %i, and nothing is written", async (amountCents, cents) => {
+      const t = await cancelled();
+      await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
+      await t.refund(t.row, "re_1", 8_000, "succeeded", t.key);
+      expect(await t.census()).toEqual([]);
+      refresh(t, "re_1", { amountCents });
+      const writes = t.db.writes.length;
+      expect(await t.census()).toEqual([drift(t.id, "re_1", amountCents, 8_000)]);
+      expect((await t.census())[0]!.cents).toBe(cents);
+      expect(t.db.writes.length).toBe(writes);
+    });
+
+    it("lists one beside the finding that it is applied to no debt, and one whose R12 has since been reversed", async () => {
+      const t = await cancelled();
+      await t.refund(t.row, "re_1", 8_000);
+      refresh(t, "re_1", { amountCents: 8_001 });
+      expect(await t.census()).toEqual([drift(t.id, "re_1", 8_001, 8_000), { bookingId: t.id, identity: "re_1", kind: "UNAPPLIED_CARD_REFUND", cents: 8_001 }]);
+      const r12 = t.journalOf(keys.refund("re_1"))!.id as string;
+      await reverseMemberMoneyJournal(t.db.tx, context, { origin: "STRIPE", reversesJournalId: r12, source: { kind: "REFUND", id: "re_1", version: keys.reversal(r12) }, reason: "R13" });
+      expect(await t.census()).toEqual([drift(t.id, "re_1", 8_001, 8_000)]);
+    });
+
+    it("CONTROL: says nothing of cents for a refund not succeeded, or with no R12", async () => {
+      const t = await cancelled();
+      await t.refund(t.row, "re_1", 8_000);
+      for (const status of ["pending", "failed", "canceled"]) {
+        refresh(t, "re_1", { amountCents: 8_001, status });
+        expect((await t.census()).map((f) => f.kind)).not.toContain("CARD_REFUND_AMOUNT_DRIFT");
+      }
+      t.db.seed("paymentRefund", { id: "re_unposted", paymentId: `${t.id}-payment`, paymentTransactionId: t.row.id, stripeRefundId: "re_unposted", stripePaymentIntentId: t.row.stripePaymentIntentId, amountCents: 500, status: "succeeded" });
+      expect((await t.census()).filter((f) => f.identity === "re_unposted")).toEqual([{ bookingId: t.id, identity: "re_unposted", kind: "CARD_REFUND_WITHOUT_EVENT", cents: 500 }]);
+    });
+
+    it("MUTATION: reads only what left Stripe clearing, and lists two refunds whose differences cancel out", async () => {
+      const t = await cancelled();
+      await t.refund(t.row, "re_1", 5_000);
+      await t.refund(t.row, "re_2", 3_000);
+      const [clearing] = t.db.rows("memberMoneyLine", { journalId: t.journalOf(keys.refund("re_1"))!.id, account: "STRIPE_CLEARING" });
+      t.db.seed("memberMoneyLine", { ...clearing, id: "other-account", account: "BANK", amountCents: 1 }, { ...clearing, id: "other-side", side: "DEBIT", amountCents: 1 });
+      expect((await t.census()).map((f) => f.kind)).not.toContain("CARD_REFUND_AMOUNT_DRIFT");
+      refresh(t, "re_1", { amountCents: 5_001 });
+      refresh(t, "re_2", { amountCents: 2_999 });
+      expect((await t.census()).filter((f) => f.kind === "CARD_REFUND_AMOUNT_DRIFT")).toEqual([drift(t.id, "re_1", 5_001, 5_000), drift(t.id, "re_2", 2_999, 3_000)]);
+    });
+  });
+
   it("lists a stranded reservation, answers one a recovery row marks made, and releases another only by the OPERATOR", async () => {
     const t = await cancelled();
     await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);

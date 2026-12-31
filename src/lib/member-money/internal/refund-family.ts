@@ -23,7 +23,7 @@ import {
   type MemberMoneySource,
 } from "./plan";
 import { postMemberMoneyEvent } from "./post";
-import { readStripeGroupReceiptKeys } from "./stripe-clearing-read";
+import { readSettlementGroupReceipts, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
 import { MemberMoneyReservationRefused, writeMemberMoneyBatch, type ApplicationCheck } from "./store";
 
 /**
@@ -220,7 +220,8 @@ export async function receiptCreditLine(tx: Db, eventKey: string, bookingId: str
 
 /**
  * A card capture's live receipt credit on this booking: its own R06, else the booking's line of the group receipt its
- * organiser's payment posted (R15, #4518). Null when the capture has no live receipt here in the journal.
+ * organiser's payment posted (R15, #4518): that very payment's receipt, never another of the settlement's (ALP-1367).
+ * Null when the capture has no live receipt here in the journal.
  */
 export async function cardReceiptLine(tx: Db, paymentIntentId: string, bookingId: string) {
   const own = await receiptCreditLine(tx, memberMoneyEventKeys.capture(paymentIntentId), bookingId);
@@ -232,11 +233,16 @@ export async function cardReceiptLine(tx: Db, paymentIntentId: string, bookingId
 /**
  * A joiner's part of the receipt its group's settlement posted (R15), as a receipt a hand-back or a close is funded
  * from: a joiner's payment has no `PaymentTransaction` of its own, so the settlement names it. Empty when the
- * settlement has no receipt in the journal: one settled before M6a, or none.
+ * settlement has no receipt in the journal: one settled before M6a, or none. A settlement paid more than once has a receipt
+ * each time, and a joiner is on the one that paid for them (ALP-1367).
  */
 export async function groupReceiptFunding(tx: Db, settlementId: string | null | undefined, bookingId: string) {
-  const line = settlementId ? await receiptCreditLine(tx, memberMoneyEventKeys.groupReceipt(settlementId), bookingId) : null;
-  return settlementId && line ? [{ transactionId: settlementId, line }] : [];
+  if (!settlementId) return [];
+  for (const { eventKey } of await readSettlementGroupReceipts(tx, settlementId)) {
+    const line = await receiptCreditLine(tx, eventKey, bookingId);
+    if (line) return [{ transactionId: settlementId, line }];
+  }
+  return [];
 }
 
 /**

@@ -140,6 +140,11 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // returns only ids and kinds, decoded by `decodeRawRows`; the rows are read
   // through the model. Each probe uses `MemberMoneyEvent.eventKey`'s unique index.
   "src/lib/member-money/internal/provider-facts.ts": 1,
+  // ALP-1367: which group receipt each card payment posted, by the payment its cash
+  // line's JSON evidence names. Prisma's JSON filter cannot ask for any of a list,
+  // and one `OR` branch an id took seconds for a quarter's clearing report. The ids
+  // are one bound array, and the rows are decoded by `decodeRawRows`.
+  "src/lib/member-money/internal/stripe-clearing-read.ts": 1,
   // #4997: the Stripe fee and payout poster's three candidate reads (fees,
   // payouts, payout returns). Id-only anti-joins: `StripeXeroPosting.stripeId`
   // names a balance transaction or a payout by Stripe's id, polymorphic, so no

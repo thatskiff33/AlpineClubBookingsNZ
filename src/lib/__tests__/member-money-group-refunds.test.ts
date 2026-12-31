@@ -4,8 +4,8 @@
  * prove the same flows against PostgreSQL's deferred checks and locks.
  */
 import { describe, expect, it } from "vitest";
-import { memberMoneyEventKeys as keys, MemberMoneyReservationRefused } from "@/lib/member-money";
-import { postCardRefundCash, postRefundObligation, reserveCardRefundSlice, type CardRefundSliceReservation } from "@/lib/member-money/doors";
+import { memberMoneyEventKeys as keys, MemberMoneyReservationRefused, reverseMemberMoneyJournal } from "@/lib/member-money";
+import { postCardRefundCash, postHandBackObligation, postHandBackPayment, postPaidAnotherWayClose, postRefundObligation, reserveCardRefundSlice, type CardRefundSliceReservation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { readBookingRefundCensus, releaseReservationByOperator } from "@/lib/member-money/internal/refund-census";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey, buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
@@ -131,6 +131,99 @@ describe("M6b: a joiner's card refund out of the organiser's combined payment", 
     const [reservation] = g.reservations();
     await releaseReservationByOperator(g.db.tx, context, { reservationId: reservation!.id as string });
     expect(g.family("a")).toMatchObject({ paid: 0, reserved: 0 });
+  });
+});
+
+describe("ALP-1367: refunds of a settlement paid twice by card", () => {
+  const SECOND = keys.groupCardReceipt(SETTLEMENT, "pi_second");
+  /** Joiners a and b on the first payment, c on the second, each cancelled owing half back. */
+  async function paidTwice() {
+    const g = await cardGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    await g.payAgain({ c: { cents: 4_500 } });
+    await g.owe("a", 3_000);
+    await g.owe("c", 2_250);
+    return g;
+  }
+  const creditOf = (g: Awaited<ReturnType<typeof paidTwice>>, receipt: string, child: string) =>
+    g.db.rows("memberMoneyLine", { bookingId: child, journalId: g.journalOf(receipt)!.id, account: "MEMBER_RECEIVABLE" })[0]!;
+  const fundedFrom = (g: Awaited<ReturnType<typeof paidTwice>>, journalId: unknown) => g.db.rows("memberMoneyApplication", { journalId }).map((row) => [row.sourceLineId, row.amountCents]);
+
+  it("MUTATION: only this intent and this joiner fund the refund", async () => {
+    const g = await paidTwice();
+    expect(await g.reserve("c", 2_250, { heldByIntent: "pi_second" })).toMatchObject({ outcome: "reserved" });
+    expect(await g.reserve("a", 3_000)).toMatchObject({ outcome: "reserved" });
+    const [second, first] = g.reservations();
+    expect([second!.stripePaymentIntentId, first!.stripePaymentIntentId]).toEqual(["pi_second", "pi_group"]);
+    expect(fundedFrom(g, second!.fundingJournalId)).toEqual([[creditOf(g, SECOND, "c").id, 2_250]]);
+    expect(fundedFrom(g, first!.fundingJournalId)).toEqual([[creditOf(g, RECEIPT, "a").id, 3_000]]);
+  });
+
+  it("MUTATION: a payment that did not pay for the joiner funds nothing for them, whichever way round", async () => {
+    const g = await paidTwice();
+    for (const [child, cents, intent] of [["c", 2_250, "pi_group"], ["a", 3_000, "pi_second"], ["c", 2_250, "pi_unknown"]] as const) {
+      expect(await g.reserve(child, cents, { heldByIntent: intent })).toEqual({ outcome: "skipped", reason: "no-receipt" });
+    }
+    expect(g.reservations()).toEqual([]);
+  });
+
+  it("funds nothing from a receipt since reversed", async () => {
+    const g = await paidTwice();
+    for (const key of [keys.groupCollect(SETTLEMENT, "c"), SECOND]) {
+      await reverseMemberMoneyJournal(g.db.tx, context, { reversesJournalId: g.journalOf(key)!.id as string, origin: "OFFICER",
+        source: { kind: "PROVIDER_FACT", id: SETTLEMENT, version: `test:${key}` }, reason: "Synthetic reversal" });
+    }
+    expect(await g.reserve("c", 2_250, { heldByIntent: "pi_second" })).toEqual({ outcome: "skipped", reason: "no-receipt" });
+    expect(await g.reserve("a", 3_000)).toMatchObject({ outcome: "reserved" });
+  });
+
+  it("MUTATION: a hand-back to a joiner on the second payment is funded from their own credit on it", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.payAgain({ c: { cents: 4_500 } });
+    await postHandBackObligation(g.db.tx, context, { bookingId: "c", taskId: "task", amountCents: 2_250, origin: "APP", debtorRead: "booking-row" });
+    await postHandBackPayment(g.db.tx, context, { bookingId: "c", taskId: "task", cents: 2_250, account: "BANK", fundingTransactionIds: [], groupSettlementId: SETTLEMENT, actorMemberId: null, debtorRead: "booking-row" });
+    const funding = g.journalOf(keys.refundFunding(`${keys.handBackPaid("task")}:${SETTLEMENT}`));
+    expect(fundedFrom(g, funding!.id)).toEqual([[creditOf(g, SECOND, "c").id, 2_250]]);
+  });
+
+  it("MUTATION: a refund paid another way is funded from the joiner's own payment too", async () => {
+    const g = await paidTwice();
+    await postPaidAnotherWayClose(g.db.tx, context, { bookingId: "c", recordId: "close", debts: [{ obligation: { scope: "cancellation", id: "c" }, amountCents: 2_250, restCents: 0 }],
+      amountCents: 2_250, restCents: 0, rest: null, attemptKeys: [], transactionIds: [], groupSettlementId: SETTLEMENT, closedAt: AT, actorMemberId: "officer" });
+    const funding = g.journalOf(keys.refundFunding(`${keys.paidAnotherWay("close")}:${SETTLEMENT}`));
+    expect(fundedFrom(g, funding!.id)).toEqual([[creditOf(g, SECOND, "c").id, 2_250]]);
+  });
+
+  it("MUTATION: the group census counts each refund once, against the payment it came out of", async () => {
+    const g = await paidTwice();
+    const card = (child: string, id: string, amountCents: number, intent: string) => g.db.seed("paymentRefund", { id, paymentId: `${child}-payment`, paymentTransactionId: null,
+      stripeRefundId: id, stripePaymentIntentId: intent, amountCents, status: "succeeded", stripeCreatedAt: AT, createdAt: AT, updatedAt: AT });
+    card("a", "re_a", 6_000, "pi_group");
+    card("b", "re_b", 4_000, "pi_group");
+    card("c", "re_c", 2_250, "pi_second");
+    // The mirror line of a refund is the same money as its card row, and is only its own joiner's payment's.
+    for (const [child, cents] of [["a", 6_000], ["b", 4_000], ["c", 2_250]] as const) g.db.seed("bookingLedgerLine", { id: `${child}-mirror`, bookingId: child, side: "SETTLEMENT", kind: "CARD_REFUND",
+      anchorKind: "GROUP_SETTLEMENT", anchorId: SETTLEMENT, amountCents: -cents, postedAt: AT, postingKey: `${child}-mirror` });
+    // 12,250 back in all: more than the second payment's 4,500, and more than neither payment's own.
+    expect(await g.findings()).toEqual([]);
+    card("c", "re_c2", 2_500, "pi_second");
+    expect(await g.findings()).toEqual([["GROUP_REFUND_EXCEEDS_SHARE", "c", "c-share", 250], ["GROUP_REFUND_EXCEEDS_RECEIPT", null, SETTLEMENT, 250]]);
+    card("a", "re_a2", 300, "pi_group");
+    expect(await g.findings()).toEqual(expect.arrayContaining([["GROUP_REFUND_EXCEEDS_SHARE", "a", "a-share", 300], ["GROUP_REFUND_EXCEEDS_RECEIPT", null, "pi_group", 300]]));
+  });
+
+  it("MUTATION: a refund owed out of the earlier payment with no R05 is still named", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.payAgain({ c: { cents: 4_500 } });
+    g.db.seed("paymentRecoveryOperation", { id: "owed", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: g.key("a"), bookingId: "a", paymentId: "a-payment", paymentIntentId: "pi_group", amountCents: 3_000 });
+    expect(await g.findings()).toEqual([["GROUP_REFUND_WITHOUT_OBLIGATION", "a", g.key("a"), 3_000]]);
+  });
+
+  it("a refund of a payment not in the journal is named as that, beside the one that is", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.payAgain({ c: { cents: 4_500, charge: null } });
+    g.db.seed("paymentRefund", { id: "re_c", paymentId: "c-payment", paymentTransactionId: null, stripeRefundId: "re_c", stripePaymentIntentId: "pi_second", amountCents: 2_250, status: "succeeded",
+      stripeCreatedAt: AT, createdAt: AT, updatedAt: AT });
+    expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, SETTLEMENT, 4_500], ["GROUP_SHARE_UNBRIDGED", "c", "c-share", 4_500], ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 2_250]]);
   });
 });
 
