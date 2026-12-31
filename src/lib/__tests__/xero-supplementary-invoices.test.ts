@@ -1839,8 +1839,10 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     expect(matches(ask({ reason: "edit_price_increase" }), where)).toBe(true);
     expect(matches(ask({ reason: CREDIT_RELEASE_ASK_REASON, bookingModificationId: "change" }), where)).toBe(true);
     expect(matches(ask({ createdAt: new Date("2026-06-30T00:00:00.000Z") }), where)).toBe(false);
-    // #4521: a pre-ledger payment's seeded extra carries the payment's date, which says nothing of when it was asked for.
-    expect(matches(ask({ createdAt: new Date("2026-06-30T00:00:00.000Z"), reason: LEGACY_ADDITIONAL_BACKFILL_REASON }), where)).toBe(true);
+    // #4521: a pre-ledger payment's seeded extra carries the payment's date, so it counts until a change made after it was last written.
+    const seeded = (updatedAt: string) => ask({ createdAt: new Date("2026-04-01T00:00:00.000Z"), updatedAt: new Date(updatedAt), reason: LEGACY_ADDITIONAL_BACKFILL_REASON });
+    expect(matches(seeded("2026-07-02T00:00:00.000Z"), where)).toBe(true);
+    expect(matches(seeded("2026-06-30T00:00:00.000Z"), where)).toBe(false);
   });
 
   it("MUTATION: a booking cancelled while its invoice was queued is not asked to pay it", async () => {

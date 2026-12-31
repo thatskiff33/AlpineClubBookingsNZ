@@ -798,7 +798,7 @@ with its reason like any booking, and the census holds the gate on it
 (`GROUP_SETTLEMENT_UNPOSTABLE`, or `NO_LINES` for one with money of its own). The dry run is the same transaction, rolled
 back. Every run has an id and window, and names each line it inserted. What it does not reconstruct, and so lists: a review give-back or stand-in
 a closure before #3582 would have posted, an edit-review hand-back made by hand
-before #3599, a legacy card refund Stripe's stored records do not prove, and a completed review that never re-priced (its id is in the refusal).
+before #3599, a legacy card refund or a collected extra Stripe's stored records do not prove, and a completed review that never re-priced (its id is in the refusal).
 
 **Rows a pre-ledger payment never had (#4521, `booking-ledger-back-post-legacy.ts`).**
 Before it reads the booking, the back-post seeds the payment's missing
@@ -807,10 +807,11 @@ transaction rows through the live seeding writer
 (owner decision Q1, 26 Oct 2026). Only a payment that names a Stripe intent can
 be seeded. Each row carries its payment's date, because an extra dated today
 would be chased as if asked for today. Seeding splits the payment's total
-between its charges, which clears the Net Collected warning about a collected
-extra (`summarizeAdditionalLedgerGap`). So where it would, Stripe's stored
-captures must show each charge at the seeded figure, or the booking is refused
-(`LEGACY_CAPTURE_UNPROVEN`). A payment naming one intent as both charges is
+between its charges, so a stored Stripe capture at any other figure refuses the
+booking (`LEGACY_CAPTURE_UNPROVEN`). Where seeding would clear the Net Collected
+warning about a collected extra (`summarizeAdditionalLedgerGap`), every seeded
+charge must have a matching stored capture, and the captured rows must come to
+the payment's total. A payment naming one intent as both charges is
 refused too. A seeded row's refunded total says how much went back, never in how
 many parts, so a card refund with no `PaymentRefund` row is recorded only from
 Stripe's own stored records (`StripeBalanceTransactionEvidence`), each under its

@@ -105,9 +105,28 @@ describe("a pre-ledger payment's missing rows, through the live seeding writer",
       expect(await withCaptures(captured("pi_1", 15_000), row)).toMatchObject({ kind: "refused", reason: "LEGACY_CAPTURE_UNPROVEN" });
     });
 
+    it("is refused where the charge already on record leaves it outside the total", async () => {
+      const db = legacyPayment(extra);
+      db.seed("paymentTransaction", { id: "first", paymentId: PAYMENT, kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0, stripePaymentIntentId: "pi_1", createdAt: PAID_AT, insertionSeq: 1 });
+      db.seed("stripeBalanceTransactionEvidence", captured("pi_1", 20_000), captured("pi_2", 5_000));
+      expect(await seed(db)).toMatchObject({ kind: "refused", figures: [{ identity: expect.stringContaining("Payment total"), columnCents: 20_000, ledgerCents: 25_000 }] });
+    });
+
     it("is seeded where they show exactly the charges it would make", async () => {
       expect(await withCaptures(captured("pi_1", 15_000), captured("pi_2", 5_000, { type: "payment" }))).toMatchObject({ kind: "seeded", rows: [{ amountCents: 15_000 }, { amountCents: 5_000 }] });
     });
+  });
+
+  it("a stored capture at another figure refuses the split even where no warning is at stake", async () => {
+    // $100.00, then a $30.00 extra the payment no longer names, then one of $50.00 not yet paid: the total is $130.00.
+    const overwritten = { status: "SUCCEEDED", amountCents: 13_000, refundedAmountCents: 0, additionalPaymentIntentId: "pi_3", additionalAmountCents: 5_000, additionalPaymentStatus: "PENDING" };
+    const db = legacyPayment(overwritten);
+    db.seed("stripeBalanceTransactionEvidence", captured("pi_1", 10_000), captured("pi_2", 3_000));
+    expect(await seed(db)).toMatchObject({ kind: "refused", reason: "LEGACY_CAPTURE_UNPROVEN", figures: [{ columnCents: 13_000, ledgerCents: 10_000 }] });
+    // An unpaid extra Stripe did take is contradicted the same way.
+    const taken = legacyPayment({ ...overwritten, amountCents: 10_000 });
+    taken.seed("stripeBalanceTransactionEvidence", captured("pi_3", 5_000));
+    expect(await seed(taken)).toMatchObject({ kind: "refused", figures: [{ columnCents: 0, ledgerCents: 5_000 }] });
   });
 
   it("a payment naming one intent as both charges is refused, never seeded with half its money", async () => {

@@ -3048,8 +3048,9 @@ anyone typing it:
    contains them — it says how many it left out and why — because owner
    decision 1 requires each to be corrected by an officer or written off
    deliberately; a write-off is an entry you add by hand. Nor does it ever
-   contain a disagreement, a coverage gap or an integrity finding: those hold
-   the gate until fixed.
+   contain a disagreement, which holds the gate until it is fixed or signed off
+   by an entry you add, or a coverage gap or an integrity finding, which hold it
+   until fixed.
 5. Re-run with `--acknowledged <the reviewed file>`. A figure that moved since
    the draft is reported stale and holds the gate again.
 
@@ -3239,7 +3240,7 @@ a line: it only appends, through the one write door.
 - **The owner's acknowledgement file counts here too (#4521).** Pass the file
   the census reads with `--acknowledged`. A disagreement it signs off to the
   cent no longer refuses its booking. It never waives a coverage gap, an
-  integrity finding, a journal disagreement or either `LEGACY_REFUND_…` reason.
+  integrity finding, a journal disagreement or any `LEGACY_…` reason.
 - **Idempotent.** A second `--apply` posts nothing; the summary says
   `posted: 0 (0 line(s))`.
 - **Safe on a live database**, but run it off-peak: each booking takes the global
@@ -3312,13 +3313,18 @@ per booking that posts or cannot:
   reconstruct, and so lists here: a review give-back or stand-in a closure made
   before #3582, and a review refund an officer handed back by hand before
   #3599. Each is for an officer to look at; report it on #3583 with the figures
-  printed. `LEGACY_CAPTURE_UNPROVEN` (#4521) — the payment says an extra was
-  collected, no row records it, and Reports warns that Net Collected may leave
-  it out. The missing rows would clear that warning, so they are made only where
-  Stripe's stored records show each charge took exactly the figure its row would
-  hold; "column" is that figure and "ledger" is Stripe's. With no stored record,
-  fetch them as below and re-run. Where the figures differ, the extra may never
-  have reached the payment's total: an officer compares the payment with Stripe.
+  printed. `LEGACY_CAPTURE_UNPROVEN` (#4521) — the rows an old payment
+  lacks would split its total between its charges, and Stripe's stored records
+  do not bear that split out: "column" is a charge as its row would hold it,
+  "ledger" is what Stripe took. Where the payment calls an extra collected that
+  no row records, Reports warns that Net Collected may leave it out, and the
+  rows would clear that warning. They are then made only with a stored record of
+  every charge, and a total the charges come to. With no stored record, fetch
+  Stripe's records as for `LEGACY_REFUND_UNPROVEN`, from before the first
+  charge. Where the figures differ, the extra may never have reached the total,
+  or the payment took an earlier extra it no longer names: an officer compares
+  the payment with Stripe, and the owner is asked on #4521 what to do with the
+  figures printed. No acknowledgement releases it.
   `LEGACY_REFUND_UNPROVEN` (#4521) — a card refund has no refund row,
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
@@ -3344,7 +3350,7 @@ per booking that posts or cannot:
   its payment's own date, so it starts no reminder email. A seeded row for a card
   payment never completed adds to the unpaid card payments the currency setting
   warns about, and one for a collected extra clears the Net Collected warning for
-  it, which `LEGACY_CAPTURE_UNPROVEN` allows only where Stripe's records match. `ACKNOWLEDGEMENT MATCHES
+  it, only where Stripe's records match (`LEGACY_CAPTURE_UNPROVEN`). `ACKNOWLEDGEMENT MATCHES
   NOTHING` is an entry whose finding, or whose booking, is no longer there:
   remove it from the file. Only a run over every booking looks for missing
   bookings; with `--booking` or `--limit`, only those bookings' entries count.
@@ -3371,7 +3377,7 @@ rehearsal on a restored backup, then for real.
 
    pnpm run booking-ledger:census                         # expect GATE_CLOSED, on coverage
    pnpm run booking-ledger:back-post                      # dry run: read every CANNOT POST
-   #   LEGACY_REFUND_UNPROVEN: on the live installation, run member-money:stripe-evidence --since <date>
+   #   LEGACY_REFUND_UNPROVEN or LEGACY_CAPTURE_UNPROVEN: on the live installation, run member-money:stripe-evidence --since <date>
    #   (above), take a new backup and rehearse again; the rehearsal copy never calls Stripe
    #   a disagreement the owner signs off: add --acknowledged <file> to every back-post command here
    pnpm run booking-ledger:back-post --apply --confirm-database postgres --json > ~/ledger-backpost-rehearsal.txt

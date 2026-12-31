@@ -1725,7 +1725,8 @@ export async function retryXeroSyncOperation(
       // gone), derive it from capture evidence: record only when a SUCCEEDED ADDITIONAL Stripe
       // transaction on this booking matches the modification net and
       // postdates the modification (the additional intent is minted with the
-      // edit, so an earlier same-amount capture belongs to another edit).
+      // edit, so an earlier same-amount capture belongs to another edit;
+      // `maybeAskedSinceWhere` says how a pre-ledger row is dated).
       // Never record cash without evidence — a skipped payment stays
       // recoverable via the PARTIAL invoice-repair path.
       const recordPayment = source
@@ -1738,7 +1739,7 @@ export async function retryXeroSyncOperation(
                 source: "STRIPE",
                 status: "SUCCEEDED",
                 amountCents: netAmountCents,
-                createdAt: { gte: modification.createdAt },
+                ...maybeAskedSinceWhere(modification.createdAt),
               },
               select: { id: true },
             })

@@ -18,8 +18,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
-import { changeCaptureArms, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
-import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
+import { changeCaptureArms, maybeAskedSinceWhere, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
@@ -106,9 +105,7 @@ export async function sendSupplementaryInvoiceNotices(input: {
  * Banking ask of the member's, however it was raised. A card ask from before
  * captures were stamped with their change (`unattributedCapturesWhere`) names
  * none, so one taken since this change was made counts as this change's: the
- * doubt is settled toward not asking for money a card may have paid. A
- * pre-ledger payment's seeded extra counts whatever its date (#4521): it
- * carries the payment's, so when it was asked for is not known.
+ * doubt is settled toward not asking for money a card may have paid.
  *
  * #5528 review: a released-credit card request (`CREDIT_RELEASE_ASK_REASON`,
  * #4253) is never a change's ask, yet is unstamped: it can be raised on an
@@ -129,7 +126,7 @@ export function changeCardAsksWhere(bookingId: string, bookingModificationId: st
         AND: [
           // Null-safe: a bare NOT on a nullable column would drop the null-reason asks too.
           { OR: [{ reason: null }, { NOT: { reason: CREDIT_RELEASE_ASK_REASON } }] },
-          ...(changedAt ? [{ OR: [{ createdAt: { gte: changedAt } }, { reason: LEGACY_ADDITIONAL_BACKFILL_REASON }] }] : []),
+          ...(changedAt ? [maybeAskedSinceWhere(changedAt)] : []),
         ],
       },
     ],

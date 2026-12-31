@@ -6,10 +6,10 @@ import "server-only";
  *
  * - `seedLegacyPaymentRows`: a pre-ledger payment's missing transaction rows,
  *   through the live seeding writer (owner decision Q1 on #3584, 26 Oct 2026).
- *   Seeding splits the payment's total between its charges, so where that would
- *   clear the Net Collected warning about a collected extra
- *   (`summarizeAdditionalLedgerGap`), Stripe's stored captures must show each
- *   charge at the seeded figure, or the booking is refused.
+ *   Seeding splits the payment's total between its charges, and that split can
+ *   be wrong: a stored Stripe capture at another figure refuses the booking.
+ *   Where seeding would clear the Net Collected warning about a collected extra
+ *   (`summarizeAdditionalLedgerGap`), the captures must be there and match.
  * - `settleLegacyCardRefunds`: a card refund that is
  *   in the payment's refunded total and has no `PaymentRefund` row.
  * - `judgeBackPost`: post or refuse, with the census's own acknowledgement rule.
@@ -35,7 +35,7 @@ import { summarizeBookingLedgerCensus, type BookingLedgerAcknowledgement } from 
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { isCapturedTransactionStatus, isRecordedRefundStatus, LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
+import { grossCapturedCents, isCapturedTransactionStatus, isRecordedRefundStatus, LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { ensurePaymentTransactionsBackfilled, loadPaymentWithTransactions, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { readRefundedTotalShortfallCents } from "@/lib/refunded-total-shortfall-audit";
@@ -69,12 +69,17 @@ export async function seedLegacyPaymentRows(tx: Tx, paymentId: string, currency:
   const after = await ensurePaymentTransactionsBackfilled(tx, paymentId);
   const known = new Set(before?.transactions.map((row) => row.id));
   const seeded = (after?.transactions ?? []).filter((row) => !known.has(row.id));
-  if (warnedExtraCents(after) < warnedExtraCents(before)) {
+  if (seeded.length > 0) {
     const evidence = await tx.stripeBalanceTransactionEvidence.findMany({
       where: { type: { in: [...STRIPE_TRANSACTION_TYPES.capture] }, paymentIntentId: { in: seeded.flatMap((row) => row.stripePaymentIntentId ?? []) } },
       select: { paymentIntentId: true, amountCents: true, currency: true },
     });
-    const refusal = refuseUnprovenCharges(seeded, evidence, currency);
+    const refusal = refuseUnprovenCharges({
+      seeded, evidence, currency,
+      clearsWarning: warnedExtraCents(after) < warnedExtraCents(before),
+      totalCents: after!.amountCents,
+      recordedCents: grossCapturedCents(after!.transactions),
+    });
     if (refusal) return refusal;
   }
   return { kind: "seeded", rows: seeded.map(({ kind, amountCents, refundedAmountCents }) => ({ kind, amountCents, refundedAmountCents })) };
@@ -84,32 +89,45 @@ export async function seedLegacyPaymentRows(tx: Tx, paymentId: string, currency:
 const warnedExtraCents = (payment: Awaited<ReturnType<typeof loadPaymentWithTransactions>>) =>
   summarizeAdditionalLedgerGap([{ id: payment?.id ?? "", payment }]).additionalLedgerGapCents;
 
+/** What to do about a figure Stripe's stored records do not prove. */
+const stripeRecordsAdvice = (moreCouldHelp: boolean) =>
+  moreCouldHelp
+    ? "Fetch Stripe's records with `pnpm run member-money:stripe-evidence --since`, then re-run"
+    : "Fetching more of Stripe's records will not settle it: an officer compares the payment with Stripe";
+
 /**
- * Null where Stripe's stored records show each seeded charge took exactly the
- * seeded figure, in the club's currency (nothing, for one not captured). Pure.
+ * Null where nothing Stripe holds contradicts the seeded charges. A charge with
+ * a stored capture must have taken exactly its seeded figure, in the club's
+ * currency (nothing, for one not captured). Where seeding would clear the
+ * warning about a collected extra, each must have a stored capture, and the
+ * payment's total must be what its captured rows come to. Pure.
  */
-function refuseUnprovenCharges(
-  seeded: ReadonlyArray<{ kind: string; status: Parameters<typeof isCapturedTransactionStatus>[0]; amountCents: number; stripePaymentIntentId: string | null }>,
-  evidence: ReadonlyArray<{ paymentIntentId: string | null; amountCents: number; currency: string }>,
-  currency: string,
-): LegacyRefusal | null {
-  const charges = seeded.map((row) => {
-    const own = evidence.filter((entry) => entry.paymentIntentId === row.stripePaymentIntentId);
-    const takenCents = own.filter((entry) => entry.currency.toLowerCase() === currency.toLowerCase()).reduce((sum, entry) => sum + entry.amountCents, 0);
+function refuseUnprovenCharges(input: {
+  seeded: ReadonlyArray<{ kind: string; status: Parameters<typeof isCapturedTransactionStatus>[0]; amountCents: number; stripePaymentIntentId: string | null }>;
+  evidence: ReadonlyArray<{ paymentIntentId: string | null; amountCents: number; currency: string }>;
+  currency: string;
+  clearsWarning: boolean;
+  totalCents: number;
+  recordedCents: number;
+}): LegacyRefusal | null {
+  const charges = input.seeded.map((row) => {
+    const own = input.evidence.filter((entry) => entry.paymentIntentId === row.stripePaymentIntentId);
+    const takenCents = own.filter((entry) => entry.currency.toLowerCase() === input.currency.toLowerCase()).reduce((sum, entry) => sum + entry.amountCents, 0);
     return { row, stored: own.length > 0, seededCents: isCapturedTransactionStatus(row.status) ? row.amountCents : 0, takenCents };
   });
-  const unproven = charges.filter((charge) => charge.seededCents !== charge.takenCents);
-  if (unproven.length === 0) return null;
-  // A charge has one record, so one already stored at another figure stays wrong however many more are fetched.
-  const next = unproven.some((charge) => charge.stored)
-    ? "Fetching more of Stripe's records will not settle it: an officer compares the payment with Stripe"
-    : "Fetch Stripe's records with `pnpm run member-money:stripe-evidence --since`, then re-run";
+  const unproven = charges.filter((charge) => (charge.stored || input.clearsWarning) && charge.seededCents !== charge.takenCents);
+  const outsideTotal = input.clearsWarning && input.recordedCents !== input.totalCents;
+  if (unproven.length === 0 && !outsideTotal) return null;
   return {
     kind: "refused",
     reason: "LEGACY_CAPTURE_UNPROVEN",
-    detail: `the payment says an extra was collected and may not hold it in its total, and Stripe's stored records do not show the charges its missing rows would. ${next}`,
-    figures: unproven.map(({ row, seededCents, takenCents }) =>
-      figure(`${row.kind} charge ${row.stripePaymentIntentId} (column is the row it would make, ledger is Stripe's record)`, seededCents, takenCents)),
+    // A charge has one record, so one already stored at another figure stays wrong however many more are fetched.
+    detail: `Stripe's stored records and the payment's total do not bear out the charges its missing rows would record. ${stripeRecordsAdvice(!outsideTotal && !unproven.some((charge) => charge.stored))}`,
+    figures: [
+      ...unproven.map(({ row, seededCents, takenCents }) =>
+        figure(`${row.kind} charge ${row.stripePaymentIntentId} (column is the row it would make, ledger is Stripe's record)`, seededCents, takenCents)),
+      ...(outsideTotal ? [figure("Payment total (ledger is what its charges would come to)", input.totalCents, input.recordedCents)] : []),
+    ],
   };
 }
 
@@ -199,11 +217,7 @@ export function planLegacyCardRefunds(input: {
     kind: "unproven",
     unexplainedCents,
     provenCents,
-    detail: `a card refund has no refund row: ${problems.join("; ")}. ${
-      moreCouldHelp && provenCents < unexplainedCents
-        ? "Fetch Stripe's records with `pnpm run member-money:stripe-evidence --since`, then re-run"
-        : "Fetching more of Stripe's records will not settle it: an officer compares the payment with Stripe"
-    }`,
+    detail: `a card refund has no refund row: ${problems.join("; ")}. ${stripeRecordsAdvice(moreCouldHelp && provenCents < unexplainedCents)}`,
   };
 }
 

@@ -22,7 +22,7 @@ export const BACK_POST_REFUSALS = [
   "EDIT_NOT_DERIVABLE",
   /** A group settlement's paid children's payments do not add up to what it collected (#3854): no share is guessed. */
   "GROUP_SHARES_DO_NOT_RECONCILE",
-  /** The missing rows would clear the warning about a collected extra, and Stripe's stored records do not show those charges (#4521). */
+  /** Stripe's stored records contradict the missing rows' charges, or do not show them where the rows would clear the warning about a collected extra (#4521). */
   "LEGACY_CAPTURE_UNPROVEN",
   /** A card refund has no refund row, and Stripe's stored records do not prove it to the cent (#4521). */
   "LEGACY_REFUND_UNPROVEN",

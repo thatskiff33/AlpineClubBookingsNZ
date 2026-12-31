@@ -66,7 +66,7 @@ function writeDraft(path: string, draft: BookingLedgerAcknowledgementDraft): str
   for (const left of draft.excluded) {
     lines.push(`  Left out: ${left.instances} ${left.class} instance(s) on ${left.bookings} booking(s): ${left.reason}.`);
   }
-  lines.push("  Never drafted: disagreements, coverage gaps and integrity findings, which hold the gate until fixed.");
+  lines.push("  Never drafted: disagreements, which hold the gate until fixed or signed off by an entry you add; coverage gaps and integrity findings, which hold it until fixed.");
   return lines.join("\n");
 }
 

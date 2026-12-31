@@ -315,8 +315,8 @@ export type BookingLedgerAcknowledgementDraft = {
 /**
  * A DRAFT of the owner's acknowledgement file: one entry, to the cent, per
  * class instance still holding the gate for want of acknowledgement. It never
- * contains a disagreement, a coverage gap or an integrity finding — those hold
- * until fixed — nor a `KNOWN_DEFECT_HISTORY` instance (`NEVER_DRAFTED`), which
+ * contains a disagreement (it holds until fixed or signed off by an entry the
+ * owner adds), a coverage gap or an integrity finding (each holds until fixed), nor a `KNOWN_DEFECT_HISTORY` instance (`NEVER_DRAFTED`), which
  * it counts as left out instead. Every entry's reference says it is a draft:
  * the owner reviews each line before it releases anything.
  */
