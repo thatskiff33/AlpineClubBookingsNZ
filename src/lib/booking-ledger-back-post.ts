@@ -70,7 +70,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
 import { BackPostRollback, cannotPost, errorMessage, isLockTimeout, namedClasses, type CannotPost } from "@/lib/booking-ledger-back-post-outcome";
-import { completedReviewsWithoutRebase, judgeBackPost, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
+import { completedReviewsWithoutRebase, judgeBackPost, seedLegacyPaymentRows, settleLegacyCardRefunds } from "@/lib/booking-ledger-back-post-legacy";
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
@@ -536,12 +536,10 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   // credit and hand-back lines on the ledger: each explains its own cents of the refunded total first (`legacySeedCents`).
   let recordedRefunds: BackPostLegacyRefund[] = [];
   if (booking.payment && legacySeedCents(first) > 0) {
-    const plan = await readLegacyCardRefundPlan(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
-    if (plan?.kind === "unproven") throw refuse({ ...cannotPost(bookingId, "LEGACY_REFUND_UNPROVEN", plan.detail), disagreements: [
-      { identity: "Refunded total no row explains", columnCents: plan.unexplainedCents, ledgerCents: plan.provenCents, deltaCents: plan.unexplainedCents - plan.provenCents },
-    ] });
-    if (plan) {
-      recordedRefunds = await recordLegacyCardRefunds(tx, booking.payment.id, plan.refunds);
+    const legacy = await settleLegacyCardRefunds(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
+    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: [legacy.figures] });
+    if (legacy) {
+      recordedRefunds = legacy.refunds;
       await syncBookingLedgerSettlements({ paymentId: booking.payment.id, store: tx });
     }
   }

@@ -3232,7 +3232,7 @@ a line: it only appends, through the one write door.
 - **The owner's acknowledgement file counts here too (#4521).** Pass the file
   the census reads with `--acknowledged`. A disagreement it signs off to the
   cent no longer refuses its booking. It never waives a coverage gap, an
-  integrity finding, a journal disagreement or `LEGACY_REFUND_UNPROVEN`.
+  integrity finding, a journal disagreement or either `LEGACY_REFUND_…` reason.
 - **Idempotent.** A second `--apply` posts nothing; the summary says
   `posted: 0 (0 line(s))`.
 - **Safe on a live database**, but run it off-peak: each booking takes the global
@@ -3306,13 +3306,20 @@ it cannot post — then one line per booking that posts or cannot:
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
   from before the refund, and re-run; if it is still listed, an officer looks at
-  the payment in Stripe. `ACKNOWLEDGEMENT_STALE` (#4521) — a figure the
+  the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
+  (#4521) — Stripe's records prove the refund, but recording it would have a
+  nightly job raise something new: a Xero refund note paid from the Stripe
+  account, or a late capture's record. Nothing is posted. Whether Xero should
+  hold that note is the owner's to decide (#3879); do not raise it by hand to
+  clear the list. `ACKNOWLEDGEMENT_STALE` (#4521) — a figure the
   acknowledgement file signed off has moved; look at it again before correcting
   the file. Any refusal may also name completed reviews that recorded no
   re-price: those are the owner's to decide, and nothing re-prices them.
 - `payment row seeded`, `card refund recorded` and `acknowledged` under a booking
   (#4521) are what it did beside the lines, in dollars. `payment row(s) only`
-  means a row was seeded and there was no line to fill. `ACKNOWLEDGEMENT MATCHES
+  means a row was seeded and there was no line to fill. A seeded row for a card
+  payment never completed adds to the unpaid card payments the currency setting
+  warns about; no other figure moves. `ACKNOWLEDGEMENT MATCHES
   NOTHING` is an entry whose finding, or whose booking, is no longer there:
   remove it from the file. Only a run over every booking looks for missing
   bookings; with `--booking` or `--limit`, only those bookings' entries count.

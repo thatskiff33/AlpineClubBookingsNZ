@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { completedReviewsWithoutRebase, judgeBackPost, planLegacyCardRefunds, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
+import { completedReviewsWithoutRebase, judgeBackPost, legacyRefundFollowOn, planLegacyCardRefunds, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
 import type { BookingLedgerEvaluation, BookingLedgerIdentityResult } from "@/lib/booking-ledger-projection-census";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
@@ -108,6 +108,24 @@ describe("a card refund with no refund row", () => {
     const charges = [{ ...charge, unexplainedCents: 6_000 }, { paymentTransactionId: "tx_2", paymentIntentId: "pi_2", unexplainedCents: 4_000 }];
     expect(plan([took("a", 6_000), took("b", 4_000, { paymentIntentId: "pi_2" })], { charges }).kind).toBe("record");
     expect(plan([took("a", 4_000), took("b", 6_000, { paymentIntentId: "pi_2" })], { charges })).toMatchObject({ kind: "unproven", provenCents: 10_000 });
+  });
+
+  it("asks for more of Stripe's records only where more could prove it", () => {
+    const detail = (result: ReturnType<typeof plan>) => (result.kind === "unproven" ? result.detail : "");
+    expect(detail(plan([took("a", 6_000)]))).toContain("member-money:stripe-evidence --since");
+    // The seeding put the whole refund on the first charge; Stripe took it off the second.
+    const charges = [charge, { paymentTransactionId: "tx_2", paymentIntentId: "pi_2", unexplainedCents: 0 }];
+    expect(detail(plan([took("a", 10_000, { paymentIntentId: "pi_2" })], { charges }))).toContain("an officer compares the payment with Stripe");
+  });
+
+  it("is not recorded where that would raise a refund note nobody asks for today, or on a late capture", () => {
+    const ask = (cardNoteRaisableCents: number, paidAnotherWayUncoveredCents = 0) => ({ cardNoteRaisableCents, paidAnotherWayUncoveredCents });
+    const follow = (before: ReturnType<typeof ask>, after: ReturnType<typeof ask>, lateCaptureIntents: string[] = []) => legacyRefundFollowOn({ before, after, lateCaptureIntents });
+    expect(follow(ask(4_000), ask(4_000))).toBeNull();
+    expect(follow(ask(4_000), ask(0))).toBeNull();
+    expect(follow(ask(4_000), ask(4_001))).toContain("refund note");
+    expect(follow(ask(0), ask(0, 1))).toContain("refund note");
+    expect(follow(ask(0), ask(0), ["pi_1"])).toContain("pi_1 was captured after the booking was cancelled");
   });
 
   it("a refund this charge already records is left alone; one recorded any other way is not proved", () => {

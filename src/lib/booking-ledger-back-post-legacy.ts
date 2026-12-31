@@ -6,7 +6,7 @@ import "server-only";
  *
  * - `seedLegacyPaymentRows`: a pre-ledger payment's missing transaction rows,
  *   through the live seeding writer (owner decision Q1 on #3584, 26 Oct 2026).
- * - `planLegacyCardRefunds` and `recordLegacyCardRefunds`: a card refund that is
+ * - `settleLegacyCardRefunds`: a card refund that is
  *   in the payment's refunded total and has no `PaymentRefund` row.
  * - `judgeBackPost`: post or refuse, with the census's own acknowledgement rule.
  *
@@ -15,14 +15,15 @@ import "server-only";
  * cannot say whether that was one refund or three. Each refund is recorded from
  * its own balance-transaction evidence (`StripeBalanceTransactionEvidence`),
  * under its own Stripe id, and only when together they come to the unexplained
- * total to the cent. Anything less refuses the booking.
+ * total to the cent. Anything less refuses the booking, and so does a record
+ * that would have a nightly job raise something new (`legacyRefundFollowOn`).
  *
  * Runs inside the back-post's per-booking transaction, under its locks, so a dry
  * run rolls all of it back.
  */
 import type { Prisma } from "@prisma/client";
 
-import type { BackPostLegacyRefund, BackPostRefusal, BackPostSeededRow, BackPostStaleAcknowledgement } from "@/lib/booking-ledger-back-post-report";
+import type { BackPostDisagreement, BackPostLegacyRefund, BackPostRefusal, BackPostSeededRow, BackPostStaleAcknowledgement } from "@/lib/booking-ledger-back-post-report";
 import { JOURNAL_IDENTITIES, type BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
 import { legacySeedCents, unrecordedRefundedCents } from "@/lib/booking-ledger-projection-census-classes";
 import { summarizeBookingLedgerCensus, type BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
@@ -30,7 +31,9 @@ import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-cen
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { isRecordedRefundStatus, LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { ensurePaymentTransactionsBackfilled, loadPaymentWithTransactions, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
+import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
+import { readRefundCreditNoteGap, type RefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 
 type Tx = Prisma.TransactionClient;
 
@@ -135,7 +138,12 @@ export function planLegacyCardRefunds(input: {
     kind: "unproven",
     unexplainedCents,
     provenCents,
-    detail: `a card refund has no refund row: ${problems.join("; ")}. Fetch Stripe's records with \`pnpm run member-money:stripe-evidence --since\`, then re-run`,
+    // More records can only help where too little is proved; anything else is for a person to look at.
+    detail: `a card refund has no refund row: ${problems.join("; ")}. ${
+      provenCents < unexplainedCents
+        ? "Fetch Stripe's records with `pnpm run member-money:stripe-evidence --since`, then re-run"
+        : "Fetching more of Stripe's records will not settle it: an officer compares the payment with Stripe"
+    }`,
   };
 }
 
@@ -192,6 +200,60 @@ export async function recordLegacyCardRefunds(tx: Tx, paymentId: string, refunds
     if (!created) throw new Error(`Stripe refund ${refund.stripeRefundId} was recorded by another writer mid-run; re-run`);
   }
   return refunds.map(({ stripeRefundId, amountCents }) => ({ stripeRefundId, amountCents }));
+}
+
+type NoteAsk = Pick<RefundCreditNoteGap, "cardNoteRaisableCents" | "paidAnotherWayUncoveredCents">;
+const askedCents = (gap: NoteAsk) => gap.cardNoteRaisableCents + gap.paidAnotherWayUncoveredCents;
+
+/**
+ * Would recording these refunds start work elsewhere? Pure. A payment's first
+ * `PaymentRefund` row moves its cash evidence from the refunded total less the
+ * booking's account credit to the rows alone
+ * (`resolveStripeCashRefundEvidence`), so an old payment the nightly job asks
+ * nothing for could be asked for a Xero refund note, paid from the Stripe
+ * account. Whether history should be is the owner's (#3879), never this run's.
+ * Nor is a late capture's refund recorded here: it needs a record of its own
+ * (#4149), which the nightly check would write, and email officers about.
+ */
+export function legacyRefundFollowOn(input: { before: NoteAsk; after: NoteAsk; lateCaptureIntents: readonly string[] }): string | null {
+  const problems = [
+    ...(askedCents(input.after) > askedCents(input.before) ? ["the nightly job would then ask Xero for a refund note it does not ask for today"] : []),
+    ...(input.lateCaptureIntents.length > 0 ? [`${input.lateCaptureIntents.join(", ")} was captured after the booking was cancelled, which has its own record`] : []),
+  ];
+  return problems.length === 0 ? null : `Stripe's records prove the card refund, but recording it would start other work: ${problems.join("; ")}`;
+}
+
+type LegacyRefundRefusal = {
+  kind: "refused";
+  reason: Extract<BackPostRefusal, "LEGACY_REFUND_UNPROVEN" | "LEGACY_REFUND_STARTS_WORK">;
+  detail: string;
+  figures: BackPostDisagreement;
+};
+
+/**
+ * Record one booking's unexplained card refund from Stripe's stored records, or
+ * say why not; null where nothing is unexplained. A refusal may follow the
+ * writes, so the caller rolls the booking back on one.
+ */
+export async function settleLegacyCardRefunds(
+  tx: Tx,
+  row: BookingLedgerCensusRow,
+  currency: string,
+): Promise<{ kind: "recorded"; refunds: BackPostLegacyRefund[] } | LegacyRefundRefusal | null> {
+  const plan = await readLegacyCardRefundPlan(tx, row, currency);
+  if (!plan || !row.payment) return null;
+  const figures = (identity: string, columnCents: number, ledgerCents: number): BackPostDisagreement => ({ identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents });
+  if (plan.kind === "unproven") {
+    return { kind: "refused", reason: "LEGACY_REFUND_UNPROVEN", detail: plan.detail, figures: figures("Refunded total no row explains", plan.unexplainedCents, plan.provenCents) };
+  }
+  const payment = { id: row.payment.id, bookingId: row.booking.id, refundedAmountCents: row.payment.refundedAmountCents };
+  const before = await readRefundCreditNoteGap(payment, tx);
+  const refunds = await recordLegacyCardRefunds(tx, payment.id, plan.refunds);
+  const after = await readRefundCreditNoteGap(payment, tx);
+  const intents = [...new Set(plan.refunds.map((refund) => refund.charge.paymentIntentId))];
+  const detail = legacyRefundFollowOn({ before, after, lateCaptureIntents: [...(await findLateCaptureIntentsOnPayment(payment.id, intents, tx))] });
+  if (detail) return { kind: "refused", reason: "LEGACY_REFUND_STARTS_WORK", detail, figures: figures("Refund note asked for, after and before", askedCents(after), askedCents(before)) };
+  return { kind: "recorded", refunds };
 }
 
 // ---------------------------------------------------------------------------

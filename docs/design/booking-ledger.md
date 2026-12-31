@@ -813,7 +813,10 @@ differently already, none more than its charge leaves unexplained, and together
 exactly the figure `legacySeedCents` gives. That is asked after the credit and
 hand-back lines have posted, because each of those explains its own cents of the
 total first. Otherwise the booking is refused whole
-(`LEGACY_REFUND_UNPROVEN`), whatever the acknowledgement file says. The refund
+(`LEGACY_REFUND_UNPROVEN`), whatever the acknowledgement file says. It is refused too (`LEGACY_REFUND_STARTS_WORK`) where
+recording it would raise the refund note the nightly Xero job asks for, which a
+first refund row can do (`resolveStripeCashRefundEvidence`; the owner's question
+on #3879), or where the charge is a late capture. The refund
 rows are written without raising the refunded total, which already counts them.
 The back-post reads the owner's acknowledgement file by this census's own
 matching rule (`judgeBackPost`): an exact entry lets its disagreement stand, a
