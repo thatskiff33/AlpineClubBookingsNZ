@@ -26,10 +26,7 @@ import {
   resolveBookingGuestDietary,
   resolveBookingGuestDietarySeeding,
 } from "@/lib/member-dietary-booking-writes";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import type { SeasonRateData } from "@/lib/pricing";
@@ -856,7 +853,6 @@ export async function POST(
       // #3949 review round 6: settling itself (not through `applyPaymentAdjustments`), it asks the same refusal here.
       await refuseOrganiserBankChildPriceChangeInGroupCancel(tx, booking, { priceDiffCents, changeFeeCents: 0 });
 
-      // Update hasNonMembers
       const addingNonMembers = normalizedNewGuests.some((g) => !g.isMember);
       const hasNonMembers = booking.hasNonMembers || addingNonMembers;
 
@@ -976,8 +972,7 @@ export async function POST(
           nonMemberHoldUntil,
           ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
-          // Refused above unless the bigger party fits (ALP-1384, `INV-LOCKOUT-042`).
-          ...capacityOverrideAfterEdit("fits", session.user.id),
+          ...capacityOverrideAfterEdit("fits", session.user.id), // refused above unless the bigger party fits (ALP-1384)
         },
         include: { guests: true, payment: true },
       });
