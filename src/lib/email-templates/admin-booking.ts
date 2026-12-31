@@ -29,6 +29,7 @@ import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { waitlistOfferAlertNote, type WaitlistOfferEmailOutcome } from "@/lib/waitlist-offer-alert-note";
+import { reviewReasonLabel } from "@/lib/review-reason-label";
 
 // ---- N-02: Admin Alert — New Booking ----
 
@@ -53,7 +54,7 @@ export function adminNewBookingTemplate(data: {
     { label: "Status", value: escapeHtml(data.status) },
   ];
   if (data.memberJustification) {
-    rows.push({ label: "Member reason", value: escapeHtml(data.memberJustification) });
+    rows.push({ label: reviewReasonLabel(data.memberJustification, "Member reason"), value: escapeHtml(data.memberJustification) });
   }
   return layout(`
     ${heading("New Booking Created")}

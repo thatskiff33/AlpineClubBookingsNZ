@@ -5817,9 +5817,9 @@ A booking cancelled before invoicing (ALP-1294):
   organiser's records none, so a joiner's captured payment counts.
 - **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
   kept credit from the member's notes, raising only the missing amount
-  (`INV-PAY-024`). Sync never respends settled credit, restored or not, and
-  alerts only on changes since the last sync: a cut, or a rise above the kept
-  total.
+  (`INV-PAY-024`).
+- **Inbound sync moves no cancelled booking's credit**, alerting only on cuts or
+  rises above the kept total. The daily check quiets once told.
 - **Otherwise it is raised, never emailed.** Its card payment is the net capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
   capture stay off.
@@ -5834,4 +5834,5 @@ A booking cancelled before invoicing (ALP-1294):
   (ALP-1380); a refused shortfall invoice retried stays unpaid (ALP-1392); an
   earlier price cut's refund is still noted (ALP-1379).
 - Tests: `cancelled-booking-invoice.realdb.test.ts`, `xero-inbound-applied-credit-repair.test.ts`,
-  `xero-cancelled-booking-credit.test.ts`, `primary-invoice-edit-race.realdb.test.ts`.
+  `xero-cancelled-booking-credit.test.ts`, `xero-cancelled-credit-told.test.ts`,
+  `primary-invoice-edit-race.realdb.test.ts`.

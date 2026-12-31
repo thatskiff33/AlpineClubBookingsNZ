@@ -46,6 +46,7 @@ import {
 import { clubTime } from "@/lib/club-time/server";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import {
+  DASHBOARD_PAYMENT_ASK_WHERE,
   DASHBOARD_PAYMENT_ROW_SELECT,
   loadDashboardPaymentSnapshots,
   summarizeMemberPaymentOwed,
@@ -73,10 +74,7 @@ import {
   buildProfilePathWithReturnTo,
 } from "@/lib/internal-return-path";
 import { hasAccessRole } from "@/lib/access-roles";
-import {
-  ACTIVE_BOOKING_STATUSES,
-  PAYMENT_OWED_BOOKING_STATUSES,
-} from "@/lib/booking-status";
+import { ACTIVE_BOOKING_STATUSES } from "@/lib/booking-status";
 import { checkCapacity } from "@/lib/capacity";
 import {
   BOOKING_LIST_LODGE_SELECT,
@@ -354,10 +352,7 @@ export default async function DashboardPage() {
         memberId,
         deletedAt: null,
         status: { in: [...ACTIVE_BOOKING_STATUSES, "COMPLETED"] },
-        OR: [
-          { status: { in: [...PAYMENT_OWED_BOOKING_STATUSES] } },
-          { payment: { is: { additionalAmountCents: { gt: 0 } } } },
-        ],
+        OR: DASHBOARD_PAYMENT_ASK_WHERE,
       },
       select: DASHBOARD_PAYMENT_ROW_SELECT,
     }),

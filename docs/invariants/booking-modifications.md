@@ -681,28 +681,29 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 
 ## INV-MOD-013
 
-A modification under review does NOT refund credit or auto-$0-pay before an admin
-approves it (F4, #1887); its credit is only read, to tell what it owes. The release lands
+A modification under review does NOT refund credit or auto-$0-pay until
+approved (F4, #1887); its credit is only read, to tell what it owes. The release lands
 PAYMENT_PENDING, where the clamp runs; a stay left with nothing to pay
-is booked (`INV-CAP-044`, `INV-MOD-065`). One exception: a booking parked as an
+is booked (`INV-CAP-044`, `INV-MOD-065`). Exception: one parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself uncounted, or carries an overbooking stamp
-(`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
+(`requestBedsAtRelease`). Otherwise the beds are gone: it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
-That release has ONE writer, the officer review route. Every edit
-door refuses AWAITING_REVIEW; a linked guest's self-removal reaches a parked
-booking but keeps its review open, whoever is left; a request hold is refused
-as quote-priced.
+Its ONE writer is the officer review route. Every edit
+door refuses AWAITING_REVIEW; a linked guest's self-removal, or an invited
+adult's yes (`INV-HOST-059`), reaches a parked booking but keeps its review open; a
+request hold is refused as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
 Parking a booking that holds no beds needs room
 (`assertBedsForReviewPark`), an officer's DRAFT edit included. With none, a new
-draft (`createDraftBooking`) stays DRAFT and still expires, and someone leaving
+draft (`createDraftBooking`), or one sent to an officer (`INV-HOST-058`), stays DRAFT
+and still expires, and someone leaving
 (self-removal, decline, lapse) is never refused: the review opens PENDING, status
 and hold stay. A guest add never parks (`resolveGuestAddReviewFields`).
-While the review is open an unpaid booking takes no new payment, parked or not,
+Under review an unpaid booking takes no new payment, parked or not,
 nor credit change (`openReviewBlocksNewPayment`; not unpaid CONFIRMED, #1100). A card
 payment already taken settles the parked booking to PAID, beds kept, review left
 for the officer. Once declined, the capture is refused and goes back when the
@@ -822,7 +823,7 @@ lots, cross-checked against the note's ACTIVE allocation links. That fallback
 fails closed (no write, identical to the pre-#1925 skip) whenever the member is
 not uniquely identifiable, a slice is missing its funding lot or booking, an
 active link references a slice/payment outside the stamped set, or no active link
-proves the allocation existed; tombstoned links never resurrect a repair. Every
+proves the allocation existed; tombstoned links reopen no live booking. Every
 repaired amount is still derived downstream from the provider targets and precise
 slices, so the fallback introduces no amount guess of its own.
 Applied-credit provider allocation child operations retain their parent booking,

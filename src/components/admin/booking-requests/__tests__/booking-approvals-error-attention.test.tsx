@@ -284,6 +284,12 @@ describe("BookingApprovalsPanel on a booking that holds no beds (ALP-1283)", () 
     expect(note).toHaveTextContent(/This draft is deleted after .*2026.* unless it has been paid by then, even if nobody has decided it\./)
   })
 
+  it("never heads the site's own words as the member's reason (ALP-1385)", async () => {
+    await show({ memberReviewJustification: "Automatic: a child had no adult." })
+    expect(screen.getByText("Reason recorded")).toBeInTheDocument()
+    expect(screen.queryByText(/Member's reason/)).toBeNull()
+  })
+
   it("names no deletion for a booking that is not a draft", async () => {
     const note = await show({ status: "PAYMENT_PENDING", holdsBeds: false })
     expect(note).toHaveTextContent(NO_BEDS)

@@ -1,8 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { outstandingAdditionalAskCents } from "@/lib/additional-payment-ask";
-import { readBookingOwnDueCents } from "@/lib/booking-amount-owed";
+import { readBookingAmountOwed, readBookingOwnDueCents } from "@/lib/booking-amount-owed";
+import { HOLD_PAID_NOW_WHERE, isHoldPaidNow, isOwnAmountDueNow, type BookingPaymentFlowState } from "@/lib/booking-payment-flow";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { isBookingOwnAmountOwed } from "@/lib/booking-status";
+import { PAYMENT_OWED_BOOKING_STATUSES } from "@/lib/booking-status";
 
 interface DashboardPaymentAsk {
   status: string;
@@ -17,6 +18,8 @@ export interface DashboardPaymentRow {
   finalPriceCents: number;
   requiresAdminReview: boolean;
   adminReviewStatus: string | null;
+  hasNonMembers: boolean;
+  organiserSettled: boolean;
   payment: (DashboardPaymentAsk & { changeFeeCents: number | null }) | null;
 }
 
@@ -26,6 +29,8 @@ export const DASHBOARD_PAYMENT_ROW_SELECT = {
   finalPriceCents: true,
   requiresAdminReview: true,
   adminReviewStatus: true,
+  hasNonMembers: true,
+  organiserSettled: true,
   payment: {
     select: {
       status: true,
@@ -36,15 +41,22 @@ export const DASHBOARD_PAYMENT_ROW_SELECT = {
   },
 } satisfies Prisma.BookingSelect;
 
-export interface DashboardPaymentSnapshot {
+/** Any one of these can owe something, so the dashboard reads the booking (its `OR`). */
+export const DASHBOARD_PAYMENT_ASK_WHERE: Prisma.BookingWhereInput[] = [
+  { status: { in: [...PAYMENT_OWED_BOOKING_STATUSES] } },
+  HOLD_PAID_NOW_WHERE,
+  { payment: { is: { additionalAmountCents: { gt: 0 } } } },
+];
+
+export interface DashboardPaymentSnapshot extends BookingPaymentFlowState {
   id: string;
-  status: string;
   /**
    * What the booking itself still asks the member to pay: `readBookingOwnDueCents`,
    * the one read's floored `dueCents` (price plus recorded change fee, less
    * ledger credit), so the card quotes the booking page's Amount due. Zero when
    * the booking is not payment-owed, its payment has succeeded, or an open
-   * review keeps it from being paid (`INV-MOD-013`).
+   * review keeps it from being paid (`INV-MOD-013`). A hold paid now
+   * (`isHoldPaidNow`, `INV-HOST-058`) asks for its price here too.
    */
   amountDueCents: number;
   payment: DashboardPaymentAsk | null;
@@ -70,17 +82,24 @@ export async function loadDashboardPaymentSnapshots(
     rows.map(async (row) => ({
       id: row.id,
       status: row.status,
+      hasNonMembers: row.hasNonMembers,
+      organiserSettled: row.organiserSettled,
       // A bank-transfer booking counts: its member still owes the transfer.
-      amountDueCents: openReviewBlocksNewPayment(row) ? 0 : await readBookingOwnDueCents(row),
+      amountDueCents: openReviewBlocksNewPayment(row) ? 0 : await readDueNowCents(row),
       payment: row.payment,
     })),
   );
 }
 
+/** A hold paid now is not in a payment-owed status, so its figure is read directly. */
+async function readDueNowCents(row: DashboardPaymentRow): Promise<number> {
+  return isHoldPaidNow(row) ? (await readBookingAmountOwed(row)).dueCents : readBookingOwnDueCents(row);
+}
+
 export function getDashboardPaymentOwedCents(booking: DashboardPaymentSnapshot) {
   let owedCents = 0;
 
-  if (isBookingOwnAmountOwed(booking)) {
+  if (isOwnAmountDueNow(booking, booking.amountDueCents)) {
     owedCents += booking.amountDueCents;
   }
 

@@ -27,6 +27,8 @@ export const OWED_NOTICE_KINDS = [
   // ALP-1376: a booking cancelled because the lodge was full when its payment arrived.
   "lodge-full-cancelled-member",
   "lodge-full-cancelled-officers",
+  // ALP-1385: an unconfirmed booking stopped or sent in for an officer to decide.
+  "booking-review-waiting-officers",
 ] as const;
 
 export type OwedNoticeKind = (typeof OWED_NOTICE_KINDS)[number];

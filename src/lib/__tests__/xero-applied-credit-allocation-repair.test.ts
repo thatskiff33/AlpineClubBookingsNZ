@@ -334,6 +334,42 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     );
   });
 
+  describe("a provider target for a booking with no applied row (ALP-1408)", () => {
+    const target = (creditLedgerMemberId?: string) =>
+      repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST, {
+        providerTarget: { xeroCreditNoteId: "cn-1", amountCents: 3000 },
+        ...(creditLedgerMemberId ? { creditLedgerMemberId } : {}),
+      });
+    beforeEach(() => {
+      db.memberCredit.findMany.mockReset();
+      db.memberCredit.findMany.mockResolvedValueOnce([]).mockResolvedValue([{ id: "lot-1", amountCents: 5000 }]);
+    });
+
+    it("is refused where the caller names no owner either", async () => {
+      await expect(target()).rejects.toThrow("no member ledger row proves ownership");
+      expect(db.memberCreditNoteAllocation.create).not.toHaveBeenCalled();
+    });
+
+    it("is the locked member's, from the one lot that member holds of the note", async () => {
+      await expect(target("member-1")).resolves.toBe(1);
+      expect(db.memberCredit.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ memberId: "member-1", xeroCreditNoteId: "cn-1" }) }));
+      expect(db.memberCreditNoteAllocation.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a recorded slice of another member's credit", async () => {
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([slice()]);
+      await expect(target("member-2")).rejects.toThrow("invalid funding provenance");
+      await expect(target()).rejects.toThrow("invalid funding provenance");
+    });
+
+    it("never outranks an applied row: the row says whose credit it is", async () => {
+      db.memberCredit.findMany.mockReset();
+      db.memberCredit.findMany.mockResolvedValueOnce(ledger()).mockResolvedValue([{ id: "lot-1", amountCents: 5000 }]);
+      await target("member-2");
+      expect(db.memberCredit.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ memberId: "member-1" }) }));
+    });
+  });
+
   it("fails closed when the stamped note has ambiguous positive funding", async () => {
     db.memberCredit.findMany.mockReset();
     db.memberCredit.findMany

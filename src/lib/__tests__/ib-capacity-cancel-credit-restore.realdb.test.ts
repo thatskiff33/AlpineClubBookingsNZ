@@ -75,10 +75,10 @@ export function assertSafeIbCapacityRestoreRaceDbUrl(url: string): void {
   }
 }
 
-// The inbound sync's operator alert, observed rather than mailed (one case
-// delegates to the real throttle).
+// The inbound sync's operator alert, observed rather than mailed. Its claim, its
+// owed copy and the hourly limit other Xero errors share are the app's own.
 const xeroSyncAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: xeroSyncAlert }));
+vi.mock("@/lib/email", async (actual) => ({ ...((await actual()) as object), sendAdminXeroSyncErrorAlert: xeroSyncAlert }));
 const REFUSAL_AUDIT_ACTION = "xero.allocation.restored-booking-change-refused";
 
 let prisma: PrismaClient;
@@ -103,6 +103,7 @@ function paidInvoice(cashCents: number, allocatedNoteCents = 0): Invoice {
 
 async function clean(): Promise<void> {
   await prisma.auditLog.deleteMany({ where: { action: REFUSAL_AUDIT_ACTION, entityId: BOOKING_ID } });
+  await prisma.alertCooldown.deleteMany({ where: { key: { contains: BOOKING_ID } } });
   const slices = await prisma.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: BOOKING_ID }, select: { id: true } });
   await prisma.xeroObjectLink.deleteMany({ where: { localModel: "MemberCreditNoteAllocation", localId: { in: slices.map((slice) => slice.id) } } });
   await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: BOOKING_ID } });
@@ -231,6 +232,7 @@ async function reconcile(cashCents: number) {
   beforeEach(async () => {
     await clean();
     xeroSyncAlert.mockReset();
+    xeroSyncAlert.mockResolvedValue({ deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 });
   });
 
   afterAll(async () => {
@@ -320,25 +322,20 @@ async function reconcile(cashCents: number) {
     expect(await prisma.auditLog.count({ where: { action: REFUSAL_AUDIT_ACTION, entityId: BOOKING_ID } })).toBe(1);
   });
 
-  it("AFTER THE CANCEL, an allocation RAISED in Xero is not debited from the member either: the $200 restored stands, and the refusal is recorded even when an unrelated alert holds the email throttle", async () => {
+  it("AFTER THE CANCEL, an allocation RAISED in Xero is not debited from the member either: the $200 restored stands, and officers are told and the refusal recorded even when an unrelated alert holds the hourly email limit", async () => {
     await seedBooking(8_000, 12_000);
     // A $100 note, $80 of it applied: the member also holds $20 unspent.
     await allocateAppliedCreditInXero(8_000, 10_000);
     await paidEffects.syncInternetBankingPaymentsForPaidInvoice(paidInvoice(12_000, 8_000), [PAYMENT_ID], CLUB_FORMAT_TEST);
     expect(await memberCredit.getMemberCreditBalance(MEMBER_ID)).toBe(22_000);
 
-    // The real throttle, held by an unrelated Xero alert sent a minute ago.
-    const actualAlert = (await vi.importActual("@/lib/xero-error-alert")) as typeof import("@/lib/xero-error-alert");
-    xeroSyncAlert.mockImplementation(actualAlert.notifyXeroSyncError);
-    // #5407 item 37: the throttle is the alert's AlertCooldown claim, not the mail log.
+    // The hourly limit, held by an unrelated Xero alert sent a minute ago (#5407 item 37: an AlertCooldown claim).
     const heldAt = new Date(Date.now() - 60_000);
     await prisma.alertCooldown.upsert({
       where: { key: XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY },
       create: { key: XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY, lastAlertedAt: heldAt },
       update: { lastAlertedAt: heldAt },
     });
-    const alertMailBefore = await prisma.emailLog.count({ where: { templateName: "admin-xero-sync-error" } });
-
     const repaired = await creditNoteRepairs.repairAccountCreditAllocationBusinessState(CREDIT_NOTE_ID, [{ invoiceId: INVOICE_ID, amountCents: 10_000 }]);
 
     expect(await memberCredit.getMemberCreditBalance(MEMBER_ID)).toBe(22_000);
@@ -347,8 +344,7 @@ async function reconcile(cashCents: number) {
       errorType: "applied-credit-restored-booking-allocation-change",
       errorMessage: expect.stringContaining("was increased in Xero by $20.00"),
     }));
-    // The email was throttled away; the audit row is still there for an officer.
-    expect(await prisma.emailLog.count({ where: { templateName: "admin-xero-sync-error" } })).toBe(alertMailBefore);
+    expect(xeroSyncAlert).toHaveBeenCalledTimes(1);
     const audit = await prisma.auditLog.findMany({ where: { action: REFUSAL_AUDIT_ACTION, entityId: BOOKING_ID }, select: { metadata: true } });
     expect(audit).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ direction: "increased", refusedCents: 2_000, restoredCents: 8_000 }) })]);
   });

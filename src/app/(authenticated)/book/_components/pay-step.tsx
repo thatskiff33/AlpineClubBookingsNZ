@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getBookingPaymentMode } from "@/lib/booking-payment-flow";
 import BookingPaymentWrapper from "@/components/stripe/BookingPaymentWrapper";
 import type { CreatedBooking } from "@/components/book/booking-wizard-types";
 
@@ -26,7 +25,9 @@ export function PayStep({
         <BookingPaymentWrapper
           bookingId={createdBooking.id}
           amountCents={createdBooking.amountCents}
-          paymentMode={getBookingPaymentMode(createdBooking.status)}
+          // The wizard opens this step only for a booking that owes its price now
+          // (`isPaymentOwedBookingStatus`), never for one on hold.
+          paymentMode="payment"
           onPaymentComplete={() =>
             router.push(`/bookings/${createdBooking.id}`)
           }

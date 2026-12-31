@@ -52,6 +52,26 @@ function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["paused
   return "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
 }
 
+/**
+ * What the confirm and payment steps were asked about: an edit to the party, dates or
+ * price starts them again. Sorted, because the nights are read in no set order and a
+ * new key throws away a card the payer has typed.
+ */
+function stayKey(booking: BookingDetailRecord): string {
+  return JSON.stringify([
+    booking.checkIn,
+    booking.checkOut,
+    booking.finalPriceCents,
+    booking.guests
+      .map((guest) => [guest.id, guest.firstName, guest.lastName, guest.ageTier, guest.nights.map((night) => formatDateOnly(night.stayDate)).sort()] as const)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  ]);
+}
+
+/** Who on the party has agreed to come: a change drops the question, never an open payment form. */
+const consentKey = (booking: BookingDetailRecord) =>
+  booking.guests.map((guest) => `${guest.id}:${guest.consentStatus}`).sort().join();
+
 /** What an open offer covers and costs: the nights left, with the check-in first asked for (`INV-CAP-044`). */
 function waitlistOfferTerms(booking: BookingDetailRecord) {
   return {
@@ -124,7 +144,7 @@ export function BookingPaymentCards({
     <>
       {/* Draft booking: $0 confirm or payment to complete */}
       {canManageBooking && !isDeleted && isPayableDraft && booking.finalPriceCents === 0 && (
-        <ConfirmDraftButton bookingId={booking.id} audience={viewer.refusalAudience} />
+        <ConfirmDraftButton key={stayKey(booking)} bookingId={booking.id} consentKey={consentKey(booking)} audience={viewer.refusalAudience} />
       )}
 
       {/* Draft booking with non-zero price: show payment section to complete.
@@ -175,9 +195,9 @@ export function BookingPaymentCards({
               </p>
             ) : null}
             <BookingPaymentSection
-              bookingId={booking.id}
+              key={stayKey(booking)} bookingId={booking.id} consentKey={consentKey(booking)}
               amountCents={booking.finalPriceCents}
-              paymentMode={getBookingPaymentMode(booking.status)}
+              paymentMode={getBookingPaymentMode(booking)}
               showOnMount={false}
               gateDescription="Draft bookings stay editable until you explicitly continue to payment. Payment is still collected immediately once you choose to complete the booking."
               gateCtaLabel="Confirm & Continue to Payment"
@@ -275,7 +295,7 @@ export function BookingPaymentCards({
         </Card>
       )}
 
-      {/* Show payment form if payment hasn't been completed */}
+      {/* Show payment form if payment hasn't been completed (a hold with no non-members left too) */}
       {showCompletePaymentCard && (
         <Card id="payment" className="scroll-mt-20">
           <CardHeader>
@@ -319,9 +339,9 @@ export function BookingPaymentCards({
               </div>
             )}
             <BookingPaymentSection
-              bookingId={booking.id}
+              key={stayKey(booking)} bookingId={booking.id} consentKey={consentKey(booking)}
               amountCents={cardAmountDueCents}
-              paymentMode={getBookingPaymentMode(booking.status)}
+              paymentMode={getBookingPaymentMode(booking)}
             />
             {canSwitchToInternetBanking && (
               <>
@@ -372,10 +392,10 @@ export function BookingPaymentCards({
               closer to check-in.
             </p>
             <BookingPaymentSection
-              bookingId={booking.id}
+              key={stayKey(booking)} bookingId={booking.id} consentKey={consentKey(booking)}
               // #4357 (`INV-PAY-119`): what the saved card will be charged.
               amountCents={savedCardChargeCents(booking)}
-              paymentMode={getBookingPaymentMode(booking.status)}
+              paymentMode={getBookingPaymentMode(booking)}
             />
           </CardContent>
         </Card>

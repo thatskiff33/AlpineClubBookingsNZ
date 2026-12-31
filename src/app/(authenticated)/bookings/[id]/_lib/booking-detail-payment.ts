@@ -13,9 +13,8 @@ import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-ru
 import { NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
-import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { isSwitchableToInternetBanking } from "@/lib/booking-payment-flow";
+import { isOwnAmountDueNow, isSwitchableToInternetBanking, requiresSavedPaymentMethod } from "@/lib/booking-payment-flow";
 import {
   bookingPaymentTaken,
   getNetCollectedCashParts,
@@ -209,11 +208,14 @@ export function resolveBookingDetailPayment({
     payment: booking.payment,
     parentBooking: booking.parentBooking,
   });
+  // ALP-1385: only while a non-member is still on it (`requiresSavedPaymentMethod`,
+  // the rule `create-setup-intent` refuses by); after that it is paid below.
+  const waitsOnNonMembers = requiresSavedPaymentMethod(booking);
   const showSavePaymentMethodCard =
     isBookingOwner &&
     !isDeleted &&
     !internetBankingPayment &&
-    booking.status === "PENDING" &&
+    waitsOnNonMembers &&
     !reviewBlocksPayment &&
     savedCard === null;
   // Suppress when a more specific provisional banner already explains the
@@ -226,7 +228,7 @@ export function resolveBookingDetailPayment({
   const showPaymentOnHoldNotice =
     !isDeleted &&
     !nonOwnerAdminViewer &&
-    booking.status === "PENDING" &&
+    waitsOnNonMembers &&
     !reviewBlocksPayment &&
     !showSavePaymentMethodCard &&
     !isProvisionalChild &&
@@ -243,11 +245,14 @@ export function resolveBookingDetailPayment({
   // (`releaseUnpaidJoinersToMemberPaysInTx`), after which the cash cover
   // answers `owes` and the card is back. Every other state keeps the card: a
   // member who owes must still be able to pay (the status gate is stage 3's).
+  // ALP-1385 (`INV-HOST-058`): a hold with no non-members left is paid here too,
+  // while it has something to pay.
+  const ownAmountDueNow = isOwnAmountDueNow(booking, amountOwed.dueCents);
   const showCompletePaymentCard =
     isBookingOwner &&
     !isDeleted &&
     !internetBankingPayment &&
-    isBookingOwnAmountOwed(booking) &&
+    ownAmountDueNow &&
     !reviewBlocksPayment &&
     narrativeState !== "organiser_pays";
 
@@ -259,14 +264,14 @@ export function resolveBookingDetailPayment({
   const showCreditApplied =
     canManageBooking &&
     creditAppliedCents > 0 &&
-    isBookingOwnAmountOwed(booking);
+    ownAmountDueNow;
   // #3750: through the one home, so a change fee recorded on the payment is
   // part of what the page says is due.
   const amountDueAfterCreditCents = amountOwed.dueCents; // floored at zero
   // #3955 review F8: a change fee recorded on an unpaid booking's payment is
   // owed with the price, so the card shows it as its own row and the
   // breakdown adds up to the amount due.
-  const changeFeeOwedCents = isBookingOwnAmountOwed(booking)
+  const changeFeeOwedCents = ownAmountDueNow
     ? recordedChangeFeeCents(booking.payment)
     : 0;
   const showAmountBreakdown = showCreditApplied || changeFeeOwedCents > 0;
