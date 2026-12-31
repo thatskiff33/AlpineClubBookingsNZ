@@ -263,7 +263,7 @@ describe("readCaptureRecorder (B, C)", () => {
         ledgerRow({ id: "r1" }),
         ledgerRow({ id: "r2", reason: "edit_price_increase", amountCents: 8_000, carriedAskCents: 5_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_change" }),
       ]);
-      found.own = { id: "op_change", status: "SUCCEEDED", requestPayload: { recordPayment: true, priceDiffCents: 3_000, changeFeeCents: 0 } };
+      found.own = { id: "op_change", status: "SUCCEEDED", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: input.bookingId, recordPayment: true, priceDiffCents: 3_000, changeFeeCents: 0 } };
       await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 1_000, alreadyRecordedCents: 7_000, creditReleaseCents: 4_000 });
     });
 

@@ -1405,8 +1405,9 @@ async function reviewTasks() {
 
       it("a reduction before payment leaves $100 on each invoice", async () => {
         await firstInvoice();
-        const own = await increase();
+        await increase();
         await reduce();
+        const own = (await newestChange()).id;
         await memberPays();
         await runOutbox();
         await checkPayments(own, [10_000], 10_000);
