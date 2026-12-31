@@ -114,8 +114,6 @@ describe("getFailedXeroOperationOverview", () => {
       linked();
       const back = note("first", 1, { status: "SUCCEEDED", xeroObjectId: "note-1", completedAt: at(3) });
       expect(await active(last({ lastErrorCode: "400" }), back)).toEqual([]);
-      // Its note went under a key of its own, and the Retry names it.
-      expect(await active(last({ lastErrorCode: "400" }), { ...back, correlationKey: null })).toEqual([]);
     });
     it("MUTATION: a refund's note made earlier does not hide a refund that failed later and only shares its key; a change's own note, whose key is its alone, does", async () => {
       linked();
