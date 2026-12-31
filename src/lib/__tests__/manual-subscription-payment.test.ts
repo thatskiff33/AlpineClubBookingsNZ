@@ -24,6 +24,7 @@ const { prismaMock, auditMock, emailMock, loggerMock, hostingMock } = vi.hoisted
   },
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/audit", () => auditMock);
 vi.mock("@/lib/email/membership", () => emailMock);
@@ -51,6 +52,7 @@ import { createAuditLog } from "@/lib/audit";
 import { sendMembershipPaymentRecordedEmail } from "@/lib/email/membership";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import logger from "@/lib/logger";
+import { lockSubscriptionCharges, postHeldSubscriptionManualReceipt, postSubscriptionManualReceipt, reverseSubscriptionManualReceipt, TEST_JOURNAL } from "./support/subscription-doors-double";
 import {
   applyManualSubscriptionPayment,
   ManualSubscriptionPaymentError,
@@ -58,9 +60,21 @@ import {
 
 function wireTransaction(
   subscriptionRow: Record<string, unknown> | null,
-  options?: { fencedCount?: number },
+  options?: { fencedCount?: number; coveringChargeIds?: string[]; chargeStatus?: string; billedMeanwhile?: boolean; other?: Record<string, unknown> },
 ) {
+  const markedAt = new Date("2026-06-30T00:00:00Z");
+  const releasedAt = options?.chargeStatus ? markedAt : null;
+  const marked = { status: "PAID", xeroInvoiceId: null, manuallyMarkedPaidAt: markedAt, manuallyMarkedPaidByMemberId: "admin-1" };
   const tx = {
+    // #4519: the charges covering the subscription, and the other member each covers.
+    membershipSubscriptionChargeCoverage: {
+      count: vi.fn().mockResolvedValue(options?.billedMeanwhile ? 1 : 0),
+      findMany: vi.fn().mockResolvedValue((options?.coveringChargeIds ?? []).map((chargeId) => ({ chargeId }))),
+    },
+    membershipSubscriptionCharge: {
+      findMany: vi.fn().mockResolvedValue((options?.coveringChargeIds ?? []).map((id) => ({ id, status: options?.chargeStatus ?? "QUEUED", billingBasis: "PER_FAMILY", xeroInvoiceId: "this-bill",
+        coverage: [{ subscriptionId: "sub-1", releasedAt, subscription: marked }, { subscriptionId: "sub-2", releasedAt, subscription: { ...marked, ...options?.other } }] }))),
+    },
     memberSubscription: {
       findUnique: vi.fn().mockResolvedValue(subscriptionRow),
       updateMany: vi.fn().mockResolvedValue({ count: options?.fencedCount ?? 1 }),
@@ -77,6 +91,79 @@ function wireTransaction(
   vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(tx));
   return tx;
 }
+
+describe("the money journal beside a hand-recorded payment (#4519)", () => {
+  const paid = { subscriptionId: "sub-1", direction: "paid" as const, actingMemberId: "admin-1", notifyMember: false };
+  const unpaidRow = { id: "sub-1", memberId: "m-1", seasonYear: 2026, status: "NOT_INVOICED", xeroInvoiceId: null, manuallyMarkedPaidAt: null,
+    member: { firstName: "Ada", email: "ada@example.org" }, chargeCoverage: [] };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("records the cash once the charge's last member is marked paid, holding the charge row before the subscription's", async () => {
+    const tx = wireTransaction(unpaidRow, { coveringChargeIds: ["charge-1"] });
+    await applyManualSubscriptionPayment(paid);
+    expect(postSubscriptionManualReceipt).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, expect.objectContaining({ chargeId: "charge-1", actorMemberId: "admin-1", paidAt: expect.any(Date) }));
+    expect(vi.mocked(lockSubscriptionCharges).mock.invocationCallOrder[0]).toBeLessThan(tx.memberSubscription.updateMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("with no live bill, records the cash on the voided one nobody has billed again, asking about every member it covered", async () => {
+    wireTransaction(unpaidRow, { coveringChargeIds: ["newer", "older"], chargeStatus: "VOIDED", other: { status: "UNPAID", manuallyMarkedPaidAt: null } });
+    await applyManualSubscriptionPayment(paid);
+    expect(postSubscriptionManualReceipt).not.toHaveBeenCalled();
+    wireTransaction(unpaidRow, { coveringChargeIds: ["newer", "older"], chargeStatus: "VOIDED" });
+    postSubscriptionManualReceipt.mockResolvedValueOnce(false);
+    await applyManualSubscriptionPayment(paid);
+    expect(postSubscriptionManualReceipt.mock.calls.map((call) => (call[2] as { chargeId: string }).chargeId)).toEqual(["newer", "older"]);
+  });
+
+  it.each([
+    ["exempt", { status: "NOT_REQUIRED", manuallyMarkedPaidAt: null }, 1],
+    ["paid on an invoice of their own", { status: "PAID", manuallyMarkedPaidAt: null, xeroInvoiceId: "their-own" }, 1],
+    ["paid through Xero on this bill's own invoice", { status: "PAID", manuallyMarkedPaidAt: null, xeroInvoiceId: "this-bill" }, 0],
+    ["still to pay", { status: "UNPAID", manuallyMarkedPaidAt: null, xeroInvoiceId: "their-own" }, 0],
+  ])("with the family's other member %s, records the cash as the bill needs", async (_name, other, times) => {
+    wireTransaction(unpaidRow, { coveringChargeIds: ["charge-1"], other });
+    await applyManualSubscriptionPayment(paid);
+    expect(postSubscriptionManualReceipt).toHaveBeenCalledTimes(times);
+  });
+
+  it("on a bill closed as already paid, records the cash as held and pays nothing", async () => {
+    const tx = wireTransaction(unpaidRow, { coveringChargeIds: ["closed", "older"], chargeStatus: "NOT_REQUIRED" });
+    await applyManualSubscriptionPayment(paid);
+    expect(postHeldSubscriptionManualReceipt).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, expect.objectContaining({ chargeId: "closed", actorMemberId: "admin-1" }));
+    expect(postSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+
+  it("refuses, recording nothing, when a bill reached the member while the mark waited", async () => {
+    const tx = wireTransaction(unpaidRow, { coveringChargeIds: ["charge-1"], billedMeanwhile: true });
+    await expect(applyManualSubscriptionPayment(paid)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed while you were marking it paid") });
+    expect(tx.membershipSubscriptionChargeCoverage.count).toHaveBeenCalledWith({ where: { subscriptionId: "sub-1", chargeId: { notIn: ["charge-1"] } } });
+    expect(postSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+
+  it("records nothing while another member on the charge has still to pay, or where no charge covers them", async () => {
+    wireTransaction(unpaidRow, { coveringChargeIds: ["charge-1"], other: { status: "NOT_INVOICED", manuallyMarkedPaidAt: null } });
+    await applyManualSubscriptionPayment(paid);
+    wireTransaction(unpaidRow);
+    await applyManualSubscriptionPayment(paid);
+    expect(postSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+
+  it("takes the cash back from every charge that ever covered the member, a closed one too", async () => {
+    const tx = wireTransaction({ ...unpaidRow, status: "PAID", manuallyMarkedPaidAt: new Date("2026-06-20T00:00:00Z") }, { coveringChargeIds: ["charge-1", "charge-2"] });
+    await applyManualSubscriptionPayment({ subscriptionId: "sub-1", direction: "unpaid", actingMemberId: "admin-1" });
+    expect(tx.membershipSubscriptionChargeCoverage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { subscriptionId: "sub-1" } }));
+    expect(vi.mocked(reverseSubscriptionManualReceipt).mock.calls.map((call) => call[2])).toEqual([
+      { chargeId: "charge-1", actorMemberId: "admin-1" }, { chargeId: "charge-2", actorMemberId: "admin-1" },
+    ]);
+  });
+
+  it("posts nothing when the status write loses its race", async () => {
+    wireTransaction(unpaidRow, { coveringChargeIds: ["charge-1"], fencedCount: 0 });
+    await expect(applyManualSubscriptionPayment(paid)).rejects.toMatchObject({ status: 409 });
+    expect(postSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+});
 
 describe("applyManualSubscriptionPayment (#1944)", () => {
   beforeEach(() => {

@@ -55,7 +55,7 @@ import { buildPrecomputedEntranceFeeContext } from "@/lib/xero-outbox-entrance-f
 import {
   buildEntranceFeeInvoiceIdempotencyKey,
   ENTRANCE_FEE_EXEMPT_MESSAGE,
-  getEntranceFeeContext,
+  getJoiningFeeItemCode,
 } from "@/lib/xero-mappings";
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
@@ -90,6 +90,7 @@ import {
   voidXeroInvoiceForAbandonedGroupSettlement,
   voidXeroInvoiceForCancelledGroupSettlement,
 } from "@/lib/xero-group-settlement-invoice-voids";
+import { resolveJoiningFeeCharge, type JoiningFeeCharge } from "@/lib/joining-fee-charge";
 import { createXeroMembershipSubscriptionInvoice } from "@/lib/xero-subscription-invoices";
 import {
   liveChargeWhere,
@@ -151,10 +152,12 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     createdByMemberId?: string;
     amountCents?: number | null;
     description?: string | null;
+    /** The fee as its caller resolved it, in this same transaction. */
+    fee?: JoiningFeeCharge;
     store?: Prisma.TransactionClient;
     /**
      * The membership season the joining fee is resolved in. REQUIRED alongside
-     * `store`: the chain below (`getEntranceFeeContext` ->
+     * `store`: the chain below (`getJoiningFeeTerms` ->
      * `resolveMemberJoiningFeeClassification`) would otherwise read the club's
      * timezone on the global client while the caller's transaction holds its
      * advisory locks, and that season picks the `JoiningFee` row whose amount
@@ -164,7 +167,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     /**
      * The day the joining fee's schedule window is evaluated on. REQUIRED
      * alongside `store` for the identical reason as `seasonYear`, and enforced
-     * by `getEntranceFeeContext` (#3123): it selects the `JoiningFee` row whose
+     * by `getJoiningFeeTerms` (#3123): it selects the `JoiningFee` row whose
      * `amountCents` lands on an immutable invoice, and resolving it below a
      * caller's open transaction would read `ClubTimeSettings` on the global
      * client while that transaction holds its advisory locks.
@@ -185,55 +188,24 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
   // concern for the caller.
   const db = options?.store ?? prisma;
 
-  const existingLink = await db.xeroObjectLink.findFirst({
-    where: {
-      localModel: "Member",
-      localId: memberId,
-      xeroObjectType: "INVOICE",
-      role: "ENTRANCE_FEE_INVOICE",
-      active: true,
-    },
-    select: { id: true },
+  // #4519: the approval has already resolved this fee for the money journal, and
+  // passes it, so the invoice and the recorded debt are one answer.
+  const fee = options?.fee ?? await resolveJoiningFeeCharge(memberId, {
+    store: db, amountCents: options?.amountCents, seasonYear: options?.seasonYear, asOf: options?.asOf,
   });
-
-  if (existingLink) {
-    return {
-      queueOperationId: null,
-      message: "Xero joining fee invoice already linked for this member.",
-    };
+  if (fee.kind === "already-invoiced") {
+    return { queueOperationId: null, message: "Xero joining fee invoice already linked for this member." };
   }
-
-  const entranceFee = await getEntranceFeeContext(
-    memberId,
-    db,
-    options?.seasonYear,
-    options?.asOf,
-  );
-
-  // Organisations/schools are exempt from joining fees (owner decision,
-  // 2026-07-07) — checked before the amount override so an explicitly
-  // entered amount can never bill an organisation.
-  if (entranceFee.exempt) {
-    return {
-      queueOperationId: null,
-      message: ENTRANCE_FEE_EXEMPT_MESSAGE,
-    };
+  if (fee.kind === "exempt") return { queueOperationId: null, message: ENTRANCE_FEE_EXEMPT_MESSAGE };
+  if (fee.kind === "not-configured") {
+    return { queueOperationId: null, message: "No joining fee is configured for this membership type." };
   }
-
-  const feeAmountCents =
-    options?.amountCents ?? entranceFee.feeMapping.amountCents;
+  const { feeAmountCents } = fee;
   const description = options?.description?.trim() || null;
-
-  if (!feeAmountCents || feeAmountCents <= 0) {
-    return {
-      queueOperationId: null,
-      message: "No joining fee is configured for this membership type.",
-    };
-  }
 
   const correlationKey = buildEntranceFeeInvoiceIdempotencyKey(
     memberId,
-    entranceFee.category,
+    fee.category,
     feeAmountCents
   );
 
@@ -272,8 +244,8 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     correlationKey,
     requestPayload: {
       queueType: XERO_OUTBOX_ENTRANCE_FEE_TYPE,
-      category: entranceFee.category,
-      itemCode: entranceFee.feeMapping.itemCode,
+      category: fee.category,
+      itemCode: await getJoiningFeeItemCode(fee.category),
       feeAmountCents,
       ...(description ? { description } : {}),
     },
@@ -2534,7 +2506,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
       if (payload?.queueType === XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE && subscriptionChargeId) {
         const currentCharge = await prisma.membershipSubscriptionCharge.findUnique({
           where: { id: subscriptionChargeId },
-          select: { xeroInvoiceId: true, status: true, billingBasis: true },
+          select: { xeroInvoiceId: true, status: true, billingBasis: true, appOnly: true },
         }).catch(() => null);
         // #2147: never resurrect a VOIDED charge (its invoice was voided and its
         // coverage released) back to a retryable QUEUED/EMAIL_FAILED state, nor

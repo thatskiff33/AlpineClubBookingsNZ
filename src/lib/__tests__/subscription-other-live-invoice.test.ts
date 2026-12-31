@@ -14,6 +14,7 @@ const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 const tx = vi.hoisted(() => ({
+  membershipSubscriptionChargeCoverage: { findMany: async () => [] },
   $executeRaw: vi.fn(),
   memberSubscription: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   xeroObjectLink: { findFirst: vi.fn(), updateMany: vi.fn() },
@@ -25,6 +26,7 @@ const queueHostingReview = vi.hoisted(() => vi.fn());
 const settleHosting = vi.hoisted(() => vi.fn());
 const callXeroApi = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/member-money/doors", () => ({ resolveSubscriptionMoneyPostingContext: async () => ({}), lockSubscriptionCharges: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),

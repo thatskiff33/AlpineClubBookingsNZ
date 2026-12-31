@@ -154,6 +154,9 @@ const SUBSCRIPTION_BILLING_DATA_SHAPE = {
     lastErrorMessage: true,
     confirmedAt: true,
     createdAt: true,
+    // #4519: billed in the app only (no Xero invoice, ever), and cash recorded on it that pays nothing now.
+    appOnly: true,
+    heldCents: true,
     coverage: { memberId: true, memberName: true, releasedAt: true, subscription: { status: true } },
   },
   exceptions: {
@@ -247,6 +250,8 @@ type SubscriptionBillingData = {
     lastErrorMessage: string | null;
     confirmedAt: Date | null;
     createdAt: Date;
+    appOnly: boolean;
+    heldCents: number;
     coverage: Array<BillingPerson & { releasedAt: Date | null; subscription: { status: string } }>;
   }>;
   exceptions: Array<{
@@ -282,8 +287,9 @@ export const SUBSCRIPTION_BILLING_REFRESHED_CONNECTION_SHAPE = connectionShapeFo
 
 /**
  * `POST /api/admin/subscription-billing`, `CONFIRM_ANNUAL_BATCH`: the charges
- * raised and the invoice work queued for each. When Xero was switched off
- * mid-confirm, `queued` is empty and `message` says so.
+ * raised and the invoice work queued for each. When Xero is off the charges are
+ * billed in the app only, and when it was switched off mid-confirm they wait for
+ * it: either way `queued` is empty and `message` says which.
  */
 export const SUBSCRIPTION_BILLING_ANNUAL_BATCH_CONFIRMED_CONNECTION_SHAPE = connectionShapeFor<{
   success: boolean;

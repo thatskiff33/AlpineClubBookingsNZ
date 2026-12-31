@@ -149,6 +149,8 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
 | `INV-MONEY-058` | Organiser refunds are each joiner's own debt, funded from its share |
 | `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
+| `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
+| `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
 
 ## Booking Dates And Capacity
 
@@ -797,7 +799,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-005` | The member edit panel collects that justification proactively; the server stays enforcer |
 | `INV-ADDPAY-006` | A quote hold spans the whole quote lifecycle, send through release |
 | `INV-ADDPAY-007` | An accepted-but-unpaid quote hold is not protected against a later capacity reduction |
-| `INV-ADDPAY-008` | School approval re-checks per-night capacity for the final guest list, both branches |
+| `INV-ADDPAY-008` | Request approval re-checks each night: held beds stay, extra beds must fit |
 | `INV-ADDPAY-009` | A converted booking keeps the held lodge, negotiated price and owning contact |
 | `INV-ADDPAY-010` | An admin decline releases the capacity hold from any declinable state |
 | `INV-ADDPAY-011` | DECLINED requests are untouchable, quotes retired; standard edits refuse quoted bookings |
@@ -1047,7 +1049,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-037` | A manual grant queues one Xero note at approval |
 | `INV-INT-038` | An abandoned inbound reconcile row is taken over, never shared |
 | `INV-INT-039` | A dead webhook attempt is taken over past the lease |
-| `INV-INT-040` | No subscription or joining-fee invoice work while Xero is off |
+| `INV-INT-040` | Xero off: subscriptions bill in the app only, never invoiced later |
 | `INV-INT-041` | A PENDING outbox row always holds a request the outbox can claim |
 | `INV-INT-042` | A once-ever alert claim with no email is given back |
 | `INV-INT-043` | A stranded QUEUED email is re-sent once or flagged, never twice |

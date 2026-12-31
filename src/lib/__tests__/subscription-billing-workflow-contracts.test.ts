@@ -311,7 +311,7 @@ describe("subscription invoice delivery behavior", () => {
     }));
     // #4098: the write cannot reopen a charge an officer closed meanwhile.
     expect(mocks.chargeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: "charge-1", status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
+      where: { id: "charge-1", appOnly: false, status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
     }));
     // #4098: the message names the real choices, not a "resolve" action that
     // never existed.
@@ -366,7 +366,7 @@ describe("subscription invoice delivery behavior", () => {
 
     await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-1") });
 
-    const liveOnly = { id: "charge-1", status: { notIn: ["NOT_REQUIRED", "VOIDED"] } };
+    const liveOnly = { id: "charge-1", appOnly: false, status: { notIn: ["NOT_REQUIRED", "VOIDED"] } };
     expect(mocks.txChargeUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: liveOnly,
       data: expect.objectContaining({ status: "INVOICE_CREATED", xeroInvoiceId: "invoice-1" }),

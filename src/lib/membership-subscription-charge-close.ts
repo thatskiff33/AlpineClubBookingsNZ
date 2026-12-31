@@ -1,4 +1,7 @@
 import { createAuditLog } from "@/lib/audit";
+import { clubFormatValues } from "@/lib/club-format-server";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { closeSubscriptionCharge, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import {
   CLOSE_ALREADY_PAID_REASON_MAX,
@@ -10,6 +13,7 @@ import {
   SETTLED_SUBSCRIPTION_STATUSES,
   SUBSCRIPTION_ALREADY_PAID_CODE,
 } from "@/lib/subscription-charge-already-paid";
+import { formatCents } from "@/lib/utils";
 import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-invoices";
 
 /**
@@ -22,8 +26,8 @@ import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-in
  *
  *  1. The charge, `CONFLICT` -> `NOT_REQUIRED` — the status whose lifecycle
  *     meaning is "this charge needs no invoice and no provider work". `VOIDED`
- *     is not used: it records an invoice Xero voided, and this charge never had
- *     one. Confirmation writes `NOT_REQUIRED` only for a `NO_INVOICE` charge, so
+ *     is not used: it records an invoice Xero voided or an app-only charge let off
+ *     (#4519), and this charge is neither. Confirmation writes `NOT_REQUIRED` only for a `NO_INVOICE` charge, so
  *     `isChargeClosedAsAlreadyPaid` tells the two apart without a schema change.
  *  2. Every covered subscription must still be settled — `PAID`, or
  *     `NOT_REQUIRED` for an exempt member (owner decision on #4110, 15 Oct
@@ -31,7 +35,12 @@ import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-in
  *  3. The charge's ACTIVE coverage claims are released (`releasedAt` set, rows
  *     kept), as the void path does (#2147), each recording the status its
  *     subscription was settled with (`subscriptionStatusAtClose`, #4110 review).
- *  4. An audit row naming the officer, the reason, the charge and the
+ *  4. The money journal (#4519, `INV-MONEY-061`): nothing is owed on the charge,
+ *     so its entry is reversed exactly. Cash an officer recorded on it stays,
+ *     held for the member until someone works out what it was for (owner decision,
+ *     31 Dec 2026): not refunded, not credit, not put to a later bill. Marking
+ *     the payment unpaid takes it back.
+ *  5. An audit row naming the officer, the reason, the charge and the
  *     subscriptions.
  *
  * WHY THE CLAIMS ARE RELEASED. An active claim means "this member's season is
@@ -54,8 +63,10 @@ import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-in
  * payment to reverse: an assignment save or membership sync that later moves
  * them to NOT_INVOICED does not re-bill the family (#4110 review F1).
  *
- * GUARDS AND RACES. No advisory lock, like the void release and the family
- * markers: every write is guarded in its own WHERE. The charge claim is a
+ * GUARDS AND RACES. The transaction takes `lock(1)` first (#4519), because
+ * reversing the charge takes revenue back (`INV-LOCK-001`), then the charge row
+ * by its claim. The close's own writes do not lean on it: every one is guarded
+ * in its own WHERE. The charge claim is a
  * status-guarded `updateMany` (`CONFLICT` + the code + no invoice), so a double
  * click or two officers close once — the loser waits on the row, then matches
  * nothing and reads the charge already closed. The subscription write matches
@@ -108,7 +119,10 @@ export async function closeAlreadyPaidSubscriptionCharge(input: {
   if (!reason) {
     throw new CloseAlreadyPaidChargeError("Give a reason for closing this charge.", 400);
   }
+  // Both before the transaction and its locks (`INV-LOCK-004`).
+  const [format, journal] = await Promise.all([clubFormatValues(), resolveSubscriptionMoneyPostingContext()]);
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const charge = await tx.membershipSubscriptionCharge.findUnique({
       where: { id: input.chargeId },
       select: {
@@ -116,6 +130,7 @@ export async function closeAlreadyPaidSubscriptionCharge(input: {
         seasonYear: true,
         status: true,
         billingBasis: true,
+        recipientName: true,
         lastErrorCode: true,
         xeroInvoiceId: true,
         coverage: {
@@ -224,6 +239,8 @@ export async function closeAlreadyPaidSubscriptionCharge(input: {
       );
     }
 
+    const { heldCents } = await closeSubscriptionCharge(tx, journal, { chargeId: charge.id, actorMemberId: input.actorMemberId });
+
     await createAuditLog({
       action: "membership-subscription-billing.close-already-paid",
       category: "payment",
@@ -239,9 +256,14 @@ export async function closeAlreadyPaidSubscriptionCharge(input: {
         subscriptionIds,
         memberIds: charge.coverage.map((row) => row.subscription.memberId),
         coverageReleased: releasedCount,
+        ...(heldCents > 0 ? { heldCents } : {}),
       }),
     }, tx);
 
-    return { closed: true, message: "Charge closed as already paid. No Xero invoice will be raised for it." };
-  });
+    const closed = "Charge closed as already paid. No Xero invoice will be raised for it.";
+    return {
+      closed: true,
+      message: heldCents === 0 ? closed : `${closed} The ${formatCents(heldCents, format)} recorded on it is now held for ${charge.recipientName}. It is not refunded and is not credit they can spend.`,
+    };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

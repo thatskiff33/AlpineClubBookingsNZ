@@ -190,7 +190,8 @@ voided/deleted in Xero, the member reads as **Not Invoiced** (not locked out)
 rather than the pre-void **Unpaid** (locked out), and becomes re-billable in the
 [annual billing batch](subscriptions.md#run-the-annual-billing-batch). Void an
 invoice only when you intend to re-bill or clear the obligation — the member can
-book again until a new invoice is raised.
+book again until a new invoice is raised. The app's money ledger still records the
+voided amount as owed until a new bill replaces it.
 
 ### Where the non-member-rates rule came from (#2533)
 

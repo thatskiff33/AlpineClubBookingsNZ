@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { clubTaxCode, clubTaxRateOfCode, type ClubTaxTreatment } from "@/lib/club-tax-settings";
 import { allocateTaxAcrossLines, splitTaxInclusiveGross } from "@/lib/member-money";
-import { allocateTaxByLineSplit, taxLinesFromJournal } from "@/lib/member-money/internal/tax";
+import { allocateTaxByLineSplit, splitUnderPostedCode, taxLinesFromJournal } from "@/lib/member-money/internal/tax";
 import { MAX_INTEGER_CENTS as MAX_MEMBER_MONEY_CENTS } from "@/lib/money-input";
 import { stripComments } from "./support/strip-comments";
 
@@ -69,8 +69,8 @@ describe("splitTaxInclusiveGross", () => {
     expect(source).not.toMatch(/\b\d+\.\d+\b/);
     // Every division is between BigInt operands: its divisor is a parenthesised product ending in a bigint literal or variable.
     for (const division of source.matchAll(/\)\s*\/\s*([^/\n;]+)/g)) expect(division[1]).toMatch(/^\(2n \* divisor\)/);
-    // #5208: the allocator divides a BigInt product by the BigInt gross, and nothing else.
-    for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "gross"]);
+    // #5208: the allocator divides a BigInt product by the BigInt sum of its weights, and nothing else.
+    for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "sum"]);
   });
 });
 
@@ -220,6 +220,14 @@ describe("allocateTaxByLineSplit (#5473 review)", () => {
     [1, [MAX_MEMBER_MONEY_CENTS + 1]],
   ])("refuses tax %s across %j", (tax, lines) => {
     expect(allocateTaxByLineSplit(tax, lines, 1500)).toHaveProperty("problem");
+  });
+});
+
+describe("splitUnderPostedCode (#4519)", () => {
+  it("splits what is left under the code it was posted with; posted untaxed, it stays untaxed", () => {
+    expect(splitUnderPostedCode(11_500, "GST_INCLUSIVE_1500BP")).toEqual({ grossCents: 11_500, netCents: 10_000, taxCents: 1_500, taxCode: "GST_INCLUSIVE_1500BP" });
+    expect(splitUnderPostedCode(11_500, null)).toBe("untaxed");
+    expect(() => splitUnderPostedCode(11_500, "OTHER")).toThrow(/names no rate/);
   });
 });
 

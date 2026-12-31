@@ -1491,3 +1491,70 @@ Xero contact, a member merge or resolving the task.
 
 Pins: `subscription-second-live-invoice.realdb.test.ts`,
 `subscription-other-live-invoice.test.ts`.
+
+## INV-MONEY-060
+
+**Related: `INV-MONEY-061`, `INV-INT-040`, `INV-LIFE-002`.**
+
+A subscription charge or joining fee is a debt in the money journal from the
+moment the app records it, whether or not Xero is on (#4519, Ledger M7).
+
+- **R18, once per charge**, in the transaction that creates it, for its frozen
+  amount and components, owed by its billing recipient. How many members it
+  covers never multiplies it. A no-charge fee, and each exempt member the run
+  gives a new season row, post an explicit zero.
+- **R19, once per member**, in the approval, at the approval's own price. One
+  resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
+  A repeat, a changed schedule or a later push never prices it again. An
+  officer's own skip posts nothing.
+- **A void posts nothing.** Voiding an invoice in Xero is a fact about a document,
+  so the debt stands. A new bill for the same season takes the voided one out of
+  the books in the same transaction and posts its own (owner decision,
+  10 Nov 2026). The voided charge is found by its covered subscriptions, never by
+  amount or date.
+- **A voided charge that holds a payment is never replaced.** The new bill then
+  posts nothing, and the census names it.
+- **Older charges post nothing.** A charge from before M7 is back-posted by M9
+  (#4521); no later event invents or catches it up.
+
+A club whose journal is paused for its currency posts none of this, and billing
+goes on.
+
+Pins: `member-money-subscription-charges.test.ts`,
+`member-money-subscriptions.realdb.test.ts`, `subscription-journal-writers.realdb.test.ts`,
+`membership-nomination.test.ts`.
+
+## INV-MONEY-061
+
+**Related: `INV-MONEY-060`, `INV-MONEY-048`, `INV-LOCK-001`, `INV-LOCK-002`.**
+
+What settles or reduces a subscription charge (#4519, Ledger M7).
+
+- **Xero cash (R07)** posts only from a payment object read on the charge's own
+  invoice: its own id, exact whole cents, the club's currency. A PAID status, zero
+  balance or credit note is never cash. A payment reported deleted reverses once;
+  one missing from a read does not. A voided invoice proves its payments
+  deleted: they reverse before its season is released.
+- **Hand cash (R08)** posts the unpaid amount once every member covered is settled,
+  one at least by hand; one Xero paid on this bill's invoice does not count. With
+  no live charge it pays the voided one still in the books. It reverses when the
+  mark is cleared or someone covered no longer reads as settled.
+- **After a reversal**, the open charge's own held receipts pay it, then a
+  standing hand mark is topped up. Never another charge's cash.
+- **Closing as already paid** posts no cash: it reverses R18 exactly. Cash
+  recorded before or after stays held: not refunded, not credit, never put to a
+  later bill (owner decision, 31 Dec 2026).
+- **A reduction (R20)** takes off at most what is unpaid, split over the
+  components in proportion by largest remainder, once per cancellation or age-up
+  credit. A Xero bill waits for its credit note's recorded allocation. A current-season
+  app-only bill is let off in the approval when its last member leaves, unless
+  someone covered is marked paid.
+- **Locks.** Taking revenue back holds `lock(1)` first. Every event after R18
+  holds the charge's row, before any `MemberSubscription` or `Member` row.
+
+Census: `pnpm run member-money:subscription-census`.
+
+Pins: `member-money-subscription-posting.test.ts`, `member-money-subscriptions.realdb.test.ts`,
+`subscription-journal-writers.realdb.test.ts`,
+`member-money-subscription-census.test.ts`, `membership-cancellation-xero.test.ts`,
+`manual-subscription-payment.test.ts`.

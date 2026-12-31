@@ -33,7 +33,7 @@ import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import {
   JOINING_FEE_INVOICING_XERO_OFF_MESSAGE,
-  SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
+  SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE,
 } from "@/lib/xero-invoicing-off";
 import logger from "@/lib/logger";
 import {
@@ -55,6 +55,9 @@ import {
   verifyNominatorsForApplicant,
   type VerifiedNominator,
 } from "@/lib/nominator-verification";
+import { appendPostApprovalWarnings } from "@/lib/application-approval-warnings";
+import { postJoiningFeeCharge, resolveJoiningFeeCharge, type JoiningFeeCharge } from "@/lib/joining-fee-charge";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { queueApprovedMembershipSubscriptionCharges } from "@/lib/membership-subscription-billing";
@@ -152,25 +155,6 @@ export type EntranceFeeInvoiceApprovalDecision =
     };
 
 export type { NominatorSlot } from "@/lib/nomination-slots";
-
-function appendPostApprovalWarnings(
-  adminNotes: string | null | undefined,
-  warnings: string[]
-) {
-  if (warnings.length === 0) {
-    return cleanNullableString(adminNotes);
-  }
-
-  const warningBlock = [
-    "Post-approval follow-up warnings:",
-    ...warnings.map((warning) => `- ${warning}`),
-  ].join("\n");
-  const existingNotes = cleanNullableString(adminNotes);
-
-  return existingNotes
-    ? `${existingNotes}\n\n${warningBlock}`
-    : warningBlock;
-}
 
 function serializeApplicantPhone(parts: {
   phoneCountryCode?: string | null;
@@ -1204,7 +1188,8 @@ export async function approveMemberApplication(
   // #4986 (`INV-INT-040`): with Xero off the joining-fee row would wait in the
   // outbox and be invoiced unchecked the day Xero is switched back on, so the
   // module is read here, outside the transaction, and a CREATE becomes a
-  // recorded SKIP with the plain warning below. The approval itself proceeds.
+  // recorded SKIP with the plain warning below. The approval itself proceeds,
+  // and the fee is still recorded as owed (#4519).
   const requestedEntranceFeeDecision: EntranceFeeInvoiceApprovalDecision =
     entranceFeeInvoiceDecision ??
     (applicantMapped
@@ -1217,6 +1202,7 @@ export async function approveMemberApplication(
     entranceFeeSkippedForXeroOff
       ? { action: "SKIP", reason: JOINING_FEE_INVOICING_XERO_OFF_MESSAGE }
       : requestedEntranceFeeDecision;
+  const joiningFeeJournal = await resolveSubscriptionMoneyPostingContext({ zone: clubZone });
 
   const approved = await prisma.$transaction(async (tx) => {
     await lockMembershipApplication(tx, applicationId);
@@ -1877,6 +1863,17 @@ export async function approveMemberApplication(
       message: string;
     } | null = null;
     let entranceFeeQueueFailed = false;
+    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, resolved once
+    // and posted here, outside the catch below: the debt is the approval's, not
+    // the invoice's, so it is recorded with Xero off and when the invoice cannot
+    // be queued. An officer's own SKIP charges nothing.
+    let joiningFee: JoiningFeeCharge | undefined;
+    if (requestedEntranceFeeDecision.action === "CREATE") {
+      joiningFee = await resolveJoiningFeeCharge(applicantMember.id, {
+        store: tx, amountCents: requestedEntranceFeeDecision.amountCents || null, seasonYear, asOf: joiningFeeAsOf,
+      });
+      await postJoiningFeeCharge(tx, joiningFeeJournal, { memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId });
+    }
     if (entranceFeeDecision.action === "CREATE") {
       try {
         const entranceFeeInvoiceOptions: {
@@ -1889,7 +1886,7 @@ export async function approveMemberApplication(
           createdByMemberId: adminMemberId,
           // The season resolved BEFORE this transaction opened. Required by the
           // enqueue whenever a transaction client is supplied, because the
-          // joining-fee chain below it (`getEntranceFeeContext` ->
+          // joining-fee chain below it (`getJoiningFeeTerms` ->
           // `resolveMemberJoiningFeeClassification`) would otherwise read the
           // club's zone from the database while this transaction holds the
           // application and member-lifecycle locks — and that season selects the
@@ -1912,7 +1909,7 @@ export async function approveMemberApplication(
 
         entranceFeeQueue = await enqueueXeroEntranceFeeInvoiceOperation(
           applicantMember.id,
-          { ...entranceFeeInvoiceOptions, store: tx }
+          { ...entranceFeeInvoiceOptions, fee: joiningFee, store: tx }
         );
       } catch (err) {
         // Non-database failures stay non-fatal, matching the pre-#1886
@@ -1983,9 +1980,11 @@ export async function approveMemberApplication(
       memberIds: billingMemberIds,
       approvedByMemberId: adminMemberId,
     });
-    if (subscriptionBilling.xeroInvoicingOff) {
-      warnings.push(SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE);
-    } else if (subscriptionBilling.exceptionCount > 0) {
+    // #4519: with Xero off the charge is still raised, in the app only.
+    if (subscriptionBilling.billedInAppOnly) {
+      warnings.push(SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE);
+    }
+    if (subscriptionBilling.exceptionCount > 0) {
       warnings.push(
         `${subscriptionBilling.exceptionCount} membership subscription billing exception${subscriptionBilling.exceptionCount === 1 ? " requires" : "s require"} Finance review`,
       );

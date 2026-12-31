@@ -343,7 +343,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
         approvedByMemberId: OFFICER_ID,
         decisionDate: DECISION_DATE,
       });
-      expect(approval).toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+      expect(approval).toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
       const open = await prisma.membershipBillingException.findMany({ where: { familyGroupId: FAMILY_ID } });
       expect(open).toHaveLength(1);
@@ -483,7 +483,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
       const opened = await decisionRow();
       expect(opened.status).toBe("OPEN");
       await previewAndConfirm();
-      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH });
+      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false });
       expect(await decisionRow()).toMatchObject({ id: opened.id, status: "OPEN", resolvedAt: null });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
 
@@ -498,7 +498,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
         subscriptionId: childSubscription.id, direction: "paid", actingMemberId: OFFICER_ID, notifyMember: false,
         note: "Covered by the family fee",
       });
-      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH });
+      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false });
       expect(await decisionRow()).toMatchObject({ id: opened.id, status: "RESOLVED", resolvedVia: "PREVIEW_RECONCILE" });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
     });
@@ -600,7 +600,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
       })).toMatchObject({ status: "OPEN" });
       await expect(billing.queueApprovedMembershipSubscriptionCharges({
         memberIds: [CHILD_ID], approvedByMemberId: OFFICER_ID, decisionDate: DECISION_DATE,
-      })).resolves.toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+      })).resolves.toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
     });
 
