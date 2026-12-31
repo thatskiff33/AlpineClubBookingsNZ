@@ -110,12 +110,12 @@ import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counte
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowOwingSliceCountedAtClose, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { handMarksToOthersNamed, owedAgainByDebt, readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
+import { handMarksToOthersNamed, inDecisionOrder, isAppsOwnRefund, owedAgainByDebt, readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { handMarksToSpare } from "@/lib/card-refund-failed-spare";
 import { auditFailedLaterNotResent, raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
-import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
@@ -219,9 +219,6 @@ async function closedPaidAnotherWay(tx: Prisma.TransactionClient, operationIds: 
   const closes = await tx.manualRefundTask.count({ where: cardRefundPaidAnotherWayClosesWhere(ids) });
   return closes > 0;
 }
-
-/** Whether the app made this refund for this booking: one made by hand in the Stripe dashboard names no booking. */
-const isAppsOwnRefund = (refund: FailedLaterRefundInput, bookingId: string) => refund.metadata?.bookingId === bookingId;
 
 /** Whether a refund carries exactly the Stripe metadata this row's runner sends (`carriesCardRefundOperationMetadata`). */
 function sentByRow(row: PaymentRecoveryOperation, refund: FailedLaterRefundInput): boolean {
@@ -674,14 +671,7 @@ export async function keepFailedLaterCardRefundsOwed(
   const alsoOwing: FailedLaterCardRefundDebt[] = [];
   const failures: FailureDecided[] = [];
   const before = await paymentBeforeFailures(tx, paymentId, seen.filter(({ kind }) => kind === "transition").map(({ refund }) => refund.id));
-  // One a bank close counted on owes only what no other failure here owes of that debt, and one an officer named a debt for only what neither
-  // does (`readFailedAfterAnswer`). So the app's own are decided first, then those made by hand, then those an officer named a debt for.
-  const isSeveral = seen.length > 1;
-  const named = isSeveral ? debtsNamedByAnswers(await liveDashboardAnswersOf(tx, paymentId)) : new Map<string, string>();
-  const bookingId = isSeveral ? (await tx.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true } }))?.bookingId : undefined;
-  const place = ({ refund }: { refund: FailedLaterRefundInput }) => (named.has(refund.id) ? 2 : bookingId !== undefined && isAppsOwnRefund(refund, bookingId) ? 0 : 1);
-  const inOrder = [...seen].sort((left, right) => place(left) - place(right));
-  for (const { refund, kind } of inOrder) {
+  for (const { refund, kind } of await inDecisionOrder(tx, paymentId, seen)) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing, before: before?.payment });
     if (decided.debt) (decided.debt.outcome === "owed-where-counted" ? alsoOwing : decisions.debts).push(decided.debt);

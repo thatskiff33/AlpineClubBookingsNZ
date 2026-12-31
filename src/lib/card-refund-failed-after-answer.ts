@@ -21,7 +21,7 @@
  */
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
-import { cardRefundFailureAlreadyOwed, dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
+import { cardRefundFailureAlreadyOwed, dashboardAnswerDelegate, liveDashboardAnswersOf } from "@/lib/card-refund-dashboard-answer-release";
 import { centsClosedUnexplained } from "@/lib/card-refund-debt-still-paid";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
@@ -251,4 +251,22 @@ export async function readFailedAfterAnswer(
     return { rowId: row.id, cents: Math.max(0, cents), debts: debtsUnpaidSinceClose(since, row, refund.stripeRefundId, before) };
   });
   return failedAfterAnswer(recoveryOperations, answersBefore, refund, closedShort);
+}
+
+type ReportedRefund = { id: string; metadata?: Record<string, string> | null };
+
+/** Whether the app made this refund for this booking: one made by hand in the Stripe dashboard names no booking. */
+export const isAppsOwnRefund = (refund: ReportedRefund, bookingId: string) => refund.metadata?.bookingId === bookingId;
+
+/**
+ * The refunds one delivery reports failed, in the order each is decided. One a bank close counted on owes only what no other failure here
+ * owes of that debt, and one an officer named a debt for only what neither does (`readFailedAfterAnswer`). So the app's own come first,
+ * then those made by hand, then those an officer named a debt for.
+ */
+export async function inDecisionOrder<S extends { refund: ReportedRefund }>(tx: Prisma.TransactionClient, paymentId: string, seen: readonly S[]): Promise<S[]> {
+  if (seen.length < 2) return [...seen];
+  const named = debtsNamedByAnswers(await liveDashboardAnswersOf(tx, paymentId));
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true } });
+  const place = ({ refund }: S) => (named.has(refund.id) ? 2 : payment && isAppsOwnRefund(refund, payment.bookingId) ? 0 : 1);
+  return [...seen].sort((left, right) => place(left) - place(right));
 }
