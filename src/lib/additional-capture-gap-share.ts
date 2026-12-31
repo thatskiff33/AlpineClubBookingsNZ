@@ -45,7 +45,14 @@ export type GapShareCapture = {
 };
 
 /** What other changes' unpaid invoices bill: those naming this capture, and those naming no payment that will pay them. */
-export type OtherInvoicesClaim = { namedCents: number; unlinkedCents: number; /** The earlier requests those unlinked ones still wait on. */ waitingOnIntentIds: string[] };
+export type OtherInvoicesClaim = {
+  namedCents: number;
+  unlinkedCents: number;
+  /** Of `unlinkedCents`, invoices never sent: still waiting, or retired while they waited. */
+  stillToComeCents: number;
+  /** The earlier requests those unlinked ones still wait on. */
+  waitingOnIntentIds: string[];
+};
 
 /**
  * Some of the payment may be another change's money, whose invoice does not name
@@ -59,11 +66,24 @@ export type GapShare = {
   gapMayTakeCents: number;
   /** Refused whole, rather than recorded in part, while the gap's invoice may still come. */
   heldForGap: boolean;
-  /** ALP-1370: beside a paying invoice, the first invoice takes only carried money too, out of the same share. */
-  primaryTakesShare?: true;
+  /** ALP-1370: set beside a paying invoice only. The most of that share the first invoice may take: never more than was carried. */
+  primaryMayTakeCents?: number;
 };
 
 const NO_SHARE: GapShare = { gapMayTakeCents: 0, heldForGap: false };
+
+/** A credit-release request names no change either, but what its own money is for is known. */
+const namesNoChange = (capture: GapShareCapture, changeId: string | null): boolean => changeId === null && !isCreditReleaseAskReason(capture.reason);
+
+/**
+ * What is left of the carried money once invoices claim `claimedCents`. Pure.
+ * Of a capture naming no change, its own change's invoice is among those, so
+ * they come out of the whole capture, not out of what it carried.
+ */
+function carriedLeft(capture: GapShareCapture, changeId: string | null, claimedCents: number): number {
+  const carried = Math.min(capture.carriedAskCents, capture.amountCents);
+  return Math.max(0, namesNoChange(capture, changeId) ? Math.min(carried, capture.amountCents - claimedCents) : carried - claimedCents);
+}
 
 /** The share. Pure. `claim` null: an invoice's figure could not be read, so nothing is guessed. */
 export function gapShareOfCapture(input: {
@@ -77,21 +97,26 @@ export function gapShareOfCapture(input: {
   const { capture, changeId, claim } = input;
   if (input.gapBillsChange) return { gapMayTakeCents: capture.amountCents, heldForGap: true };
   if (capture.bookingCancelled || !claim) return NO_SHARE;
-  const carried = Math.min(capture.carriedAskCents, capture.amountCents);
-  // A credit-release request names no change either, but what its own money is for is known.
-  const unnamed = changeId === null && !isCreditReleaseAskReason(capture.reason);
+  const unnamed = namesNoChange(capture, changeId);
   if (unnamed && claim.unlinkedCents > 0) return NO_SHARE;
-  const gapMayTakeCents = Math.max(0, (unnamed ? capture.amountCents : carried) - claim.namedCents - claim.unlinkedCents);
-  return { gapMayTakeCents, heldForGap: gapMayTakeCents > 0 && carried > 0 };
+  const claimedCents = claim.namedCents + claim.unlinkedCents;
+  const gapMayTakeCents = unnamed ? Math.max(0, capture.amountCents - claimedCents) : carriedLeft(capture, changeId, claimedCents);
+  return { gapMayTakeCents, heldForGap: gapMayTakeCents > 0 && capture.carriedAskCents > 0 };
 }
 
 /** The share less the released credit the capture carried, which the credit-release sweep records (`INV-ADDPAY-046`). Pure. */
 export function gapShareLessCreditRelease(share: GapShare & { gapBillsChange: boolean }, capture: GapShareCapture, creditReleaseCents: number): GapShare {
-  if (share.gapBillsChange) return { gapMayTakeCents: share.gapMayTakeCents, heldForGap: share.heldForGap };
+  const { primaryMayTakeCents } = share;
+  if (share.gapBillsChange) return { gapMayTakeCents: share.gapMayTakeCents, heldForGap: share.heldForGap, primaryMayTakeCents };
   // A release request's own money was never in what it carried.
   const ownReleaseCents = isCreditReleaseAskReason(capture.reason) ? capture.amountCents - capture.carriedAskCents : 0;
-  const gapMayTakeCents = Math.max(0, share.gapMayTakeCents - Math.max(0, creditReleaseCents - ownReleaseCents));
-  return { gapMayTakeCents, heldForGap: share.heldForGap && gapMayTakeCents > 0 };
+  const carriedReleaseCents = Math.max(0, creditReleaseCents - ownReleaseCents);
+  const gapMayTakeCents = Math.max(0, share.gapMayTakeCents - carriedReleaseCents);
+  return {
+    gapMayTakeCents,
+    heldForGap: share.heldForGap && gapMayTakeCents > 0,
+    primaryMayTakeCents: primaryMayTakeCents === undefined ? undefined : Math.max(0, primaryMayTakeCents - carriedReleaseCents),
+  };
 }
 
 export type GapShareStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "paymentTransaction">;
@@ -139,7 +164,7 @@ export async function readOtherInvoicesClaim(
       !isPrimaryInvoiceGapPayload(row.payload) &&
       (row.changeId === null || row.changeId !== input.changeId) &&
       (row.status !== "CANCELLED" || !all.some((other) => other.status !== "CANCELLED" && other.localId === row.localId)));
-  const claim: OtherInvoicesClaim = { namedCents: 0, unlinkedCents: 0, waitingOnIntentIds: [] };
+  const claim: OtherInvoicesClaim = { namedCents: 0, unlinkedCents: 0, stillToComeCents: 0, waitingOnIntentIds: [] };
   if (others.length === 0) return claim;
 
   const requests = await store.paymentTransaction.findMany({
@@ -169,6 +194,7 @@ export async function readOtherInvoicesClaim(
       continue;
     }
     claim.unlinkedCents += billed;
+    if (row.status === "WAITING_PAYMENT" || row.status === "CANCELLED") claim.stillToComeCents += billed;
     if (row.status === "WAITING_PAYMENT" && typeof row.payload?.paymentIntentId === "string") claim.waitingOnIntentIds.push(row.payload.paymentIntentId);
   }
   return claim;
@@ -181,19 +207,35 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
   const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(bookingId, figures, store) : { gap: null, anchorIds: [] };
   const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, changeId);
   const billing = { figures, gap, gapBillsChange, hasGapChanges: anchorIds.length > 0 };
-  if (!capture) return { ...billing, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null, unreadable: false };
+  if (!capture) return { ...billing, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null, primaryMayTakeCents: 0, unreadable: false, unexplainedCents: 0 };
   // Other invoices are read only where the answer turns on them.
   const asksOthers = !gapBillsChange && (billing.hasGapChanges || capture.carriedAskCents > 0) && !capture.bookingCancelled;
   const claim = asksOthers ? await readOtherInvoicesClaim({ bookingId, paymentIntentId, changeId }, store) : null;
   const how = capture.carriedAskCents > 0 ? "carried" : changeId === null ? "unnamed" : null;
   const disputed: DisputedMoney | null =
     asksOthers && how && (claim === null || claim.unlinkedCents > 0) ? { how, waitingOnIntentIds: claim?.waitingOnIntentIds ?? [] } : null;
-  return { ...billing, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed, unreadable: asksOthers && claim === null };
+  const share = gapShareOfCapture({ capture, changeId, gapBillsChange, claim });
+  const carriedLeftCents = claim ? carriedLeft(capture, changeId, claim.namedCents + claim.unlinkedCents) : 0;
+  return {
+    ...billing,
+    share,
+    disputed,
+    primaryMayTakeCents: gapBillsChange ? share.gapMayTakeCents : Math.min(share.gapMayTakeCents, carriedLeftCents),
+    unreadable: asksOthers && claim === null,
+    /** Carried cents that no invoice linked to the capture, or still to come, accounts for. */
+    unexplainedCents: claim ? carriedLeft(capture, changeId, claim.namedCents + claim.stillToComeCents) : 0,
+  };
 }
 
-/** Without a gap, a known claim on the whole carry stays with the invoice following the money. */
+/**
+ * Whether a receipt must look at carried money beside a paying invoice: some
+ * may be recorded, or an officer must be told. With no gap, a carry wholly
+ * claimed by invoices still to come needs neither: each follows the money
+ * (`INV-PAY-140`), or the repair report names it as missing. One already sent
+ * unpaid does neither, so it hides nothing.
+ */
 export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
-  read.share.gapMayTakeCents > 0 || (read.disputed !== null && (read.hasGapChanges || read.unreadable));
+  read.share.gapMayTakeCents > 0 || (read.disputed !== null && (read.hasGapChanges || read.unreadable || read.unexplainedCents > 0));
 
 /** The paying invoices read so far, each one's billed cents counted once. */
 export function payingInvoiceCount() {

@@ -1403,6 +1403,37 @@ async function reviewTasks() {
         expect(xero.alerts).toEqual(followed ? [] : [expect.stringContaining("remaining $200.00")]);
       }, 60_000);
 
+      it.each([
+        ["an invoice already sent unpaid that bills all of the carry", false],
+        ["a stuck invoice, where the payment names no change", true],
+      ])("tells the officer of the whole carry beside %s, and guesses nothing", async (_label, unnamed) => {
+        await firstInvoice();
+        await increase();
+        const middle = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { status: "WAITING_PAYMENT" } });
+        if (unnamed) await prisma.xeroSyncOperation.update({ where: { id: middle.id }, data: { lastErrorCode: "STUCK" } });
+        else {
+          const { paymentIntentId: _intent, ...payload } = middle.requestPayload as Prisma.JsonObject;
+          await prisma.xeroSyncOperation.update({ where: { id: middle.id }, data: { status: "SUCCEEDED", requestPayload: { ...payload, recordPayment: false, priceDiffCents: 30_000 } } });
+        }
+        const own = await increase(3);
+        if (unnamed) await prisma.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID, status: "PENDING" }, data: { bookingModificationId: null } });
+        expect(await memberPays()).toMatchObject({ amountCents: 60_000, carriedAskCents: 30_000 });
+        await runOutbox();
+        await checkPayments(own, [], 30_000, 10_000);
+        expect(xero.alerts).toEqual([expect.stringMatching(/still has money due.*the other \$300\.00/)]);
+        expect(await reported()).toHaveLength(1);
+      }, 60_000);
+
+      it("a booking cancelled before the receipt runs gets nothing more on its first invoice", async () => {
+        await firstInvoice();
+        const own = await increase();
+        await memberPays();
+        await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+        await runOutbox();
+        await checkPayments(own, [], 20_000, 10_000);
+        expect(await reported()).toEqual([]);
+      }, 60_000);
+
       it("a reduction before payment leaves $100 on each invoice", async () => {
         await firstInvoice();
         await increase();

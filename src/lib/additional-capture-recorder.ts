@@ -352,7 +352,7 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
     gapBillsChange,
     gapMayTakeCents: shareApplies ? share.gapMayTakeCents : 0,
     heldForGap: share.heldForGap && gapRead.hasGapChanges,
-    ...(besidePaying ? { primaryTakesShare: true as const } : {}),
+    ...(besidePaying ? { primaryMayTakeCents: gapRead.primaryMayTakeCents } : {}),
     targets,
     alreadyRecordedCents,
     ...(paying.operationIds.length > 0 ? { payingOperationIds: paying.operationIds } : {}),

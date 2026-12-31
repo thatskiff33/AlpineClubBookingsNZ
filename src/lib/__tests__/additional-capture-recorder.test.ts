@@ -264,7 +264,7 @@ describe("readCaptureRecorder (B, C)", () => {
         ledgerRow({ id: "r2", reason: "edit_price_increase", amountCents: 8_000, carriedAskCents: 5_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_change" }),
       ]);
       found.own = { id: "op_change", status: "SUCCEEDED", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: input.bookingId, recordPayment: true, priceDiffCents: 3_000, changeFeeCents: 0 } };
-      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 1_000, alreadyRecordedCents: 7_000, creditReleaseCents: 4_000 });
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 1_000, gapMayTakeCents: 1_000, alreadyRecordedCents: 7_000, creditReleaseCents: 4_000 });
     });
 
     it("stands down where the sweep records all of it", async () => {
@@ -492,7 +492,7 @@ describe("readCaptureRecorder (B, C)", () => {
     it("reserves the carry for the first invoice even when no change raced it", async () => {
       mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
       found.own = billing(3_000);
-      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 5_000, heldForGap: false, alreadyRecordedCents: 3_000, targets: [PRIMARY] });
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 5_000, gapMayTakeCents: 5_000, heldForGap: false, alreadyRecordedCents: 3_000, targets: [PRIMARY] });
       captured({ payment: { booking: { status: "CANCELLED" } } });
       await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice" });
     });
@@ -504,7 +504,35 @@ describe("readCaptureRecorder (B, C)", () => {
       found.bookingRows = [waiting];
       await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice" });
       found.bookingRows = [{ ...waiting, requestPayload: { ...waiting.requestPayload, priceDiffCents: null } }];
-      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 0, disputed: { how: "carried" } });
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 0, gapMayTakeCents: 0, disputed: { how: "carried" } });
+    });
+
+    it("is not hidden by an invoice already sent unpaid, which can no longer follow the money", async () => {
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      found.own = billing(3_000);
+      found.bookingRows = [billing(5_000, { recordPayment: false }, "mod_other")];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, disputed: { how: "carried" } });
+    });
+
+    describe("a capture naming no change, with no raced change", () => {
+      beforeEach(() => {
+        mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+        found.namingRows = [billing(2_000, { paymentIntentId: "pi_change" })];
+        found.bookingRows = found.namingRows;
+      });
+      const readUnnamed = () => readCaptureRecorder({ ...input, bookingModificationId: null }, store as never);
+
+      it("the first invoice may take what was carried, never all that is left", async () => {
+        await expect(readUnnamed()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 2_000, primaryMayTakeCents: 5_000 });
+      });
+
+      it("is told to an officer where a waiting invoice explains only part of the carry", async () => {
+        const waiting = (cents: number) => ({ ...billing(cents, { paymentIntentId: "pi_old" }, "mod_other"), status: "WAITING_PAYMENT" });
+        found.bookingRows = [...found.namingRows, waiting(2_000)];
+        await expect(readUnnamed()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 0, disputed: { how: "carried" } });
+        found.bookingRows = [...found.namingRows, waiting(6_000)];
+        await expect(readUnnamed()).resolves.toMatchObject({ kind: "supplementary-invoice" });
+      });
     });
 
     it.each([

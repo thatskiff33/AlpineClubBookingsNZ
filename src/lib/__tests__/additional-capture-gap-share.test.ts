@@ -13,7 +13,7 @@ import { SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY } from "@/lib/supplementary-i
 
 const RELEASE = "credit_released_outside_app";
 const capture = (over: Partial<GapShareCapture> = {}): GapShareCapture => ({ amountCents: 7_000, carriedAskCents: 5_000, reason: null, bookingCancelled: false, ...over });
-const NONE = { namedCents: 0, unlinkedCents: 0, waitingOnIntentIds: [] };
+const NONE = { namedCents: 0, unlinkedCents: 0, stillToComeCents: 0, waitingOnIntentIds: [] };
 const share = (over: Partial<Parameters<typeof gapShareOfCapture>[0]> = {}) =>
   gapShareOfCapture({ capture: capture(), changeId: "mod_later", gapBillsChange: false, claim: NONE, ...over });
 
@@ -62,6 +62,10 @@ describe("gapShareLessCreditRelease", () => {
     expect(gapShareLessCreditRelease(five, capture(), 5_000)).toEqual({ gapMayTakeCents: 0, heldForGap: false });
   });
 
+  it("takes it out of the first invoice's limit too, where there is one", () => {
+    expect(gapShareLessCreditRelease({ ...five, gapMayTakeCents: 6_000, primaryMayTakeCents: 5_000 }, capture(), 2_000)).toEqual({ gapMayTakeCents: 4_000, heldForGap: true, primaryMayTakeCents: 3_000 });
+  });
+
   it("MUTATION: a release request's own money was never carried, so it stays out of the sum", () => {
     expect(gapShareLessCreditRelease(five, capture({ reason: RELEASE }), 2_000)).toEqual({ gapMayTakeCents: 5_000, heldForGap: true });
     expect(gapShareLessCreditRelease(five, capture({ reason: RELEASE }), 3_000)).toEqual({ gapMayTakeCents: 4_000, heldForGap: true });
@@ -98,7 +102,7 @@ describe("readOtherInvoicesClaim", () => {
   it("reserves a change paid twice for the taken-back alert, not the first invoice", async () => {
     requests[0] = request("pi_earlier", "SUCCEEDED", "mod_other");
     rows = [invoice({ payload: { paymentIntentId: "pi_earlier", [SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY]: "pi_capture" } })];
-    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 0, waitingOnIntentIds: [] });
+    expect(await claim()).toEqual({ ...NONE, namedCents: 2_000 });
   });
 
   it("counts an invoice naming the capture as linked, paid or not", async () => {
@@ -158,7 +162,7 @@ describe("readOtherInvoicesClaim", () => {
       invoice({ localId: "mod_second", status: "WAITING_PAYMENT", payload: { paymentIntentId: "pi_capture" } }),
       invoice({ localId: "mod_third", payload: { recordPayment: false } }),
     ];
-    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 4_000, waitingOnIntentIds: ["pi_earlier"] });
+    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 4_000, stillToComeCents: 2_000, waitingOnIntentIds: ["pi_earlier"] });
   });
 
   it("asks only for live invoices of the booking and those retired while they waited", async () => {

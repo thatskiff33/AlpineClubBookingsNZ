@@ -974,7 +974,7 @@ describe("recordAdditionalCaptureReceipt", () => {
     it.each([5000, 3000])("the first invoice and shortfall share one limit, rechecked together under lock: %i", async (limit) => {
       const { gap, target } = gapAs("SUCCEEDED");
       invoices = { [PRIMARY]: { amountDue: 2000 }, [GAP]: { amountDue: 9000 } };
-      const initial = carried(gap, [PRIMARY_TARGET, target], { primaryTakesShare: true, alreadyRecordedCents: 3000 });
+      const initial = carried(gap, [PRIMARY_TARGET, target], { primaryMayTakeCents: 5000, alreadyRecordedCents: 3000 });
       mocks.readCaptureRecorder.mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, gapMayTakeCents: limit });
       if (limit < 5000) {
         await expectWait();
@@ -983,6 +983,43 @@ describe("recordAdditionalCaptureReceipt", () => {
         await run();
         expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 2000 }, { target: "GAP_INVOICE", amountCents: 3000 }] });
       }
+    });
+
+    it("the first invoice stops at its own limit though the share has more left", async () => {
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 6000, heldForGap: false, primaryMayTakeCents: 4000 }));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 4000 }] });
+    });
+
+    it("does not hold the payment for a missing invoice once the first invoice has taken the whole share", async () => {
+      const { gap, target } = gapAs("FAILED");
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [PRIMARY_TARGET, target], { primaryMayTakeCents: 5000 }));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 5000 }] });
+    });
+
+    it("never says an invoice has nothing due when the money was only withheld from it", async () => {
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 0, heldForGap: false, primaryMayTakeCents: 0, alreadyRecordedCents: 3000, disputed: { how: "carried", waitingOnIntentIds: [] } }));
+      await run();
+      expectRefused("share-withheld");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/still has money due.*the other \$50\.00/) }));
+    });
+
+    it.each([
+      ["more than was captured is refused", 5000, false],
+      ["no more than was captured is sent", 3000, true],
+    ] as const)("a stored plan beside a paying invoice it did not know of: %s", async (_which, alreadyRecordedCents, sent) => {
+      const plan = { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 5000, capturedCents: 5000, date: "2026-06-30", payingOperationIds: ["op_own"] };
+      mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan } });
+      invoices = { [PRIMARY]: { amountDue: 5000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ alreadyRecordedCents, payingOperationIds: ["op_own", "op_new"] }));
+      const seam = providers();
+      await run(seam);
+      expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sent ? 1 : 0);
+      if (!sent) expectRefused("recorded-elsewhere");
     });
 
     it("MUTATION: another invoice came to claim part of its share while it was being decided: decided again, nothing sent", async () => {
