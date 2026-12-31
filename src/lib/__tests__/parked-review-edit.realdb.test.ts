@@ -17,7 +17,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { BookingStatus, PaymentRecoveryOperationStatus, Role, type Prisma, type PrismaClient } from "@prisma/client";
-import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
@@ -26,6 +25,7 @@ import { NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmati
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
 import { raceSession } from "./support/race-session-double";
@@ -85,7 +85,6 @@ let clubTime: typeof import("@/lib/club-time");
 let webhook: typeof import("@/lib/stripe-webhook-service");
 let recovery: typeof import("@/lib/payment-recovery");
 let groupChildren: typeof import("@/lib/group-settlement-children");
-let chargeCurrency: typeof import("@/lib/stripe-charge-currency");
 let cron: typeof import("@/lib/cron-confirm-pending");
 let payRoute: typeof import("@/app/api/payments/create-payment-intent/route");
 let linkRoute: typeof import("@/app/api/pay/[token]/payment-intent/route");
@@ -106,52 +105,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 let restoreBudget: (() => void) | undefined;
 let priorModules: { xeroIntegration: boolean; internetBankingPayments: boolean } | null | undefined;
 
-type FakeIntent = {
-  id: string; object: "payment_intent"; amount: number; currency: string; status: Stripe.PaymentIntent.Status;
-  client_secret: string; payment_method: string | null; metadata: Record<string, string>; latest_charge: string | null;
-};
-
-/** Stripe, in memory. */
-const stripe = { intents: new Map<string, FakeIntent>(), refunds: [] as Array<{ paymentIntentId: string; amountCents?: number }>, charges: 0, events: 0 };
-
-function installStripe(): void {
-  stripe.intents.clear();
-  stripe.refunds = [];
-  stripe.charges = 0;
-  const known = (id: string) => {
-    const intent = stripe.intents.get(id);
-    if (!intent) throw new Error(`fake Stripe: no such intent ${id}`);
-    return intent;
-  };
-  stripeRaceHooks.customer = async () => ({ id: `cus_${PREFIX}`, object: "customer", metadata: {} });
-  stripeRaceHooks.create = async (args) => {
-    const id = `pi_${PREFIX}_${randomUUID().replaceAll("-", "")}`;
-    stripe.intents.set(id, {
-      id, object: "payment_intent", amount: args.amountCents, currency: chargeCurrency.stripeChargeCurrency(args.format),
-      status: "requires_payment_method", client_secret: `${id}_secret`, payment_method: null, metadata: args.metadata ?? {}, latest_charge: null,
-    });
-    return { ...known(id) };
-  };
-  stripeRaceHooks.get = async (id) => ({ ...known(id) });
-  stripeRaceHooks.cancel = async (id) => {
-    const intent = known(id);
-    if (intent.status === "succeeded" || intent.status === "canceled") return { paymentIntent: { ...intent }, canceled: false };
-    intent.status = "canceled";
-    return { paymentIntent: { ...intent }, canceled: true };
-  };
-  stripeRaceHooks.charge = async () => {
-    stripe.charges += 1;
-    throw new Error("fake Stripe: no saved card is charged in this suite");
-  };
-  stripeRaceHooks.refund = async (args) => {
-    stripe.refunds.push({ paymentIntentId: args.paymentIntentId, amountCents: args.amountCents });
-    return {
-      id: `re_${PREFIX}_${stripe.refunds.length}_${args.paymentIntentId}`, object: "refund", amount: args.amountCents, currency: "nzd", status: "succeeded",
-      reason: "requested_by_customer", created: Date.UTC(2026, 6, 1) / 1000, charge: `ch_${args.paymentIntentId}`,
-      payment_intent: args.paymentIntentId, metadata: args.metadata ?? {},
-    };
-  };
-}
+const stripe = inMemoryStripe(PREFIX);
 
 async function clean(): Promise<void> {
   const bookings = await prisma.booking.findMany({ where: { lodgeId: LODGE }, select: { id: true } });
@@ -316,17 +270,8 @@ async function mintAndCapture(booking: Seeded): Promise<string> {
   expect(minted.http, JSON.stringify(minted.body)).toBe(200);
   return minted.body.paymentIntentId as string;
 }
-function capture(intentId: string): void {
-  Object.assign(stripe.intents.get(intentId)!, { status: "succeeded", payment_method: `pm_${PREFIX}`, latest_charge: `ch_${intentId}` });
-}
 /** Stripe's `payment_intent.succeeded`, through the real webhook processor. */
-async function deliverSucceeded(intentId: string) {
-  stripe.events += 1;
-  return webhook.processStripeWebhookEvent({
-    id: `evt_${PREFIX}_${stripe.events}`, object: "event", type: "payment_intent.succeeded", request: null,
-    data: { object: { ...stripe.intents.get(intentId)! } },
-  } as unknown as Stripe.Event);
-}
+const deliverSucceeded = (intentId: string) => webhook.processStripeWebhookEvent(stripe.succeededEvent(intentId));
 /** The recovery worker, until none of the booking's rows is left to run. */
 async function drainRecovery(booking: Seeded): Promise<void> {
   for (let pass = 0; pass < 6; pass += 1) {
@@ -410,7 +355,6 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     webhook = await import("@/lib/stripe-webhook-service");
     recovery = await import("@/lib/payment-recovery");
     groupChildren = await import("@/lib/group-settlement-children");
-    chargeCurrency = await import("@/lib/stripe-charge-currency");
     cron = await import("@/lib/cron-confirm-pending");
     payRoute = await import("@/app/api/payments/create-payment-intent/route");
     linkRoute = await import("@/app/api/pay/[token]/payment-intent/route");
@@ -449,7 +393,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
   beforeEach(async () => {
     sendMail.mockReset();
     sendMail.mockResolvedValue({ messageId: `${PREFIX}-message` });
-    installStripe();
+    stripe.install();
     await clean();
     await setHold({ enabled: false });
   });
@@ -522,7 +466,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const intent = await mintAndCapture(booking);
       await correctName(booking);
       await expectParked(booking);
-      capture(intent);
+      stripe.capture(intent);
 
       await deliverSucceeded(intent);
       await expectPaidUnderReview(booking, PARTY_CENTS);
@@ -551,7 +495,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       stripeRaceHooks.cancel = async () => { throw new Error("fake Stripe: connection reset"); };
       await removeAdult(booking);
       stripeRaceHooks.cancel = cancel;
-      capture(intent);
+      stripe.capture(intent);
 
       await deliverSucceeded(intent);
       await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId: booking.id }, data: { nextRetryAt: day("2026-06-30") } });
@@ -566,7 +510,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await correctName(booking);
       // Where the officer's decline stands between its two transactions.
       await prisma.booking.update({ where: { id: booking.id }, data: { adminReviewStatus: "REJECTED" } });
-      capture(intent);
+      stripe.capture(intent);
       expect(await deliverSucceeded(intent)).toMatchObject({ init: { status: 500 } });
       expect(await read(booking)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "REJECTED" });
 
@@ -584,7 +528,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         const booking = await awaitingPayment();
         const intent = await mintAndCapture(booking);
         await correctName(booking);
-        capture(intent);
+        stripe.capture(intent);
         await deliverSucceeded(intent);
         await expectPaidUnderReview(booking, PARTY_CENTS);
 
@@ -599,7 +543,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         const booking = await awaitingPayment();
         const intent = await mintAndCapture(booking);
         await correctName(booking);
-        capture(intent);
+        stripe.capture(intent);
 
         expect((await decide(booking, "REJECTED")).http).toBe(200);
         expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
@@ -618,7 +562,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       if (creditCents > 0) await applyCredit(booking, creditCents);
       const before = await credits(booking);
       const intent = await mintAndCapture(booking);
-      capture(intent);
+      stripe.capture(intent);
       const [edited] = await inOrder(() => correctName(booking), () => deliverSucceeded(intent));
       expect(edited.booking.status).toBe("AWAITING_REVIEW");
       await drainRecovery(booking);
@@ -632,7 +576,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       if (creditCents > 0) await applyCredit(booking, creditCents);
       const before = await credits(booking);
       const intent = await mintAndCapture(booking);
-      capture(intent);
+      stripe.capture(intent);
       const [, edited] = await inOrder(() => deliverSucceeded(intent), () => correctName(booking));
       expect(edited.booking.status).toBe("PAID");
       await drainRecovery(booking);
@@ -660,7 +604,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await correctName(booking);
       expect((await confirmPayment(booking, intent)).http).toBe(400);
       await expectParked(booking);
-      capture(intent);
+      stripe.capture(intent);
       expect(await confirmPayment(booking, intent)).toMatchObject({ http: 200, body: { success: true } });
       await expectPaidUnderReview(booking, PARTY_CENTS);
       const settled = await sideEffects(booking);
@@ -674,7 +618,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const intent = await mintAndCapture(booking);
       await correctName(booking);
       await prisma.booking.update({ where: { id: booking.id }, data: { adminReviewStatus: "REJECTED" } });
-      capture(intent);
+      stripe.capture(intent);
       expect((await confirmPayment(booking, intent)).http).toBe(400);
       expect(await read(booking)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "REJECTED" });
     });
@@ -765,7 +709,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const processing = { http: 409, body: { code: "PAYMENT_PROCESSING" } };
       expect(await pay(booking)).toMatchObject(processing);
       expect(await payByLink(booking)).toMatchObject(processing);
-      capture(intent);
+      stripe.capture(intent);
       expect(await pay(booking)).toMatchObject({ http: 200, body: { alreadyPaid: true } });
       await expectPaidUnderReview(booking, PARTY_CENTS);
     });
@@ -942,7 +886,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await holdsBeds(booking)).toBe(false);
       if (!full) await free(others);
       const intent = await mintAndCapture(booking);
-      capture(intent);
+      stripe.capture(intent);
       await deliverSucceeded(intent);
       await drainRecovery(booking);
       expect(await read(booking)).toMatchObject({ status: full ? "CANCELLED" : "PAID" });
@@ -1010,7 +954,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       async function paidUnderReview(): Promise<Seeded> {
         const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
         const intent = await mintAndCapture(booking);
-        capture(intent);
+        stripe.capture(intent);
         await deliverSucceeded(intent);
         expect((await takeSelfOff(booking, await adultHasAgreed(booking))).http).toBe(200);
         expect(await read(booking)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING" });
@@ -1146,7 +1090,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await expect(officerEdit(booking, back)).rejects.toMatchObject({ name: "OverCapacityConfirmationRequiredError" });
       await officerEdit(booking, { ...back, confirmOverCapacity: true });
       const intent = await mintAndCapture(booking);
-      capture(intent);
+      stripe.capture(intent);
       await deliverSucceeded(intent);
       expect(await read(booking)).toMatchObject({ status: "PAID", finalPriceCents: PARTY_CENTS });
       expect(stripe.refunds).toEqual([]);
@@ -1265,7 +1209,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         await taken(2);
         const payer = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["ADULT", "ADULT"] });
         const intent = await mintAndCapture(payer);
-        capture(intent);
+        stripe.capture(intent);
         const save = () => saveDraft();
         const settle = () => deliverSucceeded(intent);
         const booking = paymentFirst ? (await inOrder(settle, save))[1] : (await inOrder(save, settle))[0];

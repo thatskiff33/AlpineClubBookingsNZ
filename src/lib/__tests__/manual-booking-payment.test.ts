@@ -544,15 +544,16 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
     expect(mocks.planStripeRefundAllocation).not.toHaveBeenCalled();
   });
 
-  it("settles an over-capacity booking that carries a persisted #1771 override", async () => {
+  // #1771, ALP-1288.
+  it.each([
+    ["an officer let in over capacity", { capacityOverriddenAt: new Date() }],
+    ["whose beds an officer is holding", { adminCapacityHoldAt: new Date() }],
+  ])("records a payment on a full lodge for a booking %s", async (_which, keepsBeds) => {
     mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: false });
     mocks.bookingFindUnique.mockImplementation(async (args: { select?: unknown }) =>
       args.select
         ? { lodgeId: "lodge-1" }
-        : bookingRow({
-            capacityOverridden: true,
-            capacityOverriddenAt: new Date(),
-          })
+        : bookingRow(keepsBeds)
     );
 
     await expect(settle()).resolves.toMatchObject({ paymentId: "payment-1" });
