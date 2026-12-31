@@ -326,18 +326,21 @@ A deployment that has not switched still migrates as the superuser, so all four 
 
 ## Marker migrations are never squashed
 
-Three migrations exist only so their finish time on an install can be read
+Four migrations exist only so their finish time on an install can be read
 back as a fact of that install (`readMigrationFinishedAt` in
 `src/lib/migration-finished-at.ts`): `20260509090000_enrich_payment_refund_ledger`
 dates the refund ledger's start (#3640), `20261115010000_card_refund_failed_later_cutoff`
 the failed-later card refund cutoff (#4104), and
 `20261122010000_bt_card_refund_notes_cutover` the bank-transfer card refund note
-cutover (#4312); the last two are a bare `SELECT 1`. Their name and their
+cutover (#4312), and `20270115150000_card_refund_unexplained_hold_cutoff` from when
+a hand-made Stripe refund nobody can explain holds a card refund (ALP-1242); the last
+three are a bare `SELECT 1`. Their name and their
 `_prisma_migrations` row ARE the data:
 
 - **Never squash, rename or delete one.** A squash that drops the name leaves
   the readers with no finish: each says what that means for it (#4104 and #4312
-  read every refund as made before the cutover; #3640 reads every refund as
+  read every refund as made before the cutover; so does ALP-1242, which then holds
+  nothing and logs an error; #3640 reads every refund as
   made since the ledger started, so a rowless pre-ledger refund would be added
   to a mirror that already counts it).
 - **Rolled back and applied again, the fact moves** to the new finish (the

@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { answerOutcomeWords, debtName, leftOwedAdvice, PAID_NONE_OPTION, type AnswerWords } from "@/components/admin/dashboard-refund-answer-copy";
+import { answerOutcomeWords, answerTitle, leftOwedAdvice, type AnswerWords } from "@/components/admin/dashboard-refund-answer-copy";
 import { useConfirmedAction, type DashboardRefundPanelChoice, type DialogProps } from "@/components/admin/dead-card-refund-row-actions";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
@@ -119,7 +119,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
                       disabled={action.busy || each.refusal !== null}
                       className={each.refusal === null ? undefined : "cursor-not-allowed border-dashed hover:border-border"}
                       onSelect={() => setPicked({ stripeRefundId: choice.stripeRefundId, debtId: debtIdOf(each) })}
-                      title={each.debt === null ? PAID_NONE_OPTION : `It repaid ${each.debt.operationId === row?.operationId ? "this" : "the"} ${debtName(each.debt, debts, words)}`}
+                      title={answerTitle(each, { rowId: row?.operationId ?? "", debts }, words)}
                     >
                       {each.refusal ?? (each.debt?.closed ? "Closed already." : null)}
                     </OptionCard>

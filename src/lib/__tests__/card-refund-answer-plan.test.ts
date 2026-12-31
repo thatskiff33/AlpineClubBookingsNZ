@@ -10,6 +10,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { answerRecordedOn, answeredRowDueAt, heldOnNamedRefunds, planAnswer, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
+import { leftOnItsCharge } from "@/lib/card-refund-charge-left";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey, buildOrganiserChildModificationRefundKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
@@ -36,12 +37,12 @@ const said = (stripeRefundId: string, debtId: string | null) => ({ stripeRefundI
 const asked = (stripeRefundId: string) => ({ stripeRefundId, answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }) as unknown as Answer;
 
 /** What the answer about `re_x` (or `about`) does: it repaid `debt`, or null for none of them. */
-function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; stripe?: ListedRefund[]; carriedTo?: DebtsTakenTogether["carriedTo"]; bankCloses?: DebtsTakenTogether["bankCloses"]; keptAtClose?: DebtsTakenTogether["keptAtClose"] } = {}) {
+function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: string | null, over: { about?: string; answers?: Answer[]; sinceSeconds?: number; stripe?: ListedRefund[]; carriedTo?: DebtsTakenTogether["carriedTo"]; bankCloses?: DebtsTakenTogether["bankCloses"]; keptAtClose?: DebtsTakenTogether["keptAtClose"] } = {}) {
   const x = refunds.find((each) => each.stripeRefundId === (over.about ?? "re_x"))!;
   const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
   const debts = {
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
-    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, each.amountCents])), keptNothingAt: null,
+    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, leftOnItsCharge({ recoveryOperations: rows, refunds, dashboardRefundAnswers: [] }, each) ?? each.amountCents])), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: over.sinceSeconds ?? Number.NEGATIVE_INFINITY,
   } as unknown as DebtsTakenTogether;
   const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
   return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);
@@ -74,6 +75,20 @@ describe("the card refund held on the refund answered", () => {
     expect(answer([S], [X], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
     expect(answer([S], [X], null)).toMatchObject({ rows: [{ kind: "release", sendCents: OWED, plan: null }] });
   });
+
+  it("MUTATION: one repaid $50.00 on its own charge is cut from its $80.00, which that charge has given back part of since: $30.00 is sent (ALP-1242)", () => {
+    const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1"), paymentTransaction: { id: "txn-1", paymentId: "pay-1", amountCents: OWED, refundedAmountCents: HAND } } as object);
+    expect(answer([S], [X], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
+  });
+
+  it("MUTATION: one whose charge gave back $20.00 before it was raised is cut from the $60.00 left, unless that paid another debt (ALP-1242)", () => {
+    const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-old", "pi_1"), paymentTransaction: { id: "txn-old", paymentId: "pay-1", amountCents: OWED, refundedAmountCents: 2_000 } } as object);
+    const early = refund("re_early", 2_000, -5, { paymentTransactionId: "txn-old" });
+    expect(answer([S], [X, early], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: 1_000, plan: [{ amountCents: 1_000, cutFrom: [{ amountCents: 6_000 }] }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
+    expect(answer([S], [refund("re_x", 6_000), early], "S")).toMatchObject({ rows: [{ kind: "close", sendCents: 0 }] });
+    const paidByIt = row("A", -10, { status: "SUCCEEDED", succeededAt: at(-4), allocationPlan: plan(slice(2_000, { madeRefundId: "re_early" })), amountCents: 2_000 });
+    expect(answer([paidByIt, S], [X, early], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST }] });
+  });
 });
 
 describe("while another refund it is held on has no answer", () => {
@@ -96,7 +111,10 @@ describe("while another refund it is held on has no answer", () => {
 
   it("an open question its words do not name is waited for too, where that refund came after the debt", () => {
     expect(answer([A], [X, Y], null, { answers: [asked("re_y")] })).toMatchObject({ rows: [{ kind: "waits", for: ["re_y"] }] });
-    expect(answer([A], [X, refund("re_y", REST, -5)], null, { answers: [asked("re_y")] })).toMatchObject({ rows: [{ kind: "release" }] });
+    // Before it, nothing waits for that question; but nobody can say what the refund was for, so the card refund is held on it next (ALP-1242).
+    const older = [X, refund("re_y", REST, -5)];
+    expect(answer([A], older, null, { answers: [asked("re_y")] })).toMatchObject({ rows: [{ kind: "held", on: ["re_y"], unexplained: ["re_y"], beyondDebts: false, owedCents: OWED }] });
+    expect(answer([A], older, null, { answers: [asked("re_y")], sinceSeconds: Number.POSITIVE_INFINITY })).toMatchObject({ rows: [{ kind: "release" }] });
   });
 
   it("a refund of exactly the debt is marked on it at once", () => {
@@ -346,8 +364,34 @@ describe("what is refused", () => {
     expect(answer([A], [{ ...X, stripeCreatedAt: null }], "A")).toEqual({ refusal: "debt-changed" });
   });
 
-  it("a debt raised after the refund was made", () => {
-    expect(answer([held("A", 20, ["re_x"])], [X], "A")).toEqual({ refusal: "made-before-debt" });
+  it("MUTATION: a debt raised after the refund was made, unless the card refund is on hold for it now (ALP-1242)", () => {
+    const late = { refusal: "made-before-debt" };
+    for (const free of [row("A", 20), held("A", 20, ["re_y"]), held("A", 20, ["re_x"], { attempts: 1, nextRetryAt: at(30) }), held("A", 20, ["re_x"], { status: "SUCCEEDED" })]) {
+      expect(answer([free], [X, refund("re_y", REST, 11)], "A")).toEqual(late);
+    }
+    expect(answer([held("A", 20, ["re_x"])], [X], "A")).toMatchObject({ rows: [{ operationId: "A", kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
+  });
+
+  it("MUTATION: an answer undone since may be given again, of the row the debt is owed on now or of the first one, though both are newer than the refund (ALP-1242)", () => {
+    const first = row("A", 20, { status: "SUCCEEDED", succeededAt: at(21), allocationPlan: plan(slice(OWED, { owedAgain: true })) });
+    const again = row("A2", 22, { status: "PENDING", idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("ans-1"), allocationPlan: plan(slice(OWED, { undoneRefundId: "re_x", owedSince: at(20).toISOString() })) });
+    const carriedTo = new Map([["A", [again]]]);
+    for (const debt of ["A2", "A"]) {
+      const settled = answer([first, again], [refund("re_x", 10_000)], debt, { answers: [asked("re_x")], carriedTo });
+      expect(settled).toMatchObject({ rows: [{ operationId: "A2", plan: [{ madeRefundId: "re_x" }], sendCents: 0 }] });
+    }
+    // Another refund older than the debt is still none of its.
+    expect(answer([first, again], [refund("re_y", 10_000), X], "A2", { about: "re_y", carriedTo })).toEqual({ refusal: "made-before-debt" });
+  });
+
+  it("MUTATION: an answer already standing is given again for a card refund held since on what that refund has left, its own debt on hold no more", () => {
+    // $100.00 by hand first; A took its $80.00 and closed; B is held on the other $20.00.
+    const hundred = refund("re_x", 10_000);
+    const paid = row("A", 20, { status: "SUCCEEDED", succeededAt: at(21), allocationPlan: plan(slice(OWED, { madeRefundId: "re_x" })) });
+    const B = held("B", 22, ["re_x"]);
+    expect(answer([paid, B], [hundred], "A", { answers: [said("re_x", "A")] })).toMatchObject({ rows: [{ operationId: "B", kind: "part", sendCents: 6_000 }] });
+    // Not another debt under cover of it.
+    expect(answer([paid, B, row("C", 23)], [hundred], "C", { answers: [said("re_x", "A")] })).toEqual({ refusal: "made-before-debt" });
   });
 
   it("a debt being sent now", () => {

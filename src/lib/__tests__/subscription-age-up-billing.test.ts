@@ -1,4 +1,5 @@
 import type { AgeTier, MembershipTypeSubscriptionBehavior, Prisma } from "@prisma/client";
+import type { AgeUpWarning } from "@/lib/subscription-age-up-warnings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   startOperation: vi.fn(),
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/authoritative-fees", () => ({ getEffectiveMembershipAnnualFee: mocks.effectiveFee }));
 vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: mocks.mapping }));
@@ -26,6 +28,7 @@ vi.mock("@/lib/xero-sync", () => ({
   startXeroSyncOperation: mocks.startOperation,
 }));
 
+import { TEST_JOURNAL } from "./support/subscription-doors-double";
 import { AGE_TIER_DEFAULTS, type AgeTierSettingData } from "@/lib/policies/age-tier";
 import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import { liabilityRuleFor, seasonChargeLiabilityRule, type SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
@@ -40,7 +43,6 @@ import {
   confirmAgeUpAdjustments,
   createAgeUpPlanner,
   type AgeUpPlanMember,
-  type AgeUpWarning,
 } from "@/lib/subscription-age-up-billing";
 
 const SEASON = 2026;
@@ -96,8 +98,10 @@ const DELETED_FEE = "fee-DELETED";
 type StoredRow = {
   id: string;
   memberId: string;
+  status?: string;
   chargeCoverage: Array<{
     charge: {
+      appOnly?: boolean;
       billingBasis: string;
       membershipTypeId: string | null;
       membershipAnnualFeeId: string | null;
@@ -601,6 +605,18 @@ describe("a member who moves to a cheaper tier, or out of owing: the credit (INV
     });
   });
 
+  it("waits for an app-only season charge to be paid, and does not send the officer to Xero for it (#4519)", async () => {
+    fees = { YOUTH: { id: "fee-YOUTH", amountCents: 6_000, billingBasis: "PER_MEMBER" }, ADULT: { id: "fee-ADULT", amountCents: 3_000, billingBasis: "PER_MEMBER" } };
+    const row = { ...seasonRow("ella", { appOnly: true }), status: "NOT_INVOICED" };
+    stored = [row];
+    const unpaid = planner({ xeroInvoicingOff: true });
+    expect(await unpaid.plan([turnsEighteen()])).toEqual([]);
+    expect(unpaid.warnings.map((warning) => warning.message)).toEqual([expect.stringMatching(/billed in the app only and is not paid\. Once they have paid, mark it paid\./)]);
+    expect(unpaid.warnings[0]!.message).not.toContain("in Xero");
+    stored = [{ ...row, status: "PAID" }];
+    expect(await planner().plan([turnsEighteen()])).toMatchObject([{ kind: "CREDIT", amountCents: 2_500 }]);
+  });
+
   it("is the whole fee for the months left when the new tier owes nothing", async () => {
     // A club whose adults do not owe a subscription.
     const adultsExempt = AGE_TIER_DEFAULTS.map((tier) =>
@@ -966,7 +982,7 @@ describe("confirmAgeUpAdjustments", () => {
         findUnique: vi.fn(async () => existingAdjustment),
         create: vi.fn(async () => ({ id: "adjustment-1" })),
       },
-      membershipSubscriptionCharge: { upsert: vi.fn(async () => ({ id: "charge-top-up" })) },
+      membershipSubscriptionCharge: { findUnique: vi.fn(async (): Promise<{ id: string } | null> => null), upsert: vi.fn(async () => ({ id: "charge-top-up", createdAt: new Date("2026-07-01T00:00:00Z") })) },
     };
     return { tx, client: tx as unknown as Prisma.TransactionClient };
   }
@@ -980,6 +996,7 @@ describe("confirmAgeUpAdjustments", () => {
       preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth },
       source: "ANNUAL_BATCH",
       confirmedByMemberId: "officer-1",
+      journal: TEST_JOURNAL as never,
     });
 
   it("ends a June club's top-up coverage on 30 June, whatever the process cache says (#5604)", async () => {

@@ -445,7 +445,7 @@ export { describeGuestRateMembershipLabel } from "@/lib/rate-membership-label";
  * byte-identically. Amounts no longer come from here; they resolve from the
  * JoiningFee schedule (see getJoiningFeeContext).
  */
-async function getJoiningFeeItemCode(
+export async function getJoiningFeeItemCode(
   category: EntranceFeeCategory
 ): Promise<string | null> {
   const row = await prisma.xeroItemCodeMapping.findFirst({
@@ -456,17 +456,26 @@ async function getJoiningFeeItemCode(
   return getItemCodeMapping("entranceFeeItem");
 }
 
+/** A member's joining fee before any Xero mapping: what the money journal needs. */
+export type JoiningFeeTerms = Omit<EntranceFeeContext, "feeMapping"> & { amountCents: number | null };
+
+/** The joining-fee terms (`getJoiningFeeTerms`) with the Xero item code an invoice line needs. */
+export async function getEntranceFeeContext(...args: Parameters<typeof getJoiningFeeTerms>): Promise<EntranceFeeContext> {
+  const { amountCents, ...terms } = await getJoiningFeeTerms(...args);
+  return { ...terms, feeMapping: { itemCode: terms.exempt ? null : await getJoiningFeeItemCode(terms.category), amountCents } };
+}
+
 /**
- * Resolve the joining-fee context for a member (#1931, E5): the display
+ * Resolve the joining-fee terms for a member (#1931, E5): the display
  * category (Adult | Family | Youth | Child, type-driven for Family), the
  * authoritative amount from the JoiningFee schedule keyed by the member's
- * membership type x age tier, and the Xero item code. Organisations/schools
+ * membership type x age tier. Organisations/schools
  * (N/A age tier) are exempt before any type/amount lookup. A type with no fee
  * rows resolves a null amount, which both invoice paths turn into a graceful
  * "no joining fee configured" skip. Accepts an optional transaction client
  * (#1886) so approval resolves fees for rows created inside the open tx.
  */
-export async function getEntranceFeeContext(
+export async function getJoiningFeeTerms(
   memberId: string,
   store: Prisma.TransactionClient | typeof prisma = prisma,
   /**
@@ -489,10 +498,10 @@ export async function getEntranceFeeContext(
    * schedule row that had not taken effect yet.
    */
   asOf?: Date
-): Promise<EntranceFeeContext> {
+): Promise<JoiningFeeTerms> {
   if (store !== prisma && asOf === undefined) {
     throw new Error(
-      "getEntranceFeeContext needs an explicit asOf when it is given a " +
+      "getJoiningFeeTerms needs an explicit asOf when it is given a " +
         "transaction client: resolving the club's timezone here would read " +
         "ClubTimeSettings on the global client while that transaction holds the " +
         "application and member-lifecycle advisory locks, and the day it produces " +
@@ -511,7 +520,7 @@ export async function getEntranceFeeContext(
     // with an explicit amount override.
     return {
       category: "ADULT",
-      feeMapping: { itemCode: null, amountCents: null },
+      amountCents: null,
       exempt: true,
     };
   }
@@ -527,11 +536,9 @@ export async function getEntranceFeeContext(
         )
       ).amountCents
     : null;
-  const itemCode = await getJoiningFeeItemCode(category);
-
   return {
     category,
-    feeMapping: { itemCode, amountCents },
+    amountCents,
     membershipTypeId: classification.membershipTypeId,
     ageTier: classification.ageTier,
   };

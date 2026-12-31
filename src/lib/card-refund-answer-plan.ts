@@ -16,14 +16,17 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
 import { debtCouldBePaidBy } from "@/lib/card-refund-dashboard-answer";
+import { askedOfItsCharge } from "@/lib/card-refund-charge-left";
 import { deadCardRefundRowKind } from "@/lib/card-refund-dead-row";
 import { centsClosedUnexplained, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { heldOnBy, repaidByAnswer, type HeldOn } from "@/lib/card-refund-held-on";
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { undoneRefundOf } from "@/lib/card-refund-raised-debts";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { cardRefundSliceFailedRefundIds, isCountedCardRefund, isOpenCardRefundOperationStatus, stripeSecondOf } from "@/lib/open-card-refund-owed";
@@ -56,8 +59,10 @@ export type AnsweredRow = {
   | { kind: "marked" }
   /** Nothing is written but the marks of an exact match: another refund still holds it. */
   | { kind: "waits"; for: string[] }
-  /** Held again, on refunds no officer said repaid a debt, or on the app's own whole refund (`late`). */
-  | { kind: "held" | "late"; on: string[] }
+  /** Held again, on refunds no officer said repaid a debt (`HeldOn`). */
+  | ({ kind: "held" } & HeldOn)
+  /** Held again, on the app's own whole refund. */
+  | { kind: "late"; on: string[] }
 );
 
 export interface AnswerPlan {
@@ -67,24 +72,37 @@ export interface AnswerPlan {
 export type AnswerRefusal = "debt-changed" | "still-trying" | "being-sent" | "resends-failure" | "made-before-debt" | "whole-only" | "paid-another-debt";
 
 const resendsFailure = (row: Row) => (slice: RefundAllocationSlice) => cardRefundSliceFailedRefundIds(row, slice).length > 0;
+/** Whether the row still sends a slice whose earlier refund Stripe failed. */
+export const resendsAnyFailure = (row: Row, plan: readonly RefundAllocationSlice[] | null): boolean => (plan ?? []).some((slice) => isUnmadeSlice(slice) && resendsFailure(row)(slice));
 const unsentCents = (plan: readonly RefundAllocationSlice[]) => refundSliceCents(plan.filter(isUnmadeSlice));
+/** `INV-SSOT`: what the app would send for the row as it stands; `plan` is null for one that stores none. The hold's words and an answer both say it. */
+export const rowSendsCents = (row: Row, plan: readonly RefundAllocationSlice[] | null, { unsentOnLedger }: Pick<DebtsTakenTogether, "unsentOnLedger">): number =>
+  plan ? unsentCents(plan) : (unsentOnLedger.get(row.id) ?? row.amountCents);
+/** The row as an answer cuts it: one that stores no plan is one request for what it was raised to give back (`askedOfItsCharge`). */
+const asRequested = (payment: DebtsTakenTogether["payment"], row: Row): Row => ({ ...row, amountCents: askedOfItsCharge(payment, row) });
 const stored = (plan: readonly RefundAllocationSlice[]) => plan as unknown as Row["allocationPlan"];
 
 /** Whether the row is one an officer's answer can settle by itself: stopped, on the payment's own charges, held on refunds it names. */
 export const heldOnNamedRefunds = (row: Pick<Row, "type" | "status" | "attempts" | "idempotencyKey" | "lastError">): boolean =>
   isPaymentRecoveryOperationExhausted(row) && deadCardRefundRowKind(row) === "charge-backed" && refundsToCheckIn(row.lastError).length > 0;
 
-/** Whether the refund was made after the debt was raised, so an officer can say it repaid it. */
-function couldRepay(row: Row, refund: { stripeCreatedAt: Date | null; amountCents: number }): boolean {
+/**
+ * Whether an officer can say the refund repaid this debt: it was made after the debt was raised; or (ALP-1242) the row is held on it now, and
+ * waits to be told what it was for; or it was said to have repaid this debt before, and an Undo raised that debt again (`undoneRefundOf`),
+ * on this row or on the one it carried it to. The second ends with the hold, so it is asked again of the row as it stands under the locks.
+ */
+function couldRepay(row: Row, refund: { stripeRefundId: string; stripeCreatedAt: Date | null; amountCents: number }, { carriedTo }: Pick<DebtsTakenTogether, "carriedTo">): boolean {
+  if (heldOnNamedRefunds(row) && refundsToCheckIn(row.lastError).includes(refund.stripeRefundId)) return true;
+  if ([row, ...(carriedTo.get(row.id) ?? [])].some((each) => undoneRefundOf(each) === refund.stripeRefundId)) return true;
   if (!refund.stripeCreatedAt) return false;
   const slices = (planToCut(row)?.plan ?? []).map((slice) => ({ amountCents: slice.amountCents, ...(slice.owedSince ? { owedSinceMs: Date.parse(slice.owedSince) } : {}) }));
-  return debtCouldBePaidBy({ raisedAtMs: row.createdAt.getTime(), slices }, { createdSeconds: stripeSecondOf(refund.stripeCreatedAt), amountCents: refund.amountCents });
+  return debtCouldBePaidBy({ raisedAtMs: row.createdAt.getTime(), slices }, { id: refund.stripeRefundId, createdSeconds: stripeSecondOf(refund.stripeCreatedAt), amountCents: refund.amountCents });
 }
 
 /** The card refunds an officer can say the refund repaid, closed ones too: one paid by hand as well leaves the refund for the next debt. */
 export const debtsRefundCouldRepay = (debts: DebtsTakenTogether, stripeRefundId: string): Row[] => {
   const refund = debts.payment.refunds.find((each) => each.stripeRefundId === stripeRefundId);
-  return refund ? debts.payment.recoveryOperations.filter((row) => deadCardRefundRowKind(row) !== "not-a-card-refund" && couldRepay(row, refund)) : [];
+  return refund ? debts.payment.recoveryOperations.filter((row) => deadCardRefundRowKind(row) !== "not-a-card-refund" && couldRepay(row, refund, debts)) : [];
 };
 
 /** The app's own refunds of a whole slice this row would cut or close: made, listed by Stripe, and marked on nothing. */
@@ -133,7 +151,9 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   if (given.debtId !== null) {
     const refund = refunds.get(given.stripeRefundId);
     if (!named || !refund?.stripeCreatedAt || deadCardRefundRowKind(named) === "not-a-card-refund") return { refusal: "debt-changed" };
-    if (!couldRepay(named, refund)) return { refusal: "made-before-debt" };
+    // An answer already let stand is given again to settle another row held on what the refund has left: its debt may be on hold no more.
+    const stands = debtsNamedByAnswers(debts.payment.dashboardRefundAnswers).get(given.stripeRefundId) === named.id;
+    if (!stands && !couldRepay(named, refund, debts)) return { refusal: "made-before-debt" };
     if (named.status === "PROCESSING") return { refusal: "being-sent" };
     // Said of a debt that still owes, it would leave the one the refund paid short, with nobody told.
     if (isOpenCardRefundOperationStatus(named.status) && paidClosedDebts(debts, given)) return { refusal: "paid-another-debt" };
@@ -146,12 +166,12 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     const open = answers.filter((answer) => !answer.answered).map((answer) => answer.stripeRefundId);
     return [...new Set([
       ...refundsToCheckIn(row.lastError).filter((id) => !isAnswered(id) && !failed(id)),
-      ...open.filter((id) => refunds.has(id) && !failed(id) && (refunds.get(id)!.stripeCreatedAt === null || couldRepay(row, refunds.get(id)!))),
+      ...open.filter((id) => refunds.has(id) && !failed(id) && (refunds.get(id)!.stripeCreatedAt === null || couldRepay(row, refunds.get(id)!, debts))),
     ])];
   };
   /** Made too late for the words of a hold to name it, the refund may still be the last one a held row waited to hear about. */
   const about = refunds.get(given.stripeRefundId);
-  const waitedForIt = (row: Row) => refundsToCheckIn(row.lastError).includes(given.stripeRefundId) || (about !== undefined && couldRepay(row, about));
+  const waitedForIt = (row: Row) => refundsToCheckIn(row.lastError).includes(given.stripeRefundId) || (about !== undefined && couldRepay(row, about, debts));
   const held = new Set(rows.filter((row) => heldOnNamedRefunds(row) && waitedForIt(row)).map((row) => row.id));
   const settled = new Set(rows.filter((row) => held.has(row.id) && waitingFor(row).length === 0).map((row) => row.id));
   // The hold is over for a row being settled: its cents are what falls on it, not what it was held for.
@@ -163,7 +183,8 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   const outcomes: AnsweredRow[] = [];
   const carried = new Set([...debts.carriedTo.values()].flatMap((children) => children.map(({ id }) => id)));
 
-  for (const row of rows) {
+  for (const each of rows) {
+    const row = asRequested(debts.payment, each);
     const cut = planToCut(row);
     const add = (outcome: AnsweredRow) => {
       outcomes.push(outcome);
@@ -171,9 +192,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       if (outcome.kind === "close") becomes(row.id, { status: "SUCCEEDED" });
       if (outcome.kind === "held" || outcome.kind === "late") becomes(row.id, { lastError: refundsToCheckSentence(outcome.on) });
     };
-    const remainder = row !== named && carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
+    const remainder = each !== named && carried.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !held.has(row.id);
     if (settled.has(row.id) || remainder) {
-      const falls = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
+      const beyond = refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now, dashboardRefundAnswers: answers }, operationId: row.id, plan: cut?.plan ?? null, listed: listedById });
+      const falls = beyond.cents;
+      const sendsCents = rowSendsCents(row, cut && !cut.bare ? cut.plan : null, debts);
       if (remainder && !falls.size) continue;
       if (falls.size === 0 && cut && !cut.bare && !cut.plan.some(isUnmadeSlice)) {
         // An earlier answer's refund paid it all, and it only waited to hear about this one.
@@ -181,10 +204,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
         continue;
       }
       if (falls.size === 0) {
-        add({ operationId: row.id, kind: "release", plan: null, sendCents: cut && !cut.bare ? unsentCents(cut.plan) : (debts.unsentOnLedger.get(row.id) ?? row.amountCents) });
+        add({ operationId: row.id, kind: "release", plan: null, sendCents: sendsCents });
         continue;
       }
-      const repaid = [...falls].filter(([id]) => answers.some((answer) => answer.stripeRefundId === id && answer.answered && answer.source === "officer" && answer.paymentRecoveryOperationId !== null));
+      const repaid = repaidByAnswer(beyond, answers);
+      const heldAgain: AnsweredRow = { operationId: row.id, kind: "held", plan: null, sendCents: 0, ...heldOnBy(beyond, answers, { sendsCents, resendsFailure: resendsAnyFailure(row, cut?.plan ?? null) }) };
       const paid: RepaidCents[] = repaid
         .map(([id, cents]) => ({ refund: refunds.get(id)!, cents }))
         .sort((left, right) => compareRecordedCardRefunds(left.refund, right.refund))
@@ -199,13 +223,13 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
         continue;
       }
       if (landsOn(row, paid, resendsFailure(row))) {
-        if (row === named) return { refusal: "resends-failure" };
-        add({ operationId: row.id, kind: "held", plan: null, sendCents: 0, on: [...falls.keys()] });
+        if (each === named) return { refusal: "resends-failure" };
+        add(heldAgain);
         continue;
       }
       const plan = planPaidBy(row, paid);
       if (repaid.length < falls.size || !plan) {
-        add({ operationId: row.id, kind: "held", plan: null, sendCents: 0, on: [...falls.keys()] });
+        add(heldAgain);
         continue;
       }
       const late = lateOwnRefunds(row, cut!.plan, cut!.bare, listed, refundIdsMarkedOnRows(now));
@@ -213,8 +237,8 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
       else add({ operationId: row.id, kind: plan.some(isUnmadeSlice) ? "part" : "close", plan, sendCents: unsentCents(plan) });
       continue;
     }
-    const waits = held.has(row.id) || (row === named && heldOnNamedRefunds(row)) ? waitingFor(row) : [];
-    if (row !== named) {
+    const waits = held.has(row.id) || (each === named && heldOnNamedRefunds(row)) ? waitingFor(row) : [];
+    if (each !== named) {
       if (waits.length > 0) add({ operationId: row.id, kind: "waits", plan: null, sendCents: 0, for: waits });
       continue;
     }

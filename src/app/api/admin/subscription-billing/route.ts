@@ -1,4 +1,5 @@
 import { isPrismaUniqueConstraintError, isTransactionContention } from "@/lib/prisma-errors";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { revalidateAdminPage } from "@/lib/admin-page-revalidation";
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/membership-subscription-billing";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { readSubscriptionHeldCents } from "@/lib/member-money";
 import { requireAdmin } from "@/lib/session-guards";
 import { subscriptionBillingPreviewSummary } from "@/lib/subscription-billing-preview-summary";
 import { excludeOtherSubscriptionInvoice } from "@/lib/subscription-other-live-invoice";
@@ -35,7 +37,7 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { enqueueMembershipSubscriptionChargeOperation } from "@/lib/xero-subscription-invoices";
 import { assertSubscriptionInvoicingEnabled, isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
-import { XERO_SWITCHED_OFF_DURING_CONFIRM_MESSAGE, XeroInvoicingOffError } from "@/lib/xero-invoicing-off";
+import { SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE, XERO_SWITCHED_OFF_DURING_CONFIRM_MESSAGE, XeroInvoicingOffError } from "@/lib/xero-invoicing-off";
 import {
   closeAlreadyPaidSubscriptionCharge,
   CloseAlreadyPaidChargeError,
@@ -91,21 +93,23 @@ async function loadBillingData(seasonYear: number, decisionDate: Date) {
   const visiblePersistentExceptions = exceptions.filter(
     (item) => !previewFingerprints.has(item.fingerprint)
   );
-  // #4986: with Xero off nothing can be invoiced, so the panel explains that
-  // instead of confirming, and counts the season's charges whose invoice is
-  // still waiting to be raised or sent: they go out when Xero is switched back
-  // on, so the officer sees them first. Only counted while off.
+  // #4986: with Xero off, count the season's charges whose invoice is still
+  // waiting to be raised or sent: they go out when Xero is switched back on, so
+  // the officer sees them first. Only counted while off, and never a charge
+  // billed in the app only (#4519), which waits for nothing.
   const awaitingXeroCount = xeroInvoicingEnabled
     ? 0
     : await prisma.membershipSubscriptionCharge.count({
-        where: { seasonYear, status: { in: [...CHARGE_STATUSES_AWAITING_XERO] } },
+        where: { seasonYear, appOnly: false, status: { in: [...CHARGE_STATUSES_AWAITING_XERO] } },
       });
+  // #4519: cash recorded on a charge that pays nothing now, such as after a close.
+  const heldCents = await readSubscriptionHeldCents(prisma, charges.map((charge) => charge.id));
   return {
     // What confirming would invoice in all; the connection shape sends it first,
     // so an AI app's answer cut at its length limit still carries it.
     summary: subscriptionBillingPreviewSummary(preview),
     preview,
-    charges,
+    charges: charges.map((charge) => ({ ...charge, heldCents: heldCents.get(charge.id) ?? 0 })),
     exceptions: visiblePersistentExceptions,
     xeroInvoicing: { enabled: xeroInvoicingEnabled, awaitingXeroCount },
     settings: {
@@ -295,7 +299,9 @@ export async function POST(request: Request) {
       const yearEndMonth = await clubFinancialYearEndMonth();
       let reconciled: Awaited<ReturnType<typeof reconcileSubscriptionBillingExceptions>>;
       try {
-        reconciled = await reconcileSubscriptionBillingExceptions({ seasonYear, decisionDate, yearEndMonth });
+        reconciled = await reconcileSubscriptionBillingExceptions({
+          seasonYear, decisionDate, yearEndMonth, xeroInvoicingOff: !(await isXeroInvoicingEnabled()),
+        });
       } catch (error) {
         // #5458: it waits on the season key behind a confirm for up to the
         // waiter budget. Losing that wait (P2028, or P2034) rolled the whole
@@ -323,16 +329,17 @@ export async function POST(request: Request) {
         ...data,
       }, SUBSCRIPTION_BILLING_REFRESHED_CONNECTION_SHAPE);
     }
-    // CONFIRM_ANNUAL_BATCH. #4986: refused while Xero is off BEFORE the confirm
-    // writes, because its charges are immutable and the enqueue below would be
-    // too late to stop them (`INV-INT-040`).
-    await assertSubscriptionInvoicingEnabled();
+    // CONFIRM_ANNUAL_BATCH. #4519 (`INV-INT-040`): with Xero off this bills in the
+    // app only. The mode is in the preview's token, so a switch since the officer
+    // previewed answers "changed" below rather than confirming the other kind.
+    const xeroInvoicingOff = !(await isXeroInvoicingEnabled());
     if (!isDateOnlyString(parsed.data.decisionDate)) {
       return NextResponse.json({ error: "Decision date must be YYYY-MM-DD." }, { status: 400 });
     }
     const preview = await buildSubscriptionBillingPreview({
       seasonYear: parsed.data.seasonYear,
       decisionDate: parseDateOnly(parsed.data.decisionDate),
+      xeroInvoicingOff,
     });
     if (preview.confirmationToken !== parsed.data.confirmationToken) {
       return NextResponse.json({ error: "Billing configuration changed after preview. Review the refreshed preview before confirming." }, { status: 409 });
@@ -354,6 +361,15 @@ export async function POST(request: Request) {
       return subscriptionBillingContendedResponse(error, "CONFIRM_ANNUAL_BATCH");
     }
     const createdMessage = `${result.chargeIds.length} immutable charge${result.chargeIds.length === 1 ? "" : "s"} created; ${result.exceptionCount} exception${result.exceptionCount === 1 ? "" : "s"} recorded.`;
+    if (xeroInvoicingOff) {
+      invalidate();
+      return connectionJson(request, {
+        success: true,
+        message: `${createdMessage} ${SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE}`,
+        ...result,
+        queued: [],
+      }, SUBSCRIPTION_BILLING_ANNUAL_BATCH_CONFIRMED_CONNECTION_SHAPE);
+    }
     let queued: Awaited<ReturnType<typeof enqueueMembershipSubscriptionChargeOperation>>[];
     try {
       queued = await Promise.all(result.chargeIds.map((chargeId) =>
@@ -389,6 +405,9 @@ export async function POST(request: Request) {
     if (error instanceof CloseAlreadyPaidChargeError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    // #4519: a close waits for `lock(1)`. Losing that wait rolled it back whole.
+    const contended = transactionContendedResponse(error, "Subscription billing action contended for a transaction budget");
+    if (contended) return contended;
     logger.error({ err: error }, "Subscription billing action failed");
     return NextResponse.json(
       { error: "Subscription billing action failed." },

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => {
       deleteMany: vi.fn(async () => ({ count: 1 })),
     },
     // The family billing locks and pointer are raw SQL (ALP-1253).
-    $executeRaw: vi.fn(async () => 0),
+    $executeRaw: vi.fn(async (_sql: unknown) => 0),
     membershipCancellationRequestParticipant: {
       update: vi.fn(),
       findMany: vi.fn(),
@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => {
 
   return {
     tx,
+    mayLetOff: vi.fn(async () => false),
+    letOff: vi.fn(async () => undefined),
+    lockCharges: vi.fn(async () => undefined),
     transaction: vi.fn(async (callback: (txArg: typeof tx) => unknown) =>
       callback(tx),
     ),
@@ -69,6 +72,13 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+// #4519: which app-only bill a leaver lets off is proved on PostgreSQL; here, when the approval asks, and under what lock.
+vi.mock("@/lib/membership-cancellation-journal", () => ({
+  cancellationMayLetOffAppOnlyCharge: mocks.mayLetOff,
+  letOffAppOnlyChargesOnCancellation: mocks.letOff,
+  lockAppOnlyChargesForCancellation: mocks.lockCharges,
+}));
 vi.mock("@/lib/audit", () => ({
   createAuditLog: mocks.createAuditLog,
 }));
@@ -315,6 +325,32 @@ describe("membership cancellation admin review", () => {
       seasonYear: 2026,
       results: [],
     });
+  });
+
+  it("lets an unpaid app-only subscription off inside the approval, under lock(1) taken first (#4519)", async () => {
+    mocks.mayLetOff.mockResolvedValueOnce(true);
+    await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
+    expect(mocks.tx.$executeRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join("?"))[0]).toBe("SELECT pg_advisory_xact_lock(1)");
+    expect(mocks.letOff).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.anything(), { memberId: "member-1", seasonYear: 2026, participantId: "participant-1", actorMemberId: "admin-1" });
+    // The charge before the member's row, as a payment marked by hand and a merge take them.
+    expect(mocks.lockCharges.mock.invocationCallOrder[0]).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
+    // After the member is marked cancelled, so they no longer count as covered.
+    expect(mocks.letOff.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
+  });
+
+  it("asks for a retry when an app-only bill reached the leaver after the first read, and lets nothing off without the lock (#4519)", async () => {
+    mocks.mayLetOff.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" }))
+      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("This member's subscription changed while you were approving.") });
+    expect(mocks.mayLetOff).toHaveBeenLastCalledWith("member-1", 2026, mocks.tx);
+    expect(mocks.letOff).not.toHaveBeenCalled();
+    expect(mocks.sendApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it("takes no global lock and lets nothing off for a leaver without one (#4519)", async () => {
+    await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
+    expect(mocks.tx.$executeRaw.mock.calls.some((call) => (call[0] as unknown as string[]).join("?").includes("pg_advisory_xact_lock(1)"))).toBe(false);
+    expect(mocks.letOff).not.toHaveBeenCalled();
   });
 
   it("approves a confirmed participant and locally cancels the membership", async () => {

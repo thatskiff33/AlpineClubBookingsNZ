@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mocks = vi.hoisted(() => ({
+  heldCents: vi.fn(async () => new Map<string, number>()),
   SubscriptionBillingError: class SubscriptionBillingError extends Error {},
   requireAdmin: vi.fn(),
   buildPreview: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@/lib/logger", () => ({
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
 vi.mock("@/lib/subscription-other-live-invoice", () => ({ excludeOtherSubscriptionInvoice: mocks.excludeInvoice }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
+vi.mock("@/lib/member-money", () => ({ readSubscriptionHeldCents: mocks.heldCents }));
 // #4098: the close's own guards are pinned in its service test; the route owns
 // the edit guard, the payload schema and the error mapping.
 vi.mock("@/lib/membership-subscription-charge-close", async (importOriginal) => ({
@@ -66,6 +68,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
 import {
+  SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE,
   SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
   XERO_SWITCHED_OFF_DURING_CONFIRM_MESSAGE,
   XeroInvoicingOffError,
@@ -299,7 +302,7 @@ describe("admin subscription billing route", () => {
     expect(mocks.requireAdmin).toHaveBeenCalledWith({ permission: { area: "finance", level: "edit" } });
     // The year-end is resolved HERE and handed to reconcile, so the reconcile
     // transaction never resolves it under the season's advisory lock (#3116).
-    expect(mocks.reconcile).toHaveBeenCalledWith({ seasonYear: 2026, decisionDate: expect.any(Date), yearEndMonth: 3 });
+    expect(mocks.reconcile).toHaveBeenCalledWith({ seasonYear: 2026, decisionDate: expect.any(Date), yearEndMonth: 3, xeroInvoicingOff: false });
     expect(mocks.clubFinancialYearEndMonth).toHaveBeenCalled();
     const body = await response.json();
     expect(body).toMatchObject({ success: true, reconciledCount: 3, preview, settings: { invoiceDueDays: 30 } });
@@ -334,8 +337,13 @@ describe("admin subscription billing route", () => {
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses the wait, and queues nothing (#5458)", async () => {
-    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code: "P2028" }));
+  // #4519: the last is a deadlock with a cancellation, lost by the raw `FOR SHARE` read of the billed members.
+  it.each([
+    ["the wait", { code: "P2028" }],
+    ["a deadlock", { code: "P2034" }],
+    ["a deadlock in a raw statement", { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "40P01", kind: "TransactionWriteConflict" } } } }],
+  ])("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses %s, and queues nothing (#5458)", async (_name, lost) => {
+    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), lost));
     const response = await POST(request({ action: "CONFIRM_ANNUAL_BATCH", seasonYear: 2026, decisionDate: "2026-07-13", confirmationToken: preview.confirmationToken, confirmed: true }));
     expect(response.status).toBe(503);
     expect((await response.json()).error).toMatch(/Nothing was changed; try again/);
@@ -475,7 +483,7 @@ describe("admin subscription billing route", () => {
   });
 });
 
-// #4986 (INV-INT-040): with the xeroIntegration module off, nothing can reach
+// #4986, #4519 (INV-INT-040): with the xeroIntegration module off, nothing can reach
 // the Xero outbox from this screen — the worker would not run it, so it would
 // wait and go out unchecked the day Xero comes back.
 describe("subscription billing with Xero off (#4986)", () => {
@@ -499,13 +507,29 @@ describe("subscription billing with Xero off (#4986)", () => {
 
   afterEach(() => setXeroInvoicingEnabled(true));
 
-  it("CONFIRM_ANNUAL_BATCH refuses before the preview is frozen: no charge, no outbox row", async () => {
+  it("CONFIRM_ANNUAL_BATCH bills in the app only: the charges are confirmed, nothing is queued, and the answer says so (#4519)", async () => {
+    const response = await POST(request(confirmBody));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      success: true, chargeIds: ["charge-1"], queued: [],
+      message: `1 immutable charge created; 0 exceptions recorded. ${SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE}`,
+    });
+    expect(mocks.buildPreview).toHaveBeenCalledWith(expect.objectContaining({ xeroInvoicingOff: true }));
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("CONFIRM_ANNUAL_BATCH answers changed, and confirms nothing, when the officer previewed with Xero on (#4519)", async () => {
+    mocks.buildPreview.mockResolvedValue({ ...preview, confirmationToken: "b".repeat(64) });
     const response = await POST(request(confirmBody));
     expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({ error: SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE });
-    expect(mocks.buildPreview).not.toHaveBeenCalled();
     expect(mocks.confirmPreview).not.toHaveBeenCalled();
-    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("GET sends each charge's app-only flag and the cash held on it (#4519)", async () => {
+    mocks.charges.findMany.mockResolvedValue([{ id: "charge-1", appOnly: true }, { id: "charge-2", appOnly: false }]);
+    mocks.heldCents.mockResolvedValue(new Map([["charge-1", 11_500]]));
+    const response = await GET(new NextRequest("http://localhost/api/admin/subscription-billing?seasonYear=2026&decisionDate=2026-07-13"));
+    expect((await response.json()).charges).toEqual([{ id: "charge-1", appOnly: true, heldCents: 11_500 }, { id: "charge-2", appOnly: false, heldCents: 0 }]);
   });
 
   // Review finding: a switch-off racing a confirm that already passed the entry
@@ -540,7 +564,7 @@ describe("subscription billing with Xero off (#4986)", () => {
       xeroInvoicing: { enabled: false, awaitingXeroCount: 2 },
     });
     expect(mocks.charges.count).toHaveBeenCalledWith({
-      where: { seasonYear: 2026, status: { in: ["QUEUED", "PROCESSING", "INVOICE_CREATED"] } },
+      where: { seasonYear: 2026, appOnly: false, status: { in: ["QUEUED", "PROCESSING", "INVOICE_CREATED"] } },
     });
     // The preview shows what is owed rather than the unset-mapping exception.
     expect(mocks.buildPreview).toHaveBeenCalledWith(expect.objectContaining({ xeroInvoicingOff: true }));

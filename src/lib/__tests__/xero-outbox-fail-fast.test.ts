@@ -765,6 +765,15 @@ describe("a failed subscription invoice never reopens a charge that needs no inv
     expect(mocks.rows.get("op_sub_1")?.status).toBe("FAILED");
   });
 
+  it("leaves a charge billed in the app only as it is (#4519)", async () => {
+    queueOneSubscriptionOperation();
+    mocks.chargeFindUnique.mockResolvedValue({ status: "QUEUED", billingBasis: "PER_MEMBER", appOnly: true, xeroInvoiceId: null });
+
+    await processQueuedXeroOutboxOperations({ limit: 1 });
+
+    expect(mocks.chargeUpdate).not.toHaveBeenCalled();
+  });
+
   it("control: exposes the error on a live charge, guarded so a close landing after the read still stands", async () => {
     queueOneSubscriptionOperation();
     mocks.chargeFindUnique.mockResolvedValue({ status: "PROCESSING", billingBasis: "PER_MEMBER", xeroInvoiceId: null });
@@ -772,7 +781,7 @@ describe("a failed subscription invoice never reopens a charge that needs no inv
     await processQueuedXeroOutboxOperations({ limit: 1 });
 
     expect(mocks.chargeUpdate).toHaveBeenCalledWith({
-      where: { id: "charge_1", status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
+      where: { id: "charge_1", appOnly: false, status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
       data: expect.objectContaining({ status: "QUEUED", lastErrorCode: "XERO_FAILED", lastErrorMessage: "Xero is down" }),
     });
   });

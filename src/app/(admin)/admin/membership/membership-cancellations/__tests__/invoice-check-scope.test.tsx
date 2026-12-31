@@ -201,6 +201,8 @@ describe("the review queue when the invoice check is scoped (#2402)", () => {
 
     expect(screen.queryByText(EXPLANATION)).toBeNull();
     expect(screen.queryByText(ROW_MARKER)).toBeNull();
+    // #4519: what an approval does to a bill Xero never held.
+    expect(screen.getByText(/An unpaid subscription billed in the app only is let off when the last member it covers leaves, unless one of them is marked paid\./)).toBeDefined();
     const approve = screen.getByRole("button", { name: /Approve$/ });
     expect(approve.hasAttribute("disabled")).toBe(false);
   });
