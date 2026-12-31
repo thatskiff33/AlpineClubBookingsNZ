@@ -346,6 +346,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/adult-member-hosting-coverage-ceilings.ts::reportGroupTripDependentCeilingBound#0": {"category":"booking","sink":"createAuditLog","action":"booking.hostingCoverage.groupTripFanoutTruncated"},
   "src/lib/adult-member-hosting-coverage-incidents.ts::recordIncidentAudit#0": {"category":"booking","sink":"createAuditLog","action":"(forwarded)","reviewed":["2581-wrapper"]},
   "src/lib/adult-member-hosting-coverage-incidents.ts::resolveHostingCoverageIncidents#0": {"category":"booking","sink":"createAuditLog","action":"booking.hostingCoverage.incidentResolved"},
+  "src/lib/adult-supervision-confirm.ts::approveConfirmGap#0": {"category":"booking","sink":"createAuditLog","action":"booking.review.approve"},
   "src/lib/ai-spend-currency-clear.ts::clearAiSpendRateOnCurrencyChange#0": {"category":"admin","sink":"auditLog.create","action":"AI_SPEND_CURRENCY_RATE_CLEARED"},
   "src/lib/audit-expiry-backfill.ts::applyBatch#1": {"category":"admin","sink":"createAuditLog","action":"(dynamic) AUDIT_EXPIRY_BACKFILL_ACTION"},
   "src/lib/auth-diagnostics.ts::persistAuthBounceAuditRow#0": {"category":"security","sink":"createAuditLog","action":"(dynamic) AUTH_BOUNCE_ACTION"},

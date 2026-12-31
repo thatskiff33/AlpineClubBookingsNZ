@@ -8,6 +8,7 @@
  * constants only: no database or server imports, so the catalogue can load it.
  */
 import { z } from "zod";
+import { ADULT_SUPERVISION_REASON_MAX } from "@/lib/adult-supervision-question";
 
 import { OCCUPANCY_MONTH_PATTERN } from "@/lib/admin-bookings-schemas/occupancy";
 import { BOOKING_FRESH_COPY_TEMPLATES } from "@/lib/booking-fresh-email-copy-templates";
@@ -132,7 +133,7 @@ export const adminBookingCopyBodySchema = z.object({
     .string()
     .trim()
     .min(1)
-    .max(500)
+    .max(ADULT_SUPERVISION_REASON_MAX)
     .optional()
     .describe("Why a child may stay a night with no adult. Send it only after a 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` named the nights; the member can read it."),
 });

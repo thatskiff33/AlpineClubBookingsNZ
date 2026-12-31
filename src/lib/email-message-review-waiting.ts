@@ -1,0 +1,67 @@
+/**
+ * ALP-1385 (`INV-HOST-058`): the officers' `admin-booking-review-waiting` email. A
+ * booking not yet confirmed was stopped, or sent in by its member, because a child has
+ * a night with no agreed adult. Its words, shared by the HTML and the editable body
+ * (`INV-SSOT`), and its email registry entries, combined by
+ * `email-message-external-alerts.ts`. Not `admin-minors-review`: that one says a paid
+ * booking changed. A leaf.
+ */
+import type { BookingStatus } from "@prisma/client";
+import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
+import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
+
+/** Who stopped the booking: the hold job when it fell due, or its member by sending it in. */
+export type ReviewWaitingCause = "hold-stopped" | "member-sent";
+
+/** What happens to the beds meanwhile, by where the booking waits. */
+function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
+  // Before the cause: an edit can park a stopped hold, which then keeps its beds.
+  if (status === "AWAITING_REVIEW") return "It keeps its beds while it waits.";
+  if (cause === "hold-stopped") {
+    return "A booking on hold usually keeps no beds while it waits, so please decide soon. Once you approve it, open the booking and press Confirm pending guests now, or leave it for the next hold run, which confirms it if the lodge still has room.";
+  }
+  if (status === "DRAFT") return `The lodge was full, so it keeps no beds, and a draft is removed ${DRAFT_LIFETIME_HOURS} hours after it was saved. Please decide soon.`;
+  return "It usually keeps no beds while it waits, so please decide soon.";
+}
+
+/** The email's changing words. Unescaped: the HTML escapes at its own edge. */
+export function reviewWaitingCopy(cause: ReviewWaitingCause, status: BookingStatus) {
+  return {
+    waitingNote:
+      cause === "hold-stopped"
+        ? "A booking on hold was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed and nothing was charged. It waits for an officer to decide."
+        : "A member sent this booking to an officer, because a child on it has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
+    waitingBedsNote: bedsNote(cause, status),
+  };
+}
+
+export const REVIEW_WAITING_DEFAULTS = {
+  "admin-booking-review-waiting": {
+    "defaultSubject": "Booking review required: {{memberName}}",
+    "defaultBody": "Booking Review Required\n\n{{waitingNote}}\n\n{{reviewReason}}\n\n{{waitingBedsNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n{{memberReasonLine}}\nOpen Approvals: {{reviewUrl}}"
+  },
+} as const;
+
+/** What happened, which nights, what to do about the beds, and where: an edited body must keep these. */
+export const REVIEW_WAITING_REQUIRED_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>> = {
+  "admin-booking-review-waiting": ["waitingNote", "reviewReason", "waitingBedsNote", "reviewUrl"],
+};
+
+export const REVIEW_WAITING_TRIGGERS: Partial<Record<EmailAuditTemplateName, { triggerSummary: string; frequency: string }>> = {
+  "admin-booking-review-waiting": {
+    triggerSummary:
+      "A booking on hold was due to be confirmed, or a member sent an unpaid booking in, and a child on it has a night with no adult who has agreed to come",
+    frequency:
+      "Once each time a booking starts to wait. If it could not be sent, it is tried again for up to seven days while the booking still waits",
+  },
+};
+
+export const REVIEW_WAITING_SAMPLES = {
+  "admin-booking-review-waiting": {
+    ...reviewWaitingCopy("hold-stopped", "PENDING"),
+    memberReasonLine: "",
+  },
+};
+
+/** The tokens this email adds to the registry's approved list. */
+export const REVIEW_WAITING_TOKENS = ["waitingNote", "waitingBedsNote", "memberReasonLine"] as const;

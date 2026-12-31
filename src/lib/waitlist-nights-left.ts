@@ -24,6 +24,7 @@ import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { carriesUnvaluedStoredNight } from "@/lib/stored-night-price-write";
 import type { FreedNightRange } from "@/lib/waitlist-queue";
 import { firstNightLeft, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
+import { automaticReviewReason } from "@/lib/review-reason-label";
 
 /**
  * What an offer reads to shorten and price a waitlist entry: its guests with
@@ -181,7 +182,7 @@ async function shortenedStayColumns(
     ...(uncovered.length > 0
       ? {
           ...pendingSupervisionReview(uncovered, [], format),
-          memberReviewJustification: "Automatic: on the nights left, a child is staying with no adult.",
+          memberReviewJustification: automaticReviewReason("on the nights left, a child is staying with no adult."),
         }
       : {}),
   };
