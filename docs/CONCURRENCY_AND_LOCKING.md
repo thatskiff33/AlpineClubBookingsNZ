@@ -10740,7 +10740,8 @@ makes every check it makes for any row. No new advisory key, tier or order
   and reads the refund as failed. It adds plain reads and no key, order or site
   (`INV-LOCK-001` to `INV-LOCK-003`). The refunds one delivery reports failed are decided
   in one order whatever Stripe's: the app's own, then those made by hand, then those an
-  officer named a debt for. Each reads the rows raised before it, so a debt is raised once
+  officer named a debt for. Each reads the rows raised before it and what the closed
+  row is short of (`card-refund-short-since-close.ts`), so a debt is raised once
   (`card-refund-failed-after-bank-close.realdb.test.ts`).
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the

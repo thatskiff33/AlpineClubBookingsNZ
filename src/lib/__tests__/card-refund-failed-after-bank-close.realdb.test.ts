@@ -551,7 +551,7 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       expect(await raised(paid)).toHaveLength(1);
     });
 
-    // The $70.00 is on the list while the late one pays it: the row says to check first whether the member has had it.
+    // The $70.00 is on the list while the late one pays it: the email says to check first whether the member has had it.
     it.each([["nobody having said what it was for", false], ["it being named for that card refund", true]])("MUTATION: the hand-made one fails before the late one is even recorded, %s: it is on one row, still, once both have failed", async (_said, isNamed) => {
       const { paid, provider, l } = await stalledWorkerEndsAfterClose(heldBeforeClose, async ({ paid: by, provider: stripe, r, f, x }) => {
         clock(50);

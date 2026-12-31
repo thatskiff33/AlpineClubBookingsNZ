@@ -5725,8 +5725,8 @@ Officers are told of automatic answers, can undo them (#5535).
 - **The rest** is in totals, history, email, Xero.
 - **Undo** puts the slice back whole unless its rest may have gone.
 - **Failing later:** a counted one is owed again once, by debt on one row, less
-  other answered refunds' spare. So is what a bank close left to it, whatever its
-  answer, less what pays that now.
+  other answered refunds' spare. So is what a bank close left to it, less what
+  pays that now, by cents (`shortSinceBankClose`).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**

@@ -287,6 +287,16 @@ Stripe. If the app's own refund of the same money landed after you closed the ca
 refund, that one still pays the member, so nothing is listed unless it fails too. If it
 lands only once the row is listed here, the row stays: that is what step 1 is for.
 
+The list shows the amount and the buttons. These steps are in the email, not on the
+row. Another card refund of the same amount on this booking keeps its own buttons
+beside this row, before and after you settle it: they are different money. The
+exceptions are a card refund that replaced a payment, and one closed before this
+release: the app cannot say which debt their row owes, so the other's buttons stay off.
+
+You may see one amount listed for a check though nothing is owed. If the bank paid part
+of a card refund, and the app's own late refund of that same part then fails, the app
+lists it: the bank transfer may have been meant to pay it. Check before you pay.
+
 **One card refund paid twice, and one of the two fails** (#5535). Stripe can make
 the app's refund while its reply is lost, and an officer then refunds the same
 amount in the Stripe dashboard. The member has been paid twice. If the app's own
@@ -1009,7 +1019,9 @@ could pay the member more than they are owed:
   match with a Stripe refund;
 - a refund Stripe failed later is on the same payment, whether it is still
   owed or has since been sent again. The two may be the same money, so **Paid
-  another way** is not offered either, and the row says why (#4492). If you have already
+  another way** is not offered either, and the row says why (#4492). Not where
+  that one is listed for what a bank payment left out of another card refund
+  (ALP-1286): both then keep their buttons. If you have already
   paid the member, do not pay it a second time because it is still listed: tell
   whoever looks after the site. One case is different: a refund the app stopped only to
   ask about ([below](#a-card-refund-on-hold-for-a-refund-made-by-hand)). The app still

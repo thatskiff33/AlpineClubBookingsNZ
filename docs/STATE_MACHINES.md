@@ -7243,7 +7243,12 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        the row for, or the app's own recorded since the close.
                        No row at $0.00. Where the app's own is first recorded
                        after this row is raised, the row stays, for a check, and
-                       that one failing too raises no second; INV-PAY-190)
+                       that one failing too raises no second. How much: the
+                       closed row's cents less the bank's, the refunds that
+                       still pay it and the rows raised for it
+                       (shortSinceBankClose), as two equal parts cannot be told
+                       apart. The app's own late refund failing owes by that
+                       sum too (shortOnceFailed); INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after

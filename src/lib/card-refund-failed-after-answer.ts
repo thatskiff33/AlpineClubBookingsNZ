@@ -28,7 +28,7 @@ import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-re
 import { centsLeftFor, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { planPaidBy, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
-import { shortSinceBankClose } from "@/lib/card-refund-short-since-close";
+import { closedRowsMadeFor, debtsOfShort, shortOnceFailed, shortSinceBankClose } from "@/lib/card-refund-short-since-close";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { debtsUnpaidSinceClose } from "@/lib/card-refund-told-since-close";
@@ -253,6 +253,29 @@ export async function readFailedAfterAnswer(
     return { rowId: row.id, cents: Math.max(0, cents), debts: debtsUnpaidSinceClose(since, row, refund.stripeRefundId, before) };
   });
   return failedAfterAnswer(recoveryOperations, answersBefore, refund, closedShort);
+}
+
+/**
+ * What a refund of the app's own that has failed leaves owing of a card refund a bank payment closed (`shortOnceFailed`), as the failed-later
+ * writer raises it: a slice for each debt it is short of, held for a person; or, short of nothing, the open rows that owe some of it. Null
+ * where the cents do not say. `filledId`: the row its amount had counted it on.
+ */
+export async function readShortOnceFailed(
+  tx: Prisma.TransactionClient,
+  payment: Parameters<typeof closedRowsMadeFor>[0],
+  refund: Parameters<typeof closedRowsMadeFor>[2],
+  { senderIds, filledId, carriedTo, alsoFailing }: { senderIds: readonly string[]; filledId: string | undefined; carriedTo: ReadonlyMap<string, PaymentRecoveryOperation[]>; alsoFailing: ReadonlySet<string> },
+) {
+  const madeFor = closedRowsMadeFor(payment, senderIds, refund);
+  if (madeFor.length === 0) return null;
+  const countedOn = payment.recoveryOperations.find((row) => row.id === filledId && !isOpenCardRefundOperationStatus(row.status));
+  const closes = { carriedTo, ...(await readCardRefundBankCloses(tx, [...madeFor, ...(countedOn ? [countedOn] : [])].map(({ id }) => id))) };
+  const now = shortOnceFailed(payment, refund, madeFor, countedOn, closes, alsoFailing);
+  if (now === null) return null;
+  const [first] = now.short;
+  if (!first) return { madeBy: null, owedOn: now.owedOn, movedDebt: "still-owed" as const, isOwedInFull: true as const };
+  const debts = now.short.flatMap(({ row, cents }) => debtsOfShort(cents, debtsUnpaidSinceClose(payment, row, refund.id)).map(({ amountCents, debt }) => ({ row, slice: { paymentTransactionId: refund.paymentTransactionId, amountCents }, debt })));
+  return { madeBy: first.row.id, owedOn: [], movedDebt: "paid-another-way" as const, severalDebts: owedAgainByDebt(debts) };
 }
 
 type ReportedRefund = { id: string; metadata?: Record<string, string> | null };

@@ -2,4 +2,6 @@
 
   The $70.00 is now listed on Stuck States under **Card refunds Stripe gave up on**, and the email says what to do: check whether the member has had it, pay it by bank if not, and record it as **Paid another way**. The app never sends it. This happens whether or not anyone has said what the hand-made refund was for. If the app's own refund of the same money landed after the close, the member still has that, so nothing is listed unless it fails too. Before, it could be listed when nothing was owed.
 
+  Where a card refund owed two or more equal amounts, the app works out what is still short in cents, so a second refund failing does not list the same money twice. Paying the new row by bank also clears that money in the member's money journal. Another declined card refund on the same booking keeps its own **Try the card again** and **Paid another way** buttons beside the new row.
+
   This covers refunds that fail from now on. One that failed before this release is not listed.

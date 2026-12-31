@@ -99,7 +99,7 @@ const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refu
  * it since, but no card refund records it, so it is listed until one does.
  */
 const COUNTED_AT_CLOSE_STEPS = `A bank payment closed a card refund on this booking without that amount, because the app had counted this refund as paying it. The app does not send it. 1. Check whether the member has already had it. 2. If not, pay it by bank transfer. 3. Record it as Paid another way in Stuck States. If a bank transfer already paid it, go to step 3. If a card refund did, do not use Paid another way: tell whoever looks after the site. Never make a new refund in Stripe.`;
-/** `amount`: in words on the row, which shows its own figure. */
+/** `amount`: in words where it is stored on the row. Stuck States shows that row's figure and buttons, never these words: officers read them in the email. */
 const countedAtCloseMessage = (refundId: string, amount: string) => `Stripe refund ${refundId} failed, so ${amount} did not go back. ${COUNTED_AT_CLOSE_STEPS}`;
 
 /** What the row says, for a person reading it; nothing parses it. */
