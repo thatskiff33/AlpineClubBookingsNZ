@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
-# Runs the listed suites on two disposable, loopback-only PostgreSQL clusters;
-# it fails if any of them was skipped. Each suite is named beside what it proves.
+# Runs the listed suites this change touches on disposable, loopback-only
+# PostgreSQL clusters; it fails if any of those was skipped. Each suite is named
+# beside what it proves.
+#
+# Only a listed suite that changed, or imports a changed file directly, runs
+# (`directly-related-tests.mjs`, as in `sekreton-related-tests.sh`); the output
+# says how many are left to PR CI, whose `realdb-all` shards run every one. The
+# whole list passed Sekreton's 30-minute job limit: 98 suites took 36.6 minutes
+# in a sandbox on 31 Dec 2026 with none failing (ALP-1272). Of the 30 changes
+# merged before that, the most any touched was 61, and most touched under 20.
+#
+# `--all` runs the whole list. Run from the checkout root.
 set -euo pipefail
+
+run_all=false
+case "${1:-}" in
+  "") ;;
+  --all) run_all=true ;;
+  *) echo "Unexpected argument: $1 (usage: kept-change-realdb.sh [--all])" >&2; exit 2 ;;
+esac
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
 # pg_port and pg_runner and stops the cluster on exit. The suite safety guard
@@ -13,9 +30,6 @@ export TMPDIR=/tmp/scratch
 export NODE_OPTIONS=--max-old-space-size=1800
 mkdir -p "$TMPDIR"
 reports=$(mktemp -d "$TMPDIR/kept-change-reports.XXXXXX")
-# Regenerate the client from this tree's schema: a workspace generated before a
-# merge added an enum value rejects it client-side (PrismaClientValidationError).
-DATABASE_URL=postgresql://localhost/unused pnpm run db:generate
 files=(
   # #5310: a writer adopting a refund note already recorded, raced against an inbound void.
   src/lib/__tests__/xero-refund-repair-lost-claim-void.realdb.test.ts
@@ -201,6 +215,33 @@ files=(
   src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
 )
 
+listed=${#files[@]}
+if ! $run_all; then
+  # Through variables, not process substitutions, so a failed diff or listing
+  # stops the job instead of reading as a change that touches nothing.
+  bash "$(dirname "${BASH_SOURCE[0]}")/sekreton-prepare-base.sh"
+  changed_list=$(git -c core.quotePath=false diff --name-only --diff-filter=d origin/main...HEAD)
+  touched_list=""
+  if [ -n "$changed_list" ]; then
+    mapfile -t changed <<< "$changed_list"
+    touched_list=$(printf '%s\n' "${files[@]}" | node "$(dirname "${BASH_SOURCE[0]}")/directly-related-tests.mjs" "${changed[@]}")
+  fi
+  if [ -z "$touched_list" ]; then
+    echo "SKIPPED kept-change-realdb: none of the $listed listed suites changed or imports a changed file directly. PR CI runs them all."
+    exit 0
+  fi
+  mapfile -t files <<< "$touched_list"
+  echo "Running the ${#files[@]} of $listed listed suites that changed or import a changed file directly; PR CI runs them all."
+fi
+
+# Regenerate the client from this tree's schema: a workspace generated before a
+# merge added an enum value rejects it client-side (PrismaClientValidationError).
+DATABASE_URL=postgresql://localhost/unused pnpm run db:generate
+
+# One suite needs one half: Vitest fails a shard that is dealt no file.
+shards=2
+if [ "${#files[@]}" -eq 1 ]; then shards=1; fi
+
 # Each background shell owns its cluster and EXIT trap. Separate servers also
 # isolate tests that count waiting locks across the whole server.
 run_shard() {
@@ -210,7 +251,7 @@ run_shard() {
   export DATABASE_URL="postgresql://postgres@127.0.0.1:$pg_port/concurrency_race_1881"
   export CONCURRENCY_RACE_DATABASE_URL="$DATABASE_URL"
   pnpm run db:migrate
-  pnpm exec vitest run --shard="$index/2" --maxWorkers=1 --no-cache --reporter=json --outputFile="$reports/$index.json" "${files[@]}"
+  pnpm exec vitest run --shard="$index/$shards" --maxWorkers=1 --no-cache --reporter=json --outputFile="$reports/$index.json" "${files[@]}"
 }
 
 # The gate may signal only this shell, so it takes both halves with it. Each
@@ -229,20 +270,19 @@ trap stop_halves EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-run_shard 1 & halves+=("$!")
-run_shard 2 & halves+=("$!")
+for ((index = 1; index <= shards; index++)); do run_shard "$index" & halves+=("$!"); done
 status=0
 for half in "${halves[@]}"; do wait "$half" || status=1; done
 halves=()
 if (( status )); then exit 1; fi
 
-# Check both reports against the original list, not just what Vitest collected.
-node --input-type=module - "$reports" "${files[@]}" <<'JS'
+# Check the reports against the list that was to run, not just what Vitest collected.
+node --input-type=module - "$reports" "$shards" "${files[@]}" <<'JS'
 import { readFileSync } from "node:fs";
 import { unexercisedRealdbFiles } from "./scripts/ci/check-realdb-ran.mjs";
-const [, , reports, ...files] = process.argv;
-const testResults = [1, 2].flatMap(index => JSON.parse(readFileSync(`${reports}/${index}.json`, "utf8")).testResults);
+const [, , reports, shards, ...files] = process.argv;
+const testResults = Array.from({ length: Number(shards) }, (_, i) => i + 1).flatMap(index => JSON.parse(readFileSync(`${reports}/${index}.json`, "utf8")).testResults);
 const problems = unexercisedRealdbFiles({ testResults }, files);
 if (problems.length) throw new Error(problems.join("\n"));
-console.log(`All ${files.length} kept-change and adjacent PostgreSQL suites ran with no skips.`);
+console.log(`All ${files.length} selected kept-change and adjacent PostgreSQL suites ran with no skips.`);
 JS
