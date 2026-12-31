@@ -106,6 +106,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-methods";
+import { checkBedsForHeldParty } from "@/lib/held-party-bed-check";
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
@@ -1300,19 +1301,16 @@ export async function approveSchoolBookingRequest(input: {
         // the admin sees the same capacityExceeded outcome with the full
         // nights listed. (This makes the docstring's "capacity re-checked
         // against the new list" promise true on this branch.)
-        const heldCapacity = await checkCapacityForGuestRanges(
-          bookingLodgeId,
-          request.checkIn,
-          request.checkOut,
-          guests.map((_guest, index) => ({
+        const heldCapacity = await checkBedsForHeldParty(tx, bookingLodgeId, held, {
+          checkIn: request.checkIn,
+          checkOut: request.checkOut,
+          guests: guests.map((_guest, index) => ({
             stayStart: request.checkIn, stayEnd: request.checkOut,
             memberId: linkedMembers.get(index) ?? null,
           })),
-          held.id,
-          tx
-        );
+        });
         if (!heldCapacity.available) {
-          capacityFullNights = getCapacityFullNights(heldCapacity.nightDetails);
+          capacityFullNights = getCapacityFullNights(heldCapacity.refusedNights);
           throw new Error("CAPACITY_EXCEEDED_SENTINEL");
         }
 
