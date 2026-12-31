@@ -49,6 +49,9 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireActiveSessionUser: vi.fn(async () => null) }));

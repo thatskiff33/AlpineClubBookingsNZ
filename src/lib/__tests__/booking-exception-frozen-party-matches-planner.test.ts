@@ -35,6 +35,9 @@ const h = vi.hoisted(() => ({
   findUnpaidMemberGuestNames: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/booking-guests", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/booking-guests");
   return {

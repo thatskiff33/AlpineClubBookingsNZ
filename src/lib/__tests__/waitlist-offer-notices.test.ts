@@ -18,6 +18,9 @@ const db = vi.hoisted(() => ({
   owedNoticeFindUnique: vi.fn(),
   suppression: vi.fn(),
 }));
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     booking: { findUnique: db.bookingFindUnique },

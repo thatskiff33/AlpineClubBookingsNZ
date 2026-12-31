@@ -3,7 +3,7 @@ import {
   linkedGuestChangeRequestSummary,
 } from "@/lib/booking-change-request-guest-view";
 import { reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
-import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { openReviewBlocksNewPayment, reviewReasonFor } from "@/lib/booking-review";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailRecord } from "./load-booking-detail";
@@ -62,7 +62,7 @@ export function bookingReviewNoticesFor(
     createdBy: booking.createdBy,
     requiresAdminReview: booking.requiresAdminReview,
     adminReviewStatus: booking.adminReviewStatus,
-    adminReviewReason: booking.adminReviewReason,
+    adminReviewReason: reviewReasonFor(booking, { readsNights: readsAll }),
     adminReviewNotes: readsAll ? booking.adminReviewNotes : null,
     memberReviewJustification: readsAll ? booking.memberReviewJustification : null,
     reviewAwaitsOfficer: reviewAwaitsOfficer(booking),

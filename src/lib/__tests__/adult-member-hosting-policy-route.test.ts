@@ -67,6 +67,7 @@ const stored = {
   // #3037's column too: NULL on an existing row, read as OFF, so an upgrading
   // club's Group Trip cover is off until it ticks the box.
   hostScopeSameGroupTrip: null,
+  supervisionMode: null as string | null,
   version: 4,
 };
 
@@ -620,6 +621,47 @@ describe("adult-member hosting policy route (#2364)", () => {
     expect(mocks.updateMany).not.toHaveBeenCalled();
     expect(mocks.logAudit).not.toHaveBeenCalled();
     expect(mocks.revalidate).not.toHaveBeenCalled();
+  });
+
+  describe("children without an adult (INV-HOST-054)", () => {
+    const same = { mode: "ADMIN_REVIEW_REQUIRED", capacityMode: "HOLD", version: 4 };
+
+    it("a save of this choice alone is a real change, audited", async () => {
+      mocks.findUnique
+        .mockResolvedValueOnce({ ...stored })
+        .mockResolvedValue({ ...stored, supervisionMode: "DISABLED", version: 5 });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      const response = await PUT(put({ ...same, supervisionMode: "DISABLED" }));
+      expect(await response.json()).toMatchObject({
+        supervisionMode: "DISABLED",
+        effective: { supervisionMode: "DISABLED", supervisionModeSource: "CLUB_WIDE", mode: "ADMIN_REVIEW_REQUIRED" },
+      });
+      expect(mocks.updateMany.mock.calls[0]![0].data).toMatchObject({ supervisionMode: "DISABLED", version: 5 });
+      expect(JSON.parse(mocks.logAudit.mock.calls[0]![0].details)).toMatchObject({ supervisionMode: "DISABLED" });
+    });
+
+    it("a body that does not mention it leaves it alone, and an unchanged one writes nothing", async () => {
+      mocks.findUnique.mockResolvedValue({ ...stored, supervisionMode: "DISABLED" });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      await PUT(put({ ...same, supervisionMode: "DISABLED" }));
+      await PUT(put(same));
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      await PUT(put({ ...same, capacityMode: "NO_HOLD" }));
+      expect(mocks.updateMany.mock.calls[0]![0].data).not.toHaveProperty("supervisionMode");
+    });
+
+    it("stores nothing for a lodge that follows the club, and refuses what cannot apply", async () => {
+      mocks.create.mockImplementation(async ({ data }: { data: object }) => ({ ...stored, ...data }));
+      await PUT(put({ mode: "INHERIT", capacityMode: "HOLD", lodgeId: "lodge-1", supervisionMode: "INHERIT" }));
+      expect(mocks.create.mock.calls[0]![0].data).toMatchObject({ lodgeId: "lodge-1", supervisionMode: null });
+
+      mocks.transaction.mockClear();
+      const club = await PUT(put({ ...same, supervisionMode: "INHERIT" }));
+      expect([club.status, (await club.json()).error]).toEqual([400, expect.stringMatching(/cannot inherit/)]);
+      const refuse = await PUT(put({ ...same, supervisionMode: "ENFORCED" }));
+      expect([refuse.status, (await refuse.json()).error]).toEqual([400, expect.stringMatching(/Refusing the booking is not available yet/)]);
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    });
   });
 
   it("still refuses a NEW-colour body at an OLD-colour route by strictness, not by silence", async () => {

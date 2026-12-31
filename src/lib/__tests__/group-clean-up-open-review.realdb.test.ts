@@ -22,6 +22,7 @@ import type { BatchModifyInput } from "@/lib/booking-modify";
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "@/lib/__tests__/helpers/clock";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
+import { reviewCardKey } from "./support/review-card-key";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "./support/race-lock-waits";
@@ -192,7 +193,7 @@ async function takeOff(booking: Seeded, guestId: string, asMember: string): Prom
 }
 async function decide(booking: Seeded, decision: "APPROVED" | "REJECTED"): Promise<void> {
   raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } };
-  const decided = await answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember: false }), { params: Promise.resolve({ id: booking.id }) }));
+  const decided = await answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember: false, reviewKey: await reviewCardKey(booking.id) }), { params: Promise.resolve({ id: booking.id }) }));
   expect(decided.http, JSON.stringify(decided.body)).toBe(200);
 }
 

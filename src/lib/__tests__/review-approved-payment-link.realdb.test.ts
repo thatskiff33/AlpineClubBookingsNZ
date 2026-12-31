@@ -16,6 +16,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { reviewCardKey } from "./support/review-card-key";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 
@@ -64,12 +65,12 @@ async function clean(): Promise<void> {
   await prisma.emailTemplateOverride.deleteMany({ where: { templateName: OVERRIDDEN } });
 }
 
-const approve = () =>
+const approve = async () =>
   reviewRoute(
     new NextRequest(`http://localhost/api/admin/bookings/${BOOKING}/review`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "APPROVED", adminNotes: NOTE }),
+      body: JSON.stringify({ status: "APPROVED", adminNotes: NOTE, reviewKey: await reviewCardKey(BOOKING) }),
     }),
     { params: Promise.resolve({ id: BOOKING }) },
   );

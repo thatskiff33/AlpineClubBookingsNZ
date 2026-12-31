@@ -891,6 +891,7 @@ describe("POST /api/bookings own-dependant identity guard (#2721)", () => {
         makeRequest({
           guests: OWN_DEPENDANT_AS_FREE_TEXT,
           forMemberId: BOOKER_ID,
+          adultSupervisionReason: "Their aunt is staying.",
           dependantIdentityDeclarations: [
             {
               kind: DIFFERENT_PERSON_SAME_NAME,

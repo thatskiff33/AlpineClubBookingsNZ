@@ -9,7 +9,8 @@ import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access
 import { bookingReviewNoticesFor } from "../_lib/booking-detail-review-notices";
 import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BoundClubTime } from "@/lib/club-time";
-import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { ADULT_SUPERVISION_REVIEW_REASON, adultSupervisionReviewReason } from "@/lib/booking-review";
 
 /**
  * ALP-1275, ALP-1318: the booking page shows a guest only what concerns their
@@ -44,6 +45,9 @@ const CHANGE_REQUESTS = [
   },
 ];
 
+/** The stored reason names the nights a child is alone (ALP-1353). */
+const NAMES_NIGHTS = adultSupervisionReviewReason(["2026-07-04"], CLUB_FORMAT_TEST);
+
 const BOOKING = {
   status: "PAID",
   memberId: OWNER_ID,
@@ -54,7 +58,7 @@ const BOOKING = {
   guests: [{ memberId: OWNER_ID }, { memberId: GUEST_ID }, { memberId: "readonly-1" }],
   createdBy: null,
   requiresAdminReview: true,
-  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+  adminReviewReason: NAMES_NIGHTS,
   adminReviewNotes: REVIEW_NOTE,
   memberReviewJustification: REVIEW_REASON,
   changeRequests: CHANGE_REQUESTS,
@@ -99,7 +103,7 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     expect(html).toContain(ADULT_SUPERVISION_REVIEW_REASON);
   });
 
-  it.each([REASON, REPLY, REVIEW_REASON, "Newcomer", "Leaver"])("gives a linked guest a page without: %s", (text) => {
+  it.each([REASON, REPLY, REVIEW_REASON, NAMES_NIGHTS, "Newcomer", "Leaver"])("gives a linked guest a page without: %s", (text) => {
     const { html, data } = pageFor(GUEST_ID);
     expect(data).not.toContain(text);
     expect(html).not.toContain(text);
@@ -114,12 +118,14 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
       "What the club said",
       REPLY,
       REVIEW_REASON,
+      NAMES_NIGHTS,
     ]) {
       expect(html).toContain(text);
     }
   });
 
   describe.each([["the owner", OWNER_ID], ["a linked guest", GUEST_ID]])("a review nobody decided, read by %s (ALP-1356)", (_label, id) => {
+    const reason = id === GUEST_ID ? ADULT_SUPERVISION_REVIEW_REASON : NAMES_NIGHTS;
     const ENDED = "This booking ended before an admin reviewed it.";
     const WAITING = "Awaiting admin review.";
     const AMEND = "You can amend the booking";
@@ -131,7 +137,7 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     ])("says a %s booking ended first, and promises no decision", (_ending, row) => {
       const { html } = pageFor(id, "USER", "PENDING", row, true);
       expect(html).toContain(ENDED);
-      expect(html).not.toContain(ADULT_SUPERVISION_REVIEW_REASON);
+      expect(html).not.toContain(reason);
       expect(html).not.toContain(WAITING);
       expect(html).not.toContain(AMEND);
     });
@@ -139,7 +145,7 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     it("says it is waiting while the booking has not ended", () => {
       const { html } = pageFor(id, "USER", "PENDING", {}, true);
       expect(html).toContain(WAITING);
-      expect(html).toContain(ADULT_SUPERVISION_REVIEW_REASON);
+      expect(html).toContain(reason);
       expect(html).toContain(AMEND);
       expect(html).not.toContain(ENDED);
     });

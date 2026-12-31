@@ -275,18 +275,6 @@ describe("the next member's booking", () => {
     await press()
     expect(presses[0]).toMatchObject({ forMemberId: "member-2", paymentMethod: "stripe" })
   })
-
-  it("starts with no reason for booking without an adult", async () => {
-    render(<AdminBookPage />)
-    await reachReview("Alex", "One child")
-    const reason = () => screen.getByLabelText(/Reason for booking without an adult/)
-    fireEvent.change(reason(), { target: { value: "Alex's aunt is at the next lodge." } })
-    await reachReview("Bo", "One child")
-    expect(reason()).toHaveValue("")
-    await press()
-    expect(presses[0].forMemberId).toBe("member-2")
-    expect(presses[0]).not.toHaveProperty("memberReviewJustification")
-  })
 })
 
 describe("an availability answer for dates since cleared", () => {

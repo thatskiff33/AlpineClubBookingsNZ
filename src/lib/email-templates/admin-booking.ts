@@ -64,7 +64,7 @@ export function adminNewBookingTemplate(data: {
   `);
 }
 
-// ---- F27 / #1372: Admin Alert — booking left with only under-18 guests ----
+// ---- F27 / #1372: Admin Alert — a child left a night with no adult ----
 
 export function adminMinorsReviewRequiredTemplate(data: {
   memberName: string;
@@ -76,7 +76,7 @@ export function adminMinorsReviewRequiredTemplate(data: {
   return layout(`
     ${heading("Booking Review Required")}
     ${paragraph(
-      "A paid booking was edited and now has only under-18 guests. It is blocked from lodge check-in until an admin reviews it.",
+      "A paid booking changed and a child on it now has a night with no adult who has agreed to come. It is blocked from lodge check-in until an admin reviews it.",
     )}
     ${alertBox(escapeHtml(data.reviewReason), "warning")}
     ${infoTable([

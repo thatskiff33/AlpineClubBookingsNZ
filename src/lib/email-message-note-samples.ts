@@ -25,7 +25,7 @@ export function memberNoteSampleValue(token: string): string | undefined {
     return "Review note: Approved on review.\n\n";
   }
   if (token === "reviewReasonNote") {
-    return "This booking needs review: no adult guest is listed.\n\n";
+    return "This booking needs review: a child has a night with no adult who has agreed to come.\n\n";
   }
   return undefined;
 }

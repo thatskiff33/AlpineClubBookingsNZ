@@ -40,6 +40,9 @@ const h = vi.hoisted(() => ({
   nonMemberPricing: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireActiveSessionUser: vi.fn(async () => null) }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -303,7 +306,8 @@ describe("quote_booking", () => {
     checkIn: "2026-08-14",
     checkOut: "2026-08-17",
     guests: [
-      { ageTier: "ADULT", isMember: true, memberId: "member-9" },
+      // Leaves after two nights, so the child's last one has no adult.
+      { ageTier: "ADULT", isMember: true, memberId: "member-9", stayStart: "2026-08-14", stayEnd: "2026-08-16" },
       { ageTier: "CHILD", isMember: false },
     ],
   };
@@ -331,6 +335,7 @@ describe("quote_booking", () => {
       subscriptionMemberRateNotice: "Unpaid subscriptions pay the non-member rate",
       paidUpAdultMemberMissing: false,
       nonMemberHoldDecision: { enabled: true, holdDays: 7 },
+      adultSupervision: { needsReason: true, nights: ["2026-08-16"], children: [{ guestIndex: 1, nights: ["2026-08-16"] }] },
     });
     // The website keeps the rate identity and where the hold policy came from.
     expect(objectKeysAndLeaves(browser).keys.includes("rateMembershipTypeId")).toBe(true);

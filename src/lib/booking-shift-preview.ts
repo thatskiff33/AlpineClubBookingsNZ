@@ -14,6 +14,9 @@ import { overCapacityNights } from "@/lib/over-capacity-confirmation";
 import { prisma } from "@/lib/prisma";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getClubFormat } from "@/lib/club-format-settings";
+import type { SupervisionGuest } from "@/lib/adult-supervision";
+import type { ReviewedBooking } from "@/lib/booking-modify-review";
+import { loadSupervisionPreview } from "@/lib/booking-supervision-preview";
 import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
 
 // Split verbatim out of `src/app/api/bookings/[id]/modify-quote/route.ts`
@@ -42,10 +45,11 @@ export async function buildShiftPreviewResponse({
   newCheckOutStr,
   todayAtClub,
 }: {
-  booking: {
+  booking: ReviewedBooking & {
+    id: string;
+    parentBookingId: string | null;
     /** The booking OWNER, null when it is owned by an Organisation (#3369). */
     memberId: string | null;
-    status: string;
     checkIn: Date;
     checkOut: Date;
     lodgeId: string | null;
@@ -53,12 +57,14 @@ export async function buildShiftPreviewResponse({
     discountCents: number;
     promoAdjustmentCents: number;
     finalPriceCents: number;
-    guests: Array<{
-      memberId?: string | null;
-      stayStart: Date;
-      stayEnd: Date;
-      nights: Array<{ stayDate: Date }>;
-    }>;
+    guests: Array<
+      Omit<SupervisionGuest, "stayStart" | "stayEnd" | "nights"> & {
+        memberId?: string | null;
+        stayStart: Date;
+        stayEnd: Date;
+        nights: Array<{ stayDate: Date }>;
+      }
+    >;
   };
   bookingId: string;
   actorMemberId: string;
@@ -191,8 +197,21 @@ export async function buildShiftPreviewResponse({
       )
     : { available: true, minAvailable: Number.POSITIVE_INFINITY, nightDetails: [] };
 
+  // What saving this shift would record as approved (`INV-HOST-056`).
+  const adultSupervision = await loadSupervisionPreview(
+    prisma,
+    booking,
+    {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: booking.guests.map((guest, index) => ({ ...guest, ...translatedRanges[index] })),
+    },
+    { id: actorMemberId, role: actorRole },
+  );
+
   const unchangedFigures = unchangedPriceQuotedFigures(booking.finalPriceCents);
   return NextResponse.json({
+    adultSupervision,
     newTotalPriceCents: booking.totalPriceCents,
     newDiscountCents: booking.discountCents,
     newPromoAdjustmentCents: booking.promoAdjustmentCents,

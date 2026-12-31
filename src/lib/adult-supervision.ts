@@ -1,48 +1,133 @@
+import { getGuestBedNightKeys, type BookingStayRange, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
+import type { ClubDateFormat } from "@/lib/club-time";
+import { addDaysDateOnly, formatDateOnly, parseDateOnly } from "@/lib/date-only";
+import { formatStayDate } from "@/lib/club-time";
 import {
   isGuestOperationallyPresent,
   type GuestWithConsent,
 } from "@/lib/member-guest-consent";
 
 /**
- * THE adult-supervision rule — the one copy, client-safe (no Prisma values, no
- * server reads), so the create service, the create route, the edit and add-guest
- * doors, the member booking wizard, the admin booking page and the edit panel
- * all ask the same question (`INV-SSOT-001`; #3770). `booking-review.ts`
- * re-exports it for the server callers.
+ * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`): every night a
+ * child stays needs an adult staying that night. The one copy, client-safe (no
+ * Prisma values, no server reads), so every door that makes or changes a booking
+ * asks the same question (`INV-SSOT-001`; #1100, #1422, #3770, ALP-1353).
  *
- * Minors with no adult go to review (#1100, #1422). The adult must be
- * operationally present (D-12): a member guest still waiting to agree, who may
- * never come, is not the responsible adult — the same rule the paid-up-adult
- * requirement applies (#3770, owner decision "only agreed adults count"). Each
- * row must STATE its consent (`GuestWithConsent`; `null` for a guest who never
- * needed any), so a consent-free view does not type-check. A client states the
- * consent its add will PRODUCE (the wizard's consent preview): pending where the
- * club asks first, confirmed where it only notifies or an officer adds. Minors
- * count whatever their consent, as they always have.
+ * Only this party counts: the booking, and the other half of a split one
+ * (`coverOnly`). An adult is any ADULT guest who has agreed to come, member or
+ * not; one still waiting to answer may never come (D-12). A child is CHILD, YOUTH
+ * or INFANT whatever their consent. Each row must STATE its consent and its
+ * nights, so a view that leaves either out does not type-check.
  */
-export function requiresAdultSupervisionReview(
-  guests: ReadonlyArray<{ ageTier: string } & GuestWithConsent>,
-): boolean {
-  const hasAdult = hasPresentAdult(guests);
-  const hasMinor = guests.some(
-    (guest) =>
-      guest.ageTier === "CHILD" ||
-      guest.ageTier === "YOUTH" ||
-      guest.ageTier === "INFANT",
-  );
-  return hasMinor && !hasAdult;
+
+/** What the club does about a child's night with no adult. Officer approval is the built-in answer. */
+export type AdultSupervisionMode = "DISABLED" | "ADMIN_REVIEW_REQUIRED";
+
+export type SupervisionGuest = GuestWithConsent & {
+  ageTier: string;
+  stayStart: GuestStayRange["stayStart"];
+  stayEnd: GuestStayRange["stayEnd"];
+  nights: GuestStayRange["nights"];
+  /** The `BookingGuest` id; a guest not saved yet has none and is named by position. */
+  id?: string | null;
+  firstName?: string;
+  lastName?: string;
+  /** On the other half of a split booking: covers a night, and is judged on its own booking. */
+  coverOnly?: boolean;
+};
+
+/** One child's nights: those with no adult, or those an officer has decided. */
+export interface ChildNights {
+  guestId: string;
+  nights: string[];
 }
 
-/**
- * The rule's adult half: is an operationally present adult among these rows?
- * True for a subset of a party means the rule cannot trip for the whole party,
- * whoever else is on it — which is how the create route's full-lodge pre-flight
- * knows, without the outsider, that a booking will not be held for review.
- */
-export function hasPresentAdult(
-  guests: ReadonlyArray<{ ageTier: string } & GuestWithConsent>,
-): boolean {
-  return guests.some(
-    (guest) => guest.ageTier === "ADULT" && isGuestOperationallyPresent(guest),
+export interface UncoveredChild extends ChildNights {
+  name: string;
+  /** Position in the party the assessment was given. */
+  index: number;
+}
+
+export interface AdultSupervisionAssessment {
+  mode: AdultSupervisionMode;
+  /** Each child with a night no adult covers, in party order. Empty when the rule is off. */
+  children: UncoveredChild[];
+  /** Those nights across every child, sorted. */
+  nights: string[];
+}
+
+const CHILD_TIERS: ReadonlySet<string> = new Set(["CHILD", "YOUTH", "INFANT"]);
+
+const UNSAVED_GUEST_PREFIX = "unsaved:";
+
+/** Whether an evidence entry names a guest who had no row yet when it was judged. */
+export function isUnsavedGuestRef(guestId: string): boolean {
+  return guestId.startsWith(UNSAVED_GUEST_PREFIX);
+}
+
+export function isSupervisedChild(guest: { ageTier: string }): boolean {
+  return CHILD_TIERS.has(guest.ageTier);
+}
+
+/** An adult who has agreed to come: the only guest who covers a child's night. */
+export function isSupervisingAdult(guest: GuestWithConsent & { ageTier: string }): boolean {
+  return guest.ageTier === "ADULT" && isGuestOperationallyPresent(guest);
+}
+
+/** The nights an adult who has agreed is staying. */
+export function supervisedNights(guests: readonly SupervisionGuest[], booking: BookingStayRange): Set<string> {
+  return new Set(
+    guests
+      .filter(isSupervisingAdult)
+      .flatMap((guest) => getGuestBedNightKeys(guest, booking)),
   );
+}
+
+/** Every night each child on the booking stays, with an adult or without. */
+export function childNightsOf(guests: readonly SupervisionGuest[], booking: BookingStayRange): UncoveredChild[] {
+  return guests.flatMap((guest, index) =>
+    isSupervisedChild(guest) && !guest.coverOnly
+      ? [{
+          guestId: guest.id ?? `${UNSAVED_GUEST_PREFIX}${index}`,
+          name: `${guest.firstName ?? ""} ${guest.lastName ?? ""}`.trim() || `Guest ${index + 1}`,
+          index,
+          nights: getGuestBedNightKeys(guest, booking),
+        }]
+      : [],
+  );
+}
+
+export function assessAdultSupervision(
+  guests: readonly SupervisionGuest[],
+  booking: BookingStayRange,
+  mode: AdultSupervisionMode,
+): AdultSupervisionAssessment {
+  if (mode === "DISABLED") return { mode, children: [], nights: [] };
+  const covered = supervisedNights(guests, booking);
+  const children = childNightsOf(guests, booking)
+    .map((child) => ({ ...child, nights: child.nights.filter((night) => !covered.has(night)) }))
+    .filter((child) => child.nights.length > 0);
+  return { mode, children, nights: nightsOf(children) };
+}
+
+/** Every night in the list, once each, sorted. */
+export function nightsOf(children: readonly ChildNights[]): string[] {
+  return [...new Set(children.flatMap((child) => child.nights))].sort();
+}
+
+/** The most nights a sentence lists one by one. The evidence keeps them all. */
+const NIGHTS_LISTED = 4;
+
+/** "Sat 9 Jan 2027 and Sun 10 Jan 2027", or a count and range when there are many. */
+export function describeSupervisionNights(nights: readonly string[], format: ClubDateFormat): string {
+  const say = (night: string) => formatStayDate(parseDateOnly(night), format);
+  const first = nights[0];
+  const last = nights.at(-1);
+  if (first === undefined || last === undefined) return "";
+  if (nights.length === 1) return say(first);
+  if (nights.length <= NIGHTS_LISTED) return `${nights.slice(0, -1).map(say).join(", ")} and ${say(last)}`;
+  const unbroken = formatDateOnly(addDaysDateOnly(parseDateOnly(first), nights.length - 1)) === last;
+  return unbroken
+    ? `the ${nights.length} nights from ${say(first)} to ${say(last)}`
+    : `${nights.length} nights between ${say(first)} and ${say(last)}`;
 }

@@ -245,6 +245,11 @@ export const BOOKING_QUOTE_CONNECTION_SHAPE = connectionShapeFor<
     groupDiscountApplied: boolean;
     subscriptionMemberRateNotice: string | null;
     paidUpAdultMemberMissing: boolean;
+    adultSupervision: {
+      needsReason: boolean;
+      nights: string[];
+      children: Array<{ guestIndex: number; nights: string[] }>;
+    };
     nonMemberHoldDecision: {
       enabled: boolean;
       holdDays: number;
@@ -261,6 +266,7 @@ export const BOOKING_QUOTE_CONNECTION_SHAPE = connectionShapeFor<
   groupDiscountApplied: true,
   subscriptionMemberRateNotice: true,
   paidUpAdultMemberMissing: true,
+  adultSupervision: { needsReason: true, nights: true, children: { guestIndex: true, nights: true } },
   nonMemberHoldDecision: {
     enabled: true,
     holdDays: true,
@@ -323,6 +329,13 @@ export const BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE: ConnectionShape = {
   capacityFullNights: true,
   minimumStayValid: true,
   minimumStayViolations: { reasonCode: true, message: true, affectedNights: true },
+  adultSupervision: {
+    needsReason: true,
+    nights: true,
+    children: { name: true, nights: true },
+    savingApproves: true,
+    otherHalfNotice: true,
+  },
   chargeRefusal: true,
   priceChangeRefusal: true,
   promoStillValid: true,

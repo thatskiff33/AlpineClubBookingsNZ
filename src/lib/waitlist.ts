@@ -3,6 +3,7 @@ import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import { waitlistConfirmReviewPark, waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import { losesAgreementAtAnotherLodge } from "@/lib/member-guest-consent-replace";
@@ -261,7 +262,7 @@ export async function processWaitlistForDates(
             memberGuestPolicy,
           });
           if (pricing?.violation) continue;
-          if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay))) continue;
+          if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay, format))) continue;
           const offeredLodge = await tx.lodge.findUnique({
             where: { id: offerLodgeId },
             select: { name: true },
@@ -342,7 +343,7 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
-            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents, memberGuestPolicy),
+            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, checkIn: stay.checkIn, checkOut: stay.checkOut, guests: stay.guests }, offerPriceCents, memberGuestPolicy, await loadAdultSupervisionMode(offerLodgeId, tx)),
             membersAskedAgain: waitlistOfferAsksMembersAgain({ waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, memberGuestPolicy),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
@@ -813,10 +814,10 @@ export async function confirmWaitlistOffer(
           return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
         }
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
-        return offerNightsChanged(stay, priceCents, format, booking, memberGuestPolicy);
+        return offerNightsChanged(stay, priceCents, format, booking, memberGuestPolicy, await loadAdultSupervisionMode(bookingLodgeId, tx));
       }
       if (shownNightsAreStale(options.shownCheckIn, stay)) {
-        return offerNightsChanged(stay, booking.finalPriceCents, format, booking, memberGuestPolicy);
+        return offerNightsChanged(stay, booking.finalPriceCents, format, booking, memberGuestPolicy, await loadAdultSupervisionMode(bookingLodgeId, tx));
       }
 
       // Determine new status using the same logic as booking creation.
@@ -831,10 +832,11 @@ export async function confirmWaitlistOffer(
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      // A party with no adult, or a review still open, waits for an officer before it can pay. With nothing
-      // to pay it books, and lodge check-in waits for the officer instead (F27).
-      reviewPark = waitlistConfirmReviewPark(booking);
-      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents, memberGuestPolicy)
+      // A child's night with no adult, or a review still open, waits for an officer before it can pay. With
+      // nothing to pay it books, and lodge check-in waits for the officer instead (F27).
+      const supervisionMode = await loadAdultSupervisionMode(bookingLodgeId, tx);
+      reviewPark = waitlistConfirmReviewPark(booking, supervisionMode, format);
+      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents, memberGuestPolicy, supervisionMode)
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 

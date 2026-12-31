@@ -209,6 +209,7 @@ beforeEach(() => {
   h.getDefaultLodgeId.mockResolvedValue("lodge-default");
   h.acquireLodgeCapacityLock.mockResolvedValue(undefined);
   h.removeBookingGuestInTransaction.mockResolvedValue({
+    otherHalvesBlocked: [],
     accountCreditAmountCents: 4500,
     // #3809: the figures the removal's Xero leg reads.
     appliedCreditGivenBackCents: 0,
