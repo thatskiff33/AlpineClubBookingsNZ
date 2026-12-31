@@ -158,6 +158,32 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### Hand-made Stripe refunds nobody can explain hold the next card refund (ALP-1242)
+
+`20270115150000_card_refund_unexplained_hold_cutoff` is a **marker, not a schema
+change**: a `SELECT 1` whose finish time on your database is the cutoff. It locks
+nothing and the previous release never reads it.
+
+**What changes.** When someone refunds a member by hand in the Stripe dashboard and
+the app cannot match that refund to a card refund it owed, the app holds the member's
+next card refund on that payment and asks an officer what the hand-made one was for.
+Only refunds Stripe makes from the second the marker finished can hold anything (owner
+decision, 28 Dec 2026, #5535). Nothing needs filling in for older ones.
+
+**While both versions run,** the previous one still sends a card refund without
+asking. The after-deploy step for this change says what officers check.
+
+**If you go back to the previous release,** it lists the held card refunds and
+sends none of them by itself, but its **Try the card again** sends one without asking what the
+hand-made refund was for. Answer the held rows first, or leave them until
+the new version is back.
+
+**If the marker migration is rolled back and applied again,** the cutoff moves to
+the second run's finish: refunds made by hand before then hold nothing. While it is
+rolled back, none does, and the app logs an error each time it checks.
+
+Details: [Say what a Stripe refund was for](guides/stuck-states.md#say-what-a-stripe-refund-was-for).
+
 ---
 
 ## v0.15.0 → v0.16.0

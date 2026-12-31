@@ -133,7 +133,11 @@ straight away when any of these is true:
   were for, so this one may already be paid (ALP-1129). Say a member was owed
   $80.00 twice. The first $80.00 went back twice, once by the app and once in the
   Stripe dashboard. They have had their $160.00, so sending the second refund
-  would make it $240.00 ([below](#one-debt-paid-twice-and-another-still-listed)).
+  would make it $240.00 ([below](#one-debt-paid-twice-and-another-still-listed));
+- someone made a refund by hand in Stripe that the app can't match to any card
+  refund it owed (ALP-1242). The row then says **On hold: waiting for an officer to
+  say what Stripe refund ... was for**
+  ([below](#a-card-refund-on-hold-for-a-refund-made-by-hand)).
 
 The officers' email and the [audit log](audit-log.md) (under **Payment**) say
 which, and name the Stripe refunds. For a refund stopped since the release that
@@ -672,22 +676,18 @@ twice, check what they have had before you make a change that refunds them again
 
 A refund counts for a debt only when it was made on the same card charge as that
 debt and for its exact amount, or when an officer said it repaid the debt. The app
-reads any other dashboard refund as goodwill that covered no debt (ALP-1203). One
-made after a debt arose still stops that debt until someone records what it paid. If a debt was paid a second time that way, say
-$50.00 and then $30.00 for an $80.00 debt, or $80.00 on the booking's other card
-charge before the next refund was owed, the app does not see it, and still sends a
-later refund that is owed. Count what the member has had yourself before the next
-change that refunds them.
+doesn't guess about any other refund made by hand in Stripe: it holds the member's
+next card refund and asks
+([A card refund on hold for a refund made by hand](#a-card-refund-on-hold-for-a-refund-made-by-hand)).
 
 The app can also stop a refund that is still owed, because it cannot see what
 another one was for:
 
 - **A goodwill refund** made in the Stripe dashboard on the same card charge, for
   the same amount as an earlier debt, after that debt was paid and before this one
-  arose. It looks like a second payment of the earlier debt. Pay the member and
-  use **Paid another way**. The app cannot tell what the refund was for, so it then
-  stops the next refund the payment owes too, and every one after it: check each the
-  same way.
+  arose. It looks like a second payment of the earlier debt. Use **Record the
+  Stripe refund** and record that it paid none of them. The app then sends this one,
+  and stops no later refund for it.
 - **A second payment already put right.** Marking it **Resolved** is a note, and the
   app can't tell whether the member gave the money back or it was set against the
   next refund. It still stops the next refund the payment owes, whatever its
@@ -867,11 +867,56 @@ by itself, but there the app sends what is still short to the card.
 with **Paid another way** for part of it, the app never sends what is left. That stays
 listed for you to settle.
 
-The app still does not stop a later card refund because of a hand-made refund it
-could not match, as
-[One debt paid twice and another still listed](#one-debt-paid-twice-and-another-still-listed)
-explains. Count what the member has had yourself before you make a change that refunds
-them again.
+### A card refund on hold for a refund made by hand
+
+When someone refunds a member by hand in the Stripe dashboard and the app can't match
+it to a card refund it owed, the app doesn't guess (ALP-1242; owner decision, 27 and 28
+Dec 2026). It holds the member's next card refund on that payment and asks what the
+hand-made one was for.
+
+**What you see.** The row under **Card refunds Stripe gave up on** says **On hold:
+waiting for an officer to say what Stripe refund ... was for**, with the refund's
+amount and date and what the app will do on each answer. Officers who get payment
+failure alerts are emailed once. There is no reminder.
+
+**How long.** Until every Stripe refund the row names has an answer. The member may
+still be owed the money and is not told about the hold, so answer soon.
+
+**What to do.** Look at the refund in Stripe and ask whoever made it. Then use
+**Record the Stripe refund**
+([Say what a Stripe refund was for](#say-what-a-stripe-refund-was-for)). Do not pay the
+member another way first.
+
+Say a member is owed two card refunds of $80.00. The app pays the first. Then someone
+pays them $50.00 and $30.00 by hand in Stripe. The app holds the second $80.00:
+
+- **Both repaid them.** Record that each repaid a card refund. The app closes the held
+  one and sends nothing. The member has had $160.00.
+- **Both were goodwill.** Record that each paid none. The app sends the $80.00.
+- **The $50.00 repaid them and the $30.00 was goodwill.** The app sends $30.00.
+
+A refund made by hand **before** the club owed the money can be the one that repaid it:
+someone refunds $50.00 in Stripe, and the booking is changed afterwards. Say that it
+repaid the held card refund, and the app sends only the rest.
+
+One answer is enough. A refund you called goodwill holds no later card refund.
+
+**What is not held:**
+
+- a refund someone made by hand before your club installed the release that added this;
+- a booking's cancellation refund, for a refund by hand that was recorded before the
+  cancellation;
+- a refund the app sends at once, as part of a booking change, or out of a group
+  organiser's card payment. Count what the member has had before a change that refunds
+  them.
+
+**If the booking is cancelled while the card refund waits,** the cancellation counts
+the held card refund as still owed in full. If you then say the hand-made refund repaid
+it, the member can end up short by that amount (ALP-1400). Add up what they have had
+before you leave it.
+
+If you close the held row with **Paid another way** without answering, the hand-made
+refund holds the next card refund too.
 
 ### Try the card again
 

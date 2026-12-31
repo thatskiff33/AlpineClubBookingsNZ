@@ -5364,18 +5364,18 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-Officers are told of automatic answers, can undo them (owner, #5535).
+Officers are told of automatic answers, can undo them (#5535).
 
-- One live `CardRefundDashboardAnswer` (`undoneAt` null) per refund.
+- One live `CardRefundDashboardAnswer` (`undoneAt` null) a refund.
 - Automatic only with one candidate, no other unanswered outside-app
   refund's: an unmarked slice of its amount on this charge, its debt raised
-  by the refund's whole second. Never off-charge, nor for an empty plan.
-  Else a question; older than all debts, ignored.
+  by the refund's whole second. Never off-charge or for an empty plan.
+  Else a question; older than all debts, only a hold asks (`INV-PAY-186`).
 - A refund marked on any row gets no other debt.
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
-- An officer names the debt or "pays none", settling the rows held on it
+- An officer names the debt or "pays none", settling rows held
   (INV-PAY-190). An answered slice is never sent (INV-MONEY-048).
 - **Owed:** one that "pays none", or was undone, fills a slice only by mark
   (`refundsPlacedByMarkOnly`).
@@ -5589,34 +5589,37 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 
-- **Before the runner sends a card refund, it asks whether the payment's debts,
-  taken together, are already covered** (ALP-1129,
-  `refundsBeyondDebtsOn`).
-- **A refund counts for a debt only on the debt's own charge and for its exact
-  amount**, or on an officer's word (INV-PAY-190), else is goodwill.
-- **Cover** is one Stripe lists that counts, that no officer said paid none, and
-  that is marked or placed on nothing, on this row, on a row bank-closed before it
-  was recorded, or on one being sent now.
-- **It pays first any debt it could have been for that is still owed**
+- **Before sending a card refund, the runner asks whether the payment's debts
+  together are already covered** (ALP-1129, `refundsBeyondDebtsOn`).
+- **A refund counts for a debt only on its charge and for its exact
+  amount**, or on an officer's word (INV-PAY-190).
+- **A hand-made one fitting no debt holds the next card refund, whole, until an
+  officer says what it was for** (ALP-1242; owner, 27-28 Dec 2026); the hold's
+  commit opens the question (`askAboutHandMadeRefunds`). Never one made before the
+  marker migration (`cardRefundUnexplainedCutoffSeconds`), nor, for a
+  cancellation's refund, one recorded before it.
+- **Cover** is one Stripe lists that counts, not answered "paid none", and
+  marked or placed on nothing, this row, a row bank-closed before it
+  was recorded, or one being sent now.
+- **It pays first any debt it could have been for still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
-  owes, or once closed what the close omitted. `INV-PAY-147`'s
-  separate hold can name the same refund.
-- **When any refund on the payment fails, a row held here that shows money owed
-  says so, and officers are told**.
-- The preflight first records the payment's other captured charges. One it cannot
+  owes, or once closed what the close omitted.
+- **If any payment refund fails, a held row still owed says so, and
+  officers are told**.
+- The preflight first records the payment's other charges. One it cannot
   list sends nothing; a missing one stops the row.
-- It decides and holds in one commit, under the Payment row (`INV-LOCK-001` to
+- One commit decides and holds, under the Payment row (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - Never asks: a refund sent by the action that raised it, or a group's
-    organiser-card refund.
+  - Unasked: refunds sent by the action raising them, or from an
+    organiser's card.
   - A door can close a row just held, after a debt was sent on that hold.
-  - What commits between this reading and Stripe's reply goes unseen.
-  - A goodwill refund of an earlier debt's amount on its charge, or a second
-    payment marked Resolved, holds every later debt in turn. An unanswered one on
-    another charge does too.
-  - A held row can read as owed when nothing is.
+  - Commits before Stripe's reply can go unseen.
+  - One marked Resolved, or unanswered when its row was closed by bank,
+    holds later debts.
+  - A cancellation counts a held row whole (ALP-1400).
+  - A held row can wrongly read owed.
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and
   `card-refund-resend-preflight.test.ts`.
@@ -5709,6 +5712,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill by amount only
   what the row's known refunds leave unpaid (`slicesClosedToOthers`).
+- **A debt raised after the refund** is named only while held on it.
 - **A refund closed debts used up** can't be named for one still owing.
 - **One refund of all a raised row owes** on its charge pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
@@ -5717,7 +5721,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   went, none is sent.
 - **Stripe is read first.** Unreadable, a sending answer records nothing.
   A row that can't be retried stays held; none closes with its rest unsent.
-- **The rest** is in refunded totals, history, email, Xero.
+- **The rest** is in totals, history, email, Xero.
 - **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once, by
@@ -5725,10 +5729,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - An unexplained refund `INV-PAY-186` reads as goodwill holds nothing
-    (ALP-1242).
   - A whole refund reported late is told, not stopped.
-  - Not for group organisers' cards.
+  - Not for organisers' cards.
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
   `dead-card-refunds-panel.test.tsx`.

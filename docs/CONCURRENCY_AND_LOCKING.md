@@ -10761,6 +10761,18 @@ audit entry follow the commit. It takes no advisory key (`INV-LOCK-001`), only t
 order the mark above uses, Payment row then recovery row (`INV-LOCK-002`), and adds
 no Tier-2 site (`INV-LOCK-003`).
 
+The same transaction writes an open question about each refund made by hand that
+the row is held on and that has no live answer or question (`askAboutHandMadeRefunds`,
+ALP-1242), before the row's own write. Every writer of a payment's dashboard answers
+holds the Payment row, so none can add a second live record between the read and the
+insert; the table's one-live-record index is the backstop. A lost claim rolls the
+questions back with the hold, so no question stands with nothing held on it. An
+officer's answer that leaves a row held writes its words and questions through the
+same function (`holdOnRefundsBeyondDebts`), under `lock(1)` and then the Payment row.
+The club's money and date format and the marker migration's finish are plain reads: the
+first before the transaction opens (`INV-LOCK-004`), the second inside it, of
+`_prisma_migrations`, taking no lock another writer waits on.
+
 A refund can have paid a debt twice on any of the payment's charges, so the
 preflight first lists and records the captured charges the plan does not refund,
 each as above and outside every transaction: one extra Stripe request a charge.
@@ -10785,7 +10797,8 @@ answer already given, and asks for itself when it runs.
 
 Two rows of one payment read in turn. A row already held on a refund keeps it,
 from the moment the hold commits. Otherwise the first row to ask is held,
-whole. The refund is never left for another waiting row: a door may send that row,
+whole. That is so of a refund made by hand that fits no debt too (ALP-1242): the
+row held keeps the cents it needs, and only what is over holds another. The refund is never left for another waiting row: a door may send that row,
 or the app may give up on it, without this reading. The one exception is a refund
 the owed figure already places on another open row that nobody can be sending: it
 is that row's. This hold therefore puts no cent of a refund on two rows, whichever
