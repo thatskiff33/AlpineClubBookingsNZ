@@ -76,6 +76,11 @@ describe("the card refund held on the refund answered", () => {
     expect(answer([S], [X], null)).toMatchObject({ rows: [{ kind: "release", sendCents: OWED, plan: null }] });
   });
 
+  it("MUTATION: one repaid $50.00 on its own charge is cut from its $80.00, which that charge has given back part of since: $30.00 is sent (ALP-1242)", () => {
+    const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1"), paymentTransaction: { id: "txn-1", paymentId: "pay-1", amountCents: OWED, refundedAmountCents: HAND } } as object);
+    expect(answer([S], [X], "S")).toMatchObject({ rows: [{ kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
+  });
+
   it("MUTATION: one whose charge gave back $20.00 before it was raised is cut from the $60.00 left, unless that paid another debt (ALP-1242)", () => {
     const S = held("S", 0, ["re_x"], { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-old", "pi_1"), paymentTransaction: { id: "txn-old", paymentId: "pay-1", amountCents: OWED, refundedAmountCents: 2_000 } } as object);
     const early = refund("re_early", 2_000, -5, { paymentTransactionId: "txn-old" });

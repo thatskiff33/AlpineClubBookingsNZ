@@ -16,7 +16,7 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
 import { debtCouldBePaidBy } from "@/lib/card-refund-dashboard-answer";
-import { deadCardRefundRowKind, leftOnItsCharge } from "@/lib/card-refund-dead-row";
+import { askedOfItsCharge, deadCardRefundRowKind } from "@/lib/card-refund-dead-row";
 import { centsClosedUnexplained, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
@@ -77,8 +77,8 @@ const unsentCents = (plan: readonly RefundAllocationSlice[]) => refundSliceCents
 /** `INV-SSOT`: what the app would send for the row as it stands; `plan` is null for one that stores none. The hold's words and an answer both say it. */
 export const rowSendsCents = (row: Row, plan: readonly RefundAllocationSlice[] | null, { unsentOnLedger }: Pick<DebtsTakenTogether, "unsentOnLedger">): number =>
   plan ? unsentCents(plan) : (unsentOnLedger.get(row.id) ?? row.amountCents);
-/** The row as an answer cuts it: one that stores no plan is one request for what its charge still has to give back (`leftOnItsCharge`). */
-const asRequested = (payment: DebtsTakenTogether["payment"], row: Row): Row => ({ ...row, amountCents: leftOnItsCharge(payment, row) ?? row.amountCents });
+/** The row as an answer cuts it: one that stores no plan is one request for what it was raised to give back (`askedOfItsCharge`). */
+const asRequested = (payment: DebtsTakenTogether["payment"], row: Row): Row => ({ ...row, amountCents: askedOfItsCharge(payment, row) });
 const stored = (plan: readonly RefundAllocationSlice[]) => plan as unknown as Row["allocationPlan"];
 
 /** Whether the row is one an officer's answer can settle by itself: stopped, on the payment's own charges, held on refunds it names. */

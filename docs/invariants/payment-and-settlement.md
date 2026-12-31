@@ -3220,7 +3220,7 @@ _Legacy: settles tasks raised before #4317._
   refund** (#3372, owner 7 Oct 2026). `closeCardRefundPaidAnotherWay`
   (finance:edit) takes `lock(1)`, then the payment row, refuses (409) a
   moved owed figure, and claims a dead row to
-  `SUCCEEDED`, status-guarded. It records the amount on unsent slices'
+  `SUCCEEDED`, status-guarded; records the amount on unsent slices'
   charges (`applyLocalRefundAllocation`), writes a COMPLETED
   hand-back task under `card-refund-paid-another-way:<row>`, its `BANK_REFUND`
   line (`INV-MONEY-035`) and R14, and audits under `payment`. No Stripe call.
@@ -3242,7 +3242,7 @@ _Legacy: settles tasks raised before #4317._
     that. Group organiser rows: `INV-PAY-153`.
   - **Refused** (#4492, `paidAnotherWayRefusal`, list and close; 409, no writes,
     stays listed): a failed-later sibling, unless closed
-    beside a `stoppedOnlyToAsk` row its payment can't send; a plan-less superseded row until its
+    beside a row its payment can't send (`stoppedOnlyToAsk`, `toldToPayByBank`); a plan-less superseded row until its
     sizing refund is card-paid; a dead failed-later row a superseded send
     over-filled, or its unreadable charge.
   - A refund inside a closed row's window, recorded later, lists as paid

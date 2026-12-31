@@ -103,7 +103,7 @@ describe("the refund a held row was held for fails too", () => {
       tx.payment.findUniqueOrThrow.mockResolvedValue({ ...(await tx.payment.findUniqueOrThrow()), refundedAmountCents, dashboardRefundAnswers: answers as never[] });
       const [told] = (await tell(tx, [{ stripeRefundId: "re_own", owedOn: [] }])) as FailedLaterCardRefundDebt[];
       const text = String(words(tx)[0]?.lastError);
-      expect(text).toContain(PAID_ANOTHER_WAY_AFTER_ASKING);
+      expect(text).toContain(told?.onlyAsked === "pay-by-bank" ? TOLD_TO_PAY_BY_BANK : PAID_ANOTHER_WAY_AFTER_ASKING);
       expect(text).not.toContain(STILL_SENT_AFTER_ASKING);
       return { told, text, row: { status: "FAILED", lastError: text } };
     };
@@ -112,7 +112,15 @@ describe("the refund a held row was held for fails too", () => {
     expect(last.told).toEqual({ ...ON_HELD, amountCents: 3_000, onlyAsked: "pay-by-bank" });
     expect([stoppedOnlyToAsk(last.row), toldToPayByBank(last.row)]).toEqual([false, true]);
     const roomAgain = await short(last.text, undefined, [], 0);
-    expect([roomAgain.told?.onlyAsked, toldToPayByBank(roomAgain.row), roomAgain.text.split(TOLD_TO_PAY_BY_BANK).length]).toEqual(["pay-by-bank", true, 3]);
+    expect([roomAgain.told?.onlyAsked, toldToPayByBank(roomAgain.row), roomAgain.text.split(TOLD_TO_PAY_BY_BANK).length]).toEqual(["pay-by-bank", true, 2]);
+    // The transfer made so far may be less than what is owed now, so nobody is told not to pay again.
+    expect(roomAgain.text).toContain("Add up what the member has had back");
+    expect(roomAgain.text).not.toMatch(/do not pay again|now holds less/);
+    // A replaced payment's refund closes by bank only whole, so nobody is told to pay part of it.
+    const replaced = heldTx([held({ type: "REFUND_SUPERSEDED_PAYMENT", lastError: `${refundsToCheckSentence(["re_own"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` })]);
+    replaced.payment.findUniqueOrThrow.mockResolvedValue({ ...(await replaced.payment.findUniqueOrThrow()), refundedAmountCents: 17_000 });
+    expect(await tell(replaced, [{ stripeRefundId: "re_own", owedOn: [] }])).toEqual([{ ...ON_HELD, amountCents: 3_000 }]);
+    expect(words(replaced)[0]?.lastError).not.toContain(TOLD_TO_PAY_BY_BANK);
     // Another is still to be answered for: that answer can leave a rest the payment can pay.
     const two = `${refundsToCheckSentence(["re_own", "re_hand"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
     const counts = [refund("re_own"), { ...refund("re_hand", "succeeded", 7), amountCents: 100 }];

@@ -16,7 +16,7 @@ import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 import { answerRecordedOn, answersOnceGiven, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
-import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, deadCardRefundStillOwed, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { claimed, closesByBankForLess, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, deadCardRefundStillOwed, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { closedAfterHold, DO_NOT_PAY_RESENT_AGAIN, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, TOLD_TO_PAY_BY_BANK, type HoldWords } from "@/lib/card-refund-hold-refunds";
@@ -112,7 +112,7 @@ const answerSendsCents = (rows: readonly { sendCents: number }[]): number => row
 /**
  * An answer's plan with why the app will not send a row it puts back in the queue; that row then sends nothing. `owedCents`: what such a row
  * owes as the answer leaves it, which the re-arm is asked for as "Try the card again" asks. `paymentShort`: it is not sent because the
- * payment holds too little, so Paid another way is how it closes.
+ * payment holds too little, so Paid another way is how it closes, where it can (`closesByBankForLess`).
  */
 export type CheckedAnswerPlan = Omit<AnswerPlan, "rows"> & { rows: (AnsweredRow & { reason: string | null; owedCents?: number; paymentShort?: boolean })[] };
 
@@ -141,7 +141,7 @@ export function planCheckedAnswer(debts: DebtsTakenTogether, payment: DeadCardRe
       const row = asLeft(debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!);
       const owed = deadCardRefundStillOwed(after, row.id);
       const reason = rearmRefusal(after, row, { charges, listed, expectedOwedCents: owed.owedCents });
-      const paymentShort = owed.owedCents < owed.ownCents;
+      const paymentShort = owed.owedCents < owed.ownCents && closesByBankForLess(row);
       return { ...outcome, reason, owedCents: owed.owedCents, paymentShort, sendCents: reason === null ? outcome.sendCents : 0 };
     }),
   };

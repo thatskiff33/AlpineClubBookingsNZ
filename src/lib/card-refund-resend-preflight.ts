@@ -2,7 +2,7 @@
 import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "@prisma/client";
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, foreignRefundsSizingSupersededRow, isSizedOnLedger, leftOnItsCharge } from "@/lib/card-refund-dead-row";
+import { closesByBankForLess, DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, foreignRefundsSizingSupersededRow, isSizedOnLedger, leftOnItsCharge } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
@@ -114,9 +114,8 @@ async function heldTooLittleFor(tx: Prisma.TransactionClient, paymentId: string,
   if (!payment) return null;
   const { ownCents, owedCents } = deadCardRefundStillOwed(payment, operationId);
   const row = payment.recoveryOperations.find(({ id }) => id === operationId);
-  if (row && isSizedOnLedger(row) && owedCents > 0) {
-    // A replaced payment's refund closes by bank only for what its charge still holds.
-    const left = leftOnItsCharge(payment, row);
+  if (row && !closesByBankForLess(row) && owedCents > 0) {
+    const left = isSizedOnLedger(row) ? leftOnItsCharge(payment, row) : ownCents;
     return left !== null && owedCents >= left ? null : "see-row";
   }
   return owedCents < ownCents ? { heldCents: owedCents } : null;

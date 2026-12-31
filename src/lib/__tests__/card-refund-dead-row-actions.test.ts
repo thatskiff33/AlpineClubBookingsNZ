@@ -602,7 +602,9 @@ describe("the words a card refund held on a hand-made refund keeps when they are
     // Another hold on top of it says more, and keeps that it was said.
     const again = heldAgainWords(`${asks} Another reason.`, said, ["re_2"]);
     expect([again.split(TOLD_TO_PAY_BY_BANK).length, toldToPayByBank({ status: "FAILED", lastError: again }), only(again)]).toEqual([2, true, false]);
-    expect(toldToPayByBank({ status: "FAILED", lastError: `${said} ${APP_REFUND_HOLD_REASON}` })).toBe(false);
+    const held = `${said} ${APP_REFUND_HOLD_REASON}`;
+    expect(toldToPayByBank({ status: "FAILED", lastError: held })).toBe(false);
+    expect(tryCardAgainRefusal(beside(), { ...row, lastError: held }, owed)).toContain("An officer was told to pay this another way");
   });
 
   it("MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless that charge paid another debt; no other hold changes the figure", () => {

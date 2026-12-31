@@ -29,7 +29,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysPayByBank, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -341,7 +341,7 @@ export function tryCardAgainRefusal(
     return `This payment now holds less than this refund would send to the card, so the card cannot be tried again. ${settle}`;
   }
   // ALP-1242: the payment can have room again since, and that transfer may not be recorded yet.
-  if (toldToPayByBank(operation)) {
+  if (saysPayByBank(operation.lastError)) {
     return `An officer was told to pay this another way, so the card cannot be tried again. ${settle}`;
   }
   const sends = reArmWouldSendCents(operation);
@@ -403,7 +403,21 @@ export function leftOnItsCharge(payment: CardRefundAttributionRow, operation: Re
   return gaveBack.some(({ stripeRefundId }) => others.includes(stripeRefundId)) ? null : sends;
 }
 
-/** The same, only while the row waits for an officer to explain a hand-made refund: what the row, its answers and its bank close all say it owes. */
+/**
+ * What such a row was raised to give back, for an answer to cut: that, and what refunds on its own charge have paid of it since, as an answer
+ * marks those on the plan it writes. The row's whole amount where its charge cannot say.
+ */
+export function askedOfItsCharge(payment: CardRefundAttributionRow, operation: ReArmedRow & { id: string }): number {
+  const left = leftOnItsCharge(payment, operation);
+  if (left === null) return operation.amountCents;
+  let paidSinceCents = 0;
+  attributeRecordedRefunds(payment, (_refund, { id }, _slice, cents) => {
+    if (id === operation.id) paidSinceCents += cents;
+  });
+  return Math.min(operation.amountCents, left + paidSinceCents);
+}
+
+/** `leftOnItsCharge`, only while the row waits for an officer to explain a hand-made refund: what the row, its answers and its bank close all say it owes. */
 export const heldSendCents = (payment: CardRefundAttributionRow, operation: ReArmedRow & { id: string; lastError: string | null }): number | null =>
   heldOnUnexplainedRefund(operation.lastError) ? leftOnItsCharge(payment, operation) : null;
 
@@ -484,6 +498,9 @@ export function failedLaterRefusal(
     ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. If a transfer already made is not in Comments on the member's record, write it there and do not pay it again. Pay only what is short, write that there too, and tell whoever looks after the site."
     : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }
+
+/** ALP-1242: whether Paid another way can close a row for less than it has to send, as its payment holds too little: a superseded intent's closes only whole. */
+export const closesByBankForLess = (operation: Pick<ReArmedRow, "type">): boolean => operation.type !== "REFUND_SUPERSEDED_PAYMENT";
 
 /** What a re-arm's send is read from: the row's stored plan, or a superseded intent's own charge (review S1). */
 export interface ReArmedRow {

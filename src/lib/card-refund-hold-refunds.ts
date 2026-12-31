@@ -176,11 +176,14 @@ export const PAID_ANOTHER_WAY_AFTER_ASKING =
   "The app can't send this card refund, because its payment now holds less than that. In Stuck States, first use Record the Stripe refund if there is one left to record. Then use Paid another way for what the row still shows as owed. If you have already paid the member, record that payment there and do not pay again. If the row says anything else, do what it says.";
 
 /** What such a row says once nothing is left to ask: an officer may be paying it by bank from here, so the app never sends it, even where the payment has room again. */
-export const TOLD_TO_PAY_BY_BANK = "An officer was told to pay what is owed on this another way, so the app does not send it.";
+export const TOLD_TO_PAY_BY_BANK = "An officer is to pay this card refund another way, because its payment held too little for the app to send it. The app does not send it now.";
 
-/** Whether they were: Paid another way then closes it (`failedLaterRefusal`). Not where another hold, or a request Stripe may have answered, says more. */
+/** Whether a row's words say so, whatever else they say since: the card is not tried again. */
+export const saysPayByBank = (lastError: string | null): boolean => lastError?.includes(TOLD_TO_PAY_BY_BANK) ?? false;
+
+/** Whether they do and nothing more: Paid another way then closes it (`failedLaterRefusal`). Not where another hold, or a request Stripe may have answered, says more. */
 export const toldToPayByBank = (row: { status: string; lastError: string | null }): boolean =>
-  row.lastError !== null && row.lastError.includes(TOLD_TO_PAY_BY_BANK) && isUnsentHold(row);
+  saysPayByBank(row.lastError) && isUnsentHold(row);
 
 const isUnsentHold = ({ status, lastError }: { status: string; lastError: string | null }): boolean =>
   status === "FAILED" && heldOnUnexplainedRefund(lastError) && !heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError) && !lastErrorSuggestsStripeMayHaveRefunded(lastError);
@@ -191,7 +194,7 @@ const isUnsentHold = ({ status, lastError }: { status: string; lastError: string
  * words have sent an officer to pay it another way, as both other holds do, or say Stripe may have made it: nothing sends that one again. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
  */
 export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
-  isUnsentHold(row) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) && !row.lastError!.includes(TOLD_TO_PAY_BY_BANK);
+  isUnsentHold(row) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) && !saysPayByBank(row.lastError);
 
 /**
  * A hold's words where an officer's answer leaves the row held, with what the words before them said that still bears on sending it: a hold for

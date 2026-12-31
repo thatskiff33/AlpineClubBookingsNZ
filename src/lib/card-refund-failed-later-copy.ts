@@ -6,9 +6,6 @@ import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, PAID_ANOTHER_WAY_AFTER_ASKING, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STILL_SENT_AFTER_ASKING, STRIPE_MAY_HAVE_REFUNDED_BEFORE, TOLD_TO_PAY_BY_BANK, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE, HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 
-/** What a row the app stopped only to ask about can still do once a refund has failed. */
-export type OnlyAsked = "still-sent" | "payment-short" | "pay-by-bank";
-const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING, "pay-by-bank": `${PAID_ANOTHER_WAY_AFTER_ASKING} ${TOLD_TO_PAY_BY_BANK}` };
 
 /** A decision about one failed-later refund, for the alert after commit. */
 export type FailedLaterCardRefundDebt = {
@@ -66,6 +63,13 @@ const IF_ALREADY_PAID = `${HELD_ROW_ALREADY_PAID_ADVICE} while the app shows an 
 
 /** #5535: the check before paying a card refund that something else may have paid. */
 const ADD_UP_BEFORE_PAYING = "Add up what the member has had back, by card and by bank transfer, and what this booking's other card refunds are still to send, and compare it with what they were due back before paying.";
+
+/** ALP-1242: on a row the app stopped only to ask about and no longer sends. A transfer already made can fall short of what the refund that failed leaves owed. */
+const PAY_WHAT_IS_SHORT_BY_BANK = `${TOLD_TO_PAY_BY_BANK} ${ADD_UP_BEFORE_PAYING} Pay only what they are still short, then use Paid another way in Stuck States for all of this card refund that was paid by bank. If the row says anything else, do what it says.`;
+
+/** What a row the app stopped only to ask about can still do once a refund has failed. */
+export type OnlyAsked = "still-sent" | "payment-short" | "pay-by-bank";
+const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING, "pay-by-bank": PAY_WHAT_IS_SHORT_BY_BANK };
 
 const AFTER_A_PART_CLOSE = "after a part close the figure can include what that close recorded as no longer owed, so check its record before paying.";
 
@@ -135,7 +139,7 @@ export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnL
   const rest = failed.length < toCheck.length ? " Check each of the others in Stripe: one that shows failed there paid nothing either." : "";
   const partClose = before?.includes(AFTER_A_PART_CLOSE) ? ` One of this debt's card refunds was closed "Paid another way": ${AFTER_A_PART_CLOSE}` : "";
   const failure = `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.`;
-  if (onlyAsked) return `${failure} ${ONLY_ASKED_ADVICE[onlyAsked]} (#5535).${whyHeldBefore(before)}`;
+  if (onlyAsked) return `${failure} ${ONLY_ASKED_ADVICE[onlyAsked]} (#5535).${whyHeldBefore(onlyAsked === "pay-by-bank" ? before!.replaceAll(TOLD_TO_PAY_BY_BANK, "") : before)}`;
   const notOffered = sizedOnLedger ? SIZED_ROW_NOT_OFFERED_ADVICE : HELD_ROW_NO_BANK_CLOSE_ADVICE;
   return `${failure}${rest} This card refund still reads as owed. ${OFFICER_MAY_HAVE_PAID} ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
 }

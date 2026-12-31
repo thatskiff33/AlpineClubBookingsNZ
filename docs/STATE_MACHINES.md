@@ -6976,7 +6976,7 @@ DEAD -> SUCCEEDED     ("Paid another way": finance:edit, lock(1), then the
                        Payment row; refused (409) when the owed figure moved,
                        or (#4492) a failed-later row is on the payment
                        (not one that is closed, for a row stopped only to ask
-                       that its payment is too short to send, ALP-1242), a
+                       that its payment is or was too short to send, ALP-1242), a
                        plan-less superseded row's sizing refund has not gone
                        back to the card, or that row's charge was already
                        returned by a superseded card-send with less left than

@@ -119,6 +119,16 @@ describe("answer options refuse with the same plan the writer uses", () => {
     expect(shown.dashboardRefunds![0]).not.toHaveProperty("answerId");
   });
 
+  it("MUTATION: is to be paid by bank where the payment holds too little, but not a replaced payment's refund, which closes only whole (ALP-1242)", () => {
+    const short = (over: object) => {
+      const { debts, payment } = fixture({ lastError: `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`, ...over } as object);
+      Object.assign(payment, { refundedAmountCents: 53_000 });
+      return planCheckedAnswer(debts, payment, { ...given, debtId: null }, recordedAnsweredRefunds(debts, "re_x"));
+    };
+    expect(short({})).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: true }] });
+    expect(short({ type: "REFUND_SUPERSEDED_PAYMENT" })).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: false }] });
+  });
+
   it("MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)", async () => {
     const charge = { paymentId: "pay-1", amountCents: 8_000, refundedAmountCents: 2_000 };
     const { row, payment, debts } = fixture({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", paymentTransaction: charge, lastError: `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` } as object);

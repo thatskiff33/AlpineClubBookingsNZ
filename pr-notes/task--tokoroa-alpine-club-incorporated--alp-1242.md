@@ -69,7 +69,7 @@ Each guard below was removed once at `ae94651289` or `eaa43f0453`, the first tes
 - held again forgets the beyond-debts hold: "MUTATION: held first on a second $80.00 by hand for A, which sends officers to pay B by bank: goodwill of both"
 - refused send keeps saying still sent: "MUTATION: a row stopped only to ask, which the app then cannot send, stops saying the app still sends it; no o"
 
-Added by the lane's review of `f301a92e8f`, each removed once on the commit that added it. The unit test is named first, then the PostgreSQL case where one turned red too.
+Added for the lane's review of `f301a92e8f`. Each was removed once and its unit test, named first, seen red; the PostgreSQL case is named where one turned red too.
 
 - bank close never offered where the payment is short: "MUTATION: beside a failed refund, Paid another way closes one the payment holds too little to send, once that "; PostgreSQL: "MUTATION: goodwill of $50.00 where the card payment has only $30.00 left for B's $60.00: it cannot be sent, th"
 - open failed refund ignored: "MUTATION: beside a failed refund, Paid another way closes one the payment holds too little to send, once that "; PostgreSQL: "MUTATION: the same while A's failed $80.00 has still to go back: the row says to settle that first, and then P"
@@ -84,11 +84,15 @@ Added by the lane's review of `f301a92e8f`, each removed once on the commit that
 - figure lowered on any row: "MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless tha"
 - charge that gave money back by bank: "MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless tha"; PostgreSQL: "MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither a"
 - charge refund counted to another row: "MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless tha"
+- short charge still sent on goodwill: "MUTATION: refused beside a hand-made refund nobody has explained, while it still owes more than its charge hol"; PostgreSQL: "MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither a"
 - cut from the whole amount: "MUTATION: one whose charge gave back $20.00 before it was raised is cut from the $60.00 left, unless that paid"; PostgreSQL: "MUTATION: the row reads $500.00 owed, not $600.00, and offers goodwill for $500.00 and the rest for $450.00"
+- cents paid on its own charge since counted twice: "MUTATION: one repaid $50.00 on its own charge is cut from its $80.00, which that charge has given back part of"; PostgreSQL: "the charge is emptied while the rest is queued: the runner leaves it owed instead of closing it"
+- replaced payment told to be paid by bank in part, by an answer: "MUTATION: is to be paid by bank where the payment holds too little, but not a replaced payment's refund, which"
+- replaced payment told to be paid by bank in part, by a failure: "MUTATION: where the payment now holds less than such a row, tells of Paid another way for what it holds, not t"
+- told-to-pay mark forgotten beside another hold: "MUTATION: once an officer was told to pay one by bank, that is how it closes, and the card is never tried agai"
 - re-armed for what is sent, not owed: "MUTATION: puts a row back for what it owes, and tells the officer what the app sends (ALP-1242)"
+- dialog names the whole amount: "MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)"; PostgreSQL: "MUTATION: the row reads $500.00 owed, not $600.00, and offers goodwill for $500.00 and the rest for $450.00"
 - email promises what the payment lacks: "MUTATION: promises no money the payment no longer holds: it names Paid another way for what is left, on each a"; PostgreSQL: "MUTATION: goodwill of $50.00 where the card payment has only $30.00 left for B's $60.00: it cannot be sent, th"
 - email promises a charge that paid another debt: "MUTATION: a replaced payment's refund whose charge paid another debt is promised no money: the row says what t"; PostgreSQL: "MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither a"
 - email sends an officer to an unlisted row: "MUTATION: where the payment has nothing left for it, Stuck States does not list it, so it says who can close i"; PostgreSQL: "the payment was refunded in full by hand: the words name who can close the card refund, which Stuck States doe"
 - answered refund listed to check: "MUTATION: with one of two hand-made refunds answered, asks about the other and does not say to check the answe"
-- short charge still sent on goodwill: "MUTATION: refused beside a hand-made refund nobody has explained, while it still owes more than its charge hol"; PostgreSQL: "MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither a"
-- dialog names the whole amount: "MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)"; PostgreSQL: "MUTATION: the row reads $500.00 owed, not $600.00, and offers goodwill for $500.00 and the rest for $450.00"
