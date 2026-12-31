@@ -24,7 +24,7 @@ export const BACK_POST_REFUSALS = [
   "GROUP_SHARES_DO_NOT_RECONCILE",
   /** A card refund has no refund row, and Stripe's stored records do not prove it to the cent (#4521). */
   "LEGACY_REFUND_UNPROVEN",
-  /** Stripe's records prove it, but recording it would have a nightly job raise a Xero note or a late-capture record (#4521). */
+  /** Stripe's records prove it, but recording it would have the app ask for a new Xero refund note or a late-capture record (#4521). */
   "LEGACY_REFUND_STARTS_WORK",
   /** A figure the owner's acknowledgement file signed off has since moved (#4521). */
   "ACKNOWLEDGEMENT_STALE",

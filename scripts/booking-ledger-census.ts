@@ -153,7 +153,7 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
     out.push(`  STALE: ${entry.bookingId}  ${entry.identity ?? entry.class}  signed off at ${money(entry.cents)}, now ${entry.foundCents.map(money).join(" / ")} — still holds the gate`);
   }
   // A booking with no lines yet has no finding to match: its entry waits for the back-post (#4521).
-  const noLines = new Set(report.coverage.NO_LINES);
+  const noLines = new Set([...report.coverage.NO_LINES, ...report.coverage.GROUP_SETTLEMENT_UNPOSTABLE]);
   for (const entry of acknowledged.unmatched) {
     const next = noLines.has(entry.bookingId) ? "the booking has no lines yet; run the back-post with this file first" : "remove it from the file";
     out.push(`  UNMATCHED: ${entry.bookingId}  ${entry.identity ?? entry.class}  ${money(entry.cents)} matches no finding — holds the gate; ${next}`);

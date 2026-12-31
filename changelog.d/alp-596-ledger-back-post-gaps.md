@@ -2,8 +2,9 @@
   records, and reads the owner's acknowledgement file (#4521).** A payment from
   before the app kept a row per card charge gets its missing row. A card refund
   the app has no row for is recorded from Stripe's own stored records, or the
-  booking is listed and nothing is posted for it. A refund whose record would
-  make the nightly job ask Xero for a new refund note is listed too. `--acknowledged <file>` takes
+  booking is listed and nothing is posted for it. A refund is listed too
+  where recording it would have the app ask for a new Xero refund note, now or
+  once the booking has a Xero invoice. `--acknowledged <file>` takes
   the same file as `booking-ledger:census`. In both commands, an entry that
   matches nothing any more now fails the check until it is removed. No money
   moves, and nothing is sent to Stripe or Xero. Two parts of the app adding the

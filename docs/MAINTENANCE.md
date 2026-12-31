@@ -3070,7 +3070,7 @@ figure moved after it was signed off, so it is listed, the finding still holds,
 and the gate stays closed until somebody looks again. An entry matching nothing
 is listed as unmatched and holds the gate too (#4521): what was signed off is no
 longer there, so take that line out of the file — unless the booking has no
-lines yet (`NO_LINES`), whose entry only the back-post can use: run that first,
+lines yet (`NO_LINES` or `GROUP_SETTLEMENT_UNPOSTABLE`), whose entry only the back-post can use: run that first,
 with the same file. If the database predates the ledger table, the command
 says so and stops.
 
@@ -3309,7 +3309,7 @@ it cannot post — then one line per booking that posts or cannot:
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
   from before the refund, and re-run; if it is still listed, an officer looks at
   the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
-  (#4521) — Stripe's records prove the refund, but recording it would have a
+  (#4521) — Stripe's records prove the refund, but recording it would have the
   app raise something new: a Xero refund note paid from the Stripe account
   (tonight, on an officer's answer about a voided note, or once the booking has a
   Xero invoice), or a late capture's record. For a note, "column" is what would

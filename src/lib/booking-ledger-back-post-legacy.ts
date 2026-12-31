@@ -16,7 +16,7 @@ import "server-only";
  * its own balance-transaction evidence (`StripeBalanceTransactionEvidence`),
  * under its own Stripe id, and only when together they come to the unexplained
  * total to the cent. Anything less refuses the booking, and so does a record
- * that would have a nightly job raise something new (`legacyRefundFollowOn`).
+ * that would have the app ask for something new (`legacyRefundFollowOn`).
  *
  * Runs inside the back-post's per-booking transaction, under its locks, so a dry
  * run rolls all of it back.
@@ -126,15 +126,15 @@ export function planLegacyCardRefunds(input: {
     refunds.push({ stripeRefundId: row.stripeRefundId, amountCents, charge, currency: row.currency, stripeCreatedAt: row.stripeCreatedAt });
   }
 
-  // Stored records are only ever added to, so one already in the way stays in the way however many more are fetched.
-  const moreCouldHelp = problems.length === 0;
   const provenCents = refunds.reduce((sum, refund) => sum + refund.amountCents, 0);
   for (const charge of input.charges) {
     const onCharge = refunds.filter((refund) => refund.charge === charge).reduce((sum, refund) => sum + refund.amountCents, 0);
     if (onCharge > charge.unexplainedCents) problems.push(`the refunds on ${charge.paymentIntentId} are more than its refunded total leaves unexplained`);
   }
-  if (problems.length === 0 && provenCents === unexplainedCents) return { kind: "record", refunds };
-  if (refunds.length === 0 && problems.length === 0) problems.push("no stored Stripe record of a refund");
+  // Stored records are only ever added to, so one already in the way stays in the way however many more are fetched.
+  const moreCouldHelp = problems.length === 0;
+  if (moreCouldHelp && provenCents === unexplainedCents) return { kind: "record", refunds };
+  if (refunds.length === 0 && moreCouldHelp) problems.push("no stored Stripe record of a refund");
   else if (provenCents !== unexplainedCents) problems.push("the stored Stripe refunds do not come to it");
   return {
     kind: "unproven",

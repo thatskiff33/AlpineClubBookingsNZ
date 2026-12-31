@@ -116,6 +116,7 @@ describe("a card refund with no refund row", () => {
     // The seeding put the whole refund on the first charge; Stripe took it off the second.
     const charges = [charge, { paymentTransactionId: "tx_2", paymentIntentId: "pi_2", unexplainedCents: 0 }];
     expect(detail(plan([took("a", 10_000, { paymentIntentId: "pi_2" })], { charges }))).toContain("an officer compares the payment with Stripe");
+    expect(detail(plan([took("a", 4_000, { paymentIntentId: "pi_2" })], { charges }))).toContain("an officer compares the payment with Stripe");
     for (const stuck of [took("a", 6_000, { currency: "aud" }), { ...took("a", 0), amountCents: 6_000 }]) {
       expect(detail(plan([stuck]))).toContain("an officer compares the payment with Stripe");
     }
