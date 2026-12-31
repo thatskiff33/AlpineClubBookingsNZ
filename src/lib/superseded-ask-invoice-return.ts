@@ -49,11 +49,11 @@ import {
   SUPPLEMENTARY_INVOICE_MOVED_UNPAID_KEY,
   SUPPLEMENTARY_INVOICE_PARKED_FROM_KEY,
   SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY,
+  supplementaryInvoicesTakenBackFromWhere,
   supplementaryInvoicesMovedOffIntentWhere,
 } from "@/lib/supplementary-invoice-parked-from";
 import { asRecord, readString } from "@/lib/xero-json";
 import { lockSupplementaryInvoiceAnchor } from "@/lib/xero-supplementary-invoice-enqueue";
-import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 /** Return this captured intent's moved, still-waiting invoices to it. Answers how many moved back. */
 export async function returnMovedInvoicesToCapturedIntent(paymentIntentId: string): Promise<number> {
@@ -120,11 +120,7 @@ export async function returnMovedInvoicesToCapturedIntent(paymentIntentId: strin
  */
 export async function alertTakenBackInvoicesPaidAgain(paymentIntentId: string): Promise<number> {
   const takenBack = await prisma.xeroSyncOperation.findMany({
-    where: {
-      ...SUPPLEMENTARY_INVOICE_CREATE_WHERE,
-      status: { not: "CANCELLED" },
-      requestPayload: { path: [SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY], equals: paymentIntentId },
-    },
+    where: supplementaryInvoicesTakenBackFromWhere(paymentIntentId),
     select: { id: true, localId: true, requestPayload: true },
   });
   for (const operation of takenBack) {

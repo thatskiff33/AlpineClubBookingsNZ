@@ -9,10 +9,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { gapShareLessCreditRelease, gapShareOfCapture, readOtherInvoicesClaim, type GapShareCapture } from "@/lib/additional-capture-gap-share";
+import { SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY } from "@/lib/supplementary-invoice-parked-from";
 
 const RELEASE = "credit_released_outside_app";
 const capture = (over: Partial<GapShareCapture> = {}): GapShareCapture => ({ amountCents: 7_000, carriedAskCents: 5_000, reason: null, bookingCancelled: false, ...over });
-const NONE = { namedCents: 0, unlinkedCents: 0, waitingOnIntentIds: [] };
+const NONE = { namedCents: 0, unlinkedCents: 0, stillToComeCents: 0, waitingOnIntentIds: [] };
 const share = (over: Partial<Parameters<typeof gapShareOfCapture>[0]> = {}) =>
   gapShareOfCapture({ capture: capture(), changeId: "mod_later", gapBillsChange: false, claim: NONE, ...over });
 
@@ -61,6 +62,10 @@ describe("gapShareLessCreditRelease", () => {
     expect(gapShareLessCreditRelease(five, capture(), 5_000)).toEqual({ gapMayTakeCents: 0, heldForGap: false });
   });
 
+  it("takes it out of the first invoice's limit too, where there is one", () => {
+    expect(gapShareLessCreditRelease({ ...five, gapMayTakeCents: 6_000, primaryMayTakeCents: 5_000 }, capture(), 2_000)).toEqual({ gapMayTakeCents: 4_000, heldForGap: true, primaryMayTakeCents: 3_000 });
+  });
+
   it("MUTATION: a release request's own money was never carried, so it stays out of the sum", () => {
     expect(gapShareLessCreditRelease(five, capture({ reason: RELEASE }), 2_000)).toEqual({ gapMayTakeCents: 5_000, heldForGap: true });
     expect(gapShareLessCreditRelease(five, capture({ reason: RELEASE }), 3_000)).toEqual({ gapMayTakeCents: 4_000, heldForGap: true });
@@ -92,6 +97,12 @@ describe("readOtherInvoicesClaim", () => {
     vi.clearAllMocks();
     rows = [];
     requests = [request("pi_earlier", "FAILED", "mod_other"), request("pi_capture", "SUCCEEDED", "mod_later"), request("pi_next", "PENDING", "mod_next")];
+  });
+
+  it("reserves a change paid twice for the taken-back alert, not the first invoice", async () => {
+    requests[0] = request("pi_earlier", "SUCCEEDED", "mod_other");
+    rows = [invoice({ payload: { paymentIntentId: "pi_earlier", [SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY]: "pi_capture" } })];
+    expect(await claim()).toEqual({ ...NONE, namedCents: 2_000 });
   });
 
   it("counts an invoice naming the capture as linked, paid or not", async () => {
@@ -140,6 +151,16 @@ describe("readOtherInvoicesClaim", () => {
     expect(await claim()).toMatchObject({ namedCents: 2_000, unlinkedCents: 0 });
   });
 
+  it("MUTATION: a retired invoice claims its cents, but is never still to come: only its own request's capture revives it", async () => {
+    for (const lastErrorCode of ["STALE_WAITING_PAYMENT", "STALE_WAITING_PAYMENT_CAPTURED"]) {
+      rows = [{ ...invoice({ status: "CANCELLED", payload: { paymentIntentId: "pi_earlier" } }), lastErrorCode }];
+      expect(await claim()).toEqual({ ...NONE, unlinkedCents: 2_000 });
+    }
+    // Naming this capture, it is the one this capture's release revives.
+    rows = [invoice({ status: "CANCELLED", payload: { paymentIntentId: "pi_capture" } })];
+    expect(await claim()).toEqual({ ...NONE, namedCents: 2_000 });
+  });
+
   it("MUTATION: answers null where an invoice it must count has no readable figure", async () => {
     rows = [{ ...invoice(), requestPayload: { bookingId: "booking_1", recordPayment: false } }];
     expect(await claim()).toBeNull();
@@ -151,7 +172,7 @@ describe("readOtherInvoicesClaim", () => {
       invoice({ localId: "mod_second", status: "WAITING_PAYMENT", payload: { paymentIntentId: "pi_capture" } }),
       invoice({ localId: "mod_third", payload: { recordPayment: false } }),
     ];
-    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 4_000, waitingOnIntentIds: ["pi_earlier"] });
+    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 4_000, stillToComeCents: 2_000, waitingOnIntentIds: ["pi_earlier"] });
   });
 
   it("asks only for live invoices of the booking and those retired while they waited", async () => {

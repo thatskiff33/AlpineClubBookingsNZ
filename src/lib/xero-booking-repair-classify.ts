@@ -2341,6 +2341,6 @@ export function classifyBookingContext(
     }
   }
 
-  if (payment) addUnrecordedAdditionalCaptureFindings({ findings, actionMap, booking, paymentId: payment.id, captures: capturedPaymentTransactions, evidence: context.additionalCaptureReceipts }); // #3953
+  if (payment) addUnrecordedAdditionalCaptureFindings({ findings, actionMap, booking, paymentId: payment.id, paymentSource: payment.source, captures: capturedPaymentTransactions, evidence: context.additionalCaptureReceipts }); // #3953
   return buildBookingSummary(context, findings, actionMap);
 }

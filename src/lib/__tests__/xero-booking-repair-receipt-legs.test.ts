@@ -16,7 +16,7 @@ import {
 } from "@/lib/xero-booking-repair-additional-capture";
 import type { KeptChangeCaptureRepairEvidence } from "@/lib/xero-booking-repair-kept-change-evidence";
 import { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
-import type { XeroOperationRecord } from "@/lib/xero-booking-repair-types";
+import type { BookingXeroRepairAction, XeroOperationRecord } from "@/lib/xero-booking-repair-types";
 
 // One capture of 9000 cents, planned across two invoices.
 const CAPTURE_ID = "ptx_capture";
@@ -76,7 +76,7 @@ const link = (invoiceId: string, leg: number) => ({ metadata: { invoiceId, leg }
 
 type Finding = { code: string; severity: string; summary: string; safeToAutoApply: boolean };
 
-function changeCaptureFindings(operations: XeroOperationRecord[], links: { metadata: unknown }[], partlyRecordedCents = 0): Finding[] {
+function changeCaptureFindings(operations: XeroOperationRecord[], links: { metadata: unknown }[], partlyRecordedCents = 0, paymentSource: string | null = "STRIPE", actionMap: Map<string, BookingXeroRepairAction> = new Map()): Finding[] {
   const findings: Finding[] = [];
   const evidence: AdditionalCaptureReceiptEvidence = {
     operationsByTransactionId: new Map([[CAPTURE_ID, operations]]),
@@ -89,9 +89,10 @@ function changeCaptureFindings(operations: XeroOperationRecord[], links: { metad
   } as unknown as AdditionalCaptureReceiptEvidence;
   addUnrecordedAdditionalCaptureFindings({
     findings: findings as never,
-    actionMap: new Map(),
+    actionMap,
     booking: { id: "booking_1", status: "CONFIRMED" },
     paymentId: "payment_1",
+    paymentSource,
     captures: [{ id: CAPTURE_ID, kind: "ADDITIONAL", stripePaymentIntentId: "pi_change", amountCents: 9000 }],
     evidence,
   });
@@ -178,5 +179,32 @@ describe("repair: a change capture other writers record part of, with no receipt
     const [whole] = changeCaptureFindings([], []);
     expect(whole?.summary).toContain("no Xero invoice records that payment");
     expect(whole).not.toMatchObject({ details: { alreadyRecordedCents: expect.anything() } });
+  });
+});
+
+describe("repair: a card payment on a booking since paid by internet banking (ALP-1370)", () => {
+  const run = (paymentSource: string | null) => {
+    const actions = new Map<string, BookingXeroRepairAction>();
+    return { findings: changeCaptureFindings([], [], 2000, paymentSource, actions), actions: [...actions.values()] };
+  };
+
+  it("MUTATION: is listed for recording by hand, with no action the app would only refuse", () => {
+    const { findings, actions } = run("INTERNET_BANKING");
+    expect(findings).toEqual([
+      expect.objectContaining({
+        code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO",
+        severity: "manual_review",
+        safeToAutoApply: false,
+        summary: expect.stringMatching(/internet banking.*by hand/),
+        details: expect.objectContaining({ capturedCents: 9000, alreadyRecordedCents: 2000 }),
+      }),
+    ]);
+    expect(actions).toEqual([expect.objectContaining({ type: "MARK_MANUAL_REVIEW", safeToAutoApply: false })]);
+  });
+
+  it("on a card booking still offers the receipt", () => {
+    const { findings, actions } = run("STRIPE");
+    expect(findings).toEqual([expect.objectContaining({ severity: "critical", safeToAutoApply: true })]);
+    expect(actions).toEqual([expect.objectContaining({ type: "QUEUE_ADDITIONAL_CAPTURE_RECEIPT" })]);
   });
 });
