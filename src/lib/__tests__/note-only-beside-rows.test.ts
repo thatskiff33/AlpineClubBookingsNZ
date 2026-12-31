@@ -14,7 +14,7 @@ const failed = vi.hoisted(() => ({ readFailedLaterCardRefunds: vi.fn() }));
 vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => failed);
 
 import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { readNoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
+import { readNoteOnlyBesideRows, readRefundNotesBesideFailures } from "@/lib/xero-inbound/note-only-beside-rows";
 
 const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
 const note = (id: string, cents: number | null, since: Date | null) => ({ linkedNoteId: id as string | null, number: `CN-${id}`, cents, since, raisedByApp: true });
@@ -24,7 +24,7 @@ let status: "PAID" | "CANCELLED";
 let tasks: Array<{ kind: string; occurrenceKey: string; amountCents: number; createdAt: Date }>;
 let openCents: number;
 let credits: Array<{ amountCents: number; createdAt: Date }>;
-let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number }>; secondRefundCountedAt?: string }>;
+let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number; countedCents?: number }>; secondRefundCountedAt?: string }>;
 let requests: Array<{ id: string; status: string }>;
 let checkTasks: Array<{ id: string; status: string }>;
 
@@ -61,7 +61,7 @@ beforeEach(() => {
   checkTasks = [];
   cardNotes = [];
   fallenNotes = [];
-  failed.readFailedLaterCardRefunds.mockResolvedValue([]);
+  failed.readFailedLaterCardRefunds.mockReset().mockResolvedValue([]);
   unnamed([]);
 });
 
@@ -200,6 +200,34 @@ describe("beside a card refund Stripe failed later", () => {
     cardNotes = [{ cardRefundId: null, cents: 4_000 }, { cardRefundId: "re_other", cents: 5_000 }];
     unnamed([typed]);
     await expect(read()).resolves.toEqual({ provedCents: 8_000, unclearCents: 5_000, heldCents: 5_000 });
+  });
+});
+
+describe("the notes that may be refunds of their own, for the officer's list", () => {
+  const listed = async () => (await readRefundNotesBesideFailures(tx, { bookingId: "booking-1", paymentId: "payment-1" })).map(({ linkedNoteId, answer, countedCents }) => [linkedNoteId, answer, countedCents]);
+
+  it("MUTATION: leaves out a failed card refund's own note and one called the same refund, and keeps the rest", async () => {
+    failed.readFailedLaterCardRefunds.mockResolvedValue([{ paymentId: "payment-1", stripeRefundId: "re_1", amountCents: 5_000, madeAt: day(1) }]);
+    askedAbout("same", 20_000, "APPROVED");
+    unnamed([note("its", 5_000, day(3)), note("same", 20_000, day(11)), note("other", 7_000, day(2)), { ...note("by-hand", 6_000, day(2)), linkedNoteId: null }]);
+    await expect(listed()).resolves.toEqual([["other", null, 0], [null, null, 0]]);
+  });
+
+  it("MUTATION: says what every answer about one note has counted of it, whichever question it was asked by", async () => {
+    asked = [
+      { refundRequestId: null, manualRefundTaskId: "task-1", notes: [{ creditNoteId: "a", cents: 20_000, countedCents: 12_000 }], secondRefundCountedAt: "2026-05-20T00:00:00.000Z" },
+      { refundRequestId: null, manualRefundTaskId: "task-2", notes: [{ creditNoteId: "a", cents: 20_000 }] },
+      { refundRequestId: null, manualRefundTaskId: "task-3", notes: [{ creditNoteId: "a", cents: 20_000, countedCents: 8_000 }], secondRefundCountedAt: "2026-05-21T00:00:00.000Z" },
+    ];
+    checkTasks = [{ id: "task-2", status: "OPEN" }];
+    unnamed([note("a", 20_000, day(11))]);
+    await expect(listed()).resolves.toEqual([["a", "second", 20_000]]);
+  });
+
+  it("reads nothing more where no note is on record", async () => {
+    unnamed([]);
+    await expect(listed()).resolves.toEqual([]);
+    expect(failed.readFailedLaterCardRefunds).not.toHaveBeenCalled();
   });
 });
 
