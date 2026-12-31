@@ -12,7 +12,7 @@ vi.mock("@/lib/financial-year-server", async (importOriginal) => {
   };
 });
 // #4519: the charge rows a change holds, and the family cash it takes back out.
-const charges = vi.hoisted(() => ({ hold: vi.fn(async (..._args: unknown[]) => ["charge-1"]), takeBack: vi.fn(async (..._args: unknown[]) => undefined) }));
+const charges = vi.hoisted(() => ({ hold: vi.fn<(...args: unknown[]) => Promise<string[]>>(async () => ["charge-1"]), takeBack: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined) }));
 vi.mock("@/lib/subscription-journal-postings", () => ({ lockSeasonChargesOfMembers: charges.hold, reverseUnsettledSubscriptionReceipts: charges.takeBack }));
 vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({
