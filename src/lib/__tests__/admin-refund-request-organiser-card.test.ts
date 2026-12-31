@@ -341,7 +341,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
 
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe("This refund request has already been reviewed");
-    expect(mocks.lockedRefundRequestFindUnique).toHaveBeenCalledWith({ where: { id: "refund_1" }, select: { status: true } });
+    expect(mocks.lockedRefundRequestFindUnique).toHaveBeenCalledWith({ where: { id: "refund_1" }, select: { status: true, requestedAmountCents: true } });
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockedRefundRequestFindUnique.mock.invocationCallOrder[0]!);
     expect(mocks.organiserCardAppealCap).not.toHaveBeenCalled();
     expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();

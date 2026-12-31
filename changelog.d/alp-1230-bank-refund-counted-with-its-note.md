@@ -1,0 +1,13 @@
+- **A cancelled booking paid by bank transfer no longer gives back more than was paid (ALP-1230).**
+  It happened when one refund was known only from its Xero credit note and a later booking change gave
+  back the rest. A member who paid $400 had $360 refunded, then a change gave back the last $40. If they
+  cancelled before the $40's own credit note was made, they got the $40 again. The app now adds the two
+  refunds, so it shows $400 refunded and gives nothing more.
+
+  **What changes for officers:** where the app can't tell whether a credit note typed into Xero is for a
+  refund already made or for a second one, it no longer pays and stays silent. It puts that part of the
+  refund on hold, emails everyone who can edit finance, and lists it on
+  [Refunds & Credits](../docs/guides/refund-requests.md#answer-a-refund-on-hold) with two answers: "Same
+  refund", which pays it, or "Second refund", which pays nothing. The member is told it is on hold while
+  the club checks, and gets the answer by email. Where an officer already pays the refund by hand, the
+  refund task says what to check first.

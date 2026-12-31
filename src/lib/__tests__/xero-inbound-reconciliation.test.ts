@@ -123,6 +123,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // Promo arithmetic is exercised against PostgreSQL in cancelled-booking-promo-release.realdb.test.ts.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/promo", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/promo")),
   releaseBookingPromoRedemptions: mocks.releaseBookingPromoRedemptions,

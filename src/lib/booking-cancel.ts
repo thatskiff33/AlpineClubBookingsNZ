@@ -1735,7 +1735,7 @@ async function claimPaidCancellation(
     const supersededHeldBack = await readSupersededCaptureHeldBack(tx, payment.id);
     // ALP-1230 (`INV-PAY-195`): before the fold, which puts what only a credit note records onto the rows, where a clear
     // refund would then look like one the note may repeat.
-    const heldRefund = await readHeldBankRefund(tx, payment.id, { officerPays: disposition.manualDisposition });
+    const heldRefund = await readHeldBankRefund(tx, payment, { officerPays: disposition.manualDisposition });
     await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction);
     const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents } =
       await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack, heldRefund });

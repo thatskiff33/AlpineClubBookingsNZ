@@ -11344,6 +11344,23 @@ against the matrix. No advisory key is added, and no order changes
   above the receipts. Its readers of a booking's CANCELLED events do not leave
   the new reason out until the new version answers. An old server's own later
   task, sized without the refund, stands and is not re-sized.
+- **A bank transfer refund held for an officer's check** (ALP-1230,
+  `INV-PAY-195`). No key, order or row lock is added (`INV-LOCK-001` to
+  `INV-LOCK-003`). The paid cancel files or raises the held `RefundRequest` and
+  its marker in its claim, under `lock(1)`, the lodge and member credit keys and
+  the `Payment` row it holds; an edit does in `applyPaymentAdjustments`, under
+  the door's `lock(1)`. So one request waits at a time, and its number is the
+  count of those before it. The approval is any request's, and re-reads the held
+  amount under its locks: one a cancel raised meanwhile answers 409. The decline
+  of a held request, unlike an appeal's, takes `lock(1)`, the booking row and the
+  `Payment` row, in the approval's order, claims the request, then counts the
+  notes still live: on a live booking the total is decided again, on a cancelled
+  one it is folded onto the rows. A lost claim writes neither. A note's sync takes the `Payment` row
+  and a hand-back's close `lock(1)` first, so each is seen whole. The email goes after
+  the commit by the marker's own claim (`owed-marker-alerts.ts`). While a deploy
+  runs both versions, an old server's cancel can still give an unclear refund,
+  its decline of a held request counts nothing on the payment, and its appeal page
+  calls the request an appeal.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

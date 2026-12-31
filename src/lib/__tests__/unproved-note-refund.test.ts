@@ -43,20 +43,20 @@ beforeEach(() => {
 
 describe("how much is held", () => {
   it("MUTATION: what the notes may have given back, and no more than is left", async () => {
-    await expect(readHeldBankRefund(tx, "payment-1")).resolves.toMatchObject({ heldCents: 20_000, memberId: "member-1" });
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 20_000, memberId: "member-1" });
     payment.refundedAmountCents = 35_000;
-    await expect(readHeldBankRefund(tx, "payment-1")).resolves.toMatchObject({ heldCents: 5_000 });
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 5_000 });
   });
 
   it("MUTATION: never less than a waiting request promises, even once its note is gone", async () => {
     m.beside.mockResolvedValue({ unclear: [], refundRaisedAt: null });
     waiting = { id: "held_booking-1_1", requestedAmountCents: 10_000 };
-    await expect(readHeldBankRefund(tx, "payment-1")).resolves.toMatchObject({ heldCents: 10_000, waiting: { requestId: "held_booking-1_1", cents: 10_000 } });
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 10_000, waiting: { requestId: "held_booking-1_1", cents: 10_000 } });
   });
 
   it("MUTATION: nothing for a note answered as the same refund", async () => {
     m.beside.mockResolvedValue({ unclear: [{ ...NOTE, answer: "same" }], refundRaisedAt: null });
-    await expect(readHeldBankRefund(tx, "payment-1")).resolves.toBeNull();
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toBeNull();
   });
 
   it.each([
@@ -65,7 +65,7 @@ describe("how much is held", () => {
     ["a refund an officer pays anyway", () => {}, { officerPays: true }],
   ])("MUTATION: holds nothing on %s, and names the notes for its task", async (_name, arrange, options) => {
     arrange();
-    await expect(readHeldBankRefund(tx, "payment-1", options)).resolves.toMatchObject({ heldCents: 0, memberId: null, notes: [NOTE] });
+    await expect(readHeldBankRefund(tx, payment as never, options)).resolves.toMatchObject({ heldCents: 0, memberId: null, notes: [NOTE] });
   });
 
   it.each([
@@ -74,7 +74,7 @@ describe("how much is held", () => {
     ["a payment with nothing left", () => { payment.refundedAmountCents = 40_000; }],
   ])("answers nothing for %s", async (_name, arrange) => {
     arrange();
-    await expect(readHeldBankRefund(tx, "payment-1")).resolves.toBeNull();
+    await expect(readHeldBankRefund(tx, payment as never)).resolves.toBeNull();
   });
 });
 

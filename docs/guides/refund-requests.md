@@ -181,6 +181,44 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
 3. The settlement shows how much went **to card** versus **as credit**, including
    any restored prior credit.
 
+### Answer a refund on hold
+
+Sometimes the app can't tell whether a member has already had a refund. A
+booking change gives a member $200 back by bank transfer. Later, someone types a
+$200 credit note for that member straight into Xero, without saying what it is
+for. It may be the paperwork for the $200 already paid, or for a second $200.
+
+If the member then cancels, or changes the booking again, the app pays what it is
+sure of and puts the rest **on hold**. It emails everyone who can edit finance,
+once, and lists a **refund on hold** on this page, with the amount, the credit
+note's number, the day the app first saw it and the day the earlier refund was
+raised. The member is told the amount is on hold while the club checks, and that
+the club will let them know. They asked for nothing, so it is not an appeal.
+
+1. Check the club's bank account for refunds to that member.
+2. Give one of the two answers. Each asks you to confirm and whether to email the
+   member.
+   - **Same refund: pay $200.00** if the bank shows one refund. The amount goes on
+     the refund list on **Admin → Finance → Payments**. Send it, then mark it paid
+     there. It is always the whole amount on hold.
+   - **Second refund: pay nothing** if the bank shows two. The credit note is
+     counted as a refund the member already has, so it can't be asked for again.
+     You can't undo this in the app, so check the bank first.
+
+If the booking is cancelled while a refund from an earlier change is on hold, the
+cancellation's part is added to the same request. If that happens while you have
+the page open, the app refuses the old amount: reload and answer again. If the
+credit note has been voided in Xero since, the page says so.
+
+Where an officer pays the refund anyway (an organisation's booking, a booking the
+group organiser paid for by bank transfer, or a cash payment that is cancelled),
+nothing is put on hold. The refund task says **CHECK FIRST** and names the credit
+note. If a second refund has already gone, dismiss the task.
+
+The app never holds a refund when it is sure: there is no credit note, the credit
+note is older than every other refund on the booking, or it is the one the app
+made itself.
+
 ### Approve or reject a credit adjustment
 
 1. On a pending manual credit approval, click **Approve** or **Reject**. If *you*

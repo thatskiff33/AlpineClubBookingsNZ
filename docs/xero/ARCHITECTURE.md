@@ -2268,6 +2268,19 @@ Otherwise the alert is a real shortfall in Xero: usually a refund whose note
 was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
+**A refund only its note records, beside one on the rows (ALP-1230,
+`INV-PAY-195`).** Every writer of a bank transfer's refunded total adds the two
+(`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
+and an edit's $40 paid back are $400, whether or not the edit's own note is in
+Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
+recorded after a refund on the rows may be that refund's paperwork, so its cents
+come off what the links count until an officer answers the held refund request.
+The payment's own live refund note now opens the recount and the audit
+(`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
+while a held refund waits, while an edit's own note can still be raised
+(`editNoteMayStillBeRaised`), or where the note left out is itself that refund's
+paperwork.
+
 **A refund request's own note, voided (#4195).** The same void rule holds for
 a refund request's own note (`REFUND_REQUEST_CREDIT_NOTE`, `INV-PAY-118`). The
 inbound sync writes its voided mirror inactive; it never names the pointer, so

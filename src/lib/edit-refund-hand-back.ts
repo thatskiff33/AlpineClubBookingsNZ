@@ -3,6 +3,7 @@ import { postHandBackObligation, type BookingJournalContext } from "@/lib/member
 import {
   ManualRefundTaskKind,
   type Payment,
+  type PaymentSource,
   type Prisma,
   type PrismaClient,
 } from "@prisma/client";
@@ -150,7 +151,7 @@ export async function raiseEditRefundHandBackIfOwed(
   if (payee === null || paymentId === null) return false;
   if (payee === "organiser") await refuseOrganiserHandBackWhileGroupCancelInProgress(tx, bookingId);
   // ALP-1230 (`INV-PAY-195`): where this task pays the refund whatever a credit note says, it carries the check.
-  const held = await readHeldBankRefund(tx, paymentId);
+  const held = booking.payment ? await readHeldBankRefund(tx, { id: paymentId, source: booking.payment.source as PaymentSource }) : null;
   const check = held && held.memberId === null && held.notes.length > 0 ? held : null;
   await tx.manualRefundTask.createMany({
     data: [

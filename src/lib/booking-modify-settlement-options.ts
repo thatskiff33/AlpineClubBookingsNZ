@@ -194,7 +194,7 @@ export async function refundableCashBesideHeld(
   let heldBackCents = 0;
   let held: HeldBankRefund | null = null;
   if (payment && cashCents > 0) {
-    held = await readHeldBankRefund(db, payment.id);
+    held = await readHeldBankRefund(db, payment);
     const heldBack = await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id));
     heldBackCents = cardPlanHeldBackCents(heldBack);
     // Refunded re-read AFTER owed, so a refund recorded in between is held twice, never missed.

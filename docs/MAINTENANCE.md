@@ -3763,6 +3763,14 @@ a late card refund failing after a close, or after a shortfall was paid back,
 could again take the total below that cash. The same holds for a failure the old
 version handles during a deploy. This audit still lists any such payment.
 
+**A live booking short by a refund only a Xero credit note records (ALP-1230,
+`INV-PAY-195`).** Before ALP-1230 an edit's refund marked paid was stored as the
+larger of itself and an older refund known only from its credit note, never the
+two together. Such a payment is listed with a shortfall another reason explains
+and no invoice correction. Its next recount or credit note sync puts it right. A
+cancel made before that would give the smaller refund again, so replay the credit
+note's `CREDITNOTE` event (Xero, Inbound events, Replay), then run the audit again.
+
 **A payment short by its invoice corrections (ALP-1068).** Before ALP-1068, an
 edit's card request, a card payment or a later refund on a paid bank transfer
 could drop an invoice correction from its refunded total. What to do depends on

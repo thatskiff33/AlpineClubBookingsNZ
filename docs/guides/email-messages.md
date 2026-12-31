@@ -1023,6 +1023,14 @@ Two consequences worth knowing before you edit one:
   list beside a refund only its Xero credit note records, it says why and what to
   check (ALP-1245). `{{amount}}` is the amount to check and `{{paidAmount}}` what the
   invoice shows. The message is locked to always send.
+- **`{{heldRefundNote}}` on *Bank transfer refund to check* says what to check
+  and how to answer (ALP-1230).** It gives the amount, each credit note's number,
+  amount and date, when the earlier refund was raised, and either the two answers
+  on the Refund requests page or that the refund task has to be checked before it
+  is paid. The message is locked to always send.
+- **`{{heldRefundAnswer}}` on *Your refund on hold* is the club's answer
+  (ALP-1230):** the refund is still owed and comes by bank transfer, or it had
+  already been made. One message serves both, so keep the token.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute
   closes, and once more if a dispute already reported lost is later reported

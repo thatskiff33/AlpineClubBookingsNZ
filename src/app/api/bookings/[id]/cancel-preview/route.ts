@@ -210,7 +210,7 @@ export async function GET(
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(booking.id, prisma),
     };
     // ALP-1230 (`INV-PAY-195`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
-    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment.id, { officerPays: disposition.manualDisposition });
+    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition });
     const { preview, heldForCheckCents } = previewWithHeldRefund(held, disposition.refundMethod, (leftAloneCents) =>
       calculateCancellationPreview({ ...previewInput, openNonCancellationHandBackCents: previewInput.openNonCancellationHandBackCents + leftAloneCents }));
     // #3653: the organiser's cancellation of the group already owes this

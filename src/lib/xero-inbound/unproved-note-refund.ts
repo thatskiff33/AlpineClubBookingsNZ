@@ -65,13 +65,17 @@ export type HeldBankRefund = {
 /**
  * What is held on this payment now, or null when nothing is. `officerPays`: this refund goes out as an officer's task
  * whatever the booking, so its notes are the task's to check and only a request already waiting is left alone.
+ * `payment` is the caller's own, which answers at once for a card payment or one with nothing refunded; every figure is
+ * read again here.
  */
-export async function readHeldBankRefund(db: Tx, paymentId: string, { officerPays = false }: { officerPays?: boolean } = {}): Promise<HeldBankRefund | null> {
+export async function readHeldBankRefund(db: Tx, seen: { id: string; source: PaymentSource; refundedAmountCents?: number }, { officerPays = false }: { officerPays?: boolean } = {}): Promise<HeldBankRefund | null> {
+  // With nothing refunded there is no refund a note could repeat.
+  if (seen.source !== PaymentSource.INTERNET_BANKING || seen.refundedAmountCents === 0) return null;
+  const paymentId = seen.id;
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: { bookingId: true, source: true, amountCents: true, refundedAmountCents: true, booking: { select: { memberId: true, organiserSettled: true } } },
   });
-  // With nothing refunded there is no refund a note could repeat.
   if (!payment || payment.source !== PaymentSource.INTERNET_BANKING || payment.refundedAmountCents <= 0) return null;
   const memberId = officerPays || payment.booking.organiserSettled ? null : payment.booking.memberId;
   const { unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);

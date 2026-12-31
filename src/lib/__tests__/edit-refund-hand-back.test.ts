@@ -13,6 +13,8 @@ const handOn = vi.hoisted(() => ({
   bindOrganiserExtraRefundToHandBack: vi.fn(async () => false),
   seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
+// ALP-1230: no refund waits on an officer here; `bank-refund-beside-its-note.realdb.test.ts` raises a task that carries the check.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", () => ({ readHeldBankRefund: async () => null, recordHeldCheckOnTask: vi.fn() }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postHandBackObligation: handOn.postHandBackObligation,
