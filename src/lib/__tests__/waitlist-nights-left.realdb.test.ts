@@ -261,6 +261,7 @@ async function clean() {
   await prisma.bookingEvent.deleteMany({ where: { bookingId: ids } });
   await prisma.promoRedemption.deleteMany({ where: { bookingId: ids } });
   await prisma.promoCode.deleteMany({ where: { id: mine } });
+  await prisma.bookingRequest.deleteMany({ where: { id: mine } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: ids } });
   await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: ids } });
   await prisma.payment.deleteMany({ where: { bookingId: ids } });
@@ -1333,6 +1334,100 @@ async function clean() {
       expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/nothing was changed. decline this booking, then make a new one/i) } });
       expect(await stored(SAM)).toEqual(before);
       expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
+    });
+
+    // ALP-1324 (`INV-MOD-013`): held for review with no mark from the waitlist, so nothing is repriced.
+    describe("a stay not held from the waitlist", () => {
+      /** Parked with no mark, as a direct booking is; `free` sells its nights at $0. */
+      async function parkUnmarked({ free = true } = {}) {
+        at(FIRST_AFTERNOON);
+        await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+        if (free) {
+          await prisma.bookingGuestNight.updateMany({ where: { bookingGuest: { bookingId: SAM } }, data: { priceCents: 0 } });
+          await prisma.bookingGuest.updateMany({ where: { bookingId: SAM }, data: { priceCents: 0 } });
+        }
+        await prisma.booking.update({ where: { id: SAM }, data: {
+          status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING",
+          ...(free && { totalPriceCents: 0, finalPriceCents: 0 }),
+        } });
+      }
+      const FREE = { ...WHOLE, finalPriceCents: 0, nightCents: 0 };
+      const payment = () => prisma.payment.findUnique({ where: { bookingId: SAM } });
+
+      it("books a finished free stay confirmed by hand while its review was open, with no bed asked for", async () => {
+        at(FOURTH_MORNING);
+        await setCapacity(LODGE_A, 2);
+        await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-04")] });
+        await givePromo(SAM, { percentOff: 100 }, -30000);
+        await prisma.booking.update({ where: { id: SAM }, data: { requiresAdminReview: true, adminReviewStatus: "PENDING" } });
+        expect((await byHand()).httpStatus).toBe(200);
+        expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", waitlistRequestedCheckIn: null, finalPriceCents: 0 });
+        await setCapacity(LODGE_A, 0);
+        expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-01", booked: true } });
+        expect(await stored(SAM)).toMatchObject({ status: "PAID", stay: WHOLE.stay, finalPriceCents: 0 });
+        expect(await payment()).toMatchObject({ amountCents: 0, status: "SUCCEEDED" });
+        expect(await ledger()).toBeGreaterThan(0);
+      });
+
+      it("books one part way through whole, asking for beds only on the nights left", async () => {
+        await parkUnmarked();
+        // Somebody else had the only bed on the night that has passed.
+        await booking(PAT, { status: "PAID", checkOut: "2026-09-02" });
+        at(SECOND_MORNING);
+        expect(await review({ status: "APPROVED" })).toMatchObject({ status: 200, body: { checkIn: "2026-09-01", removedGuestCount: 0, booked: true } });
+        expect(await stored(SAM)).toEqual({ status: "PAID", ...FREE });
+        expect(email.sendBookingConfirmedEmail).toHaveBeenCalledTimes(1);
+      });
+
+      it("refuses one the lodge has no bed for, and changes nothing", async () => {
+        await parkUnmarked();
+        await setCapacity(LODGE_A, 0);
+        expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/no bed.*nothing was changed/i) } });
+        expect(await stored(SAM)).toEqual({ status: "AWAITING_REVIEW", ...FREE });
+        expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
+        expect(await payment()).toBeNull();
+        expect(await ledger()).toBe(0);
+      });
+
+      it("books one its credit covers, and gives the rest back", async () => {
+        await parkUnmarked({ free: false });
+        await applyCredit(18000);
+        expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 15000, booked: true, creditReturnedCents: 3000 } });
+        expect(await balance()).toBe(3000);
+        expect(await payment()).toMatchObject({ amountCents: 0, creditAppliedCents: 15000, status: "SUCCEEDED" });
+        expect((await row(SAM)).status).toBe("PAID");
+      });
+
+      it("leaves one with something to pay waiting for its payment", async () => {
+        await parkUnmarked({ free: false });
+        await applyCredit(14999);
+        const answer = await approve();
+        expect(answer.status).toBe(200);
+        expect(answer.body).not.toHaveProperty("booked");
+        expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...WHOLE });
+        expect(await payment()).toBeNull();
+      });
+
+      it.each(["convertedBookingId", "heldBookingId"] as const)("leaves a booking request's own booking to the request (%s)", async (link) => {
+        await parkUnmarked();
+        await prisma.bookingRequest.create({ data: {
+          id: `${PREFIX}request`, [link]: SAM, lodgeId: LODGE_A, contactFirstName: "Rae", contactLastName: "Test", contactEmail: "alp1269rae@example.invalid",
+          checkIn: day("2026-09-01"), checkOut: day("2026-09-04"), guests: [],
+        } });
+        const answer = await approve();
+        expect(answer.status).toBe(200);
+        expect(answer.body).not.toHaveProperty("booked");
+        expect((await row(SAM)).status).toBe("PAYMENT_PENDING");
+        expect(await payment()).toBeNull();
+      });
+
+      it("books once when two officers approve at the same moment", async () => {
+        await parkUnmarked();
+        const answers = await Promise.all([approve(), approve()]);
+        expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect((await row(SAM)).status).toBe("PAID");
+        expect(await prisma.payment.count({ where: { bookingId: SAM } })).toBe(1);
+      });
     });
 
     it("books a free stay accepted at another lodge once it is approved", async () => {

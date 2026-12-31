@@ -14,7 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Role, type PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
@@ -90,7 +90,7 @@ async function clean(): Promise<void> {
   await prisma.owedNotice.deleteMany({ where: { subjectId: bookingId } });
   await prisma.emailLog.deleteMany({ where: { OR: [{ bookingId }, { to: { startsWith: PREFIX } }] } });
   await releaseBookingFinancialHistoryForTeardown(prisma, ids);
-  await prisma.xeroSyncOperation.deleteMany({ where: { localId: bookingId } });
+  await prisma.xeroSyncOperation.deleteMany({ where: { OR: [{ localId: bookingId }, { localId: paymentId }] } });
   await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
   await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId } });
@@ -914,6 +914,44 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       expect(await review(row)).toMatchObject({ adminReviewStatus: "PENDING", adultMemberHostingReviewStatus: "PENDING" });
       expect(await approve(row, { reviewKey: key, adminNotes: "The warden is hosting." })).toMatchObject({ http: 200 });
       expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultMemberHostingReviewStatus: "APPROVED" });
+    });
+  });
+
+  // ALP-1324 (`INV-MOD-013`): a direct booking under review skips the $0 settle at creation, so its approval owes it one.
+  describe("approving a free booking made with no adult", () => {
+    const PROMO = `${PREFIX}promo`;
+    const freeChildren = async () => {
+      const { id: membershipTypeId } = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
+      await prisma.membershipTypeSeasonRate.create({ data: { seasonId: SEASON, membershipTypeId, ageTier: "CHILD", pricePerNightCents: 0 } });
+    };
+    const freeCode = async () => {
+      await prisma.promoCode.create({ data: { id: PROMO, code: "ALP1324", type: "PERCENTAGE", percentOff: 100 } });
+    };
+    afterEach(async () => {
+      await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON, ageTier: "CHILD" } });
+      await prisma.promoRedemption.deleteMany({ where: { promoCodeId: PROMO } });
+      await prisma.promoCode.deleteMany({ where: { id: PROMO } });
+    });
+
+    it.each([
+      ["a free child rate", freeChildren, {}],
+      ["a code that covers it all", freeCode, { promoCode: "ALP1324" }],
+    ])("books it at once: %s", async (_, makeFree, extra) => {
+      await makeFree();
+      asMember(await newMember());
+      const made = await create([guest("CHILD", [FRI, SAT, SUN])], { memberReviewJustification: "Their aunt is staying.", ...extra });
+      expect(made.http, JSON.stringify(made.body)).toBe(201);
+      const row = { id: made.body.id as string };
+      const stored = () => prisma.booking.findUniqueOrThrow({ where: { id: row.id }, include: { payment: true, ledgerLines: true } });
+      expect(await stored()).toMatchObject({ status: "AWAITING_REVIEW", finalPriceCents: 0, payment: null });
+
+      const { key } = await card(row);
+      expect(await approve(row, { reviewKey: key })).toMatchObject({ http: 200, body: { booked: true, priceCents: 0 } });
+      const booked = await stored();
+      expect(booked).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { amountCents: 0, status: "SUCCEEDED" } });
+      expect(booked.ledgerLines.length).toBeGreaterThan(0);
+      // Queued after the answer, so waited for: the teardown must not run before it.
+      await vi.waitFor(() => prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: booked.payment!.id } }), { timeout: 5_000 });
     });
   });
 

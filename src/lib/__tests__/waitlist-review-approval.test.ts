@@ -33,8 +33,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: mock.findBooki
 import type { WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import {
   approveWaitlistStay,
-  finishWaitlistApproval,
-  waitlistApprovalContext,
+  finishParkedApproval,
+  parkedApprovalContext,
   waitlistApprovalRefused,
 } from "@/lib/waitlist-review-approval";
 
@@ -77,14 +77,14 @@ beforeEach(() => {
   updateMany.mockResolvedValue({ count: 1 });
 });
 
-describe("waitlistApprovalContext", () => {
+describe("parkedApprovalContext", () => {
   it("reads the zone and the journal for a waitlist stay held for review, and nothing for any other", async () => {
     mock.zone.mockResolvedValue("Pacific/Auckland");
     mock.journal.mockResolvedValue("journal");
-    expect(await waitlistApprovalContext(sam({ waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toBeNull();
-    expect(await waitlistApprovalContext(sam({ status: "PENDING" }), CLUB_FORMAT_TEST)).toBeNull();
+    expect(await parkedApprovalContext(sam({ waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toBeNull();
+    expect(await parkedApprovalContext(sam({ status: "PENDING" }), CLUB_FORMAT_TEST)).toBeNull();
     expect(mock.zone).not.toHaveBeenCalled();
-    expect(await waitlistApprovalContext(sam(), CLUB_FORMAT_TEST)).toEqual(context);
+    expect(await parkedApprovalContext(sam(), CLUB_FORMAT_TEST)).toEqual(context);
   });
 });
 
@@ -205,14 +205,14 @@ describe("waitlistApprovalRefused", () => {
   });
 });
 
-describe("finishWaitlistApproval", () => {
+describe("finishParkedApproval", () => {
   const release = (settled: boolean) =>
     ({ settled, supersededPrimaryPaymentIntents: ["intent"] }) as unknown as Awaited<ReturnType<typeof approveWaitlistStay>>;
   const finish = (settled: boolean, notify = true) =>
-    finishWaitlistApproval("sam", release(settled), CLUB_FORMAT_TEST, notify);
+    finishParkedApproval("sam", release(settled), CLUB_FORMAT_TEST, notify);
 
   it("does nothing for any other approval", async () => {
-    await finishWaitlistApproval("sam", null, CLUB_FORMAT_TEST, true);
+    await finishParkedApproval("sam", null, CLUB_FORMAT_TEST, true);
     expect(mock.drain).not.toHaveBeenCalled();
   });
 
