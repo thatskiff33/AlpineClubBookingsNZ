@@ -13,9 +13,10 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const mock = vi.hoisted(() => ({
   charge: vi.fn(), lifecycle: vi.fn(), capacity: vi.fn(), ledger: vi.fn(), hosting: vi.fn(),
   drain: vi.fn(), hostingSettle: vi.fn(), queueInvoice: vi.fn(), kick: vi.fn(), send: vi.fn(),
-  zone: vi.fn(), journal: vi.fn(), findBooking: vi.fn(),
+  zone: vi.fn(), journal: vi.fn(), owed: vi.fn(), findBooking: vi.fn(),
 }));
 vi.mock("@/lib/waitlist-accepted-price", () => ({ chargeNightsLeftAtAcceptedPrice: mock.charge }));
+vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mock.owed }));
 vi.mock("@/lib/booking-modify-settlement", () => ({ applyLifecycleTransitions: mock.lifecycle }));
 vi.mock("@/lib/capacity", () => ({ checkCapacityForGuestRanges: mock.capacity }));
 vi.mock("@/lib/booking-ledger-confirmation-sync", () => ({ postStoredBookingConfirmationLedgerLines: mock.ledger }));
@@ -32,9 +33,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: mock.findBooki
 
 import type { WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import {
-  approveWaitlistStay,
-  finishWaitlistApproval,
-  waitlistApprovalContext,
+  approveParkedStay,
+  finishParkedApproval,
+  parkedApprovalContext,
   waitlistApprovalRefused,
 } from "@/lib/waitlist-review-approval";
 
@@ -65,31 +66,32 @@ const lifecycle = (over: Record<string, unknown> = {}) => mock.lifecycle.mockRes
 /** 08:00 NZST on that day of September. */
 const at = (dayOfSeptember: number) => vi.setSystemTime(new Date(Date.UTC(2026, 7, 30 + dayOfSeptember, 20)));
 const approve = (over: Record<string, unknown> = {}, ctx = context) =>
-  approveWaitlistStay(tx, sam(over), "PAYMENT_PENDING", ctx, "officer");
+  approveParkedStay(tx, sam(over), "PAYMENT_PENDING", ctx, "officer");
 
 beforeEach(() => {
   vi.resetAllMocks();
   at(2);
   mock.charge.mockResolvedValue(10000);
+  mock.owed.mockResolvedValue({ dueCents: 15000 });
   lifecycle();
   mock.capacity.mockResolvedValue({ available: true });
   mock.queueInvoice.mockResolvedValue({ queueOperationId: "op" });
   updateMany.mockResolvedValue({ count: 1 });
 });
 
-describe("waitlistApprovalContext", () => {
-  it("reads the zone and the journal for a waitlist stay held for review, and nothing for any other", async () => {
+describe("parkedApprovalContext", () => {
+  it("reads the zone and the journal for a booking parked for review, and nothing for any other", async () => {
     mock.zone.mockResolvedValue("Pacific/Auckland");
     mock.journal.mockResolvedValue("journal");
-    expect(await waitlistApprovalContext(sam({ waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toBeNull();
-    expect(await waitlistApprovalContext(sam({ status: "PENDING" }), CLUB_FORMAT_TEST)).toBeNull();
+    expect(await parkedApprovalContext(sam({ status: "PENDING" }), CLUB_FORMAT_TEST)).toBeNull();
     expect(mock.zone).not.toHaveBeenCalled();
-    expect(await waitlistApprovalContext(sam(), CLUB_FORMAT_TEST)).toEqual(context);
+    expect(await parkedApprovalContext(sam(), CLUB_FORMAT_TEST)).toEqual(context);
+    expect(await parkedApprovalContext(sam({ waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toEqual(context);
   });
 });
 
-describe("approveWaitlistStay", () => {
-  it.each([{ waitlistRequestedCheckIn: null }, { status: "PENDING" }])("leaves a booking that is not from the waitlist alone (%o)", async (over) => {
+describe("approving a waitlist stay", () => {
+  it.each([{ waitlistRequestedCheckIn: null }, { status: "PENDING" }])("leaves a booking with something to pay alone when it is not from the waitlist (%o)", async (over) => {
     expect(await approve(over)).toBeNull();
     expect(mock.charge).not.toHaveBeenCalled();
     expect(mock.lifecycle).not.toHaveBeenCalled();
@@ -143,14 +145,14 @@ describe("approveWaitlistStay", () => {
     });
 
     it("is refused when the lodge has no bed for it", async () => {
-      mock.capacity.mockResolvedValue({ available: false });
-      await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed/) });
+      mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
+      await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed\. Free a bed/) });
       expect(updateMany).not.toHaveBeenCalled();
       expect(mock.ledger).not.toHaveBeenCalled();
     });
 
     it("is booked over capacity when an officer let it in over capacity", async () => {
-      mock.capacity.mockResolvedValue({ available: false });
+      mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
       expect(await approve({ capacityOverriddenAt: day(1) })).toMatchObject({ settled: true });
     });
 
@@ -192,7 +194,68 @@ describe("approveWaitlistStay", () => {
   });
 
   it("refuses a booking that was held only after its context was read", async () => {
-    await expect(approveWaitlistStay(tx, sam(), "PAYMENT_PENDING", null, "officer")).rejects.toMatchObject({ status: 409 });
+    await expect(approveParkedStay(tx, sam(), "PAYMENT_PENDING", null, "officer")).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+// ALP-1324 (`INV-MOD-065`): what commits is proved in `waitlist-nights-left.realdb.test.ts`.
+describe("approving a stay not held from the waitlist", () => {
+  const free = (over: Record<string, unknown> = {}, ctx: typeof context | null = context) =>
+    approveParkedStay(tx, sam({ waitlistRequestedCheckIn: null, finalPriceCents: 0, originBookingRequest: null, heldForBookingRequest: null, ...over }), "PAYMENT_PENDING", ctx, "officer");
+  beforeEach(() => {
+    mock.owed.mockResolvedValue({ dueCents: 0 });
+    lifecycle({ zeroDollarAutoPaid: true });
+  });
+
+  it("books the stay whole, asking for beds on the nights left", async () => {
+    expect(await free()).toMatchObject({
+      settled: true, memberNote: null, booking: { checkIn: day(1), finalPriceCents: 0 },
+      answer: { checkIn: "2026-09-01", checkOut: "2026-09-04", priceCents: 0, removedGuestCount: 0, booked: true },
+    });
+    expect(mock.charge).not.toHaveBeenCalled();
+    expect(mock.capacity).toHaveBeenCalledWith("lodge", day(2), day(4), [expect.objectContaining({ stayStart: day(2) })], "sam", tx);
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID" } });
+    expect(mock.ledger).toHaveBeenCalledWith(tx, "sam", "journal");
+    expect(mock.hosting).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for no bed once the stay has finished", async () => {
+    at(4);
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
+    expect(await free()).toMatchObject({ settled: true });
+    expect(mock.capacity).not.toHaveBeenCalled();
+  });
+
+  it("is refused when the lodge has no bed for it", async () => {
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
+    await expect(free()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed\. Free a bed/) });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("names a whole-lodge hold as the cause, where freeing a bed would not help", async () => {
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }, { wholeLodgeHeld: true }] });
+    await expect(free()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/another booking holds the whole lodge.*Nothing was changed\. Clear that hold/) });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not parked", { status: "PAID" }],
+    ["with a payment row", { payment: { id: "payment" } }],
+    ["made from a booking request", { originBookingRequest: { id: "request" } }],
+    ["holding beds for a booking request", { heldForBookingRequest: { id: "request" } }],
+  ])("leaves a booking %s alone", async (_, over) => {
+    expect(await free(over)).toBeNull();
+    expect(mock.lifecycle).not.toHaveBeenCalled();
+  });
+
+  it("leaves a booking with something to pay alone", async () => {
+    mock.owed.mockResolvedValue({ dueCents: 1 });
+    expect(await free()).toBeNull();
+    expect(mock.lifecycle).not.toHaveBeenCalled();
+  });
+
+  it("refuses a booking that was parked only after its context was read", async () => {
+    await expect(free({}, null)).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -205,14 +268,14 @@ describe("waitlistApprovalRefused", () => {
   });
 });
 
-describe("finishWaitlistApproval", () => {
+describe("finishParkedApproval", () => {
   const release = (settled: boolean) =>
-    ({ settled, supersededPrimaryPaymentIntents: ["intent"] }) as unknown as Awaited<ReturnType<typeof approveWaitlistStay>>;
+    ({ settled, supersededPrimaryPaymentIntents: ["intent"] }) as unknown as Awaited<ReturnType<typeof approveParkedStay>>;
   const finish = (settled: boolean, notify = true) =>
-    finishWaitlistApproval("sam", release(settled), CLUB_FORMAT_TEST, notify);
+    finishParkedApproval("sam", release(settled), CLUB_FORMAT_TEST, notify);
 
   it("does nothing for any other approval", async () => {
-    await finishWaitlistApproval("sam", null, CLUB_FORMAT_TEST, true);
+    await finishParkedApproval("sam", null, CLUB_FORMAT_TEST, true);
     expect(mock.drain).not.toHaveBeenCalled();
   });
 

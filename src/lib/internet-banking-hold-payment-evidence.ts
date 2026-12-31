@@ -157,8 +157,9 @@ function sumDue(invoices: HoldInvoiceReading[]): number | null {
 }
 
 /**
- * ALP-1198: the invoice of a booking whose payment names none, where Xero never
- * answered for it: the one an officer has named, or why nobody can tell yet.
+ * ALP-1198, ALP-1294: the invoice of a booking whose payment names none: the one
+ * an officer or the app has named, or, where Xero never answered, why nobody can
+ * tell yet.
  * Null where there is none to pay.
  */
 async function readUnlinkedBookingInvoice(bookingId: string): Promise<{ invoiceId: string; invoiceNumber: string | null } | { reason: string } | null> {

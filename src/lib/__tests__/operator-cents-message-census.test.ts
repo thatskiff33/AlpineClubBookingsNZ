@@ -14,6 +14,7 @@ const MESSAGE_SOURCES = [
   "src/lib/xero-applied-credit-deallocation.ts",
   "src/lib/xero-entrance-fee-invoices.ts",
   "src/lib/xero-inbound/credit-note-repairs.ts",
+  "src/lib/xero-inbound/settled-allocation-change.ts",
   "src/lib/rate-derived-night-price-backfill.ts",
 ] as const;
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -74,7 +75,7 @@ function bareAmountInterpolations(source: string, filename: string): string[] {
 
 describe("operator Xero repair message amounts (INV-SSOT-001)", () => {
   it("censuses every scoped source, including an amount with no unit", () => {
-    expect(new Set(MESSAGE_SOURCES).size).toBe(6); // original four plus full-fix expansion
+    expect(new Set(MESSAGE_SOURCES).size).toBe(7); // original four plus full-fix expansion, and ALP-1294's split
     const violations = MESSAGE_SOURCES.flatMap((name) =>
       bareAmountInterpolations(fs.readFileSync(path.join(REPO_ROOT, name), "utf8"), name),
     );

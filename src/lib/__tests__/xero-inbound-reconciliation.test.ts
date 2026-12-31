@@ -693,6 +693,8 @@ describe("processStoredXeroInboundEvents", () => {
           },
         },
         booking: {
+          // ALP-1294: a live booking, so the applied-credit repair reads its credit as not settled by a cancel.
+          findUnique: async () => ({ status: "CONFIRMED", payment: null }),
           update: mocks.bookingUpdate,
           updateMany: mocks.bookingUpdateMany,
         },

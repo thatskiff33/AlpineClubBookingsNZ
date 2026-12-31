@@ -237,6 +237,7 @@ const AGGREGATE_CAPTURED_STATUS_AUTHORITY_READERS = new Map([
   ["src/lib/refunded-total-shortfall-audit.ts", "Prisma payment.findMany status filter"],
   ["src/lib/xero-booking-edit-conditions.ts", "primary-invoice payment.status"],
   ["src/lib/xero-booking-invoices.ts", "booking.payment.status for allocation and invoice payment"],
+  ["src/lib/xero-cancelled-booking-invoice.ts", "payment.status of a joiner's place the group organiser paid: the money its cancel settled (ALP-1294)"],
   ["src/lib/xero-refund-expense-tax.ts", "booking.payment.status: a booking whose payment still holds unrefunded money can still be refunded, so its tax period counts (#5235)"],
 ]);
 

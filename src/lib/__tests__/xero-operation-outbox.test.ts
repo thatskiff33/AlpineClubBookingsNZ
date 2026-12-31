@@ -1348,6 +1348,8 @@ const stageAttempts = (...rows: Array<Record<string, unknown>>) => mocks.findMan
 
 describe("enqueueXeroSupplementaryInvoiceOperation", () => {
   beforeEach(() => {
+    // A live booking: a cancelled one's shortfall is not billed (ALP-1294).
+    mocks.findFirstBooking.mockResolvedValue({ id: "booking_1" });
     vi.clearAllMocks();
     mocks.findManyOperations.mockResolvedValue([]);
     mocks.findFirstLink.mockResolvedValue(null);
