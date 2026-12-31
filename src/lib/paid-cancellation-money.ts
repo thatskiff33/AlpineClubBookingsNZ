@@ -190,7 +190,7 @@ export function paidCancellationMoney({
 }
 
 /**
- * ALP-1230 (`INV-PAY-195`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
+ * ALP-1230 (`INV-PAY-194`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
  * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
  * alone, asked once with only what a waiting request already promises and once
  * with everything held, so the held part is exactly the refund the policy would

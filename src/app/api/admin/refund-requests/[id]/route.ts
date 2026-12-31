@@ -12,7 +12,6 @@ import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-
 import { sendEmail } from "@/lib/email";
 import {
   refundRequestApprovedTemplate,
-  heldRefundAnsweredTemplate,
   refundRequestDeclinedTemplate,
 } from "@/lib/email-templates/refunds";
 import {
@@ -36,7 +35,7 @@ import { CLUB_BOOKINGS_NAME } from "@/config/club-identity";
 import { formatStayDate } from "@/lib/club-time";
 import { clubFormat } from "@/lib/club-format-server";
 import { renderEmailHtml } from "@/lib/email-theme";
-import { heldRefundAnsweredSentence, refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError } from "@/lib/group-cancel-in-progress";
 import {
@@ -51,7 +50,7 @@ import {
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { isHeldRefundRequestId } from "@/lib/held-refund-request";
-import { countSecondRefund } from "@/lib/xero-inbound/unproved-note-refund";
+import { declineHeldRefund, emailHeldRefundAnswer } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
@@ -110,30 +109,7 @@ export async function PUT(
   const { status, adminNotes, approvedAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
-  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
-
-  /** ALP-1230: the answer on a held refund, in its own email, never the appeal's. */
-  const emailHeldRefundAnswer = async ({ stillOwedCents, memberEmail, recipientMemberId }: { stillOwedCents: number | null; memberEmail: string; recipientMemberId: string }) => {
-    const heldCents = stillOwedCents ?? refundRequest.requestedAmountCents ?? 0;
-    const answerSentence = heldRefundAnsweredSentence(money.cents(heldCents), stillOwedCents === null ? "already_refunded" : "still_owed");
-    sendEmail({
-      to: memberEmail,
-      subject: `Your refund on hold — ${CLUB_BOOKINGS_NAME}`,
-      html: await renderEmailHtml(() => heldRefundAnsweredTemplate({
-        firstName: refundRequest.member.firstName, answerSentence, stillOwed: stillOwedCents !== null, adminNotes: adminNotes ?? null, checkIn: booking.checkIn, checkOut: booking.checkOut,
-      })),
-      bookingContext: { bookingId: booking.id, recipient: { kind: "member", memberId: recipientMemberId } },
-      templateName: "held-refund-answered",
-      templateData: {
-        firstName: refundRequest.member.firstName,
-        heldRefundAnswer: answerSentence,
-        adminNotes: adminNotes ?? "",
-        adminNotesLine: composeOptionalEmailLine("Notes", adminNotes),
-        checkIn: formatStayDate(booking.checkIn, money.format),
-        checkOut: formatStayDate(booking.checkOut, money.format),
-      },
-    }).catch((err) => logger.error({ err }, "Failed to send the held refund's answer to the member"));
-  };
+  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-194`): the app's own request, never the member's appeal
 
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
@@ -583,7 +559,7 @@ export async function PUT(
 
     // Email the member unless the admin chose not to notify (#1792).
     if (held) {
-      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ stillOwedCents: approvedAmountCents, memberEmail, recipientMemberId });
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: approvedAmountCents, answer: "still_owed", adminNotes: adminNotes ?? null }, money.format);
     } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,
@@ -660,20 +636,8 @@ export async function PUT(
         reviewedAt: new Date(),
       },
     });
-    // ALP-1230 (`INV-PAY-195`): declining a held request says its credit note was a second refund, so its cents go onto the
-    // payment with the claim, under the approval's own locks in its order. An appeal's decline moves no money and takes none.
-    const rejected = !held || !payment ? await declineClaim(prisma) : await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      await lockBookingRowForOwnerRead(tx, booking.id);
-      await lockPaymentForRefundedTotal(tx, payment.id);
-      const claimed = await declineClaim(tx);
-      if (claimed.count === 1) await countSecondRefund(tx, { bookingId: booking.id, refundRequestId: id });
-      return claimed;
-    }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
-      const contended = transactionContendedResponse(err, "Held refund decline contended for the lock(1) budget", { context: { refundRequestId: id } });
-      if (contended) return { contended };
-      throw err;
-    });
+    // ALP-1230 (`INV-PAY-194`): declining a held request says its credit note was a second refund, which goes onto the payment.
+    const rejected = held && payment ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id }, declineClaim) : await declineClaim(prisma);
     if ("contended" in rejected) return rejected.contended;
 
     if (rejected.count !== 1) {
@@ -719,7 +683,7 @@ export async function PUT(
 
     // Email the member unless the admin chose not to notify (#1792).
     if (held) {
-      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ stillOwedCents: null, memberEmail, recipientMemberId });
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: refundRequest.requestedAmountCents ?? 0, answer: "already_refunded", adminNotes: adminNotes ?? null }, money.format);
     } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,

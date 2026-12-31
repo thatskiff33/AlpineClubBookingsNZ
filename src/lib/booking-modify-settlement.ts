@@ -97,7 +97,7 @@ export type PaymentAdjustmentResult = {
    * takes it as an allocated note worded as account credit (`appliedCreditGiveBackCents`).
    */
   appliedCreditGivenBackCents: number;
-  /** ALP-1230 (`INV-PAY-195`): what is on hold while an officer checks a credit note, where this edit added to it; paid by nobody yet. */
+  /** ALP-1230 (`INV-PAY-194`): what is on hold while an officer checks a credit note, where this edit added to it; paid by nobody yet. */
   heldForCheckCents: number;
   /** #3809: the settlement of applied credit (null where not reached), on the edit's history row (`creditGiveBackHistory`); a later cancel caps by it (`INV-PAY-115`). */
   appliedCreditGiveBack: PaidReductionCreditGiveBack | null;
@@ -255,7 +255,7 @@ export async function applyPaymentAdjustments(
   // #3827 (`INV-PAY-117`): net of hand-backs owed and (ALP-1035) the card plan's hold-back; read for a reduction only.
   const remainingRefundableCents = netAmountCents < 0 ? await refundableCashForModification(tx, booking.payment, reduction) : 0;
 
-  // ALP-1230 (`INV-PAY-195`): the part held while an officer checks a credit note, filed as a request in this transaction.
+  // ALP-1230 (`INV-PAY-194`): the part held while an officer checks a credit note, filed as a request in this transaction.
   const held = hasSettledPayment
     ? await holdEditRefund(tx, { booking, reduction, settlementMethod, todayAtClub, untiered: reductionUntiered || appliedCreditReturnedByCaller })
     : { basisCents: 0, heldForCheckCents: 0 };

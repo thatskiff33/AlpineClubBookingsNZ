@@ -29,7 +29,7 @@ export type FullReductionReturnRoute =
   | { kind: "none" }
   | {
       kind: "money-back";
-      /** Null where all of the cash is on hold while an officer checks a credit note (`holdEditRefund`, `INV-PAY-195`). */
+      /** Null where all of the cash is on hold while an officer checks a credit note (`holdEditRefund`, `INV-PAY-194`). */
       settlementOptions: BookingModificationSettlementOptions | null;
       /** The part of the reduction the cash could not cover, paid with credit (D-3813-5). */
       creditRemainder: CreditReturn | null;
@@ -95,7 +95,7 @@ export async function fullReductionReturnRoute(
   ) {
     return null;
   }
-  // ALP-1230 (`INV-PAY-195`): the cash on hold comes back as cash, once an officer has checked, so it is cash here too.
+  // ALP-1230 (`INV-PAY-194`): the cash on hold comes back as cash, once an officer has checked, so it is cash here too.
   const heldCents = capturedCash ? (await heldEditBasis(tx, { booking, reduction })).basisCents : 0;
   const cashCents = (settlementOptions?.basisAmountCents ?? 0) + heldCents;
   if (cashCents > 0 && cashCents === reductionCents) {

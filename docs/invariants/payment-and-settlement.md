@@ -3054,7 +3054,7 @@ _Legacy: settles tasks raised before #4317._
     It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
-    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-195`'s hold; edits
+    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-194`'s hold; edits
     (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
@@ -3102,7 +3102,7 @@ _Legacy: settles tasks raised before #4317._
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
     Follow failures and carries. Exclude parts no record shows refunded,
     closed rows' too (limits: `backingOfCardRefundRows`).
-  - **A cash-settled payment is refused** (not `INV-PAY-195`'s): a dismissed
+  - **A cash-settled payment is refused** (not `INV-PAY-194`'s): a dismissed
     hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
@@ -4362,7 +4362,7 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-126
 
-**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-195`**.
+**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-194`**.
 
 - **An invoice correction is not a refund** (#3979, owner decision 13 Oct
   2026). A modification note worded *Invoice correction* ([INV-PAY-116]) moved
@@ -5219,7 +5219,7 @@ edit's by-hand refund).
 
 **Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
-call in a transaction), **`INV-PAY-195`**.
+call in a transaction), **`INV-PAY-194`**.
 
 - **Only an operator retires a refund-note link whose note Xero cannot find**
   (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
@@ -5657,7 +5657,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-195`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-194`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026), without a second officer: Finance edit, fresh sign-in, a
@@ -5735,7 +5735,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-192
 
-**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-195`**.
+**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-194`**.
 
 - **Count refunds recorded only by Xero notes once** when sizing late transfers
   on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
@@ -5800,7 +5800,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `lodge-full-cancellation-notices.realdb.test.ts`,
   `lodge-full-cancellation-notices.test.ts`.
 
-## INV-PAY-195
+## INV-PAY-194
 
 **Related: `INV-PAY-117`**, **`INV-PAY-118`**, **`INV-PAY-126`**, **`INV-PAY-172`**, **`INV-PAY-189`**, **`INV-PAY-192`**.
 

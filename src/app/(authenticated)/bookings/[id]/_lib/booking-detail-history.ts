@@ -168,7 +168,7 @@ export async function loadBookingDetailHistory({
     // own read is never told with no restore.
     cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, facts.booking.creditsFromCancellation)
       .restoredAppliedCreditCents,
-    // ALP-1230 (`INV-PAY-195`): where the refund on hold stands, from the requests this page already holds.
+    // ALP-1230 (`INV-PAY-194`): where the refund on hold stands, from the requests this page already holds.
     cardShortfallStatuses: { ...cardShortfallStatuses, heldRefund: heldRefundSummary(booking.refundRequests)?.status },
     additionalCollectionPending,
     ...cancelledCardRefund,

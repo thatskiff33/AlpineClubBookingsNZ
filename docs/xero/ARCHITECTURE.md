@@ -2269,7 +2269,7 @@ was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
 **A refund only its note records, beside one on the rows (ALP-1230,
-`INV-PAY-195`).** Every writer of a bank transfer's refunded total adds the two
+`INV-PAY-194`).** Every writer of a bank transfer's refunded total adds the two
 (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
 and an edit's $40 paid back are $400, whether or not the edit's own note is in
 Xero yet. It used to store the larger, and a cancel gave the $40 again. A note

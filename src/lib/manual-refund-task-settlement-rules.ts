@@ -119,7 +119,7 @@ export type CardRefundState = "settled" | "on-its-way" | "paid-another-way" | "s
  */
 export type CardShortfallTaskStatuses = Partial<Record<CancelCardShortfallPart, "OPEN" | "COMPLETED" | "DISMISSED">> & {
   card?: CardRefundState; declined?: FourWayDismissedParts; raisedInError?: FourWayDismissedParts;
-  /** ALP-1230 (`INV-PAY-195`): the answer on the held refund the cancel's event names; absent, still waiting. */
+  /** ALP-1230 (`INV-PAY-194`): the answer on the held refund the cancel's event names; absent, still waiting. */
   heldRefund?: "PENDING" | "APPROVED" | "REJECTED";
 };
 

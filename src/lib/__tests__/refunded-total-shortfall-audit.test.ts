@@ -321,7 +321,7 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
       db: fakeDb([
         bank("pay_dropped", [receipt]),
         bank("pay_cancelled", [receipt]),
-        // ALP-1230 (`INV-PAY-195`): no correction, but its recount would store more: a refund only its note records.
+        // ALP-1230 (`INV-PAY-194`): no correction, but its recount would store more: a refund only its note records.
         bank("pay_none", [receipt]),
         // No live note link reaches it: never decided.
         bank("pay_unreached", [receipt]),

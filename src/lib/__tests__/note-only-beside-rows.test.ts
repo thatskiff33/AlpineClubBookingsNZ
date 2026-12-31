@@ -1,7 +1,7 @@
 /**
  * Which of a bank transfer's credit notes are refunds beside the ones its rows
  * hold, which may be the paperwork for one of those, and what an officer's
- * answer changes (ALP-1230, `INV-PAY-195`), on a fake store. The same decisions
+ * answer changes (ALP-1230, `INV-PAY-194`), on a fake store. The same decisions
  * run on PostgreSQL in `bank-refund-beside-its-note.realdb.test.ts`, which the
  * money coverage job skips.
  */

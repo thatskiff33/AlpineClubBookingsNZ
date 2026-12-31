@@ -1,5 +1,5 @@
 /**
- * A refund the app put on hold (ALP-1230, `INV-PAY-195`): the credit notes it
+ * A refund the app put on hold (ALP-1230, `INV-PAY-194`): the credit notes it
  * cannot place, what to check, and the two answers. It is not the member's
  * appeal, so it never uses that word. The page's own dialog confirms the answer
  * and sends it. Beside the page so the page shell stays under its size ceiling.

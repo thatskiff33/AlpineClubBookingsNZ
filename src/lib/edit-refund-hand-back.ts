@@ -150,7 +150,7 @@ export async function raiseEditRefundHandBackIfOwed(
   const payee = editRefundBankTransferPayee(adjusted, booking);
   if (payee === null || paymentId === null) return false;
   if (payee === "organiser") await refuseOrganiserHandBackWhileGroupCancelInProgress(tx, bookingId);
-  // ALP-1230 (`INV-PAY-195`): where this task pays the refund whatever a credit note says, it carries the check.
+  // ALP-1230 (`INV-PAY-194`): where this task pays the refund whatever a credit note says, it carries the check.
   const held = booking.payment ? await readHeldBankRefund(tx, { id: paymentId, source: booking.payment.source as PaymentSource }) : null;
   const check = held && held.memberId === null && held.notes.length > 0 ? held : null;
   await tx.manualRefundTask.createMany({

@@ -209,7 +209,7 @@ export async function GET(
       // #3809 (`INV-PAY-115`): capped only where the cancel caps it.
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(booking.id, prisma),
     };
-    // ALP-1230 (`INV-PAY-195`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
+    // ALP-1230 (`INV-PAY-194`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
     const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition });
     const { preview, heldForCheckCents } = previewWithHeldRefund(held, disposition.refundMethod, (leftAloneCents) =>
       calculateCancellationPreview({ ...previewInput, openNonCancellationHandBackCents: previewInput.openNonCancellationHandBackCents + leftAloneCents }));

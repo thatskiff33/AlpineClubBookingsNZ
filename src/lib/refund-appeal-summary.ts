@@ -30,7 +30,7 @@ export function latestRefundAppealSummary(refundRequests: readonly RefundAppealS
   };
 }
 
-/** ALP-1230 (`INV-PAY-195`): the refund on hold on this booking and where its answer stands, for the same readers; null with none. */
+/** ALP-1230 (`INV-PAY-194`): the refund on hold on this booking and where its answer stands, for the same readers; null with none. */
 export function heldRefundSummary(refundRequests: readonly RefundAppealSummary[]): { status: RefundAppealSummary["status"]; cents: number } | null {
   const held = refundRequests.find((request) => isHeldRefundRequestId(request.id));
   return held ? { status: held.status, cents: held.requestedAmountCents ?? 0 } : null;
