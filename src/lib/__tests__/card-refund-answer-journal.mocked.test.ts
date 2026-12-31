@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/member-money/internal/application-read", () => ({ lockMemberMoneyPayment: vi.fn(), readMemberMoneyApplicationState: vi.fn() }));
+vi.mock("@/lib/member-money/internal/application-read", async (original) => ({
+  ...((await original()) as typeof import("@/lib/member-money/internal/application-read")),
+  lockMemberMoneyPayment: vi.fn(),
+  readMemberMoneyApplicationState: vi.fn(),
+}));
 vi.mock("@/lib/member-money/internal/post", () => ({ postMemberMoneyEvent: vi.fn(), reverseMemberMoneyJournal: vi.fn(), releaseMemberMoneyRefundReservation: vi.fn() }));
 vi.mock("@/lib/member-money/internal/refund-family", async (original) => ({
   ...((await original()) as typeof import("@/lib/member-money/internal/refund-family")),
