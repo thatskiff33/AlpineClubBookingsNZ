@@ -29,6 +29,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { Invoice } from "xero-node";
 
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
 import {
@@ -194,7 +195,7 @@ async function applyChange(charge: VoidedCharge, change: Change, readings: XeroR
     const marked = now.members.find((member) => member.markedByHand);
     if (marked) await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: marked.rowId, heldChargeIds: [chargeId], marking: false });
     return true;
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 // test seam

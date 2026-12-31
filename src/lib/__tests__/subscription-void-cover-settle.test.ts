@@ -1,6 +1,6 @@
 import { Invoice } from "xero-node";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { matchesWhere } from "./support/prisma-where";
+import { matchesWhere, type WhereInput } from "./support/prisma-where";
 
 /**
  * ALP-1396 (`INV-MONEY-062`): every decision about a voided bill another invoice may
@@ -144,10 +144,10 @@ const cleared = () => clearCoveredVoidedCharge.mock.calls.map((call) => (call[2]
 const restored = () => restoreClearedVoidedCharge.mock.calls.map((call) => (call[2] as { chargeId: string }).chargeId);
 
 const RELATIONS: Record<string, string> = { coverage: "many", subscription: "one" };
-const holds = (row: Record<string, unknown>, where: object | undefined): boolean => matchesWhere(row, where as never, {
+const holds = (row: Record<string, unknown>, where: object | undefined): boolean => matchesWhere(row, where as WhereInput | undefined, {
   label: "settle rows", column: (_, key) => !(key in RELATIONS),
-  relation: (r, key) => (key in RELATIONS ? { related: r[key] as never, matches: (related: unknown, nested: unknown) => holds(related as Record<string, unknown>, nested as object) } : undefined),
-} as never);
+  relation: (r, key) => (key in RELATIONS ? { related: r[key], matches: (related, nested) => holds(related, nested) } : undefined),
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
