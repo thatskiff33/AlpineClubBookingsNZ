@@ -13,6 +13,7 @@
  */
 import { BUMP_NOTICE_DELIVERERS, legacyBumpMarkerSource } from "@/lib/booking-bump-notice-owed";
 import { HOLD_ENDED_NOTICE_DELIVERERS } from "@/lib/hold-ended-cancellation-notices";
+import { LODGE_FULL_NOTICE_DELIVERERS } from "@/lib/lodge-full-cancellation-notices";
 import { owedNoticeTableSource, type OwedNoticeDeliverer, type OwedNoticeSource } from "@/lib/owed-notice/deliver";
 import { PAID_CONFIRMATION_NOTICE_DELIVERERS } from "@/lib/paid-booking-confirmation-notice";
 import { SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS } from "@/lib/saved-card-unusable-notices";
@@ -44,6 +45,7 @@ export function owedNoticeRegistry(): OwedNoticeRegistry {
       ...HOLD_ENDED_NOTICE_DELIVERERS,
       ...SPLIT_GUEST_PAYMENT_LINK_NOTICE_DELIVERERS,
       ...SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS,
+      ...LODGE_FULL_NOTICE_DELIVERERS,
     ],
     sources: [owedNoticeTableSource, legacyBumpMarkerSource],
   };

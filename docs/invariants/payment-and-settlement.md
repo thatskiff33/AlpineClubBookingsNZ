@@ -5766,11 +5766,44 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
 
+## INV-PAY-193
+
+**Related: `INV-PAY-135`**, **`INV-PAY-117`**, **`INV-INT-004`**, **`INV-LOCKOUT-042`**.
+
+- **A payment that arrives when the lodge is full, for a booking holding no
+  beds, cancels it and owes two notices** (ALP-1376): one email to its owner
+  (`booking-lodge-full-cancelled`) and one notice to the officers
+  (`admin-lodge-full-booking-cancelled`).
+- **Recorded in the cancelling transaction**, as its last write
+  (`recordLodgeFullNoticesOwed`): the shared card settle, or the inbound bank
+  settle. The first door to land records them; no later door can.
+- **Once.** The owner's email is keyed `<bookingId>:<cancelledAtMs>`. "No emails"
+  withholds it, never the officers' notice.
+- **The figures are what the cancel decided**, in cents: the card charge, the
+  part no refund carries, the credit or hand-back, credit restored. The bank's
+  face amount is never named for money not credited.
+- **A card refund is never called made.** It is "on its way" only while Stripe
+  has it or the retry job still owes it, read as each notice is sent. What an
+  officer has since paid back another way says so; the rest is to check.
+- **Never told they have no place when they do.** The guests' half of a split
+  booking (never a group joiner's) says only that half went, and that the
+  member's own stands only while it does (`lodgeFullCancelledPlace`).
+- **A failed copy of the member's email** is retired, not replayed, once it no
+  longer says what is so of the refund or their place; officers are alerted.
+  Theirs is replayed: retiring it could leave them told nothing.
+- **A door that refuses before money moves** owes nothing.
+- The officers' "Payment Failed" alert goes for a bank transfer only when there
+  is something to check.
+- One insert under the locks held (`INV-LOCK-001` to `INV-LOCK-003`).
+- **Limit:** an officers' notice can repeat after a stop between its send and
+  its clear.
+- Pinned by `lodge-full-cancellation-notices.realdb.test.ts`,
+  `lodge-full-cancellation-notices.test.ts`.
+
 ## INV-PAY-194
 
-**Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`** (its
-decision), **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one
-invoice).
+**Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`**,
+**`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one invoice).
 
 A booking cancelled before it had a Xero invoice (ALP-1294):
 
@@ -5790,8 +5823,8 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
 - **Its missing notes are queued once it is linked**, or by a Retry. One refused
   is the treasurer's task.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
-  difference is billed. What is still due is the treasurer's task, and so is
-  card money the invoice was too small to hold.
+  difference is billed. What is due is the treasurer's task, and so is card
+  money the invoice was too small to hold.
 - **A cancel after the link**: a shortfall (`INV-PAY-136`) with no invoice yet
   is not billed. Card money for it with no receipt is the treasurer's task.
 - **Limits:** an officer-named invoice keeps the net card figure (ALP-1375); a
