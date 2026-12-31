@@ -1588,8 +1588,7 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 ### INV-INT-058
 
-A write may have landed, and Xero forgets its key in 6 minutes. The app never
-raises it again: either answer leaves one document.
+Xero forgets a key in 6 minutes. One maybe landed is never resent.
 
 - **Unanswered:** a time-out, dropped connection or 5xx on any try
   (`XERO_WRITE_UNANSWERED`), or a dead worker (`ORPHANED_STALE_RUNNING`). Not
@@ -1599,8 +1598,9 @@ raises it again: either answer leaves one document.
   PENDING. The self-heal, Retry all and booking repair never repeat it, nor a
   PARTIAL row whose later payment or allocation went unanswered. A later run or
   officer settles it. A late answer replaces a stale reset's.
-- **A note's Retry has its own row.** Only the last unanswered send is retried,
-  none while one runs; settling it settles all.
+- **A note's Retry has its own row,** grouped by the original it names, not its
+  key. Only the last unanswered send is retried, none while one runs;
+  settling it settles earlier ones.
 - **It pauses** like a 5xx.
 - **Officers are told once** per money document (`INV-INT-042`).
 - **There: Resolve asks which.** A booking's invoice is named by number; its

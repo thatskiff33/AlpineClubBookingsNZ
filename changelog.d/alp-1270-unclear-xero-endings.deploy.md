@@ -14,12 +14,19 @@ Before anyone presses **Retry** or **Retry Active Failed** on the Xero operation
 
 Leave out rows that show `400` or `429`, or `ECONNREFUSED` or `ENOTFOUND`: Xero did not make those.
 
-**Settle each one.** Look in Xero for the document, by the member, the amount and the booking's reference.
+**Settle these by Retry, never by Resolve.** The app refuses **Resolve** on them where the technical details show one of those errors, and says what to do.
+
+- **A joining fee's or a subscription's invoice:** press **Retry in background**. The app looks in Xero first, links the invoice if it is there, and makes one only if it is not.
+- **A group's combined invoice:** look in Xero. If the invoice is there, void it; if it carries a payment, move that payment first. Then press **Retry in background**, whether it was there or not. The app makes the invoice the group needs now and links it.
+
+**Settle every other one like this.** Look in Xero for the document, by the member, the amount and the booking's reference.
 
 - **It is there:** choose **Resolve (fixed in Xero)**, with its number if the box asks for one.
 - **It is there, and it is a booking's own invoice:** the box does not ask for its number on these older rows, so **Resolve** would leave the booking without its invoice. If nothing has been paid on it, void it in Xero, then press **Retry in background**: the app makes a new one and links it. If it carries a payment, press neither and ask your system administrator.
 - **It is not there:** press **Retry in background** on that row.
 
+A credit note can have several rows, because each Retry sends it on a new one. Settle the newest row that shows one of the errors above. That settles the older ones too: the app refuses a **Retry** of them. For a refund of money, the older one stays listed. Leave it: the refund has its note, and a **Retry** of the older one makes no second.
+
 ## How to check it worked
 
-The failed list has no invoice or credit note from before the deploy whose technical details show one of those errors. For each one you retried, Xero holds one document, not two.
+The **Active only** list has no invoice or credit note from before the deploy whose technical details show one of those errors, apart from an older row of a refund you have settled. For each one you retried, Xero holds one document, not two.

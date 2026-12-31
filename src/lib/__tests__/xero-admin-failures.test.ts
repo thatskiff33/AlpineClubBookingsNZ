@@ -104,8 +104,8 @@ describe("getFailedXeroOperationOverview", () => {
       linked({ status: "VOIDED" });
       expect(await active(made, first)).toEqual(["first"]);
     });
-    it("MUTATION: another refund's Retry that made its note under this one's key settles nothing here, though its own original is not in the list", async () => {
-      const other = note("other", 1, { lastErrorCode: "400", manuallyResolvedAt: at(4) });
+    it.each([["resolved", { manuallyResolvedAt: at(4) }], ["neither failed nor resolved", { status: "PARTIAL" }]])("MUTATION: another refund's Retry that made its note under this one's key settles nothing here, its own original being %s and so not in the list", async (_which, over) => {
+      const other = note("other", 1, { lastErrorCode: "400", ...over });
       const othersRetry = note("others-retry", 2, { status: "SUCCEEDED", xeroObjectId: "note-1", correlationKey: "note:first", requestPayload: { retryOfOperationId: "other" } });
       linked();
       expect(await active(othersRetry, other, first)).toEqual(["first"]);

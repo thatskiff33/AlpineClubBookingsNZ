@@ -1033,7 +1033,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 - **A late capture's card note counts once in what Xero holds** (#4051). An
   officer's retry runs a FAILED note again on a new row, which names its
-  original (`retryOfOperationId`) or shares its key; the two are one retry
+  original (`retryOfOperationId`), else shares its key; the two are one retry
   group (`refundNoteRetryGroups`). The card-note reader
   (`readLateCaptureCardNotesInXero`) and the payment's resolved coverage
   (`readResolvedRefundCreditNoteCoverage`), which the refund-note caps read,

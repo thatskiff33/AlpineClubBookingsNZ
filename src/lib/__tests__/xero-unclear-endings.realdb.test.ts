@@ -346,6 +346,19 @@ async function nightlyCheck() {
         expect(h.noteCents()).toEqual([note.cents]);
       });
 
+      it.each(["400", "503"] as const)("a card refund's note, first %s, then made with a 503 before the deploy and resolved: the first stays listed, and a Retry of it makes nothing more", async (first) => {
+        await refundedCardBooking();
+        const original = await fails(() => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, {}), first);
+        if (first === "503") await asFailedBefore(original.id);
+        const last = await fails(() => h.queueRetry(original.id), "503", "made");
+        await asFailedBefore(last.id);
+        expect(await h.resolve(last.id, await h.noteNumber())).toMatchObject({ status: 200 });
+        expect(await stillToDo()).toEqual([original.id]);
+        await h.retry(original.id);
+        expect(h.noteCents()).toEqual([5_000]);
+        expect(await stillToDo()).toEqual([original.id]);
+      });
+
       it.each(NOT_SIZED)("MUTATION: $name: an unanswered Retry that made it, then a refused one, which is resolved: neither row before it makes a second", async (note) => {
         await note.seed();
         const original = await fails(note.queue, "400");

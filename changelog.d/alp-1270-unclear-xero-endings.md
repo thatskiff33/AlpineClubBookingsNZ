@@ -25,4 +25,10 @@
   A credit note's **Retry** sends it as a new operation. If that one is cut off
   too, only the new operation can be retried, once you have looked in Xero. If it
   is stuck as running, mark it failed first.
-  Before, **Retry** on the old one could make a second note.
+  Before, **Retry** on the old one could make a second note. Once you resolve a
+  later operation for a note, the earlier ones for that note are settled too.
+  Two refunds of one payment are kept apart, so settling one never holds back the
+  other's credit note.
+
+  **Resolve** is now refused on a joining fee's, subscription's or group's invoice
+  that failed this way before the upgrade as well: **Retry** is what links it.
