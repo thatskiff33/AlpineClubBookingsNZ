@@ -1049,6 +1049,16 @@ A whole-lodge hold placed on another booking afterwards is treated the same way.
 It stops further capacity (`INV-CAP-021`), not a booking already in: ADR-001
 decision 1 allows the clash and leaves it to the officers.
 
+Losing the beds loses the right. A released hold, or a group joiner put back to
+waiting for payment, holds nothing, so a full lodge refuses it. The exception is
+a hold that was itself placed over capacity: that stamps the booking, a release
+does not clear the stamp, and the booking may still pay. The release and
+the doors take the same lodge lock, so a booking is never released and then paid
+on the hold it lost
+([locking guide](CONCURRENCY_AND_LOCKING.md#releasing-an-officers-hold-as-a-payment-arrives-alp-1288)).
+A joiner whose officer's hold is still set when they are put back does hold
+their beds, and may pay.
+
 ### May this request be approved on the beds it holds? (ALP-1374)
 
 A quoted request can hold its beds while the requester decides. When it is
@@ -1068,16 +1078,6 @@ party had grown to three, it would be refused.
 
 Public and school approvals both ask it. A request that holds no beds needs room
 for its whole party, as before. The rule is `INV-ADDPAY-008`.
-
-Losing the beds loses the right. A released hold, or a group joiner put back to
-waiting for payment, holds nothing, so a full lodge refuses it. The exception is
-a hold that was itself placed over capacity: that stamps the booking, a release
-does not clear the stamp, and the booking may still pay. The release and
-the doors take the same lodge lock, so a booking is never released and then paid
-on the hold it lost
-([locking guide](CONCURRENCY_AND_LOCKING.md#releasing-an-officers-hold-as-a-payment-arrives-alp-1288)).
-A joiner whose officer's hold is still set when they are put back does hold
-their beds, and may pay.
 
 ## Behaviour change (introduced with #1653)
 

@@ -301,6 +301,18 @@ const approved = (type: RequestType, guests: number) => ({
       expect(await approve(id, withChildren(1))).toEqual(approved("SCHOOL", 2));
     });
 
+    it.each([["a smaller", 2, 1], ["the same", 1, 1]] as const)("%s party is approved though the lodge's own bed count was cut to one", async (_size, before, now) => {
+      const id = await held(before);
+      await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 1 } });
+      expect(await approve(id, withChildren(now))).toEqual(approved("SCHOOL", 2));
+    });
+
+    it("a larger party is refused after that cut", async () => {
+      const id = await held(1);
+      await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: 1 } });
+      expect(await approve(id, withChildren(2))).toEqual(refused(2, "PRICED"));
+    });
+
     it("a larger party is refused on an overbooked lodge", async () => {
       const id = await held(1);
       await letIn(4);

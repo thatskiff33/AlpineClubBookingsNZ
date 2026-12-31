@@ -305,11 +305,10 @@ export interface SchoolGuestResolution {
  *   list; only the bulk children are regenerated (`generateSchoolGuests`).
  * - **Lodge capacity binds the new list** — `INV-CAP`, through the one helper
  *   all three school doors share (`assertSchoolGuestsWithinLodgeCapacity`).
- *   This is the static bed count of the lodge, not a per-night availability
- *   read: no beds are held here and no capacity lock is taken, because nothing
- *   in this function reserves anything. The per-night check stays where the
- *   reservation is (`holdBookingRequestSlots`, and approval's re-check —
- *   `INV-ADDPAY-008`).
+ *   This is the lodge's static bed count, not a per-night read, and takes no
+ *   lock: nothing here reserves anything. The per-night check stays where the
+ *   reservation is (`holdBookingRequestSlots`, and approval's re-check), and
+ *   alone decides when `bedsHeld` (`INV-ADDPAY-008`).
  * - **A member linked to a row the regeneration renumbers is refused (422).**
  *   Children are regenerated as numbered placeholders, so a link stored against
  *   child #7 would come to mean a DIFFERENT child once the list is renumbered,
@@ -338,6 +337,8 @@ export async function resolveSchoolGuestOverride(input: {
    * lodge, not the request's selector.
    */
   lodgeId: string | null;
+  /** This converts a live hold, so `checkBedsForHeldParty` bounds the list. */
+  bedsHeld?: boolean;
   /**
    * Which guest positions carry a member link — REQUIRED, with no default, so a
    * future third caller cannot get the refusal above skipped by forgetting it.
@@ -366,7 +367,7 @@ export async function resolveSchoolGuestOverride(input: {
   if (guests.length === 0) {
     throw new BookingRequestError("At least one guest is required", 422);
   }
-  if (overridden) {
+  if (overridden && !input.bedsHeld) {
     await assertSchoolGuestsWithinLodgeCapacity({
       guestCount: party.length,
       lodgeId: input.lodgeId,
@@ -833,7 +834,7 @@ export async function approveSchoolBookingRequest(input: {
     request,
     pendingAdultCount: request.pendingAdultCount,
     childCounts: input.guestOverride?.childCounts,
-    lodgeId: approvalLodgeId,
+    lodgeId: approvalLodgeId, bedsHeld: expectedHeldBookingId !== null,
     // The STORED blob, because that is the map applied positionally against the
     // regenerated list a few lines down (`buildApprovalGuestCreates`) — so an
     // override that renumbers a linked child is refused here rather than

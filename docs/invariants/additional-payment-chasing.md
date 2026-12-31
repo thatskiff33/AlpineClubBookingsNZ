@@ -351,12 +351,11 @@ this exposure.
 
 School and public request approval re-check per-night capacity for the FINAL
 guest list, with beds held or not, before anything flips to a capacity-holding
-status (#1352, #1911, #1881, #3817). A fresh school booking is a capacity-only
-admission and takes the canonical per-lodge capacity lock. Held-reuse takes
-global `lock(1)` -> per-lodge because it must
-exclude cancellation/release of the existing AWAITING_REVIEW booking. It
+status (#1352, #1911, #1881, #3817). Both take global `lock(1)` -> per-lodge;
+held-reuse must exclude cancellation/release of the AWAITING_REVIEW booking. It
 re-reads the request and hold under both locks and claims
-`AWAITING_REVIEW -> CONFIRMED` with a status-guarded update; a lost claim rolls
+`AWAITING_REVIEW -> CONFIRMED` (school) or `-> PENDING` (public) with a
+status-guarded update; a lost claim rolls
 back every guest/member/payment/audit side effect. Held-reuse asks
 `checkBedsForHeldParty`, night by night: a party taking no more beds than the
 lodge counts today, its hold included, goes through, though others were
@@ -368,7 +367,7 @@ owner decisions 1 and 5 (13 July 2026) (ALP-1374). A school's child-count
 override is resolved by ONE
 function for both moments it is applied (#3412, `resolveSchoolGuestOverride`):
 the #2342 strict read, the teachers preserved, the children regenerated, the
-lodge's bed count bounding the result, and a member link on a row the
+lodge's bed count bounding the result unless beds are held, and a member link on a row the
 regeneration renumbers refused (422) rather than re-targeted — that last one in
 the resolver precisely because BOTH doors apply the link map positionally.
 Saving a quote applies it too, and
