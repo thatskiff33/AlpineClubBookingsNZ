@@ -4,8 +4,12 @@
  */
 import type { Prisma } from "@prisma/client";
 
+import { prisma } from "@/lib/prisma";
 import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
+import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
+import { getJsonRecord } from "./amounts";
+import type { AccountCreditAllocationTarget } from "./types";
 
 /**
  * What the booking's cancellation gave back of its applied credit, or null where it is not cancelled and its
@@ -26,4 +30,27 @@ export async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, 
   const keptCents = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: credit.appliedCents, restoredCreditCents: credit.restoredCents });
   const { xeroAllocatedCashCreditCents } = await loadBookingClearingCoverage(tx, bookingId);
   return Math.max(0, keptCents - xeroAllocatedCashCreditCents);
+}
+
+/**
+ * The allocations Xero shows for a note the app holds no record of now, on invoices it was allocated to before. A
+ * removal ends that record, so a note whose credit came from no booking could not be found again once an officer put
+ * the allocation back, nor its next removal seen (ALP-1408). For a CANCELLED booking alone, which takes no credit row:
+ * the caller repairs these with `cancelledBookingsOnly`, since #1925's rule that an ended allocation reopens nothing
+ * still holds for a live one.
+ */
+export async function allocationsPutBackInXero(creditNoteId: string, targets: AccountCreditAllocationTarget[]): Promise<AccountCreditAllocationTarget[]> {
+  if (targets.length === 0) return [];
+  if (await prisma.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } })) return [];
+  const ended = await prisma.xeroObjectLink.findMany({
+    where: {
+      xeroObjectType: "ALLOCATION",
+      role: { in: [APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE] },
+      active: false,
+      metadata: { path: ["creditNoteId"], equals: creditNoteId },
+    },
+    select: { metadata: true },
+  });
+  const invoiceIds = new Set(ended.map((link) => getJsonRecord(link.metadata)?.invoiceId));
+  return targets.filter((target) => invoiceIds.has(target.invoiceId));
 }

@@ -18,6 +18,7 @@ import { type XeroAuditLocalLink } from "./types";
 import { repairAccountCreditAllocationBusinessState, resolveAccountCreditPaymentsFromMemberCredits, resolveAppliedCreditPaymentsFromLocalProvenance } from "./credit-note-repairs";
 import { writeCreditNoteLinks } from "./modification-note-status-write";
 import { creditNoteReadingLinks, refundLinksForUncoveredPayments, refundPaymentsOfReading } from "./credit-note-reading-links";
+import { allocationsPutBackInXero } from "./cancelled-booking-credit";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
@@ -288,13 +289,17 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       role: "REFUND_CREDIT_NOTE",
     }));
 
-  const accountCreditAllocationRepair =
-    accountCreditPayments.length > 0 || appliedCreditPayments.length > 0
-      ? await repairAccountCreditAllocationBusinessState(
-          creditNote.creditNoteID,
-          allocationTargets,
-          readingMetadata, // #4347: refused when the account-credit row has moved past it
-        )
+  const noteIsMatched = accountCreditPayments.length > 0 || appliedCreditPayments.length > 0;
+  // ALP-1408: a cancelled booking's allocation, ended and then put back in Xero, is found by its ended link.
+  const putBackTargets = noteIsMatched ? [] : await allocationsPutBackInXero(creditNote.creditNoteID, allocationTargets);
+  const accountCreditAllocationRepair = noteIsMatched
+    ? await repairAccountCreditAllocationBusinessState(
+        creditNote.creditNoteID,
+        allocationTargets,
+        readingMetadata, // #4347: refused when the account-credit row has moved past it
+      )
+    : putBackTargets.length > 0
+      ? await repairAccountCreditAllocationBusinessState(creditNote.creditNoteID, putBackTargets, readingMetadata, { cancelledBookingsOnly: true })
       : {
           matchedPayments: 0,
           createdAppliedCredits: 0,

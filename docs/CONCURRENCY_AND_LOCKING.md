@@ -10126,6 +10126,9 @@ sync after the cancel can tell of a change that is not one, or miss a cut that
 is. A cancelled booking with no applied row gets none, so the repair records the
 note's allocation as the locked member's, and refuses unless that member has
 exactly one funding lot on the note.
+A note with no allocation recorded now, which Xero shows again on an invoice its
+ended allocation links name, reaches the repair for cancelled bookings only: the
+status is read under the member key, and a live booking is left alone.
 The same transaction stores the alert as owed and records the position it leaves
 (`xero-cancelled-credit-told.ts`, `INV-INT-042`): two `AlertCooldown` inserts on
 keys made from a new id, under the member key. No other writer can hold those

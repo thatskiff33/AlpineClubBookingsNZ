@@ -4931,11 +4931,17 @@ via `POST /api/cron/xero?task=credit-sync`).
   (`INV-PAY-194`). It is compared as any other, except that the notes the inbound
   sync recorded on it count beside the stamped ones, and the checker is quiet
   where Xero stands at exactly a position officers were told of
-  (`xero-cancelled-credit-told`). A position is told only when every alert since
+  (`xero-cancelled-credit-told`) and the allocations the app has recorded total
+  the same. Without that second condition, a removal told, put back, then made
+  again with its event lost would be hidden by the first alert. A position is told only when every alert since
   Xero last matched the applied credit was sent or waits in the email retry, and
   the first of them started from the applied credit. A change whose alert is still
   owed, or was given up after 7 days, is not told, so the checker reports it. The
-  records of what was told are never deleted by age.
+  records of what was told are never deleted by age. A cancelled booking with no
+  stamped row had its notes allocated after the cancel, so Xero is compared with
+  the credit the club kept that credit notes may hold, not all that was applied.
+  A partial put-back after a told removal is reported each day until it is put
+  right: the invoice is short, and no alert named that amount.
 
 The scan universe is the stamped-credit population — the only bookings
 for which a Xero-invoice allocation is provably expected — and any cancelled

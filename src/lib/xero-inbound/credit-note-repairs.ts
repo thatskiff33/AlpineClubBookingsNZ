@@ -492,7 +492,8 @@ export async function resolveAccountCreditPaymentsFromMemberCredits(creditNoteId
  * Unambiguity conditions — repair proceeds ONLY when ALL hold:
  *  - at least one `MemberCreditNoteAllocation` slice is stamped with this note;
  *  - at least one ACTIVE applied-credit allocation `XeroObjectLink` references
- *    this note (tombstoned/inactive links never resurrect a repair);
+ *    this note (tombstoned/inactive links never resurrect a repair; for a
+ *    cancelled booking alone, `allocationsPutBackInXero` reads them, ALP-1408);
  *  - every stamped slice resolves to a funding lot and a booking;
  *  - the funding lots resolve to exactly ONE member;
  *  - every active MemberCreditNoteAllocation link points at a slice stamped for
@@ -679,6 +680,7 @@ export async function repairAccountCreditAllocationBusinessState(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
   readingMetadata?: unknown, // #4347: the targets' reading; one the note's account-credit row refuses posts nothing
+  { cancelledBookingsOnly = false }: { cancelledBookingsOnly?: boolean } = {}, // `allocationsPutBackInXero`
 ): Promise<AccountCreditAllocationRepairResult> {
   // Resolve once before the per-target transaction and credit-ledger lock.
   const format = await getClubFormat();
@@ -777,6 +779,7 @@ export async function repairAccountCreditAllocationBusinessState(
         skippedAllocations += 1;
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
+      if (cancelledBookingsOnly && (await restoredCreditAtCancel(tx, payment.bookingId)) === null) return;
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
       const restoredCents = await restoredCreditAtCancel(tx, payment.bookingId);
 

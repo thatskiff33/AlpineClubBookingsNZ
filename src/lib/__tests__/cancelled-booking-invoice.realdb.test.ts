@@ -1005,6 +1005,71 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           await twoDailyPassesSay(["missing_in_xero 5000"]);
         });
 
+        it("MUTATION: removed and told, put back, then removed again and never synced: a told removal hides it only while the app has recorded it", async () => {
+          const { note, invoice } = await fiftyApplied();
+          await cameFromABooking(note);
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          reallocate(note, invoice, 5_000);
+          await appSync(note);
+          await twoDailyPassesSay([]);
+          reallocate(note, invoice, 0);
+          await twoDailyPassesSay(["missing_in_xero 5000"]);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["reduced $50.00", "reduced $50.00"]);
+          await twoDailyPassesSay([]);
+          await nothingMoved(10_000, 5_000);
+        });
+
+        it("MUTATION: the same on a note whose credit has no source booking: the sync finds the cancelled booking again by its ended allocation, so the second removal is told", async () => {
+          const { note, invoice } = await fiftyApplied();
+          for (const cents of [0, 5_000, 0]) {
+            reallocate(note, invoice, cents);
+            await appSync(note);
+            await appSync(note);
+            await twoDailyPassesSay([]);
+          }
+          expect(toldSoFar()).toEqual(["reduced $50.00", "reduced $50.00"]);
+          await nothingMoved(10_000, 5_000);
+        });
+
+        it("MUTATION: a live booking is not found by its ended allocation: put back in Xero, its credit and the balance stay as the removal left them", async () => {
+          const note = await partCreditAllocated("card", 0);
+          const invoice = (await linkedInvoice())!;
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          await nothingMoved(15_000, 0);
+          reallocate(note, invoice, 5_000);
+          await appSync(note);
+          await nothingMoved(15_000, 0);
+          expect(await h.prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: h.BOOKING } })).toBe(0);
+          expect(syncAlert).not.toHaveBeenCalled();
+        });
+
+        it("MUTATION: 200 dollars of credit, cancelled before it was invoiced, 100 returned: the 100 kept is what Xero is compared with, alert received or not", async () => {
+          await creditInvoiceFailedThenCancelled(50);
+          await retryInvoice();
+          const invoice = (await linkedInvoice())!;
+          const note = h.fake.snapshot().creditNotes[0]!.creditNoteID;
+          await cameFromABooking(note);
+          syncAlert.mockClear();
+          syncAlert.mockResolvedValue(NOBODY);
+          reallocate(note, invoice, 10_100);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["increased $1.00"]);
+          await twoDailyPassesSay(["excess_in_xero 100"]);
+          reallocate(note, invoice, 10_000);
+          await appSync(note);
+          await twoDailyPassesSay([]);
+          h.later(8 * 24 * 60);
+          await sweep();
+          expect(await stillOwed()).toBe(0);
+          await twoDailyPassesSay([]);
+          reallocate(note, invoice, 6_000);
+          await twoDailyPassesSay(["missing_in_xero 4000"]);
+          await nothingMoved(10_000);
+        });
+
         it("MUTATION: a second change after a told one: each told once, and quiet after both; not while the first is untold", async () => {
           const { note, invoice } = await fiftyApplied();
           syncAlert.mockRejectedValueOnce(new Error("mail is down"));

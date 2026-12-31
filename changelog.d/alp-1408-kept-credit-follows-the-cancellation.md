@@ -5,4 +5,5 @@
   stays as the cancellation left it, and officers are told what changed in Xero and by how much, as they
   already were for other cancelled bookings. That alert is
   sent even when another Xero error has just used the hourly alert email, and is sent again if the first try
-  fails. The daily Xero credit check goes quiet about a change only once officers have been sent the alert.
+  fails. The daily Xero credit check goes quiet about a change only once officers have been sent the alert. It also compares a
+  booking cancelled before it was invoiced with the credit the club kept, not all the credit that was used.

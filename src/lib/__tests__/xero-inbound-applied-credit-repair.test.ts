@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
   const operationFindMany = vi.fn();
   const linkFindMany = vi.fn();
   const sliceFindMany = vi.fn();
+  const sliceFindFirst = vi.fn();
   const paymentFindMany = vi.fn();
   const repairPrecise = vi.fn();
   const lockLedger = vi.fn();
@@ -51,7 +52,7 @@ const h = vi.hoisted(() => {
   const prisma = {
     payment: { findMany: paymentFindMany },
     xeroObjectLink: { findMany: linkFindMany },
-    memberCreditNoteAllocation: { findMany: sliceFindMany },
+    memberCreditNoteAllocation: { findMany: sliceFindMany, findFirst: sliceFindFirst },
     alertCooldown: {} as Record<string, unknown>,
     $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
   };
@@ -72,6 +73,7 @@ const h = vi.hoisted(() => {
     operationFindMany,
     linkFindMany,
     sliceFindMany,
+    sliceFindFirst,
     paymentFindMany,
     repairPrecise,
     lockLedger,
@@ -114,6 +116,7 @@ import {
   repairAccountCreditAllocationBusinessState,
   resolveAppliedCreditPaymentsFromLocalProvenance,
 } from "@/lib/xero-inbound/credit-note-repairs";
+import { allocationsPutBackInXero } from "@/lib/xero-inbound/cancelled-booking-credit";
 
 /** The booking's note allocations as the settled guard reads them: before the slice repair, then after it. */
 function noteAllocations(beforeCents: number, afterCents: number) {
@@ -435,6 +438,24 @@ describe("provider-aware inbound applied-credit repair", () => {
       expect(await sync("cn-1", 15_000)).toEqual(["reduced $50.00"]);
       expect(await sync("cn-1", 15_000)).toEqual([]);
       expect(await sync("cn-1", 10_000)).toEqual(["reduced $50.00"]);
+    });
+
+    it("MUTATION: put back in Xero after its removal was told, asked for cancelled bookings only: recorded again, so the next removal is told too", async () => {
+      cancelled({ appliedCents: 20_000, restoredCents: 0 });
+      await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 20_000 }], undefined, { cancelledBookingsOnly: true });
+      expect(slices.get("cn-1")).toBe(20_000);
+      expect(h.notifyXeroSyncError).not.toHaveBeenCalled();
+      expect(await sync("cn-1", 0)).toEqual(["reduced $200.00"]);
+    });
+
+    it("MUTATION: a live booking asked for cancelled bookings only is left alone, even while its own give-back is pending", async () => {
+      cancelled({ appliedCents: 20_000, restoredCents: 0 });
+      h.tx.booking.findUnique.mockResolvedValue({ status: "PAID" });
+      h.operationFindMany.mockResolvedValue([{ id: "dealloc-pending", status: "PENDING", requestPayload: { queueType: "APPLIED_CREDIT_DEALLOCATION" } }]);
+      await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 20_000 }], undefined, { cancelledBookingsOnly: true });
+      expect(h.repairPrecise).not.toHaveBeenCalled();
+      expect(h.memberCreditCreate).not.toHaveBeenCalled();
+      expect(h.paymentUpdate).not.toHaveBeenCalled();
     });
 
     it("two notes of $120 and $80, removed one after the other: each removal is told at its own amount", async () => {
@@ -938,6 +959,30 @@ describe("provider-aware inbound applied-credit repair", () => {
   });
 });
 
+
+describe("allocationsPutBackInXero (ALP-1408)", () => {
+  const targets = [{ invoiceId: "inv-1", amountCents: 5_000 }, { invoiceId: "inv-2", amountCents: 1_000 }];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.sliceFindFirst.mockResolvedValue(null);
+    h.linkFindMany.mockResolvedValue([{ metadata: { creditNoteId: "cn-1", invoiceId: "inv-1" } }, { metadata: null }]);
+  });
+
+  it("MUTATION: answers with the allocations on invoices the note's ended links name, and no other", async () => {
+    expect(await allocationsPutBackInXero("cn-1", targets)).toEqual([targets[0]]);
+    expect(h.linkFindMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({ active: false, metadata: { path: ["creditNoteId"], equals: "cn-1" } }) }));
+  });
+
+  it("MUTATION: a note the app still holds a record of is the local provenance's to judge (#1925)", async () => {
+    h.sliceFindFirst.mockResolvedValue({ id: "slice-1" });
+    expect(await allocationsPutBackInXero("cn-1", targets)).toEqual([]);
+  });
+
+  it("a note with nothing allocated in Xero reads nothing", async () => {
+    expect(await allocationsPutBackInXero("cn-1", [])).toEqual([]);
+    expect(h.sliceFindFirst).not.toHaveBeenCalled();
+  });
+});
 
 describe("resolveAppliedCreditPaymentsFromLocalProvenance (#1925)", () => {
   beforeEach(() => {
