@@ -309,6 +309,10 @@ describe("a closed bill (#4519)", () => {
     await waive("d", "p", 4_000);
     await closeSubscriptionCharge(db.tx, context, { chargeId: "d" });
     expect([await again("d"), balance("ella")]).toEqual([true, -6_000]);
+    await bill("partial", [11_500], "sam");
+    await xero("partial", "partial-payment", 4_000);
+    await closeSubscriptionCharge(db.tx, context, { chargeId: "partial" });
+    expect([await again("partial"), await held("partial")]).toEqual([true, 11_500]);
   });
 });
 

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, readSubscriptionCensus, readSubscriptionHeldCents } from "@/lib/member-money";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 
 /**
  * #4519 (Ledger M7): the app's own subscription writers on PostgreSQL, and what
@@ -428,6 +429,35 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await settleRest(onThisBill.chargeId, onThisBill.bRow)).toBe(0);
   });
 
+  it.each(["void", "exclude"])("a family receipt comes back when the other payment goes away: %s", async (action) => {
+    const { b, bRow, chargeId } = await partPaidFamily({ appOnly: true });
+    const invoiceId = randomUUID();
+    await db.memberSubscription.update({ where: { id: bRow }, data: { status: "PAID", xeroInvoiceId: invoiceId } });
+    expect(await settleRest(chargeId, bRow)).toBe(30_000);
+    if (action === "void") {
+      await sync.releaseVoidedSubscriptionInvoice({ memberId: b, subscriptionId: bRow, seasonYear: SEASON, voidedInvoiceId: invoiceId });
+    } else {
+      const { excludeOtherSubscriptionInvoice, OTHER_SUBSCRIPTION_INVOICE_ROLE } = await import("@/lib/subscription-other-live-invoice");
+      const link = await db.xeroObjectLink.create({ data: { localId: bRow, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: OTHER_SUBSCRIPTION_INVOICE_ROLE } });
+      try {
+        expect(await excludeOtherSubscriptionInvoice({ memberId: b, seasonYear: SEASON, invoiceId }, officer)).toBe(true);
+      } finally {
+        await db.xeroObjectLink.delete({ where: { id: link.id } });
+      }
+    }
+    expect(await collected(chargeId)).toBe(0);
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["PART_MARKED_FAMILY", 30_000]] });
+  });
+
+  it("names a stranded family mark when only the other member is billed again", async () => {
+    const { b, chargeId } = await partPaidFamily();
+    await db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId }, data: { releasedAt: new Date() } });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "VOIDED" } });
+    await (await bill([b]))();
+    expect(await live(chargeId)).toBe(0);
+    expect(await censusOf([chargeId])).toEqual({ faults: [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 30_000]], information: [] });
+  });
+
   it("a member marked paid again after a close has the cash recorded as held", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
@@ -438,6 +468,10 @@ const censusOf = async (chargeIds: string[]) => {
     await close.closeAlreadyPaidSubscriptionCharge({ chargeId, reason: "cash", actorMemberId: officer });
     await mark(subscriptionId, "unpaid");
     expect(await balance(sam)).toBe(0);
+    await db.memberSubscription.update({ where: { id: subscriptionId }, data: { status: "PAID", manuallyMarkedPaidAt: DECISION } });
+    await settleRest(chargeId, subscriptionId);
+    expect(await balance(sam)).toBe(0);
+    await db.memberSubscription.update({ where: { id: subscriptionId }, data: { status: "NOT_INVOICED", manuallyMarkedPaidAt: null } });
     await mark(subscriptionId, "paid");
     expect([await live(chargeId), await collected(chargeId), await balance(sam)]).toEqual([0, 0, -11_500]);
     expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["CASH_HELD", 11_500]] });
@@ -447,6 +481,21 @@ const censusOf = async (chargeIds: string[]) => {
     await (await bill([sam]))();
     await mark(subscriptionId, "paid");
     expect([await balance(sam), await collected((await chargeOf(sam)).chargeId)]).toEqual([0, 11_500]);
+  });
+
+  it("a confirm refuses if the cancellation it waited behind commits", async () => {
+    const sam = await payingMember();
+    await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
+    const confirm = await bill([sam]);
+    let confirmed: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE`;
+      confirmed = confirm().catch((error: unknown) => error);
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      await tx.member.update({ where: { id: sam }, data: { cancelledAt: DECISION } });
+    });
+    expect(String(await confirmed)).toContain("Billing preview changed");
+    expect(await balance(sam)).toBe(0);
   });
 
   it("a confirm refuses when a member was marked paid while it ran", async () => {

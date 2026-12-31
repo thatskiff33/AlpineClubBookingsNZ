@@ -341,7 +341,7 @@ describe("membership cancellation admin review", () => {
   it("asks for a retry when an app-only bill reached the leaver after the first read, and lets nothing off without the lock (#4519)", async () => {
     mocks.mayLetOff.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await expect(reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" }))
-      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("was billed while you were approving") });
+      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("This member's subscription changed while you were approving.") });
     expect(mocks.mayLetOff).toHaveBeenLastCalledWith("member-1", 2026, mocks.tx);
     expect(mocks.letOff).not.toHaveBeenCalled();
     expect(mocks.sendApprovedEmail).not.toHaveBeenCalled();
