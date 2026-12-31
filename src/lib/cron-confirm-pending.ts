@@ -47,6 +47,8 @@ import {
 } from "@/lib/saved-payment-method";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { judgeAtConfirm, openConfirmReview } from "@/lib/adult-supervision-confirm";
+import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import { prisma } from "./prisma";
 import { acquireLodgeCapacityLock } from "./capacity";
 import { bedsLostToCapacityCut, checkBedsForPayment } from "@/lib/payment-bed-check";
@@ -220,6 +222,9 @@ type PendingBooking = Prisma.BookingGetPayload<{
 
 type HoldResolution =
   | { type: "already_processed" }
+  // `INV-HOST-058`: this run opened its review. The booking stays PENDING with its
+  // hold as it was; nothing failed.
+  | { type: "opened_review"; booking: PendingBooking; owed: OwedNoticeMarker | null }
   // #5407: `owed` is what the transaction recorded as owed, for the delivery to claim.
   | { type: "bumped"; booking: PendingBooking; flagged: boolean; owed: OwedBumpNotice }
   // #5433 PR 4 (CP-1): the confirmation the claim recorded as owed (null when it could not be keyed).
@@ -430,6 +435,14 @@ async function writeBumpedEvent(tx: Prisma.TransactionClient, bookingId: string,
   return bumpedAt;
 }
 
+/**
+ * A genuine #738 split child: a #796 group joiner also carries `parentBookingId`
+ * (the organiser's booking) but always has a `GroupBookingJoin` row.
+ */
+function isSplitGuestPortion(booking: Pick<PendingBooking, "parentBookingId" | "groupBookingJoin">): boolean {
+  return Boolean(booking.parentBookingId) && !booking.groupBookingJoin;
+}
+
 function triggerWaitlistProcessing(booking: PendingBooking, format: ClubFormat) {
   processWaitlistForDates({
     checkIn: booking.checkIn,
@@ -555,6 +568,27 @@ async function resolveHoldWindowUnderLock(
       return { type: "bumped", booking, flagged: owed.flagged, owed };
     }
 
+    // #3269 (`INV-PAY-053`): own row first, then the split parent's, each
+    // gated on SetupIntent provenance — a parent that paid by one-off card
+    // checkout offers no card here and the child takes the payment-link path
+    // below, exactly as an Internet-Banking parent does.
+    const savedPayment = savedPaymentMethodForBooking({
+      payment: booking.payment,
+      parentBooking: booking.parentBooking,
+    });
+    const paidByLink = Boolean(booking.originBookingRequest) || isSplitGuestPortion(booking);
+    const checkInDayEnded = paymentLinkExpiryForCheckIn(booking.checkIn, clubZone).getTime() <= now.getTime();
+    const endsUnpaid = paidByLink && !savedPayment && savedCardChargeCents(booking) !== 0 && checkInDayEnded;
+
+    // `INV-HOST-058`: before it is confirmed, charged, sent a link or held longer.
+    // A gap never cancels: the open review holds every later run above. The run that
+    // ends an unpaid stay at the close of its check-in day does not ask.
+    const gap = endsUnpaid ? null : await judgeAtConfirm(tx, booking);
+    if (gap) {
+      await openConfirmReview(tx, booking, { gap, format, reason: null });
+      return { type: "opened_review", booking, owed: await recordReviewWaitingOwed(tx, { bookingId: booking.id, cause: "hold-stopped" }) };
+    }
+
     // Zero-dollar booking: skip Stripe, just confirm with a SUCCEEDED Payment.
     // #4357 (`INV-PAY-119`): decided on worth, the figure the charge branch
     // charges - a change fee recorded on a $0 booking's payment is still owed.
@@ -595,14 +629,6 @@ async function resolveHoldWindowUnderLock(
       return { type: "confirmed_zero", booking, paidConfirmation };
     }
 
-    // #3269 (`INV-PAY-053`): own row first, then the split parent's, each
-    // gated on SetupIntent provenance — a parent that paid by one-off card
-    // checkout offers no card here and the child takes the payment-link path
-    // below, exactly as an Internet-Banking parent does.
-    const savedPayment = savedPaymentMethodForBooking({
-      payment: booking.payment,
-      parentBooking: booking.parentBooking,
-    });
     if (!savedPayment) {
       if (booking.originBookingRequest) {
         // Request-origin bookings (#707) pay via a tokenised PaymentLink, not
@@ -627,9 +653,6 @@ async function resolveHoldWindowUnderLock(
         // must not sit in-tx — see booking-events.ts); the two notices are
         // owed from this tx (#5433 PR 4). A PAID/CONFIRMED booking is never here (not
         // PENDING); the CONVERTED request row is left as the historical record.
-        const checkInDayEnded =
-          paymentLinkExpiryForCheckIn(booking.checkIn, clubZone).getTime() <=
-          now.getTime();
         if (checkInDayEnded) {
           const cancelled = await tx.booking.updateMany({
             where: { id: booking.id, status: BookingStatus.PENDING },
@@ -703,7 +726,7 @@ async function resolveHoldWindowUnderLock(
       // pre-existing missing_payment_method behaviour below — their guest
       // wording, payment link (minted at join for EACH_PAYS_OWN) and
       // organiser-settlement flows are a different machine.
-      if (booking.parentBookingId && !booking.groupBookingJoin) {
+      if (isSplitGuestPortion(booking)) {
         // #1967 FIX-1: only treat the guest portion as settleable-by-link when
         // the parent (the member's own place) is genuinely settled without a
         // saved card — an Internet Banking payment on a live parent (the
@@ -739,9 +762,6 @@ async function resolveHoldWindowUnderLock(
         // event must not sit in-tx — see booking-events.ts). A PAID child is
         // never here (not PENDING); the parent is never touched; no Xero void
         // (an unsettled child has no invoice).
-        const checkInDayEnded =
-          paymentLinkExpiryForCheckIn(booking.checkIn, clubZone).getTime() <=
-          now.getTime();
         if (checkInDayEnded) {
           const cancelled = await tx.booking.updateMany({
             where: { id: booking.id, status: BookingStatus.PENDING },
@@ -1121,6 +1141,8 @@ async function cancelSupersededLinkIntentsBestEffort(
  *    links, and send the no-charge bump/cancellation email and the officers'
  *    alert, both recorded as owed in the cancel's transaction and swept by a
  *    later run if this one stops first (#5407, #5433, `owed-notice/`).
+ *    A child's night with no agreed adult that no officer has decided then opens a
+ *    review and stops there (`INV-HOST-058`); an approved one carries on next run.
  * 3. If beds are available and a saved payment method exists, claim capacity,
  *    charge off-session, then move to PAID and queue the booking's Xero invoice.
  *    A booking with nothing to pay moves straight to PAID. Either way the
@@ -1192,6 +1214,15 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
       );
 
       if (resolution.type === "already_processed") {
+        continue;
+      }
+
+      if (resolution.type === "opened_review") {
+        logger.info(
+          { bookingId: resolution.booking.id, job: "confirmPendingBookings" },
+          "A child has a night with no adult; the booking waits for an officer's review"
+        );
+        await deliverReviewWaitingNotice(resolution.owed);
         continue;
       }
 

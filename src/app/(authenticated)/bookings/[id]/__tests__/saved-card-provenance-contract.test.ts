@@ -119,7 +119,7 @@ describe("#3269 saved-card provenance on the member booking page (INV-PAY-053)",
 
   it("the member's Save Payment Method card shows exactly when that const finds no card (epic #3270)", () => {
     expect(readRouteFile(PAYMENT_PROJECTION)).toMatch(
-      /const showSavePaymentMethodCard =\s*isBookingOwner &&\s*!isDeleted &&\s*!internetBankingPayment &&\s*booking\.status === "PENDING" &&\s*!reviewBlocksPayment &&\s*savedCard === null;/,
+      /const showSavePaymentMethodCard =\s*isBookingOwner &&\s*!isDeleted &&\s*!internetBankingPayment &&\s*waitsOnNonMembers &&\s*!reviewBlocksPayment &&\s*savedCard === null;/,
     );
     // Not the retired #3266 predicate over the card column alone, which hid the
     // form from a legacy split child carrying a copied, unchargeable card.

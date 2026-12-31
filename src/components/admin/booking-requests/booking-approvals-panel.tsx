@@ -42,6 +42,7 @@ import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { useClubFormat } from "@/components/club-format-provider";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
+import { reviewReasonLabel } from "@/lib/review-reason-label";
 
 type ReviewFilter = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
 
@@ -555,9 +556,7 @@ export function BookingApprovalsPanel({
 
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">
-                      <p className="font-medium text-warning-11">
-                        Member&apos;s reason for the nights with no adult
-                      </p>
+                      <p className="font-medium text-warning-11">{reviewReasonLabel(booking.memberReviewJustification, "Member's reason for the nights with no adult")}</p>
                       <p className="mt-1 whitespace-pre-wrap text-warning-11">
                         {booking.memberReviewJustification}
                       </p>

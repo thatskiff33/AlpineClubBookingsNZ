@@ -38,7 +38,7 @@ export function ReviewNights({ card }: { card: SupervisionReviewCard }) {
           <UncoveredNightsList className="mt-1" childNights={card.uncoveredNights} />
         </div>
       ) : (
-        <p className="font-medium">The nights this review was opened for now have an adult.</p>
+        <p className="font-medium">Every night a child stays now has an adult who has agreed to come.</p>
       )}
       {card.hostingPending && (
         <div>

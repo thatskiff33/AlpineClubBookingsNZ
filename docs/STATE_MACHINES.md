@@ -262,11 +262,28 @@ gone. A parked booking that owes nothing and has no payment row goes
 stays as it was with a 409 when the nights left have no bed (`INV-MOD-065`; a
 booking request's own booking is left out). `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
-again whether the booking is still a free draft with no open review, and whether
+again whether the booking is still a free draft with no open review, whether every
+child's night has an adult or an officer's approval, and whether
 the beds are still there. A refusal rolls back, so the draft is unchanged, and
 gives its reason: the first three in the same words and status as before the
-locks (`draftConfirmationRefusal`), a full lodge as a 409. Only an unexpected
-error is a 500 (ALP-1087). Switching to Internet
+locks (`draftConfirmationRefusal`, `pricedDraftRefusal`), a full lodge as a 409. Only an unexpected
+error is a 500 (ALP-1087).
+
+A draft with a child's night no adult covers (`INV-HOST-058`) is refused by
+`confirm-draft` and by the card pay step with the nights. Sent on with the member's
+reason, free or priced, `confirm-draft` moves it `DRAFT -> AWAITING_REVIEW` with its
+beds, or leaves it `DRAFT` with the review open, still expiring, when the lodge is
+full. With every night covered by then, a member's reason is refused and nothing
+changes: sending never confirms. A Full Admin acting for the member approves with a
+reason instead: a free draft goes on to `PAID` in the same transaction. The route also
+takes one for a priced draft, which stays `DRAFT` for the member to pay, but no screen
+offers that. A `PENDING` booking whose last non-member has gone has no hold date, so
+the hold job never picks it up: its owner pays for it on its booking page
+(`isHoldPaidNow`). It is asked the same at that pay step, and its owner's reason leaves
+it `PENDING` with the review open. Once an officer approves, the payment moves it to
+`PAID`. One with nothing to pay has no way on yet: it stays `PENDING` until cancelled.
+
+Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
 invoice, so the switch is refused and the booking is settled at $0 on the pay
@@ -360,7 +377,13 @@ capacity, cannot (`bedsLostToCapacityCut`, ALP-1288). Releasing one parked for
 review asks again (`INV-MOD-013`). The admin "Confirm pending guests" override is
 hidden, and refused with a 409, on such a booking when money is owed and there is
 no saved card: its beds are already held, and the override would release them
-(ALP-1255). Otherwise the override
+(ALP-1255). Before the hold deadline's charge, free confirm, payment link or longer hold, the
+job asks whether each child's night has an adult (`INV-HOST-058`). If not, it opens a
+review and the booking stays `PENDING` with its deadline as it was; once an officer
+approves, the next run carries on. A gap never ends the hold, but an ordinary one
+keeps no beds while it waits, so a full lodge still can. The override asks the
+officer for a reason instead, on all three of its branches, each under both locks.
+Otherwise the override
 (`/api/admin/bookings/[id]/confirm-pending-guests`) now runs the same
 global `pg_advisory_xact_lock(1)` -> per-lodge capacity-lock -> mutable re-read
 and capacity re-check before flipping a booking to a capacity-holding status on
@@ -547,7 +570,8 @@ carries a pending admin review (`requiresAdminReview` true and
 `adminReviewStatus = PENDING`) is BLOCKED from lodge check-in, but the block
 never changes the booking's status. The canonical case is a paid booking edited
 so that a child has a night with no adult (`INV-HOST-054`): it stays PAID (captured-money
-invariant, #1100) yet cannot arrive until an admin clears the review. The block
+invariant, #1100) yet cannot arrive until an admin clears the review, or an adult who
+was invited agrees to come and leaves no night uncovered (`INV-HOST-059`). The block
 is reason-agnostic (#1422): any pending admin review gates check-in — today
 adult-supervision is the only such reason, but a future review type inherits the
 gate automatically. Enforcement is a single shared where-fragment
@@ -2384,7 +2408,8 @@ writes nothing: nulling the id sent the next mint back to the
 `seti_<bookingId>_initial` key, which inside Stripe's 24-hour idempotency window
 replays the ORIGINAL intent's creation.
 
-The booking page's owner-only "Save Payment Method" card shows whenever
+While a hold still has a non-member (`requiresSavedPaymentMethod`), the booking page's
+owner-only "Save Payment Method" card shows whenever
 `savedPaymentMethodForBooking` (`INV-PAY-053`) finds no reusable card on the
 booking's own row or its split parent's — the same const that drives the admin
 button's will-charge wording — so an abandoned replacement, a retired card, or a
@@ -5843,6 +5868,15 @@ retires one that differs (`email/retry-still-wanted.ts`); the next sweep then
 alerts the officers. The officers' own failed copy is replayed as written: their
 marker clears once the retry job holds that copy, so retiring it could leave them
 told nothing.
+
+An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds one
+(ALP-1385, `booking-review-waiting-notice.ts`): `booking-review-waiting-officers`
+(`admin-booking-review-waiting`, on the "Booking review required" preference). The
+hold job's resolver, or the confirm-draft route when a member sends the booking in,
+records it as its last write; the payload says which, for the wording. Cleared when the
+booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
+email says nothing was charged; a paid one still waits in Approvals), or its review is no
+longer `PENDING`; seven days at most.
 
 After a send, the member kinds other than the payment link's first attempt
 read their email's row by the told rule, through one helper the paid

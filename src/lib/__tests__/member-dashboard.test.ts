@@ -8,6 +8,7 @@ vi.mock("@/lib/member-credit", () => ({ deriveBookingAppliedCreditCents }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import {
+  DASHBOARD_PAYMENT_ASK_WHERE,
   loadDashboardPaymentSnapshots,
   summarizeMemberPaymentOwed,
   type DashboardPaymentRow,
@@ -134,6 +135,8 @@ describe("loadDashboardPaymentSnapshots", () => {
     finalPriceCents: 30000,
     requiresAdminReview: false,
     adminReviewStatus: null,
+    hasNonMembers: false,
+    organiserSettled: false,
     payment: null,
     ...overrides,
   });
@@ -163,6 +166,26 @@ describe("loadDashboardPaymentSnapshots", () => {
 
     expect(await owedWhile("PENDING")).toEqual({ bookingIds: [], totalCents: 0 });
     expect(await owedWhile("APPROVED")).toEqual({ bookingIds: ["booking-1"], totalCents: 30000 });
+  });
+
+  // ALP-1385 (`INV-HOST-058`): the booking page asks for this payment, so the card counts it too.
+  it("counts a hold whose last non-member has gone, net of credit and with its change fee", async () => {
+    deriveBookingAppliedCreditCents.mockResolvedValue(4000);
+    const hold = unpaid({
+      status: "PENDING",
+      finalPriceCents: 20000,
+      payment: { status: "PENDING", additionalAmountCents: 0, additionalPaymentStatus: null, changeFeeCents: 2500 },
+    });
+    const owed = async (overrides: Partial<DashboardPaymentRow>) =>
+      summarizeMemberPaymentOwed(await loadDashboardPaymentSnapshots([{ ...hold, ...overrides }]));
+
+    expect(await owed({})).toEqual({ bookingIds: ["booking-1"], totalCents: 18500 });
+    // The page has to read the booking first.
+    expect(DASHBOARD_PAYMENT_ASK_WHERE).toContainEqual({ status: "PENDING", hasNonMembers: false, organiserSettled: false });
+    // Not while a non-member keeps it on hold, its organiser pays for it, or an officer is deciding.
+    expect(await owed({ hasNonMembers: true })).toEqual({ bookingIds: [], totalCents: 0 });
+    expect(await owed({ organiserSettled: true })).toEqual({ bookingIds: [], totalCents: 0 });
+    expect(await owed({ requiresAdminReview: true, adminReviewStatus: "PENDING" })).toEqual({ bookingIds: [], totalCents: 0 });
   });
 
   it("adds a change fee recorded on an unpaid payment", async () => {
