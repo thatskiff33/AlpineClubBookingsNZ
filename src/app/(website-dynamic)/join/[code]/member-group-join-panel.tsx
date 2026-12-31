@@ -48,6 +48,25 @@ interface FamilyMember extends BookingFamilyMember {
   ageTier: AgeTier;
 }
 
+/** The join waits: whoever pays, nothing is paid or invoiced until an officer approves it (`INV-HOST-060`). */
+function SentToOfficer({ onViewBookings }: { onViewBookings: () => void }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-info-11">
+        <Clock className="h-6 w-6 shrink-0" />
+        <p className="font-medium">Sent to an officer</p>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Your beds are held while a Booking Officer looks at the nights with no adult. There is
+        nothing to pay yet. We&apos;ll email you when they decide.
+      </p>
+      <Button variant="outline" onClick={onViewBookings}>
+        View my bookings
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Logged-in member self-add for a group booking. Mirrors the family quick-add on
  * the book page: the member picks themselves and any bookable family members and
@@ -307,19 +326,7 @@ export function MemberGroupJoinPanel({
               </p>
             </div>
           ) : submitted && waitsForOfficer ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-info-11">
-                <Clock className="h-6 w-6 shrink-0" />
-                <p className="font-medium">Sent to an officer</p>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Your beds are held while a Booking Officer looks at the nights with no adult.
-                There is nothing to pay yet. We&apos;ll email you when they decide.
-              </p>
-              <Button variant="outline" onClick={() => router.push("/bookings")}>
-                View my bookings
-              </Button>
-            </div>
+            <SentToOfficer onViewBookings={() => router.push("/bookings")} />
           ) : submitted ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-success-11">

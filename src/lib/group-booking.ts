@@ -63,19 +63,19 @@ import {
   sendGroupBookingJoinVerificationEmail,
 } from "@/lib/email";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
-import { reconcileBedAllocationsForBooking } from "@/lib/bed-allocation-lifecycle";
 import {
   ADULT_SUPERVISION_CONFIRM_REQUIRED,
   ADULT_SUPERVISION_NIGHTS_COVERED,
   MEMBER_JOIN_NIGHTS_COVERED,
   PUBLIC_JOIN_QUESTION,
 } from "@/lib/adult-supervision-question";
-import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
-import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
+import { recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import {
   assessJoiningParty,
   memberJoinQuestion,
+  nightsToShowSignUp,
   parkConfirmedJoinWithGap,
+  placeWaitingJoin,
   readJoinStanding,
 } from "@/lib/group-join-supervision";
 import type { GroupJoinStanding } from "@/lib/group-join-standing";
@@ -674,40 +674,6 @@ export async function resolveGroupJoinVerificationLodgeName(
   return join?.groupBooking.organiserBooking.lodge.name ?? null;
 }
 
-/**
- * The dates the confirm page tells a sign-up about before they press Confirm
- * (`INV-HOST-060`): only for a link still live and unused, and never whose they are.
- * The confirm judges the saved booking again.
- */
-export async function resolveGroupJoinVerificationNights(token: string): Promise<string[]> {
-  if (!isActionTokenFormat(token)) return [];
-  const join = await prisma.groupBookingJoin.findUnique({
-    where: { verificationTokenHash: hashActionToken(token) },
-    select: {
-      isMember: true,
-      bookingId: true,
-      verificationTokenExpiresAt: true,
-      guestsSnapshot: true,
-      groupBooking: {
-        select: { organiserBooking: { select: { checkIn: true, checkOut: true, lodgeId: true } } },
-      },
-    },
-  });
-  if (
-    !join ||
-    join.isMember ||
-    join.bookingId ||
-    !join.verificationTokenExpiresAt ||
-    join.verificationTokenExpiresAt.getTime() < Date.now()
-  ) {
-    return [];
-  }
-  const { organiserBooking } = join.groupBooking;
-  const guests = parseNonMemberJoinGuests(join.guestsSnapshot);
-  const lodgeId = organiserBooking.lodgeId ?? (await getDefaultLodgeId(prisma));
-  return (await assessJoiningParty(lodgeId, plannedSupervisionGuests(guests), organiserBooking)).nights;
-}
-
 // ---------------------------------------------------------------------------
 // Member self-add (join)
 // ---------------------------------------------------------------------------
@@ -1141,8 +1107,7 @@ export async function joinGroupBookingAsMember(
   }));
   // `INV-HOST-060`: a child's night with no adult needs a reason, and goes to an
   // officer. Asked last, after every refusal that says nothing about another member.
-  const joiningParty = () =>
-    assessJoiningParty(groupLodgeId, plannedSupervisionGuests(joiningGuests), { checkIn, checkOut });
+  const joiningParty = () => assessJoiningParty(groupLodgeId, joiningGuests, { checkIn, checkOut });
   const supervision = await joiningParty();
   if (supervision.nights.length > 0 && !input.adultSupervisionReason) {
     throw memberJoinQuestion(supervision, format);
@@ -1436,19 +1401,12 @@ export async function createNonMemberJoinRequest(
     );
   }
 
-  // `INV-HOST-060`: a child's nights with no adult, shown before anything is sent.
-  // Asked before the member lookup, so a known and an unknown address get the same
-  // answer, and in dates only, so nobody is named. Sending the same dates back goes on.
-  const { nights } = await assessJoiningParty(
-    groupLodgeId,
-    plannedSupervisionGuests(input.guests),
-    group.organiserBooking,
-  );
-  const shown = new Set(input.adultSupervisionNights);
-  if (nights.length > 0 && (nights.length !== shown.size || nights.some((night) => !shown.has(night)))) {
+  // `INV-HOST-060`: a child's nights with no adult, in dates only and before the member
+  // lookup, so a known and an unknown address get the same answer.
+  const nights = await nightsToShowSignUp(groupLodgeId, input, group.organiserBooking);
+  if (nights) {
     throw new GroupBookingError(PUBLIC_JOIN_QUESTION, 409, {
-      code: ADULT_SUPERVISION_CONFIRM_REQUIRED,
-      adultSupervision: { nights },
+      code: ADULT_SUPERVISION_CONFIRM_REQUIRED, adultSupervision: { nights },
     });
   }
 
@@ -2051,14 +2009,7 @@ export async function verifyAndCreateNonMemberJoin(
   });
 
   if (created.waiting) {
-    // The beds are held by the parked status already; this only places them, so it
-    // takes the global key after the commit rather than inside the join.
-    try {
-      await reconcileBedAllocationsForBooking({ bookingId: created.bookingId });
-    } catch (err) {
-      logger.error({ err, bookingId: created.bookingId }, "Failed to place the beds of a group join waiting for an officer");
-    }
-    void deliverReviewWaitingNotice(created.reviewOwed);
+    await placeWaitingJoin(created.bookingId, created.reviewOwed);
     return { outcome: "waiting", bookingId: created.bookingId };
   }
 

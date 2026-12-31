@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { clubIdentity } from "@/config/club-identity";
-import { resolveGroupJoinVerificationLodgeName, resolveGroupJoinVerificationNights } from "@/lib/group-booking";
+import { resolveGroupJoinVerificationLodgeName } from "@/lib/group-booking";
+import { resolveGroupJoinVerificationNights } from "@/lib/group-join-verification-nights";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { GroupJoinVerifyPageClient } from "@/app/(website-dynamic)/join/verify/[token]/group-join-verify-page-client";
 

@@ -11,17 +11,14 @@ import {
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
 import { NoAdultDates } from "@/components/group-booking/no-adult-dates";
-import { groupJoinStandingOf } from "@/lib/group-join-standing";
+import { groupJoinStandingOf, type GroupJoinStanding } from "@/lib/group-join-standing";
 
 type Outcome =
   | "idle"
   | "submitting"
   | "created"
-  | "already_done"
-  // `INV-HOST-060`: a child has a night with no adult, so an officer decides first.
-  | "waiting"
-  | "paid"
-  | "ended"
+  // The link has been used: where that booking has got to (`INV-HOST-060`).
+  | { standing: GroupJoinStanding }
   | "invalid"
   | "expired"
   | "not_joinable"
@@ -39,6 +36,48 @@ interface CreatedDetails {
   checkIn?: string;
   checkOut?: string;
   guestCount?: number;
+}
+
+/** What a used link says: an officer decides first, there is a payment to make, it is paid, or it has ended. */
+function UsedLinkScreen({ standing, clubName }: { standing: GroupJoinStanding; clubName: string }) {
+  if (standing === "waiting") {
+    return (
+      <div className="space-y-2">
+        <div className="flex items-start gap-2 text-info-11">
+          <Clock className="h-6 w-6 shrink-0" />
+          <p className="font-medium">You&apos;re confirmed, and waiting for a Booking Officer.</p>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          A child in your party has no adult staying on some nights, so an officer needs to look at
+          your booking. There is nothing to pay yet. We&apos;ll email you when they decide. You can
+          open this link again to see where it has got to.
+        </p>
+      </div>
+    );
+  }
+  if (standing === "ended") {
+    return (
+      <div className="space-y-2">
+        <div className="flex items-start gap-2 text-warning-11">
+          <AlertTriangle className="h-6 w-6 shrink-0" />
+          <p className="font-medium">This booking is no longer going ahead.</p>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          If you think this is a mistake, contact {clubName} or your group&apos;s organiser.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2 text-success-11">
+      <CheckCircle2 className="h-6 w-6 shrink-0" />
+      <p className="font-medium">
+        {standing === "paid"
+          ? "You're confirmed for this group booking and it is paid."
+          : `You're already confirmed for this group booking. Check your email for the payment link. If you can't find it, contact ${clubName}.`}
+      </p>
+    </div>
+  );
 }
 
 export function GroupJoinVerifyPageClient({
@@ -119,10 +158,9 @@ export function GroupJoinVerifyPageClient({
       if (!res.ok) return setOutcome("error");
 
       if (data.outcome === "already_done") {
-        const standing = groupJoinStandingOf(data.standing);
-        return setOutcome(standing === "payable" ? "already_done" : standing);
+        return setOutcome({ standing: groupJoinStandingOf(data.standing) });
       }
-      if (data.outcome === "waiting") return setOutcome("waiting");
+      if (data.outcome === "waiting") return setOutcome({ standing: "waiting" });
       if (data.outcome === "created") {
         setDetails({
           payToken: data.payToken,
@@ -233,50 +271,7 @@ export function GroupJoinVerifyPageClient({
             </div>
           ) : null}
 
-          {outcome === "already_done" ? (
-            <div className="flex items-start gap-2 text-success-11">
-              <CheckCircle2 className="h-6 w-6 shrink-0" />
-              <p className="font-medium">
-                You&apos;re already confirmed for this group booking. Check your email for the
-                payment link. If you can&apos;t find it, contact {club.name}.
-              </p>
-            </div>
-          ) : null}
-
-          {outcome === "waiting" ? (
-            <div className="space-y-2">
-              <div className="flex items-start gap-2 text-info-11">
-                <Clock className="h-6 w-6 shrink-0" />
-                <p className="font-medium">
-                  You&apos;re confirmed, and waiting for a Booking Officer.
-                </p>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                A child in your party has no adult staying on some nights, so an officer needs to
-                look at your booking. There is nothing to pay yet. We&apos;ll email you when they
-                decide. You can open this link again to see where it has got to.
-              </p>
-            </div>
-          ) : null}
-
-          {outcome === "paid" ? (
-            <div className="flex items-start gap-2 text-success-11">
-              <CheckCircle2 className="h-6 w-6 shrink-0" />
-              <p className="font-medium">You&apos;re confirmed for this group booking and it is paid.</p>
-            </div>
-          ) : null}
-
-          {outcome === "ended" ? (
-            <div className="space-y-2">
-              <div className="flex items-start gap-2 text-warning-11">
-                <AlertTriangle className="h-6 w-6 shrink-0" />
-                <p className="font-medium">This booking is no longer going ahead.</p>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                If you think this is a mistake, contact {club.name} or your group&apos;s organiser.
-              </p>
-            </div>
-          ) : null}
+          {typeof outcome === "object" ? <UsedLinkScreen standing={outcome.standing} clubName={club.name} /> : null}
 
           {outcome === "expired" ? (
             <div className="space-y-2">

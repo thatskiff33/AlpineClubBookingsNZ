@@ -37,6 +37,13 @@ function emptyGuest(): RequestGuest {
   return { firstName: "", lastName: "", ageTier: "ADULT" };
 }
 
+/** What happens about money after confirming. Not said while an officer has to decide first (`INV-HOST-060`). */
+function paymentPromise(paymentMode: GroupSummary["paymentMode"]): string {
+  return paymentMode === "ORGANISER_PAYS"
+    ? " If a payment is needed, you'll receive a secure link after confirming."
+    : " After you confirm, you'll get a secure link to pay for your beds.";
+}
+
 export function GroupJoinPageClient({
   club,
   code,
@@ -209,11 +216,7 @@ export function GroupJoinPageClient({
               <p className="text-sm text-muted-foreground">
                 Add yourself (and anyone coming with you) to {summary.organiserFirstName}&apos;s
                 group. We&apos;ll email you a link to confirm.
-                {noAdultNights
-                  ? ""
-                  : summary.paymentMode === "ORGANISER_PAYS"
-                  ? " If a payment is needed, you'll receive a secure link after confirming."
-                  : " After you confirm, you'll get a secure link to pay for your beds."}
+                {noAdultNights ? null : paymentPromise(summary.paymentMode)}
               </p>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

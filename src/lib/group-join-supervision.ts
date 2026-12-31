@@ -9,7 +9,6 @@
  */
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
 
-import type { SupervisionGuest } from "@/lib/adult-supervision";
 import { judgeAtConfirm, openConfirmReview, SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
 import { assessPlannedParty } from "@/lib/adult-supervision-party";
 import { adultSupervisionQuestion, MEMBER_JOIN_QUESTION } from "@/lib/adult-supervision-question";
@@ -17,10 +16,14 @@ import type { BookingStayRange } from "@/lib/booking-guest-stay-ranges";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
+import { reconcileBedAllocationsForBooking } from "@/lib/bed-allocation-lifecycle";
+import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import type { GroupJoinStanding } from "@/lib/group-join-standing";
+import logger from "@/lib/logger";
+import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
 import { automaticReviewReason } from "@/lib/review-reason-label";
 
@@ -32,10 +35,25 @@ const NO_LOGIN_REASON = automaticReviewReason(
 /** A party joining a group and not saved yet, judged at the group's lodge. */
 export function assessJoiningParty(
   lodgeId: string,
-  guests: readonly SupervisionGuest[],
+  guests: Parameters<typeof plannedSupervisionGuests>[0],
   { checkIn, checkOut }: BookingStayRange,
 ) {
-  return assessPlannedParty(prisma, lodgeId, guests, { checkIn, checkOut });
+  return assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(guests), { checkIn, checkOut });
+}
+
+/**
+ * The dates to show a public sign-up before it is sent, or null to go on: no night
+ * lacks an adult, or these are exactly the dates they were shown and sent back.
+ */
+export async function nightsToShowSignUp(
+  lodgeId: string,
+  { guests, adultSupervisionNights }: { guests: Parameters<typeof assessJoiningParty>[1]; adultSupervisionNights?: readonly string[] },
+  range: BookingStayRange,
+): Promise<string[] | null> {
+  const { nights } = await assessJoiningParty(lodgeId, guests, range);
+  const shown = new Set(adultSupervisionNights);
+  const sentBack = nights.length === shown.size && nights.every((night) => shown.has(night));
+  return nights.length === 0 || sentBack ? null : nights;
 }
 
 /** The question a member gets before they join: their own guests' names and nights. */
@@ -71,6 +89,20 @@ export async function parkConfirmedJoinWithGap(
     data: { status: BookingStatus.AWAITING_REVIEW },
   });
   return true;
+}
+
+/**
+ * After a waiting join commits: place its beds and email officers. The parked status
+ * holds the beds already, so placing them takes the global key here rather than inside
+ * the join. Never throws: the join stands.
+ */
+export async function placeWaitingJoin(bookingId: string, owed: OwedNoticeMarker | null): Promise<void> {
+  try {
+    await reconcileBedAllocationsForBooking({ bookingId });
+  } catch (err) {
+    logger.error({ err, bookingId }, "Failed to place the beds of a group join waiting for an officer");
+  }
+  void deliverReviewWaitingNotice(owed);
 }
 
 /**

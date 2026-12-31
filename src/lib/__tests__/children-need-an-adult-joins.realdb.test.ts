@@ -392,7 +392,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     });
 
     it("the page before it is told the dates only while the link is live and unused", async () => {
-      const { resolveGroupJoinVerificationNights } = await import("@/lib/group-booking");
+      const { resolveGroupJoinVerificationNights } = await import("@/lib/group-join-verification-nights");
       const group = await newGroup();
       await signUp(group, [KID], { adultSupervisionNights: [FRI, SAT] });
       const token = confirmToken();
