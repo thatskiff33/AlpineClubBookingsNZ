@@ -67,7 +67,7 @@ export function DeskQuestionPanel({
             </p>
             {changed}
             {question.kind === "supervision" && question.children.length > 0 ? (
-              <UncoveredNightsList className="mt-2" childNights={question.children} />
+              <UncoveredNightsList id="desk-question-nights" className="mt-2" childNights={question.children} />
             ) : (
               <p className="mt-2">{question.message}</p>
             )}
@@ -84,6 +84,9 @@ export function DeskQuestionPanel({
           </Label>
           <Textarea
             id="desk-question-reason"
+            aria-describedby={
+              question.kind === "supervision" && question.children.length > 0 ? "desk-question-nights" : undefined
+            }
             className="mt-1 bg-card"
             rows={3}
             maxLength={500}

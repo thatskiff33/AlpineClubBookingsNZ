@@ -22,6 +22,8 @@ export type DateModificationTransactionResult =
     unpaidAskCancelled: boolean;
     /** Paid halves of a split booking this change newly keeps from check-in (`INV-HOST-055`). */
     otherHalvesBlocked: NewlyBlockedBooking[];
+    /** What the reply says of it; null when that half has no new gap. */
+    otherHalfNotice: string | null;
     /**
      * The plain figure the emails, the response body and the Xero leg read.
      * Inherited from `BookingModificationPaymentContext` until #3371 replaced
@@ -84,4 +86,6 @@ export type DateModificationResponse = {
   // Admin override (issue #1668): true when an over-capacity target was
   // explicitly confirmed. Always false on the standard (hard-blocked) path.
   capacityOverridden: boolean;
+  /** A child's nights this change left with no adult on the other half of a split booking, in words (`INV-HOST-055`). */
+  otherHalfNotice: string | null;
 };

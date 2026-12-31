@@ -21,6 +21,7 @@ import {
   formatLinkedMoveMoneySentence,
   linkedMoveAllBookingsPhrase,
   linkedMoveCombinedMoney,
+  linkedMoveReviewSentence,
   type HostingCoverageLinkedMoveBooking,
 } from "@/lib/hosting-coverage-linked-move-client";
 import type { ClubFormat } from "@/lib/club-format";
@@ -205,6 +206,8 @@ export function linkedMoveStateKey(input: {
   stranded: readonly StrandedCoverageBooking[];
   sourceBookingId: string;
   proposals: ReadonlyArray<{ bookingId: string; checkIn: string; checkOut: string }>;
+  /** What the offer said an officer must approve on each booking it moves. */
+  reviews: ReadonlyArray<Pick<LinkedMoveBooking, "bookingId" | "reviewNights" | "cannotCheckIn">>;
   combinedAmountDueCents: number;
   combinedRefundCents: number;
   combinedChangeFeeCents: number;
@@ -221,6 +224,10 @@ export function linkedMoveStateKey(input: {
         sourceBookingId: input.sourceBookingId,
         stranded: canonicalStrandedRows(input.stranded),
         proposals,
+        reviews: input.reviews
+          .filter(({ reviewNights = [] }) => reviewNights.length > 0)
+          .map(({ bookingId, reviewNights, cannotCheckIn }) => ({ bookingId, reviewNights, cannotCheckIn }))
+          .sort(byBookingId),
         money: {
           due: input.combinedAmountDueCents,
           refund: input.combinedRefundCents,
@@ -364,11 +371,12 @@ export function formatLinkedMoveOfferMessage(quote: LinkedMoveQuote, format: Clu
   // ONE HOME FOR THE MONEY SENTENCE, shared with the radio labels the member reads
   // beside this very paragraph (`INV-SSOT-001`). It was written twice, in two
   // wordings, and had already drifted on the waiver clause.
+  const reviews = quote.linked.flatMap((booking) => linkedMoveReviewSentence(booking, format) ?? []);
   const moneySentence = formatLinkedMoveMoneySentence({ ...linkedMoveCombinedMoney(quote), linkedCount: count }, format);
 
   return (
     `${opening} Move ${linkedMoveAllBookingsPhrase(count)} together? ` +
-    `${moves}. ${moneySentence} If you would rather move only this booking, ` +
+    `${[`${moves}.`, ...reviews, moneySentence].join(" ")} If you would rather move only this booking, ` +
     `you can — ${count === 1 ? "the other" : `the other ${count}`} will be ` +
     `left without adult supervision and a Booking Officer will be told.`
   );
@@ -534,6 +542,10 @@ export type LinkedMoveCandidate<
   };
   target: { checkIn: string; checkOut: string };
   money: { priceDiffCents: number; changeFeeCents: number } | null;
+  /** The nights its move leaves a child with no adult, which an officer must approve; empty when nothing moves. */
+  reviewNights: string[];
+  /** It keeps its status while that waits, so the review blocks its check-in; else it is parked. */
+  cannotCheckIn: boolean;
   /**
    * The full modification result, kept by the CALLER because it also owes the
    * deferred provider work and the deferred supervision check. This module reads
@@ -565,6 +577,8 @@ export function combineLinkedMoveQuote(input: {
       proposedCheckOut: entry.target.checkOut,
       priceDiffCents: entry.money?.priceDiffCents ?? 0,
       changeFeeCents: entry.money?.changeFeeCents ?? 0,
+      reviewNights: entry.reviewNights,
+      cannotCheckIn: entry.cannotCheckIn,
     }))
     .sort(byBookingId);
 

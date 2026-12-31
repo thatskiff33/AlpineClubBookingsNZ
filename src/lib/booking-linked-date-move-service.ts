@@ -345,6 +345,7 @@ async function runLinkedDateMove(
           // from these results, so a waiver applied only to the message would
           // have told the member the fee was waived and charged it anyway.
           ...(bothChangeFeesCharged ? {} : { waiveChangeFee: true }),
+          linkedMoveDependent: true, // `INV-HOST-056`: its review opens for an officer, and nobody is asked why
         });
         linked.push({
           stranded: dependent,
@@ -353,6 +354,8 @@ async function runLinkedDateMove(
             priceDiffCents: result.priceDiffCents,
             changeFeeCents: result.changeFeeCents,
           },
+          reviewNights: result.openedNights,
+          cannotCheckIn: result.booking.status !== "AWAITING_REVIEW",
           result,
         });
       } catch (error) {
@@ -394,6 +397,8 @@ async function runLinkedDateMove(
           stranded: dependent,
           target: targetOf(dependent),
           money: null,
+          reviewNights: [],
+          cannotCheckIn: false,
           result: null,
         });
       }
@@ -500,6 +505,7 @@ async function runLinkedDateMove(
           ...entry.target,
         })),
       ],
+      reviews: quote.linked,
       combinedAmountDueCents: quote.combinedAmountDueCents,
       combinedRefundCents: quote.combinedRefundCents,
       combinedChangeFeeCents: quote.combinedChangeFeeCents,

@@ -8,9 +8,9 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 
 import { parseStoredHostingReview } from "@/lib/adult-member-hosting-stored-review";
-import { hostingSiblingWhere } from "@/lib/hosting-split-siblings";
 import type { ChildNights } from "@/lib/adult-supervision";
 import {
+  childNightsExcept,
   childNightsInBoth,
   decidedChildNights,
   joinChildNights,
@@ -18,9 +18,14 @@ import {
   supervisionEvidence,
   type AdultSupervisionEvidence,
 } from "@/lib/adult-supervision-evidence";
-import { SUPERVISION_GUEST_SELECT, uncoveredWithOtherHalves } from "@/lib/adult-supervision-party";
+import {
+  SPLIT_HALF_SELECT,
+  SUPERVISION_GUEST_SELECT,
+  supervisionHalvesWhere,
+  uncoveredWithOtherHalves,
+} from "@/lib/adult-supervision-party";
 import { adultMemberHostingStateKey } from "@/lib/policies/adult-member-hosting";
-import { isSameOwnerSplitHalf } from "@/lib/split-guest-children";
+import { otherSplitHalves } from "@/lib/split-guest-children";
 
 /** Nights by person, as the card lists them. */
 type NamedNights = { name: string; nights: string[] };
@@ -37,10 +42,7 @@ export interface SupervisionReviewCard {
 }
 
 const CARD_SELECT = {
-  id: true,
-  parentBookingId: true,
-  memberId: true,
-  lodgeId: true,
+  ...SPLIT_HALF_SELECT,
   checkIn: true,
   checkOut: true,
   adminReviewStatus: true,
@@ -55,10 +57,14 @@ type CardBooking = Prisma.BookingGetPayload<{ select: typeof CARD_SELECT }>;
 function buildCard(booking: CardBooking, otherHalves: readonly CardBooking[]) {
   const gaps = uncoveredWithOtherHalves(booking, otherHalves);
   const evidence = parseSupervisionEvidence(booking.adultSupervisionEvidence);
-  // The review is about the nights it recorded, less any an adult has since agreed
-  // to. When none of those is left, or none was recorded, it is about every gap.
-  const recorded = childNightsInBoth(evidence?.uncovered ?? [], gaps);
-  const uncovered: ChildNights[] = recorded.length > 0 ? recorded : joinChildNights(gaps);
+  // Every gap there is now that the review recorded, or that nobody has decided: an
+  // old gap, or one a change made by the release before this rule left unrecorded.
+  // With none of those left it is about every gap.
+  const waiting = joinChildNights(
+    childNightsInBoth(evidence?.uncovered ?? [], gaps),
+    childNightsExcept(gaps, decidedChildNights(booking, [])),
+  );
+  const uncovered: ChildNights[] = waiting.length > 0 ? waiting : joinChildNights(gaps);
 
   const hostingPending = booking.adultMemberHostingReviewStatus === "PENDING";
   const hosting = hostingPending ? parseStoredHostingReview(booking.adultMemberHostingReview) : null;
@@ -94,19 +100,11 @@ export async function loadSupervisionReviewCards(
 ): Promise<Map<string, SupervisionReviewCard>> {
   if (bookingIds.length === 0) return new Map();
   const bookings = await db.booking.findMany({ where: { id: { in: [...bookingIds] } }, select: CARD_SELECT });
-  const halves =
+  const rows =
     bookings.length > 0
-      ? await db.booking.findMany({ where: { OR: bookings.map(hostingSiblingWhere) }, select: CARD_SELECT })
+      ? await db.booking.findMany({ where: { OR: bookings.map(supervisionHalvesWhere) }, select: CARD_SELECT })
       : [];
-  return new Map(
-    bookings.map((booking) => [
-      booking.id,
-      buildCard(
-        booking,
-        halves.filter((half) => isSameOwnerSplitHalf(half, booking) || isSameOwnerSplitHalf(booking, half)),
-      ).card,
-    ]),
-  );
+  return new Map(bookings.map((booking) => [booking.id, buildCard(booking, otherSplitHalves(booking.id, rows)).card]));
 }
 
 /**
@@ -120,8 +118,8 @@ export async function loadSupervisionDecision(
 ): Promise<{ card: SupervisionReviewCard; evidence: AdultSupervisionEvidence } | null> {
   const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: CARD_SELECT });
   if (!booking) return null;
-  const halves = await tx.booking.findMany({ where: hostingSiblingWhere(booking), select: CARD_SELECT });
-  const { card, uncovered } = buildCard(booking, halves);
+  const rows = await tx.booking.findMany({ where: supervisionHalvesWhere(booking), select: CARD_SELECT });
+  const { card, uncovered } = buildCard(booking, otherSplitHalves(booking.id, rows));
   return {
     card,
     evidence: supervisionEvidence(uncovered, joinChildNights(decidedChildNights(booking, []), uncovered)),

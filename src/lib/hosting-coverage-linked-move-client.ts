@@ -31,6 +31,7 @@ import {
 } from "@/lib/edit-quoted-figures";
 import { EDIT_REFUND_ROUTES, editRefundDestinationPhrase, type EditRefundRoute } from "@/lib/edit-refund-route";
 import { HOSTING_COVERAGE_STATE_KEY_PATTERN } from "@/lib/hosting-coverage-override-client";
+import { describeSupervisionNights } from "@/lib/adult-supervision";
 import { isCalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -75,6 +76,27 @@ export interface HostingCoverageLinkedMoveBooking {
   priceDiffCents: number;
   /** Integer cents. The late-notice change fee this booking's own move attracts. */
   changeFeeCents: number;
+  /**
+   * A child's nights the move leaves with no adult who has agreed to come, which an
+   * officer must approve. The offer's message says so (`linkedMoveReviewSentence`),
+   * so the browser does not read this or the flag below.
+   */
+  reviewNights?: string[];
+  /** Nobody on this booking can check in until then; false when it is not paid, so it waits unpaid. */
+  cannotCheckIn?: boolean;
+}
+
+/** What the offer tells the member of that before they accept; null when there is none. */
+export function linkedMoveReviewSentence(
+  { reference, reviewNights = [], cannotCheckIn }: Pick<HostingCoverageLinkedMoveBooking, "reference" | "reviewNights" | "cannotCheckIn">,
+  format: ClubFormat,
+): string | null {
+  if (reviewNights.length === 0) return null;
+  return (
+    `On booking ${reference}, a child would stay with no adult who has agreed to come on ` +
+    `${describeSupervisionNights(reviewNights, format)}. An officer must approve that, and ` +
+    `${cannotCheckIn ? "nobody on that booking can check in" : "it cannot be paid"} until then.`
+  );
 }
 
 export interface HostingCoverageLinkedMovePromptData {

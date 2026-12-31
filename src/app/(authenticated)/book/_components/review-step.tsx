@@ -686,6 +686,7 @@ export function ReviewStep({
                 No adult who has agreed to come is staying on these nights:
               </p>
               <UncoveredNightsList
+                id="review-justification-nights"
                 className="text-sm text-warning"
                 childNights={(priceQuote.adultSupervision?.children ?? []).map((child) => ({
                   name:
@@ -702,7 +703,7 @@ export function ReviewStep({
               <Textarea
                 id="review-justification"
                 aria-invalid={reasonRefused || undefined}
-                aria-describedby={reasonRefused ? BOOKING_WIZARD_ERROR_ID : undefined}
+                aria-describedby={`review-justification-nights${reasonRefused ? ` ${BOOKING_WIZARD_ERROR_ID}` : ""}`}
                 value={memberReviewJustification}
                 onChange={(e) => setMemberReviewJustification(e.target.value)}
                 rows={3}

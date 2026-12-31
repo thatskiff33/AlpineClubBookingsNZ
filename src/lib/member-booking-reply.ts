@@ -152,6 +152,7 @@ const MEMBER_EDIT_REPLY_FIELDS = [
   "promoCoverage",
   "promoChangeNotApplied",
   "choreWarnings",
+  "otherHalfNotice",
 ] as const;
 type MemberEditReplyField = (typeof MEMBER_EDIT_REPLY_FIELDS)[number];
 

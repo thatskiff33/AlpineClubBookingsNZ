@@ -126,6 +126,8 @@ export type BatchModificationTransactionResult =
     minorsOnlyReviewNewlyFlagged: boolean;
     /** The same for the other half of a split booking (`INV-HOST-055`). */
     otherHalvesBlocked: NewlyBlockedBooking[];
+    otherHalfNotice: string | null; // what the reply says of it
+    openedNights: string[]; // this booking's own nights the edit left a child with no adult on
     // MG2 #2307: cross-family member guests added by this edit, to be told after
     // the commit. Empty on every family-scope modification.
     memberGuestNotificationRows: MemberGuestAddNotificationRow[];
@@ -195,6 +197,8 @@ export function batchModificationResultFacts(result: BatchModificationTransactio
     creditElectionCents: result.creditElectionCents,
     ...batchModificationSettlementFacts(result),
     capacityOverridden: result.capacityOverridden,
+    otherHalfNotice: result.otherHalfNotice,
+    openedNights: result.openedNights,
   };
 }
 

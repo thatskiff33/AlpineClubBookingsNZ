@@ -112,6 +112,8 @@ interface HostingDraft {
   hostScopes: AdultMemberHostScopeSetValue | null
   /** Children without an adult (`INV-HOST-054`); null when the server sent nothing about it. */
   supervisionMode: ChildrenWithoutAdultChoice | null
+  /** That choice as it was read: a save sends it only when the admin changed it. */
+  readSupervisionMode: ChildrenWithoutAdultChoice | null
   /** CAS token; absent (null) means "no row is stored for this scope yet". */
   version: number | null
   /** Whether a row is actually persisted, as reported by the GET (#2142). */
@@ -152,13 +154,15 @@ function customScopeStartingPoint(
 }
 
 function toDraft(policy: AdultMemberHostingPolicy): HostingDraft {
+  const supervisionMode = childrenChoiceFrom(policy.supervisionMode, policy.effective.supervisionMode)
   return {
     mode: policy.mode,
     capacityMode: policy.capacityMode ?? "",
     hostScopes: policy.hostScopes
       ? normaliseScopeSet(policy.hostScopes)
       : null,
-    supervisionMode: childrenChoiceFrom(policy.supervisionMode, policy.effective.supervisionMode),
+    supervisionMode,
+    readSupervisionMode: supervisionMode,
     version: policy.configured ? policy.version : null,
     configured: policy.configured,
   }
@@ -292,7 +296,11 @@ export function AdultMemberHostingSection() {
           // it would make "inherit the club's scopes" indistinguishable from "do
           // not mention the scopes", and the route would have to guess.
           hostScopes: draft.hostScopes,
-          ...(draft.supervisionMode !== null ? { supervisionMode: draft.supervisionMode } : {}),
+          // Left out when unchanged: the control may be showing the built-in answer,
+          // and saving the hosting settings must not store that as the club's choice.
+          ...(draft.supervisionMode !== null && draft.supervisionMode !== draft.readSupervisionMode
+            ? { supervisionMode: draft.supervisionMode }
+            : {}),
           // Only sent when a row is stored: absent means "I believe there is
           // nothing here yet", which the route checks rather than assumes.
           ...(draft.version !== null ? { version: draft.version } : {}),

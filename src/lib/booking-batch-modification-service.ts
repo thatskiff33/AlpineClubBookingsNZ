@@ -67,6 +67,7 @@ import { sendBookingModifiedEmail } from "@/lib/email";
 import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import { settledSupervisionReviewData, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { supervisionPreview } from "@/lib/booking-modify-review";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -254,6 +255,10 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
    * same reason as `policyRetainedAmountCents` above.
    */
   capacityOverridden: boolean;
+  /** A child's nights this edit left with no adult on the other half of a split booking, in words (`INV-HOST-055`). */
+  otherHalfNotice: string | null;
+  /** This booking's own such nights, new and undecided: what a linked move's offer names (`INV-HOST-050`). */
+  openedNights: string[];
   /**
    * Present ONLY in tx-mode (#2525): the post-commit provider work (Stripe
    * refund, additional PaymentIntent, member/notification emails, Xero
@@ -483,6 +488,7 @@ export async function modifyBookingBatch({
   tx: callerTx,
   hostingReconcile,
   waiveChangeFee,
+  linkedMoveDependent,
   preTransaction,
   finishedStayCorrection,
   officerWorkPartyCorrection,
@@ -618,6 +624,13 @@ export async function modifyBookingBatch({
    * second fee told the member it was waived and charged it anyway.
    */
   waiveChangeFee?: boolean;
+  /**
+   * This booking is dragged along by a linked move (`INV-HOST-050`), so a child's
+   * night it leaves with no adult asks nobody for a reason and is never approved by
+   * whoever is acting: its review opens for an officer. A SERVICE argument, like
+   * `waiveChangeFee`, because a request must not be able to skip its own reason.
+   */
+  linkedMoveDependent?: boolean;
   /** Fork triyder/AlpineClubBookingsNZ#119: a SERVICE argument, like `waiveChangeFee`; see its type. */
   officerWorkPartyCorrection?: OfficerWorkPartyCorrection;
   /**
@@ -1050,6 +1063,7 @@ export async function modifyBookingBatch({
     const guestPlan = await prepareGuestPlan(tx, {
       booking,
       role: actor.role,
+      linkedMoveDependent,
       actorId: actor.id,
       input,
       isInProgressEdit: dates.isInProgressEdit,
@@ -1911,7 +1925,7 @@ export async function modifyBookingBatch({
     // where one of two linked bookings has moved would be refused by this very
     // rule, over a state that was never going to be committed. The obligation
     // travels back to the caller as `pendingHostingReconcile`.
-    const otherHalvesBlocked = await writeOtherHalfReviews(tx, guestPlan.supervision, { actorId: actor.id, format });
+    const otherHalves = await writeOtherHalfReviews(tx, guestPlan.supervision, { actorId: actor.id, format });
     const reconcileHosting = async () => {
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
@@ -2027,7 +2041,8 @@ export async function modifyBookingBatch({
         previous: booking,
         updated: updatedBooking,
       }),
-      otherHalvesBlocked,
+      ...otherHalves,
+      openedNights: supervisionPreview(booking, guestPlan.supervision).nights,
       paymentId: booking.payment?.id ?? null,
       paymentCustomerId: booking.payment?.stripeCustomerId ?? null,
       memberEmail: bookingOwner(booking).member.email,

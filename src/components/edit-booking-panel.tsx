@@ -65,7 +65,7 @@ import {
   FinishedStayPromoCorrectionCard,
   promoActionAsCorrection,
 } from "@/components/edit-booking/finished-stay-promo-correction-card";
-import { OfficerUncoveredNightsNotice, ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
+import { OfficerUncoveredNightsNotice, OtherHalfNotice, ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
 import {
   exceptionProposalSignature,
   exceptionRequestPayloadFromModification,
@@ -362,9 +362,8 @@ export function EditBookingPanel({
    * that it is impossible to miss. So it replaces Save with an acknowledgement
    * rather than closing the panel out from under them.
    */
-  const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<
-    string | null
-  >(null);
+  const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<string | null>(null);
+  const [savedOtherHalf, setSavedOtherHalf] = useState<string | null>(null);
   const refusalAudience = booking.refusalAudience ?? "member";
   const changeRequest = useChangeRequestSubmission(booking.id, refusalAudience);
 
@@ -1132,12 +1131,11 @@ export function EditBookingPanel({
     scrollToError,
   } = useReviewJustificationLatch({ remainingGuests, addedGuests });
 
-  // An admin acts through the notify dialog and auto-approves the review, so the
-  // field is member-only. serverRequiresJustification covers client/server drift
-  // (the reactive REVIEW_JUSTIFICATION_REQUIRED path).
+  // An officer's save is the approval, so they are not asked, unless they are taking
+  // themselves off. serverRequiresJustification covers client/server drift.
+  const savingApproves = actingAsAdmin && openedNights?.savingApproves !== false;
   const showReviewJustification =
-    (Boolean(openedNights?.needsReason) && !actingAsAdmin) ||
-    serverRequiresJustification;
+    (Boolean(openedNights?.needsReason) && !savingApproves) || serverRequiresJustification;
 
   function buildSavePayload(notifyMemberChoice?: boolean) {
     const body = buildModificationPayload();
@@ -1496,7 +1494,11 @@ export function EditBookingPanel({
       if (savedPromoChangeMessage) {
         setSavedPromoChangeNotApplied(savedPromoChangeMessage);
       }
-      if (holdForCoverage || savedPromoChangeMessage) {
+      // The other half of a split booking, only when it is not what they already read.
+      const savedOtherHalfMessage = typeof data?.otherHalfNotice === "string" ? data.otherHalfNotice : null;
+      const holdForOtherHalf = savedOtherHalfMessage !== null && savedOtherHalfMessage !== openedNights?.otherHalfNotice;
+      if (holdForOtherHalf) setSavedOtherHalf(savedOtherHalfMessage);
+      if (holdForCoverage || savedPromoChangeMessage || holdForOtherHalf) {
         router.refresh();
         return;
       }
@@ -1831,13 +1833,15 @@ export function EditBookingPanel({
       {actingAsAdmin && openedNights?.needsReason && !showReviewJustification && (
         <OfficerUncoveredNightsNotice childNights={openedNights.children} />
       )}
+      {(savedOtherHalf ?? openedNights?.otherHalfNotice) && (
+        <OtherHalfNotice message={savedOtherHalf ?? openedNights?.otherHalfNotice ?? ""} saved={savedOtherHalf !== null} />)}
 
       {/* #2390: the save came back saying the promotion reaches fewer people
           than the preview did — another booking took the last slot between the
           two reads. The change IS saved, so Save is replaced by an
           acknowledgement rather than offered again; the member reads why their
           total differs here, at the edit, instead of on the invoice. */}
-      {savedPromoCoverage || savedPromoChangeNotApplied ? (
+      {savedPromoCoverage || savedPromoChangeNotApplied || savedOtherHalf ? (
         <div className="space-y-3">
           {savedPromoCoverage ? (
             <div

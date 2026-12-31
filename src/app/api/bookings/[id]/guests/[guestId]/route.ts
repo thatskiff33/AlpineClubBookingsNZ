@@ -398,6 +398,7 @@ export async function DELETE(
       // not. Null unless a usage cap left somebody out.
       promoCoverage: result.promoCoverage,
       choreWarnings: result.choreWarnings,
+      otherHalfNotice: result.otherHalfNotice,
     });
   } catch (err) {
     // The removal commits before its refund and additional-ask steps, so a

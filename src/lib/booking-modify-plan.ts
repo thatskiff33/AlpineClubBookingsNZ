@@ -157,7 +157,9 @@ import {
   type BatchModifyInput,
   type LoadedBookingForModify,
 } from "@/lib/booking-modify-validation";
-import { resolveModifyReviewUpdate, type SupervisionReviewUpdate } from "@/lib/booking-modify-review";
+import {
+  LINKED_MOVE_DEPENDENT_DOOR, resolveModifyReviewUpdate, supervisionReviewRole, type SupervisionReviewUpdate,
+} from "@/lib/booking-modify-review";
 import { loadSupervisionChange, type SupervisionChange } from "@/lib/adult-supervision-party";
 import {
   applyGuestMemberLinkDietary,
@@ -703,6 +705,7 @@ export async function prepareGuestPlan(
   {
     booking,
     role,
+    linkedMoveDependent,
     actorId,
     input,
     isInProgressEdit,
@@ -717,6 +720,8 @@ export async function prepareGuestPlan(
   }: {
     booking: LoadedBookingForModify;
     role: Role;
+    /** See `modifyBookingBatch`: the review is opened for an officer, and nobody is asked why. */
+    linkedMoveDependent?: boolean;
     actorId: string;
     input: BatchModifyInput;
     isInProgressEdit: boolean;
@@ -1162,10 +1167,11 @@ export async function prepareGuestPlan(
     // auto-approve the adult-supervision review — that rule was never on the
     // officer's card. Member semantics open it PENDING, which keeps the #1422
     // check-in block armed until a human actually looks.
-    role: guestAuthorizationRole,
+    role: linkedMoveDependent ? "USER" : supervisionReviewRole(guestAuthorizationRole, actorId, removedGuests),
     actorId,
     change: supervision,
     format,
+    ...(linkedMoveDependent ? { door: LINKED_MOVE_DEPENDENT_DOOR } : {}),
     memberReviewJustification: input.memberReviewJustification,
   });
 

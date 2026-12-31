@@ -15,8 +15,8 @@ import { prisma } from "@/lib/prisma";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getClubFormat } from "@/lib/club-format-settings";
 import type { SupervisionGuest } from "@/lib/adult-supervision";
-import { loadSupervisionChange } from "@/lib/adult-supervision-party";
-import { supervisionPreview, type ReviewedBooking } from "@/lib/booking-modify-review";
+import type { ReviewedBooking } from "@/lib/booking-modify-review";
+import { loadSupervisionPreview } from "@/lib/booking-supervision-preview";
 import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
 
 // Split verbatim out of `src/app/api/bookings/[id]/modify-quote/route.ts`
@@ -198,13 +198,15 @@ export async function buildShiftPreviewResponse({
     : { available: true, minAvailable: Number.POSITIVE_INFINITY, nightDetails: [] };
 
   // What saving this shift would record as approved (`INV-HOST-056`).
-  const adultSupervision = supervisionPreview(
+  const adultSupervision = await loadSupervisionPreview(
+    prisma,
     booking,
-    await loadSupervisionChange(prisma, booking, {
+    {
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       guests: booking.guests.map((guest, index) => ({ ...guest, ...translatedRanges[index] })),
-    }),
+    },
+    { id: actorMemberId, role: actorRole },
   );
 
   const unchangedFigures = unchangedPriceQuotedFigures(booking.finalPriceCents);

@@ -1200,7 +1200,7 @@ export async function modifyBookingDates({
     // #2576 §6: arrival and departure changes are a named change class, and moving
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
-    const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
+    const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -1274,7 +1274,7 @@ export async function modifyBookingDates({
       memberId: bookingOwner(booking).memberId,
       bookingModificationId: bookingModification.id,
       priceLines,
-      otherHalvesBlocked,
+      ...otherHalves,
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies DateModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -1358,6 +1358,7 @@ async function runDateChangeAfterCommitSteps({
     promoCoverage: result.promoCoverage,
     choreWarnings: result.choreWarnings,
     capacityOverridden: result.capacityOverridden,
+    otherHalfNotice: result.otherHalfNotice,
   };
 }
 
@@ -1968,7 +1969,7 @@ export async function adminShiftBookingDates({
     // every other coverage-breaking edit. The real officer id and the exact-state
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
-    const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
+    const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -1997,7 +1998,7 @@ export async function adminShiftBookingDates({
       memberEmail: bookingOwner(booking).member.email,
       memberFirstName: bookingOwner(booking).member.firstName,
       memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
-      otherHalvesBlocked,
+      ...otherHalves,
       guestCount: booking.guests.length,
       finalPriceCents: booking.finalPriceCents,
       paymentReference: booking.payment?.reference ?? null,
@@ -2106,5 +2107,6 @@ export async function adminShiftBookingDates({
     promoCoverage: null,
     choreWarnings: result.choreWarnings,
     capacityOverridden: result.capacityOverridden,
+    otherHalfNotice: result.otherHalfNotice,
   };
 }

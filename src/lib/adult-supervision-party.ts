@@ -16,6 +16,7 @@ import {
   childNightsOf,
   isSupervisedChild,
   isUnsavedGuestRef,
+  describeSupervisionNights,
   nightsOf,
   supervisedNights,
   type AdultSupervisionAssessment,
@@ -33,13 +34,15 @@ import {
 import { getGuestBedNightKeys, sameNightKeys, type BookingStayRange } from "@/lib/booking-guest-stay-ranges";
 import {
   resolveModifyReviewUpdate,
+  supervisionPreview,
   supervisionReviewData,
   type ReviewedBooking,
   type SupervisionReviewUpdate,
 } from "@/lib/booking-modify-review";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
-import { hostingSiblingWhere } from "@/lib/hosting-split-siblings";
+import { HOSTING_SIBLING_LIFECYCLE_WHERE } from "@/lib/hosting-split-siblings";
+import { otherSplitHalves, splitPartyCandidatesWhere } from "@/lib/split-guest-children";
 
 /** The guest columns the rule reads. */
 export const SUPERVISION_GUEST_SELECT = {
@@ -53,8 +56,21 @@ export const SUPERVISION_GUEST_SELECT = {
   nights: { select: { stayDate: true } },
 } as const satisfies Prisma.BookingGuestSelect;
 
-const HALF_SELECT = {
+/** What says which bookings are halves of one split booking. */
+export const SPLIT_HALF_SELECT = {
   id: true,
+  parentBookingId: true,
+  memberId: true,
+  lodgeId: true,
+  groupBookingJoin: { select: { id: true } },
+} as const satisfies Prisma.BookingSelect;
+
+/** Every row that could be a half of this booking, itself included; `otherSplitHalves` says which are. */
+export const supervisionHalvesWhere = (booking: { id: string; parentBookingId: string | null }) =>
+  splitPartyCandidatesWhere(booking, HOSTING_SIBLING_LIFECYCLE_WHERE);
+
+const HALF_SELECT = {
+  ...SPLIT_HALF_SELECT,
   status: true,
   checkIn: true,
   checkOut: true,
@@ -173,7 +189,6 @@ export async function loadSupervisionChange(
     Pick<ReviewedBooking, "requiresAdminReview"> & {
       id: string;
       parentBookingId: string | null;
-      memberId: string | null;
       lodgeId: string | null;
     },
   after: Party,
@@ -183,12 +198,12 @@ export async function loadSupervisionChange(
     return NOTHING_TO_JUDGE;
   }
   const mode = await loadAdultSupervisionMode(booking.lodgeId, tx);
-  const halves = await tx.booking.findMany({
-    where: hostingSiblingWhere(booking),
+  const rows = await tx.booking.findMany({
+    where: supervisionHalvesWhere(booking),
     select: HALF_SELECT,
     orderBy: { id: "asc" },
   });
-  return supervisionChange(mode, booking, after, halves);
+  return supervisionChange(mode, booking, after, otherSplitHalves(booking.id, rows));
 }
 
 /**
@@ -237,16 +252,42 @@ export interface NewlyBlockedBooking {
 }
 
 /**
+ * What whoever makes a change is told it does to the other half of a split
+ * booking: the preview says it before the save and the save's reply after it. The
+ * nights only, never a guest's name: that half may not be theirs to see.
+ */
+export function otherHalfReviewNotice(
+  { otherHalves }: Pick<SupervisionChange, "otherHalves">,
+  format: ClubDateFormat,
+): string | null {
+  const opened = otherHalves
+    .filter(({ change }) => !sameChildNights(change.before, change.after))
+    .flatMap(({ booking, change }) => supervisionPreview(booking, change).nights);
+  if (opened.length === 0) return null;
+  const nights = describeSupervisionNights([...new Set(opened)].sort(), format);
+  return (
+    `This change leaves a child on the other part of this booking with no adult who has agreed to come on ${nights}. ` +
+    "An officer needs to approve that, and nobody on that part can check in until then."
+  );
+}
+
+export interface OtherHalfReviews {
+  otherHalvesBlocked: NewlyBlockedBooking[];
+  /** `otherHalfReviewNotice`, for the reply. */
+  otherHalfNotice: string | null;
+}
+
+/**
  * Write what the change did to the other half's review, in the caller's
  * transaction. Only its review columns: its status, its beds and its price stay.
  * Returns each paid half this newly keeps from check-in, to tell officers about
- * after the commit (`INV-ADDPAY-004`).
+ * after the commit (`INV-ADDPAY-004`), and what the reply says of it.
  */
 export async function writeOtherHalfReviews(
   tx: Pick<Prisma.TransactionClient, "booking">,
   { otherHalves }: Pick<SupervisionChange, "otherHalves">,
   { actorId, format }: { actorId: string; format: ClubDateFormat },
-): Promise<NewlyBlockedBooking[]> {
+): Promise<OtherHalfReviews> {
   const blocked: NewlyBlockedBooking[] = [];
   for (const { booking, change } of otherHalves) {
     if (sameChildNights(change.before, change.after)) continue;
@@ -261,7 +302,7 @@ export async function writeOtherHalfReviews(
       blocked.push({ ...booking, adminReviewReason: update.adminReviewReason });
     }
   }
-  return blocked;
+  return { otherHalvesBlocked: blocked, otherHalfNotice: otherHalfReviewNotice({ otherHalves }, format) };
 }
 
 /**

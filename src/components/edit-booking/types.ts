@@ -299,6 +299,10 @@ export interface QuoteResult {
     needsReason: boolean;
     nights: string[];
     children: Array<{ name: string; nights: string[] }>;
+    /** This officer's save is itself the approval; false when they are taking themselves off. */
+    savingApproves?: boolean;
+    /** What saving does to the other half of a split booking, in words (`INV-HOST-055`). */
+    otherHalfNotice?: string | null;
   };
   newTotalPriceCents: number;
   newDiscountCents: number;

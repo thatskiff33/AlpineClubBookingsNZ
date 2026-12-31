@@ -161,7 +161,7 @@ export function CopyBookingButton({
             <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11">
               <div role="alert">
                 <p className="font-medium">A child is staying with no adult</p>
-                <UncoveredNightsList className="mt-2" childNights={question.children} />
+                <UncoveredNightsList id="copy-booking-nights" className="mt-2" childNights={question.children} />
                 <p className="mt-2">
                   You can still copy this booking. Say why it is alright. Your reason and your name are
                   recorded against the booking, and the member can read this reason on their booking.
@@ -170,6 +170,7 @@ export function CopyBookingButton({
               <Label htmlFor="copy-booking-supervision-reason">Reason</Label>
               <Textarea
                 id="copy-booking-supervision-reason"
+                aria-describedby="copy-booking-nights"
                 className="bg-card"
                 rows={3}
                 maxLength={500}

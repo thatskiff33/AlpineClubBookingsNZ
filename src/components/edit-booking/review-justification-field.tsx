@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { UncoveredNightsList } from "@/components/uncovered-nights-list";
 
+const NIGHTS_ID = "edit-review-justification-nights";
+
 /**
  * #2104: the required reason when an edit would leave minors with no adult.
  *
@@ -44,7 +46,7 @@ export function ReviewJustificationField({
         {childNights.length > 0 ? " on these nights:" : "."}
       </p>
       {childNights.length > 0 && (
-        <UncoveredNightsList className="text-sm text-warning" childNights={childNights} />
+        <UncoveredNightsList id={NIGHTS_ID} className="text-sm text-warning" childNights={childNights} />
       )}
       <p className="text-sm text-warning">
         Please explain why so an admin can review it. The booking is blocked from
@@ -62,7 +64,10 @@ export function ReviewJustificationField({
         maxLength={1000}
         placeholder="How will the child be looked after on those nights?"
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? "edit-review-justification-error" : undefined}
+        aria-describedby={
+          [childNights.length > 0 && NIGHTS_ID, error && "edit-review-justification-error"].filter(Boolean).join(" ") ||
+          undefined
+        }
       />
       {error && (
         <p
@@ -91,6 +96,19 @@ export function OfficerUncoveredNightsNotice({
       <p className="font-medium">This change leaves a child staying with no adult</p>
       <UncoveredNightsList childNights={childNights} />
       <p>Saving records that you approved these nights.</p>
+    </div>
+  );
+}
+
+/**
+ * What a save does to the other half of a split booking (`INV-HOST-055`): the
+ * server's sentence, before the save and, when it has changed, after it.
+ */
+export function OtherHalfNotice({ message, saved = false }: { message: string; saved?: boolean }) {
+  return (
+    <div role="status" className="rounded-md border border-warning-6 bg-warning-3 p-4 text-sm text-warning-11">
+      {saved && <p className="font-medium">Your change is saved</p>}
+      <p className={saved ? "mt-1" : undefined}>{message}</p>
     </div>
   );
 }

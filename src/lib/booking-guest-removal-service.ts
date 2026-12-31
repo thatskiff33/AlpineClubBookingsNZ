@@ -40,7 +40,9 @@ import {
 import { unpaidAskOffsetHistory } from "@/lib/unpaid-ask-offset-marker";
 import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-claim";
 import type { HostingCoverageOverrideInput } from "@/lib/adult-member-hosting-same-owner";
-import { resolveModifyReviewUpdate, supervisionReviewData } from "@/lib/booking-modify-review";
+import {
+  resolveModifyReviewUpdate, supervisionReviewData, supervisionReviewRole, takesThemselvesOff,
+} from "@/lib/booking-modify-review";
 import { loadSupervisionChange, writeOtherHalfReviews, type NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
@@ -176,6 +178,8 @@ export type RemoveBookingGuestResult = {
   minorsOnlyReviewNewlyFlagged: boolean;
   /** The same for the other half of a split booking (`INV-HOST-055`). */
   otherHalvesBlocked: NewlyBlockedBooking[];
+  /** What the reply says of it; null when that half has no new gap. */
+  otherHalfNotice: string | null;
   /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
   freedNights: FreedBookingNights | null;
 };
@@ -673,11 +677,10 @@ export async function removeBookingGuestInTransaction({
     { ...booking, lodgeId: bookingLodgeId },
     { checkIn: booking.checkIn, checkOut: booking.checkOut, guests: remainingGuests },
   );
-  const takesSelfOff = guestToRemove.memberId === actorMemberId;
+  const takesSelfOff = takesThemselvesOff(actorMemberId, [guestToRemove]);
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
-    // An officer taking themselves off is a guest leaving, not an officer approving it.
-    role: takesSelfOff ? "USER" : actorRole,
+    role: supervisionReviewRole(actorRole, actorMemberId, [guestToRemove]),
     actorId: actorMemberId,
     change: supervision,
     format,
@@ -958,7 +961,7 @@ export async function removeBookingGuestInTransaction({
   // names first, and it can strand ANOTHER booking on this account. The
   // disposition travels with the actor — a member is refused and rolled back, an
   // officer is allowed and escalated.
-  const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actorMemberId, format });
+  const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actorMemberId, format });
   await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
     ...hostingCoverageActorOptions({
       // #3232: removing a guest moves no dates, so there is no vacated window.
@@ -1007,7 +1010,7 @@ export async function removeBookingGuestInTransaction({
     zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
     minorsOnlyReviewNewlyFlagged,
-    otherHalvesBlocked,
+    ...otherHalves,
     freedNights: await readNightsFreedByEdit(tx, booking, today),
   };
 }

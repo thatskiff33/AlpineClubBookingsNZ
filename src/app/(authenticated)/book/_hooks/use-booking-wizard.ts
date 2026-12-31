@@ -594,8 +594,7 @@ export function useBookingWizard() {
     useState<MemberGuestConfig>(MEMBER_GUEST_CONFIG_OFF);
   const [memberGuestAddError, setMemberGuestAddError] = useState<string | null>(null);
   const [memberReviewJustification, setMemberReviewJustification] = useState("");
-  // The server's answer for this party, stay and lodge (`INV-HOST-054`): the nights
-  // that need the written reason the create route will otherwise refuse without.
+  // The server's answer for this party (`INV-HOST-054`): whether the create route will refuse without a reason.
   const requiresAdminReviewLocal = priceQuote?.adultSupervision?.needsReason ?? false;
 
   // Display label for capacity copy: the lodge's name once a second lodge
@@ -1451,6 +1450,8 @@ export function useBookingWizard() {
       return false;
     }
     handleBookingApiError(data, fallback, serverFault);
+    // The club's choice for children changed since the quote: price again, so the box and its nights show.
+    if (data.code === "REVIEW_JUSTIFICATION_REQUIRED") void priceParty().then((shown) => shown && setError(bookingRefusalMessage(data, fallback)));
     takeErrorAttention();
     return true;
   }
@@ -1747,6 +1748,7 @@ export function useBookingWizard() {
             );
           },
         });
+        return true;
       } else {
         handleBookingApiError(data, "Failed to calculate price");
       }

@@ -162,8 +162,7 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
-import { loadSupervisionChange } from "@/lib/adult-supervision-party";
-import { supervisionPreview } from "@/lib/booking-modify-review";
+import { loadSupervisionPreview } from "@/lib/booking-supervision-preview";
 import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
@@ -766,6 +765,8 @@ export async function POST(
     if (refused) return refused;
     const unchangedFigures = unchangedPriceQuotedFigures(booking.finalPriceCents);
     return connectionJson(request, {
+      // `INV-HOST-056`: this save too settles a review nobody was asked for.
+      adultSupervision: await loadSupervisionPreview(prisma, booking, booking, { id: session.user.id, role: actorRole }),
       availableCreditCents,
       newTotalPriceCents: booking.totalPriceCents,
       newDiscountCents: booking.discountCents,
@@ -2218,9 +2219,10 @@ export async function POST(
   // A child's nights with no adult that this edit would open (`INV-HOST-056`): the
   // member gives a reason before saving, and an officer sees what they approve.
   const addedNames = normalizedAddGuestsWithRanges ?? [];
-  const adultSupervision = supervisionPreview(
+  const adultSupervision = await loadSupervisionPreview(
+    prisma,
     booking,
-    await loadSupervisionChange(prisma, booking, {
+    {
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       guests: guestsForPricing.map((guest, index) => {
@@ -2238,7 +2240,8 @@ export async function POST(
           nights: guest.nights,
         };
       }),
-    }),
+    },
+    { id: session.user.id, role: actorRole, takesOff: removedGuests },
   );
 
   return connectionJson(request, {

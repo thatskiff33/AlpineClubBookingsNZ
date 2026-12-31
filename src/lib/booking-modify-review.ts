@@ -74,6 +74,34 @@ export interface SupervisionReviewDoor {
   parkedKeepsReview?: boolean;
 }
 
+/**
+ * The door for a booking dragged along by a linked move (`INV-HOST-050`): nobody
+ * is asked for a reason, and with `role: "USER"` the review opens for an officer.
+ */
+export const LINKED_MOVE_DEPENDENT_DOOR: SupervisionReviewDoor = {
+  automaticReason: (nights) =>
+    `Automatic: this booking was moved together with another one, which left a child with no adult on ${nights}.`,
+  parkedKeepsReview: true,
+};
+
+/** Whether the person making the change is one of the guests it takes off. */
+export function takesThemselvesOff(actorMemberId: string, leaving: ReadonlyArray<{ memberId: string | null }>): boolean {
+  return leaving.some((guest) => guest.memberId === actorMemberId);
+}
+
+/**
+ * Whose change it is for the review, at every door that takes guests off. An
+ * officer taking themselves off is a guest leaving, not an officer approving it,
+ * so the whole edit is judged as a member's.
+ */
+export function supervisionReviewRole<R extends string>(
+  role: R,
+  actorMemberId: string,
+  leaving: ReadonlyArray<{ memberId: string | null }>,
+): R | "USER" {
+  return takesThemselvesOff(actorMemberId, leaving) ? "USER" : role;
+}
+
 const EDIT_BOOKING_DOOR: SupervisionReviewDoor = { approvedNote: "Approved at modification by admin." };
 
 const CLEARED: SupervisionReviewUpdate = Object.freeze({
@@ -264,10 +292,16 @@ function resolveWithoutReasonField(
     });
     return { ...update, parkForReview: false };
   } catch (err) {
-    if (err instanceof BookingModifyReviewJustificationRequiredError) throw new ApiError(message, 400);
-    throw err;
+    throw reasonNotAskedHere(err, message);
   }
 }
+
+const reasonNotAskedHere = (err: unknown, message: string): unknown =>
+  err instanceof BookingModifyReviewJustificationRequiredError ? new ApiError(message, 400) : err;
+
+/** The date door's answer when the linked move it runs needs the booking's own reason. */
+export const dateChangeReasonNotAskedHere = (err: unknown): unknown =>
+  reasonNotAskedHere(err, DATE_CHANGE_NEEDS_REVIEW_REASON_MESSAGE);
 
 export function resolveGuestAddReviewFields(
   input: Parameters<typeof resolveWithoutReasonField>[0],
