@@ -1486,9 +1486,8 @@ season-start tier still lets the family through.
 A void or deletion retires the other link. A finance editor can exclude it for
 that member and season, with a payment audit entry, which also clears a row
 still naming it. Neither a webhook nor a check revives it, and a check clears a
-row that still names a retired one. Nothing else releases the hold: not a
-different Xero contact, a member merge or resolving the task. When in doubt it
-holds, and an officer excludes an invoice that is not the member's.
+row still naming a retired one. Nothing else releases the hold: not a different
+Xero contact, a member merge or resolving the task.
 
 Pins: `subscription-second-live-invoice.realdb.test.ts`,
 `subscription-other-live-invoice.test.ts`.
