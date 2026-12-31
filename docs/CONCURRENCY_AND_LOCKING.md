@@ -13964,10 +13964,13 @@ after the webhook retired nothing; the next scheduled refresh lists that invoice
 as changed and retires it. An officer's paid mark and the season-key holders
 write these rows as before. The family hold reads the links with no lock, under
 the confirm's season key, as it reads the rows. Confirm also checks each covered
-row for an active other link just before adding it. A contact change retires
-other links in the existing season-locked flush, including links on kept rows.
-An officer exclusion claims one active link by row and invoice, then writes its
-audit entry in that transaction only if it won. No advisory key. The recorder
+row for an active other link just before adding it. A link records the member's
+Xero contact, and both readers ignore it while the member is on another one, so
+a contact change writes nothing here. An officer's exclusion
+(`excludeOtherSubscriptionInvoice`) locks the season row the same way, claims
+the one active link by row and invoice, and only if it won takes the row off
+that invoice, writes the audit entry and queues the hosting review, in that
+order. No advisory key. The recorder
 uses create-only links and the webhook skips rewriting them, so a stale read
 cannot reactivate a retired link.
 

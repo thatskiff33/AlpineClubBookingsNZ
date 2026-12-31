@@ -431,17 +431,47 @@ let youthFrom = 0;
       expect((await tomsRow()).xeroInvoiceId).not.toBe(family);
     });
 
-    it.each([true, false])("retires the other invoice only on a real contact change: %s", async (changed) => {
+    /** The officer's own steps on Tom's page: the pointer moves, then his unbilled history is reset. */
+    async function moveTomTo(xeroContactId: string | null) {
+      await prisma.member.update({ where: { id: TOM }, data: { xeroContactId } });
+      await sync.flushMemberSubscriptionHistory(TOM);
+    }
+
+    it.each(["straight", "after an unlink"])("a corrected contact stops the wrong contact's invoice holding the family: %s", async (how) => {
       const { family, own } = await secondInvoiceJourney();
-      const next = changed ? fake.createContact("correct", TOM).contactID : contactId;
-      await prisma.member.update({ where: { id: TOM }, data: { xeroContactId: next } });
-      await sync.flushMemberSubscriptionHistory(TOM, { contactChanged: next !== contactId });
+      if (how === "after an unlink") await moveTomTo(null);
+      await moveTomTo(fake.createContact("correct", TOM).contactID);
       await webhook(family);
       await check();
       expect((await tomsRow()).xeroInvoiceId).toBe(own);
-      if (changed) await expectFamilyBilled();
-      else await expectFamilyHeld(family);
-      expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: !changed }]);
+      await expectFamilyBilled();
+    });
+
+    it.each(["the same one again", "unlinked and linked again", "a wrong one, then back"])("the hold stays when the contact ends as it was: %s", async (how) => {
+      const { family } = await secondInvoiceJourney();
+      if (how === "unlinked and linked again") {
+        await moveTomTo(null);
+        await expectFamilyHeld(family);
+      }
+      if (how === "a wrong one, then back") await moveTomTo(fake.createContact("wrong", TOM).contactID);
+      await moveTomTo(contactId);
+      await check();
+      await expectFamilyHeld(family);
+      expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: true }]);
+    });
+
+    it("an exclusion also takes the member's row off that invoice, when a check put it back there", async () => {
+      const { family, own } = await secondInvoiceJourney();
+      fake.voidInvoice(own);
+      await webhook(own);
+      await check();
+      expect((await tomsRow()).xeroInvoiceId).toBe(family);
+      const { excludeOtherSubscriptionInvoice } = await import("@/lib/subscription-other-live-invoice");
+      expect(await excludeOtherSubscriptionInvoice({ memberId: TOM, invoiceId: family, seasonYear: SEASON_YEAR }, OFFICER)).toBe(true);
+      expect(await tomsRow()).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
+      await check();
+      expect((await tomsRow()).xeroInvoiceId).toBeNull();
+      await expectFamilyBilled();
     });
 
     it("holds the family after the worker and after the next check, and tells an officer once", async () => {

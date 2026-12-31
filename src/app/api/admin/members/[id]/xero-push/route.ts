@@ -148,7 +148,7 @@ export async function POST(
     });
     createdXeroContactId = xeroContactId;
     subscriptionRefreshPending = true;
-    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id, { contactChanged: true });
+    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id);
 
     let entranceFeeInvoiceQueued = false;
     let entranceFeeInvoiceMessage: string | undefined;

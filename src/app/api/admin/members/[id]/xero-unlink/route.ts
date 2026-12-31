@@ -60,7 +60,7 @@ export async function POST(
     subscriptionRefreshPending = true;
     contactLinkRowsPending = true;
     unlinkAuditEntryPending = true;
-    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id, { contactChanged: true });
+    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id);
     subscriptionRefreshPending = false;
     await deactivateXeroObjectLinks({
       localModel: "Member",

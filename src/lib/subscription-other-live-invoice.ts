@@ -12,8 +12,10 @@
  * writers move a row onto a charge's invoice and both record it here: the
  * invoice worker (`xero-subscription-invoices.ts`), and the membership check
  * (`xero-membership-sync.ts`) even when the webhook beats the worker's save.
- * The member and family billing holds read the active links. A void, contact
- * correction or officer exclusion retires the link without erasing it.
+ * The member and family billing holds read the active links. A void or an
+ * officer's exclusion retires a link without erasing it. One recorded while the
+ * member was on a different Xero contact is ignored, not retired, so linking
+ * the first contact again brings the hold back.
  *
  * No season, lodge or global key is taken. The covered season rows are locked
  * in id order and read again, so nothing puts another invoice on a row between
@@ -23,8 +25,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { Invoice, type XeroClient } from "xero-node";
 
+import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
+import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { createAuditLog } from "@/lib/audit";
+import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
+import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { callXeroApi } from "@/lib/xero-api-client";
@@ -41,6 +48,10 @@ const otherLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPT
 type InvoiceName = { id: string; number: string | null };
 
 const isGone = (status: unknown) => status === Invoice.StatusEnum.VOIDED || status === Invoice.StatusEnum.DELETED;
+
+/** Season rows before their links, everywhere here: the recorder's order and the void's. */
+const lockSeasonRows = (tx: Prisma.TransactionClient, rowIds: readonly string[]) =>
+  tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" IN (${Prisma.join([...rowIds])}) ORDER BY "id" FOR NO KEY UPDATE`;
 
 /** The rows on an invoice other than this one. */
 const onAnotherInvoice = (rowIds: readonly string[], invoiceId: string | null) => ({
@@ -103,15 +114,16 @@ export async function recordOtherLiveInvoices(
   },
 ): Promise<void> {
   if (rowIds.length === 0) return;
-  await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" IN (${Prisma.join([...rowIds])}) ORDER BY "id" FOR NO KEY UPDATE`;
+  await lockSeasonRows(tx, rowIds);
   const rows = await tx.memberSubscription.findMany({
     where: onAnotherInvoice(rowIds, invoice.id),
     orderBy: { id: "asc" },
-    select: { id: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
+    select: { id: true, xeroInvoiceId: true, xeroInvoiceNumber: true, member: { select: { xeroContactId: true } } },
   });
   for (const row of rows) {
     if (!row.xeroInvoiceId || voidedInvoiceIds.has(row.xeroInvoiceId)) continue;
     const other = { id: row.xeroInvoiceId, number: row.xeroInvoiceNumber };
+    // The app recorded this invoice as something else, such as a joining fee.
     if (await tx.xeroObjectLink.findFirst({
       where: { xeroObjectId: other.id, xeroObjectType: "INVOICE", role: { notIn: ["SUBSCRIPTION_INVOICE", "AGE_UP_CREDITED_INVOICE"] } },
       select: { id: true },
@@ -122,7 +134,7 @@ export async function recordOtherLiveInvoices(
       localId: row.id,
       xeroObjectId: other.id,
       xeroObjectNumber: other.number,
-      metadata: { seasonYear },
+      metadata: { seasonYear, ...(row.member.xeroContactId ? { xeroContactId: row.member.xeroContactId } : {}) },
     }, { store: tx });
     if (link.active) await raiseSecondInvoiceTask(tx, { rowId: row.id, other, own: invoice, seasonYear });
   }
@@ -185,40 +197,70 @@ export async function retireVoidedOtherInvoices(invoices: readonly Pick<Invoice,
   });
 }
 
-/** Every other live invoice recorded, by season row id, in a stable order. */
+/**
+ * Every other live invoice recorded, by season row id, in a stable order. One
+ * recorded under a contact the member has since been moved off is not theirs,
+ * so it is left out. An unlinked member has not been moved to another contact.
+ */
 export async function findOtherLiveInvoices(db: Prisma.TransactionClient | PrismaClient, rowId?: string): Promise<ReadonlyMap<string, InvoiceName[]>> {
   const links = await db.xeroObjectLink.findMany({
     where: { ...otherLink, active: true, ...(rowId ? { localId: rowId } : {}) },
     orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }],
-    select: { localId: true, xeroObjectId: true, xeroObjectNumber: true },
+    select: { localId: true, xeroObjectId: true, xeroObjectNumber: true, metadata: true },
   });
+  const rows = links.length === 0 ? [] : await db.memberSubscription.findMany({
+    where: { id: { in: links.map(({ localId }) => localId) } },
+    select: { id: true, member: { select: { xeroContactId: true } } },
+  });
+  const contactNow = new Map(rows.map(({ id, member }) => [id, member.xeroContactId]));
   const byRow = new Map<string, InvoiceName[]>();
   for (const link of links) {
+    const current = contactNow.get(link.localId);
+    const recorded = (link.metadata as { xeroContactId?: string } | null)?.xeroContactId;
+    if (current && recorded && current !== recorded) continue;
     byRow.set(link.localId, [...(byRow.get(link.localId) ?? []), { id: link.xeroObjectId, number: link.xeroObjectNumber }]);
   }
   return byRow;
 }
 
+/**
+ * An officer's answer that another invoice is not this member's subscription
+ * for the season. Only the call that retires the link writes the audit entry.
+ * A check may since have put the row back on that invoice, so the row is
+ * cleared of it too, as a void clears it. False when no active link matches.
+ */
 export async function excludeOtherSubscriptionInvoice(
   { memberId, seasonYear, invoiceId }: { memberId: string; seasonYear: number; invoiceId: string }, officerId: string,
 ): Promise<boolean> {
-  return prisma.$transaction(async (tx) => {
+  // `INV-LOCK-004`: the club's day is read before the transaction opens.
+  const today = dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
+  const outcome = await prisma.$transaction(async (tx) => {
     const row = await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId, seasonYear } }, select: { id: true } });
-    if (!row) return false;
-    const released = await tx.xeroObjectLink.updateMany({
+    if (!row) return { excluded: false, cleared: false };
+    await lockSeasonRows(tx, [row.id]);
+    const retired = await tx.xeroObjectLink.updateMany({
       where: { ...otherLink, localId: row.id, xeroObjectId: invoiceId, active: true },
       data: { active: false },
     });
-    if (!released.count) return false;
+    if (retired.count === 0) return { excluded: false, cleared: false };
+    const { count } = await tx.memberSubscription.updateMany({ where: { id: row.id, xeroInvoiceId: invoiceId }, data: UNINVOICED_SEASON_ROW });
+    await tx.xeroObjectLink.updateMany({
+      where: { localModel: otherLink.localModel, localId: row.id, xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE", active: true },
+      data: { active: false },
+    });
     await createAuditLog({
       action: "membership-subscription-billing.exclude-other-invoice", category: "payment",
       entityType: "MemberSubscription", entityId: row.id, memberId: officerId, targetId: memberId,
       details: JSON.stringify({ seasonYear, invoiceId }),
     }, tx);
-    return true;
+    if (count > 0) await enqueueHostingCoverageReevaluationForMember(memberId, tx, today, { cause: "SYSTEM_CHANGE" });
+    return { excluded: true, cleared: count > 0 };
   });
+  if (outcome.cleared) await settleHostingCoverageAfterCommit({ limit: 50 });
+  return outcome.excluded;
 }
 
+/** Leaves out invoices voided or excluded for this row, so a check cannot link one again. */
 export async function withoutRetiredOtherInvoices(invoices: Invoice[], rowId?: string): Promise<Invoice[]> {
   if (!rowId || !invoices.length) return invoices;
   const retired = await prisma.xeroObjectLink.findMany({

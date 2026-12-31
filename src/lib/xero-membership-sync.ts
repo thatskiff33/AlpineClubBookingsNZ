@@ -33,6 +33,7 @@ import {
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-status";
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
@@ -233,7 +234,7 @@ export function shouldBackfillMembershipStatus(input: {
   return input.memberUpdatedAt.getTime() > input.subscription.updatedAt.getTime();
 }
 
-export async function flushMemberSubscriptionHistory(memberId: string, { contactChanged = false } = {}): Promise<{
+export async function flushMemberSubscriptionHistory(memberId: string): Promise<{
   seasonYears: number[];
   deletedCount: number;
   deactivatedLinkCount: number;
@@ -313,13 +314,6 @@ export async function flushMemberSubscriptionHistory(memberId: string, { contact
       data: { active: false },
     }) : { count: 0 };
 
-    if (contactChanged) {
-      const retired = await tx.xeroObjectLink.updateMany({
-        where: { localModel: "MemberSubscription", localId: { in: subscriptions.map(({ id }) => id) }, role: OTHER_SUBSCRIPTION_INVOICE_ROLE, active: true },
-        data: { active: false },
-      });
-      deactivatedLinks.count += retired.count;
-    }
     if (deletedSubscriptions.count > 0) {
       await enqueueHostingCoverageReevaluationForMember(
         memberId,
@@ -1052,13 +1046,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
           seasonYear: input.seasonYear,
           xeroInvoiceId: input.voidedInvoiceId,
         },
-        data: {
-          status: "NOT_INVOICED",
-          xeroInvoiceId: null,
-          xeroInvoiceNumber: null,
-          xeroOnlineInvoiceUrl: null,
-          paidAt: null,
-        },
+        data: UNINVOICED_SEASON_ROW,
       });
       qualificationChanged = subscriptionUpdate.count > 0;
       if (qualificationChanged) {

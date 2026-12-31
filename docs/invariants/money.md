@@ -1483,10 +1483,12 @@ after the charge's invoice is voided. The family hold (`INV-MONEY-011`,
 `INV-MONEY-051`) judges each invoice separately. A `PER_MEMBER` fee at the
 season-start tier still lets the family through.
 
-A void, deletion or changed Xero contact retires the other link. A finance
-editor can exclude it for that member and season, with a payment audit entry.
-Neither a repeated webhook nor a later membership check revives it. Resolving
-the task alone never releases it.
+A void or deletion retires the other link. A finance editor can exclude it for
+that member and season, with a payment audit entry, which also clears a row
+still naming it. Neither a webhook nor a check revives it. A link recorded under
+a different Xero contact from the member's current one is ignored, not retired,
+so relinking the first contact restores the hold. Resolving the task never
+releases it.
 
 Pins: `subscription-second-live-invoice.realdb.test.ts`,
 `subscription-other-live-invoice.test.ts`.

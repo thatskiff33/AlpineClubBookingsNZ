@@ -9,6 +9,12 @@ const PAID_OR_INVOICED_SEASON_ROW = {
   OR: [{ status: "PAID" }, { xeroInvoiceId: { not: null } }] as [{ status: "PAID" }, { xeroInvoiceId: { not: null } }],
 } satisfies Prisma.MemberSubscriptionWhereInput;
 
+/** What a season row holds once the invoice it named no longer counts: voided in Xero, or excluded by an officer. */
+export const UNINVOICED_SEASON_ROW = {
+  status: "NOT_INVOICED", xeroInvoiceId: null, xeroInvoiceNumber: null, xeroOnlineInvoiceUrl: null, paidAt: null,
+} satisfies Prisma.MemberSubscriptionUpdateManyMutationInput;
+
+/** The season's rows billing skips: those above, and any with another live invoice recorded (`INV-MONEY-059`). */
 export function findPaidOrInvoicedSeasonRows(
   db: Pick<Prisma.TransactionClient, "memberSubscription">,
   { seasonYear, memberIds }: { seasonYear: number; memberIds?: string[] },
