@@ -11,8 +11,7 @@ import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/c
  * find room for the extra ones.
  *
  * `today` is the capacity engine's own count with nobody proposed: the hold is
- * in it only while it holds beds (`capacityHoldingBookingFilter`,
- * `INV-CAP-004`). The caller holds the lodge's capacity lock.
+ * in it only while it holds beds (`INV-CAP-004`). The caller holds the lodge's capacity lock.
  */
 export async function checkBedsForHeldParty(
   tx: Prisma.TransactionClient,

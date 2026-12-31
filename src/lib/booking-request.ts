@@ -2395,9 +2395,8 @@ export async function approveBookingRequest(input: {
         // `memberId` waives a ticked custodian's space (`INV-DATE-030`), so a
         // re-quote moving that link off the custodian adds a person. Under the
         // locks above; the sentinel rolls the APPROVED claim back.
-        const heldCapacity = await checkBedsForHeldParty(tx, requestLodgeId, held, {
-          checkIn: request.checkIn, checkOut: request.checkOut, guests: capacityRanges,
-        });
+        const heldCapacity = await checkBedsForHeldParty(
+          tx, requestLodgeId, held, { checkIn: request.checkIn, checkOut: request.checkOut, guests: capacityRanges });
         if (!heldCapacity.available) {
           capacityFullNights = getCapacityFullNights(heldCapacity.refusedNights);
           throw new Error("CAPACITY_EXCEEDED_SENTINEL");
