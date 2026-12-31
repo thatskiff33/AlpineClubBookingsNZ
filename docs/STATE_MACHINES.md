@@ -6207,8 +6207,11 @@ RUNNING payment refund-note create -> Xero returns its note -> the record
   kept out, or already records, closes it CANCELLED (`resolved-in-xero-after-run`);
   never SUCCEEDED. A record that committed but answered P2028 finishes as
   recorded
-CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
-  XERO_WRITE_UNANSWERED (ALP-1198, `INV-INT-058`). Until a later run or an
+CREATE or ALLOCATE RUNNING -> request ended at its time limit, its connection
+  dropped, or a 5xx on any try -> FAILED, XERO_WRITE_UNANSWERED (ALP-1198,
+  ALP-1270, `INV-INT-058`). A dead worker's, reset as stale
+  (ORPHANED_STALE_RUNNING), is held the same way. A refusal, or a connection that
+  never opened -> FAILED under its status or no code, and holds nothing. Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
   (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
@@ -6237,7 +6240,10 @@ a booking's own invoice, the booking cancelled before it was sent and nothing
   captured settled by the cancel (`INV-PAY-194`) -> CANCELLED
   (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry; paid wholly
   with account credit, all of it given back -> CANCELLED
-  (`cancelled-booking-credit-given-back`)
+  (`cancelled-booking-credit-given-back`). An earlier send of the row went
+  unanswered (ALP-1270) -> Retry looks in Xero by the booking's reference first:
+  none there -> CANCELLED as above; one there, or Xero not readable -> FAILED,
+  XERO_WRITE_UNANSWERED, asking for its number
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
   allocation makes the note once on its next run

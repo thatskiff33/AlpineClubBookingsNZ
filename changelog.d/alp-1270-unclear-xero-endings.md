@@ -1,0 +1,22 @@
+- **A dropped connection, a Xero outage or a server restart no longer leads to a
+  second invoice or credit note (ALP-1270).** In all three the document may
+  already be in Xero, but the app sent it again when it was queued once more, when
+  the nightly check ran, or when an officer pressed **Retry all**. Xero took the
+  second one. The app now holds the document, as it already did after a time-out,
+  until an officer has looked in Xero. The row on **Xero Operations** says what to
+  check, and officers are emailed once where the connection dropped or Xero gave
+  an error. A request Xero refused, or that never reached it, is not held.
+
+  Expect a few rows to settle after an outage: about 4 for an hour on a quiet day,
+  and 12 with a booking every five minutes. Everything else stays queued and goes
+  by itself. Joining fees are no longer held at all, because the app looks in Xero
+  for the first one before it sends another.
+
+  Where nothing is owed on a cancelled booking and its invoice may be in Xero,
+  **Retry** now looks there first. It closes the operation only if there is none,
+  and otherwise asks for the invoice's number.
+
+  On upgrade, operations already failed by **Mark failed** or **Reset stale
+  running**, and not settled since, start to hold further copies too. Ones that
+  failed earlier with a dropped connection or a Xero error do not: check Xero
+  before you retry those.
