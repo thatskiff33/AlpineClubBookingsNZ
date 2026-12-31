@@ -254,20 +254,38 @@ async function readBookingNetAppliedCredit(
 }
 
 /**
- * The notes whose allocation to a cancelled booking the inbound sync recorded
- * (ALP-1408): one an officer allocated after the cancel stamps no applied row,
- * and the position officers were told of counts it.
+ * The member-account credit on a booking's live invoice, note by note.
+ *
+ * Finding #2501-1: compare ONLY the member-account credit allocation. Xero's
+ * invoice.amountCredited is the total of EVERY credit note allocated to the
+ * invoice — including a downward-reprice modification credit note
+ * (createXeroCreditNoteForModification), which is NOT a MemberCredit
+ * BOOKING_APPLIED row and so never enters `localCents`. Comparing against it
+ * would report a permanent false `excess_in_xero` on every credit-using booking
+ * later trimmed downward. Instead, sum the per-note applied amounts RESTRICTED to
+ * the credit notes BookingApp itself stamped for this booking. A cancelled
+ * booking's notes are also those the inbound sync recorded on it (ALP-1408): one
+ * an officer allocated after the cancel stamps no applied row, and the position
+ * officers were told of counts it.
  */
-async function readRecordedNoteIds(
+async function readMemberCreditOnInvoice(
   db: typeof prisma,
-  booking: { id: string; status: BookingStatus }
-): Promise<string[]> {
-  if (booking.status !== CANCELLED_BOOKING_STATUS) return [];
-  const slices = await db.memberCreditNoteAllocation.findMany({
-    where: { appliedToBookingId: booking.id },
-    select: { xeroCreditNoteId: true },
-  });
-  return slices.map((slice) => slice.xeroCreditNoteId);
+  booking: { id: string; status: BookingStatus },
+  read: CreditSyncInvoiceRead,
+  stampedNoteIds: ReadonlySet<string> | undefined
+): Promise<{ stampedNotes: CreditSyncInvoiceNote[]; xeroCents: number }> {
+  const recorded =
+    booking.status === CANCELLED_BOOKING_STATUS
+      ? await db.memberCreditNoteAllocation.findMany({
+          where: { appliedToBookingId: booking.id },
+          select: { xeroCreditNoteId: true },
+        })
+      : [];
+  const memberNoteIds = new Set([...(stampedNoteIds ?? []), ...recorded.map((slice) => slice.xeroCreditNoteId)]);
+  const stampedNotes = read.notes.filter(
+    (note) => note.creditNoteId !== null && memberNoteIds.has(note.creditNoteId)
+  );
+  return { stampedNotes, xeroCents: stampedNotes.reduce((sum, note) => sum + note.appliedCents, 0) };
 }
 
 function isCompletePassSummary(summary: unknown): boolean {
@@ -503,23 +521,7 @@ export async function reconcileXeroCreditSync(
       continue;
     }
 
-    // Finding #2501-1: compare ONLY the member-account credit allocation. Xero's
-    // invoice.amountCredited is the total of EVERY credit note allocated to the
-    // invoice — including a downward-reprice modification credit note
-    // (createXeroCreditNoteForModification), which is NOT a MemberCredit
-    // BOOKING_APPLIED row and so never enters `localCents`. Comparing against it
-    // would report a permanent false `excess_in_xero` on every credit-using
-    // booking later trimmed downward. Instead, sum the per-note applied amounts
-    // RESTRICTED to the credit notes BookingApp itself stamped for this booking,
-    // or recorded on it once it was cancelled (ALP-1408).
-    const memberNoteIds = new Set([
-      ...(stampedCreditNoteIdsByBooking.get(bookingId) ?? []),
-      ...(await readRecordedNoteIds(db, booking)),
-    ]);
-    const stampedNotes = read.notes.filter(
-      (note) => note.creditNoteId !== null && memberNoteIds.has(note.creditNoteId)
-    );
-    const xeroCents = stampedNotes.reduce((sum, note) => sum + note.appliedCents, 0);
+    const { stampedNotes, xeroCents } = await readMemberCreditOnInvoice(db, booking, read, stampedCreditNoteIdsByBooking.get(bookingId));
 
     if (xeroCents === localCents) {
       checkedBookings += 1;
