@@ -16,6 +16,7 @@ import { clubFormat } from "@/lib/club-format-server";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { ORGANISER_CARD_APPEAL_PENDING_MEMBER_NOTE } from "@/lib/group-organiser-paid";
 import { MEMBER_REFUND_APPEAL_SELECT, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
+import { HELD_REFUND_BLOCKS_APPEAL_MESSAGE, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
 import {
   REFUND_APPEAL_CONNECTION_SHAPE,
@@ -136,7 +137,7 @@ export async function POST(
 
   if (existingRequest) {
     return NextResponse.json(
-      { error: "A refund appeal is already pending for this booking" },
+      { error: isHeldRefundRequestId(existingRequest.id) ? HELD_REFUND_BLOCKS_APPEAL_MESSAGE : "A refund appeal is already pending for this booking" },
       { status: 400 }
     );
   }

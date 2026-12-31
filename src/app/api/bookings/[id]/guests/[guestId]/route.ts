@@ -1,5 +1,6 @@
 import { loadModificationLinesAuditFields } from "@/lib/booking-modification-lines";
 import { editRefundBankTransferPayee } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -332,6 +333,7 @@ export async function DELETE(
     // #3369: the owner as the transaction already resolved them — a school's
     // booking has no member row to re-read, and these are the person-shaped
     // projection the invented school member used to supply.
+    await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
     const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);
     if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
@@ -355,6 +357,7 @@ export async function DELETE(
         refundAmountCents: result.refundAmountCents,
         accountCreditAmountCents: result.accountCreditAmountCents,
         appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+        heldForCheckCents: result.heldForCheckCents,
         unpaidAskCancelled: result.unpaidAskCancelled,
         // #2390: same words as the edit preview and the booking history when a
         // usage cap stopped the promotion reaching somebody on this booking.

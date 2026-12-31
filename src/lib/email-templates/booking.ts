@@ -24,7 +24,7 @@ import {
   unpaidMoneySummaryRows,
 } from "@/lib/booking-money-lines";
 import type { PromoCodeAdjustment } from "@/lib/booking-promo-redemptions";
-import { bookingCancelledRefundMade, bookingCancelledRefundSentence, type BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
+import { heldRefundSentence, bookingCancelledRefundMade, bookingCancelledRefundSentence, type BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
 import { type BookingModifiedRefundDestination, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { escapeHtml } from "./escape";
@@ -380,14 +380,15 @@ export function bookingCancelledTemplate(
   // #4097: the parts of an own-card refund its card refund could not carry.
   shortfall: { bankCents: number; checkCents: number } = { bankCents: 0, checkCents: 0 },
   calendarNote = "", // #5249: as in bookingBumpedTemplate
+  heldForCheckCents: number = 0, // ALP-1230 (`INV-PAY-195`): the part on hold; 0 with none
 ): string {
   // #3973: the one wording `{{refundMessage}}` also reads, and its one tone.
   const refundInfo = alertBox(
     bookingCancelledRefundSentence(refundSentenceCents, formatCents(refundSentenceCents, format), refundMethod, {
       ...shortfall,
       formatAmount: (cents) => formatCents(cents, format),
-    }),
-    bookingCancelledRefundMade(refundSentenceCents, refundMethod, shortfall.bankCents + shortfall.checkCents) ? "success" : "info",
+    }, heldForCheckCents > 0 ? formatCents(heldForCheckCents, format) : null),
+    heldForCheckCents === 0 && bookingCancelledRefundMade(refundSentenceCents, refundMethod, shortfall.bankCents + shortfall.checkCents) ? "success" : "info",
   );
 
   // #1164 / D7: the account credit originally applied to this booking is now
@@ -450,6 +451,7 @@ export function bookingModifiedTemplate(params: {
   accountCreditAmountCents?: number;
   /** #3809: applied credit this change gave back (0 if none). Required, so every sender answers it. */
   appliedCreditGivenBackCents: number;
+  heldForCheckCents?: number; // ALP-1230: see `sendBookingModifiedEmail`
   additionalAmountCents: number;
   billedToOrganiserCents?: number; // #4299: invoiced to the group organiser instead (see `sendBookingModifiedEmail`)
   unpaidAskCancelled: boolean; // #3954: the drop cancelled the unpaid additional payment; required
@@ -563,7 +565,8 @@ export function bookingModifiedTemplate(params: {
   const giveBackSentence = appliedCreditGiveBackNote(appliedCreditGivenBackCents, format);
   const giveBackNote = giveBackSentence ? alertBox(giveBackSentence, "success") : "";
   const askCancelled = unpaidAskCancelledNote(params.unpaidAskCancelled); // #3954, beside any refund
-  const paymentNote = `${settlementNote}${giveBackNote}${askCancelled ? alertBox(askCancelled, "success") : ""}`;
+  const heldNote = params.heldForCheckCents ? alertBox(heldRefundSentence(formatCents(params.heldForCheckCents, format)), "info") : "";
+  const paymentNote = `${settlementNote}${heldNote}${giveBackNote}${askCancelled ? alertBox(askCancelled, "success") : ""}`;
 
   return layout(`
     ${heading("Booking Modified")}

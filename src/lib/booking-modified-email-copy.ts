@@ -44,6 +44,13 @@ export function heldRefundSentence(amount: string): string {
   return `${amount} is on hold while the club checks whether it has already been refunded to you. The club will let you know.`;
 }
 
+/** The same refund once an officer has answered: still owed, so paid by bank transfer, or already refunded. */
+export function heldRefundAnsweredSentence(amount: string, answer: "still_owed" | "already_refunded"): string {
+  return answer === "still_owed"
+    ? `The club has checked, and ${amount} is still owed to you. ${bankTransferRefundSentence(amount)}`
+    : `The club has checked, and the ${amount} that was on hold had already been refunded to you, so there is nothing more to pay.`;
+}
+
 /**
  * #3653, #3973: a joiner cancelling behind the group organiser's cancellation,
  * which already carries this booking's refund to the organiser's card as its
@@ -256,7 +263,13 @@ export function bookingCancelledRefundSentence(
   amount: string,
   refundMethod: BookingCancelledRefundMethod,
   shortfall?: OwnCardShortfallParts,
+  /** ALP-1230 (`INV-PAY-195`): the amount on hold, or null: said beside a refund, and never beside "no refund". */
+  heldAmount: string | null = null,
 ): string {
+  if (heldAmount !== null) {
+    const paid = refundCents > 0 ? `${bookingCancelledRefundSentence(refundCents, amount, refundMethod, shortfall)} ` : "";
+    return `${paid}${heldRefundSentence(heldAmount)}`;
+  }
   if (refundCents <= 0) return "No refund was applicable based on the cancellation policy.";
   const restCents = shortfall ? shortfall.bankCents + shortfall.checkCents : 0;
   if (shortfall && restCents > 0 && (refundMethod === "card" || refundMethod === "card_pending")) {

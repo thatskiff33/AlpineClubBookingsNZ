@@ -1,3 +1,5 @@
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+
 /**
  * What ANYONE who can open a cancelled booking may read of its latest refund
  * appeal (ALP-1239, `INV-SSOT`): its result, the amount asked for and the amount
@@ -16,9 +18,9 @@ interface RefundAppealSummary {
   approvedAmountCents: number | null;
 }
 
-/** `refundRequests` is newest first, as the booking page loads it. */
+/** `refundRequests` is newest first, as the booking page loads it. A refund the app held is nobody's appeal (ALP-1230). */
 export function latestRefundAppealSummary(refundRequests: readonly RefundAppealSummary[]): RefundAppealSummary | null {
-  const latest = refundRequests[0];
+  const latest = refundRequests.find((request) => !isHeldRefundRequestId(request.id));
   if (!latest) return null;
   return {
     id: latest.id,
@@ -26,4 +28,10 @@ export function latestRefundAppealSummary(refundRequests: readonly RefundAppealS
     requestedAmountCents: latest.requestedAmountCents || null,
     approvedAmountCents: latest.approvedAmountCents || null,
   };
+}
+
+/** ALP-1230 (`INV-PAY-195`): the refund on hold on this booking and where its answer stands, for the same readers; null with none. */
+export function heldRefundSummary(refundRequests: readonly RefundAppealSummary[]): { status: RefundAppealSummary["status"]; cents: number } | null {
+  const held = refundRequests.find((request) => isHeldRefundRequestId(request.id));
+  return held ? { status: held.status, cents: held.requestedAmountCents ?? 0 } : null;
 }

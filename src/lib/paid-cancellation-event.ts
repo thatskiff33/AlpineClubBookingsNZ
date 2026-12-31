@@ -104,8 +104,8 @@ export async function writePaidCancellationEvent(
     handBackToOrganisation: boolean;
     /** #4097 (`INV-PAY-129`): the card's part and the two parts its plan could not carry, for the narrative. */
     cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
-    /** ALP-1230 (`INV-PAY-195`): the refund held while an officer checks a credit note: not paid, and never told as kept. */
-    heldForCheckCents?: number;
+    /** ALP-1230 (`INV-PAY-195`): the held refund request beside this cancel, and how much of `retainedAmountCents` is only on hold in it. */
+    heldRefund?: { refundRequestId: string; cents: number; notRetainedCents: number };
   }
 ): Promise<void> {
   const { days, refundPercentage } = params;
@@ -123,7 +123,7 @@ export async function writePaidCancellationEvent(
       refundMethod: "card",
     },
     none: {
-      policySummary: params.heldForCheckCents
+      policySummary: params.heldRefund
         ? `Cancelled ${days} day(s) before check-in: the refund due under the policy in effect at the time is on hold while the club checks whether it has already been made.`
         : `Cancelled ${days} day(s) before check-in: no refund was due under the policy in effect at the time.`,
       refundMethod: "card",
@@ -162,6 +162,7 @@ export async function writePaidCancellationEvent(
         tierRefundMethod: params.tier.refundMethod,
         refundableBaseCents: params.tier.refundableBaseCents,
         completedReviewTaskIds: completedReviews.map((task) => task.id),
+        ...(params.heldRefund ? { heldRefund: params.heldRefund } : {}),
         ...(params.cardShortfall ? { cardShortfall: params.cardShortfall } : {}),
       },
     },

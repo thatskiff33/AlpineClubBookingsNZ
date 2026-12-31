@@ -95,38 +95,28 @@ export async function readWaitingHeldRequest(db: Pick<Tx, "refundRequest">, book
   return request && { requestId: request.id, cents: request.requestedAmountCents ?? 0 };
 }
 
-/**
- * The refund a request should be for: what the waiting one already promises, plus what this refund would have paid with
- * only that promise left alone, less what it pays with everything held left alone. `refundCents` is the caller's own
- * sizing, asked twice, so the held part is exactly what the policy would have paid.
- */
-export function heldRefundCents(held: HeldBankRefund, refundCents: (leftAloneCents: number) => number): number {
-  const promisedCents = held.waiting?.cents ?? 0;
-  return promisedCents + Math.max(0, refundCents(promisedCents) - refundCents(held.heldCents));
-}
-
 const noteSnapshots = (notes: readonly UnclearRefundNote[]): BankRefundHeldEventSnapshot["notes"] =>
   notes.map(({ creditNoteId, creditNoteNumber, cents, recordedAt }) => ({ creditNoteId, creditNoteNumber, cents, recordedAt: recordedAt?.toISOString() ?? null }));
 
 /**
- * File the held refund, or raise the waiting request to it, and answer what this refund newly holds. Under the caller's
- * `lock(1)`, so one request at a time waits and its number is the next one.
+ * File a request for what this refund newly holds, or add it to the one waiting, and answer the request as it now
+ * stands; null when none waits. Under the caller's `lock(1)`, so one request at a time waits and its number is the next.
  */
-export async function fileHeldBankRefund(tx: Tx, held: HeldBankRefund, cents: number): Promise<number> {
+export async function fileHeldBankRefund(tx: Tx, held: HeldBankRefund, newlyHeldCents: number): Promise<{ requestId: string; cents: number } | null> {
   const { bookingId, memberId, waiting } = held;
-  const newlyHeldCents = cents - (waiting?.cents ?? 0);
-  if (newlyHeldCents <= 0 || memberId === null) return 0;
+  if (newlyHeldCents <= 0 || memberId === null) return waiting;
+  const cents = (waiting?.cents ?? 0) + newlyHeldCents;
   if (waiting) {
     const raised = await tx.refundRequest.updateMany({ where: { id: waiting.requestId, status: "PENDING", requestedAmountCents: waiting.cents }, data: { requestedAmountCents: cents } });
     if (raised.count !== 1) throw new Error(`Held refund request moved under lock(1) (ALP-1230): ${waiting.requestId}`);
     await raiseHeldMarker(tx, held, waiting.requestId, cents);
-    return newlyHeldCents;
+    return { requestId: waiting.requestId, cents };
   }
   const filed = await tx.refundRequest.count({ where: { bookingId, id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } } });
   const id = heldRefundRequestId(bookingId, filed + 1);
   await tx.refundRequest.create({ data: { id, bookingId, memberId, reason: HELD_REFUND_REQUEST_REASON, requestedAmountCents: cents } });
   await writeMarker(tx, held, { refundRequestId: id, manualRefundTaskId: null, cents });
-  return newlyHeldCents;
+  return { requestId: id, cents };
 }
 
 /** The task that pays this refund carries the check: its notes are named beside it, and the officers get the same email. */

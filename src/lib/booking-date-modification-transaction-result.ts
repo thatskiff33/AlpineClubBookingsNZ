@@ -52,6 +52,7 @@ export type DateModificationTransactionResult =
     paymentReference: string | null;
     xeroRefundAmountCents: number;
     appliedCreditGivenBackCents: number;
+    heldForCheckCents: number; // ALP-1230
     xeroAdditionalAmountCents: number;
     // F20 (#1887): the reprice landed the booking fully credit-covered and it
     // was auto-confirmed at $0, so the primary Xero invoice must be created.

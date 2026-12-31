@@ -24,7 +24,7 @@ import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import { readMemberAppealOutcomes } from "@/lib/refund-appeal-outcome";
-import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
+import { heldRefundSummary, latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 
@@ -168,7 +168,8 @@ export async function loadBookingDetailHistory({
     // own read is never told with no restore.
     cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, facts.booking.creditsFromCancellation)
       .restoredAppliedCreditCents,
-    cardShortfallStatuses,
+    // ALP-1230 (`INV-PAY-195`): where the refund on hold stands, from the requests this page already holds.
+    cardShortfallStatuses: { ...cardShortfallStatuses, heldRefund: heldRefundSummary(booking.refundRequests)?.status },
     additionalCollectionPending,
     ...cancelledCardRefund,
     booking: {

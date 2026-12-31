@@ -9,6 +9,8 @@ import { OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT, refundAppealCeilingParts } fr
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { readHeldRequestNotes } from "@/lib/xero-inbound/unproved-note-refund";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
 export async function GET(req: NextRequest) {
@@ -124,6 +126,8 @@ export async function GET(req: NextRequest) {
       const request = {
         ...listed,
         ...outcomes.get(listed.id),
+        // ALP-1230 (`INV-PAY-195`): the credit notes a held request asks about, and which Xero has voided since.
+        ...(isHeldRefundRequestId(listed.id) ? { heldRefund: await readHeldRequestNotes(prisma, { bookingId: listed.bookingId, refundRequestId: listed.id }) } : {}),
         booking: {
           ...bookingRest,
           payment: screenPayment,

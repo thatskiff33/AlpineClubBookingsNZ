@@ -186,6 +186,8 @@ export const CANCEL_PREVIEW_CONNECTION_SHAPE = completeConnectionShapeFor<EveryF
   cardShortfall: { cardCents: true, bankCents: true, checkCents: true },
   refundDisputed: true,
   refundMethodForced: true,
+  heldForCheckCents: true,
+  heldForCheckNote: true,
 });
 
 /**
@@ -203,6 +205,7 @@ export const CANCEL_BOOKING_CONNECTION_SHAPE = connectionShapeFor<CancelBookingR
   refundDisputed: true,
   organiserRefund: { method: true, amountCents: true },
   ownCardRefund: { method: true, amountCents: true, byHandCents: true, toCheckCents: true },
+  heldForCheckCents: true,
   message: true,
 });
 

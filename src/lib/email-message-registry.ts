@@ -42,7 +42,7 @@ import {
   requiredTokenLinkValue,
   sampleTokenLinkData,
 } from "@/lib/email-token-links";
-import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { heldRefundAnsweredSentence, refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 import { TEMPLATE_SAMPLE_VALUE_OVERRIDES } from "@/lib/email-message-template-sample-overrides";
 
 type EmailTemplateAudience = "member" | "admin" | "system";
@@ -270,6 +270,7 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   // #3956: the parts the composed {{refundSentence}} is made of, for an override.
   "group-organiser-joiner-refund": ["amount", "joinerName"],
   "refund-request-declined": ["adminNotes"],
+  "held-refund-answered": ["adminNotes"],
   "age-up-invitation": ["resetUrl", "targetAgeTier", "targetAgeTierMinAge"],
   "age-up-parent-email-handoff": ["targetAgeTier", "targetAgeTierMinAge"],
   "booking-request-verification": ["verifyUrl"],
@@ -359,6 +360,8 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   // around {{amount}}) would tell an internet-banking member the wrong thing,
   // so the editor flags it as stale and a re-save must put the token back.
   "refund-request-approved": ["refundSentence"],
+  // ALP-1230: only {{heldRefundAnswer}} says whether the money is still coming or had already gone.
+  "held-refund-answered": ["heldRefundAnswer"],
   // #3956: the sentence that says whose card the money goes to, and for whom.
   "group-organiser-joiner-refund": ["refundSentence"],
   ...INVOICE_NOTICE_REQUIRED_TOKENS,
@@ -755,6 +758,11 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     triggerSummary:
       "An admin declined a member's refund appeal (and chose to notify them)",
     frequency: "Per declined refund appeal",
+  },
+  "held-refund-answered": {
+    triggerSummary:
+      "An officer answered a bank transfer refund the app had put on hold (and chose to notify the member): it is still owed and will be paid, or it had already been refunded",
+    frequency: "Once per refund put on hold",
   },
   "admin-duplicate-capture-refund": {
     triggerSummary:
@@ -1382,6 +1390,10 @@ export function sampleValue(token: string): string {
   if (token === "rebookPath") return "/book";
   // #3827 (D-3813-7): previewed as the card arm, which is what the shipped
   // default always said; the bank-transfer arms are the sender's other branches.
+  // ALP-1230: previewed as the refund still owed; the other answer is the sender's.
+  if (token === "heldRefundAnswer") {
+    return heldRefundAnsweredSentence("$200.00", "still_owed");
+  }
   if (token === "refundSentence") {
     return refundRequestApprovedRefundSentence(12345, 0, () => "$123.45");
   }
@@ -1999,6 +2011,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // `refundRequestApprovedRefundSentence` - a card refund reported, a bank
   // transfer the club still has to send promised.
   "refundSentence",
+  // ALP-1230: the officer's answer on a held refund.
+  "heldRefundAnswer",
   "refundedAmount",
   "remainingAmount",
   "remainingCredit",

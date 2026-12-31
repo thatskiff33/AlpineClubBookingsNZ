@@ -97,7 +97,7 @@ export type PaymentAdjustmentResult = {
    * takes it as an allocated note worded as account credit (`appliedCreditGiveBackCents`).
    */
   appliedCreditGivenBackCents: number;
-  /** ALP-1230 (`INV-PAY-195`): what this edit put on hold while an officer checks a credit note; paid by nobody yet. */
+  /** ALP-1230 (`INV-PAY-195`): what is on hold while an officer checks a credit note, where this edit added to it; paid by nobody yet. */
   heldForCheckCents: number;
   /** #3809: the settlement of applied credit (null where not reached), on the edit's history row (`creditGiveBackHistory`); a later cancel caps by it (`INV-PAY-115`). */
   appliedCreditGiveBack: PaidReductionCreditGiveBack | null;

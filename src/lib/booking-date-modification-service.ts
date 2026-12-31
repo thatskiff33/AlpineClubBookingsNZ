@@ -72,6 +72,7 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import {
   applyPaymentAdjustments,
   assertBookingNotQuotePriced,
@@ -1286,6 +1287,7 @@ export async function modifyBookingDates({
       paymentReference: booking.payment?.reference ?? null,
       xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents,
       xeroAdditionalAmountCents,
       ownCardRefund,
       organiserChildRefund: payments.organiserChildRefund,
@@ -1517,6 +1519,7 @@ async function dispatchDatePostTransactionSideEffects({
   // booking has no member row to re-read, and these three fields are the
   // person-shaped projection the invented school member used to supply, so the
   // school receives the same message at the same address.
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
   if (result.notifyMember) {
     sendBookingModifiedEmail({
       addedGuests: [], // #4030: a date change adds nobody
@@ -1537,6 +1540,7 @@ async function dispatchDatePostTransactionSideEffects({
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
       appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+      heldForCheckCents: result.heldForCheckCents,
       // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
       ...additionalAskEmailTerms(result, additionalMint),
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299

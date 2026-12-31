@@ -5,7 +5,7 @@
  * app connection is sent (ALP-718, `INV-MCP-006`), is checked against the
  * answer itself rather than a copy of it (`INV-SSOT`).
  */
-import type { ForcedCancelRefundMethod } from "@/lib/cancel-refund-method";
+import type { CancelRefundMethod, ForcedCancelRefundMethod } from "@/lib/cancel-refund-method";
 import type { cancelPreviewCardShortfall } from "@/lib/cancel-card-refund-shortfall-preview";
 import type { calculateCancellationPreview } from "@/lib/policies/booking-route-decisions";
 
@@ -27,6 +27,27 @@ export function unpaidCancelPreviewAnswer(input: { creditRestoredCents: number; 
   };
 }
 
+/**
+ * ALP-1230 (`INV-PAY-195`): the preview with part of its refund on hold, as the cancel sizes it (`moneyWithHeldRefund`):
+ * the policy's own answer, less what the held cash would have paid. What is already on hold is said too.
+ */
+export function previewWithHeldRefund(
+  held: { heldCents: number; waiting: { cents: number } | null } | null,
+  refundMethod: CancelRefundMethod,
+  previewLeavingAlone: (cents: number) => ReturnType<typeof calculateCancellationPreview>,
+): { preview: ReturnType<typeof calculateCancellationPreview>; heldForCheckCents: number } {
+  const promisedCents = held?.waiting?.cents ?? 0;
+  const whole = previewLeavingAlone(promisedCents);
+  if (!held || held.heldCents <= promisedCents) return { preview: whole, heldForCheckCents: promisedCents };
+  const paidNow = previewLeavingAlone(held.heldCents);
+  const heldCardCents = Math.max(0, whole.refundAmountCents - paidNow.refundAmountCents);
+  const heldCreditCents = Math.max(0, whole.creditRefundAmountCents - paidNow.creditRefundAmountCents);
+  return {
+    preview: { ...whole, refundAmountCents: whole.refundAmountCents - heldCardCents, creditRefundAmountCents: whole.creditRefundAmountCents - heldCreditCents },
+    heldForCheckCents: promisedCents + (refundMethod === "credit" ? heldCreditCents : heldCardCents),
+  };
+}
+
 /** A captured payment: the tiered preview, adjusted as the cancel will settle it. */
 export function paidCancelPreviewAnswer(input: {
   preview: ReturnType<typeof calculateCancellationPreview>;
@@ -40,6 +61,8 @@ export function paidCancelPreviewAnswer(input: {
   manualRefund: boolean;
   refundDisputed: boolean;
   refundMethodForced: ForcedCancelRefundMethod;
+  /** ALP-1230 (`INV-PAY-195`): what will be on hold while the club checks a credit note, in the cancel's own sentence; null with none. */
+  heldForCheck: { cents: number; note: string } | null;
 }) {
   const { preview, groupCancellationRefund } = input;
   const groupCancellation = groupCancellationRefund
@@ -61,6 +84,7 @@ export function paidCancelPreviewAnswer(input: {
     manualRefund: input.manualRefund,
     ...(input.refundDisputed ? { refundDisputed: true as const } : {}),
     refundMethodForced: input.refundMethodForced,
+    ...(input.heldForCheck ? { heldForCheckCents: input.heldForCheck.cents, heldForCheckNote: input.heldForCheck.note } : {}),
   };
 }
 

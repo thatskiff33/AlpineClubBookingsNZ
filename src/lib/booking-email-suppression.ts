@@ -155,6 +155,8 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     // them and the retry cron still refuses to replay a NULL-bookingId row.
     "refund-request-approved",
     "refund-request-declined",
+    // ALP-1230: the answer on a refund the app held, to the same member.
+    "held-refund-answered",
     // Retired by #2321 but RETAINED here on purpose. This set's one job (see
     // above) is the NULL-bookingId legacy window: a fork that jumps several
     // releases in one deploy can still hold pre-#2258 FAILED rows queued under

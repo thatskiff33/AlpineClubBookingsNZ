@@ -29,6 +29,8 @@ import { cardRefundOwedBesideSupersededHeldBack } from "@/lib/open-card-refund-o
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
+import { readHeldBankRefund, recordHeldCheckOnTask } from "@/lib/xero-inbound/unproved-note-refund";
+import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
@@ -147,6 +149,9 @@ export async function raiseEditRefundHandBackIfOwed(
   const payee = editRefundBankTransferPayee(adjusted, booking);
   if (payee === null || paymentId === null) return false;
   if (payee === "organiser") await refuseOrganiserHandBackWhileGroupCancelInProgress(tx, bookingId);
+  // ALP-1230 (`INV-PAY-195`): where this task pays the refund whatever a credit note says, it carries the check.
+  const held = await readHeldBankRefund(tx, paymentId);
+  const check = held && held.memberId === null && held.notes.length > 0 ? held : null;
   await tx.manualRefundTask.createMany({
     data: [
       {
@@ -158,16 +163,17 @@ export async function raiseEditRefundHandBackIfOwed(
         occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId),
         // #5290: raised because no card could carry it, unless a dispute holds a card refund; its close's bank line reads it.
         reviewContext: noCardRefundAtRaiseContext(!adjusted.refundHeldForDispute),
-        reason: (adjusted.refundHeldForDispute
+        reason: reasonWithHeldCheck(adjusted.refundHeldForDispute
           ? disputedEditRefundHandBackReason({ bookingId, editLabel, disputes: await editRefundHoldingDisputes(tx, paymentId) })
-          : editRefundHandBackReason({ bookingId, editLabel, payee })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+          : editRefundHandBackReason({ bookingId, editLabel, payee }), check, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],
     skipDuplicates: true,
   });
   // The task is read only when something needs its id: the organiser binding, or the journal's R05.
-  if (payee !== "organiser" && !params.journal) return true;
+  if (payee !== "organiser" && !params.journal && !check) return true;
   const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId) }, select: { id: true, amountCents: true } });
+  if (check) await recordHeldCheckOnTask(tx, check, { id: task.id, cents: task.amountCents ?? 0 });
   if (payee === "organiser") await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id });
   // Replay posts nothing more: the obligation's key is already live.
   if (params.journal && task.amountCents) {

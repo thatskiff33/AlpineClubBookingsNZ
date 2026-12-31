@@ -11,6 +11,7 @@
  * Reads only.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
+import { heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
 import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 
 type HeldRefundAnswerDb = Pick<Prisma.TransactionClient, "bookingEvent" | "refundRequest" | "manualRefundTask">;
@@ -47,4 +48,14 @@ export async function readHeldRefundAnswers(db: HeldRefundAnswerDb, bookingId: s
       return notes.map(({ creditNoteId, cents }) => [creditNoteId, { answer, cents }] as const);
     }),
   );
+}
+
+/** Where the booking's latest held refund request stands, for a page that holds none of its requests. */
+export async function latestHeldRefundStatus(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string) {
+  const request = await db.refundRequest.findFirst({
+    where: { bookingId, id: { startsWith: heldRefundRequestIdPrefixOf(bookingId) } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { status: true },
+  });
+  return request?.status;
 }

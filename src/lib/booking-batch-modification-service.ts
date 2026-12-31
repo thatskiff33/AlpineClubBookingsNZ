@@ -103,6 +103,7 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
 import { prisma } from "@/lib/prisma";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET, type PrismaTransactionClient, withOptionalTransaction } from "@/lib/db-transaction";
@@ -2011,6 +2012,7 @@ export async function modifyBookingBatch({
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
       xeroRefundAmountCents: payments.xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents,
       ownCardRefund,
       refundedExcessCreditCents: lifecycle.refundedExcessCreditCents,
       organiserChildRefund: payments.organiserChildRefund,
@@ -2378,6 +2380,8 @@ async function dispatchBatchPostTransactionSideEffects({
     );
   }
 
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
+
   // #2266: a credit-election-only edit changes nothing about the stay, so no
   // change-notification email — same silence as an identity-only name fix.
   if (result.identityOnlyModification || result.creditElectionOnlyModification) {
@@ -2420,6 +2424,7 @@ async function dispatchBatchPostTransactionSideEffects({
     refundAmountCents: result.refundAmountCents,
     accountCreditAmountCents: result.accountCreditAmountCents,
     appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+    heldForCheckCents: result.heldForCheckCents,
     // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
     ...additionalAskEmailTerms(result, additionalMint),
     billedToOrganiserCents: result.billedToOrganiserCents, // #4299

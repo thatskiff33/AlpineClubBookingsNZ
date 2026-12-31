@@ -141,6 +141,7 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   ],
   "refund-request-approved": ["adminNotesLine"],
   "refund-request-declined": ["adminNotesLine"],
+  "held-refund-answered": ["adminNotesLine"],
   "booking-request-declined": ["reasonNote"],
   "split-guest-portion-cancelled": ["bookingReferenceNote"],
   "booking-review-approved": ["adminNotesLine"],

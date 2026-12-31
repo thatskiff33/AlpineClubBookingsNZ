@@ -9,16 +9,18 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { ReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
+import type { ClubFormat } from "@/lib/club-format";
 import type { CalendarDate } from "@/lib/club-time";
 import { calculateDualRefundAmounts, daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
 import { refundableCashBesideHeld, settlementBasisCents } from "@/lib/booking-modify-settlement-options";
 import type { BookingModificationSettlementMethod, LoadedBookingForModify } from "@/lib/booking-modify-validation";
-import { fileHeldBankRefund, type HeldBankRefund, heldRefundCents } from "@/lib/xero-inbound/unproved-note-refund";
+import logger from "@/lib/logger";
+import { fileHeldBankRefund, type HeldBankRefund, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
 
 export type HeldEditRefund = {
   /** The part of the reduction's basis held back: money this edit owes, whichever way it goes in the end. */
   basisCents: number;
-  /** What this edit newly put on hold, which the member is told. */
+  /** What the booking has on hold once this edit added to it, which the member is told; 0 where it added nothing. */
   heldForCheckCents: number;
 };
 
@@ -56,6 +58,13 @@ export async function holdEditRefund(
     const { cardRefundAmountCents, creditRefundAmountCents } = calculateDualRefundAmounts(basis, daysUntilDate(checkIn, todayAtClub), policy);
     return settlementMethod === "credit" ? creditRefundAmountCents : cardRefundAmountCents;
   };
-  const requestCents = heldRefundCents(held, (leftAloneCents) => refundOfBasis(basisLeavingAlone(leftAloneCents)));
-  return { basisCents, heldForCheckCents: await fileHeldBankRefund(tx, held, requestCents) };
+  const newlyHeldCents = refundOfBasis(basisLeavingAlone(held.waiting?.cents ?? 0)) - refundOfBasis(basisLeavingAlone(held.heldCents));
+  const request = await fileHeldBankRefund(tx, held, newlyHeldCents);
+  return { basisCents, heldForCheckCents: newlyHeldCents > 0 ? (request?.cents ?? 0) : 0 };
+}
+
+/** After an edit commits: the officers are told what it put on hold. Best effort; the inbound cron sends one lost here. */
+export async function tellOfficersOfHeldEditRefund({ paymentId, heldForCheckCents }: { paymentId: string | null; heldForCheckCents: number }, format: ClubFormat): Promise<void> {
+  if (paymentId === null || heldForCheckCents <= 0) return;
+  await sendOwedBankRefundHeldAlerts({ paymentId }, format).catch((err: unknown) => logger.error({ err, paymentId }, "Failed to send the held refund's notice after an edit"));
 }

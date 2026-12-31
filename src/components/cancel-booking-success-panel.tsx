@@ -2,7 +2,7 @@
 
 import type { Ref } from "react";
 import { formatCents } from "@/lib/utils";
-import type { OrganiserRefundMethod, OwnCardRefundMethod } from "@/lib/booking-modified-email-copy";
+import { heldRefundSentence, type OrganiserRefundMethod, type OwnCardRefundMethod } from "@/lib/booking-modified-email-copy";
 import type { useClubFormat } from "@/components/club-format-provider";
 import { type CancelOnBehalfOf, cancelWhose, HandBackRefundConfirmation, OrganiserRefundConfirmation, OwnCardRefundConfirmation } from "@/components/cancel-booking-payment-notes";
 
@@ -15,6 +15,8 @@ export interface CancelResult {
   creditRestoredCents?: number;
   organiserRefund?: { method: OrganiserRefundMethod; amountCents: number };
   ownCardRefund?: { method: OwnCardRefundMethod; amountCents: number; byHandCents?: number; toCheckCents?: number };
+  /** ALP-1230 (`INV-PAY-195`): the part on hold while the club checks whether it has already been refunded. */
+  heldForCheckCents?: number;
 }
 
 /**
@@ -72,6 +74,9 @@ export function CancelBookingSuccessPanel({
             {formatCents(result.creditRestoredCents, format)} of previously applied credit has been returned to {cancelWhose(onBehalfOf)} account.
           </p>
         )}
+        {result?.heldForCheckCents && result.heldForCheckCents > 0 ? (
+          <p className="text-sm text-info-11">{heldRefundSentence(formatCents(result.heldForCheckCents, format))}</p>
+        ) : null}
         {/* B5 (#2262): a manual (cash / off-Xero) settlement has no card to
             refund to and mints no account credit — the club hands the money
             back directly. The plan-forbidden sentence ("processed to your

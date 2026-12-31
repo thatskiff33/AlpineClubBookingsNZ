@@ -19,6 +19,8 @@ import {
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
 import { RefundAppealHeaderActions } from "./_appeal-header-actions"
+import { HeldRefundCard, heldRefundConfirmation, type HeldRefundQuestion } from "./_held-refund-card"
+import { HELD_REFUND_SECOND_LABEL, isHeldRefundRequestId } from "@/lib/held-refund-request"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -91,6 +93,7 @@ interface RefundRequestData extends Partial<ApprovedAppealOutcome> {
   approvedAmountCents: number | null
   reviewedAt: string | null
   createdAt: string
+  heldRefund?: HeldRefundQuestion | null // ALP-1230: the app's own request, and the credit notes it asks about
   booking: {
     id: string
     checkIn: string
@@ -233,6 +236,10 @@ export default function RefundRequestsPage() {
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false)
   const approvedAmountCents = parseDecimalDollarsToCents(approvedAmount)
   const rejectingAppeal = notifyChoice?.status === "REJECTED"
+  // ALP-1230 (`INV-PAY-195`): a refund the app held has its own answers and words, never an appeal's.
+  const heldWords = notifyChoice && isHeldRefundRequestId(notifyChoice.id)
+    ? heldRefundConfirmation(notifyChoice.status, formatCents(refundRequests.find((request) => request.id === notifyChoice.id)?.requestedAmountCents ?? 0, format))
+    : null
   const currentParams = new URLSearchParams(searchParams.toString())
   currentParams.delete("status")
   if (filter !== "PENDING") currentParams.set("status", filter)
@@ -291,9 +298,14 @@ export default function RefundRequestsPage() {
   // #1792: open the notify-choice dialog for an approve/reject action. Approve
   // validates the amount up front so the admin never gets the dialog then an
   // error; reject has nothing to pre-validate.
-  function startRefundNotifyChoice(id: string, status: "APPROVED" | "REJECTED") {
+  function startRefundNotifyChoice(id: string, status: "APPROVED" | "REJECTED", heldAmountCents?: number) {
     clearActionFailure()
-    if (status === "APPROVED") {
+    if (heldAmountCents !== undefined) {
+      // ALP-1230: paid for exactly what is on hold, so there is no amount to type.
+      setReviewingRefundId(null)
+      setAdminNotes("")
+      setApprovedAmount(formatCentsPlain(heldAmountCents))
+    } else if (status === "APPROVED") {
       // #2685: the exact parser, so "50x" is refused instead of approving $50.
       const cents = parseDecimalDollarsToCents(approvedAmount)
       if (cents === null || cents <= 0) {
@@ -394,7 +406,7 @@ export default function RefundRequestsPage() {
               },
               (cents: number) => formatCents(cents, format),
             )
-          : "Appeal rejected") +
+          : isHeldRefundRequestId(id) ? `Closed. ${HELD_REFUND_SECOND_LABEL}.` : "Appeal rejected") +
           (noEmails
             ? " Emails are off for this booking, so nothing was sent — the withheld message is listed on the booking."
             : notifyMember === false
@@ -550,7 +562,7 @@ export default function RefundRequestsPage() {
         {!loading && queue && queue.refundRequests.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-semibold">Refund Appeals</h2>
+              <h2 className="text-xl font-semibold">{queue.refundRequests.some((request) => isHeldRefundRequestId(request.id)) ? "Refund Requests" : "Refund Appeals"}</h2>
               <Badge variant="secondary">{refundPage.total ?? queue.refundRequests.length}</Badge>
             </div>
 
@@ -565,6 +577,9 @@ export default function RefundRequestsPage() {
                   : null
                 const maxRefundable = appealCeiling(req)
                 const isReviewing = reviewingRefundId === req.id
+                if (isHeldRefundRequestId(req.id)) {
+                  return <HeldRefundCard key={req.id} req={req} format={format} canEdit={canEditFinance} processing={processingRefund} onAnswer={(status) => startRefundNotifyChoice(req.id, status, req.requestedAmountCents ?? 0)} />
+                }
 
                 return (
                   <Card key={req.id}>
@@ -975,14 +990,14 @@ export default function RefundRequestsPage() {
         onOpenChange={setNotifyDialogOpen}
         submitting={processingRefund}
         title={
-          notifyChoice?.noEmails
+          heldWords ? heldWords.title : notifyChoice?.noEmails
             ? rejectingAppeal ? "Reject this appeal?" : "Process this refund?"
             : rejectingAppeal
               ? "Email the member about this decision?"
               : "Email the member about this refund?"
         }
         description={
-          notifyChoice?.noEmails
+          heldWords ? heldWords.description : notifyChoice?.noEmails
             ? rejectingAppeal ? "The appeal will be rejected." : "The refund will be processed."
             : rejectingAppeal
               ? "The appeal is rejected either way. Choose whether the member receives the standard refund-appeal outcome email — your choice is recorded in the audit log."
@@ -1006,7 +1021,7 @@ export default function RefundRequestsPage() {
             ? {
                 kind: "single",
                 action: {
-                  label: rejectingAppeal ? "Reject appeal" : "Approve refund",
+                  label: heldWords ? (rejectingAppeal ? HELD_REFUND_SECOND_LABEL : heldWords.title.replace("?", "")) : rejectingAppeal ? "Reject appeal" : "Approve refund",
                   variant: "outline",
                   onSelect: confirmSilenced,
                 },
@@ -1014,12 +1029,12 @@ export default function RefundRequestsPage() {
             : {
                 kind: "choice",
                 withoutEmail: {
-                  label: rejectingAppeal ? "Reject without emailing" : "Approve without emailing",
+                  label: heldWords ? heldWords.withoutEmail : rejectingAppeal ? "Reject without emailing" : "Approve without emailing",
                   variant: "outline",
                   onSelect: () => confirmNotify(false),
                 },
                 withEmail: {
-                  label: rejectingAppeal ? "Reject and email member" : "Approve and email member",
+                  label: heldWords ? heldWords.withEmail : rejectingAppeal ? "Reject and email member" : "Approve and email member",
                   onSelect: () => confirmNotify(true),
                 },
               }

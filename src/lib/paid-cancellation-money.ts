@@ -188,3 +188,37 @@ export function paidCancellationMoney({
     appliedCreditAboveRefundableCents: payment.creditAppliedCents - appliedCreditBaseCents,
   };
 }
+
+/**
+ * ALP-1230 (`INV-PAY-195`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
+ * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
+ * alone, asked once with only what a waiting request already promises and once
+ * with everything held, so the held part is exactly the refund the policy would
+ * have paid of it. Everything else - the fee, the applied-credit slice, the
+ * base - is the first answer's: what is held is still this refund's, so it must
+ * neither charge the fee twice nor free applied credit in its place.
+ *
+ * The booking ledger shows the held part as kept until it is approved, as it
+ * does for any refund request, so both kept figures and `retainedAmountCents`
+ * include it; the CANCELLED event says how much of that is only on hold.
+ */
+export function moneyWithHeldRefund(
+  held: { heldCents: number; waiting: { cents: number } | null } | null,
+  sizeLeavingAlone: (cents: number) => PaidCancellationMoney,
+): { money: PaidCancellationMoney; newlyHeldCents: number } {
+  const promisedCents = held?.waiting?.cents ?? 0;
+  const whole = sizeLeavingAlone(promisedCents);
+  if (!held || held.heldCents <= promisedCents) return { money: whole, newlyHeldCents: 0 };
+  const paidNow = sizeLeavingAlone(held.heldCents).refundAmountCents;
+  const newlyHeldCents = Math.max(0, whole.refundAmountCents - paidNow);
+  return {
+    money: {
+      ...whole,
+      refundAmountCents: whole.refundAmountCents - newlyHeldCents,
+      retainedAmountCents: whole.retainedAmountCents + newlyHeldCents,
+      ledgerKeptCents: whole.ledgerKeptCents + newlyHeldCents,
+      policyKeptCents: whole.policyKeptCents + newlyHeldCents,
+    },
+    newlyHeldCents,
+  };
+}

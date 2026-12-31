@@ -59,6 +59,7 @@ interface CancelPreview {
   paymentSettledByHand?: boolean;
   /** #3653: the organiser's cancellation of the group already refunds this booking; the cancel's own sentence. */
   groupCancellationRefundNote?: string;
+  heldForCheckNote?: string; // ALP-1230: part of the refund goes on hold while the club checks a credit note
   cardShortfall?: CancelCardRefundSplit; // #4119: the card refund plan carries less than refundAmountCents
 }
 
@@ -349,6 +350,7 @@ export function CancelBookingButton({
           creditRestoredCents: data.creditRestoredCents,
           organiserRefund: data.organiserRefund,
           ownCardRefund: data.ownCardRefund,
+          heldForCheckCents: data.heldForCheckCents,
         });
         setStep("success");
         router.refresh();
@@ -455,13 +457,14 @@ export function CancelBookingButton({
           </div>
         ) : !hasRefund ? (
           <p className="text-sm text-muted-foreground">
-            {preview.groupCancellationRefundNote ?? "No refund applies per cancellation policy."}
+            {preview.groupCancellationRefundNote ?? preview.heldForCheckNote ?? "No refund applies per cancellation policy."}
           </p>
         ) : (
           <div className="space-y-3 text-sm">
             {preview.groupCancellationRefundNote && (
               <p className="text-sm text-muted-foreground">{preview.groupCancellationRefundNote}</p>
             )}
+            {preview.heldForCheckNote && <p className="text-sm text-info-11">{preview.heldForCheckNote}</p>}
             {/* Refund method selection — only meaningful when a card/bank slice
                 can be refunded. A credit-only cancel (#1164) has no card slice,
                 so the radios are hidden and only the restored-credit row shows. */}

@@ -146,6 +146,7 @@ export type RemoveBookingGuestResult = {
   policyRetainedAmountCents: number;
   xeroRefundAmountCents: number;
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; // ALP-1230
   /** #3653: see `BookingModificationPaymentContext`. */
   organiserChildRefund: { amountCents: number } | null;
   xeroAdditionalAmountCents: number;
@@ -1056,6 +1057,7 @@ export async function removeBookingGuestInTransaction({
     policyRetainedAmountCents: paymentImpact.policyRetainedAmountCents,
     xeroRefundAmountCents: paymentImpact.xeroRefundAmountCents,
     appliedCreditGivenBackCents: paymentImpact.appliedCreditGivenBackCents,
+      heldForCheckCents: paymentImpact.heldForCheckCents,
     organiserChildRefund: paymentImpact.organiserChildRefund,
     xeroAdditionalAmountCents: paymentImpact.xeroAdditionalAmountCents, primaryInvoiceBillsIncrease: paymentImpact.primaryInvoiceBillsIncrease, // #5288
     hasSucceededPayment: paymentImpact.hasSucceededPayment,

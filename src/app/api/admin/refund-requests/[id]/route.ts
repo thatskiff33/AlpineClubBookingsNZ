@@ -12,6 +12,7 @@ import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-
 import { sendEmail } from "@/lib/email";
 import {
   refundRequestApprovedTemplate,
+  heldRefundAnsweredTemplate,
   refundRequestDeclinedTemplate,
 } from "@/lib/email-templates/refunds";
 import {
@@ -35,7 +36,7 @@ import { CLUB_BOOKINGS_NAME } from "@/config/club-identity";
 import { formatStayDate } from "@/lib/club-time";
 import { clubFormat } from "@/lib/club-format-server";
 import { renderEmailHtml } from "@/lib/email-theme";
-import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { heldRefundAnsweredSentence, refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError } from "@/lib/group-cancel-in-progress";
 import {
@@ -111,6 +112,29 @@ export async function PUT(
   const payment = booking.payment;
   const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
 
+  /** ALP-1230: the answer on a held refund, in its own email, never the appeal's. */
+  const emailHeldRefundAnswer = async ({ stillOwedCents, memberEmail, recipientMemberId }: { stillOwedCents: number | null; memberEmail: string; recipientMemberId: string }) => {
+    const heldCents = stillOwedCents ?? refundRequest.requestedAmountCents ?? 0;
+    const answerSentence = heldRefundAnsweredSentence(money.cents(heldCents), stillOwedCents === null ? "already_refunded" : "still_owed");
+    sendEmail({
+      to: memberEmail,
+      subject: `Your refund on hold — ${CLUB_BOOKINGS_NAME}`,
+      html: await renderEmailHtml(() => heldRefundAnsweredTemplate({
+        firstName: refundRequest.member.firstName, answerSentence, stillOwed: stillOwedCents !== null, adminNotes: adminNotes ?? null, checkIn: booking.checkIn, checkOut: booking.checkOut,
+      })),
+      bookingContext: { bookingId: booking.id, recipient: { kind: "member", memberId: recipientMemberId } },
+      templateName: "held-refund-answered",
+      templateData: {
+        firstName: refundRequest.member.firstName,
+        heldRefundAnswer: answerSentence,
+        adminNotes: adminNotes ?? "",
+        adminNotesLine: composeOptionalEmailLine("Notes", adminNotes),
+        checkIn: formatStayDate(booking.checkIn, money.format),
+        checkOut: formatStayDate(booking.checkOut, money.format),
+      },
+    }).catch((err) => logger.error({ err }, "Failed to send the held refund's answer to the member"));
+  };
+
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
   if (status === "APPROVED") {
@@ -182,8 +206,8 @@ export async function PUT(
         entityId: id,
         category: "payment",
         outcome: "success",
-        summary: "Refund appeal approved",
-        details: `Approved refund appeal for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
+        summary: held ? "Held refund approved" : "Refund appeal approved",
+        details: `Approved ${held ? "held refund" : "refund appeal"} for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
         metadata: { bookingId: booking.id, approvedAmountCents, ...metadata, ...notifyAuditFields },
         ipAddress: getClientIp(req),
       }, tx);
@@ -558,7 +582,9 @@ export async function PUT(
       : organiserCardRefundMade ? "organiser_card" : "organiser_card_pending";
 
     // Email the member unless the admin chose not to notify (#1792).
-    if (memberEmail && notifyMember !== false) {
+    if (held) {
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ stillOwedCents: approvedAmountCents, memberEmail, recipientMemberId });
+    } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,
         subject: `Refund Appeal Approved — ${CLUB_BOOKINGS_NAME}`,
@@ -681,8 +707,8 @@ export async function PUT(
       entityId: id,
       category: "payment",
       outcome: "success",
-      summary: "Refund appeal rejected",
-      details: `Rejected refund appeal for booking ${booking.id}`,
+      summary: held ? "Held refund closed as a second refund" : "Refund appeal rejected",
+      details: held ? `Closed the held refund on booking ${booking.id}: its credit note was a second refund` : `Rejected refund appeal for booking ${booking.id}`,
       metadata: {
         bookingId: booking.id,
         adminNotes: adminNotes ?? null,
@@ -692,7 +718,9 @@ export async function PUT(
     });
 
     // Email the member unless the admin chose not to notify (#1792).
-    if (memberEmail && notifyMember !== false) {
+    if (held) {
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ stillOwedCents: null, memberEmail, recipientMemberId });
+    } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,
         subject: `Refund Appeal Update — ${CLUB_BOOKINGS_NAME}`,

@@ -24,6 +24,7 @@ export const HELD_REFUND_REQUEST_REASON = "Held by the app while the club checks
 /** What it is called wherever a member's request is called an appeal. */
 export const HELD_REFUND_TITLE = "Refund on hold";
 export const HELD_REFUND_PAID_TITLE = "Held refund approved";
+export const HELD_REFUND_PAID_DETAIL = "The club found this money was still owed, and refunds it by bank transfer.";
 export const HELD_REFUND_CLOSED_TITLE = "Held refund closed";
 export const HELD_REFUND_CLOSED_DETAIL = "The club found this money had already been refunded.";
 
