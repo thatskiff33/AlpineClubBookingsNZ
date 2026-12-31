@@ -215,6 +215,7 @@ import { adminEmailComplaintTemplate } from "@/lib/email-templates/admin-email-c
 import { adminDashboardRefundMatchedTemplate } from "@/lib/email-templates/admin-dashboard-refund-matched";
 import { adminBookingConfirmationUnsentTemplate } from "@/lib/email-templates/admin-booking-confirmation-unsent";
 import { adminBookingMoneyCensusTemplate } from "@/lib/email-templates/admin-booking-money-census";
+import { adminLodgeFullBookingCancelledTemplate, bookingLodgeFullCancelledTemplate } from "@/lib/email-templates/lodge-full-cancelled";
 import { adminBookingNoticeUnsentTemplate } from "@/lib/email-templates/admin-booking-notice-unsent";
 import {
   groupJoinCancelledTemplate,
@@ -1217,6 +1218,22 @@ const GENERATED_CASES: EmailRenderCase[] = [
     adminBookingNoticeUnsentTemplate({ notice: "split-guest-payment-link", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "adminBookingNoticeUnsentTemplate:saved-card-unusable", fn: "adminBookingNoticeUnsentTemplate", render: () =>
     adminBookingNoticeUnsentTemplate({ notice: "saved-card-unusable", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
+  { id: "adminBookingNoticeUnsentTemplate:lodge-full-cancelled", fn: "adminBookingNoticeUnsentTemplate", render: () =>
+    adminBookingNoticeUnsentTemplate({ notice: "lodge-full-cancelled", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z") }) },
+  { id: "adminBookingNoticeUnsentTemplate:lodge-full-guests-cancelled", fn: "adminBookingNoticeUnsentTemplate", render: () =>
+    adminBookingNoticeUnsentTemplate({ notice: "lodge-full-guests-cancelled", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z") }) },
+  { id: "bookingLodgeFullCancelledTemplate:minimal", fn: "bookingLodgeFullCancelledTemplate", render: () =>
+    bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "whole", figures: { method: "card_pending", refundCents: 104, checkCents: 0, creditRestoredCents: 0 }, recipientCanBookOnline: true, calendarNote: "" }, CLUB_FORMAT_TEST) },
+  { id: "bookingLodgeFullCancelledTemplate:guests-own-confirmed", fn: "bookingLodgeFullCancelledTemplate", render: () =>
+    bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "guests-own-confirmed", figures: { method: "card_pending", refundCents: 104, checkCents: 0, creditRestoredCents: 0 }, recipientCanBookOnline: true, calendarNote: "" }, CLUB_FORMAT_TEST) },
+  { id: "bookingLodgeFullCancelledTemplate:guests-own-unsettled", fn: "bookingLodgeFullCancelledTemplate", render: () =>
+    bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "guests-own-unsettled", figures: { method: "card_pending", refundCents: 104, checkCents: 0, creditRestoredCents: 0 }, recipientCanBookOnline: true, calendarNote: "" }, CLUB_FORMAT_TEST) },
+  { id: "bookingLodgeFullCancelledTemplate:full", fn: "bookingLodgeFullCancelledTemplate", render: () =>
+    bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "whole", figures: { method: "card_pending", refundCents: 204, checkCents: 105, creditRestoredCents: 106 }, recipientCanBookOnline: false, calendarNote: "calendarNote-6 <b>" }, CLUB_FORMAT_TEST) },
+  { id: "adminLodgeFullBookingCancelledTemplate:minimal", fn: "adminLodgeFullBookingCancelledTemplate", render: () =>
+    adminLodgeFullBookingCancelledTemplate({ memberName: "memberName-1 <b>", bookingId: "bookingId-2", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 105, place: "whole", figures: { method: "credit", refundCents: 106, checkCents: 0, creditRestoredCents: 107 }, bookingUrl: "https://example.test/bookings/bookingId-2" }, CLUB_FORMAT_TEST) },
+  { id: "adminLodgeFullBookingCancelledTemplate:guests-own-confirmed", fn: "adminLodgeFullBookingCancelledTemplate", render: () =>
+    adminLodgeFullBookingCancelledTemplate({ memberName: "memberName-1 <b>", bookingId: "bookingId-2", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 105, place: "guests-own-confirmed", figures: { method: "credit", refundCents: 106, checkCents: 0, creditRestoredCents: 107 }, bookingUrl: "https://example.test/bookings/bookingId-2" }, CLUB_FORMAT_TEST) },
   { id: "adminWaitlistNoticeUnsentTemplate:offer", fn: "adminWaitlistNoticeUnsentTemplate", render: () =>
     adminWaitlistNoticeUnsentTemplate({ notice: "offer", memberName: "memberName-1 <b>", bookingId: "bookingId-2", bookingUrl: "https://example.test/bookings/bookingId-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "adminWaitlistNoticeUnsentTemplate:offer-expired", fn: "adminWaitlistNoticeUnsentTemplate", render: () =>

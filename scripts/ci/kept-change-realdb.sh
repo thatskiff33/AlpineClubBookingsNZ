@@ -217,6 +217,8 @@ files=(
   src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts
   # ALP-1161: an organisation's paid bank transfer cancelled by an officer or a rejection: handed back by hand once, as the preview said; its card payment goes back to the card.
   src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
+  # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
+  src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
 )
 
 listed=${#files[@]}

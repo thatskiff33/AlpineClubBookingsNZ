@@ -2283,7 +2283,10 @@ which never reads "no refund was due"), the rest is neither refunded nor
 retained, and the narrative says the club will be in touch about it. That
 promise is backed by a once-ever officers' alert on the booking naming the
 rest (`alertCapacityRaceRefundShortfall`) and (#4154, `INV-PAY-135`) by a
-hand-back task to check for it, raised OPEN in the void's claim. The
+hand-back task to check for it, raised OPEN in the void's claim. The void also
+records, as its last write, the member's email and the officers' notice of the
+cancellation (ALP-1376, `INV-PAY-193`; "Email Retry Lifecycle" below), so
+they are told once whichever card door lands first. The
 narrative counts every settlement event of a capacity race, so the task
 marked paid back (its REFUNDED event) removes the follow-up line; dismissed,
 the line says the club checked the rest and closed it.
@@ -5787,6 +5790,34 @@ returns before any marker is written. Owner decisions D9, D10 and D11 (27 Nov
   the officers' after seven days. Before #5433 a stop between the clear and the
   sends lost both for good: with the card cleared, the next run takes the
   missing-payment-method path, which only logs.
+
+A payment that arrives for a booking holding no beds, on a lodge that has since
+filled, adds two kinds (ALP-1376, `INV-PAY-193`,
+`lodge-full-cancellation-notices.ts`): `lodge-full-cancelled-member` (the
+member's `booking-lodge-full-cancelled`) and `lodge-full-cancelled-officers`
+(`admin-lodge-full-booking-cancelled`). The transaction that cancels records
+both as its last write: the card settle every card door shares, or the inbound
+Xero settle for a bank transfer. A door that lands later finds the booking
+`CANCELLED` and records none. The payload is where the money goes
+(`card_pending`, `credit`, `manual` or `club_to_check`) and three figures in
+cents: what goes back, the part of it to check, and account credit restored; one
+that cannot be read names no figure. The member's event key is
+`<bookingId>:<cancelledAtMs>`. Cleared when the booking is gone, deleted or no
+longer `CANCELLED`; the waits and cut-offs are the hold-ended cancellations'. A
+card door delivers after its refund attempt, whichever way that went, and after
+the alert that the attempt failed, which no sweep would recover. As each
+notice is sent it reads the card refund's row (`readCancelledCardRefund`): on its
+way while Stripe has it or the retry job still owes it; paid back another way, or
+checked and closed, where an officer has closed it so since; otherwise to check.
+It also reads whose place was cancelled: the guests' half of a split booking
+(`isSameOwnerSplitHalf`, never a group joiner) leaves the member's own half, and
+the wording says that half is confirmed, or unchanged, only while it stands. Before
+the email retry job replays a failed copy of the member's email, it compares what
+the copy says of the refund and of their place with what would be said now, and
+retires one that differs (`email/retry-still-wanted.ts`); the next sweep then
+alerts the officers. The officers' own failed copy is replayed as written: their
+marker clears once the retry job holds that copy, so retiring it could leave them
+told nothing.
 
 After a send, the member kinds other than the payment link's first attempt
 read their email's row by the told rule, through one helper the paid
