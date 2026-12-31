@@ -227,6 +227,19 @@ async function merge(from: string, to: string) {
     expect([await balance(from), await balance(to), await held(chargeId)]).toEqual([0, -6_000, 6_000]);
   });
 
+  it("a payment from before a merge, deleted in Xero and paid again after it, leaves the survivor owing nothing", async () => {
+    const { memberId: from, chargeId } = await billed([10_000]);
+    await xeroPaid(chargeId, "before-merge", 4_000);
+    const to = await member();
+    await merge(from, to);
+    // The rest is collected on a successor obligation, whose face is only the 6,000 still owed at the merge.
+    await xeroPaid(chargeId, "after-merge", 6_000);
+    await door(chargeId, (tx) => reverseSubscriptionXeroReceipt(tx, context, { chargeId, tenantId: "tenant", paymentId: `${PREFIX}before-merge` }));
+    expect([await balance(from), await balance(to), await collected(chargeId)]).toEqual([0, 4_000, 6_000]);
+    await xeroPaid(chargeId, "paid-again", 4_000);
+    expect([await balance(from), await balance(to), await collected(chargeId)]).toEqual([0, 0, 10_000]);
+  });
+
   it("a charge paid before a merge and closed after it holds the cash for the survivor", async () => {
     const { memberId: from, chargeId } = await billed([11_500]);
     await markPaid(chargeId);

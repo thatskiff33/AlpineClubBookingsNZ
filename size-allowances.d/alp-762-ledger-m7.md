@@ -12,7 +12,7 @@ lines: 1182
 reason: the let-off is one step of the approval transaction; its logic is in membership-cancellation-journal.ts.
 
 file: src/lib/membership-cancellation-xero.ts
-lines: 1429
+lines: 1428
 reason: the let-off follows each allocation this function makes and reads the link it writes; the posting is in membership-cancellation-journal.ts.
 
 file: src/lib/xero-membership-sync.ts
@@ -32,7 +32,7 @@ lines: 478
 reason: the lock, the let-off and the transaction budget belong to this one transaction.
 
 function: src/lib/membership-cancellation-xero.ts#createXeroMembershipCancellationCreditNote
-lines: 613
+lines: 612
 reason: the let-off follows each of its two allocations and its retry.
 
 function: src/lib/membership-subscription-billing.ts#buildSubscriptionBillingPreview

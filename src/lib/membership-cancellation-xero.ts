@@ -525,7 +525,6 @@ export async function createXeroMembershipCancellationCreditNote(
       xeroObjectId: true,
       xeroObjectNumber: true,
       xeroObjectUrl: true,
-      metadata: true,
     },
   });
 
