@@ -201,7 +201,7 @@ async function nightlyCheck() {
       expect(await outage("writes")).toEqual({ "FAILED XERO_WRITE_UNANSWERED": 4, "PENDING null": 36 });
     });
 
-    it("MUTATION: reads fail: nothing went out, so none is held", async () => {
+    it("reads fail: nothing went out, so none is held", async () => {
       expect(await outage("reads")).toEqual({ "FAILED 503": 4, "PENDING null": 36 });
     });
   });

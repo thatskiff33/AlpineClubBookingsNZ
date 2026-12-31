@@ -142,6 +142,25 @@ export const markXeroWriteUnanswered = (error: unknown): unknown =>
 export const xeroWriteWentUnanswered = (value: unknown): boolean => asRecord(parsedStoredResponse(value))?.[WRITE_UNANSWERED_MARK] === true;
 
 /**
+ * What the tries of one call have left in doubt, for the error it throws in the
+ * end (`withXeroRetry`): only the last try's is thrown, whatever that one met.
+ */
+export function earlierXeroTries() {
+  let tryUnanswered = false;
+  let writeUnanswered = false;
+  return {
+    /** Every failed try, the last one too. */
+    met(error: unknown): void { writeUnanswered ||= xeroWriteWentUnanswered(error); },
+    /** A 5xx is about to be sent again. */
+    repeatsUnanswered(): void { tryUnanswered = true; },
+    mark(error: unknown): unknown {
+      const marked = tryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error;
+      return writeUnanswered ? markXeroWriteUnanswered(marked) : marked;
+    },
+  };
+}
+
+/**
  * #5473 review: whether a create's stored response PROVES Xero refused it and
  * raised nothing. Only two stored shapes do: xero-node's own rejection
  * (`response.statusCode`) with a 4xx other than 408, so a validation refusal

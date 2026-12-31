@@ -37,7 +37,7 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
-import { markXeroErrorAfterUnansweredTry, markXeroWriteUnanswered, xeroWriteWentUnanswered } from "@/lib/xero-json";
+import { earlierXeroTries } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
 import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
@@ -676,20 +676,14 @@ export async function withXeroRetry<T>(
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
 
   let lastError: unknown;
-  // #5473 review: a refusal after a retried 5xx or timeout is marked (`markXeroErrorAfterUnansweredTry`).
-  let earlierTryUnanswered = false;
-  // ALP-1270: and one after a WRITE Xero may have made says that too, whatever the last try met.
-  let writeUnanswered = false;
-  const afterEarlierTries = (error: unknown) => {
-    const marked = earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error;
-    return writeUnanswered ? markXeroWriteUnanswered(marked) : marked;
-  };
+  // #5473 review, ALP-1270: the error thrown says what an earlier try left in doubt.
+  const tries = earlierXeroTries();
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await withXeroRequestTimeLimit(XERO_REQUEST_TIME_LIMIT_MS, fn);
     } catch (err: unknown) {
       lastError = err;
-      writeUnanswered ||= xeroWriteWentUnanswered(err);
+      tries.met(err);
       const statusCode = getXeroErrorStatusCode(err);
 
       if (statusCode === 429) {
@@ -717,7 +711,7 @@ export async function withXeroRetry<T>(
         if (rateLimitProblem === "day") {
           const retryAfterSec = parsedRetryAfterSec;
           rememberXeroDailyLimit(retryAfterSec);
-          throw afterEarlierTries(new XeroDailyLimitError(retryAfterSec, false));
+          throw tries.mark(new XeroDailyLimitError(retryAfterSec, false));
         }
 
         // Minute/app limit — retry if we have attempts left
@@ -731,7 +725,7 @@ export async function withXeroRetry<T>(
           continue;
         }
 
-        throw afterEarlierTries(err);
+        throw tries.mark(err);
       }
 
       if (isRetryableXeroTransientStatus(statusCode)) {
@@ -741,7 +735,7 @@ export async function withXeroRetry<T>(
             { context, attempt: attempt + 1, maxRetries: maxTransientRetries, waitSec, statusCode },
             "Xero transient API failure, retrying after backoff"
           );
-          earlierTryUnanswered = true;
+          tries.repeatsUnanswered();
           await throttle(waitSec * 1000);
           continue;
         }
@@ -752,7 +746,7 @@ export async function withXeroRetry<T>(
         throw err;
       }
 
-      throw afterEarlierTries(err);
+      throw tries.mark(err);
     }
   }
   throw lastError;
