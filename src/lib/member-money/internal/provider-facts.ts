@@ -2,9 +2,8 @@ import { Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
-import { CAPTURE_EVIDENCE_KEYS } from "./application-read";
 import { eventKeyPrefixOf, GROUP_CARD_RECEIPT_KEY_PART, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
-import { journalKeysOfStripeClearingLegs, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
+import { GROUP_RECEIPT_CASH_INTENT_SQL, GROUP_RECEIPT_CASH_LEGS_SQL, journalKeysOfStripeClearingLegs, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
 import { readStripeFeeComponents, stripeFeeComponentAccount, type StripeFeeComponent } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
@@ -45,13 +44,12 @@ export interface StripeProviderFactCandidates {
   reversedEventKeys: ReadonlySet<string>;
 }
 
-type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence" | "memberMoneyLine">;
+type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence">;
 
 const CANDIDATE_ROW = z.object({ id: z.string(), kind: z.enum(["FEE", "PAYOUT", "PAYOUT_RETURN"]) });
 
 const prefix = {
   capture: eventKeyPrefixOf(memberMoneyEventKeys.capture),
-  groupReceipt: eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt),
   refund: eventKeyPrefixOf(memberMoneyEventKeys.refund),
   fee: eventKeyPrefixOf(memberMoneyEventKeys.stripeFee),
   payout: eventKeyPrefixOf(memberMoneyEventKeys.stripePayout),
@@ -79,14 +77,12 @@ export async function readStripeProviderFactCandidates(
   const eventExists = (keyPrefix: string, id: Prisma.Sql) =>
     Prisma.sql`EXISTS (SELECT 1 FROM "MemberMoneyEvent" m WHERE m."eventKey" = ${keyPrefix}::text || ${id})`;
   /**
-   * The card payments a group receipt is of: `readStripeGroupReceiptKeys`' rule, spelt again because SQL cannot call it.
-   * Each is named by the receipt's own cash leg, whose event's key is the settlement's or that payment's own (ALP-1367).
+   * The card payments a group receipt is of, by the cash legs `readStripeGroupReceiptKeys` reads. Its key check is spelt
+   * again because SQL cannot call it: the event's key is the settlement's or that payment's own (ALP-1367).
    */
-  const receiptIntent = Prisma.sql`l.evidence ->> ${CAPTURE_EVIDENCE_KEYS.receipt}::text`;
-  const firstReceiptKey = Prisma.sql`${prefix.groupReceipt}::text || m."sourceIdentity"`;
-  const groupPaidIntents = Prisma.sql`SELECT ${receiptIntent} FROM "MemberMoneyLine" l
-            JOIN "MemberMoneyJournal" j ON j.id = l."journalId" JOIN "MemberMoneyEvent" m ON m.id = j."eventId"
-            WHERE l.account = 'STRIPE_CLEARING' AND l.side = 'DEBIT' AND ${receiptIntent} IS NOT NULL
+  const receiptIntent = GROUP_RECEIPT_CASH_INTENT_SQL;
+  const firstReceiptKey = Prisma.sql`${eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt)}::text || m."sourceIdentity"`;
+  const groupPaidIntents = Prisma.sql`SELECT ${receiptIntent} FROM ${GROUP_RECEIPT_CASH_LEGS_SQL} AND ${receiptIntent} IS NOT NULL
               AND m."eventKey" IN (${firstReceiptKey}, ${firstReceiptKey} || ${GROUP_CARD_RECEIPT_KEY_PART}::text || (${receiptIntent}))`;
   const captureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.capture);
   const refundTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.refund);

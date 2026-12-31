@@ -1,5 +1,7 @@
-import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { Prisma, type MemberMoneySide } from "@prisma/client";
+import { z } from "zod";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
+import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { CAPTURE_EVIDENCE_KEYS, evidenceIntent } from "./application-read";
 import { eventKeyPrefixOf, groupCardReceiptKeyPrefix, memberMoneyEventKeys } from "./keys";
 
@@ -131,9 +133,6 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
 const settlementReceiptKeysWhere = (settlementId: string) =>
   ({ OR: [{ eventKey: memberMoneyEventKeys.groupReceipt(settlementId) }, { eventKey: exactPrefix(groupCardReceiptKeyPrefix(settlementId)) }] });
 
-/** The cash leg that proves which card payment a group receipt is of. A bank receipt has none. */
-const CARD_CASH_LEG = { account: "STRIPE_CLEARING", side: "DEBIT" } as const;
-
 /** Whether a key is exactly one the builders make for this settlement and intent. */
 const isGroupReceiptKeyOf = (eventKey: string, settlementId: string, intent: string) =>
   eventKey === memberMoneyEventKeys.groupReceipt(settlementId) || eventKey === `${groupCardReceiptKeyPrefix(settlementId)}${intent}`;
@@ -152,39 +151,44 @@ export async function readSettlementGroupReceipts(db: Pick<Prisma.TransactionCli
   return events.map(({ eventKey, journal }) => {
     const cash = journal?.lines ?? [];
     if (cash.length > 0 && cash.every((line) => line.account === "BANK")) return { eventKey, payment: { kind: "BANK" } };
-    const card = cash.find((line) => line.account === CARD_CASH_LEG.account);
+    const card = cash.find((line) => line.account === "STRIPE_CLEARING");
     const intent = card ? evidenceIntent(card.evidence, CAPTURE_EVIDENCE_KEYS.receipt) : null;
     return { eventKey, payment: intent && isGroupReceiptKeyOf(eventKey, settlementId, intent) ? { kind: "CARD", intent } : { kind: "UNPROVEN" } };
   });
 }
 
-/** How many payments one read asks for, well inside PostgreSQL's limit on a statement's parameters. */
-const INTENTS_PER_READ = 1_000;
+/** The intent a cash leg's evidence names, in SQL: `evidenceIntent` under the receipt's own evidence key. */
+export const GROUP_RECEIPT_CASH_INTENT_SQL = Prisma.sql`l.evidence ->> ${CAPTURE_EVIDENCE_KEYS.receipt}::text`;
+
+/**
+ * Every group receipt's card cash leg (`l`) and its event (`m`), in SQL: the one spelling, for the lookup below and the
+ * fee candidates (`provider-facts.ts`). The key's prefix keeps it to the group receipts, not every leg on clearing.
+ */
+export const GROUP_RECEIPT_CASH_LEGS_SQL = Prisma.sql`"MemberMoneyLine" l
+            JOIN "MemberMoneyJournal" j ON j.id = l."journalId" JOIN "MemberMoneyEvent" m ON m.id = j."eventId"
+            WHERE l.account = 'STRIPE_CLEARING' AND l.side = 'DEBIT'
+              AND starts_with(m."eventKey", ${eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt)}::text)`;
+
+const RECEIPT_CASH_ROW = z.object({ intent: z.string(), eventKey: z.string(), settlementId: z.string() });
 
 /**
  * Which group receipt each card payment posted (ALP-1367), by the immutable evidence on the receipt's own cash leg:
  * never by the payment its settlement points at now, which a later one replaces. Reversed receipts are included; the
- * caller checks. It has one SQL twin, which cannot call it: the group clause in the candidate query of
- * `readStripeProviderFactCandidates` (`provider-facts.ts`). `stripe-clearing-report.realdb.test.ts` pins that the two
- * agree; `stripe-provider-facts.test.ts` pins the clause's text.
+ * caller checks. One read however many payments: raw because Prisma cannot ask a JSON field for any of a list, and an
+ * `OR` of each took seconds for a quarter's clearing report. The ids are one bound array.
+ *
+ * The fee candidates (`readStripeProviderFactCandidates`) read the same legs but test the key in SQL, where this tests
+ * it after the read. `stripe-clearing-report.realdb.test.ts` pins that the two agree.
  */
 export async function readStripeGroupReceiptKeys(
-  db: Pick<Prisma.TransactionClient, "memberMoneyLine">,
+  db: Pick<Prisma.TransactionClient, "$queryRaw">,
   ids: readonly string[],
 ): Promise<ReadonlyMap<string, string>> {
   const wanted = [...new Set(ids)];
-  const keys = new Map<string, string>();
-  for (let from = 0; from < wanted.length; from += INTENTS_PER_READ) {
-    const legs = await db.memberMoneyLine.findMany({
-      where: { ...CARD_CASH_LEG, journal: { event: { eventKey: exactPrefix(eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt)) } },
-        OR: wanted.slice(from, from + INTENTS_PER_READ).map((id) => ({ evidence: { path: [CAPTURE_EVIDENCE_KEYS.receipt], equals: id } })) },
-      select: { evidence: true, journal: { select: { event: { select: { eventKey: true, sourceIdentity: true } } } } },
-      orderBy: { id: "asc" },
-    });
-    for (const { evidence, journal: { event } } of legs) {
-      const intent = evidenceIntent(evidence, CAPTURE_EVIDENCE_KEYS.receipt);
-      if (intent && isGroupReceiptKeyOf(event.eventKey, event.sourceIdentity, intent)) keys.set(intent, event.eventKey);
-    }
-  }
-  return keys;
+  if (wanted.length === 0) return new Map();
+  const legs = decodeRawRows(await db.$queryRaw`
+    SELECT ${GROUP_RECEIPT_CASH_INTENT_SQL} AS intent, m."eventKey", m."sourceIdentity" AS "settlementId"
+    FROM ${GROUP_RECEIPT_CASH_LEGS_SQL} AND ${GROUP_RECEIPT_CASH_INTENT_SQL} = ANY(${wanted}::text[])
+    ORDER BY l.id`, RECEIPT_CASH_ROW, "Stripe group receipt keys");
+  return new Map(legs.filter((leg) => isGroupReceiptKeyOf(leg.eventKey, leg.settlementId, leg.intent)).map((leg) => [leg.intent, leg.eventKey]));
 }

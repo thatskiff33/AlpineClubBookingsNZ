@@ -105,7 +105,7 @@ export const STRIPE_DISPUTE_REPORTING_CATEGORIES: readonly string[] = [...DISPUT
  * classification context holds them: the one read the clearing report and the fee and payout postings share.
  */
 export async function readStripeClassificationIds(
-  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute" | "memberMoneyLine">,
+  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute" | "$queryRaw">,
   ids: readonly string[],
 ): Promise<Pick<StripeBalanceClassificationContext, "unrecognisedPaymentIds" | "disputeIds" | "groupReceiptKeys">> {
   const wanted = [...new Set(ids)];

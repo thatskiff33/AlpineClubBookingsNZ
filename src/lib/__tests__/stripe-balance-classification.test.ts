@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, readStripeGroupReceiptKeys } from "@/lib/member-money";
 import {
@@ -83,20 +84,22 @@ describe("group Stripe receipts (#4518 finding 8)", () => {
   it("maps each payment a posted receipt's own cash names, then requires that receipt to be journalled", async () => {
     const first = memberMoneyEventKeys.groupReceipt("settlement-1");
     const later = memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-later");
-    const leg = (eventKey: string, intent: string | null, sourceIdentity = "settlement-1") =>
-      ({ evidence: { stripePaymentIntentId: intent }, journal: { event: { eventKey, sourceIdentity } } });
-    // Evidence that names no payment, or one its receipt's key does not, matches nothing.
-    const legs = vi.fn().mockResolvedValue([leg(first, "pi-group"), leg(later, "pi-later"), leg(memberMoneyEventKeys.groupReceipt("settlement-2"), null, "settlement-2"),
+    const leg = (eventKey: string, intent: string, settlementId = "settlement-1") => ({ intent, eventKey, settlementId });
+    // Evidence that names a payment its receipt's key does not matches nothing.
+    const legs = vi.fn().mockResolvedValue([leg(first, "pi-group"), leg(later, "pi-later"),
       leg(memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-key"), "pi-other")]);
     const ids = await readStripeClassificationIds({
-      memberMoneyLine: { findMany: legs },
+      $queryRaw: legs,
       unrecognisedStripePayment: { findMany: vi.fn().mockResolvedValue([]) },
       stripeDispute: { findMany: vi.fn().mockResolvedValue([]) },
     } as never, ["pi-group", "pi-group", "pi-later", "pi-unposted"]);
-    expect(legs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: { account: "STRIPE_CLEARING", side: "DEBIT", journal: { event: { eventKey: { startsWith: "group-receipt:" } } },
-        OR: ["pi-group", "pi-later", "pi-unposted"].map((equals) => ({ evidence: { path: ["stripePaymentIntentId"], equals } })) },
-    }));
+    expect(legs).toHaveBeenCalledOnce();
+    const [strings, ...values] = legs.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const statement = Prisma.sql(strings, ...values);
+    const text = statement.sql.replace(/\s+/g, " ");
+    expect(text).toContain(`WHERE l.account = 'STRIPE_CLEARING' AND l.side = 'DEBIT' AND starts_with(m."eventKey", ?::text) AND l.evidence ->> ?::text = ANY(?::text[]) ORDER BY l.id`);
+    // Every id is in the one bound array, never in the text.
+    expect(statement.values).toEqual(["stripePaymentIntentId", "group-receipt:", "stripePaymentIntentId", ["pi-group", "pi-later", "pi-unposted"]]);
     expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", first], ["pi-later", later]]));
     const groupContext = { ...context, ...ids, journalledEventKeys: new Set([first, later]), unrecognisedPaymentIds: new Set(["pi-group"]) };
     for (const [paymentIntentId, eventKey] of [["pi-group", first], ["pi-later", later]] as const) {
@@ -109,11 +112,11 @@ describe("group Stripe receipts (#4518 finding 8)", () => {
       { ...groupContext, unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_REFUND_NOT_JOURNALLED");
   });
 
-  it("asks nothing for no ids, and splits a long list below the database's parameter limit", async () => {
-    const findMany = vi.fn().mockResolvedValue([]);
-    await readStripeGroupReceiptKeys({ memberMoneyLine: { findMany } } as never, []);
-    expect(findMany).not.toHaveBeenCalled();
-    await readStripeGroupReceiptKeys({ memberMoneyLine: { findMany } } as never, Array.from({ length: 2_001 }, (_, n) => `pi-${n}`));
-    expect(findMany.mock.calls.map(([args]) => args.where.OR.length)).toEqual([1_000, 1_000, 1]);
+  it("asks nothing for no ids, and a long list in one read", async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([]);
+    await readStripeGroupReceiptKeys({ $queryRaw } as never, []);
+    expect($queryRaw).not.toHaveBeenCalled();
+    await readStripeGroupReceiptKeys({ $queryRaw } as never, Array.from({ length: 70_000 }, (_, n) => `pi-${n}`));
+    expect($queryRaw).toHaveBeenCalledOnce();
   });
 });
