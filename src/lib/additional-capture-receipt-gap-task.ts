@@ -37,7 +37,7 @@ const GAP_TASK_NOT_THIS_CHANGE_TEXT =
 
 /** ALP-1328 (`INV-PAY-191`): where whose money it is cannot be told. */
 export const DISPUTED_MONEY_NOTE =
-  "Another change's Xero invoice on this booking, not linked to this payment, is unpaid, still to be sent, or was withdrawn before it was sent, and some of this payment may be for it. To avoid recording it twice, check the other invoice before you record anything by hand.";
+  "Another change's Xero invoice on this booking, not linked to this payment, is unpaid or still to be sent, or was withdrawn before it was sent, and some of this payment may be for it. To avoid recording it twice, check the other invoice before you record anything by hand.";
 
 /**
  * ALP-1328 (`INV-PAY-191`): MAY THE SHORTFALL'S MISSING INVOICE STILL REACH XERO

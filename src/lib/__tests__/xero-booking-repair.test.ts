@@ -12137,9 +12137,9 @@ describe("runBookingXeroRepair - a change's card capture no Xero invoice records
     updatedAt: new Date("2026-05-03T00:00:00Z"),
     ...overrides,
   });
-  const bookingWithChangeCapture = (bookingOverrides: Record<string, unknown> = {}) =>
+  const bookingWithChangeCapture = (bookingOverrides: Record<string, unknown> = {}, source = "STRIPE") =>
     makeBooking({
-      payment: { ...makeBooking().payment, amountCents: 18000, transactions: [changeCapture()] },
+      payment: { ...makeBooking().payment, source, amountCents: 18000, transactions: [changeCapture()] },
       ...bookingOverrides,
     });
   const figures = (captured: string[] | undefined) => ({
@@ -12188,6 +12188,13 @@ describe("runBookingXeroRepair - a change's card capture no Xero invoice records
     await run({}, true).then(({ deps: applied }) => {
       expect(applied.enqueueAdditionalCaptureReceiptOperation).toHaveBeenCalledWith("pi_change");
     });
+    expect(deps.enqueueAdditionalCaptureReceiptOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION ALP-1370: on a booking since paid by internet banking, lists it for a person and applies nothing", async () => {
+    const { bookingReport, deps } = await run({ booking: bookingWithChangeCapture({}, "INTERNET_BANKING") }, true);
+    expect(finding(bookingReport)).toMatchObject({ severity: "manual_review", safeToAutoApply: false, summary: expect.stringContaining("now paid by internet banking") });
+    expect(bookingReport.actions.some((action) => action.type === "QUEUE_ADDITIONAL_CAPTURE_RECEIPT")).toBe(false);
     expect(deps.enqueueAdditionalCaptureReceiptOperation).not.toHaveBeenCalled();
   });
 
