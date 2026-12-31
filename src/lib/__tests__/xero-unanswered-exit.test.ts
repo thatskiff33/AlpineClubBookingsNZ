@@ -87,6 +87,12 @@ describe("what settles a create Xero never answered", () => {
     }
   });
 
+  it.each(["INVOICE", "CREDIT_NOTE"])("MUTATION: the row a Retry of a %s runs on sends the officer to the operation it was retrying, never to make the document by hand (ALP-1270)", (entityType) => {
+    const steps = said(row({ entityType, operationType: "REQUEUE", replayable: false, supported: false }));
+    expect(steps).toMatch(/^Nothing to do on this row: it only records a Retry\..*follow the steps on that one/);
+    expect(steps).not.toMatch(/by hand|Resolve/);
+  });
+
   it("only one sentence says how long Xero remembers a request", () => {
     for (const asked of [row({ resolveInvoiceAsk: "booking" }), row({}), row({ entityType: "CREDIT_NOTE" })]) {
       expect(said(asked)).toContain(KEY_LASTS);
