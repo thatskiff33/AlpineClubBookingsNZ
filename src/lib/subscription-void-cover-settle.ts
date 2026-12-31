@@ -187,11 +187,10 @@ async function applyChange(charge: VoidedCharge, change: Change, readings: XeroR
     if (!now || changeDue(now, readings) !== change) return false;
     if (change === "clear") return (await clearCoveredVoidedCharge(tx, journal, { chargeId })) > 0;
     if (change === "tell-officer") {
-      await raiseStandingReviewTask(tx, {
+      return raiseStandingReviewTask(tx, {
         code: VOIDED_FAMILY_BILL_PART_COVERED_CODE, correlationKey: `voided-family-bill-part-covered:${chargeId}`,
         localModel: "MembershipSubscriptionCharge", localId: chargeId, message: partCoveredMessage(now), payload: { seasonYear: now.seasonYear, invoiceId: now.invoice.id },
       });
-      return true;
     }
     if ((await restoreClearedVoidedCharge(tx, journal, { chargeId })) === 0) return false;
     // Cash marked by hand while the bill was out of the books had nothing to pay until now.

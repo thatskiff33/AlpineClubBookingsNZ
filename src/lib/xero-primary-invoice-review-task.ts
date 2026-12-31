@@ -65,12 +65,13 @@ export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP"
  * a FAILED, non-replayable `REVIEW` operation in one insert, for the reasons
  * above. One for its key, ever: an officer who resolved it has answered. The
  * caller holds the row the key names, so two writers cannot both find none.
+ * Returns whether it raised one now.
  */
 export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, input: {
   code: string; correlationKey: string; localModel: string; localId: string; message: string; payload: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<boolean> {
   const task = { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: input.code, correlationKey: input.correlationKey };
-  if (await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true } })) return;
+  if (await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true } })) return false;
   const now = new Date();
   await tx.xeroSyncOperation.create({
     data: {
@@ -80,6 +81,7 @@ export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, inpu
     },
     select: { id: true },
   });
+  return true;
 }
 
 /** An invoice as such a task names it. The redactor blanks a whole message over a number that reads like a phone or account number, so the Xero id stands in for one. */

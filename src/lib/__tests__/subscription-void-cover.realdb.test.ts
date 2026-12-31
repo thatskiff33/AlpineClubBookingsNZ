@@ -421,14 +421,16 @@ const { balance, live, collected } = fixture;
     // Cover appears without its webhook, so only this look knows of it.
     const family = await byHand(sam.contact, 300);
     await db.xeroObjectLink.create({ data: { localId: row.id, localModel: "MemberSubscription", xeroObjectId: family, xeroObjectType: "SUBSCRIPTION", role: "OTHER_SUBSCRIPTION_INVOICE" } });
+    let settling: Promise<void> | undefined;
     const { facts, row: created } = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const settling = settle.settleVoidedChargesOfRow(row);
+      settling = settle.settleVoidedChargesOfRow(row);
       await untilBlockedBy(db, [await backendPid(tx)]);
       const rebill = await fixture.charge(sam.id, [9_200]);
       await doors.postSubscriptionCharge(tx, await doors.resolveSubscriptionMoneyPostingContext(), { facts: rebill.facts, createdAt: rebill.row.createdAt, voidedChargeIds: [chargeId] });
-      return { ...rebill, settling };
+      return rebill;
     }, { timeout: 20_000 });
+    await settling;
     await settle.settleVoidedChargesOfRow(row);
     expect(created.id).toBe(facts.chargeId);
     expect([await balance(sam.id), await live(chargeId), await live(facts.chargeId)]).toEqual([9_200, 0, 9_200]);

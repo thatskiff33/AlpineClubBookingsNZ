@@ -17,7 +17,7 @@ const database = vi.hoisted(() => {
   const delegate = (table: "charges" | "rows" | "links") => ({ findMany: vi.fn() as ReturnType<typeof vi.fn> & { table?: string }, table });
   return { membershipSubscriptionCharge: delegate("charges"), memberSubscription: delegate("rows"), xeroObjectLink: delegate("links"), $transaction: vi.fn(), $executeRaw: vi.fn() };
 });
-const raiseTask = vi.hoisted(() => vi.fn(async (_tx: unknown, _task: { message: string }) => undefined));
+const raiseTask = vi.hoisted(() => vi.fn(async (_tx: unknown, _task: { message: string }) => true));
 const settleReceipt = vi.hoisted(() => vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined));
 const log = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: database }));
@@ -279,6 +279,11 @@ describe("settling a voided bill", () => {
     expect([cleared(), restored()]).toEqual([[], []]);
     expect(raiseTask).toHaveBeenCalledExactlyOnceWith(database, expect.objectContaining({ code: "VOIDED_FAMILY_BILL_PART_COVERED", correlationKey: "voided-family-bill-part-covered:c", localId: "c" }));
     expect(world.order).toEqual(["read family", "lock c", "read facts", "commit"]);
+    // Told already: the next look reports no change of its own.
+    expect(log.info).toHaveBeenCalledOnce();
+    raiseTask.mockResolvedValueOnce(false);
+    await settleRow();
+    expect(log.info).toHaveBeenCalledOnce();
     // Cleared once, then part covered: the debt is brought back first.
     books.set("c", { state: "cleared", holdsPayment: false });
     await settleRow();

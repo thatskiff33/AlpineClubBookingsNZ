@@ -14205,4 +14205,4 @@ one here after the clear commits, then brings the debt back. If Xero cannot be r
 that second look, the next daily refresh asks again.
 
 `subscription-void-cover.realdb.test.ts` races three looks at once, a credit landing
-behind a held `lock(1)`, and a re-bill, on real PostgreSQL.
+behind a held `lock(1)`, a re-bill, and a hand mark, on real PostgreSQL.
