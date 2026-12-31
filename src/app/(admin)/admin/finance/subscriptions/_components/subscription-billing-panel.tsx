@@ -153,7 +153,7 @@ type BillingData = {
 function InvoicedMembers({ rows, seasonYear, canEdit, disabled, post }: {
   rows: SubscriptionBillingPreview["alreadyInvoiced"];
   seasonYear: number;
-  canEdit: boolean;
+  canEdit: boolean | undefined;
   disabled: boolean;
   post: (body: Record<string, unknown>) => Promise<boolean>;
 }) {
