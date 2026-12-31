@@ -14,6 +14,17 @@ export interface ProviderAppliedCreditTarget {
   amountCents: number;
 }
 
+interface AppliedCreditRepairOptions {
+  providerTarget?: ProviderAppliedCreditTarget;
+  /**
+   * The member whose credit ledger the caller holds locked. It says whose credit
+   * a provider target is only where the booking has no applied row to say so: a
+   * cancelled booking takes none (ALP-1408). The note must still be that
+   * member's one funding lot.
+   */
+  creditLedgerMemberId?: string;
+}
+
 type Slice = {
   id: string;
   memberCreditId: string;
@@ -205,16 +216,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
   invoiceId: string,
   db: RepairDb,
   format: ClubFormat,
-  options?: {
-    providerTarget?: ProviderAppliedCreditTarget;
-    /**
-     * The member whose credit ledger the caller holds locked. It says whose credit
-     * a provider target is only where the booking has no applied row to say so: a
-     * cancelled booking takes none (ALP-1408). The note must still be that
-     * member's one funding lot.
-     */
-    creditLedgerMemberId?: string;
-  },
+  options?: AppliedCreditRepairOptions,
 ): Promise<number> {
   const appliedRows = await db.memberCredit.findMany({
     where: {
