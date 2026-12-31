@@ -4,6 +4,8 @@ owner
 
 ## What to do
 
+Keep Xero as it is during the upgrade, then check the subscription charges.
+
 1. Do not switch the **Xero integration** module on until the previous version has
    stopped. An old copy of the app does not know that a charge is billed in the app
    only, and could invoice it.
@@ -20,4 +22,5 @@ owner
 The command ends with status 0 and an empty `faults` list. Each fault is explained
 in `docs/MAINTENANCE.md`, under **Census the subscription charges (Ledger M7)**. A
 cancellation or payment the previous version handled during the switch can show up
-there.
+there. Also read `information` for `NOBODY_LEFT_TO_PAY`: those bills are still owed
+by people who have left.

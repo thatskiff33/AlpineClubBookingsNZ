@@ -55,6 +55,7 @@ import {
   verifyNominatorsForApplicant,
   type VerifiedNominator,
 } from "@/lib/nominator-verification";
+import { appendPostApprovalWarnings } from "@/lib/application-approval-warnings";
 import { postJoiningFeeCharge, resolveJoiningFeeCharge, type JoiningFeeCharge } from "@/lib/joining-fee-charge";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
@@ -154,25 +155,6 @@ export type EntranceFeeInvoiceApprovalDecision =
     };
 
 export type { NominatorSlot } from "@/lib/nomination-slots";
-
-function appendPostApprovalWarnings(
-  adminNotes: string | null | undefined,
-  warnings: string[]
-) {
-  if (warnings.length === 0) {
-    return cleanNullableString(adminNotes);
-  }
-
-  const warningBlock = [
-    "Post-approval follow-up warnings:",
-    ...warnings.map((warning) => `- ${warning}`),
-  ].join("\n");
-  const existingNotes = cleanNullableString(adminNotes);
-
-  return existingNotes
-    ? `${existingNotes}\n\n${warningBlock}`
-    : warningBlock;
-}
 
 function serializeApplicantPhone(parts: {
   phoneCountryCode?: string | null;

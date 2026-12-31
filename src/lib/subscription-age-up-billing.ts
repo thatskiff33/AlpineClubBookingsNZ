@@ -79,6 +79,7 @@ import { prisma } from "@/lib/prisma";
 import { postConfirmedSubscriptionCharge, SUBSCRIPTION_CHARGE_JOURNAL_SELECT } from "@/lib/subscription-journal-postings";
 import { stableDigest } from "@/lib/stable-digest";
 import { ageUpPricing, feeTierOf, isOwnPartSeasonCharge, type AgedMember, type PricedType } from "@/lib/subscription-age-up-pricing";
+import { describeChange, memberName, settleAgeUpWarning, type AgeUpWarning } from "@/lib/subscription-age-up-warnings";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payload";
@@ -125,18 +126,6 @@ export interface AgeUpPlanMember {
 }
 
 /** A warning for the preview to raise; the billing module adds the code and fingerprint. */
-export interface AgeUpWarning {
-  /**
-   * `settle-in-xero`: nothing is raised for the age-up; `check-joined-date`:
-   * it is raised, counted from a birthday that may predate the member joining.
-   */
-  kind: "settle-in-xero" | "check-joined-date";
-  memberId: string;
-  membershipTypeId: string | null;
-  message: string;
-  context: Record<string, unknown>;
-}
-
 /** What the main loop does with an aged-into-owing member. */
 export type PartSeasonCharge = {
   /** The tier the part-season fee is priced at. */
@@ -168,14 +157,6 @@ export interface AgeUpPlanner {
     membershipTypeOf: (member: M) => MembershipTypeRef | undefined;
     entries: readonly SubscriptionBillingPlanEntry[];
   }): Promise<SubscriptionBillingAgeUpAdjustment[]>;
-}
-
-function memberName(member: Pick<AgeUpPlanMember, "firstName" | "lastName">): string {
-  return `${member.firstName} ${member.lastName}`.trim();
-}
-
-function describeChange(event: Pick<AgeUpEvent, "fromTier" | "toTier" | "ageUpDate">): string {
-  return `age group changed from ${formatAgeTierName(event.fromTier)} to ${formatAgeTierName(event.toTier)} on ${event.ageUpDate}`;
 }
 
 /**
@@ -281,20 +262,9 @@ export function createAgeUpPlanner(input: {
   const clubZone = lazyClubZone(input.db);
   const feeOn = memoisedFeeOn(input.db);
 
-  const warnShared = (member: AgeUpPlanMember, type: MembershipTypeRef | null, event: AgeUpEvent, why: string) => {
+  const warnShared = (member: AgeUpPlanMember, type: MembershipTypeRef | null, event: AgeUpEvent, why: string, advice?: string) => {
     handled.add(member.id);
-    input.warn({
-      kind: "settle-in-xero",
-      memberId: member.id,
-      membershipTypeId: type?.id ?? null,
-      message: `${memberName(member)}'s ${describeChange(event)}, but ${why}. Settle the age-group change in Xero.`,
-      context: {
-        memberName: memberName(member),
-        ageUpDate: event.ageUpDate,
-        fromAgeTier: event.fromTier,
-        toAgeTier: event.toTier,
-      },
-    });
+    input.warn(settleAgeUpWarning(member, type, event, why, advice));
   };
 
   // Raised all the same, with a warning to check the Joined Date first, when
@@ -522,7 +492,8 @@ export function createAgeUpPlanner(input: {
         const kind = part.signedDifferenceCents > 0 ? "TOP_UP" : "CREDIT";
         if (kind === "CREDIT" && seasonCharge?.appOnly && row?.status !== "PAID") {
           // #4519: no Xero invoice to credit, and nothing paid to give back yet.
-          warnShared(member, type, event, "their season subscription was billed in the app only and is not paid, so there is nothing to credit yet");
+          warnShared(member, type, event, "their season subscription was billed in the app only and is not paid",
+            "Mark it paid first. The credit is then worked out in the next preview.");
           continue;
         }
         warnIfJoinedDateUnsure(member, type, event, true);

@@ -26,8 +26,8 @@ import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-in
  *
  *  1. The charge, `CONFLICT` -> `NOT_REQUIRED` — the status whose lifecycle
  *     meaning is "this charge needs no invoice and no provider work". `VOIDED`
- *     is not used: it records an invoice Xero voided, and this charge never had
- *     one. Confirmation writes `NOT_REQUIRED` only for a `NO_INVOICE` charge, so
+ *     is not used: it records an invoice Xero voided or an app-only charge let off
+ *     (#4519), and this charge is neither. Confirmation writes `NOT_REQUIRED` only for a `NO_INVOICE` charge, so
  *     `isChargeClosedAsAlreadyPaid` tells the two apart without a schema change.
  *  2. Every covered subscription must still be settled — `PAID`, or
  *     `NOT_REQUIRED` for an exempt member (owner decision on #4110, 15 Oct

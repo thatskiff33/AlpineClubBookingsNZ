@@ -4510,14 +4510,15 @@ mispricing a booking.
 
 #### Subscription charges in the money journal: the charge row (#4519)
 
-- **The charge's row** — `src/lib/member-money/internal/subscription-posting.ts`
+- **The charge's row**, in `src/lib/member-money/internal/subscription-posting.ts`
   (`lockSubscriptionCharges`, Ledger M7): `SELECT 1 FROM
   "MembershipSubscriptionCharge" WHERE "id" = … FOR NO KEY UPDATE`, one statement
   per charge, in id order. Every journal event after R18 is written holding it, so
   the receipts and collections read under it stay true until commit. `NO KEY`,
   because a billing confirm adding an age-up top-up holds the member's row and
   needs only the season charge's key.
-- **`lock(1)` first, where revenue is taken back** (`INV-LOCK-001`): the close as
+- **`lock(1)` first, where revenue is taken back** (`INV-LOCK-001`; each site is
+  registered, `INV-LOCK-003`): the close as
   already paid, a cancellation's reduction (after its credit note, or in the
   approval for an app-only bill), the age-up credit's settle, and a confirm that
   bills a voided season again. Recording cash, or taking it back, reverses no
@@ -4529,7 +4530,7 @@ mispricing a booking.
   that names or covers either member (`lockSubscriptionChargesOfMembers`) as its
   first rows, after its advisory keys. Before that, a merge held `Member` and then
   re-pointed the charge while a hand mark held the charge and waited for `Member`.
-- **Repeats** (`INV-LOCK-003`): each event has one key, looked for under the row
+- **Repeats**: each event has one key, looked for under the row
   before a batch is built. The writers' own status-guarded claims are unchanged,
   and a lost claim posts nothing.
 - **Stated limits.** A `lock(1)` holder that needs a charge waits behind a merge

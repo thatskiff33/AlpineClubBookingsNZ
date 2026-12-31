@@ -203,7 +203,9 @@ billing workflow below.
    GST-inclusive integer-cent amount, total, current due-days setting, and the
    explicitly configured Xero account/item mapping that confirmation freezes.
 4. Explicitly confirm the unchanged preview. Confirmation snapshots those
-   values and creates durable outbox work. A later fee, family, or recipient
+   values and creates durable outbox work. While the Xero module is off no
+   mapping is needed, and confirming bills in the app only, with no outbox work
+   (`INV-INT-040`). A later fee, family, or recipient
    change affects future previews only and never rewrites existing charges.
    A member added to an already-billed family is left uncovered with a visible
    `FAMILY_ALREADY_BILLED` exception; the old family snapshot is not expanded

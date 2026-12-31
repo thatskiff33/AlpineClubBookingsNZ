@@ -342,7 +342,11 @@ Paid membership subscriptions are not refunded. Approval stops future
 membership obligations and disables the local membership, but money already paid
 stays with the club.
 
-Unpaid or overdue membership subscriptions are cleared in Xero. The cancellation
+An unpaid subscription for the current season that was billed in the app only (Xero
+was off) has no Xero invoice. The approval lets it off itself, once the last member
+it covers leaves, unless one of them is marked paid.
+
+Other unpaid or overdue membership subscriptions are cleared in Xero. The cancellation
 approval path queues a Xero credit note against the subscription invoice so the
 invoice is no longer due — unless that invoice also covers other members who are
 staying, in which case nothing is credited automatically. See

@@ -1235,7 +1235,8 @@ model MemberSubscription {
   // #2147: monotonic re-bill discriminator. Incremented each time the
   // membership sync observes this season's Xero invoice VOIDED/DELETED and
   // releases the coverage claim, and (#4098) each time an officer closes a
-  // charge as already paid, which releases its claims the same way. The
+  // charge as already paid, or (#4519) a cancellation lets an app-only charge
+  // off, each of which releases its claims the same way. The
   // confirm step folds it into the charge idempotencyKey so a re-bill mints a
   // NEW charge instead of no-op-ing onto the released one. Stays 0 for a
   // subscription never released, which keeps the idempotencyKey byte-identical
@@ -1414,8 +1415,8 @@ model MembershipSubscriptionChargeCoverage {
   memberName     String
   // #2147: null while the claim is ACTIVE. Set (never cleared, row never
   // deleted) when the membership sync observes the charge's Xero invoice
-  // VOIDED/DELETED, or (#4098) when an officer closes the charge as already
-  // paid, releasing the claim so a fresh preview can re-bill the member. The dedup skip-set and the confirm coveredAlready check count only
+  // VOIDED/DELETED, (#4098) when an officer closes the charge as already
+  // paid, or (#4519) when a cancellation lets an app-only charge off, releasing the claim so a fresh preview can re-bill the member. The dedup skip-set and the confirm coveredAlready check count only
   // active (releasedAt IS NULL) claims. "One active claim per subscription" is
   // enforced by the raw-SQL partial unique index
   // MembershipSubscriptionChargeCoverage_active_subscription_unique

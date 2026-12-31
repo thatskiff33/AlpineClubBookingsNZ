@@ -2567,12 +2567,13 @@ currency is told so.
   the bill that replaced it.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
-- `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has reached Xero. Void
-  that invoice in Xero.
+- `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
+  operation. If Xero holds an invoice for it, void it there.
 
 `information` is expected, and lists what an officer may want to act on:
 
-- `CASH_HELD`: money held for a member after their charge was closed.
+- `CASH_HELD`: money received on a charge that pays nothing now, such as after a close
+  or an overpayment.
 - `PART_MARKED_FAMILY`: only some of a family are marked paid, so no payment is
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it

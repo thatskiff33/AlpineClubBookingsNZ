@@ -274,7 +274,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "retry_subscription_charge",
     title: "Retry a subscription charge's invoice",
     summary:
-      "Queues the Xero invoice work again for one subscription charge whose invoice failed or was never raised. `chargeId` is the charge (from `get_subscription_billing`). A charge whose invoice was never raised gets one, which Xero may email to the member and which cannot be withdrawn from the app. Answers with the queued operation, or says no work was needed; repeating it is harmless. Refused while Xero invoicing is switched off.",
+      "Queues the Xero invoice work again for one subscription charge whose invoice failed or was never raised. `chargeId` is the charge (from `get_subscription_billing`). A charge whose invoice was never raised gets one, which Xero may email to the member and which cannot be withdrawn from the app. Answers with the queued operation, or says no work was needed; repeating it is harmless. A charge billed in the app only (`appOnly`) never gets one. Refused while Xero invoicing is switched off.",
     method: "POST",
     path: "/api/admin/subscription-billing",
     body: z.object(retryChargeFields),

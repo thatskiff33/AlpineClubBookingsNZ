@@ -1467,8 +1467,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
 
 - **R18, once per charge**, in the transaction that creates it, for its frozen
   amount and components, owed by its billing recipient. How many members it
-  covers never multiplies it. A no-charge fee and each exempt member post an
-  explicit zero.
+  covers never multiplies it. A no-charge fee, and each exempt member the run
+  gives a new season row, post an explicit zero.
 - **R19, once per member**, in the approval, at the approval's own price. One
   resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
   A repeat, a changed schedule or a later push never prices it again. An
@@ -1508,8 +1508,8 @@ What settles or reduces a subscription charge (#4519, Ledger M7).
   to a later bill (owner decision, 31 Dec 2026).
 - **A reduction (R20)** takes off at most what is unpaid, split over the
   components in proportion by largest remainder, once per cancellation or age-up
-  credit. A Xero bill waits for its credit note's recorded allocation. An app-only
-  bill is let off in the approval when its last member leaves, unless someone it
+  credit. A Xero bill waits for its credit note's recorded allocation. A current-season
+  app-only bill is let off in the approval when its last member leaves, unless someone it
   covers is marked paid.
 - **Locks.** Taking revenue back holds `lock(1)` first. Every event after R18
   holds the charge's row, taken before any `MemberSubscription` or `Member` row.

@@ -3603,7 +3603,7 @@ annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
 new-member approval -> configured plan -> QUEUED
 either of them while Xero is off -> QUEUED with appOnly set: billed in the app only, no outbox row, never invoiced
   then or later (INV-INT-040, #4519); shown as owed, part marked or paid from the members it covers, not from its status
-appOnly charge -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
+appOnly charge of the current season -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
   claims released and each voidGeneration bumped (INV-MONEY-060); with one marked paid it stays owed for an officer
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
@@ -3695,7 +3695,7 @@ as its family's charge while every subscription it covered is settled, so a new
 joiner still meets `FAMILY_ALREADY_BILLED`; a reversal stops it counting, and
 the family/type/season partial unique index (live charges only, #4110) lets the
 re-bill's new family charge sit beside the retained row. A VOIDED family charge
-never counts. It takes no advisory lock — the charge claim and
+never counts. It takes `lock(1)` first (#4519), then the charge claim and
 the PAID check are each a guarded write, so two closes close once and a
 reversal that commits first rolls the close back. Every charge-status write the
 invoice pipeline makes is guarded to live charges, so none can reopen a closed

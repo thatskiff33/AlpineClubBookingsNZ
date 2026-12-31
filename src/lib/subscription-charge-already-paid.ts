@@ -18,7 +18,7 @@ import { chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
  * The charge statuses that will never need a Xero invoice. `NOT_REQUIRED` is a
  * zero-cent `NO_INVOICE` charge, or one an officer closed because its covered
  * subscriptions were already paid; `VOIDED` is a charge whose invoice Xero voided
- * (#2147). Every delivery consumer — the enqueue, the outbox worker, the outbox
+ * (#2147), or an app-only one a cancellation let off (#4519). Every delivery consumer — the enqueue, the outbox worker, the outbox
  * failure handler and Xero Operations Retry — leaves these alone.
  */
 export const MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES = [

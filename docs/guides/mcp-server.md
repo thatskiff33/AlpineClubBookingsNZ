@@ -795,7 +795,7 @@ logged as important. Only `run_finance_sync` and
 | `get_subscription_billing` | The season's billing preview, charges and exceptions, headed by a summary (invoice count and total, by category or type, exemptions and problems) the app shows the officer before confirming | read | `GET /api/admin/subscription-billing` |
 | `refresh_subscription_billing` | Refreshes the preview and clears exceptions it no longer finds | destructive | `POST /api/admin/subscription-billing` (`REFRESH_PREVIEW`) |
 | `confirm_subscription_billing_batch` | Raises the season's subscription charges from a preview, and their Xero invoices; while Xero is off, bills in the app only | destructive | same (`CONFIRM_ANNUAL_BATCH`) |
-| `retry_subscription_charge` | Queues a charge's invoice again, raising it if it never was | destructive | same (`RETRY_CHARGE`) |
+| `retry_subscription_charge` | Queues a charge's invoice again, raising it if it never was; one billed in the app only never gets one | destructive | same (`RETRY_CHARGE`) |
 | `close_paid_subscription_charge` | Closes a charge whose subscriptions are already paid | destructive | same (`CLOSE_ALREADY_PAID`) |
 | `mark_family_invoiced`, `unmark_family_invoiced` | Sets or clears a family's already-invoiced mark | destructive | same (`MARK_FAMILY_INVOICED`, `UNMARK_FAMILY_INVOICED`) |
 | `get_finance_booking_metrics` | The finance workspace's booking figures | read | `GET /api/finance/bookings/metrics` |

@@ -212,8 +212,8 @@ export async function enqueueMembershipSubscriptionChargeOperation(
   chargeId: string,
   options?: { createdByMemberId?: string },
 ) {
-  // #4986: the backstop for every caller. Confirm and approval refuse earlier,
-  // before their charges are frozen (`INV-INT-040`); this keeps any other
+  // #4986: the backstop for every caller. Confirm and approval write no
+  // invoice work while Xero is off (`INV-INT-040`); this keeps any other
   // route from writing work that would wait out a Xero pause.
   await assertSubscriptionInvoicingEnabled();
   const charge = await prisma.membershipSubscriptionCharge.findUnique({
@@ -304,8 +304,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   }
   // #2147: skip a VOIDED charge if a stale queued op is drained after the void,
   // and (#4098) a charge an officer closed as already paid. NO_INVOICE returned
-  // above, so only the no-invoice statuses and an app-only charge (#4519) reach
-  // this skip.
+  // above; an app-only charge (#4519) reaches this skip too.
   if (membershipChargeNeedsNoInvoice(charge)) {
     await completeXeroSyncOperation(input.syncOperation, { responsePayload: { skipped: true, reason: charge.appOnly ? "APP_ONLY" : charge.status } });
     return null;

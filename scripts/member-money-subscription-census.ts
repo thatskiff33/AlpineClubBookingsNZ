@@ -1,5 +1,5 @@
 /**
- * `pnpm run member-money:subscription-census --since <instant>` — the owner-run
+ * `pnpm run member-money:subscription-census --since <instant>`: the owner-run
  * subscription census (#4519, Ledger M7; docs/MAINTENANCE.md). READ-ONLY: one
  * repeatable-read, READ ONLY snapshot of the database DATABASE_URL names. It
  * writes nothing, repairs nothing and calls no provider.

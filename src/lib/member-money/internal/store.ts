@@ -20,12 +20,7 @@ import { prepareMemberApplications } from "./member-applications";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
 import { stableStringify } from "../../stable-digest";
-import {
-  completeMemberMoneyBatch,
-  componentsPostedBy,
-  reversalLiveProblems,
-  type PostedRevenueLeg,
-} from "./components";
+import { completeMemberMoneyBatch, componentsPostedBy, reversalLiveProblems, type PostedRevenueLeg } from "./components";
 import { isTaxedRevenue } from "./accounts";
 import { MemberMoneyPlanError, type BuiltBatch, type MemberMoneyJournalToReverse } from "./plan";
 
@@ -382,7 +377,6 @@ async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[],
   const externalIds = batch.applications.flatMap((a) => "lineId" in a.source ? [a.source.lineId] : []);
   const external = externalIds.length ? await db.memberMoneyLine.findMany({ where: { id: { in: externalIds } }, select: { bookingId: true } }) : [];
   const bookingIds = [...new Set([...batch.lines.map((l) => l.bookingId), ...external.map((l) => l.bookingId)].filter((id): id is string => id !== null))];
-  // #4519 (M7): no booking at all is a member's own obligation, such as a subscription charge's.
   if (bookingIds.length === 0) return prepareMemberApplications(db, batch, lineIds, applicationIds, check);
   if (bookingIds.length !== 1) throw new MemberMoneyPlanError(["M4 applications require exactly one booking"]);
   const bookingId = bookingIds[0]!;

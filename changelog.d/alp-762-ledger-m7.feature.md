@@ -13,8 +13,8 @@
   recorded as owing twice. Xero invoices, credit notes and members' emails have not
   changed.
 
-  If you close a charge as already paid after marking a payment on it, that money
-  is now shown as held for the member. It is not refunded, and it is not credit
+  If you close a charge billed from this release on as already paid, after marking
+  a payment on it, that money is shown as held for the member. It is not refunded, and it is not credit
   they can spend.
 
   Not yet in the app: withdrawing an app-only charge confirmed by mistake, and

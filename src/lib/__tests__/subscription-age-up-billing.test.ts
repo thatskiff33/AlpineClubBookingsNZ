@@ -1,4 +1,5 @@
 import type { AgeTier, MembershipTypeSubscriptionBehavior, Prisma } from "@prisma/client";
+import type { AgeUpWarning } from "@/lib/subscription-age-up-warnings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -42,7 +43,6 @@ import {
   confirmAgeUpAdjustments,
   createAgeUpPlanner,
   type AgeUpPlanMember,
-  type AgeUpWarning,
 } from "@/lib/subscription-age-up-billing";
 
 const SEASON = 2026;
@@ -98,8 +98,10 @@ const DELETED_FEE = "fee-DELETED";
 type StoredRow = {
   id: string;
   memberId: string;
+  status?: string;
   chargeCoverage: Array<{
     charge: {
+      appOnly?: boolean;
       billingBasis: string;
       membershipTypeId: string | null;
       membershipAnnualFeeId: string | null;
@@ -601,6 +603,18 @@ describe("a member who moves to a cheaper tier, or out of owing: the credit (INV
       xeroAccountCode: null,
       xeroItemCode: null,
     });
+  });
+
+  it("waits for an app-only season charge to be paid, and does not send the officer to Xero for it (#4519)", async () => {
+    fees = { YOUTH: { id: "fee-YOUTH", amountCents: 6_000, billingBasis: "PER_MEMBER" }, ADULT: { id: "fee-ADULT", amountCents: 3_000, billingBasis: "PER_MEMBER" } };
+    const row = { ...seasonRow("ella", { appOnly: true }), status: "NOT_INVOICED" };
+    stored = [row];
+    const unpaid = planner({ xeroInvoicingOff: true });
+    expect(await unpaid.plan([turnsEighteen()])).toEqual([]);
+    expect(unpaid.warnings.map((warning) => warning.message)).toEqual([expect.stringMatching(/billed in the app only and is not paid\. Mark it paid first\./)]);
+    expect(unpaid.warnings[0]!.message).not.toContain("in Xero");
+    stored = [{ ...row, status: "PAID" }];
+    expect(await planner().plan([turnsEighteen()])).toMatchObject([{ kind: "CREDIT", amountCents: 2_500 }]);
   });
 
   it("is the whole fee for the months left when the new tier owes nothing", async () => {
