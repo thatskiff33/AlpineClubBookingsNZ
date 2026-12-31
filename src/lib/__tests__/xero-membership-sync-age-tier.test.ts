@@ -15,10 +15,15 @@ const mocks = vi.hoisted(() => ({
   settleHostingCoverage: vi.fn(async () => ({})),
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+// #4519: what it posts is proved on PostgreSQL; here, that an exempt write asks for it.
+const settle = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock("@/lib/subscription-journal-postings", async (importOriginal) => ({ ...(await importOriginal<object>()), postManualSubscriptionReceiptWhenSettled: settle }));
 vi.mock("@/lib/prisma", () => ({
   prisma: (() => {
     const client = {
     member: { findUnique: mocks.memberFindUnique },
+    membershipSubscriptionChargeCoverage: { findMany: vi.fn(async () => [{ chargeId: "family-charge" }]) },
     booking: { findMany: vi.fn(async () => []) },
     memberSubscription: {
       findUnique: mocks.subFindUnique,
@@ -217,5 +222,7 @@ describe("checkMembershipStatus under \"Age today\", for a member who aged into 
 
     await expect(checkMembershipStatus("m1", 2026)).resolves.toMatchObject({ status: "NOT_REQUIRED" });
     expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    // #4519: they may be the last of a family whose others were marked paid by hand.
+    expect(settle).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ heldChargeIds: ["family-charge"], marking: false }));
   });
 });

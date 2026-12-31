@@ -102,6 +102,28 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  * the order is half of what makes the site correct.
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
+  // #4519 (Ledger M7): the five writers that take subscription revenue back out of the journal. Each reads what the charge's
+  // components still carry and writes on that read, so the store refuses it without this key.
+  {
+    site: "confirmSubscriptionBillingPreview#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "#4519: only when the batch bills a voided charge again. Its journal entry is taken out in this transaction, so a close, a cancellation credit or an age-up credit of that charge cannot read the same live components. Taken before the season key, which every billing run and refresh then takes; a batch with nothing voided never holds it.",
+  },
+  {
+    site: "closeAlreadyPaidSubscriptionCharge#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4519: the close reverses the charge in the journal exactly and lets go of the cash applied to it, excluding a cancellation credit or an age-up credit letting off part of the same charge. Taken first, then the charge row by its guarded claim. No provider call inside.",
+  },
+  {
+    site: "reviewMembershipCancellationParticipant#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4519: only when the leaver has an unpaid subscription billed in the app only, which the approval itself lets off. Two of one family approved at once are judged in turn, so exactly the last one leaving finds nobody else covered. Taken before the family group and member rows.",
+  },
+  {
+    site: "postCancellationCreditNoteWaiver#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4519: a cancellation credit note Xero has allocated comes off its charge in the journal, excluding a close, a re-bill or an age-up credit of that charge. A short transaction after the provider calls: this key, then the charge row.",
+  },
+  {
+    site: "settleAgeUpCreditOnInvoice#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "#4519: the part of an age-up credit its season invoice took comes off that charge in the journal, excluding a close, a re-bill or a cancellation credit of it. Taken before the member's credit-ledger key, which guards the lot written for the rest. The note was raised before this transaction.",
+  },
   {
     site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
     reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover, and decide each bank payment's refunded total before the commit, so a cancel or an appeal waiting on this key reads it.",
@@ -1391,8 +1413,9 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // #5190: the liability-rule key, minted once. The seasonal-assignment
   // reconcile takes it SHARED (last, after lock(1)/lodge/member); the
   // liability clear-up (run by the settings save and after a config import)
-  // takes it EXCLUSIVE, always after the billing season key, so a lock(1)
-  // holder never waits behind a billing confirm.
+  // takes it EXCLUSIVE, always after the billing season key and the charge rows
+  // it may post against (#4519), so a lock(1) holder never waits behind a
+  // billing confirm.
   "src/lib/subscription-liability-rule-lock.ts": 2,
   // #1936/#3291: the two pre-existing membership-application locks
   // (application id + applicant email) remain local. Approval mapping now
@@ -1623,6 +1646,11 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
 // statement whose result IS read (`rate-limit.ts`) takes no lock and goes
 // through `decodeRawRows`. `raw-sql-shape-guard.test.ts` holds that line.
 const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
+  // #4519 (Ledger M7): the charge rows, in id order, that every journal event after R18 is written holding. After lock(1)
+  // where a door takes revenue back, and before the subscription's own guarded write, as the invoice worker and the close order them.
+  "src/lib/member-money/internal/subscription-posting.ts": 1,
+  // #4519: a billing confirm's last claim, `FOR SHARE` on the members it bills, so a cancellation still committing is waited for.
+  "src/lib/member-season-subscription.ts": 1,
   "src/lib/school-organisations.ts": 1,
   // The room bunk-group writer and #2594 allocation approval each use one
   // lock-only row statement. Reviewed removal locks its selected/causal rows,

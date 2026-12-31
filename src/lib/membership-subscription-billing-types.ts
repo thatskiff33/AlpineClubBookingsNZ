@@ -121,6 +121,9 @@ export type SubscriptionBillingPreview = {
   yearEndMonth: number;
   dueDays: number;
   scopeMemberIds: string[] | null;
+  // #4519: previewed with the Xero module off, so confirming bills in the app
+  // only. Frozen here so the confirm replays it, never re-reads it.
+  xeroInvoicingOff: boolean;
   entries: SubscriptionBillingPlanEntry[];
   exceptions: SubscriptionBillingPlanException[];
   alreadyCoveredMemberIds: string[];

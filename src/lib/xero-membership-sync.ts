@@ -10,6 +10,9 @@
 import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { lockChargesCovering, postManualSubscriptionReceiptWhenSettled, reverseManualSubscriptionReceipts, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
+import { isVoidedXeroInvoice, recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
@@ -455,7 +458,12 @@ async function writeXeroDerivedSubscriptionState(input: {
   const clubTodayForFanout = dateOnlyInstantOf(
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
+  // #4519: resolved before the transaction for the same reason.
+  const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
+    const existing = await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId: input.memberId, seasonYear: input.seasonYear } }, select: { id: true } });
+    // The charges before the row, as a mark by hand takes them.
+    const heldChargeIds = existing ? await lockChargesCovering(tx, existing.id) : [];
     const data = {
       status: input.status,
       xeroInvoiceId: null,
@@ -503,6 +511,10 @@ async function writeXeroDerivedSubscriptionState(input: {
         }
       }
     }
+    // An exempt member may be the last of a family whose others were marked paid by
+    // hand. One who owes again takes that cash back out.
+    if (existing && input.status === "NOT_REQUIRED") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: existing.id, heldChargeIds, marking: false });
+    else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds, actorMemberId: null });
     await enqueueHostingCoverageReevaluationForMember(
       input.memberId,
       tx,
@@ -780,10 +792,11 @@ export async function checkMembershipStatus(
     // and set a NOT_INVOICED (un-invoiced, NOT locked-out) status, (b) mark the
     // covering charge VOIDED, and (c) release its coverage claim (bumping
     // voidGeneration) so a fresh preview re-bills with a new idempotency key.
-    if (
-      subscriptionInvoice.status === Invoice.StatusEnum.VOIDED ||
-      subscriptionInvoice.status === Invoice.StatusEnum.DELETED
-    ) {
+    if (isVoidedXeroInvoice(subscriptionInvoice)) {
+      // #4519: the invoice's deleted payments come out of the journal first. Once
+      // the void is released the season can be billed again, and a bill that
+      // replaces one still holding a payment is not posted.
+      await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
       const release = await releaseVoidedSubscriptionInvoice({
         subscriptionId: existingSubscription?.id ?? null,
         memberId,
@@ -876,7 +889,13 @@ export async function checkMembershipStatus(
       const reference = existingSubscription?.chargeCoverage?.[0]?.charge.invoiceReference;
       const rowIds = existingSubscription && (immutableChargeInvoiceId || (reference && reference === subscriptionInvoice.reference)) ? [existingSubscription.id] : [];
       const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: matchedInvoiceId });
+      // #4519: resolved before the transaction (`INV-LOCK-004`).
+      const journal = await resolveSubscriptionMoneyPostingContext();
       const subscriptionRecord = await prisma.$transaction(async (tx) => {
+        // The charges before the row, as a mark by hand takes them, so whether a
+        // hand-recorded payment stands here cannot change before it is cleared.
+        const chargeIds = existingSubscription ? await lockChargesCovering(tx, existingSubscription.id) : [];
+        const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
         await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: matchedInvoiceId, number: matchedInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
         const row = await tx.memberSubscription.upsert({
           where: {
@@ -885,6 +904,12 @@ export async function checkMembershipStatus(
           update: { ...linked, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
           create: { memberId, seasonYear: year, ...linked },
         });
+        // Xero's answer replaces the mark, so the cash it recorded comes out too:
+        // left in, Xero's own payment for the same money would be counted beside it.
+        if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
+        else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
+        // Paid on an invoice of their own, they may be the last of a family whose others were marked by hand.
+        if (row.status === "PAID") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: row.id, heldChargeIds: chargeIds, marking: false });
         await enqueueHostingCoverageReevaluationForMember(
           memberId,
           tx,
@@ -922,6 +947,10 @@ export async function checkMembershipStatus(
         };
       }
     }
+
+    // R07 (#4519, `INV-MONEY-061`): the payments on the charge's own invoice, from
+    // the full read above, never from the discovery list, whose rows can be partial.
+    if (immutableChargeInvoiceId) await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
 
     await completeXeroSyncOperation(operation, {
       responsePayload: {
@@ -987,7 +1016,10 @@ export async function checkMembershipStatus(
  *
  * Every write is status/link-guarded and keyed on the voided invoice id, so a
  * repeat sync run, a manual-mark-paid row (null xeroInvoiceId), or a concurrent
- * release is a no-op. Note the deliberate lockout-reading change: a voided
+ * release is a no-op. #4519: the void itself posts nothing to the money journal. It
+ * is a fact about a document, not a decision to let the member off, so the debt
+ * stands until a new bill replaces it. Cash marked by hand for a family comes back
+ * out when it was recorded because this invoice was paid. Note the deliberate lockout-reading change: a voided
  * invoice now reads as NOT_INVOICED (not locked out) rather than the pre-#2147
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
  * docs/guides/subscription-lockout.md. Exported for a realdb proof (#4110 F8).
@@ -1013,7 +1045,11 @@ export async function releaseVoidedSubscriptionInvoice(input: {
   const goneInvoiceIds = input.voidedInvoiceId
     ? [input.voidedInvoiceId, ...await readRetiredOtherInvoiceIds(input.subscriptionId)]
     : [];
+  const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
+    // The charges first, as every other writer takes them: a family's marked cash
+    // may have posted because this invoice was paid.
+    const chargeIds = input.subscriptionId ? await lockChargesCovering(tx, input.subscriptionId) : [];
     let coverageReleased = false;
     let chargeVoidedId: string | null = null;
     let qualificationChanged = false;
@@ -1058,6 +1094,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
       });
       qualificationChanged = subscriptionUpdate.count > 0;
       if (qualificationChanged) {
+        await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
         await enqueueHostingCoverageReevaluationForMember(
           input.memberId,
           tx,

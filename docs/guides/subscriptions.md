@@ -91,19 +91,39 @@ configurable — see [Subscription lockout](subscription-lockout.md)).
 ### If the club does not use Xero
 
 Subscription invoices are raised and emailed through Xero. While the **Xero
-integration** module is off (see [Modules](modules.md)), the billing panel says
-**Subscription invoicing needs Xero**:
+integration** module is off (see [Modules](modules.md)), you can still bill
+members, in the app only:
 
-- The preview still shows who owes what, but **Confirm and queue annual batch**
-  and **Retry** are disabled, and the server refuses them too. The missing Xero
-  account-mapping exception is hidden, because the mapping screen is hidden too.
-- Approving a membership application creates no subscription charge and no
-  joining-fee invoice. The approval still succeeds and warns you to bill any
-  subscription or joining fee owed outside the app.
-- Bill members outside the app. When a member listed for the season below pays,
-  use **Mark as paid (manual)** on their row. A member with no row for the
-  season, such as one approved while Xero was off, cannot be recorded in the
-  app yet.
+- The billing panel says **Confirming bills in the app only**, and the
+  button reads **Confirm in the app only**. No Xero invoice is made or emailed for
+  these charges, now or if you switch Xero on later. To send Xero invoices
+  instead, switch Xero on before you confirm.
+- The app emails nobody. Tell each member what they owe.
+- When a member pays, use **Mark as paid (manual)** on their row. For a family
+  charge, mark every member it covers: the payment is recorded once the last of
+  them is marked. Until then the charge reads **owed, some members marked paid**.
+  A member who is exempt, or has paid on an invoice of their own, does not need
+  marking.
+- If you mark a member paid again after their charge was closed as already paid,
+  and they have not been billed again, the payment is recorded and shown as held
+  for them, as it was before you unmarked it.
+- Approving a membership application bills the new member's subscription in the
+  app only and records any joining fee as owed. The approval warns you, so you can
+  tell the member. The app cannot record a joining fee's payment yet.
+- If a member's cancellation is approved while their app-only charge for the current
+  season is unpaid, the charge is let off, but only when they are the last member it covers and nobody on
+  it is marked paid. It then reads **let off**.
+- **An age-group top-up is not billed while Xero is off.** A member who moves to a
+  dearer age group part-way through the season owes the difference, but the app
+  does not charge it, and has no way to record its payment. The preview goes on
+  showing it, so tell the member yourself if you want to collect it. Age-group
+  credits are not raised either. Confirming with Xero on raises both. A credit
+  against an app-only charge also waits until that charge is marked paid.
+- If a member is marked paid, or invoiced, while a batch is being confirmed, the
+  confirm refuses with **Billing preview changed** and saves nothing. Refresh and
+  confirm again. A mark that lands on a charge confirmed a moment earlier is
+  refused the same way: refresh and mark again.
+- An app-only charge cannot be withdrawn in the app, so check the preview first.
 - If charges were queued before Xero was switched off, the panel says how many
   are **waiting for Xero**. They are raised (if not already) and emailed
   automatically when Xero is switched back on. If Xero is switched off while a
@@ -175,7 +195,8 @@ Income until the club sets one.
    type is missing, or a required fee is missing, the preview shows an exception
    instead of inventing a charge. Review archived-type charges before confirming.
 3. In the **Durable charge queue**, use **Retry** on any charge that failed,
-   conflicted, or is still queued. A charge that conflicted because its members
+   conflicted, or is still queued. A charge billed in the app only has no
+   **Retry**, because it never gets a Xero invoice. A charge that conflicted because its members
    had **already paid** (for example, marked paid for cash) never invoices on
    Retry: use **Close: already paid** on it instead (see
    [Troubleshooting](#troubleshooting)).
@@ -253,7 +274,8 @@ audit, never retried), and releases its coverage so the member becomes
 **new** charge and invoice. A voided invoice no longer counts as an outstanding
 "Unpaid" subscription, so it also stops [locking the member out of
 bookings](subscription-lockout.md) — void an invoice only when you intend to
-re-bill or clear the obligation.
+re-bill or clear the obligation. The app's money ledger still records the voided
+amount as owed until a new bill replaces it.
 
 **Age-tier-exempt members are not billed and raise no exception.** When a
 membership type charges *by age tier* and a member's age tier does not require a
@@ -310,9 +332,9 @@ stored exceptions.
 | Decision date | The date the billing preview is computed for | today | NZ date-only |
 | Invoice due days | Days until an annual invoice is due | 30 | Integer 1–365 |
 | Family billing mode | Bill families via a billing member, or bill members individually | via billing member | Per-family fee schedules require billing-member mode |
-| Confirm and queue annual batch | Snapshot the previewed charges and queue Xero work | — | Freezes fee/recipient/amount; cannot be undone by later changes |
+| Confirm and queue annual batch | Snapshot the previewed charges and queue Xero work | — | Freezes fee/recipient/amount; cannot be undone by later changes. Reads **Confirm in the app only** while Xero is off, and then queues no Xero work |
 | Retry (charge) | Re-attempt a failed/queued charge | — | Idempotent per charge |
-| Close: already paid (charge) | Close a charge that conflicted because every member it covers has already paid | — | Finance edit; reason required and audited; only while every covered member is still paid and no invoice attempt for it is queued or running; raises no Xero invoice; a repeat does nothing |
+| Close: already paid (charge) | Close a charge that conflicted because every member it covers has already paid | — | Finance edit; reason required and audited; only while every covered member is still paid and no invoice attempt for it is queued or running; raises no Xero invoice; a repeat does nothing. On a charge billed since this was added, cash you marked paid is then shown as **held** for the member: it is not refunded and is not credit they can spend |
 | Mark as paid (manual) / unpaid | Record/reverse a non-Xero payment | — | Only when unpaid with no Xero invoice; never calls Xero |
 | Email the member on mark-paid | Sends the member a payment receipt | no default — you must choose | Paid only; the choice is audited. Reversals never email |
 | Mark family as already invoiced / Unmark | Suppress/restore a per-family charge you know is already covered | — | Finance edit; idempotent; keeps an audit row on unmark |
@@ -323,10 +345,12 @@ stored exceptions.
 | --- | --- | --- |
 | The billing panel and Actions column are read-only | Your finance role is view-only | Ask a finance-edit admin |
 | **Subscriptions could not be loaded** in place of the counts | The list could not be read: an outage or a dropped connection | Press **Try again**. If it keeps failing, tell your club administrator. The counts are hidden on purpose: zero Unpaid would not be a real answer |
-| A member stays "Not Invoiced" | They have no Xero contact link | Link or create a Xero contact in [Members](members.md), then run a refresh |
+| A member stays "Not Invoiced" | They have no Xero contact link. Or the charge was billed in the app only, which leaves the row **Not Invoiced** until it is marked paid | Link or create a Xero contact in [Members](members.md), then run a refresh. For an app-only charge nothing is wrong: the charge queue shows **In the app: owed** |
 | A charge stays **Queued** with no Xero invoice number long after it was confirmed | A fault before this release (#3971) stopped the invoice being raised. This page shows no error for it; the reason, "Membership subscription charge not found: [REDACTED]", is on the charge's **Failed** operation in **Xero → Operations** | Press **Retry in background** on that operation (see the [Xero Sync guide](xero.md#troubleshooting)), or press **Retry** on the charge here. Use one or the other: either raises the one invoice |
-| **Confirm and queue annual batch** and **Retry** are greyed out, with "Subscription invoicing needs Xero" | The Xero integration module is off, so nothing can be invoiced | Bill outside the app and record payments with **Mark as paid (manual)** where the member is listed, or switch Xero on in [Modules](modules.md) ([without Xero](#if-the-club-does-not-use-xero)) |
-| An approval warns "Subscription invoicing is off because Xero is not enabled" | The Xero integration module is off, so the new member was not invoiced | Bill any subscription owed outside the app; the new member has no season row to mark paid yet |
+| The button reads **Confirm in the app only**, and **Retry** is greyed out | The Xero integration module is off, so there is no Xero invoice to raise | Confirm if you want to bill in the app only, or switch Xero on in [Modules](modules.md) first ([without Xero](#if-the-club-does-not-use-xero)) |
+| An approval warns that the new subscription charge is billed in the app only | The Xero integration module is off | Tell the member what they owe, and use **Mark as paid (manual)** on their row when they pay |
+| A charge reads **In the app: owed** and has no **Retry** after Xero is switched on | It was confirmed while Xero was off, so it is never invoiced in Xero | Collect it outside Xero and mark it paid by hand |
+| A closed charge says money is **held** for the member | The payment you marked paid on it was recorded before the charge was closed, and a closed charge asks for nothing | Nothing is wrong. If it was marked by mistake, use **Mark as unpaid** on the subscription |
 | A sync fails | Xero is disconnected or errored | Check the Xero connection in the [Xero Sync guide](xero.md) |
 | A charge stays **Conflict** saying the covered subscription is already paid, and **Retry** doesn't clear it | The members it covers were marked paid (usually cash) after the charge was queued, so it correctly raised no Xero invoice | If they really have paid, press **Close: already paid** on the charge and give a reason; it shows **Not required**, marked as closed, and no longer offers Retry. If a payment was recorded by mistake, reverse it first (**Mark as unpaid** on the subscription, or void it in Xero) and then **Retry** to invoice. If only some of the members have paid, the charge says so and **Close: already paid** isn't offered: record the remaining payments and then close it, or reverse **every** payment recorded for it and then Retry (Retry alone conflicts again while anyone on it is paid). If a payment is reversed after the close, that member is billed again in the next preview, on a new charge. On a per-family charge the whole family fee is billed again, and if only some members' payments were reversed the preview shows a **Check before confirming** warning first. If the family has two closed charges, only the newest one counts. Until a payment is reversed, a closed family stays billed: a member who joins later is not invoiced for it. Exempt (**Not required**) members count as paid for the close, and since they paid nothing there is nothing of theirs to reverse: changing an exempt member's membership type later doesn't bill the family again, and asks you to decide instead (below). Approving a membership application never confirms through the warning: that family is left uninvoiced and the warning stays under the exceptions for Finance to check and confirm. The close is refused while an invoice attempt for the charge is still queued or running in **Xero → Operations**: wait for it to finish, then close |
 | A closed charge shows "This charge was closed as already paid while Xero invoice … was being raised for it" | An invoice attempt was already in Xero when the charge was closed. That invoice was not emailed and is not recorded against any member here | Void it in Xero promptly: until then the membership sync may attach it to the recipient's subscription. The charge stays closed, and the note stays on it as the record; once the invoice is voided there is nothing more to do |

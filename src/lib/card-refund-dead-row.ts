@@ -11,6 +11,7 @@ import {
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
   isCountedCardRefund,
+  isOpenCardRefundOperationStatus,
   isOwnUnstampedCardRefund,
   parseRefundAllocationPlan,
   unsentSliceCents,
@@ -27,8 +28,9 @@ import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { heldSendCents, isSizedOnLedger, ownCharge, type ReArmedRow, reArmWouldSendCents, type SupersededCharge } from "@/lib/card-refund-charge-left";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysPayByBank, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -105,7 +107,7 @@ export const DEAD_CARD_REFUND_PAYMENT_SELECT = {
   ...netCollectedPaymentSelect,
   recoveryOperations: {
     ...netCollectedPaymentSelect.recoveryOperations,
-    select: { ...netCollectedPaymentSelect.recoveryOperations.select, attempts: true, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true },
+    select: { ...netCollectedPaymentSelect.recoveryOperations.select, attempts: true, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true, paymentId: true, paymentTransaction: { select: { paymentId: true, amountCents: true, refundedAmountCents: true } } },
   },
 } as const satisfies Prisma.PaymentSelect;
 
@@ -151,13 +153,17 @@ export function deadCardRefundRowKind(operation: { type: string; idempotencyKey:
  * What one dead card refund still owes, in cents: its own unsent slices
  * (`cardRefundSlicesByOperation`), capped at the card refund part Net
  * Collected takes off its payment, so no action can treat more as owed than
- * the figures say is owed.
+ * the figures say is owed. A replaced payment's refund held for a hand-made one
+ * nobody can explain owes what the app was about to send (`heldSendCents`, ALP-1242).
  */
 export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operationId: string): DeadCardRefundStillOwed {
   const own = cardRefundSlicesByOperation(payment).find(({ operation }) => operation.id === operationId);
   const plan = own ? parseRefundAllocationPlan(own.operation.allocationPlan) : null;
   const unsent = (own?.slices ?? []).map((slice, index) => ({ ...slice, carried: own && plan ? carriedDebtOf(own.operation.idempotencyKey, plan, plan[index]) : {} })).filter((slice) => unsentSliceCents(slice) > 0);
-  const ownCents = unsent.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
+  const row = payment.recoveryOperations.find(({ id }) => id === operationId);
+  const left = row ? heldSendCents(payment, row) : null;
+  const unsentCents = (slice: (typeof unsent)[number]) => Math.min(unsentSliceCents(slice), left ?? Number.POSITIVE_INFINITY);
+  const ownCents = unsent.reduce((sum, slice) => sum + unsentCents(slice), 0);
   return {
     ownCents,
     owedCents: Math.min(ownCents, getNetCollectedCashParts(payment).cardRefundOwedCents),
@@ -168,7 +174,7 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
     ],
     unsent: unsent.map((slice) => ({
       paymentTransactionId: slice.paymentTransactionId,
-      amountCents: unsentSliceCents(slice),
+      amountCents: unsentCents(slice),
       ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
       ...slice.carried,
     })),
@@ -189,10 +195,12 @@ export interface CardRefundLastFailure {
   stripeMayHaveRefunded: boolean;
   /** #5535: the Stripe refunds the app held the row on, for the officer to check; empty when nothing held it. */
   refundsToCheck: string[];
+  /** ALP-1242: of those, the ones made by hand that it waits for an officer to explain. */
+  refundsToExplain: string[];
 }
 
 export function cardRefundLastFailure(lastError: string | null): CardRefundLastFailure {
-  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError) };
+  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError), refundsToExplain: unexplainedRefundsIn(lastError) };
 }
 
 /**
@@ -309,10 +317,13 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
  *   (a refund this row's door made whose answer was lost, then failed), and
  *   once it is re-sent and paid the row reads owed again - re-sending the row
  *   then would pay the member twice.
+ *
+ * Not asked of a row the runner stopped only to ask what a hand-made refund was for (`stoppedOnlyToAsk`, ALP-1242): whether the app may
+ * send a row raised for a failed refund, or one beside such a row. The runner had both in view and was about to send.
  */
 export function tryCardAgainRefusal(
-  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: DeadCardRefundPayment["refunds"] },
-  operation: ReArmedRow & { id: string; idempotencyKey: string; lastError: string | null },
+  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: CardRefundAttributionRow["refunds"] },
+  operation: ReArmedRow & { id: string; status: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,
 ): string | null {
@@ -321,7 +332,7 @@ export function tryCardAgainRefusal(
   }
   // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
-  if (isRowRaisedForAPerson(operation.idempotencyKey)) {
+  if (isRowRaisedForAPerson(operation.idempotencyKey) && !stoppedOnlyToAsk(operation)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;
   }
   if (lastErrorSuggestsStripeMayHaveRefunded(operation.lastError)) {
@@ -329,6 +340,10 @@ export function tryCardAgainRefusal(
   }
   if (owed.owedCents !== owed.ownCents) {
     return `This payment now holds less than this refund would send to the card, so the card cannot be tried again. ${settle}`;
+  }
+  // ALP-1242: the payment can have room again since, and that transfer may not be recorded yet.
+  if (saysPayByBank(operation.lastError)) {
+    return `An officer was told to pay this another way, so the card cannot be tried again. ${settle}`;
   }
   const sends = reArmWouldSendCents(operation);
   if (sends === null) {
@@ -346,7 +361,7 @@ export function tryCardAgainRefusal(
   if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
     return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
   }
-  if (payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
+  if (!stoppedOnlyToAsk(operation) && payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;
@@ -355,7 +370,7 @@ export function tryCardAgainRefusal(
 /** Whether a superseded intent's charge can no longer pay what its row owes, though the runner would close the row on what it can (`INV-PAY-190`). */
 function ownChargeHoldsLessThanOwed(
   payment: Parameters<typeof tryCardAgainRefusal>[0],
-  operation: ReArmedRow,
+  operation: ReArmedRow & { lastError?: string | null },
   sends: number,
   ownCents: number,
 ): boolean {
@@ -364,9 +379,14 @@ function ownChargeHoldsLessThanOwed(
     const charge = ownCharge(operation);
     return charge !== null && refundHeadroomIncrementCents(charge, sends) < sends;
   }
-  if (sends >= ownCents) return false;
-  const marked = refundIdsMarkedOnRows(payment.recoveryOperations);
-  return payment.refunds.some((refund) => refund.paymentTransactionId === operation.paymentTransactionId && isCountedCardRefund(refund) && marked.has(refund.stripeRefundId));
+  // Held for one nobody can explain, the row owes what its charge has left, unless nobody can tell whose the rest was (`heldSendCents`).
+  return sends < ownCents && (heldOnUnexplainedRefund(operation.lastError ?? null) || chargePaidAnotherRow(payment, operation));
+}
+
+/** Whether a refund on the row's own charge is marked on a card refund: what that charge gave back paid another debt, not this one. */
+function chargePaidAnotherRow({ recoveryOperations, refunds }: Parameters<typeof tryCardAgainRefusal>[0], { paymentTransactionId }: Pick<ReArmedRow, "paymentTransactionId">): boolean {
+  const marked = refundIdsMarkedOnRows(recoveryOperations);
+  return refunds.some((refund) => refund.paymentTransactionId === paymentTransactionId && isCountedCardRefund(refund) && marked.has(refund.stripeRefundId));
 }
 
 /** Charge figures read separately from Net Collected's additional-only transactions. */
@@ -387,13 +407,17 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
  */
 export function paidAnotherWayRefusal(
   payment: AnsweredPayment,
-  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
+  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError"> & Pick<ReArmedRow, "paymentId" | "paymentTransaction">,
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
   spare: SpareOnDebt | null = null,
 ): string | null {
   return spareRefundRefusal(payment, operation, spare) ?? failedLaterRefusal(payment, operation, owed, charges);
 }
+
+/** ALP-1242: beside a failed refund that has not gone back yet, for what the payment has left. */
+const FAILED_REFUND_GOES_FIRST =
+  "Another refund on this payment failed later and has not gone back yet. Settle that one first. Then close this row with Paid another way, for what it still shows as owed.";
 
 /** The half of it no officer can lift: another refund on the payment that Stripe failed later may be the same money. */
 export function failedLaterRefusal(
@@ -430,35 +454,23 @@ export function failedLaterRefusal(
       : null;
   }
   if (failedLater.length === 0) return null;
+  // ALP-1242: an answer, or Try the card again, still sends this one, so paying it by bank first could pay it twice. Not where the payment
+  // holds less than it would send, or did once nothing was left to ask, so an officer was told to pay it: the app then sends nothing, and the
+  // bank is the only way left, once no failed refund is still to go back.
+  if (stoppedOnlyToAsk(operation) || toldToPayByBank(operation)) {
+    if (owed.owedCents === owed.ownCents && !toldToPayByBank(operation)) return STILL_SENT_AFTER_ASKING;
+    const hint = supersededShortfallHint(operation, owed);
+    if (hint) return `This card refund's payment, or its own charge, holds less than it, and it closes only whole, so do not pay it by bank. ${hint}`;
+    return failedLater.some(({ status }) => isOpenCardRefundOperationStatus(status)) ? FAILED_REFUND_GOES_FIRST : null;
+  }
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
   return saysWaitingWillNotHelp(operation.lastError)
     ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. If a transfer already made is not in Comments on the member's record, write it there and do not pay it again. Pay only what is short, write that there too, and tell whoever looks after the site."
     : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }
 
-/** What a re-arm's send is read from: the row's stored plan, or a superseded intent's own charge (review S1). */
-export interface ReArmedRow {
-  type: string;
-  paymentId: string;
-  amountCents: number;
-  allocationPlan: unknown;
-  paymentTransactionId?: string | null;
-  /** A superseded intent's charge, as its runner reads it; null or absent where unknown. Another payment's is ignored. */
-  paymentTransaction?: SupersededCharge | null;
-}
-
-/** A superseded intent's charge, as its refund's settlements read it. */
-export interface SupersededCharge {
-  paymentId: string;
-  amountCents: number;
-  refundedAmountCents: number;
-}
-
-/** The row's charge, only while it is on the row's own payment (review R2: one rule for the list, the re-arm and the close). */
-function ownCharge(operation: Pick<ReArmedRow, "paymentId" | "paymentTransaction">): SupersededCharge | null {
-  const charge = operation.paymentTransaction;
-  return charge && charge.paymentId === operation.paymentId ? charge : null;
-}
+/** ALP-1242: whether Paid another way can close a row for less than it has to send, as its payment holds too little: a superseded intent's closes only whole. */
+export const closesByBankForLess = (operation: Pick<ReArmedRow, "type">): boolean => operation.type !== "REFUND_SUPERSEDED_PAYMENT";
 
 /**
  * #4368 review R2 (`INV-SSOT`): THE ONE RULE OF WHEN "PAID ANOTHER WAY" CAN
@@ -534,37 +546,18 @@ export function deadRowSettleHint(
   bankCloseRefusal: string | null = null,
 ): string {
   if (bankCloseRefusal) return "Paid another way cannot close it either.";
-  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return "Settle it with Paid another way.";
+  return supersededShortfallHint(operation, owed) ?? "Settle it with Paid another way.";
+}
+
+/** The developer's procedure a superseded row's shortfall goes to, in words; null where Paid another way can close the row. */
+function supersededShortfallHint(
+  operation: Pick<ReArmedRow, "type" | "paymentId" | "paymentTransaction">,
+  owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
+): string | null {
+  if (closesByBankForLess(operation)) return null;
   const procedure = supersededShortfallProcedure(supersededCloseShortfall(operation.paymentTransaction, operation.paymentId, owed));
-  if (procedure === null) return "Settle it with Paid another way.";
+  if (procedure === null) return null;
   return procedure === "C" ? SUPERSEDED_PAYMENT_SHORT_HINT : SUPERSEDED_CHARGE_GAP_HINT;
-}
-
-/** A superseded intent's refund with no stored plan: its runner sizes one request on its charge's ledger (S1). */
-export function isSizedOnLedger(operation: Pick<ReArmedRow, "type" | "allocationPlan">): boolean {
-  return operation.type === "REFUND_SUPERSEDED_PAYMENT" && !parseRefundAllocationPlan(operation.allocationPlan)?.length;
-}
-
-/**
- * #4368 review F1, S1: what the runner would send for a re-armed row.
- *
- * - A stored plan: every slice not marked `madeRefundId`, at its whole amount
- *   (`refundPlanOrRetryRefusals`, `processBookingModificationRefundOperation`).
- * - A superseded intent's refund with no plan: one request its runner sizes on
- *   the ledger after the preflight records Stripe's refunds - what its charge
- *   still holds, up to its amount (`refundHeadroomIncrementCents`,
- *   `processRefundSupersededPaymentOperation`). Read under the Payment row by
- *   the re-arm; any refund recorded after only lowers it.
- * - Any other row with no plan (a legacy booking modification's, whose runner
- *   derives its plan at the time), or a superseded one whose charge is not
- *   known: null - it cannot be checked.
- */
-export function reArmWouldSendCents(operation: ReArmedRow): number | null {
-  const plan = parseRefundAllocationPlan(operation.allocationPlan);
-  if (plan && plan.length > 0) return plan.reduce((sum, slice) => sum + (slice.madeRefundId ? 0 : slice.amountCents), 0);
-  const charge = ownCharge(operation);
-  if (operation.type === "REFUND_SUPERSEDED_PAYMENT" && charge) return refundHeadroomIncrementCents(charge, operation.amountCents);
-  return null;
 }
 
 /** A refund as Stripe lists it for an intent, as the re-arm and the runner's hold read it; a `Stripe.Refund` is one as listed. */

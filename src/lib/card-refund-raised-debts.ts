@@ -9,6 +9,7 @@
  */
 import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { slicesOwedAgainOf } from "@/lib/card-refund-slices-known";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { attributeRecordedRefunds, failedLaterRefundMaker, parseRefundAllocationPlan, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 import { refundSliceCents } from "@/lib/refund-allocation-plan";
@@ -152,3 +153,12 @@ export function centsOnDebts<T extends RaisedDebt>(debts: readonly T[], ours: (d
   }
   return sum;
 }
+
+/**
+ * `INV-SSOT` (#5535): the refund whose match with a debt was undone, on the row that Undo raised for the debt; undefined on any other row. The
+ * rest a part close raises keeps its slice's `undoneRefundId`, but the close raised that row, not the Undo.
+ */
+export const undoneRefundOf = (row: { idempotencyKey: string; allocationPlan: unknown }): string | undefined =>
+  cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer"
+    ? parseRefundAllocationPlan(row.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId
+    : undefined;

@@ -14,7 +14,7 @@ import type { GivenAnswer } from "@/lib/card-refund-answer-plan";
 import { liveAnswersOnPayments } from "@/lib/card-refund-dashboard-answer-store";
 import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 
@@ -34,7 +34,7 @@ function fixture(over: Partial<PaymentRecoveryOperation> = {}) {
     id: "pay-1", source: "STRIPE", _count: { transactions: 1 }, additionalAmountCents: 0, additionalPaymentStatus: null, booking: { status: "CONFIRMED", manualRefundTasks: [], creditsFromCancellation: [], creditsApplied: [], organiserSettled: false, parentBookingId: null }, status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 5_000,
     recoveryOperations: [row], refunds: [refund], dashboardRefundAnswers: [], transactions: [],
   } as unknown as DeadCardRefundPayment;
-  const debts = { payment, carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(), keptNothingAt: null } as unknown as DebtsTakenTogether;
+  const debts = { payment, carriedTo: new Map(), bankCloses: new Map(), keptAtClose: new Map(), unsentOnLedger: new Map(), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: Number.NEGATIVE_INFINITY } as unknown as DebtsTakenTogether;
   const findUnique = vi.fn().mockResolvedValue(payment);
   const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;
   vi.mocked(readDebtsTakenTogether).mockResolvedValue(debts);
@@ -119,6 +119,29 @@ describe("answer options refuse with the same plan the writer uses", () => {
     expect(shown.dashboardRefunds![0]).not.toHaveProperty("answerId");
   });
 
+  it("MUTATION: is to be paid by bank where the payment holds too little, but not a replaced payment's refund, which closes only whole (ALP-1242)", () => {
+    const short = (over: object) => {
+      const { debts, payment } = fixture({ lastError: `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`, ...over } as object);
+      Object.assign(payment, { refundedAmountCents: 53_000 });
+      return planCheckedAnswer(debts, payment, { ...given, debtId: null }, recordedAnsweredRefunds(debts, "re_x"));
+    };
+    expect(short({})).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: "by-bank" }] });
+    expect(short({ type: "REFUND_SUPERSEDED_PAYMENT" })).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: "see-row" }] });
+  });
+
+  it("MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)", async () => {
+    const charge = { paymentId: "pay-1", amountCents: 8_000, refundedAmountCents: 2_000 };
+    const { row, payment, debts } = fixture({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", paymentTransaction: charge, lastError: `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` } as object);
+    const early = new Date(raised.getTime() - 60_000);
+    payment.refunds.push({ ...payment.refunds[0]!, stripeRefundId: "re_early", paymentTransactionId: "txn-old", amountCents: 2_000, createdAt: early, stripeCreatedAt: early });
+    Object.assign(debts, { unsentOnLedger: new Map([["A", 6_000]]) });
+    const shown = await asks(row, payment, []);
+    expect(shown.answerDebts).toMatchObject([{ operationId: "A", amountCents: 6_000 }]);
+    expect(shown.dashboardRefunds![0]!.options).toMatchObject([
+      { debt: { amountCents: 6_000 }, rows: [{ kind: "part", sendCents: 1_000 }] }, { debt: null, rows: [{ kind: "release", sendCents: 6_000 }] },
+    ]);
+  });
+
   it("offers the stored answer again where the row is held on it since, and that settles it", async () => {
     const { row, payment } = fixture();
     expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }])).dashboardRefunds).toMatchObject([
@@ -138,7 +161,7 @@ describe("answer options refuse with the same plan the writer uses", () => {
   it("still shows an answer recorded on the row, without options, where giving it again settles nothing", async () => {
     const { row, payment } = fixture({ status: "PROCESSING" });
     const choice = { stripeRefundId: "re_x", amountCents: 5_000, state: "pays-none" as const, answerId: "answer-1" };
-    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }], { ...listed, dashboardRefunds: [choice] })).dashboardRefunds).toEqual([choice]);
+    expect((await asks(row, payment, [{ paymentRecoveryOperationId: null }], { ...listed, dashboardRefunds: [choice] })).dashboardRefunds).toEqual([{ ...choice, madeAt: payment.refunds[0]!.stripeCreatedAt!.toISOString() }]);
   });
 
   it.each<[string, object]>([

@@ -16,15 +16,11 @@ import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
+import { prepareMemberApplications } from "./member-applications";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
 import { stableStringify } from "../../stable-digest";
-import {
-  completeMemberMoneyBatch,
-  componentsPostedBy,
-  reversalLiveProblems,
-  type PostedRevenueLeg,
-} from "./components";
+import { completeMemberMoneyBatch, componentsPostedBy, reversalLiveProblems, type PostedRevenueLeg } from "./components";
 import { isTaxedRevenue } from "./accounts";
 import { MemberMoneyPlanError, type BuiltBatch, type MemberMoneyJournalToReverse } from "./plan";
 
@@ -381,6 +377,7 @@ async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[],
   const externalIds = batch.applications.flatMap((a) => "lineId" in a.source ? [a.source.lineId] : []);
   const external = externalIds.length ? await db.memberMoneyLine.findMany({ where: { id: { in: externalIds } }, select: { bookingId: true } }) : [];
   const bookingIds = [...new Set([...batch.lines.map((l) => l.bookingId), ...external.map((l) => l.bookingId)].filter((id): id is string => id !== null))];
+  if (bookingIds.length === 0) return prepareMemberApplications(db, batch, lineIds, applicationIds, check);
   if (bookingIds.length !== 1) throw new MemberMoneyPlanError(["M4 applications require exactly one booking"]);
   const bookingId = bookingIds[0]!;
   await lockMemberMoneyPayment(db, bookingId);

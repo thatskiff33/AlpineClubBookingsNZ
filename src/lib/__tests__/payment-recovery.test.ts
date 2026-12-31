@@ -223,7 +223,9 @@ vi.mock("@/lib/prisma", () => {
       findFirst: async () => null,
     },
     manualRefundTask: { findMany: async () => [] },
-    cardRefundDashboardAnswer: { findMany: async () => [] },
+    cardRefundDashboardAnswer: { findMany: async () => [], create: async () => ({ id: "question" }), updateMany: async () => ({ count: 0 }) },
+    // No migration history: a hand-made refund nobody can explain counts, whenever it was made (ALP-1242).
+    $queryRaw: async () => [{ present: false }],
   };
   // #3954 review round 4: the additional-intent replay writes its row under a
   // claim hold, in one transaction, on these same mocks.

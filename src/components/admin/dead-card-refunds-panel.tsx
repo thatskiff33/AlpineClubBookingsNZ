@@ -73,6 +73,8 @@ export interface DeadCardRefundPanelRow {
   stripeMayHaveRefunded: boolean;
   /** #5535: the Stripe refunds the app held it on; absent or empty when nothing held it. */
   refundsToCheck?: string[];
+  /** ALP-1242: of those, the ones made by hand in Stripe that it waits for an officer to explain. */
+  refundsToExplain?: string[];
   /** #4368: with nothing left owed, the later Stripe refunds its "Nothing left owed" close names. */
   laterStripeRefunds: LaterStripeRefundPanelRow[];
   /** #4368: why "Try the card again" is not offered, or null when it is. */

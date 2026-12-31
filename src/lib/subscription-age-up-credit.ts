@@ -40,8 +40,9 @@
  * with guarded writes that exclude each other (`reserveAgeUpCreditInvoice`,
  * `creditAgeUpAdjustmentToAccount`), and the settle after a note claims the
  * reserved adjustment the same way; a lot is written only after its claim, under
- * `lockMemberCreditLedger(memberId)` alone (`INV-LOCK-003` site; it moves no
- * booking or settlement money, so no global or season key, `INV-LOCK-001`).
+ * `lockMemberCreditLedger(memberId)` (`INV-LOCK-003` site). The lot route takes
+ * that key alone; the settle takes `lock(1)` before it, because it also takes
+ * the invoiced part off the season charge's revenue (#4519, `INV-LOCK-001`).
  * The provider call is never inside that transaction.
  */
 import { Invoice } from "xero-node";
@@ -53,7 +54,8 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
-import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockSubscriptionCharges, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge } from "@/lib/member-money/doors";
 import { postAgeUpCreditLot } from "@/lib/member-credit-age-up";
 import { getSeasonEndCalendarDate } from "@/lib/policies/subscription";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -206,6 +208,12 @@ export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Prom
  * credit, write the remainder as a credit lot in the same transaction, under
  * the member's credit-ledger lock. A lost claim writes nothing and returns
  * false. Exported for the realdb test.
+ *
+ * #4519 (`INV-MONEY-061`): the part the invoice took also comes off the season
+ * charge in the money journal, once, named by this adjustment. The remainder is
+ * the lot's own grant (R11), so the two together are the credit and neither is
+ * given twice. Letting revenue go needs `lock(1)`, taken before the member's
+ * credit key (`INV-LOCK-002`).
  */
 export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNoteId: string): Promise<boolean> {
   // Before the transaction and its lock (#3565, `INV-LOCK-004`).
@@ -216,20 +224,27 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
     select: {
       amountCents: true,
       creditInvoiceAmountCents: true,
+      seasonChargeId: true,
       description: true,
       memberSubscription: { select: { memberId: true } },
     },
   });
   if (!adjustment || adjustment.creditInvoiceAmountCents === null) return false;
+  const onInvoiceCents = adjustment.creditInvoiceAmountCents;
+  const subscriptionJournal = await resolveSubscriptionMoneyPostingContext();
   const memberId = adjustment.memberSubscription.memberId;
-  const remainderCents = adjustment.amountCents - adjustment.creditInvoiceAmountCents;
+  const remainderCents = adjustment.amountCents - onInvoiceCents;
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    // The charge, then the credit key, then the adjustment: a member merge's order.
+    await lockSubscriptionCharges(tx, [adjustment.seasonChargeId]);
     await lockMemberCreditLedger(memberId, tx);
     const claimed = await tx.memberSubscriptionAgeUpAdjustment.updateMany({
       where: { id: adjustmentId, kind: "CREDIT", status: "PENDING", creditInvoiceId: { not: null }, memberCreditId: null },
       data: { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: creditNoteId },
     });
     if (claimed.count === 0) return false;
+    await waiveSubscriptionCharge(tx, subscriptionJournal, { chargeId: adjustment.seasonChargeId, waiver: { kind: "age-up-credit", adjustmentId }, cents: onInvoiceCents });
     if (remainderCents > 0) {
       const credit = await postAgeUpCreditLot(tx, {
         adjustmentId,
@@ -245,7 +260,7 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
       });
     }
     return true;
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 export async function createAgeUpCredit(input: {

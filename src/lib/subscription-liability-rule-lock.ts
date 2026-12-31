@@ -12,7 +12,7 @@ import type { Prisma } from "@prisma/client";
  *    takes it SHARED, after the global, lodge and member keys its callers hold;
  *  - the liability clear-up (`clearStaleNotRequiredRows`, run by the settings
  *    save and after a config import) takes it EXCLUSIVE, always AFTER the
- *    billing season key, so it never holds it while it waits for a billing
+ *    billing season key and the charge rows it may post against (#4519), so it never holds it while it waits for a billing
  *    confirm or, in the save, for the settings row.
  *
  * So a reconcile runs wholly before an opt-in's clear-up (which then sees its
