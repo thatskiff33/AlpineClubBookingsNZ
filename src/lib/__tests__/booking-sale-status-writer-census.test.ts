@@ -100,9 +100,8 @@ const REVIEWED: Record<string, Classification> = {
   "src/app/api/bookings/[id]/guests/route.ts|computed:holdAdjustedStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "unchanged, or PENDING to PAYMENT_PENDING" },
   // `supervisionReviewData` and `newBookingReviewData` name the review columns one by one, so no status can ride along (ALP-1353).
   "src/app/api/bookings/[id]/guests/route.ts|spread:await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests){?}|1": { kind: "NO_SALE_STATUS", why: "the same write's review columns from resolveGuestAddReviewFields (pinned by awaiting-review-release-one-writer.test.ts)" },
-  "src/lib/adult-supervision-party.ts|payload:supervisionReviewData(update){?}|1": { kind: "NO_SALE_STATUS", why: "the other half of a split booking: its review columns alone" },
   "src/lib/booking-batch-modification-service.ts|spread:reviewColumns{?}|1": { kind: "NO_SALE_STATUS", why: "the batch edit's review columns" },
-  "src/lib/booking-date-modification-service.ts|spread:supervisionReviewData(reviewUpdate){?}|2": { kind: "NO_SALE_STATUS", why: "the date change's and the shift's review columns" },
+  "src/lib/booking-date-modification-service.ts|spread:supervisionReviewData(reviewUpdate){?}|1": { kind: "NO_SALE_STATUS", why: "the date change's review columns" },
   "src/lib/booking-guest-removal-service.ts|spread:supervisionReviewData(reviewUpdate){?}|1": { kind: "NO_SALE_STATUS", why: "the removal's review columns" },
   "src/lib/booking-create.ts|spread:newBookingReviewData(review){?}|2": { kind: "NO_SALE_STATUS", why: "a new draft's and a new waitlist entry's review columns" },
   "src/lib/booking-create.ts|spread:newBookingReviewData(primaryReview){?}|1": { kind: "NO_SALE_STATUS", why: "a new booking's review columns" },

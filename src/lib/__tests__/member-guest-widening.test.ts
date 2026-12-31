@@ -978,6 +978,8 @@ describe("consent columns have exactly one writer", () => {
       "the quote predicts each row's consent for the adult-supervision rule; writes nothing",
     "src/lib/adult-supervision-party.ts":
       "the adult-supervision rule's guest select, shared by every stored-party reader, and its reading of a guest who goes",
+    "src/lib/booking-linked-date-move-reviews.ts":
+      "a linked move reads which booking has an adult who has agreed to come, so that one moves first; writes nothing",
     "src/lib/booking-create-guests.ts":
       "the create services' review gate states each planned row's consent for the adult-supervision rule",
     // #5005: a READER of nothing stored. The import planner states every
