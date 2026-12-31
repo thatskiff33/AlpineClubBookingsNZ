@@ -111,10 +111,10 @@ const answerSendsCents = (rows: readonly { sendCents: number }[]): number => row
 
 /**
  * An answer's plan with why the app will not send a row it puts back in the queue; that row then sends nothing. `owedCents`: what such a row
- * owes as the answer leaves it, which the re-arm is asked for as "Try the card again" asks. `paymentShort`: it is not sent because the
- * payment holds too little, so Paid another way is how it closes, where it can (`closesByBankForLess`).
+ * owes as the answer leaves it, which the re-arm is asked for as "Try the card again" asks. `paymentShort`: "by-bank" where it is not sent because the
+ * payment holds too little, so Paid another way is how it closes; "see-row" where that closes it only whole (`closesByBankForLess`).
  */
-export type CheckedAnswerPlan = Omit<AnswerPlan, "rows"> & { rows: (AnsweredRow & { reason: string | null; owedCents?: number; paymentShort?: boolean })[] };
+export type CheckedAnswerPlan = Omit<AnswerPlan, "rows"> & { rows: (AnsweredRow & { reason: string | null; owedCents?: number; paymentShort?: "by-bank" | "see-row" | null })[] };
 
 /**
  * `INV-SSOT`: what the answer does, with "Try the card again"'s refusals asked of each row it would send, as the answer leaves the row and
@@ -141,7 +141,7 @@ export function planCheckedAnswer(debts: DebtsTakenTogether, payment: DeadCardRe
       const row = asLeft(debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!);
       const owed = deadCardRefundStillOwed(after, row.id);
       const reason = rearmRefusal(after, row, { charges, listed, expectedOwedCents: owed.owedCents });
-      const paymentShort = owed.owedCents < owed.ownCents && closesByBankForLess(row);
+      const paymentShort = owed.owedCents === owed.ownCents ? null : closesByBankForLess(row) ? "by-bank" as const : "see-row" as const;
       return { ...outcome, reason, owedCents: owed.owedCents, paymentShort, sendCents: reason === null ? outcome.sendCents : 0 };
     }),
   };
@@ -215,8 +215,9 @@ export async function settleAnsweredRows(
     const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, on: answeredRowHeldOn(outcome), reason: outcome.reason };
     if ((outcome.kind !== "release" && outcome.kind !== "part") || outcome.reason !== null) {
       // Nothing is left to ask and the app cannot send it: from here an officer pays it, so its words stop saying the app still will. Where
-      // the payment holds too little, Paid another way is how it closes (`toldToPayByBank`).
-      if (outcome.reason !== null && stoppedOnlyToAsk(row)) {
+      // the payment holds too little, Paid another way is how it closes (`toldToPayByBank`), but for a replaced payment's refund: nobody was sent to pay
+      // that one, so it keeps its words and can go once the payment has room.
+      if (outcome.reason !== null && outcome.paymentShort !== "see-row" && stoppedOnlyToAsk(row)) {
         const written = await tx.paymentRecoveryOperation.updateMany({
           where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },
           data: { lastError: `${row.lastError} ${outcome.paymentShort ? TOLD_TO_PAY_BY_BANK : OFFICER_MAY_HAVE_PAID}`, updatedAt: row.updatedAt },

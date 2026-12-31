@@ -125,8 +125,8 @@ describe("answer options refuse with the same plan the writer uses", () => {
       Object.assign(payment, { refundedAmountCents: 53_000 });
       return planCheckedAnswer(debts, payment, { ...given, debtId: null }, recordedAnsweredRefunds(debts, "re_x"));
     };
-    expect(short({})).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: true }] });
-    expect(short({ type: "REFUND_SUPERSEDED_PAYMENT" })).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: false }] });
+    expect(short({})).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: "by-bank" }] });
+    expect(short({ type: "REFUND_SUPERSEDED_PAYMENT" })).toMatchObject({ rows: [{ sendCents: 0, owedCents: 7_000, paymentShort: "see-row" }] });
   });
 
   it("MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)", async () => {

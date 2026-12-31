@@ -96,3 +96,4 @@ Added for the lane's review of `f301a92e8f`. Each was removed once and its unit 
 - email promises a charge that paid another debt: "MUTATION: a replaced payment's refund whose charge paid another debt is promised no money: the row says what t"; PostgreSQL: "MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither a"
 - email sends an officer to an unlisted row: "MUTATION: where the payment has nothing left for it, Stuck States does not list it, so it says who can close i"; PostgreSQL: "the payment was refunded in full by hand: the words name who can close the card refund, which Stuck States doe"
 - answered refund listed to check: "MUTATION: with one of two hand-made refunds answered, asks about the other and does not say to check the answe"
+- short replaced payment marked as paid by an officer: "MUTATION: where the payment holds too little to send it, the row says an officer was told to pay it: the app n"

@@ -159,11 +159,16 @@ describe("answer settlement writes (INV-PAY-190)", () => {
 
   it("MUTATION: where the payment holds too little to send it, the row says an officer was told to pay it: the app never sends it after that (ALP-1242)", async () => {
     const asks = `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
-    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "release", plan: null, sendCents: 0, owedCents: 7_000, paymentShort: true, reason: "The payment holds less." }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "release", plan: null, sendCents: 0, owedCents: 7_000, paymentShort: "by-bank", reason: "The payment holds less." }] };
     const { db, tx } = transaction();
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A", { lastError: asks })]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ operationId: "A", sendCents: 0, sendAt: null }]);
     const lastError = `${asks} ${TOLD_TO_PAY_BY_BANK}`;
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: "A", status: "FAILED", attempts: 5, lastError: asks }, data: { lastError, updatedAt: raised } });
+    // A replaced payment's refund closes by bank only whole: nobody was sent to pay it, so its words stay and the card can be tried once there is room.
+    db.paymentRecoveryOperation.updateMany.mockClear();
+    plan.rows[0]!.paymentShort = "see-row";
+    await settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A", { lastError: asks })]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords });
+    expect(db.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
     expect([asks, lastError].map((words) => [stoppedOnlyToAsk({ status: "FAILED", lastError: words }), toldToPayByBank({ status: "FAILED", lastError: words })])).toEqual([[true, false], [false, true]]);
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
   });
