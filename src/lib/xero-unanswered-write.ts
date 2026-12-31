@@ -389,7 +389,7 @@ export async function readNoteSettlement(sends: readonly XeroSyncOperation[]) {
   const standing = new Set(links.filter((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId));
   const noteStands = (send: Pick<XeroSyncOperation, "status" | "xeroObjectId">) => send.status === "SUCCEEDED" && send.xeroObjectId !== null && standing.has(send.xeroObjectId);
   const settles = (send: XeroSyncOperation, other: Pick<XeroSyncOperation, "createdAt">): boolean =>
-    (send.manuallyResolvedAt !== null && (endedWithoutAnAnswer(send.lastErrorCode) || !isSizedFromWhatIsUncovered(send))) ||
+    (send.manuallyResolvedAt !== null && send.manuallyResolvedAt >= other.createdAt && (endedWithoutAnAnswer(send.lastErrorCode) || !isSizedFromWhatIsUncovered(send))) ||
     (noteStands(send) && send.createdAt >= other.createdAt);
   return { noteStands, settles };
 }
