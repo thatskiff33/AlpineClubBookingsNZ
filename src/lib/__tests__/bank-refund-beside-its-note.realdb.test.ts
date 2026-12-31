@@ -32,6 +32,7 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const PREFIX = "race-alp1230-";
 
 let prisma: PrismaClient;
+let priorModules: { xeroIntegration: boolean } | null = null;
 const { names, paidBooking } = heldBankRefundBookings(PREFIX, () => prisma);
 type Doors = Awaited<ReturnType<typeof paidBooking>>;
 
@@ -49,6 +50,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     await prisma.member.update({ where: { id: names.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
     await prisma.lodgeSettings.create({ data: { id: names.lodgeId, lodgeId: names.lodgeId, capacity: 200 } });
     await prisma.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100, creditRefundPercentage: 100 } });
+    priorModules = await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
     await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true }, select: { id: true } });
   });
   beforeEach(async () => { b = await paidBooking(); });
@@ -60,6 +62,9 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
   afterAll(async () => {
     if (!prisma) return;
     await clean();
+    // Left on, a later suite on this database queues Xero work it does not expect.
+    if (priorModules) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorModules, select: { id: true } });
+    else await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
     await prisma.$disconnect();
   });
 
