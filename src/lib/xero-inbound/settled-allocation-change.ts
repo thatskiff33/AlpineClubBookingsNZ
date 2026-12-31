@@ -30,6 +30,8 @@ export interface RefusedAllocationChange {
   invoiceId: string;
   direction: "reduced" | "increased";
   refusedCents: number;
+  /** The booking's applied credit, which no change in Xero moves once it is cancelled. */
+  appliedCents: number;
   restoredCents: number;
   /** Of a cut: the cents taken from what the cancel kept. */
   keptCutCents: number;
@@ -39,18 +41,23 @@ export interface RefusedAllocationChange {
 
 /** What officers are told of it, and why the member's balance was left alone. */
 export function refusedAllocationChangeMessage(creditNoteId: string, refused: RefusedAllocationChange, format: ClubFormat): string {
-  const { direction, refusedCents, restoredCents, keptCutCents, aboveKeptCents } = refused;
+  const { direction, refusedCents, appliedCents, restoredCents, keptCutCents, aboveKeptCents } = refused;
   const above = aboveKeptCents === null ? "" : ` above the ${formatCents(aboveKeptCents, format)} of kept credit that credit notes may hold`;
-  const settled = restoredCents === 0
-    ? "the cancellation gave none of its applied credit back to the member"
-    : keptCutCents > 0
-      ? `the credit restored to the member was ${formatCents(restoredCents, format)}`
-      : `its applied credit (${formatCents(restoredCents, format)}) was already restored to the member`;
+  const usedNoCredit = appliedCents === 0 && restoredCents === 0;
+  const settled = usedNoCredit
+    ? "had used no account credit"
+    : restoredCents === 0
+      ? "the cancellation gave none of its applied credit back to the member"
+      : keptCutCents > 0
+        ? `the credit restored to the member was ${formatCents(restoredCents, format)}`
+        : `its applied credit (${formatCents(restoredCents, format)}) was already restored to the member`;
   const why = direction === "increased"
     ? "debiting it would charge the member for a cancelled booking"
-    : restoredCents === 0 || keptCutCents === refusedCents
-      ? "crediting it would give the member credit the cancellation did not give back"
-      : "crediting it would pay the member twice";
+    : usedNoCredit
+      ? "crediting it would give the member credit the booking never used"
+      : restoredCents === 0 || keptCutCents === refusedCents
+        ? "crediting it would give the member credit the cancellation did not give back"
+        : "crediting it would pay the member twice";
   const beyond = keptCutCents > 0 ? ` ${formatCents(keptCutCents, format)} of this is beyond what was restored (the cancellation fee); grant it by hand if the waiver was intended.` : "";
   return `Credit note ${creditNoteId}'s allocation to invoice ${refused.invoiceId} was ${direction} in Xero by ${formatCents(refusedCents, format)}${above}, but booking ${refused.bookingId} is cancelled and ${settled}. The member's balance was left as it is: ${why}.${beyond} Check the credit note and the member's balance in Xero; adjust by hand only if they disagree.`;
 }

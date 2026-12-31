@@ -12,6 +12,7 @@ import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status"
 import { accountCreditNoteReadingIsCurrent, type CountedNoteRow, countedNoteRowsCount, readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
 import { findActiveXeroObjectLinks } from "./object-links";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
+import { oweCancelledCreditChange, sendCancelledCreditChange, type OwedCreditChange } from "@/lib/xero-cancelled-credit-told";
 import { type DecidedFloorAlerts, decideXeroRefundedColumns, sendLastDecisionFloorAlerts } from "./xero-refunded-columns";
 import { decideUnprovenUnrefund } from "./unproven-unrefund";
 import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess } from "./uncounted-note-excess";
@@ -23,7 +24,6 @@ import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-a
 import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
-import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { keptCreditNotesMayHoldCents, restoredCreditAtCancel } from "./cancelled-booking-credit";
 import { refusedAllocationChangeMessage, settledAllocationChange, type RefusedAllocationChange } from "./settled-allocation-change";
@@ -31,17 +31,14 @@ import { decideLinkedRefundedTotalsOfSync, type LinkedRefundedTotal } from "./li
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
 import { anchorDecisionOfSync, countedNoteRowsCents, countsByAllocation, countsSyncedNoteDirectly, readEditNoteIdsOfBookings, readNoteOwners, readPaymentsReachedByNotes } from "./shared-note-owner";
 
-/** #3792: the operator alert, and the audit action, for a refused change. */
-const RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE =
-  "applied-credit-restored-booking-allocation-change";
+/** #3792: the audit action for a refused change. */
 const RESTORED_BOOKING_ALLOCATION_CHANGE_AUDIT_ACTION =
   "xero.allocation.restored-booking-change-refused";
 
 /**
- * #3792: the durable record of a refused change. The email alert is throttled
- * to one per hour across every Xero error type (`notifyXeroSyncError`), so it
- * can be suppressed by an unrelated alert; this critical `xero` audit row, the
- * category the inbound reconcile already writes, is what an officer can always
+ * #3792: the lasting record of a refused change, beside its email
+ * (`xero-cancelled-credit-told.ts`): a critical `xero` audit row, the
+ * category the inbound reconcile already writes, which an officer can always
  * find (the audit log, filtered to `xero`). One row per change: the sync that
  * records it is the only one to see it, so a replay adds none and a second cut
  * of the same amount has its own (ALP-1294). Best-effort, as the inbound audit
@@ -668,19 +665,14 @@ async function postRepairedAppliedCredit(
   });
 }
 
-/** Records the refusal and alerts officers. Called after the target's own commit: the alert reads EmailLog and sends mail. */
-async function tellOfRefusedAllocationChange(creditNoteId: string, refused: RefusedAllocationChange, format: ClubFormat): Promise<void> {
-  const errorMessage = refusedAllocationChangeMessage(creditNoteId, refused, format);
+/** Records the refusal and sends the alert its transaction stored as owed. Called after the target's own commit: it sends mail. */
+async function tellOfRefusedAllocationChange(creditNoteId: string, refused: RefusedAllocationChange, owed: OwedCreditChange): Promise<void> {
   logger.warn(
     { creditNoteId, ...refused },
     "Refused to post a Xero applied-credit allocation change to a cancelled booking whose applied credit was already settled (#3792)",
   );
-  await recordRestoredBookingAllocationRefusal(creditNoteId, refused, errorMessage);
-  await notifyXeroSyncError({
-    errorType: RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE,
-    operation: `inbound-applied-credit-repair:${creditNoteId}`,
-    errorMessage,
-  });
+  await recordRestoredBookingAllocationRefusal(creditNoteId, refused, owed.alert.errorMessage);
+  await sendCancelledCreditChange(owed);
 }
 
 export async function repairAccountCreditAllocationBusinessState(
@@ -770,8 +762,8 @@ export async function repairAccountCreditAllocationBusinessState(
     matchedPayments += 1;
     const expectedAmountCents = -target.amountCents;
     const expectedDescription = buildBookingAppliedCreditDescription(payment.bookingId);
-    // Told once this target has committed, before the next can fail: a retry finds nothing changed (ALP-1294).
-    const refusedChanges: RefusedAllocationChange[] = [];
+    // Owed as this target commits, and sent before the next can fail: a retry finds nothing changed (ALP-1294, ALP-1408).
+    const refusedChanges: Array<{ refused: RefusedAllocationChange; owed: OwedCreditChange }> = [];
     // The member's ledger lock, not lock(1), excludes spends, restores and other
     // notes until creditAppliedCents mirrors the ledger (#1881, #1234, #3836).
     // Read the settled amount and all note slices under it, never Xero itself.
@@ -952,15 +944,17 @@ export async function repairAccountCreditAllocationBusinessState(
         });
         if (changeCents !== 0) {
           skippedAllocations += 1;
-          refusedChanges.push({
+          const refused: RefusedAllocationChange = {
             bookingId: payment.bookingId,
             memberId: creditLedgerMemberId,
             invoiceId: target.invoiceId,
             direction: changeCents < 0 ? "reduced" : "increased",
             refusedCents: Math.abs(changeCents),
-            restoredCents,
+            appliedCents: currentAppliedCents, restoredCents,
             ...detail,
-          });
+          };
+          const errorMessage = refusedAllocationChangeMessage(creditNoteId, refused, format);
+          refusedChanges.push({ refused, owed: await oweCancelledCreditChange(tx, { bookingId: payment.bookingId, appliedCents: currentAppliedCents, beforeCents: allocatedBeforeCents, allocatedCents: preciseCents, creditNoteId, errorMessage }) });
         }
       } else if (ledgerDeltaCents !== 0) {
         const reconciled = await tx.memberCredit.create({
@@ -1024,7 +1018,7 @@ export async function repairAccountCreditAllocationBusinessState(
         updatedAppliedPayments += 1;
       }
     });
-    for (const refused of refusedChanges) await tellOfRefusedAllocationChange(creditNoteId, refused, format);
+    for (const { refused, owed } of refusedChanges) await tellOfRefusedAllocationChange(creditNoteId, refused, owed);
   }
 
   return {

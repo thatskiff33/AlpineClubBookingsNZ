@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import {
   ALERT_NOBODY_ELIGIBLE_RETRY_MS,
   ALERT_ONCE_EVER_WINDOW_MS,
@@ -103,6 +105,7 @@ export async function sendAdminAlertOnceEver(args: OnceEverAlertArgs): Promise<b
  * - email/admin-alerts-email-complaint.ts
  * - dashboard-refund-match-alert.ts
  * - group-settlement-refund-alert.ts
+ * - xero-cancelled-credit-told.ts
  */
 
 type OnceEverAlertArgs = {
@@ -287,6 +290,24 @@ export async function readOnceEverClaimState(key: string, now: Date): Promise<On
     where: { key },
     select: { lastAlertedAt: true, awaitingSendSince: true },
   });
+  return onceEverClaimStateOf(row, now);
+}
+
+/** ALP-1408: the same answer for many keys in one read, from the caller's own store. A key with no row is `none`, and is left out. */
+export async function readOnceEverClaimStates(
+  keys: readonly string[],
+  now: Date,
+  store: Pick<Prisma.TransactionClient, "alertCooldown">,
+): Promise<Map<string, OnceEverClaimState>> {
+  if (keys.length === 0) return new Map();
+  const rows = await store.alertCooldown.findMany({
+    where: { key: { in: [...keys] } },
+    select: { key: true, lastAlertedAt: true, awaitingSendSince: true },
+  });
+  return new Map(rows.map((row) => [row.key, onceEverClaimStateOf(row, now)]));
+}
+
+function onceEverClaimStateOf(row: { lastAlertedAt: Date; awaitingSendSince: Date | null } | null, now: Date): OnceEverClaimState {
   const windowStart = now.getTime() - ALERT_ONCE_EVER_WINDOW_MS;
   if (!row || row.lastAlertedAt.getTime() < windowStart) return "none";
   if (row.awaitingSendSince) return "awaiting-send";

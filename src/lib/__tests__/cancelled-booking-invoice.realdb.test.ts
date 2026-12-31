@@ -16,12 +16,15 @@
  * the nightly self-heal. FAKED: Xero (`XeroFake`), Stripe, and the email Xero is
  * asked to send. Ordinary Vitest runs skip the file. It owns its `race-1294-` rows.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
+/** The officers' Xero alert email. Who holds a claim to send it, and what is owed, are the app's own. */
 const syncAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/xero-error-alert", async (actual) => ({ ...((await actual()) as object), notifyXeroSyncError: syncAlert }));
+vi.mock("@/lib/email", async (actual) => ({ ...((await actual()) as object), sendAdminXeroSyncErrorAlert: syncAlert }));
+const SENT = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
+const NOBODY = { ...SENT, recipients: 0, sent: 0 };
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
@@ -73,7 +76,13 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
 (RUN ? describe : describe.skip)("a booking cancelled before it had its Xero invoice - real PostgreSQL (ALP-1294)", { timeout: 90_000 }, () => {
   h = unansweredCreatesHarness("race-1294", process.env.CONCURRENCY_RACE_DATABASE_URL ?? "");
 
+  beforeEach(() => {
+    syncAlert.mockReset();
+    syncAlert.mockResolvedValue(SENT);
+  });
+
   afterEach(async () => {
+    await h.prisma.alertCooldown.deleteMany({ where: { OR: [{ key: { contains: h.BOOKING } }, { key: "xero-sync-error" }] } });
     mail.asked = [];
     mail.beforeSend = null;
     link.saved = null;
@@ -647,6 +656,47 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(syncAlert).toHaveBeenCalledTimes(alerts);
     });
 
+    /** What the daily Xero credit check would warn of for the booking. */
+    async function dailyCheck() {
+      const { reconcileXeroCreditSync } = await import("@/lib/xero-credit-sync-checker");
+      const drifts: string[] = [];
+      await reconcileXeroCreditSync(CLUB_FORMAT_TEST, {
+        minRecheckIntervalMs: 0,
+        readInvoiceCreditAllocation: async (invoiceId) => {
+          const notes = h.fake.snapshot().allocations.filter((one) => one.invoiceID === invoiceId).map(({ creditNoteID, amountCents }) => ({ creditNoteId: creditNoteID, creditNoteNumber: null, appliedCents: amountCents }));
+          return { found: true, amountCreditedCents: notes.reduce((sum, one) => sum + one.appliedCents, 0), invoiceNumber: null, notes };
+        },
+        sendAlert: async (report) => void drifts.push(...report.drifts.filter((one) => one.bookingId === h.BOOKING).map((one) => `${one.kind} ${one.deltaCents}`)),
+      });
+      return drifts;
+    }
+
+    /** The payments cron's sweep of alerts still owed. */
+    async function sweep() {
+      const { sweepOnceEverAlerts } = await import("@/lib/admin-alert-once-sweep");
+      return sweepOnceEverAlerts(new Date());
+    }
+    /** Xero's answer for the note, read and synced by the app's own inbound sync. */
+    async function appSync(note: string) {
+      const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
+      h.later(1);
+      await reconcileXeroCreditNote(note);
+    }
+    /** The note's credit came back from an earlier booking, so the sync finds the note by that and not only by what it holds now. */
+    async function cameFromABooking(note: string) {
+      const earlier = `${h.BOOKING}-earlier`;
+      await h.bookingOfTwoNights(earlier, 15_000, { status: "CANCELLED" });
+      await h.prisma.payment.create({ data: { bookingId: earlier, amountCents: 15_000, source: "STRIPE", status: "REFUNDED" } });
+      await h.prisma.memberCredit.updateMany({ where: { xeroCreditNoteId: note, type: "CANCELLATION_REFUND" }, data: { sourceBookingId: earlier } });
+    }
+    const toldSoFar = () => syncAlert.mock.calls.map(([alert]) => /was (reduced|increased) in Xero by (\$[\d.]+)/.exec((alert as { errorMessage: string }).errorMessage)!.slice(1).join(" "));
+    /** Two daily passes, a day apart, say the same. */
+    async function twoDailyPassesSay(drifts: string[]) {
+      expect(await dailyCheck()).toEqual(drifts);
+      h.later(24 * 60);
+      expect(await dailyCheck()).toEqual(drifts);
+    }
+
     // `INV-PAY-194`: officers are told what CHANGED in Xero after the cancel, and nothing else.
     describe("the booking was invoiced and allocated, then cancelled, and its notes are synced", () => {
       const allocationsOf = (invoiceID: string) => h.fake.snapshot().allocations.filter((allocation) => allocation.invoiceID === invoiceID);
@@ -668,7 +718,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         for (const { creditNoteID, invoiceID, amountCents } of h.fake.snapshot().allocations) if (creditNoteID === note) targets.set(invoiceID, (targets.get(invoiceID) ?? 0) + amountCents);
         const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
         await repairAccountCreditAllocationBusinessState(note, [...targets].map(([invoiceId, amountCents]) => ({ invoiceId, amountCents })));
-        const told = syncAlert.mock.calls.map(([alert]) => /was (reduced|increased) in Xero by (\$[\d.]+)/.exec((alert as { errorMessage: string }).errorMessage)!.slice(1).join(" "));
+        const told = toldSoFar();
         expect((await records()).length - before).toBe(told.length);
         return told;
       }
@@ -715,21 +765,6 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         await cancel();
         await cancelWorkEnded();
         await h.runWorkers();
-      }
-
-      /** What the daily Xero credit check would warn of for the booking. */
-      async function dailyCheck() {
-        const { reconcileXeroCreditSync } = await import("@/lib/xero-credit-sync-checker");
-        const drifts: string[] = [];
-        await reconcileXeroCreditSync(CLUB_FORMAT_TEST, {
-          minRecheckIntervalMs: 0,
-          readInvoiceCreditAllocation: async (invoiceId) => {
-            const notes = allocationsOf(invoiceId).map(({ creditNoteID, amountCents }) => ({ creditNoteId: creditNoteID, creditNoteNumber: null, appliedCents: amountCents }));
-            return { found: true, amountCreditedCents: notes.reduce((sum, one) => sum + one.appliedCents, 0), invoiceNumber: null, notes };
-          },
-          sendAlert: async (report) => void drifts.push(...report.drifts.filter((one) => one.bookingId === h.BOOKING).map((one) => `${one.kind} ${one.deltaCents}`)),
-        });
-        return drifts;
       }
 
       /** The shared transport has no removal of an allocation, which only the app's own give-back asks for. */
@@ -843,9 +878,9 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           expect(await sync(note)).toEqual([]);
           await nothingMoved(afterCancel, 5_000);
           // The daily check does not repeat what officers were told, and still tells of what they were not.
-          expect(await dailyCheck()).toEqual([]);
+          await twoDailyPassesSay([]);
           reallocate(note, invoice, 1_000);
-          expect(await dailyCheck()).toEqual([cents > 1_000 ? `missing_in_xero ${cents - 1_000}` : "excess_in_xero 1000"]);
+          expect(await dailyCheck()).toEqual(["missing_in_xero 4000"]);
         });
 
         it("not cancelled: the 50 dollars go back to the member when Xero removes the allocation, and nobody is told", async () => {
@@ -862,6 +897,137 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         reallocate(note, (await linkedInvoice())!, 0);
         expect(await sync(note)).toEqual(["reduced $50.00"]);
         await nothingMoved(10_000, 5_000);
+      });
+
+      // ALP-1408: the daily check goes quiet when officers have been TOLD of a change, not when the app has recorded it.
+      describe("the daily check, and whether officers were told", () => {
+        async function fiftyApplied() {
+          const note = await partCreditAllocated("card", 0);
+          await cancelledAndSettled();
+          syncAlert.mockClear();
+          return { note, invoice: (await linkedInvoice())! };
+        }
+
+        it("MUTATION: another Xero error has used the hour's one email: the removal is told all the same, once, and then the check is quiet", async () => {
+          const { note, invoice } = await fiftyApplied();
+          const { notifyXeroSyncError } = await import("@/lib/xero-error-alert");
+          await notifyXeroSyncError({ errorType: "another", operation: "another", errorMessage: "another" });
+          expect(syncAlert).toHaveBeenCalledTimes(1);
+          syncAlert.mockClear();
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+          await twoDailyPassesSay([]);
+          await nothingMoved(10_000, 5_000);
+        });
+
+        it("MUTATION: the send fails: the check speaks until the sweep has sent it, once", async () => {
+          const { note, invoice } = await fiftyApplied();
+          reallocate(note, invoice, 0);
+          syncAlert.mockRejectedValueOnce(new Error("mail is down"));
+          await appSync(note);
+          expect(await dailyCheck()).toEqual(["missing_in_xero 5000"]);
+          syncAlert.mockClear();
+          await sweep();
+          await sweep();
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+          await twoDailyPassesSay([]);
+        });
+
+        it("MUTATION: nobody can receive the alert, and the sweep gives up after seven days: the check speaks throughout", async () => {
+          const { note, invoice } = await fiftyApplied();
+          syncAlert.mockResolvedValue(NOBODY);
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          expect(await dailyCheck()).toEqual(["missing_in_xero 5000"]);
+          h.later(8 * 24 * 60);
+          expect(await sweep()).toMatchObject({ dropped: 1 });
+          syncAlert.mockResolvedValue(SENT);
+          await twoDailyPassesSay(["missing_in_xero 5000"]);
+        });
+
+        it("MUTATION: credit allocated before note slices were kept, cut to 30 dollars and then removed: a told 30 never hides the 20 nobody was told of", async () => {
+          const { note, invoice } = await fiftyApplied();
+          await cameFromABooking(note);
+          const slices = await h.prisma.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: h.BOOKING } });
+          await h.prisma.xeroObjectLink.deleteMany({ where: { localId: { in: slices.map((slice) => slice.id) } } });
+          await h.prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: h.BOOKING } });
+          reallocate(note, invoice, 3_000);
+          await appSync(note);
+          expect(toldSoFar()).toEqual([]);
+          await twoDailyPassesSay(["missing_in_xero 2000"]);
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["reduced $30.00"]);
+          await twoDailyPassesSay(["missing_in_xero 5000"]);
+        });
+
+        it("MUTATION: 80 dollars applied and 50 in Xero: the missing 30 is reported while the booking is live, and still once it is cancelled", async () => {
+          const note = await partCreditAllocated("card", 0);
+          await h.prisma.memberCredit.updateMany({ where: { appliedToBookingId: h.BOOKING, type: "BOOKING_APPLIED" }, data: { amountCents: -8_000 } });
+          expect(await dailyCheck()).toEqual(["missing_in_xero 3000"]);
+          await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
+          await twoDailyPassesSay(["missing_in_xero 3000"]);
+          // Told of the 50 dollars alone, officers do not know of the 30.
+          reallocate(note, (await linkedInvoice())!, 0);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+          await twoDailyPassesSay(["missing_in_xero 8000"]);
+        });
+
+        it("MUTATION: removed and told, then put back, on a note whose credit has no source booking: nothing is out of step", async () => {
+          const { note, invoice } = await fiftyApplied();
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          await twoDailyPassesSay([]);
+          reallocate(note, invoice, 5_000);
+          await appSync(note);
+          await twoDailyPassesSay([]);
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+        });
+
+        it("MUTATION: removed and told, put back, then removed again with that alert lost: the first alert does not hide the second", async () => {
+          const { note, invoice } = await fiftyApplied();
+          await cameFromABooking(note);
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          reallocate(note, invoice, 5_000);
+          await appSync(note);
+          await twoDailyPassesSay([]);
+          expect(toldSoFar()).toEqual(["reduced $50.00"]);
+          syncAlert.mockResolvedValue(NOBODY);
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          await twoDailyPassesSay(["missing_in_xero 5000"]);
+        });
+
+        it("MUTATION: a second change after a told one: each told once, and quiet after both; not while the first is untold", async () => {
+          const { note, invoice } = await fiftyApplied();
+          syncAlert.mockRejectedValueOnce(new Error("mail is down"));
+          reallocate(note, invoice, 3_000);
+          await appSync(note);
+          syncAlert.mockClear();
+          reallocate(note, invoice, 0);
+          await appSync(note);
+          expect(toldSoFar()).toEqual(["reduced $30.00"]);
+          expect(await dailyCheck()).toEqual(["missing_in_xero 5000"]);
+          await sweep();
+          expect(toldSoFar()).toEqual(["reduced $30.00", "reduced $20.00"]);
+          await twoDailyPassesSay([]);
+        });
+
+        it("MUTATION: two notes, 120 and 80 dollars, both changed before either is synced: each told once, and quiet after both", async () => {
+          const invoice = await allocatedThenCancelled(0, [12_000, 8_000]);
+          syncAlert.mockClear();
+          const [first, second] = [12_000, 8_000].map((cents) => allocationsOf(invoice).find((allocation) => allocation.amountCents === cents)!.creditNoteID);
+          reallocate(first!, invoice, 7_000);
+          reallocate(second!, invoice, 0);
+          await appSync(first!);
+          await appSync(second!);
+          expect(toldSoFar()).toEqual(["reduced $50.00", "reduced $80.00"]);
+          await twoDailyPassesSay([]);
+        });
       });
     });
 
@@ -904,6 +1070,46 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         expect(await h.prisma.memberCredit.count({ where: { appliedToBookingId: h.BOOKING } })).toBe(0);
       }
       expect(await h.prisma.auditLog.count({ where: { action: "xero.allocation.restored-booking-change-refused", entityId: h.BOOKING } })).toBe(1);
+      expect((syncAlert.mock.calls[0]![0] as { errorMessage: string }).errorMessage).toContain("is cancelled and had used no account credit. ");
+      await twoDailyPassesSay([]);
+    });
+
+    describe("a cancelled booking that used no account credit has no applied row for the daily check to find it by", () => {
+      async function fiftyByHand() {
+        const contact = h.fake.createContact("race-1294-credit", "Una Swered").contactID;
+        await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
+        const note = h.fake.createCreditNote("race-1294-lot", contact, 15_000).creditNoteID;
+        await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 15_000, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+        await cameFromABooking(note);
+        await h.internetBankingBooking(20_000);
+        await queueInvoice();
+        await h.runWorkers();
+        h.fake.allocate("race-1294-by-hand", note, (await linkedInvoice())!, 5_000);
+        await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
+        syncAlert.mockClear();
+        return note;
+      }
+
+      it("MUTATION: the send fails: the check speaks until the sweep has sent it, once", async () => {
+        const note = await fiftyByHand();
+        syncAlert.mockRejectedValueOnce(new Error("mail is down"));
+        await appSync(note);
+        expect(await dailyCheck()).toEqual(["excess_in_xero 5000"]);
+        syncAlert.mockClear();
+        await sweep();
+        await sweep();
+        expect(toldSoFar()).toEqual(["increased $50.00"]);
+        await twoDailyPassesSay([]);
+      });
+
+      it("MUTATION: the sweep gives up after seven days: the check still speaks", async () => {
+        const note = await fiftyByHand();
+        syncAlert.mockResolvedValue(NOBODY);
+        await appSync(note);
+        h.later(8 * 24 * 60);
+        expect(await sweep()).toMatchObject({ dropped: 1 });
+        await twoDailyPassesSay(["excess_in_xero 5000"]);
+      });
     });
 
     it("a live booking returns $200 in both places when Xero removes its allocation", async () => {
