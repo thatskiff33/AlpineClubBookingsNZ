@@ -262,10 +262,10 @@ local checks; PR CI owns the full suite, build, migrations and E2E.
 
 `scripts/ci/disposable-postgres.sh` starts and stops fresh loopback-only clusters
 using setup's PostgreSQL binaries; missing binaries fail, and unit-shard success is not database evidence. `kept-change-realdb` runs
-`bash scripts/ci/kept-change-realdb.sh`: of the suites it lists, those that
-changed or import a changed file directly, in two halves, then
+`bash scripts/ci/kept-change-realdb.sh`: the listed suites that changed or
+import a changed file directly (`--all` runs every one, as PR CI does), then
 `unexercisedRealdbFiles` on the Vitest reports: all must pass, none skip.
-`--all` runs the whole list; PR CI always does. `migrations` runs
+`migrations` runs
 `bash scripts/ci/sekreton-migration-checks.sh`: the data-migration coverage gate
 always, then, when the change can move CI's migration jobs, drift and the
 data-migration suites with the same no-skip check (its header has the rule).
