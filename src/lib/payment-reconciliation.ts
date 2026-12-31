@@ -1014,8 +1014,7 @@ async function settleBookingPaymentInTransaction(
         paymentId: payment.id,
         bumpedBookingIds: [] as string[],
         refundPlan,
-        plannedRefundCents, shortfallTaskRaised,
-        chargedCents: amountCents, creditRestoredCents,
+        plannedRefundCents, shortfallTaskRaised, chargedCents: amountCents, creditRestoredCents,
       };
     }
 
@@ -1808,14 +1807,12 @@ export async function markBookingPaymentSucceeded({
         ),
     });
     const refundError = inlineCardRefundFailure(attempt, settled);
-    // ALP-1376: once the refund has been asked for, whichever way it went, so every card door sends the same two notices.
-    await deliverLodgeFullNotices(reconciliation.lodgeFullNotices, format);
+    await deliverLodgeFullNotices(reconciliation.lodgeFullNotices, format); // ALP-1376: once the refund is asked for, whichever way it went, for every card door.
     if (refundError === null) {
       return {
         outcome: "cancelled_refunded",
         capacityRefund: { chargedAmountCents: amountCents, plannedRefundCents },
-        bookingId,
-        bumpedBookingIds: [],
+        bookingId, bumpedBookingIds: [],
       };
     } else {
       // The cancel claim already committed together with the recovery
