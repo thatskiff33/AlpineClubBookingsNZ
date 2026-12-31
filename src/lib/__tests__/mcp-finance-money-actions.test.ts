@@ -681,7 +681,7 @@ describe("list_manual_refund_tasks", () => {
     dismissReasons: ["paid-another-way", "not-now"],
     setAside: { at: "2026-06-27T00:00:00.000Z", byName: "Tess Treasurer", note: "Waiting on bank details" },
     importedRefundCredit: false,
-    refundsOnRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "bank", creditNoteNumber: null }],
+    refundsOnRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }],
     cardShortfallHandBack: false,
     cardShortfallCheck: false,
     bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0007", voidedAt: "2026-06-29T00:00:00.000Z", retiredNotFoundInXero: false },
@@ -799,7 +799,7 @@ describe("list_refund_requests", () => {
     heldRefund: {
       refundRaisedAt: "2026-06-10T00:00:00.000Z",
       notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null, stillInXero: true }],
-      onRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "bank", creditNoteNumber: null }],
+      onRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }],
     },
   };
 

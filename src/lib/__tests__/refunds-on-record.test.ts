@@ -6,8 +6,8 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ notes: vi.fn(), recounted: vi.fn(), paidAccounts: vi.fn() }));
-vi.mock("@/lib/member-money", () => ({ readHandBackPaidAccounts: mocks.paidAccounts }));
+const mocks = vi.hoisted(() => ({ notes: vi.fn(), recounted: vi.fn(), paidInCash: vi.fn() }));
+vi.mock("@/lib/member-money", () => ({ readHandBacksPaidInCash: mocks.paidInCash }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", () => ({ readRefundNotesBesideFailures: mocks.notes }));
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: mocks.recounted }));
@@ -38,18 +38,18 @@ beforeEach(() => {
   tasks = [];
   credits = [];
   cards = [];
-  mocks.paidAccounts.mockResolvedValue(new Map());
+  mocks.paidInCash.mockResolvedValue(new Set());
   mocks.notes.mockResolvedValue([]);
   mocks.recounted.mockResolvedValue({ correctionCents: 0 });
 });
 
-it("MUTATION: says how each went, oldest first: bank or cash by the journal, neither where it says nothing, credit, card, or not yet paid", async () => {
+it("MUTATION: says how each went, oldest first: cash where an officer said so, else either, credit, card, or not yet paid", async () => {
   stored = 11_000;
   tasks = [task("a", "COMPLETED", 1_000, 1), task("b", "COMPLETED", 2_000, 3), task("c", "COMPLETED", 3_000, 5), task("d", "OPEN", 9_000, 9)];
-  mocks.paidAccounts.mockResolvedValue(new Map([["a", "BANK"], ["b", "CASH"]]));
+  mocks.paidInCash.mockResolvedValue(new Set(["b"]));
   credits = [{ amountCents: 4_000, createdAt: day(7) }];
   cards = [{ amountCents: 1_000, createdAt: day(20), stripeCreatedAt: day(8) }];
-  await expect(listed()).resolves.toEqual([["bank", 1_000, "02"], ["cash", 2_000, "04"], ["by-hand", 3_000, "06"], ["credit", 4_000, "07"], ["card", 1_000, "08"], ["to-pay", 9_000, "09"]]);
+  await expect(listed()).resolves.toEqual([["by-hand", 1_000, "02"], ["cash", 2_000, "04"], ["by-hand", 3_000, "06"], ["credit", 4_000, "07"], ["card", 1_000, "08"], ["to-pay", 9_000, "09"]]);
 });
 
 it("MUTATION: a refund back on the list because its note was voided is listed once, as still to pay", async () => {

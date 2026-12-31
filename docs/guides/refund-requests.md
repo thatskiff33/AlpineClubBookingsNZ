@@ -196,8 +196,9 @@ raised. The member is told the amount is on hold while the club checks, and that
 the club will let them know. They asked for nothing, so it is not an appeal.
 
 1. Read the list of every refund the app has on record for the payment: the
-   amount, the date, and how it went. That is by bank transfer, in cash, as account
-   credit, to a card, or on the refund list and not yet paid.
+   amount, the date, and how it went: in cash, as account credit, to a card, or on
+   the refund list and not yet paid. One you marked paid says "by bank transfer or
+   in cash", unless you told the app it was cash.
 2. If the bank shows a payment for one that is **not yet paid** in the list, mark
    that one paid on the refund list first, then come back. It is not a second
    refund, and it must not be paid twice. If one says **by bank transfer or in

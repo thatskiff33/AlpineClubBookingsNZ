@@ -41,7 +41,7 @@ const ALLOWED: Record<string, string> = {
  */
 const READERS: Record<string, { reason: string; importOnly: boolean }> = {
   "src/lib/xero-inbound/refunds-on-record.ts": {
-    reason: "the list an officer compares with the bank says whether a hand-back marked paid went by bank or in cash (ALP-1230, read-only)",
+    reason: "the list an officer compares with the bank says which hand-backs were recorded as paid in cash (ALP-1230, read-only)",
     importOnly: true,
   },
   "scripts/member-money-refund-reservations.ts": {

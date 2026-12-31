@@ -95,9 +95,9 @@ it("MUTATION: is never read as the member's latest appeal", () => {
 });
 
 describe("the officers' words", () => {
-  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecord: [{ how: "bank" as const, phrase: "$200.00 by bank transfer, marked paid 2 Jul 2026" }] };
+  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecord: [{ how: "by-hand" as const, phrase: "$200.00 by bank transfer or in cash, marked paid 2 Jul 2026" }] };
   it("MUTATION: list the refunds on record, ask the one question, and say which answer does what", () => {
-    const asked = "Refunds the app has on record for this payment: $200.00 by bank transfer, marked paid 2 Jul 2026. Check the club's bank account. Does the bank show a refund that is not in this list?";
+    const asked = `Refunds the app has on record for this payment: $200.00 by bank transfer or in cash, marked paid 2 Jul 2026. ${FIND_OUT_HOW_PAID} Check the club's bank account. Does the bank show a refund that is not in this list?`;
     const held = heldRefundNote({ ...facts, held: true });
     expect(held).toContain(asked);
     expect(held).toMatch(/If it does not, choose "Same refund".*If it does, choose "Second refund" and nothing more is paid\. Neither answer can be undone/);
@@ -108,7 +108,7 @@ describe("the officers' words", () => {
   });
 
   it("MUTATION: say to mark an unpaid one paid first, and that credit is no bank transfer, only where one is listed", () => {
-    expect(beforeSecondRefundQuestion([{ how: "bank" }, { how: "note" }, { how: "unknown" }])).toEqual([]);
+    expect(beforeSecondRefundQuestion([{ how: "note" }, { how: "unknown" }])).toEqual([]);
     expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([MARK_PAID_FIRST]);
     for (const how of ["credit", "cash", "card"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([NOT_BY_BANK_TRANSFER]);
     expect(beforeSecondRefundQuestion([{ how: "by-hand" }])).toEqual([FIND_OUT_HOW_PAID]);

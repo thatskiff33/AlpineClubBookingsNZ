@@ -175,17 +175,16 @@ export async function lowerReopenedHandBackObligation(tx: Db, context: BookingJo
 }
 
 /**
- * ALP-1230 (`INV-PAY-195`): whether each hand-back marked paid left the club's BANK or its CASH, from its live R14
- * (`postHandBackPayment`). Absent where the journal has none: a booking outside its population, or a re-confirmed refund.
+ * ALP-1230 (`INV-PAY-195`): which of these hand-backs an officer recorded as paid in cash, from the live R14 of each
+ * (`postHandBackPayment`). BANK is no such record: it is also what a plain "Mark paid back" posts, which asks nothing.
  */
-export async function readHandBackPaidAccounts(db: Db, taskIds: readonly string[]): Promise<Map<string, Account>> {
-  const accounts = new Map<string, Account>();
+export async function readHandBacksPaidInCash(db: Db, taskIds: readonly string[]): Promise<Set<string>> {
+  const inCash = new Set<string>();
   for (const taskId of taskIds) {
     const eventKey = await memberMoneyChainTip(db, memberMoneyEventKeys.handBackPaid(taskId));
-    const paid = await db.memberMoneyLine.findFirst({ where: { side: "CREDIT", account: { in: ["BANK", "CASH"] }, journal: { event: { eventKey } } }, select: { account: true } });
-    if (paid) accounts.set(taskId, paid.account === "CASH" ? "CASH" : "BANK");
+    if (await db.memberMoneyLine.findFirst({ where: { side: "CREDIT", account: "CASH", journal: { event: { eventKey } } }, select: { id: true } })) inCash.add(taskId);
   }
-  return accounts;
+  return inCash;
 }
 
 /** The live hand-back debt for this task, or the review debt a by-hand review posted in the same completion. */

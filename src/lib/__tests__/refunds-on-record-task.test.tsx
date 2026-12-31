@@ -20,7 +20,7 @@ import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-r
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const TASK = { id: "task-1", bookingId: "booking-1", amountCents: 20_000, reason: "Cancelled. CHECK FIRST: a note", createdAt: "2026-06-01T00:00:00Z", memberName: "Ada Lovelace", checkIn: "2026-07-10T00:00:00Z", checkOut: "2026-07-12T00:00:00Z" };
-const onRecord = [{ cents: 20_000, at: "2026-05-20T00:00:00.000Z", how: "bank", creditNoteNumber: null }];
+const onRecord = [{ cents: 20_000, at: "2026-05-20T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }];
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -28,7 +28,7 @@ it.each([[onRecord, true], [null, false]])("MUTATION: the refund list shows the 
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: [{ ...TASK, refundsOnRecord }], autoRefunded: [], dismissed: [] })));
   render(<ManualRefundTaskQueue />);
   await waitForManualRefundQueueLoaded();
-  expect(screen.queryByText("$200.00 by bank transfer, marked paid 20 May 2026") !== null).toBe(shown);
+  expect(screen.queryByText("$200.00 by bank transfer or in cash, marked paid 20 May 2026") !== null).toBe(shown);
   expect(screen.queryByText(SECOND_REFUND_QUESTION) !== null).toBe(shown);
 });
 

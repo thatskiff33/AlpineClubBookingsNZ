@@ -3,9 +3,10 @@
  * for one at the bank that is not among them (ALP-1230, `INV-PAY-195`,
  * `refunds-on-record-words.ts`):
  *
- * - each hand-back marked paid, by bank transfer or in cash as the member money
- *   journal says, or still on the refund list: an edit's, a refund request's or
- *   a cancellation's. One settled as account credit is that credit, once; one
+ * - each hand-back marked paid, or still on the refund list: an edit's, a refund
+ *   request's or a cancellation's. In cash only where the officer said so.
+ *   Otherwise the app can't say: marking one paid asks nothing, and the member
+ *   money journal then books it as a bank payment. One settled as account credit is that credit, once; one
  *   back on the list because its note was voided is listed there, not twice;
  * - each account credit given for the booking;
  * - each card refund that stood;
@@ -26,7 +27,7 @@ import { CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE } from "
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
-import { readHandBackPaidAccounts } from "@/lib/member-money";
+import { readHandBacksPaidInCash } from "@/lib/member-money";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { readRefundNotesBesideFailures } from "./note-only-beside-rows";
 
@@ -50,7 +51,7 @@ export async function readRefundsOnRecord(
   // whether the money went, dismissed ones too: then it did not.
   const askedAgain = new Set(everyTask.flatMap((task) => readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []));
   const tasks = everyTask.filter((task) => task.status !== "DISMISSED" && !askedAgain.has(task.id));
-  const paidAs = await readHandBackPaidAccounts(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
+  const inCash = await readHandBacksPaidInCash(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
   const credits = await db.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true } });
   const cards = await db.paymentRefund.findMany({ where: { paymentId, status: { notIn: [...EXCLUDED_LEDGER_REFUND_STATUSES] } }, select: { amountCents: true, createdAt: true, stripeCreatedAt: true } });
   const about = new Set(aboutNoteIds);
@@ -58,7 +59,7 @@ export async function readRefundsOnRecord(
   const add = (how: RefundOnRecord["how"], cents: number | null, at: Date | null, creditNoteNumber: string | null = null) => {
     if ((cents ?? 0) > 0) listed.push({ how, cents: cents!, at: at?.toISOString() ?? null, creditNoteNumber, sort: at?.getTime() ?? 0 });
   };
-  for (const task of tasks) add(task.status === "OPEN" ? "to-pay" : paidHow(paidAs.get(task.id)), task.amountCents, task.status === "OPEN" ? task.createdAt : (task.completedAt ?? task.createdAt));
+  for (const task of tasks) add(task.status === "OPEN" ? "to-pay" : (inCash.has(task.id) ? "cash" : "by-hand"), task.amountCents, task.status === "OPEN" ? task.createdAt : (task.completedAt ?? task.createdAt));
   for (const credit of credits) add("credit", credit.amountCents, credit.createdAt);
   for (const card of cards) add("card", card.amountCents, card.stripeCreatedAt ?? card.createdAt);
   const raisedAt = [...tasks, ...credits, ...cards.map((card) => ({ createdAt: card.stripeCreatedAt ?? card.createdAt }))].map(({ createdAt }) => createdAt.getTime());
@@ -77,5 +78,3 @@ export async function readRefundsOnRecord(
     ...(unknownCents > 0 ? [{ how: "unknown" as const, cents: unknownCents, at: null, creditNoteNumber: null }] : []),
   ];
 }
-
-const paidHow = (account: "BANK" | "CASH" | undefined): RefundOnRecord["how"] => (account === "CASH" ? "cash" : account === "BANK" ? "bank" : "by-hand");

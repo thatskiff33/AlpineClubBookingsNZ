@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import logger from "@/lib/logger";
-import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readHandBackPaidAccounts, type MemberMoneyDebtor } from "@/lib/member-money";
+import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readHandBacksPaidInCash, type MemberMoneyDebtor } from "@/lib/member-money";
 import { postBookingReceipts, postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, restoreHandBackObligation, reverseHandBackCloseOut, reverseKeptCapture, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
@@ -110,7 +110,10 @@ describe("R14 when a hand-back is marked paid", () => {
     await t.pay(8_000, [t.row.id], "CASH");
     expect(t.linesOf(keys.handBackPaid(TASK))).toEqual(["CREDIT CASH 8000", "DEBIT REFUND_PAYABLE 8000"]);
     // ALP-1230: what the officer comparing refunds with the bank is told.
-    expect(await readHandBackPaidAccounts(t.db.tx, [TASK, "never-paid"])).toEqual(new Map([[TASK, "CASH"]]));
+    expect(await readHandBacksPaidInCash(t.db.tx, [TASK, "never-paid"])).toEqual(new Set([TASK]));
+    const byBank = await owedBack();
+    await byBank.pay(8_000, [byBank.row.id]);
+    expect(await readHandBacksPaidInCash(byBank.db.tx, [TASK])).toEqual(new Set());
   });
 
   it("is never refused for the cap: what the debt no longer has open debits the owner's receivable", async () => {

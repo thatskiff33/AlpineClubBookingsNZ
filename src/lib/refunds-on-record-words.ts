@@ -10,13 +10,12 @@
  * words (`INV-SSOT-001`). Pure, so a client component can read it.
  */
 
-/** How a refund went, or that it has not gone yet. `by-hand`: paid by the club, with nothing on record to say whether by bank transfer or in cash. `note`: known only from its Xero credit note. `unknown`: counted on the payment, with no record of its own. */
-export type RefundOnRecordHow = "bank" | "cash" | "by-hand" | "credit" | "card" | "to-pay" | "note" | "unknown";
+/** How a refund went, or that it has not gone yet. `by-hand`: marked paid by an officer, whom the app does not ask whether it went by bank transfer or in cash. `note`: known only from its Xero credit note. `unknown`: counted on the payment, with no record of its own. */
+export type RefundOnRecordHow = "cash" | "by-hand" | "credit" | "card" | "to-pay" | "note" | "unknown";
 
 export type RefundOnRecord = { cents: number; at: string | null; how: RefundOnRecordHow; creditNoteNumber: string | null };
 
 const PHRASES: Record<RefundOnRecordHow, (on: string, number: string) => string> = {
-  bank: (on) => `by bank transfer${on && `, marked paid ${on}`}`,
   cash: (on) => `in cash${on && `, marked paid ${on}`}`,
   "by-hand": (on) => `by bank transfer or in cash${on && `, marked paid ${on}`}`,
   credit: (on) => `as account credit${on && ` on ${on}`}`,
@@ -26,7 +25,7 @@ const PHRASES: Record<RefundOnRecordHow, (on: string, number: string) => string>
   unknown: () => "counted as refunded, with no record of how it went",
 };
 
-/** "$200.00 by bank transfer, marked paid 21 Dec 2026". The caller passes its own formatters. */
+/** "$200.00 as account credit on 21 Dec 2026". The caller passes its own formatters. */
 export function refundOnRecordPhrase(refund: RefundOnRecord, format: { amount: (cents: number) => string; day: (iso: string) => string }): string {
   return `${format.amount(refund.cents)} ${PHRASES[refund.how](refund.at === null ? "" : format.day(refund.at), refund.creditNoteNumber ?? "with no number")}`;
 }
