@@ -262,11 +262,22 @@ gone. A parked booking that owes nothing and has no payment row goes
 stays as it was with a 409 when the nights left have no bed (`INV-MOD-065`; a
 booking request's own booking is left out). `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
-again whether the booking is still a free draft with no open review, and whether
+again whether the booking is still a free draft with no open review, whether every
+child's night has an adult or an officer's approval, and whether
 the beds are still there. A refusal rolls back, so the draft is unchanged, and
 gives its reason: the first three in the same words and status as before the
-locks (`draftConfirmationRefusal`), a full lodge as a 409. Only an unexpected
-error is a 500 (ALP-1087). Switching to Internet
+locks (`draftConfirmationRefusal`, `pricedDraftRefusal`), a full lodge as a 409. Only an unexpected
+error is a 500 (ALP-1087).
+
+A draft with a child's night no adult covers (`INV-HOST-058`) is refused by
+`confirm-draft` and by the card pay step with the nights. Sent on with the member's
+reason, free or priced, `confirm-draft` moves it `DRAFT -> AWAITING_REVIEW` with its
+beds, or leaves it `DRAFT` with the review open, still expiring, when the lodge is
+full. An officer acting for the member approves with a reason instead: a free draft
+goes on to `PAID` in the same transaction, a priced one stays `DRAFT` for the member
+to pay.
+
+ Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
 invoice, so the switch is refused and the booking is settled at $0 on the pay
@@ -360,7 +371,12 @@ capacity, cannot (`bedsLostToCapacityCut`, ALP-1288). Releasing one parked for
 review asks again (`INV-MOD-013`). The admin "Confirm pending guests" override is
 hidden, and refused with a 409, on such a booking when money is owed and there is
 no saved card: its beds are already held, and the override would release them
-(ALP-1255). Otherwise the override
+(ALP-1255). Before the hold deadline's charge, free confirm, payment link or longer hold, the
+job asks whether each child's night has an adult (`INV-HOST-058`). If not, it opens a
+review and the booking stays `PENDING` with its deadline as it was; once an officer
+approves, the next run carries on. A gap never ends the hold. The override asks the
+officer for a reason instead, on all three of its branches, each under both locks.
+Otherwise the override
 (`/api/admin/bookings/[id]/confirm-pending-guests`) now runs the same
 global `pg_advisory_xact_lock(1)` -> per-lodge capacity-lock -> mutable re-read
 and capacity re-check before flipping a booking to a capacity-holding status on
@@ -547,7 +563,8 @@ carries a pending admin review (`requiresAdminReview` true and
 `adminReviewStatus = PENDING`) is BLOCKED from lodge check-in, but the block
 never changes the booking's status. The canonical case is a paid booking edited
 so that a child has a night with no adult (`INV-HOST-054`): it stays PAID (captured-money
-invariant, #1100) yet cannot arrive until an admin clears the review. The block
+invariant, #1100) yet cannot arrive until an admin clears the review, or an adult who
+was invited agrees to come and leaves no night uncovered (`INV-HOST-059`). The block
 is reason-agnostic (#1422): any pending admin review gates check-in — today
 adult-supervision is the only such reason, but a future review type inherits the
 gate automatically. Enforcement is a single shared where-fragment

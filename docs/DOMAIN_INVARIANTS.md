@@ -624,6 +624,8 @@ Prefix `INV-HOST`.
 | `INV-HOST-055` | Children's rule: any agreed adult on the party, night by night |
 | `INV-HOST-056` | Only new gaps open a review; approvals cover the nights shown |
 | `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
+| `INV-HOST-058` | Children's rule asked again before a booking is confirmed or charged |
+| `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
 
 ### Booking requests
 
