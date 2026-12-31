@@ -57,7 +57,10 @@ interface GroupPayment {
   identity: string;
   /** Its Stripe intent, where it is a card payment one can be named for. */
   intent: string | null;
-  /** Whether it settled its group: a receipt says so, or the settlement's own paid date where no receipt does. */
+  /**
+   * Whether it settled its group: a receipt says so, or the settlement's own paid date where no receipt does. That date
+   * may be an earlier payment's, so with one on record the current payment settled only the shares it left.
+   */
   settled: boolean;
 }
 
@@ -111,7 +114,7 @@ async function settlementPayments(tx: Db, settlement: Settlement, shares: readon
   if (older.length > 0) payments.push({ current: false, receipt: null, shares: older, cents: sumCents(older), identity: settlement.id, intent: null, settled: true });
   if (!current) {
     payments.push({ current: true, receipt: null, shares: own, cents: settlement.amountCents, identity: settlement.id, intent: pointer,
-      settled: captured && settlement.paidAt !== null && (receipts.length === 0 || own.length > 0) });
+      settled: captured && settlement.paidAt !== null && ((receipts.length === 0 && older.length === 0) || own.length > 0) });
   }
   return payments;
 }
