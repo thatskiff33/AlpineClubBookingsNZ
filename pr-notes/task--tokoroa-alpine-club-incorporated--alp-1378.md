@@ -28,6 +28,7 @@ Mutation evidence (ALP-1378), each guard turned off once and the named test seen
 - The lodge lock: `payment-bed-check.test.ts` "locks the lodge, then judges the booking read after it".
 - The status read under the lock: `payment-bed-check.test.ts` "refuses a cancelled booking before anything else is asked" and four more.
 - Pay step, each of the check's two answers ignored (`pay-step-card-offer.ts`): "is refused when the booking read under the lock is cancelled" and "is gone", six cases; "is refused when the booking holds no beds", three cases.
+- Pay page, telling a full lodge from a fault (`BookingPaymentWrapper.tsx`): `booking-payment-wrapper.test.tsx` "says there are not enough beds, with no card form and no error report (ALP-1378)".
 - "Its beds are its own" removed from the shared rule: 14 unit cases and 38 PostgreSQL cases.
 
 One existing case described the old behaviour and changed with it. `parked-review-edit.realdb.test.ts` started a first payment on a full lodge for an approved booking that held no beds, then expected the refund. It now expects the refusal, and fills the lodge after the payment starts to keep the refund covered.

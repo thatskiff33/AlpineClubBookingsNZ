@@ -4,11 +4,11 @@
 import { NextResponse } from "next/server";
 
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
-import { SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { PAYMENT_NO_BEDS_BODY, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 
 export class PaymentIntentCapacityError extends Error {
   constructor() {
-    super("Not enough beds available for your dates. Please choose different dates.");
+    super(PAYMENT_NO_BEDS_BODY.error);
     this.name = "PaymentIntentCapacityError";
   }
 }

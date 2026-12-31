@@ -1020,7 +1020,9 @@ lock, reads the booking again and then asks `checkBedsForPayment` (ALP-1378). It
 writes nothing, so if beds come back the member is offered the same payment
 again. A payment the bank is processing, or that has gone through, is never
 refused there. A payment page left open can still take the card after a refusal;
-the row for a captured card payment then applies.
+the row for a captured card payment then applies. Both pages tell the
+member there are not enough beds; the pay step's answer is coded
+(`PAYMENT_NO_BEDS_BODY`) so its page does not show it as a fault.
 
 An approved, unpaid request is therefore not cancelled at its deadline because
 the lodge is overbooked. Its deadline is extended and the officers are told, as on

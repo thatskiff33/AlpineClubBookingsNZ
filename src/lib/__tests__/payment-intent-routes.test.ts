@@ -2654,6 +2654,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
 
     expect(res.status).toBe(409);
     expect(body).toEqual({
+      code: "PAYMENT_NO_BEDS",
       error:
         "Not enough beds available for your dates. Please choose different dates.",
     });
@@ -2754,7 +2755,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
   // held-booking-pays-when-overbooked.realdb.test.ts.
   describe("a card payment on a full lodge", () => {
     const SET = new Date("2026-06-01T00:00:00.000Z");
-    const NO_BEDS = { status: 409, body: { error: "Not enough beds available for your dates. Please choose different dates." } };
+    const NO_BEDS = { status: 409, body: { code: "PAYMENT_NO_BEDS", error: "Not enough beds available for your dates. Please choose different dates." } };
     const CONFLICT = { status: 409, body: { error: "This booking is no longer payable. Reload the booking and try again." } };
     const unpaid = (overrides: Record<string, unknown> = {}) => ({
       id: "booking-1", memberId: "member-1", status: "PAYMENT_PENDING", hasNonMembers: true, organiserSettled: false,

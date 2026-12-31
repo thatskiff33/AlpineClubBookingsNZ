@@ -18,6 +18,7 @@ import {
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_MESSAGE,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_MESSAGE,
+  PAYMENT_NO_BEDS_BODY,
   PREVIOUS_PAYMENT_REFUNDING_NOTICE,
   SWITCHED_TO_INTERNET_BANKING_BODY,
   SWITCHED_TO_INTERNET_BANKING_MESSAGE,
@@ -502,6 +503,18 @@ describe("BookingPaymentWrapper", () => {
     );
     expect(alert).toHaveTextContent(SWITCHED_TO_INTERNET_BANKING_MESSAGE);
     expect(alert).not.toHaveTextContent(/pay later/i);
+    expect(screen.queryByText("payment-form")).toBeNull();
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it("says there are not enough beds, with no card form and no error report (ALP-1378)", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ...PAYMENT_NO_BEDS_BODY }) });
+
+    render(<BookingPaymentWrapper bookingId="booking-1" amountCents={12500} paymentMode="payment" onPaymentComplete={vi.fn()} />);
+
+    const alert = screen.getByRole("alert", { hidden: true });
+    await waitFor(() => expect(alert).toHaveTextContent(PAYMENT_NO_BEDS_BODY.error));
+    expect(alert).not.toHaveTextContent(/couldn't start|pay later/i);
     expect(screen.queryByText("payment-form")).toBeNull();
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });

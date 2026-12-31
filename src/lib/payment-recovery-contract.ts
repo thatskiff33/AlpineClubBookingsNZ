@@ -277,6 +277,24 @@ export function isRefundedCardTransactionRepaymentRequired(
 }
 
 /**
+ * ALP-1378 (`INV-LOCKOUT-042`): the member's pay step found no beds for this
+ * booking, so no card payment is offered. Coded, so the pay page can tell a full
+ * lodge from a fault.
+ */
+export const PAYMENT_NO_BEDS_BODY = Object.freeze({
+  code: "PAYMENT_NO_BEDS",
+  error: "Not enough beds available for your dates. Please choose different dates.",
+} as const);
+
+export function isPaymentNoBeds(value: unknown): value is typeof PAYMENT_NO_BEDS_BODY {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    (value as Record<string, unknown>).code === PAYMENT_NO_BEDS_BODY.code
+  );
+}
+
+/**
  * #3638 (`INV-PAY-102`): the booking is being paid by Internet Banking — it
  * switched before this request, or while its card intent was being minted — so
  * a card door refuses a card payment beside the emailed invoice. THE ONE body
