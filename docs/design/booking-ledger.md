@@ -798,7 +798,27 @@ with its reason like any booking, and the census holds the gate on it
 (`GROUP_SETTLEMENT_UNPOSTABLE`, or `NO_LINES` for one with money of its own). The dry run is the same transaction, rolled
 back. Every run has an id and window, and names each line it inserted. What it does not reconstruct, and so lists: a review give-back or stand-in
 a closure before #3582 would have posted, an edit-review hand-back made by hand
-before #3599, and a legacy refund with no `PaymentRefund` row.
+before #3599, a legacy card refund Stripe's stored records do not prove, and a completed review that never re-priced (its id is in the refusal).
+
+**Rows a pre-ledger payment never had (#4521, `booking-ledger-back-post-legacy.ts`).**
+Before it reads the booking, the back-post seeds the payment's missing
+transaction rows through the live seeding writer
+(`ensurePaymentTransactionsBackfilled`), inside the same transaction and locks
+(owner decision Q1, 26 Oct 2026). Only a payment that names a Stripe intent can
+be seeded. A seeded row's refunded total says how much went back, never in how
+many parts, so a card refund with no `PaymentRefund` row is recorded only from
+Stripe's own stored records (`StripeBalanceTransactionEvidence`), each under its
+Stripe id: in the club's currency, none of them failed later, none recorded
+differently already, none more than its charge leaves unexplained, and together
+exactly the figure `legacySeedCents` gives. That is asked after the credit and
+hand-back lines have posted, because each of those explains its own cents of the
+total first. Otherwise the booking is refused whole
+(`LEGACY_REFUND_UNPROVEN`), whatever the acknowledgement file says. The refund
+rows are written without raising the refunded total, which already counts them.
+The back-post reads the owner's acknowledgement file by this census's own
+matching rule (`judgeBackPost`): an exact entry lets its disagreement stand, a
+moved one refuses the booking, and one that matches nothing fails the run. It
+never waives a coverage gap, an integrity finding or a journal disagreement.
 
 **A cancelled booking leaves the price identity (#3611).** A cancellation does
 not touch `finalPriceCents`, while its charge side becomes what the club kept

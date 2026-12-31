@@ -23,9 +23,12 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyLine: ["id", "journalId", "sourceLinkId", "account", "side", "amountCents", "debtorKind", "memberId", "organisationId", "bookingId", "lodgeId",
     "creditLotId", "chargeIdentity", "refundIdentity", "grossCents", "netCents", "taxCents", "taxCode", "evidence", "originalLineId", "obligationId"],
   memberMoneyApplication: ["id", "applicationKey", "journalId", "sourceLineId", "obligationId", "amountCents", "reversesApplicationId"],
-  payment: ["id", "bookingId", "manuallyMarkedPaidAt"],
+  // #4521: and the figures a pre-ledger payment's missing rows are seeded from.
+  payment: ["id", "bookingId", "manuallyMarkedPaidAt", "source", "status", "amountCents", "refundedAmountCents", "stripePaymentIntentId", "stripePaymentMethodId",
+    "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus"],
   booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled"],
-  paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
+  paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "refundedAmountCents", "paymentMethodId", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
+  stripeBalanceTransactionEvidence: ["id", "type", "amountCents", "currency", "paymentIntentId", "stripeRefundId", "stripeCreatedAt"],
   bookingLedgerLine: ["id", "bookingId", "lodgeId", "side", "kind", "anchorKind", "anchorId", "reversesLineId", "amountCents", "postedAt", "postingKey"],
   // #4518 (M6a): the group settlement a combined receipt is read from, and the places its census walks.
   groupBooking: ["id", "organiserBookingId"],
@@ -34,7 +37,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4516 (M4c): reservations and their releases, the card refund rows R12 reads, and the rows a refund's debt is read from.
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
-  paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripePaymentIntentId", "amountCents", "status", "stripeCreatedAt", "createdAt", "updatedAt"],
+  paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripeChargeId", "stripePaymentIntentId", "amountCents", "currency", "status", "reason", "stripeCreatedAt", "createdAt", "updatedAt"],
   paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan"],
   // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
@@ -90,6 +93,7 @@ const UNIQUE: Record<string, readonly (readonly string[])[]> = {
   memberMoneyRefundReservation: [["attemptKey"]],
   memberMoneyRefundReservationRelease: [["reservationId"]],
   paymentRefund: [["stripeRefundId"]],
+  paymentTransaction: [["stripePaymentIntentId"]],
 };
 
 export class MemberMoneyMemoryDb {
@@ -208,6 +212,13 @@ export class MemberMoneyMemoryDb {
       const clash = (UNIQUE[model] ?? []).some((key) => this.tables[model]!.some((r) => key.every((k) => row[k] !== null && row[k] !== undefined && r[k] === row[k])));
       if (clash && skipDuplicates) continue;
       if (clash) throw new Error(`memory db: unique violation on ${model} ${JSON.stringify(row)}`);
+      // The columns the database fills itself, for the one writer here that leaves them out (#4521).
+      if (model === "paymentTransaction") {
+        const sequence = this.tables[model]!.length + 1;
+        this.seed(model, { id: `seeded-tx-${sequence}`, insertionSeq: sequence, createdAt: new Date(Date.UTC(2026, 6, 1) + sequence), ...row });
+        count++;
+        continue;
+      }
       // Recorded in insert order, a millisecond apart from the frozen test day: no wall clock.
       this.seed(model, model === "memberMoneyEvent" ? { recordedAt: new Date(Date.UTC(2026, 6, 1) + this.tables[model]!.length), ...row } : row);
       count++;

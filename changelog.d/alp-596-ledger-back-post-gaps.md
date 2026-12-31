@@ -1,0 +1,9 @@
+- **The booking-ledger back-post now handles old card payments with missing
+  records, and reads the owner's acknowledgement file (#4521).** A payment from
+  before the app kept a row per card charge gets its missing row. A card refund
+  the app has no row for is recorded from Stripe's own stored records, or the
+  booking is listed and nothing is posted for it. `--acknowledged <file>` takes
+  the same file as `booking-ledger:census`. In both commands, an entry that
+  matches nothing any more now fails the check until it is removed. No money
+  moves, and nothing is sent to Stripe or Xero. Two parts of the app adding the
+  same missing payment row at once no longer fails one of them.

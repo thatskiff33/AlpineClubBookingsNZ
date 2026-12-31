@@ -3068,7 +3068,8 @@ can carry one finding on two identities (a #1641 double pay shows on
 booking and identity or class match but whose cents do not is **stale**: the
 figure moved after it was signed off, so it is listed, the finding still holds,
 and the gate stays closed until somebody looks again. An entry matching nothing
-is listed as unmatched. If the database predates the ledger table, the command
+is listed as unmatched and holds the gate too (#4521): what was signed off is no
+longer there, so take that line out of the file. If the database predates the ledger table, the command
 says so and stops.
 
 **Before the back-post (#3583's second pull request) expect `GATE_CLOSED` on
@@ -3221,6 +3222,17 @@ a line: it only appends, through the one write door.
   for a disagreement, the identity with the column figure, the ledger figure and
   the delta. A named class (an in-flight hand-back, `KNOWN_DEFECT_HISTORY`, …)
   is not a refusal: the booking posts and the census lists the class.
+- **Old card payments with missing rows (#4521).** A payment from before the app
+  kept a row per card charge gets its missing row first, as the live app would
+  make it. If its refunded total holds a card refund the app has no row for, the
+  refund is recorded from Stripe's stored records, or the booking is listed
+  `LEGACY_REFUND_UNPROVEN`. Example: $100.00 went back as $60.00 and $40.00, and
+  the app kept only the $100.00. With both Stripe records stored, each refund is
+  recorded. With neither, or one cent out, nothing is posted. No money moves.
+- **The owner's acknowledgement file counts here too (#4521).** Pass the file
+  the census reads with `--acknowledged`. A disagreement it signs off to the
+  cent no longer refuses its booking. It never waives a coverage gap, an
+  integrity finding, a journal disagreement or `LEGACY_REFUND_UNPROVEN`.
 - **Idempotent.** A second `--apply` posts nothing; the summary says
   `posted: 0 (0 line(s))`.
 - **Safe on a live database**, but run it off-peak: each booking takes the global
@@ -3230,7 +3242,7 @@ a line: it only appends, through the one write door.
   One booking's unexpected error rolls back only that booking and is listed
   `UNEXPECTED_ERROR` with the message; the run goes on. Each booking is printed
   as it finishes. Exit status 2 means at least one booking was listed
-  `CANNOT POST`.
+  `CANNOT POST`, or an acknowledgement matches nothing any more.
 - **It names its target.** It prints the host and database first, and `--apply`
   refuses unless `--confirm-database <name>` names the database `DATABASE_URL`
   points at.
@@ -3243,6 +3255,7 @@ DATABASE_URL=<...> pnpm run booking-ledger:back-post                  # dry run,
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --apply --confirm-database <name>   # post
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --booking <id>   # one booking; repeat for several
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --limit <n>      # the first n bookings by id
+DATABASE_URL=<...> pnpm run booking-ledger:back-post --acknowledged <owner-file.json>   # the file the census reads
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --json           # the report, then the run id, window and line ids as JSON
 ```
 
@@ -3287,9 +3300,22 @@ it cannot post — then one line per booking that posts or cannot:
   — the lines it could post would leave the census disagreeing, gapped or
   finding a line wrong; the figures follow. What the back-post does not
   reconstruct, and so lists here: a review give-back or stand-in a closure made
-  before #3582, a review refund an officer handed back by hand before #3599,
-  and a legacy refund with no refund row. Each is for an officer to look at;
-  report it on #3583 with the figures printed.
+  before #3582, and a review refund an officer handed back by hand before
+  #3599. Each is for an officer to look at; report it on #3583 with the figures
+  printed. `LEGACY_REFUND_UNPROVEN` (#4521) — a card refund has no refund row,
+  and Stripe's stored records do not prove it to the cent; both figures follow.
+  Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
+  from before the refund, and re-run; if it is still listed, an officer looks at
+  the payment in Stripe. `ACKNOWLEDGEMENT_STALE` (#4521) — a figure the
+  acknowledgement file signed off has moved; look at it again before correcting
+  the file. Any refusal may also name completed reviews that recorded no
+  re-price: those are the owner's to decide, and nothing re-prices them.
+- `payment row seeded`, `card refund recorded` and `acknowledged` under a booking
+  (#4521) are what it did beside the lines, in dollars. `payment row(s) only`
+  means a row was seeded and there was no line to fill. `ACKNOWLEDGEMENT MATCHES
+  NOTHING` is an entry whose finding, or whose booking, is no longer there:
+  remove it from the file. Only a run over every booking looks for missing
+  bookings; with `--booking` or `--limit`, only those bookings' entries count.
 
 Run the back-post only once the blue/green colour switch to the #3854 release
 is finished, and finish that switch before processing any organiser
