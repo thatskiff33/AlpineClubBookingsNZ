@@ -676,6 +676,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       const { sweepOnceEverAlerts } = await import("@/lib/admin-alert-once-sweep");
       return sweepOnceEverAlerts(new Date());
     }
+    const stillOwed = () => h.prisma.alertCooldown.count({ where: { key: { startsWith: `once-ever-owed:cancelled-booking-credit-change:${h.BOOKING}:` } } });
     /** Xero's answer for the note, read and synced by the app's own inbound sync. */
     async function appSync(note: string) {
       const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
@@ -941,8 +942,10 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           reallocate(note, invoice, 0);
           await appSync(note);
           expect(await dailyCheck()).toEqual(["missing_in_xero 5000"]);
+          expect(await stillOwed()).toBe(1);
           h.later(8 * 24 * 60);
-          expect(await sweep()).toMatchObject({ dropped: 1 });
+          await sweep();
+          expect(await stillOwed()).toBe(0);
           syncAlert.mockResolvedValue(SENT);
           await twoDailyPassesSay(["missing_in_xero 5000"]);
         });
@@ -1115,8 +1118,10 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         const note = await fiftyByHand();
         syncAlert.mockResolvedValue(NOBODY);
         await appSync(note);
+        expect(await stillOwed()).toBe(1);
         h.later(8 * 24 * 60);
-        expect(await sweep()).toMatchObject({ dropped: 1 });
+        await sweep();
+        expect(await stillOwed()).toBe(0);
         await twoDailyPassesSay(["excess_in_xero 5000"]);
       });
     });

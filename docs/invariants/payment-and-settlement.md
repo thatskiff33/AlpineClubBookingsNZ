@@ -5818,8 +5818,8 @@ A booking cancelled before invoicing (ALP-1294):
 - **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
   kept credit from the member's notes, raising only the missing amount
   (`INV-PAY-024`).
-- **Inbound sync moves no cancelled booking's credit**, alerting only on a cut or
-  a rise above the kept total. The daily check quiets once that is sent.
+- **Inbound sync moves no cancelled booking's credit**, alerting only on cuts or
+  rises above the kept total. The daily check quiets once that is sent.
 - **Otherwise it is raised, and never emailed.** Its card payment is the net
   capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
