@@ -684,7 +684,9 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 A modification under review does NOT refund credit or auto-$0-pay before an admin
 approves it (F4, #1887); its credit is only read, to tell what it owes. The release lands
 PAYMENT_PENDING, where the clamp runs; a waitlist stay left with nothing to pay
-is booked (`INV-CAP-044`). One exception: a booking parked as an
+is booked (`INV-CAP-044`), and so is any other parked booking that owes nothing
+and has no payment row (`approveFreeStay`): whole, refused without beds for its
+nights left, never a booking request's. One exception: a booking parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself uncounted, or carries an overbooking stamp

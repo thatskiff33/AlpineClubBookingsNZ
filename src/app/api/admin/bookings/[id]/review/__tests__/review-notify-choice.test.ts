@@ -57,6 +57,11 @@ vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+// A parked booking that still has something to pay: booking a free one has its own suites (ALP-1324).
+vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: async () => ({ dueCents: 10_000 }) }));
+vi.mock("@/lib/club-time/server", async (importOriginal) => ({ ...(await importOriginal<object>()), clubTimeZone: async () => "Pacific/Auckland" }));
+vi.mock("@/lib/member-money/doors", () => ({ resolveBookingMoneyPostingContext: async () => "journal" }));
+
 import { PATCH } from "@/app/api/admin/bookings/[id]/review/route";
 
 function req(body: unknown) {

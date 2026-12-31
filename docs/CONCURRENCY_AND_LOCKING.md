@@ -322,6 +322,14 @@ check. Every refusal THROWS, so the review claim rolls back with everything else
 The invoice request, the superseded card attempts and the email run after the
 commit.
 
+**The approval of any other parked booking that owes nothing** and has no payment
+row settles in the same place (`approveFreeStay`, ALP-1324), through the same
+`settleReleasedStay`: same transaction, budget, order and guarded claim. What it
+owes is read from the credit ledger under those locks. The capacity check covers
+the nights still to come, so a finished stay runs none. A booking request's own
+booking is left alone. No key, tier or order was added. Raced in
+`waitlist-nights-left.realdb.test.ts`.
+
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
 under each offer's own lodge key, then, after that commit, runs the offer pass
@@ -8208,10 +8216,10 @@ none of them a waitlist confirmation.
    defect rather than a policy.
 3. `adminShiftBookingDates` — no $0 settle at all, releasing a free `PENDING`
    non-member hold with every price field left as booked.
-4. An admin review approval (`admin/bookings/[id]/review/route.ts`) — no price
-   check, and `booking-create.ts` deliberately skips the $0 auto-`PAID` settle
-   under `review.blockForReview`, so the booking it releases provably has no
-   payment row.
+4. An admin review approval (`admin/bookings/[id]/review/route.ts`) of a free
+   booking that belongs to a booking request, which it releases without a settle.
+   Until ALP-1324 it did so for any free booking parked for review, and rows it
+   left then are still in the shape; now it books those (`approveFreeStay`).
 5. The group settlement reaper — a price-blind `CONFIRMED -> PAYMENT_PENDING`
    revert of a never-billed `ORGANISER_PAYS` child.
 6. A guest ADD releasing a free `PENDING` non-member hold
