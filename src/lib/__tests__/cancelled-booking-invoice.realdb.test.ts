@@ -619,6 +619,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
 
     it.each([
       { name: "$120 and $80", back: 0, lots: [12_000, 8_000], amounts: [12_000, 8_000], alerts: 0 },
+      { name: "$80 and then $120", back: 0, lots: [8_000, 12_000], amounts: [8_000, 12_000], alerts: 0 },
       { name: "one $200 note", back: 0, lots: [20_000], amounts: [20_000], alerts: 0 },
       { name: "$100 kept", back: 50, lots: [20_000], amounts: [10_000], alerts: 0 },
       { name: "$100 kept across two notes", back: 50, lots: [8_000, 12_000], amounts: [8_000, 2_000], alerts: 0 },
@@ -637,8 +638,146 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         expect(await balance()).toBe(back * 200);
       }
       expect(openCredit()).toBe(20_000 - amounts.reduce((sum, cents) => sum + cents, 0));
+      if (alerts) expect(syncAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("was increased in Xero by $1.00") }));
+      // A replay of either note's sync changes nothing and tells nobody.
+      for (const [index, amountCents] of amounts.entries()) await repairAccountCreditAllocationBusinessState(creditNotes[index]!.creditNoteID, [{ invoiceId, amountCents }]);
+      expect(await balance()).toBe(back * 200);
+      expect((await h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT } })).creditAppliedCents).toBe(20_000);
       expect(await h.prisma.memberCredit.count({ where: { appliedToBookingId: h.BOOKING, type: "BOOKING_APPLIED" } })).toBe(1);
       expect(syncAlert).toHaveBeenCalledTimes(alerts);
+    });
+
+    // `INV-PAY-194`: officers are told what CHANGED in Xero after the cancel, and nothing else.
+    describe("the booking was invoiced and allocated, then cancelled, and its notes are synced", () => {
+      const allocationsOf = (invoiceID: string) => h.fake.snapshot().allocations.filter((allocation) => allocation.invoiceID === invoiceID);
+      async function allocatedThenCancelled(refundPercentage: number, lots?: number[]) {
+        await paidByCredit(refundPercentage, lots);
+        await queueInvoice();
+        await h.runWorkers();
+        await cancel();
+        await cancelWorkEnded();
+        await h.runWorkers();
+        return (await linkedInvoice())!;
+      }
+      /** Xero's answer for one note, synced as the app hears it, and what officers are told: the alert, and its lasting record. */
+      async function sync(note: string) {
+        syncAlert.mockClear();
+        const records = () => h.prisma.auditLog.findMany({ where: { action: "xero.allocation.restored-booking-change-refused", entityId: h.BOOKING }, select: { metadata: true } });
+        const before = (await records()).length;
+        const targets = new Map<string, number>();
+        for (const { creditNoteID, invoiceID, amountCents } of h.fake.snapshot().allocations) if (creditNoteID === note) targets.set(invoiceID, (targets.get(invoiceID) ?? 0) + amountCents);
+        const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+        await repairAccountCreditAllocationBusinessState(note, [...targets].map(([invoiceId, amountCents]) => ({ invoiceId, amountCents })));
+        const told = syncAlert.mock.calls.map(([alert]) => /was (reduced|increased) in Xero by (\$[\d.]+)/.exec((alert as { errorMessage: string }).errorMessage)!.slice(1).join(" "));
+        expect((await records()).length - before).toBe(told.length);
+        return told;
+      }
+      const applied = async () => (await h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT } })).creditAppliedCents;
+      /** Neither the member's balance nor the credit the payment says was applied has moved. */
+      const nothingMoved = async (balanceCents: number, appliedCents = 20_000) => expect({ balance: await balance(), applied: await applied() }).toEqual({ balance: balanceCents, applied: appliedCents });
+      /** An officer changes the note's allocation in Xero to `cents`: Xero has no edit, so it is removed and made again. */
+      function reallocate(note: string, invoiceId: string, cents: number) {
+        for (const allocation of allocationsOf(invoiceId).filter((one) => one.creditNoteID === note)) h.fake.removeAllocation(allocation.allocationID);
+        if (cents > 0) h.fake.allocate(`race-1294-again-${note}-${cents}`, note, invoiceId, cents);
+      }
+
+      /** The shared transport has no removal of an allocation, which only the app's own give-back asks for. */
+      async function xeroRemovesAllocations() {
+        const { setXeroClientForTests } = await import("@/lib/xero-test-client-override");
+        const { xero, tenantId } = h.xero.session;
+        const deleteCreditNoteAllocations = async (_tenant: string, _note: string, allocationId: string) => { h.fake.removeAllocation(allocationId); return { body: {} }; };
+        const accountingApi = new Proxy(xero.accountingApi, { get: (api, name, receiver): unknown => (name === "deleteCreditNoteAllocations" ? deleteCreditNoteAllocations : Reflect.get(api, name, receiver)) });
+        setXeroClientForTests({ xero: new Proxy(xero, { get: (client, name, receiver): unknown => (name === "accountingApi" ? accountingApi : Reflect.get(client, name, receiver)) }), tenantId });
+      }
+
+      it.each([0, 50, 100])("MUTATION: nothing changed in Xero, synced twice, %i%% back: nobody is told anything", async (back) => {
+        const invoice = await allocatedThenCancelled(back);
+        const note = allocationsOf(invoice)[0]!.creditNoteID;
+        expect(await sync(note)).toEqual([]);
+        expect(await sync(note)).toEqual([]);
+        await nothingMoved(back * 200);
+      });
+
+      it("nothing changed for a booking paid by card and credit, 50% back, nor once the rest of the same note pays for another booking", async () => {
+        await paidByCard(50);
+        await h.prisma.cancellationPolicy.updateMany({ where: { lodgeId: h.LODGE }, data: { creditRefundPercentage: 50 } });
+        await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { amountCents: 15_000, creditAppliedCents: 5_000, transactions: { updateMany: { where: {}, data: { amountCents: 15_000 } } } } });
+        const contact = h.fake.createContact("race-1294-credit", "Una Swered").contactID;
+        await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
+        const note = h.fake.createCreditNote("race-1294-lot", contact, 15_000).creditNoteID;
+        await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 15_000, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+        await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -5_000, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: h.BOOKING } });
+        await queueInvoice();
+        await h.runWorkers();
+        await cancel();
+        await cancelWorkEnded();
+        await h.runWorkers();
+        expect(allocationsOf((await linkedInvoice())!)).toMatchObject([{ creditNoteID: note, amountCents: 5_000 }]);
+        const afterCancel = (await balance())!;
+        expect(await sync(note)).toEqual([]);
+        expect(await sync(note)).toEqual([]);
+        await nothingMoved(afterCancel, 5_000);
+
+        const other = `${h.BOOKING}-other`;
+        await h.bookingOfTwoNights(other, 10_000, { status: "PAID" });
+        await h.prisma.payment.create({ data: { bookingId: other, amountCents: 0, creditAppliedCents: 10_000, source: "STRIPE", status: "SUCCEEDED" } });
+        await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -10_000, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: other } });
+        await h.outbox.enqueueXeroBookingInvoiceOperation(other, { invoiceEmailDelivery: null });
+        await h.runWorkers();
+        const second = (await h.prisma.payment.findUniqueOrThrow({ where: { bookingId: other } })).xeroInvoiceId!;
+        expect(allocationsOf(second).reduce((sum, allocation) => sum + allocation.amountCents, 0)).toBe(10_000);
+        expect(allocationsOf(second).map((allocation) => allocation.creditNoteID)).toContain(note);
+        expect(await sync(note)).toEqual([]);
+        expect(await sync(note)).toEqual([]);
+        await nothingMoved(afterCancel - 10_000, 5_000);
+      });
+
+      it.each([0, 50])("MUTATION: $200 cut to $150 in Xero, %i%% back: told once as a $50 cut, and a second $50 cut is told and recorded too", async (back) => {
+        const invoice = await allocatedThenCancelled(back);
+        const note = allocationsOf(invoice)[0]!.creditNoteID;
+        reallocate(note, invoice, 15_000);
+        expect(await sync(note)).toEqual(["reduced $50.00"]);
+        expect(await sync(note)).toEqual([]);
+        reallocate(note, invoice, 10_000);
+        expect(await sync(note)).toEqual(["reduced $50.00"]);
+        await nothingMoved(back * 200);
+      });
+
+      it("MUTATION: two notes, $120 and $80, removed one after the other: each is told at its own amount", async () => {
+        const invoice = await allocatedThenCancelled(0, [12_000, 8_000]);
+        const [first, second] = [12_000, 8_000].map((cents) => allocationsOf(invoice).find((allocation) => allocation.amountCents === cents)!.creditNoteID);
+        reallocate(first!, invoice, 0);
+        expect(await sync(first!)).toEqual(["reduced $120.00"]);
+        reallocate(second!, invoice, 0);
+        expect(await sync(second!)).toEqual(["reduced $80.00"]);
+        expect(await sync(second!)).toEqual([]);
+        await nothingMoved(0);
+      });
+
+      it("the app's own removal in Xero, queued by a give-back before the cancel and run after it, is not told as an officer's", async () => {
+        await paidByCredit(50);
+        await queueInvoice();
+        await h.runWorkers();
+        const { giveBackAppliedCredit, restoreCreditFromBooking } = await import("@/lib/member-credit");
+        await h.prisma.$transaction(async (tx) => {
+          await giveBackAppliedCredit({ memberId: h.MEMBER, bookingId: h.BOOKING, giveBackCentsOf: () => 5_000, description: "Price cut", format: CLUB_FORMAT_TEST }, tx);
+          await tx.payment.update({ where: { id: h.PAYMENT }, data: { creditAppliedCents: 15_000 } });
+        });
+        // A cancel is refused while that removal waits, so this order is forced here.
+        await h.prisma.$transaction(async (tx) => {
+          await tx.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
+          await restoreCreditFromBooking(h.MEMBER, h.BOOKING, tx, 7_500);
+        });
+        const invoice = (await linkedInvoice())!;
+        const note = allocationsOf(invoice)[0]!.creditNoteID;
+        const before = (await balance())!;
+        await xeroRemovesAllocations();
+        await h.runWorkers();
+        expect(allocationsOf(invoice)).toMatchObject([{ creditNoteID: note, amountCents: 15_000 }]);
+        expect(await sync(note)).toEqual([]);
+        expect(await sync(note)).toEqual([]);
+        await nothingMoved(before, 15_000);
+      });
     });
 
     it("a live booking returns $200 in both places when Xero removes its allocation", async () => {
