@@ -10767,8 +10767,8 @@ ALP-1242), before the row's own write. Every writer of a payment's dashboard ans
 holds the Payment row, so none can add a second live record between the read and the
 insert; the table's one-live-record index is the backstop. A lost claim rolls the
 questions back with the hold, so no question stands with nothing held on it. An
-officer's answer that leaves a row held writes its words and questions through the
-same function (`holdOnRefundsBeyondDebts`), under `lock(1)` and then the Payment row.
+officer's answer that leaves a row held works out why (`heldOnBy`) and writes its words
+and questions through the same functions (`holdOnRefundsBeyondDebts`), under `lock(1)` and then the Payment row.
 The club's money and date format and the marker migration's finish are plain reads: the
 first before the transaction opens (`INV-LOCK-004`), the second inside it, of
 `_prisma_migrations`, taking no lock another writer waits on.

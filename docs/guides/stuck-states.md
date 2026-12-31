@@ -815,7 +815,7 @@ the card again** is there and the row names no Stripe refund to check, use that 
 the app checks the refund before it sends anything.
 
 After **Undo** or a part bank payment, the balance may have its own row. Choose
-the original debt. The app counts the Stripe refund against that balance and
+that row or the original debt. The app counts the Stripe refund against that balance and
 never sends a balance left by a bank payment to the card.
 
 **The rest of a part-repaid card refund can wait up to 30 minutes** after the app last
@@ -900,6 +900,14 @@ someone refunds $50.00 in Stripe, and the booking is changed afterwards. Say tha
 repaid the held card refund, and the app sends only the rest.
 
 One answer is enough. A refund you called goodwill holds no later card refund.
+
+**Another Stripe refund can hold it next.** The window works from what the app has
+asked you about so far. If the app then finds another refund made by hand that nobody
+has explained, it sends nothing, says so straight away and asks about that one too.
+
+**If the held card refund re-sends one that Stripe failed,** the app sends it when you
+record goodwill, but can't record that the hand-made refund repaid it. If it did, pay
+nothing more and tell whoever looks after the site.
 
 **What is not held:**
 

@@ -91,7 +91,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { APP_REFUND_HOLD_REASON, madeOutsideAppSentence } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, madeOutsideAppSentence, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -551,6 +551,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
   const own = {
     id: "op-1",
     type: "REFUND_BOOKING_MODIFICATION",
+    status: "FAILED",
     paymentId: "p-1",
     amountCents: 15_000,
     idempotencyKey: "booking_cancel_refund_recovery_b-1",
@@ -729,6 +730,21 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     // Review A: re-sent and paid, the row reads owed again - re-sending it would pay twice.
     expect(tryCardAgainRefusal(others({ ...failedLater, status: "SUCCEEDED" }), own, owed)).toMatch(/failed later is on this payment/);
     expect(tryCardAgainRefusal(others({ id: "op-2", idempotencyKey: "booking_modification_refund_m2", status: "FAILED" }), own, owed)).toBeNull();
+  });
+
+  it("MUTATION: allows one the runner stopped only to ask what a hand-made refund was for, raised for a failed refund or beside one: it was about to send it (ALP-1242)", () => {
+    const failedLater = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
+    const asks = { ...own, lastError: `${refundsToCheckSentence(["re_hand"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` };
+    const raised = { ...asks, id: "op-z", idempotencyKey: "card_refund_failed_later_re_z" };
+    for (const row of [asks, raised]) {
+      expect(tryCardAgainRefusal(others(failedLater), row, owed)).toBeNull();
+      // Held for the app's own refund too, or never the runner's: it was not about to send it.
+      expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${APP_REFUND_HOLD_REASON}` }, owed)).not.toBeNull();
+      expect(tryCardAgainRefusal(others(failedLater), { ...row, status: "PENDING" }, owed)).not.toBeNull();
+      // What would pay the member twice, or a different amount, is refused all the same.
+      expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` }, owed)).toMatch(/Stripe may have made this refund after all/);
+      expect(tryCardAgainRefusal(others(failedLater), row, { ownCents: 15_000, owedCents: 10_000 })).toMatch(/holds less than this refund would send/);
+    }
   });
 });
 

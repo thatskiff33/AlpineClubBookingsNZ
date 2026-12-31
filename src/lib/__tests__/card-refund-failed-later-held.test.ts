@@ -329,6 +329,9 @@ describe("what the held row says then", () => {
       }
     }
     expect(unexplainedRefundsIn(`${refundsToCheckSentence(["re_hand"])} Another hold.`)).toEqual([]);
+    // One of the app's own that may now pay the slice joins the refunds to check, and is not said to be made by hand.
+    const paid = stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), alone, ["re_app"]);
+    expect([refundsToCheckIn(paid), unexplainedRefundsIn(paid)]).toEqual([["re_hand", "re_2", "re_app"], ["re_hand", "re_2"]]);
   });
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {

@@ -28,7 +28,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, stoppedOnlyToAsk, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -311,10 +311,13 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
  *   (a refund this row's door made whose answer was lost, then failed), and
  *   once it is re-sent and paid the row reads owed again - re-sending the row
  *   then would pay the member twice.
+ *
+ * Not asked of a row the runner stopped only to ask what a hand-made refund was for (`stoppedOnlyToAsk`, ALP-1242): whether the app may
+ * send a row raised for a failed refund, or one beside such a row. The runner had both in view and was about to send.
  */
 export function tryCardAgainRefusal(
   payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: DeadCardRefundPayment["refunds"] },
-  operation: ReArmedRow & { id: string; idempotencyKey: string; lastError: string | null },
+  operation: ReArmedRow & { id: string; status: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,
 ): string | null {
@@ -323,7 +326,7 @@ export function tryCardAgainRefusal(
   }
   // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
-  if (isRowRaisedForAPerson(operation.idempotencyKey)) {
+  if (isRowRaisedForAPerson(operation.idempotencyKey) && !stoppedOnlyToAsk(operation)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;
   }
   if (lastErrorSuggestsStripeMayHaveRefunded(operation.lastError)) {
@@ -348,7 +351,7 @@ export function tryCardAgainRefusal(
   if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
     return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
   }
-  if (payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
+  if (!stoppedOnlyToAsk(operation) && payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;

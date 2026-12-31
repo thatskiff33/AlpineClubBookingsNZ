@@ -1065,6 +1065,132 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       });
     });
 
+    describe("beside a refund Stripe failed, once the answer is in the app sends what it was about to", () => {
+      /** The app paid A, and Stripe failed it. */
+      async function failedLater() {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const a = await owes(paid, "A", 0);
+        clock(1);
+        expect(await run(a)).toBe("succeeded");
+        return { paid, provider, a, sent: provider.kept[0]! };
+      }
+
+      it("MUTATION: A's $80.00 failed and went again, then goodwill of $25.00: B's $80.00 is held, and goes on the answer", async () => {
+        const { paid, provider, sent } = await failedLater();
+        clock(2);
+        await fails(paid, provider, sent.id);
+        clock(3);
+        expect(await run((await owedAgain(sent))[0]!)).toBe("succeeded");
+        const hand = provider.dashboard("hand", 5, 2_500);
+        const b = await owes(paid, "B", 9);
+        clock(10);
+        await expectWaiting(provider, b, [hand]);
+        expect(await said(paid, b, hand, { paysNone: true, told: OWED })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", 2 * OWED + 2_500]);
+      });
+
+      it("the refund fails while B is held: B still goes on the answer, once, and so does the one owed again", async () => {
+        const { paid, provider, sent } = await failedLater();
+        const hand = provider.dashboard("hand", 5, 2_500);
+        const b = await owes(paid, "B", 9);
+        clock(10);
+        await expectWaiting(provider, b, [hand]);
+        clock(11);
+        await fails(paid, provider, sent.id);
+        const [again] = await owedAgain(sent);
+        expect(await said(paid, b, hand, { paysNone: true, told: OWED })).toMatchObject([{ operationId: b.id, kind: "release", reason: null }]);
+        clock(12);
+        expect([await run(again!), await run(b), provider.out()]).toEqual(["succeeded", "not-claimed", 2 * OWED + 2_500]);
+      });
+
+      it("B's own first refund went with its reply lost, then failed: held on the $25.00 only then, goodwill still pays B once", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const b = await owes(paid, "B", 9);
+        provider.answers.lost = 1;
+        clock(10);
+        expect(await run(b)).toBe("failed");
+        const own = provider.kept[0]!;
+        const hand = provider.dashboard("hand", 1, 2_500);
+        clock(11);
+        await fails(paid, provider, own.id);
+        clock(12);
+        await expectWaiting(provider, b, [hand]);
+        expect(await said(paid, b, hand, { paysNone: true })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
+        // Stripe answers the old key with the refund that failed, so the next try asks under a new one.
+        clock(20);
+        await run(b);
+        for (const again of await owedAgain(own)) await run(again);
+        expect([(await rowOf(b.id)).status, provider.out()]).toEqual(["SUCCEEDED", OWED + 2_500]);
+      });
+
+      it("MUTATION: the $80.00 owed again is itself held: goodwill sends it, once; that it was repaid cannot be recorded here, and its words say so", async () => {
+        const { paid, provider, sent } = await failedLater();
+        const hand = provider.dashboard("hand", 5, 2_500);
+        clock(6);
+        await fails(paid, provider, sent.id);
+        const [again] = await owedAgain(sent);
+        clock(10);
+        await expectWaiting(provider, again!, [hand]);
+        const { lastError } = await rowOf(again!.id);
+        expect(lastError).toContain("If it was goodwill, the app then sends $80.00. If it repaid this card refund, the app can't record that here");
+        await expect(said(paid, again!, hand)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("do not pay that amount again: tell whoever looks after the site") });
+        expect(await said(paid, again!, hand, { paysNone: true, told: OWED })).toMatchObject([{ kind: "release", sendCents: OWED, reason: null }]);
+        expect([(await rowOf(again!.id)).status, await run(again!), provider.out()]).toEqual(["SUCCEEDED", "not-claimed", OWED + 2_500]);
+      });
+    });
+
+    describe("an answer undone after its card refund closed can be given again, though the refund was made before the debt", () => {
+      const owedAfterUndo = async (paid: Paid) => (await db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId, idempotencyKey: { startsWith: "card_refund_still_owed_answer-" } } }))[0]!;
+
+      it.each([["the row it is owed on now", true], ["the first row", false]])("MUTATION: $80.00 of $80.00, said of %s: it closes with $80.00 out, and is not paid by bank before the question is answered", async (_which, now) => {
+        const { paid, provider, hand, b } = await byHandFirst(OWED);
+        await said(paid, b, hand);
+        clock(11);
+        await undo(b, hand);
+        const again = await owedAfterUndo(paid);
+        const row = (await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === again.id)!;
+        const [asked] = row.dashboardRefunds!.filter(({ state }) => state === "ask");
+        expect([asked!.stripeRefundId, asked!.options!.filter(({ refusal }) => refusal === null).map(({ debt }) => debt?.operationId ?? null).sort()]).toEqual([hand.id, [again.id, b.id, null].sort()]);
+        await said(paid, again, hand, { debt: now ? again : b });
+        expect([await stillOwed(paid, again.id), provider.out(), provider.asked]).toEqual([0, OWED, []]);
+      });
+
+      it("$100.00 that repaid $80.00 and $20.00 of a $40.00 one: undone and given again, $120.00 is out for $120.00", async () => {
+        const { paid, provider, hand, b } = await byHandFirst(10_000);
+        await said(paid, b, hand);
+        const c = await owes(paid, "C", 11, 4_000);
+        clock(12);
+        await expectHeld(provider, c, [hand]);
+        await said(paid, c, hand, { debt: b });
+        clock(13);
+        await undo(c, hand);
+        const again = await owedAfterUndo(paid);
+        expect([await stillOwed(paid, again.id), await stillOwed(paid, c.id), provider.out()]).toEqual([OWED, 4_000, 10_000]);
+        await said(paid, again, hand, { debt: again });
+        clock(60);
+        expect([await stillOwed(paid, again.id), await run(c), provider.out()]).toEqual([0, "succeeded", 12_000]);
+      });
+    });
+
+    it("MUTATION: a replaced card payment's refund, which sends what its charge has left, is not held on one already taken off it: $600.00 out for $600.00", async () => {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const { id: chargeId, intentId } = paid.other;
+      const hand = provider.dashboard("hand", 1, 10_000, paid.other);
+      clock(2);
+      await webhook(paid, [hand], paid.other);
+      const b = await db.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: CHARGED,
+        idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId), nextRetryAt: null, createdAt: new Date(seconds(9) * 1000),
+      } });
+      clock(10);
+      await run(b); // sent; its notice to the officers has nobody to go to here, so the run itself is tried again
+      expect([provider.asked.length, provider.out()]).toEqual([1, CHARGED]);
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: hand.id } })).toBe(0);
+    });
+
     it.each(["failed", "canceled"] as const)("Stripe %s the $50.00 before anyone answers: the held row says so, still shows the $80.00, and is sent in full once retried", async (status) => {
       const { paid, provider, hand, b } = await byHandFirst(5_000);
       clock(11);

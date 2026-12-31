@@ -5599,13 +5599,13 @@ Officers are told of automatic answers, can undo them (#5535).
   marker migration (`cardRefundUnexplainedCutoffSeconds`), nor, for a
   cancellation's refund, one recorded before it.
 - **Cover** is one Stripe lists that counts, not answered "paid none", and
-  marked or placed on nothing, this row, a row bank-closed before it
-  was recorded, or one being sent now.
+  marked or placed on nothing, this row, one bank-closed before it
+  was recorded, or one being sent.
 - **It pays first any debt it could have been for still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
   owes, or once closed what the close omitted.
-- **If any payment refund fails, a held row still owed says so, and
+- **If any refund fails, a row held as covered and still owed says so, and
   officers are told**.
 - The preflight first records the payment's other charges. One it cannot
   list sends nothing; a missing one stops the row.
@@ -5702,24 +5702,25 @@ Officers are told of automatic answers, can undo them (#5535).
 **Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
 
 - **An officer's answer about a hand-made Stripe refund settles every card refund
-  held on it** (owner, 27-28 Dec 2026): the named debt with any
-  carried balance, then others once, oldest first (`planAnswer`).
-- **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
-  the slice is cut (`cutFrom`) and the rest sent, keyed by its cents.
+  held on it** (owner, 27-28 Dec 2026): the named debt with its
+  balance, then others once, oldest first (`planAnswer`).
+- **None fall (goodwill):** sent whole, old key, even beside a failed refund if
+  `stoppedOnlyToAsk`. **All:** closed. **Part:** the slice is cut (`cutFrom`),
+  the rest sent, keyed by its cents.
 - **It waits** for other answers. No bank close while a repayment awaits marking or
-  answering pays more there; else it warns once per cent, and omitted cents
-  use that refund.
+  answering pays more; else it warns once per cent, and omitted cents
+  use it.
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill by amount only
   what the row's known refunds leave unpaid (`slicesClosedToOthers`).
-- **A debt raised after the refund** is named only while held on it.
+- **A debt raised after the refund** is named only while held on it, or after
+  an Undo.
 - **A refund closed debts used up** can't be named for one still owing.
-- **One refund of all a raised row owes** on its charge pays every debt.
+- **One refund of all a raised row owes** pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** 30 minutes after the runner last had the row; if the whole
-  went, none is sent.
-- **Stripe is read first.** Unreadable, a sending answer records nothing.
+- **A rest waits** 30 minutes from the runner's last try; none if the whole went.
+- **Stripe is read first.** Unreadable, no sending answer is recorded.
   A row that can't be retried stays held; none closes with its rest unsent.
 - **The rest** is in totals, history, email, Xero.
 - **Undo** puts the slice back whole unless its rest may have gone

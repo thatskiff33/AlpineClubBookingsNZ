@@ -28,6 +28,7 @@ import { closedAfterHold, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexp
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
+import logger from "@/lib/logger";
 import {
   AnotherRefundSizesSupersededRowError,
   AppRefundBeforeResendError,
@@ -594,6 +595,46 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       expect(dashboardAnswerTable.create).not.toHaveBeenCalled();
     });
 
+    it("is not held on one the app never tied to a card payment: it counts nowhere, and there is no charge to ask about", async () => {
+      evidence([ownRow()], [{ ...byHand("re_hand"), paymentTransactionId: null }]);
+      await expect(checkCardRefundResend(args)).resolves.toEqual(args.plan);
+      expect(dashboardAnswerTable.create).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: asks too about a hand-made one that came to more than its debt, which holds the row beside it", async () => {
+      evidence([paidTwice, ownRow()], [recorded("re_marked"), recorded("re_twice"), byHand("re_hand")]);
+      lists({ pi_test: [refund({ id: "re_hand", amount: 2_500, created: made })], pi_other: [onOther("re_marked"), onOther("re_twice")] });
+      const { message } = await failure(both);
+      expect(heldOnRefundsBeyondDebts(message)).toBe(true);
+      expect(dashboardAnswerTable.create.mock.calls.map(([{ data }]) => data.stripeRefundId).sort()).toEqual(["re_hand", "re_twice"]);
+    });
+
+    it("MUTATION: with what an officer has already said another repaid taken off, says only this one is waited for and what each answer sends", async () => {
+      evidence([ownRow()], [byHand("re_said", 1_000), byHand("re_hand")]);
+      lists({ pi_test: [refund({ id: "re_said", amount: 1_000, created: made }), refund({ id: "re_hand", amount: 2_500, created: made })] });
+      const said = [{ stripeRefundId: "re_said", answered: true, source: "officer", paymentRecoveryOperationId: "operation-test", sliceIndex: null }];
+      paymentFindUnique.mockResolvedValue({ ...(await paymentFindUnique()), dashboardRefundAnswers: said });
+      const { message } = await failure();
+      expect([refundsToCheckIn(message).sort(), heldOnUnexplainedRefund(message), heldOnRefundsBeyondDebts(message)]).toEqual([["re_hand", "re_said"], true, false]);
+      expect(message).not.toContain("Stripe refund re_said is");
+      expect(message).toContain("the member may still be owed $30.00");
+      expect(message).toContain("If it was goodwill, the app then sends $30.00. If it repaid this card refund, the app sends only the $5.00 left.");
+    });
+
+    it("MUTATION: names what a row that stores no plan would send, from its charge's ledger", async () => {
+      const superseded = ownRow({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentId: "payment-test", paymentTransactionId: "transaction-test", paymentTransaction: { id: "transaction-test", paymentId: "payment-test", amountCents: 4_000, refundedAmountCents: 1_000 } });
+      evidence([superseded], [byHand("re_hand")]);
+      expect((await failure({ ...args, operation: { ...args.operation, allocationPlan: null as never } })).message).toContain("the member may still be owed $30.00");
+    });
+
+    it("MUTATION: on one that re-sends a refund Stripe failed, says who to ask where it was repaid, and promises no part of it", async () => {
+      const plan = [{ paymentTransactionId: "transaction-test", amountCents: 4_000, failedRefundIds: ["re_failed"] }];
+      evidence([ownRow({ allocationPlan: plan })], [byHand("re_hand")]);
+      const { message } = await failure({ ...args, plan });
+      expect(message).toContain("If it was goodwill, the app then sends $40.00. If it repaid this card refund, the app can't record that here, because this one re-sends a refund Stripe failed: pay nothing more, and tell whoever looks after the site.");
+      expect(message).not.toContain("$15.00");
+    });
+
     it("says nothing is sent where it repaid all of this one", async () => {
       evidence([ownRow()], [byHand("re_hand", 4_000)]);
       expect((await failure()).message).toContain("If it repaid this card refund, the app sends nothing and closes it.");
@@ -619,8 +660,11 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       finished(made);
       expect(await failure()).toBeInstanceOf(RefundsBeyondDebtsBeforeResendError);
       // The marker never finished here: none can be shown to be new.
+      const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);
       migrationHistory.mockResolvedValueOnce([{ present: true }]).mockResolvedValueOnce([]);
       await expect(checkCardRefundResend(args)).resolves.toEqual(args.plan);
+      expect(logged).toHaveBeenCalledExactlyOnceWith({ migration: "20270115150000_card_refund_unexplained_hold_cutoff" }, expect.stringContaining("no card refund is held"));
+      logged.mockRestore();
     });
   });
 

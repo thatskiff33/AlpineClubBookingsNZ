@@ -501,6 +501,10 @@ export function refundsBeyondDebtsOn({
     madeOutsideApp({ metadata: listed.get(refund.stripeRefundId)?.metadata ?? null }) && !namedDebts.has(refund.stripeRefundId) &&
     madeSinceUnexplainedCutoff(refund, unexplainedSinceSeconds) && !(decidedBy !== null && refund.createdAt < decidedBy);
 
+  /** What refunds have already taken off what the runner sends for a row it sizes on its charge's ledger: no answer about one of them changes that. */
+  const self = rows.find((row) => row.id === operationId);
+  let takenOnLedger = self ? self.amountCents - (unsentOnLedger.get(operationId) ?? self.amountCents) : 0;
+
   /** What each unpaid slice still has room for, shared by every refund that could have been made for it. */
   const room = new Map<string, number>();
   const spare = new Map<string, number>();
@@ -523,6 +527,10 @@ export function refundsBeyondDebtsOn({
     if (!named && ends.length === 0) {
       // Counted toward a row by its charge alone, it is that row's progress.
       if ((on && !paidLate) || !nobodyCanExplain(refund)) continue;
+      if (refund.paymentTransactionId === self?.paymentTransactionId && refund.amountCents <= takenOnLedger) {
+        takenOnLedger -= refund.amountCents;
+        continue;
+      }
       withNoReason.add(id);
     }
     // What a bank close counted it as paying it did pay there, and the bank did not.

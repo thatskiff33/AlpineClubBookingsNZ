@@ -6,6 +6,8 @@ import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-r
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
+import { resendsAnyFailure } from "@/lib/card-refund-answer-plan";
+import { heldOnBy, type HeldOn } from "@/lib/card-refund-held-on";
 import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence, unexplainedRefundHoldMessage, unexplainedRefundsToo, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
@@ -86,17 +88,6 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
  */
 export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundBeforeResendError {}
 
-/** The refunds a row is held on by its payment's debts taken together. */
-export interface HeldOn {
-  on: readonly string[];
-  /** Those nobody can explain: an officer says what each was for. */
-  unexplained: readonly string[];
-  /** Whether others hold it for coming to more than their debts, which no answer about the unexplained ones settles. */
-  beyondDebts: boolean;
-  /** What the app would send had they repaid none of it. */
-  owedCents: number;
-}
-
 /**
  * `INV-SSOT`: that hold, for the runner and for an officer's answer that leaves the row held, on a hold's own transaction: its words, and an
  * open question about each refund made by hand that nobody was asked about, so none is held on without one. A hold for refunds that came to
@@ -105,14 +96,14 @@ export interface HeldOn {
  */
 export async function holdOnRefundsBeyondDebts(
   tx: Prisma.TransactionClient,
-  { on, unexplained, beyondDebts, owedCents }: HeldOn,
+  { on, unexplained, beyondDebts, owedCents, resendsFailure }: HeldOn,
   { payment, listed, words }: { payment: Pick<DebtsTakenTogether["payment"], "id" | "refunds">; listed: readonly Pick<Stripe.Refund, "id" | "metadata">[]; words: HoldWords },
 ): Promise<RefundsBeyondDebtsBeforeResendError> {
   const byHand = listed.filter((refund) => on.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id);
   await askAboutHandMadeRefunds(tx, payment, byHand);
   const asked = payment.refunds.filter((refund) => unexplained.includes(refund.stripeRefundId)).map((refund) => ({ stripeRefundId: refund.stripeRefundId, amountCents: refund.amountCents, madeAt: stripeMadeAt(refund) }));
   const message = asked.length > 0 && !beyondDebts
-    ? unexplainedRefundHoldMessage(asked, owedCents, words)
+    ? unexplainedRefundHoldMessage(asked, { owedCents, resendsFailure }, words)
     : countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, byHand, asked.length > 0 ? unexplainedRefundsToo(asked, words) : "");
   return new RefundsBeyondDebtsBeforeResendError([...on], message);
 }
@@ -310,10 +301,13 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const debts = await readDebtsTakenTogether(tx, operation);
     if (!debts) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
-    const { cents, unexplained } = refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) });
-    if (cents.size === 0) return null;
-    const owedCents = plan ? refundSliceCents(plan.filter(isUnmadeSlice)) : (debts.unsentOnLedger.get(operation.id) ?? 0);
-    const hold = await holdOnRefundsBeyondDebts(tx, { on: [...cents.keys()], unexplained: [...unexplained], beyondDebts: unexplained.size < cents.size, owedCents }, { payment: debts.payment, listed, words });
+    const falls = refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) });
+    if (falls.cents.size === 0) return null;
+    const row = debts.payment.recoveryOperations.find((each) => each.id === operation.id);
+    if (!row) throw new Error(CLAIM_CHANGED);
+    const sendsCents = plan ? refundSliceCents(plan.filter(isUnmadeSlice)) : (debts.unsentOnLedger.get(row.id) ?? row.amountCents);
+    const heldOn = heldOnBy(falls, debts.payment.dashboardRefundAnswers, { sendsCents, resendsFailure: resendsAnyFailure(row, plan) });
+    const hold = await holdOnRefundsBeyondDebts(tx, heldOn, { payment: debts.payment, listed, words });
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);

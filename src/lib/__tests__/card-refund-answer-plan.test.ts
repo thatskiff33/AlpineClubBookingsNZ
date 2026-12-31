@@ -357,6 +357,18 @@ describe("what is refused", () => {
     expect(answer([held("A", 20, ["re_x"])], [X], "A")).toMatchObject({ rows: [{ operationId: "A", kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }] });
   });
 
+  it("MUTATION: an answer undone since may be given again, of the row the debt is owed on now or of the first one, though both are newer than the refund (ALP-1242)", () => {
+    const first = row("A", 20, { status: "SUCCEEDED", succeededAt: at(21), allocationPlan: plan(slice(OWED, { owedAgain: true })) });
+    const again = row("A2", 22, { status: "PENDING", idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("ans-1"), allocationPlan: plan(slice(OWED, { undoneRefundId: "re_x", owedSince: at(20).toISOString() })) });
+    const carriedTo = new Map([["A", [again]]]);
+    for (const debt of ["A2", "A"]) {
+      const settled = answer([first, again], [refund("re_x", 10_000)], debt, { answers: [asked("re_x")], carriedTo });
+      expect(settled).toMatchObject({ rows: [{ operationId: "A2", plan: [{ madeRefundId: "re_x" }], sendCents: 0 }] });
+    }
+    // Another refund older than the debt is still none of its.
+    expect(answer([first, again], [refund("re_y", 10_000), X], "A2", { about: "re_y", carriedTo })).toEqual({ refusal: "made-before-debt" });
+  });
+
   it("MUTATION: an answer already standing is given again for a card refund held since on what that refund has left, its own debt on hold no more", () => {
     // $100.00 by hand first; A took its $80.00 and closed; B is held on the other $20.00.
     const hundred = refund("re_x", 10_000);

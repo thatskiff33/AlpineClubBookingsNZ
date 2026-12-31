@@ -132,9 +132,9 @@ export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnL
   return `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.${rest} This card refund still reads as owed. An officer may have paid it already, so it is not asked for again automatically. ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
 }
 
-/** ALP-1242: it still waits for an officer's answer, about the refunds its words said were made by hand: beside another hold, only that sentence tells which. */
+/** ALP-1242: it still waits for an officer's answer, about the refunds its words said were made by hand: the row can now name refunds of the app's own beside them. */
 const whyUnexplained = (before: string | null) =>
-  ` Why it was held before: ${UNEXPLAINED_REFUND_HOLD_REASON}${heldOnAppRefund(before) || heldOnRefundsBeyondDebts(before) ? madeOutsideAppSentence(handMadeRefundsToCheckIn(before)) : ""}`;
+  ` Why it was held before: ${UNEXPLAINED_REFUND_HOLD_REASON}${madeOutsideAppSentence(handMadeRefundsToCheckIn(before))}`;
 
 /**
  * What a rewrite keeps of the words before it: the hold on the app's own refund, or on the payment's debts taken together, by which `paidAnotherWayRefusal` tells an

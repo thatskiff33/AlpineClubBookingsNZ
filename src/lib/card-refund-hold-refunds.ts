@@ -48,13 +48,16 @@ const ANSWER_FIRST = "Do not pay the member another way before you answer. The a
 
 /**
  * What that hold says after the refunds to check: which refund, what is waiting, and what each answer sends. `owedCents`: what the app would
- * send if nothing had been repaid. One refund answered already can be named beside those asked about.
+ * send if nothing had been repaid. One refund answered already can be named beside those asked about. `resendsFailure`: the app cannot record
+ * that they repaid a card refund that re-sends one Stripe failed, so it says who to ask, not what would be sent.
  */
-export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], owedCents: number, words: HoldWords): string {
+export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], { owedCents, resendsFailure }: { owedCents: number; resendsFailure: boolean }, words: HoldWords): string {
   const left = Math.max(0, owedCents - refunds.reduce((sum, { amountCents }) => sum + amountCents, 0));
   const [goodwill, repaid, wait] = refunds.length === 1 ? ["If it was goodwill", "If it repaid this card refund", ""]
     : ["If they were all goodwill", "If they all repaid this card refund", " Nothing is sent until every one has an answer."];
-  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing, and the member may still be owed ${words.money(owedCents)}. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, the app then sends ${words.money(owedCents)}. ${repaid}, the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}.${wait} ${ANSWER_FIRST}`;
+  const outcome = resendsFailure ? "the app can't record that here, because this one re-sends a refund Stripe failed: pay nothing more, and tell whoever looks after the site"
+    : `the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}`;
+  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing, and the member may still be owed ${words.money(owedCents)}. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, the app then sends ${words.money(owedCents)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
 }
 
 /** What it adds to a hold for the payment's debts taken together, whose own advice stands: an answer alone may not settle that row. */
@@ -80,10 +83,13 @@ function idsListedAfter(words: string, text: string): string[] {
 /** The same, only where the text begins with those words. */
 const idsListedFirst = (words: string, text: string | null): string[] => (text?.startsWith(words) ? idsListedAfter(words, text) : []);
 
-/** Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts taken together, says which it did not make. */
+/**
+ * Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts
+ * taken together, says which it did not make, and so do the words any hold on a hand-made refund is given once another refund fails.
+ */
 export function handMadeRefundsToCheckIn(lastError: string | null): string[] {
   const named = refundsToCheckIn(lastError);
-  if (!heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError)) return named;
+  if (!heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError) && !lastError?.includes(MADE_OUTSIDE_APP)) return named;
   const outside = idsListedAfter(MADE_OUTSIDE_APP, lastError!);
   return named.filter((id) => outside.includes(id));
 }
@@ -139,6 +145,13 @@ export function heldOnRefundsBeyondDebts(lastError: string | null): boolean {
 export function heldOnUnexplainedRefund(lastError: string | null): boolean {
   return lastError?.includes(UNEXPLAINED_REFUND_HOLD_REASON) ?? false;
 }
+
+/**
+ * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner
+ * had the row, unlike one born dead). Once nothing is left to ask, it sends as it would have (owner, 27 Dec 2026, #5535).
+ */
+export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
+  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError);
 
 /** The refunds such a row asks about, as its words name them; an answer or a failure since is the caller's to read. */
 export const unexplainedRefundsIn = (lastError: string | null): string[] => (heldOnUnexplainedRefund(lastError) ? handMadeRefundsToCheckIn(lastError) : []);

@@ -148,6 +148,17 @@ describe("which refunds hold a debt that others of the payment already cover", (
 });
 
 describe("a refund made by hand that nobody can explain (ALP-1242)", () => {
+  it("MUTATION: does not hold a row sized on its charge's ledger where that ledger has already taken it off, once for each; one on another charge, or more than was taken, does", () => {
+    const planless = row("S", 9, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", amountCents: 60_000 });
+    const hand = (id: string, over: Partial<Refund> = {}) => refund(id, 3, { amountCents: 10_000, ...over });
+    const held = (refunds: Refund[], sends: number) => holding([planless], refunds, { planless: true, unsentOnLedger: new Map([["S", sends]]) });
+    expect(held([hand("re_1")], 50_000)).toEqual([]);
+    expect(held([hand("re_1"), hand("re_2")], 40_000)).toEqual([]);
+    expect(held([hand("re_1"), hand("re_2")], 50_000)).toEqual(["re_2"]);
+    expect(held([hand("re_1", { paymentTransactionId: "txn-2" })], 50_000)).toEqual(["re_1"]);
+    expect(held([hand("re_1")], 60_000)).toEqual(["re_1"]);
+  });
+
   /** 25.00 by hand before B's 40.00 was raised: it fits nothing. */
   const U = refund("re_u", 5, { amountCents: 2_500 });
   const cancelKey = buildBookingCancellationRefundIdempotencyKey("b-1");
