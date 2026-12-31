@@ -11364,6 +11364,30 @@ against the matrix. No advisory key is added, and no order changes
   after the commit by the marker's own claim, one conditional write and no lock
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
+- **The same settle, beside a refund only its Xero note records** (ALP-1245,
+  `INV-PAY-192`). No key, order or row lock is added. Under the locks above
+  `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
+  completed and open tasks, its card refunds and its edits' notes, all plainly. An undo of
+  a retirement, a hand-back's close, an answer recorded by hand and a cancel hold
+  `lock(1)`; a void of the payment's refund note, and the record of a note the app
+  has just made, take the `Payment` row. Each is seen whole or not at all. Other
+  link writes take neither: an inbound reading of a live note, a completion
+  written again, the nightly link cleanup. One can switch a link on or off beside
+  the settle, so the reader counts a note it knows by id from its first read only, and a link
+  that is off without a void is a doubt, never dropped. One that commits just
+  after the read is missed as if the settle had finished first; a task raised by
+  then is not re-sized, and only the next transfer counts it. The settle may write the notice
+  marker as well as a task, in the same transaction; two deliveries queue on
+  `lock(1)` and the second finds the first's. It reads the refund notes of other
+  payments on the invoice too (`cashOfOtherBookings`), whose `Payment` rows it does
+  not hold: a void there is one link write, seen or not.
+  While a deploy runs both versions, or after a rollback, an old server does not
+  know the marker's third reason. It takes such a notice for `INV-PAY-184`'s, so
+  it raises no task for that payment and tells the officers of the cash instead.
+  If it sends the notice, the email says no task was raised and gives the cash
+  above the receipts. Its readers of a booking's CANCELLED events do not leave
+  the new reason out until the new version answers. An old server's own later
+  task, sized without the refund, stands and is not re-sized.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

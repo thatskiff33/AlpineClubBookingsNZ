@@ -116,6 +116,8 @@ vi.mock("@/lib/email", () => ({
     mocks.sendBookingConfirmedEmail(...a),
 }));
 
+// No refund here is known only from its Xero note (ALP-1245).
+vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: 0, doubt: null }) }));
 vi.mock("@/lib/alert-cooldown", () => ({
   claimAlertCooldown: (...a: unknown[]) => mocks.claimAlertCooldown(...a),
 }));
