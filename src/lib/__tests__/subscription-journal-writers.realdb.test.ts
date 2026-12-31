@@ -447,6 +447,26 @@ const censusOf = async (chargeIds: string[]) => {
     }
     expect(await collected(chargeId)).toBe(0);
     expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["PART_MARKED_FAMILY", 30_000]] });
+    // The journal says who took it back, and why: an officer's exclusion is theirs, a void is Xero's.
+    const reversal = await db.memberMoneyEvent.findFirstOrThrow({ where: { journal: { reverses: { event: { eventKey: memberMoneyEventKeys.subscriptionManualReceipt(chargeId) } } } } });
+    expect([reversal.origin, reversal.actorMemberId]).toEqual(action === "exclude" ? ["OFFICER", officer] : ["XERO", null]);
+  });
+
+  it("cash held on a closed family bill stays held when one of them later reads unpaid", async () => {
+    const { b, bRow, chargeId } = await partPaidFamily({ appOnly: true });
+    const invoiceId = randomUUID();
+    await db.memberSubscription.update({ where: { id: bRow }, data: { status: "PAID", xeroInvoiceId: invoiceId } });
+    expect(await settleRest(chargeId, bRow)).toBe(30_000);
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await doors.lockSubscriptionCharges(tx, [chargeId]);
+      await doors.closeSubscriptionCharge(tx, journal, { chargeId });
+    });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "NOT_REQUIRED" } });
+    await db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId }, data: { releasedAt: new Date() } });
+    await sync.releaseVoidedSubscriptionInvoice({ memberId: b, subscriptionId: bRow, seasonYear: SEASON, voidedInvoiceId: invoiceId });
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["CASH_HELD", 30_000]] });
   });
 
   it("names a stranded family mark when only the other member is billed again", async () => {
@@ -456,6 +476,20 @@ const censusOf = async (chargeIds: string[]) => {
     await (await bill([b]))();
     expect(await live(chargeId)).toBe(0);
     expect(await censusOf([chargeId])).toEqual({ faults: [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 30_000]], information: [] });
+  });
+
+  it("a mark recorded on a later bill is not called lost on the voided one that bill replaced", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const old = await chargeOf(sam);
+    await voidInvoice(old, sam, await invoice(old.chargeId));
+    await (await bill([sam]))();
+    const { chargeId, subscriptionId } = await chargeOf(sam);
+    await mark(subscriptionId, "paid");
+    await db.xeroSyncOperation.updateMany({ where: { localId: chargeId }, data: { status: "SUCCEEDED" } });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "CONFLICT", lastErrorCode: "SUBSCRIPTION_ALREADY_PAID" } });
+    await close.closeAlreadyPaidSubscriptionCharge({ chargeId, reason: "cash", actorMemberId: officer });
+    expect(await censusOf([old.chargeId, chargeId])).toEqual({ faults: [], information: [["CASH_HELD", 11_500]] });
   });
 
   it("a member marked paid again after a close has the cash recorded as held", async () => {
@@ -483,16 +517,16 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await balance(sam), await collected((await chargeOf(sam)).chargeId)]).toEqual([0, 11_500]);
   });
 
-  it("a confirm refuses if the cancellation it waited behind commits", async () => {
+  it("a confirm waits for a cancellation that is committing, whoever the bill is addressed to, and then refuses", async () => {
     const sam = await payingMember();
     await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
     const confirm = await bill([sam]);
     let confirmed: Promise<unknown> | undefined;
     await db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE`;
+      // All an approval holds between its second look at the bill and its hosting check: too weak to stop a charge that names Sam.
+      await tx.member.update({ where: { id: sam }, data: { cancelledAt: DECISION } });
       confirmed = confirm().catch((error: unknown) => error);
       await untilBlockedBy(db, [await backendPid(tx)]);
-      await tx.member.update({ where: { id: sam }, data: { cancelledAt: DECISION } });
     });
     expect(String(await confirmed)).toContain("Billing preview changed");
     expect(await balance(sam)).toBe(0);

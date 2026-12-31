@@ -388,10 +388,10 @@ export async function topUpSubscriptionManualReceipt(tx: Db, context: BookingJou
 }
 
 /** A hand-recorded payment was taken back, by an officer or because Xero now decides the subscription: its receipts and what they paid are reversed, on a closed charge too. Caller holds the charge row. */
-export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string }): Promise<boolean> {
+export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string; reason?: string }): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
   const receipts = (await receiptsOfCharges(tx, [input.chargeId])).filter((row) => row.kind === "manual");
-  const why = { origin: input.actorMemberId ? "OFFICER" as const : "XERO" as const, reason: input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand", actorMemberId: input.actorMemberId };
+  const why = { origin: input.actorMemberId ? "OFFICER" as const : "XERO" as const, reason: input.reason ?? (input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand"), actorMemberId: input.actorMemberId };
   for (const receipt of receipts) await reverseReceipt(tx, context, input.chargeId, receipt, why);
   if (receipts.length > 0) await applyHeldReceipts(tx, context, input.chargeId);
   return receipts.length > 0;

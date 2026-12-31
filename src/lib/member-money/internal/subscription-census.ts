@@ -23,6 +23,9 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
  * - `PAYMENT_ON_UNSETTLED_CHARGE`: a payment marked by hand still stands while a member it covers is not settled.
  * - `PAID_CHARGE_BILLED_AGAIN`: a new bill was not posted because the voided charge it replaces holds a payment.
  * - `REPLACED_CHARGE_STILL_OWED`: a voided charge stands beside the bill that replaced it, so the season is owed twice.
+ * - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a member is marked paid by hand on a voided family bill, and the rest of the
+ *   family was then billed again without them. The old bill is out of the books, so nothing records what they paid. How
+ *   much that was is not known (the mark carries no amount), so it is named here and never guessed at as held cash.
  * - `REVERSAL_DRIFT`: a charge closed as already paid is still owed, or a live one is reversed.
  * - `DELETED_PAYMENT_STANDS`: a receipt whose Xero payment is known to be deleted.
  * - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or operation.
@@ -51,7 +54,8 @@ const CHARGE_SELECT = {
   id: true, seasonYear: true, status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, chargedAmountCents: true, createdAt: true,
   coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: {
     status: true, manuallyMarkedPaidAt: true, member: { select: { cancelledAt: true } },
-    chargeCoverage: { where: { releasedAt: null }, select: { chargeId: true } },
+    // The newest charge to cover them: the one a mark made now is recorded on.
+    chargeCoverage: { orderBy: [{ charge: { createdAt: "desc" } }, { chargeId: "desc" }], take: 1, select: { chargeId: true } },
   } } } },
   ageUpAdjustment: { select: { xeroInvoiceStatus: true } },
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
@@ -168,7 +172,7 @@ function compareCharge(
   }
   if (charge.status === "VOIDED") {
     if (books.reversed && !books.receipts.some((receipt) => receipt.kind === "manual") &&
-      charge.coverage.some(({ subscription }) => subscription.manuallyMarkedPaidAt && !subscription.chargeCoverage.length)) {
+      charge.coverage.some(({ subscription }) => subscription.manuallyMarkedPaidAt && subscription.chargeCoverage[0]?.chargeId === charge.id)) {
       fault("MARK_WITHOUT_RECEIPT_AFTER_REBILL", charge.chargedAmountCents);
     }
     // A void releases its members, so all it covered say whether it was paid since.

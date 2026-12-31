@@ -31,9 +31,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // #4519: which receipts each reverses is proved on PostgreSQL; here, when the sync asks for it.
-const receiptMocks = vi.hoisted(() => ({ record: vi.fn(async (_input: unknown) => undefined), settle: vi.fn(async (..._args: unknown[]) => undefined) }));
+const receiptMocks = vi.hoisted(() => ({ record: vi.fn(async (_input: unknown) => undefined), settle: vi.fn(async (..._args: unknown[]) => undefined), unsettle: vi.fn(async (..._args: unknown[]) => undefined) }));
 vi.mock("@/lib/subscription-xero-receipts", async (importOriginal) => ({ ...(await importOriginal<object>()), recordSubscriptionInvoicePayments: receiptMocks.record }));
-vi.mock("@/lib/subscription-journal-postings", async (importOriginal) => ({ ...(await importOriginal<object>()), postManualSubscriptionReceiptWhenSettled: receiptMocks.settle }));
+vi.mock("@/lib/subscription-journal-postings", async (importOriginal) => ({ ...(await importOriginal<object>()), postManualSubscriptionReceiptWhenSettled: receiptMocks.settle, reverseUnsettledSubscriptionReceipts: receiptMocks.unsettle }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -346,6 +346,18 @@ describe("membership charge reconciliation", () => {
     mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-2", status: "PAID" });
     await checkMembershipStatus("family-member-2", 2026);
     expect(receiptMocks.settle).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { subscriptionId: "subscription-2", heldChargeIds: ["charge-1"], marking: false });
+  });
+
+  it.each<[string, () => void, () => { mock: { invocationCallOrder: number[] } }]>([
+    ["reads unpaid on an invoice", () => {}, () => mocks.subscriptionUpsert],
+    ["has no invoice in Xero any more", () => { mocks.getInvoice.mockResolvedValue({ body: { invoices: [] } }); }, () => mocks.subscriptionUpdateMany],
+    ["has their invoice voided", () => { mocks.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-family", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.VOIDED }] } }); }, () => mocks.subscriptionUpdateMany],
+  ])("asks whether a family's marked cash still stands once this member %s, holding the charges first (#4519)", async (_name, given, write) => {
+    given();
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.unsettle).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { heldChargeIds: ["charge-1"], actorMemberId: null });
+    expect(lockSubscriptionCharges.mock.invocationCallOrder[0]).toBeLessThan(write().mock.invocationCallOrder[0]!);
+    expect(write().mock.invocationCallOrder[0]).toBeLessThan(receiptMocks.unsettle.mock.invocationCallOrder[0]!);
   });
 
   it("preserves a manual mark-paid that lands mid-sync instead of blind-writing NOT_INVOICED (#1944)", async () => {

@@ -2576,6 +2576,13 @@ currency is told so.
   The new bill is not in the journal. Decide which one the member owes.
 - `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
   the bill that replaced it.
+- `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
+  paid by hand, and the rest were then billed again without them. The new bill took
+  the old one out of the journal, so nothing records what that member paid. The cents
+  shown are the old bill's, not the payment: the mark holds no amount. Find out what
+  they paid. If it was only their own share, use **Mark as unpaid** on their row, bill
+  them, then **Mark as paid (manual)**. With Xero on, billing them sends an invoice.
+  If they paid for the whole family, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero

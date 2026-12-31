@@ -511,9 +511,10 @@ async function writeXeroDerivedSubscriptionState(input: {
         }
       }
     }
-    // An exempt member may be the last of a family whose others were marked paid by hand.
+    // An exempt member may be the last of a family whose others were marked paid by
+    // hand. One who owes again takes that cash back out.
     if (existing && input.status === "NOT_REQUIRED") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: existing.id, heldChargeIds, marking: false });
-    else await reverseUnsettledSubscriptionReceipts(tx, journal, heldChargeIds);
+    else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds, actorMemberId: null });
     await enqueueHostingCoverageReevaluationForMember(
       input.memberId,
       tx,
@@ -906,7 +907,7 @@ export async function checkMembershipStatus(
         // Xero's answer replaces the mark, so the cash it recorded comes out too:
         // left in, Xero's own payment for the same money would be counted beside it.
         if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
-        else await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
+        else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
         // Paid on an invoice of their own, they may be the last of a family whose others were marked by hand.
         if (row.status === "PAID") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: row.id, heldChargeIds: chargeIds, marking: false });
         await enqueueHostingCoverageReevaluationForMember(
@@ -1015,9 +1016,10 @@ export async function checkMembershipStatus(
  *
  * Every write is status/link-guarded and keyed on the voided invoice id, so a
  * repeat sync run, a manual-mark-paid row (null xeroInvoiceId), or a concurrent
- * release is a no-op. #4519: it posts nothing to the money journal. A void is a
- * fact about a document, not a decision to let the member off, so the debt
- * stands until a new bill replaces it. Note the deliberate lockout-reading change: a voided
+ * release is a no-op. #4519: the void itself posts nothing to the money journal. It
+ * is a fact about a document, not a decision to let the member off, so the debt
+ * stands until a new bill replaces it. Cash marked by hand for a family comes back
+ * out when it was recorded because this invoice was paid. Note the deliberate lockout-reading change: a voided
  * invoice now reads as NOT_INVOICED (not locked out) rather than the pre-#2147
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
  * docs/guides/subscription-lockout.md. Exported for a realdb proof (#4110 F8).
@@ -1045,6 +1047,8 @@ export async function releaseVoidedSubscriptionInvoice(input: {
     : [];
   const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
+    // The charges first, as every other writer takes them: a family's marked cash
+    // may have posted because this invoice was paid.
     const chargeIds = input.subscriptionId ? await lockChargesCovering(tx, input.subscriptionId) : [];
     let coverageReleased = false;
     let chargeVoidedId: string | null = null;
@@ -1090,7 +1094,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
       });
       qualificationChanged = subscriptionUpdate.count > 0;
       if (qualificationChanged) {
-        await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
+        await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
         await enqueueHostingCoverageReevaluationForMember(
           input.memberId,
           tx,

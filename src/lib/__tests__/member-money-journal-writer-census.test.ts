@@ -331,6 +331,7 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/xero-membership-sync.ts",
   "src/lib/membership-cancellation-admin.ts",
   "src/lib/nomination.ts",
+  "src/lib/subscription-other-live-invoice.ts",
   "src/lib/subscription-age-up-billing.ts",
   // #4517 (M5b): the one-off heal of a cancelled booking's unreversed applied credit resolves the journal before each restore.
   "src/lib/orphaned-applied-credit-backfill.ts",

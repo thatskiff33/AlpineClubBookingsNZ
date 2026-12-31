@@ -22,8 +22,6 @@
  * (`INV-LOCK-001`..`003`, `docs/CONCURRENCY_AND_LOCKING.md`).
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { lockChargesCovering, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { Invoice, type XeroClient } from "xero-node";
 
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -32,9 +30,11 @@ import { createAuditLog } from "@/lib/audit";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { lockChargesCovering, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { callXeroApi } from "@/lib/xero-api-client";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 import { SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE } from "@/lib/xero-operation-error-codes";
@@ -223,10 +223,12 @@ export async function excludeOtherSubscriptionInvoice(
 ): Promise<boolean> {
   // `INV-LOCK-004`: the club's day is read before the transaction opens.
   const today = dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
+  // So is the journal's context (#4519).
   const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
     const row = await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId, seasonYear } }, select: { id: true } });
     if (!row) return { excluded: false, cleared: false };
+    // #4519: the charges before the row, as every other writer takes them. A family's marked cash may rest on this invoice.
     const chargeIds = await lockChargesCovering(tx, row.id);
     await lockSeasonRows(tx, [row.id]);
     const retired = await tx.xeroObjectLink.updateMany({
@@ -235,7 +237,7 @@ export async function excludeOtherSubscriptionInvoice(
     });
     if (retired.count === 0) return { excluded: false, cleared: false };
     const { count } = await tx.memberSubscription.updateMany({ where: { id: row.id, xeroInvoiceId: invoiceId }, data: UNINVOICED_SEASON_ROW });
-    if (count > 0) await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
+    if (count > 0) await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: officerId });
     await tx.xeroObjectLink.updateMany({
       where: { localModel: otherLink.localModel, localId: row.id, xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE", active: true },
       data: { active: false },

@@ -104,13 +104,21 @@ export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: 
   }
 }
 
-export async function reverseUnsettledSubscriptionReceipts(tx: Tx, journal: BookingJournalContext, heldChargeIds: readonly string[]): Promise<void> {
-  if (!heldChargeIds.length) return;
+/**
+ * R08 taken back when the reason for it goes. A family's marked cash posts once
+ * the rest are exempt or have paid elsewhere; when Xero or an officer then says one
+ * of them has not, the receipt is reversed and the bill is part marked again. Called
+ * after the season row is written, with the charges `lockChargesCovering` holds.
+ * What a closed charge holds stays held.
+ */
+export async function reverseUnsettledSubscriptionReceipts(tx: Tx, journal: BookingJournalContext, { heldChargeIds, actorMemberId }: { heldChargeIds: readonly string[]; actorMemberId: string | null }): Promise<void> {
+  if (heldChargeIds.length === 0) return;
   const charges = await tx.membershipSubscriptionCharge.findMany({
-    where: { id: { in: [...heldChargeIds] } }, select: SETTLING_CHARGE_SELECT,
+    where: { id: { in: [...heldChargeIds] } }, orderBy: { id: "asc" }, select: SETTLING_CHARGE_SELECT,
   });
-  const unsettled = charges.filter((charge) => !isChargeClosedAsAlreadyPaid(charge) && !marksThatSettle(charge));
-  await reverseManualSubscriptionReceipts(tx, journal, { chargeIds: unsettled.map((charge) => charge.id), actorMemberId: null });
+  for (const { id: chargeId } of charges.filter((charge) => !isChargeClosedAsAlreadyPaid(charge) && !marksThatSettle(charge))) {
+    await reverseSubscriptionManualReceipt(tx, journal, { chargeId, actorMemberId, reason: "Someone this bill covers no longer reads as paid" });
+  }
 }
 
 const SETTLING_CHARGE_SELECT = {

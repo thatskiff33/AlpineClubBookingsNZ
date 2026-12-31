@@ -4540,10 +4540,20 @@ mispricing a booking.
   `MemberSubscription` rows, after the charges, held only until the commit that
   follows. The hosting check's `Member` lock is `NOWAIT`, so a mark never waits for
   the confirm while holding a row the confirm wants.
-- **What Xero says of one family member.** A sync that writes `NOT_REQUIRED`, or
-  `PAID` on an invoice of their own, takes the charges covering them first
-  (`lockChargesCovering`), as a mark does: it may be the last settlement a
-  family's marked cash waits for.
+- **A cancellation approved while a confirm runs.** After the season rows, the same
+  claim takes the billed `Member` rows in one statement, `WHERE "cancelledAt" IS NULL
+  ORDER BY "id" FOR SHARE`, and refuses unless it holds every one. `SHARE`, because
+  the approval's own update takes only `NO KEY UPDATE`, which the charge's foreign key
+  check does not wait for and which names only its recipient. A confirm behind the
+  approval waits, then reads what it saved and refuses; an approval behind the
+  confirm waits at its update, and its second look finds the charge. An
+  approval never waits for a season row the confirm bills, so the two cannot deadlock. A member merge still
+  can, as the billing row above says.
+- **What Xero says of one family member.** Every sync write of a season row, a void
+  release and an officer's exclusion of another invoice (`INV-MONEY-059`) take the
+  charges covering it first (`lockChargesCovering`), as a mark does. The answer can be
+  the last settlement a family's marked cash waits for, or can take that settlement
+  away, which reverses the receipt under the same rows.
 - **A cancellation asks twice.** Whether it lets off an app-only charge decides
   `lock(1)` before the transaction. Without it, the approval asks again beside its
   own writes and refuses with a retry if the answer changed.
@@ -14036,8 +14046,8 @@ follows a charge's invoice by id or by its immutable reference before the worker
 
 It adds no advisory key (`INV-LOCK-001`); neither transaction takes one. The
 order is charge, `MemberSubscription` rows, `XeroObjectLink` rows, then the new
-`XeroSyncOperation` row (`INV-LOCK-002`). The check holds no charge row and
-starts at the season row. The rows are locked in id order,
+`XeroSyncOperation` row (`INV-LOCK-002`). The check takes the covering charges
+first (`lockChargesCovering`, #4519). The rows are locked in id order,
 `SELECT 1 ... ORDER BY "id" FOR NO KEY UPDATE`, the strength their own update
 takes, and read again under the lock. So nothing can put another invoice on a
 row between that read and the move, and the two writers cannot both look for the
@@ -14050,7 +14060,7 @@ One linked after that read was not asked about, so it counts as live. A worker
 whose charge claim is lost records nothing: the claim comes first.
 
 Counterparts (`INV-LOCK-003`). A void release (`releaseVoidedSubscriptionInvoice`)
-takes coverage, charge, season row, then links, and now retires the voided
+takes the covering charges (#4519), coverage, season row, then links, and now retires the voided
 invoice under both roles. In the same statement it clears a row naming an other
 invoice already retired for that row, read before the transaction opens, because
 a retired one never returns. `retireVoidedOtherInvoices`, called by the scheduled
@@ -14062,7 +14072,8 @@ write these rows as before. The family hold reads the links with no lock, under
 the confirm's season key, as it reads the rows. Confirm also checks each covered
 row for an active other link just before adding it. A contact change or a member
 merge writes nothing here and releases nothing. An officer's exclusion
-(`excludeOtherSubscriptionInvoice`) locks the season row the same way, claims
+(`excludeOtherSubscriptionInvoice`) takes the covering charges (#4519), locks the
+season row the same way, claims
 the one active link by row and invoice, and only if it won takes the row off
 that invoice, writes the audit entry and queues the hosting review, in that
 order. No advisory key. Without the row lock it would hold the link while it

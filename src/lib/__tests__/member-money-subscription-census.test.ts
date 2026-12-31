@@ -8,7 +8,7 @@ import { memberMoneyEventKeys, readSubscriptionCensus } from "@/lib/member-money
  * and the queries, are proved in `subscription-journal-writers.realdb.test.ts`.
  */
 const SINCE = new Date("2026-06-01T00:00:00Z");
-type Row = { subscriptionId?: string; released?: boolean; status?: string; hand?: boolean; left?: boolean };
+type Row = { subscriptionId?: string; released?: boolean; status?: string; hand?: boolean; left?: boolean; newestCharge?: string };
 interface Case {
   charge?: { id?: string; status?: string; cents?: number; createdAt?: Date; appOnly?: boolean; xeroInvoiceId?: string | null; covered?: Row[] };
   /** What R18 posted, or null for none. */
@@ -31,7 +31,7 @@ async function census(input: Case) {
     id, seasonYear: 2026, status: input.charge?.status ?? "QUEUED", billingBasis: "PER_MEMBER", appOnly: input.charge?.appOnly ?? false,
     xeroInvoiceId: input.charge?.xeroInvoiceId ?? null, chargedAmountCents: cents, createdAt: input.charge?.createdAt ?? new Date("2026-07-01T00:00:00Z"), ageUpAdjustment: null,
     coverage: covered.map((row, index) => ({ subscriptionId: row.subscriptionId ?? `s${index}`, releasedAt: row.released ? SINCE : null,
-      subscription: { status: row.status ?? "NOT_INVOICED", manuallyMarkedPaidAt: row.hand ? SINCE : null, member: { cancelledAt: row.left ? SINCE : null } } })),
+      subscription: { status: row.status ?? "NOT_INVOICED", manuallyMarkedPaidAt: row.hand ? SINCE : null, member: { cancelledAt: row.left ? SINCE : null }, chargeCoverage: [{ chargeId: row.newestCharge ?? id }] } })),
   };
   const event = (chargeId: string, face: number, over = {}) => ({ eventKey: memberMoneyEventKeys.subscriptionCharge(chargeId), kind: "CHARGE", sourceIdentity: chargeId,
     journal: { reversedBy: null, obligations: [{ faceCents: face }] }, ...over });
@@ -81,9 +81,16 @@ describe("the subscription census (#4519)", () => {
     ["a replaced charge still in the books", { voidedLive: 11_500 }, [["REPLACED_CHARGE_STILL_OWED", 11_500]]],
     ["a live charge that was reversed", { reversed: true, live: 0 }, [["REVERSAL_DRIFT", 11_500]]],
     ["a charge closed as paid and still owed", { charge: { status: "NOT_REQUIRED", covered: [{ status: "PAID", released: true }] } }, [["REVERSAL_DRIFT", 11_500]]],
+    ["a mark no bill records, once the rest of its family was billed again", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, reversed: true, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
     ["an app-only charge with an invoice", { charge: { appOnly: true, xeroInvoiceId: "x" } }, [["APP_ONLY_CHARGE_IN_XERO", 11_500]]],
   ])("names %s", async (_name, input, faults) => {
     expect((await census(input)).faults).toEqual(faults);
+  });
+
+  it("leaves a replaced bill alone when the mark belongs to a later one, or its cash is still recorded here", async () => {
+    const replaced = (covered: Row): Case => ({ charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true, ...covered }] }, reversed: true, live: 0 });
+    expect((await census(replaced({ newestCharge: "later" }))).faults).toEqual(none);
+    expect((await census({ ...replaced({}), receipts: [{ kind: "manual", cents: 11_500, applied: 0 }] })).faults).toEqual(none);
   });
 
   it.each<[string, Case, unknown[]]>([
@@ -91,6 +98,7 @@ describe("the subscription census (#4519)", () => {
     ["a family only part marked", { charge: { covered: [{ status: "PAID", hand: true }, {}] } }, [["PART_MARKED_FAMILY", 11_500]]],
     ["an app-only bill after everyone it covers has left", { charge: { appOnly: true, covered: [{ left: true }] } }, [["NOBODY_LEFT_TO_PAY", 11_500]]],
     ["a voided debt nobody has billed again", { charge: { status: "VOIDED", covered: [{ released: true }] } }, [["VOIDED_DEBT_STANDS", 11_500]]],
+    ["a voided family debt part marked, while its bill is still in the books", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true }] } }, [["VOIDED_DEBT_STANDS", 11_500]]],
   ])("lists %s without calling it a fault", async (_name, input, information) => {
     expect(await census(input)).toEqual({ faults: none, information });
   });

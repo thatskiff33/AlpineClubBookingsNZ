@@ -1538,7 +1538,9 @@ What settles or reduces a subscription charge (#4519, Ledger M7).
 - **Hand cash (R08)** posts the unpaid amount once every member covered is settled,
   one at least by hand; one Xero paid on this bill's invoice does not count. With
   no live charge it pays the voided one still in the books. Unmarking, or a sync
-  that clears the mark, reverses it.
+  that clears the mark, reverses it. So does a void, a check or an officer's
+  exclusion that leaves someone covered unpaid. A mark whose voided bill was replaced
+  by one that leaves them out has no receipt: the census names it.
 - **After a reversal**, the open charge's own held receipts pay it, then a
   standing hand mark is topped up. Never another charge's cash.
 - **Closing as already paid** posts no cash: it reverses R18 exactly. Cash

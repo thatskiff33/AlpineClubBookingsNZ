@@ -1,4 +1,4 @@
-import type { Prisma, SubscriptionStatus } from "@prisma/client";
+import { Prisma, type SubscriptionStatus } from "@prisma/client";
 
 /**
  * A season row billing must not charge: already PAID, or already on a Xero
@@ -62,7 +62,7 @@ export async function ensureMemberSeasonSubscription(
   });
 }
 
-export type BilledSeasonRow = { id: string; status: SubscriptionStatus };
+export type BilledSeasonRow = { id: string; memberId: string; status: SubscriptionStatus };
 
 /**
  * #4519: the last write of a confirm says again, in its `WHERE`, that every row it
@@ -74,15 +74,26 @@ export type BilledSeasonRow = { id: string; status: SubscriptionStatus };
  * Billed in the app only, a row that read NOT_REQUIRED becomes NOT_INVOICED. The
  * invoice worker would make it UNPAID; with no invoice nothing else ever would,
  * and a row that is not required can be neither marked paid nor let off.
+ *
+ * Every member billed must also still be with the club. An approval whose second
+ * look at the bill came before this charge lets nothing off, so the bill would stay
+ * owed by someone who has left. `FOR SHARE` waits for that approval's write of
+ * `cancelledAt` and asks again of what it saved; a charge's own foreign key check
+ * does not wait for it, nor does a plain read. An approval that comes later waits
+ * here for the commit and then finds the charge. Taken after the season rows, as a
+ * mark takes them (`INV-LOCK-002`).
  */
-export async function claimBilledSeasonRows(tx: Pick<Prisma.TransactionClient, "memberSubscription">, billed: readonly BilledSeasonRow[], { appOnly }: { appOnly: boolean }): Promise<boolean> {
+export async function claimBilledSeasonRows(tx: Pick<Prisma.TransactionClient, "$executeRaw" | "memberSubscription">, billed: readonly BilledSeasonRow[], { appOnly }: { appOnly: boolean }): Promise<boolean> {
+  if (billed.length === 0) return true;
   let claimed = 0;
   for (const status of [...new Set(billed.map((row) => row.status))].sort()) {
     const { count } = await tx.memberSubscription.updateMany({
-      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null, member: { cancelledAt: null } },
+      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null },
       data: { status: appOnly && status === "NOT_REQUIRED" ? "NOT_INVOICED" : status },
     });
     claimed += count;
   }
-  return claimed === billed.length;
+  if (claimed !== billed.length) return false;
+  const stillHere = await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" IN (${Prisma.join(billed.map((row) => row.memberId))}) AND "cancelledAt" IS NULL ORDER BY "id" FOR SHARE`;
+  return stillHere === billed.length;
 }
