@@ -438,7 +438,10 @@ then Save or Cancel.
    downstream reads it: the price, the list of attendees the school sees, the
    guest count in their email, the beds held when you send the quote, and the
    booking created at approval. The named teachers and parent helpers are kept
-   exactly as submitted, and the group can never exceed the lodge's capacity.
+   exactly as submitted. The numbers you save can never exceed the lodge's
+   capacity. Beds already held are the exception: if the lodge's bed count is cut
+   after they were held, the group can still be approved, as long as it takes no
+   more beds than are held.
 
    When the school knows the adult headcount but not every name, use **Correct
    this request** to enter **Adult names pending** separately from the named
@@ -486,9 +489,14 @@ then Save or Cancel.
    the held beds and turn it down.
 
    A request whose beds are held can be approved even if others were then booked
-   over capacity or given the whole lodge, as long as its party takes no more beds
-   than are held; any extra bed needs room, and is refused while another booking
-   holds the whole lodge.
+   over capacity or given the whole lodge, or the lodge's bed count was cut, as
+   long as its party takes no more beds than are held; any extra bed needs room,
+   and is refused while another booking holds the whole lodge.
+
+   After a cut, approving a general request does not make its beds safe: if it is
+   still unpaid at its payment deadline and the lodge is now too small, the booking
+   can be cancelled. Before approving, check there is room, or tell the requester
+   that paying before the deadline is what secures the beds.
 
    After school approval, the success message confirms the booking and whether
    teacher hut-leader assignments were created (they are, only when the
