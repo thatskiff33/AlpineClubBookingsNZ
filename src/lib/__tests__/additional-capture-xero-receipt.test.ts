@@ -971,6 +971,20 @@ describe("recordAdditionalCaptureReceipt", () => {
       expect(storedPlan()).toMatchObject({ legs: [{ target: "CHANGE_INVOICE", amountCents: 2000 }] });
     });
 
+    it.each([5000, 3000])("the first invoice and shortfall share one limit, rechecked together under lock: %i", async (limit) => {
+      const { gap, target } = gapAs("SUCCEEDED");
+      invoices = { [PRIMARY]: { amountDue: 2000 }, [GAP]: { amountDue: 9000 } };
+      const initial = carried(gap, [PRIMARY_TARGET, target], { primaryTakesShare: true, alreadyRecordedCents: 3000 });
+      mocks.readCaptureRecorder.mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, gapMayTakeCents: limit });
+      if (limit < 5000) {
+        await expectWait();
+        expect(storedPlan()).toBeUndefined();
+      } else {
+        await run();
+        expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 2000 }, { target: "GAP_INVOICE", amountCents: 3000 }] });
+      }
+    });
+
     it("MUTATION: another invoice came to claim part of its share while it was being decided: decided again, nothing sent", async () => {
       const { gap, target } = gapAs("SUCCEEDED");
       invoices = { [PRIMARY]: { amountDue: 0 }, [GAP]: { amountDue: 9000 } };

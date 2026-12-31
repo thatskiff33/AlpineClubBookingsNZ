@@ -257,6 +257,16 @@ describe("readCaptureRecorder (B, C)", () => {
       ...over,
     });
 
+    it("excludes released credit from the first invoice's share beside a paying change", async () => {
+      store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 8_000, carriedAskCents: 5_000, paymentId: "pay_1" });
+      store.paymentTransaction.findMany.mockResolvedValue([
+        ledgerRow({ id: "r1" }),
+        ledgerRow({ id: "r2", reason: "edit_price_increase", amountCents: 8_000, carriedAskCents: 5_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_change" }),
+      ]);
+      found.own = { id: "op_change", status: "SUCCEEDED", requestPayload: { recordPayment: true, priceDiffCents: 3_000, changeFeeCents: 0 } };
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 1_000, alreadyRecordedCents: 7_000, creditReleaseCents: 4_000 });
+    });
+
     it("stands down where the sweep records all of it", async () => {
       store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 4_000, paymentId: "pay_1" });
       store.paymentTransaction.findMany.mockResolvedValue([ledgerRow({ id: "r1", status: "SUCCEEDED" })]);
@@ -479,10 +489,27 @@ describe("readCaptureRecorder (B, C)", () => {
       await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000, payingOperationIds: ["op_mod_change"], targets: [PRIMARY, GAP] });
     });
 
+    it("reserves the carry for the first invoice even when no change raced it", async () => {
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      found.own = billing(3_000);
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 5_000, heldForGap: false, alreadyRecordedCents: 3_000, targets: [PRIMARY] });
+      captured({ payment: { booking: { status: "CANCELLED" } } });
+      await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice" });
+    });
+
+    it("leaves a waiting invoice to follow the whole carry, but refuses to guess an unreadable claim", async () => {
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      found.own = billing(3_000);
+      const waiting = { ...billing(5_000, { paymentIntentId: "pi_old" }, "mod_other"), status: "WAITING_PAYMENT" };
+      found.bookingRows = [waiting];
+      await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice" });
+      found.bookingRows = [{ ...waiting, requestPayload: { ...waiting.requestPayload, priceDiffCents: null } }];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryTakesShare: true, gapMayTakeCents: 0, disputed: { how: "carried" } });
+    });
+
     it.each([
       ["bills all of the capture", () => (found.namingRows = [billing(8_000, { paymentIntentId: "pi_change" })])],
       ["and nothing was carried", () => { captured({ carriedAskCents: 0 }); found.own = billing(3_000); }],
-      ["and no change raced the first invoice", () => { mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null }); found.own = billing(3_000); }],
     ])("MUTATION: still records it where the paying invoice %s", async (_which, arrange) => {
       arrange();
       await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice", operationId: "op_mod_change" });

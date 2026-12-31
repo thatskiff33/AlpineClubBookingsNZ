@@ -1302,6 +1302,163 @@ async function reviewTasks() {
       return request;
     }
 
+    async function reported() {
+      const repair = await import("@/lib/xero-booking-repair-additional-capture");
+      const booking = await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: { include: { transactions: { where: { status: "SUCCEEDED" } } } } } });
+      const evidence = (await repair.loadAdditionalCaptureReceiptEvidence(prisma, [booking])).get(BOOKING_ID);
+      const findings: Parameters<typeof repair.addUnrecordedAdditionalCaptureFindings>[0]["findings"] = [];
+      repair.addUnrecordedAdditionalCaptureFindings({ findings, actionMap: new Map(), booking, paymentId: PAYMENT_ID, captures: booking.payment!.transactions, evidence });
+      return findings;
+    }
+
+    describe("the first invoice's balance carried without a shortfall (ALP-1370)", () => {
+      async function firstInvoice(before = 1) {
+        if (before) await add(before);
+        xero.hold(INVOICE_ID, PRICE_CENTS + before * GUEST_CENTS, before * GUEST_CENTS);
+        await raceTheCreate(async () => undefined);
+        await runOutbox();
+      }
+
+      async function increase(count = 2) {
+        await add(count);
+        await drainXeroWork();
+        return (await newestChange()).id;
+      }
+
+      async function reduce() {
+        await remove(1);
+        await drainXeroWork();
+        await prisma.xeroSyncOperation.updateMany({ where: { queueType: "MODIFICATION_CREDIT_NOTE" }, data: { status: "CANCELLED" } });
+      }
+
+      async function checkPayments(own: string, first: number[], later = 20_000, due = 0) {
+        expect(xero.paidOn(await invoiceOf(own))).toEqual([later]);
+        expect(xero.paidOn(INVOICE_ID)).toEqual(first);
+        expect(xero.totalDueCents()).toBe(due);
+      }
+
+      it.each([
+        ["the full balance", 10_000, [10_000], null],
+        ["only $40 still due", 4_000, [4_000], "remaining $60.00"],
+        ["already paid by hand", 0, [], "other $100.00"],
+      ] as const)("records the change and only what the first invoice can take: %s", async (_label, due, first, alert) => {
+        await firstInvoice();
+        const own = await increase();
+        xero.hold(INVOICE_ID, 30_000, due);
+        expect(await memberPays()).toMatchObject({ amountCents: 30_000, carriedAskCents: 10_000 });
+        await runOutbox();
+        await checkPayments(own, [...first]);
+        expect(xero.alerts).toEqual(alert ? [expect.stringContaining(alert)] : []);
+        expect(await reported()).toHaveLength(due === 0 ? 1 : 0);
+      }, 60_000);
+
+      it.each([0, 1])("nothing carried after %i extra guest(s) billed and credited", async (before) => {
+        await firstInvoice(before);
+        if (before) {
+          await reduce();
+          xero.hold(INVOICE_ID, 30_000, 0);
+        }
+        const own = await increase();
+        expect(await memberPays()).toMatchObject({ amountCents: 20_000, carriedAskCents: 0 });
+        await runOutbox();
+        await checkPayments(own, []);
+        expect(xero.alerts).toEqual([]);
+        expect(await reported()).toEqual([]);
+      }, 60_000);
+
+      it("records the gross capture even when $100 was refunded before the receipt ran", async () => {
+        await firstInvoice();
+        const own = await increase();
+        const { id } = await memberPays();
+        await prisma.paymentTransaction.update({ where: { id }, data: { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } });
+        await runOutbox();
+        await checkPayments(own, [10_000]);
+        expect(xero.alerts).toEqual([]);
+      }, 60_000);
+
+      it("a Retry of the refused change invoice still records its own $200 once", async () => {
+        await firstInvoice();
+        const own = await increase();
+        xero.refuseInvoicesOf.add(20_000);
+        await memberPays();
+        await runOutbox();
+        xero.refuseInvoicesOf.clear();
+        const failed = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { queueType: "SUPPLEMENTARY_INVOICE", status: "FAILED" } });
+        await officerRetry(failed.id, OFFICER_ID);
+        await runOutbox();
+        await checkPayments(own, [10_000]);
+        expect(xero.alerts).toEqual([]);
+      }, 60_000);
+
+      it.each([true, false])("reserves the middle change's payment whether its invoice followed the money or not (followed: %s)", async (followed) => {
+        await firstInvoice();
+        const middle = await increase();
+        if (!followed) await prisma.xeroSyncOperation.updateMany({ where: { status: "WAITING_PAYMENT" }, data: { lastErrorCode: "STUCK" } });
+        const own = await increase(3);
+        expect(await memberPays()).toMatchObject({ amountCents: 60_000, carriedAskCents: 30_000 });
+        await runOutbox();
+        await checkPayments(own, [10_000], 30_000);
+        if (followed) expect(xero.paidOn(await invoiceOf(middle))).toEqual([20_000]);
+        else expect(await invoiceOf(middle)).toBe("");
+        expect(xero.alerts).toEqual(followed ? [] : [expect.stringContaining("remaining $200.00")]);
+      }, 60_000);
+
+      it("a reduction before payment leaves $100 on each invoice", async () => {
+        await firstInvoice();
+        const own = await increase();
+        await reduce();
+        await memberPays();
+        await runOutbox();
+        await checkPayments(own, [10_000], 10_000);
+        expect(xero.alerts).toEqual([]);
+      }, 60_000);
+
+      it("repair lists the old payment less $200 already recorded and applying twice records $100 once", async () => {
+        await firstInvoice();
+        const own = await increase();
+        const request = await memberPays();
+        await prisma.xeroSyncOperation.deleteMany({ where: { queueType: "ADDITIONAL_CAPTURE_RECEIPT" } });
+        await runOutbox();
+        await checkPayments(own, [], 20_000, 10_000);
+        expect(await reported()).toEqual([expect.objectContaining({
+          code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO", safeToAutoApply: false,
+          details: expect.objectContaining({ capturedCents: 30_000, alreadyRecordedCents: 20_000, paymentTransactionId: request.id }),
+        })]);
+        const { enqueueAdditionalCaptureReceiptOperation: enqueue } = await import("@/lib/additional-capture-receipt-enqueue");
+        expect((await enqueue(request.stripePaymentIntentId!)).outcome).toBe("queued");
+        expect((await enqueue(request.stripePaymentIntentId!)).outcome).toBe("already-queued");
+        await runOutbox();
+        await checkPayments(own, [10_000]);
+        expect(await reported()).toEqual([]);
+        expect(xero.alerts).toEqual([]);
+      }, 60_000);
+
+      it("refuses an unreadable change amount and tells the officer both figures", async () => {
+        await firstInvoice();
+        await increase();
+        const row = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { status: "WAITING_PAYMENT" } });
+        const { priceDiffCents: _price, ...rest } = row.requestPayload as Prisma.JsonObject;
+        await memberPays();
+        await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { requestPayload: rest } });
+        await runOutbox();
+        expect(xero.paidOn(INVOICE_ID)).toEqual([]);
+        expect(xero.alerts).toEqual([expect.stringMatching(/\$300\.00.*\$100\.00/)]);
+        expect(await reported()).toHaveLength(1);
+      }, 60_000);
+
+      it("caps the first invoice at $100 carried even when $150 remains and $150 is due", async () => {
+        await firstInvoice();
+        const own = await increase();
+        const row = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { status: "WAITING_PAYMENT" } });
+        await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { requestPayload: { ...(row.requestPayload as Prisma.JsonObject), priceDiffCents: 15_000 } } });
+        xero.hold(INVOICE_ID, 30_000, 15_000);
+        await memberPays();
+        await runOutbox();
+        await checkPayments(own, [10_000], 15_000, 5_000);
+        expect(xero.alerts).toEqual([expect.stringContaining("remaining $50.00")]);
+      }, 60_000);
+    });
+
     describe("whose money it was", () => {
       /** The shortfall has nothing asked for; B ($200.00) is, with its own invoice waiting; C ($100.00) then takes B's ask over. */
       async function carriedFromAnotherChange(beforeC?: (b: string) => Promise<unknown>) {
@@ -1449,14 +1606,6 @@ async function reviewTasks() {
           });
           await runOutbox();
           return { ...request, intent: request.stripePaymentIntentId! };
-        }
-        async function reported() {
-          const repair = await import("@/lib/xero-booking-repair-additional-capture");
-          const booking = await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: { include: { transactions: { where: { status: "SUCCEEDED" } } } } } });
-          const evidence = (await repair.loadAdditionalCaptureReceiptEvidence(prisma, [booking])).get(BOOKING_ID);
-          const findings: Parameters<typeof repair.addUnrecordedAdditionalCaptureFindings>[0]["findings"] = [];
-          repair.addUnrecordedAdditionalCaptureFindings({ findings, actionMap: new Map(), booking, paymentId: PAYMENT_ID, captures: booking.payment!.transactions, evidence });
-          return findings;
         }
         const linkAPayment = (id: string) =>
           prisma.xeroObjectLink.create({ data: { localModel: "PaymentTransaction", localId: id, xeroObjectType: "PAYMENT", xeroObjectId: "race-3980-linked", role: "ADDITIONAL_CAPTURE_PAYMENT", active: true } });

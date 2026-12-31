@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { gapShareLessCreditRelease, gapShareOfCapture, readOtherInvoicesClaim, type GapShareCapture } from "@/lib/additional-capture-gap-share";
+import { SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY } from "@/lib/supplementary-invoice-parked-from";
 
 const RELEASE = "credit_released_outside_app";
 const capture = (over: Partial<GapShareCapture> = {}): GapShareCapture => ({ amountCents: 7_000, carriedAskCents: 5_000, reason: null, bookingCancelled: false, ...over });
@@ -92,6 +93,12 @@ describe("readOtherInvoicesClaim", () => {
     vi.clearAllMocks();
     rows = [];
     requests = [request("pi_earlier", "FAILED", "mod_other"), request("pi_capture", "SUCCEEDED", "mod_later"), request("pi_next", "PENDING", "mod_next")];
+  });
+
+  it("reserves a change paid twice for the taken-back alert, not the first invoice", async () => {
+    requests[0] = request("pi_earlier", "SUCCEEDED", "mod_other");
+    rows = [invoice({ payload: { paymentIntentId: "pi_earlier", [SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY]: "pi_capture" } })];
+    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 0, waitingOnIntentIds: [] });
   });
 
   it("counts an invoice naming the capture as linked, paid or not", async () => {
