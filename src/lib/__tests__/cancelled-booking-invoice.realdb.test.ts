@@ -690,7 +690,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         setXeroClientForTests({ xero: new Proxy(xero, { get: (client, name, receiver): unknown => (name === "accountingApi" ? accountingApi : Reflect.get(client, name, receiver)) }), tenantId });
       }
 
-      it.each([0, 50, 100])("MUTATION: nothing changed in Xero, synced twice, %i%% back: nobody is told anything", async (back) => {
+      it.each([0, 50, 100])("MUTATION: nothing changed in Xero, synced twice, %i percent back: nobody is told anything", async (back) => {
         const invoice = await allocatedThenCancelled(back);
         const note = allocationsOf(invoice)[0]!.creditNoteID;
         expect(await sync(note)).toEqual([]);
@@ -732,7 +732,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         await nothingMoved(afterCancel - 10_000, 5_000);
       });
 
-      it.each([0, 50])("MUTATION: 200 dollars cut to 150 in Xero, %i%% back: told once as a 50 dollar cut, and a second such cut is told and recorded too", async (back) => {
+      it.each([0, 50])("MUTATION: 200 dollars cut to 150 in Xero, %i percent back: told once as a 50 dollar cut, and a second such cut is told and recorded too", async (back) => {
         const invoice = await allocatedThenCancelled(back);
         const note = allocationsOf(invoice)[0]!.creditNoteID;
         reallocate(note, invoice, 15_000);

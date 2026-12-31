@@ -10001,13 +10001,15 @@ lock** (not `lock(1)`) so its `BOOKING_APPLIED` writes mutually exclude the
 credit spend engine, which takes the same key. Under that lock it also reads the
 booking's restore rows. Without one, `appliedCreditSettledByCancel` under the
 same lock distinguishes zero returned from a live ledger. Settled credit takes
-no new `BOOKING_APPLIED` row. The booking's note allocations, including the
-one just recorded, need no alert up to the amount kept (`INV-PAY-194`).
-An excess or a refused removal is alerted after commit (`notifyXeroSyncError`,
+no new `BOOKING_APPLIED` row. For it alone the repair totals the booking's note
+allocations twice under that lock, before and after it records Xero's, and only
+the difference is told (`INV-PAY-194`): a drop whole, a rise above the amount
+kept or the total before, whichever is larger. So a replay tells nobody, and an
+alert lost to a stop between the commit and the send is not sent again.
+The change is alerted after commit (`notifyXeroSyncError`,
 `applied-credit-restored-booking-allocation-change`) and recorded as a critical
 `xero` audit row (`xero.allocation.restored-booking-change-refused`, one per
-booking, note, direction and amount), because the email alert is throttled to
-one an hour across every Xero error type. No cancel path's restore can be paid
+change), because the email alert is throttled to one an hour across every Xero error type. No cancel path's restore can be paid
 twice or charged back (#3792, `INV-PAY-019`). The orphan-heal repair
 (`orphaned-applied-credit-backfill.ts`) also takes the per-member credit ledger
 lock and re-derives an "already restored?" predicate.

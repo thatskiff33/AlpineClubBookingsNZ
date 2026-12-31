@@ -2619,7 +2619,8 @@ account credit in full, under the per-member credit-ledger lock and only once
 no applied-credit deallocation is unconverged (#3792). The inbound credit-note
 sync leaves settled credit alone even when the cancellation gave back nothing.
 The treasurer can allocate the amount kept across several notes without an
-alert (`INV-PAY-194`). A refused removal or an excess across notes raises
+alert, and a sync that finds nothing changed says nothing (`INV-PAY-194`). A cut
+or removal in Xero, at its own amount, or a rise above the amount kept raises
 `applied-credit-restored-booking-allocation-change` through
 `notifyXeroSyncError`, and records a critical `xero` audit row, which survives
 that alert's one-an-hour throttle (`INV-PAY-019`).

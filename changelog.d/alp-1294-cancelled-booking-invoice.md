@@ -9,7 +9,9 @@
   kept. A booking paid wholly with account credit gets no invoice where the member
   got all of it back. Where the club kept some, the invoice is raised and the
   treasurer can use several of the member's credit notes. Sync no longer spends
-  that credit twice or alerts officers for allocating what was kept.
+  that credit twice or alerts officers for allocating what was kept. It tells them
+  only what changed in Xero since the last sync: a cut or removal at its own
+  amount, or the part of a rise above what was kept.
   If a refund's note is missing,
   the app now queues it. Where a booking is cancelled in the moments its invoice is being raised, nobody is emailed and the
   treasurer gets a task on **Xero Operations** for anything still due, and one for
