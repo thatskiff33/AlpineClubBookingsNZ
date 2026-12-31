@@ -13,6 +13,7 @@ export const BOOKING_URL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "booking-bumped",
   "booking-guests-cancelled",
   "booking-cancelled",
+  "booking-lodge-full-cancelled",
   "split-guest-portion-cancelled",
   "booking-review-approved",
   "booking-review-approved-payment-link",

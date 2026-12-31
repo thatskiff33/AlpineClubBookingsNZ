@@ -188,6 +188,8 @@ const REQUIRED_SUBJECT_TOKEN_GUIDANCE: Record<string, string> = {
     "this email is sent once when a cardholder's dispute opens and once when it closes, so its subject must keep {{disputeSubjectLabel}}, which says which it is and how the dispute ended. A subject typed in by hand would title a closed dispute as a new one, or a new one as closed",
   interruptedLabel:
     "this email is sent both for an email that may already have arrived and for one that was never sent, so its subject must keep {{interruptedLabel}}, which says which it is. A subject typed in by hand would title an email the recipient may already have as one that failed, or the other way round",
+  cancelledHeading:
+    "this email is sent both when the whole booking was cancelled and when only their guests' place was, so its subject must keep {{cancelledHeading}}, which says which it is. A subject typed in by hand could tell a member who still has their own place that they do not",
 };
 
 /**
@@ -348,9 +350,7 @@ export function validateEmailTemplateContent({
 
   // #2774: the SUBJECT half, and it is a different rule rather than the same one
   // widened. A subject may not drop a token the registry declares load-bearing
-  // FOR THE SUBJECT — today only the direction on the late-capture hand-back
-  // conflict alert, whose two arms say opposite things about whether money left
-  // the club. Same empty-value rule as the body: a blank stored subject means
+  // FOR THE SUBJECT. Same empty-value rule as the body: a blank stored subject means
   // "use the built-in wording", which already carries the token, so it passes.
   //
   // This is what makes the protection structural instead of advisory. The

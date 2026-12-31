@@ -106,6 +106,7 @@ export function keptBankSettleFixture(prefix: string) {
     const paymentIds = [PAYMENT_ID, OTHER_PAYMENT_ID];
     await releaseBookingJournalForTeardown(prisma, bookingIds);
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.owedNotice.deleteMany({ where: { subjectId: { in: bookingIds } } });
     await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: bookingIds } } });
     await prisma.xeroObjectLink.deleteMany({
       where: {

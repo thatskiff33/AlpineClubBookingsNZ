@@ -24,6 +24,9 @@ export const OWED_NOTICE_KINDS = [
   "split-guest-payment-link",
   "saved-card-unusable-member",
   "saved-card-unusable-officers",
+  // ALP-1376: a booking cancelled because the lodge was full when its payment arrived.
+  "lodge-full-cancelled-member",
+  "lodge-full-cancelled-officers",
 ] as const;
 
 export type OwedNoticeKind = (typeof OWED_NOTICE_KINDS)[number];
