@@ -614,7 +614,8 @@ describe("list_booking_reviews", () => {
         lodgeId: "lodge-1",
         checkIn: day("2026-07-10"),
         checkOut: day("2026-07-12"),
-        status: "PAYMENT_PENDING",
+        status: "DRAFT",
+        draftExpiresAt: day("2026-07-03"),
         finalPriceCents: 24000,
         createdAt: day("2026-06-30"),
         requiresAdminReview: true,
@@ -653,7 +654,7 @@ describe("list_booking_reviews", () => {
           lodgeId: "lodge-1",
           checkIn: "2026-07-10T00:00:00.000Z",
           checkOut: "2026-07-12T00:00:00.000Z",
-          status: "PAYMENT_PENDING",
+          status: "DRAFT",
           finalPriceCents: 24000,
           createdAt: "2026-06-30T00:00:00.000Z",
           requiresAdminReview: true,
@@ -667,6 +668,8 @@ describe("list_booking_reviews", () => {
           organisation: { name: "Reid Family Trust" },
           adminReviewedBy: { firstName: "Olive", lastName: "Officer" },
           guests: [{ firstName: "Mia", lastName: "Reid", ageTier: "YOUTH", isMember: true }],
+          holdsBeds: false,
+          draftExpiresAt: "2026-07-03T00:00:00.000Z",
           reviewReasonCodes: ["ADULT_SUPERVISION", "ADULT_MEMBER_HOSTING_REQUIRED"],
           reviewCard: {
             uncoveredNights: [{ name: "Mia Reid", nights: ["2026-07-10", "2026-07-11"] }],
@@ -684,6 +687,8 @@ describe("list_booking_reviews", () => {
     expect(browser).toMatchObject({
       data: [{ stripeSessionId: "cs_test_secret", member: { email: "ana@example.test" } }],
     });
+    // The officer's AI app is told what the timestamp means (ALP-1283).
+    expect(findMcpAction("list_booking_reviews")?.summary).toContain("when a `DRAFT` is deleted if it has not been paid, even undecided (`draftExpiresAt`");
   });
 });
 

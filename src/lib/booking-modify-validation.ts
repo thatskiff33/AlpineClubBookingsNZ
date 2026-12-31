@@ -24,7 +24,7 @@ import {
 import {
   getBookingEditPolicy,
   canModifyBookingStatusForRole,
-  usesActiveBookingEditLifecycle,
+  editSkipsBookingLifecycle,
 } from "@/lib/booking-edit-policy";
 import { BookingGuestStayRangeValidationError } from "@/lib/booking-guest-stay-range-input";
 import {
@@ -589,8 +589,7 @@ export function resolveTargetDates({
     throw new ApiError(FINISHED_STAY_CORRECTION_FUTURE_NIGHT_MESSAGE, 400);
   }
 
-  const skipBookingLifecycleRules =
-    role === "ADMIN" && !usesActiveBookingEditLifecycle(booking.status);
+  const skipBookingLifecycleRules = editSkipsBookingLifecycle(booking.status, role);
 
   const checkInChanged =
     newCheckIn.getTime() !== new Date(booking.checkIn).getTime();

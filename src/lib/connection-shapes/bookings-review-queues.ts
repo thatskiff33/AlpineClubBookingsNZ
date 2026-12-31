@@ -323,6 +323,8 @@ export type AdminBookingReviewRow = Booking & {
   organisation: Pick<Organisation, "name" | "email"> | null;
   adminReviewedBy: Pick<Member, "id" | "firstName" | "lastName"> | null;
   guests: QueueGuest[];
+  /** Whether it holds its beds now (`bookingHoldsCapacity`). One that does not can only be paid if the lodge has room, a waitlist entry once an offer is accepted. */
+  holdsBeds: boolean;
   reviewReasonCodes: BookingReviewReasonCode[];
   reviewReasons: string[];
   /** The nights an open review is about (`INV-HOST-056`); null once decided. */
@@ -352,6 +354,8 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
     organisation: { name: true },
     adminReviewedBy: PERSON_NAME_FIELDS,
     guests: QUEUE_GUEST_FIELDS,
+    holdsBeds: true,
+    draftExpiresAt: true,
     reviewReasonCodes: true,
     reviewReasons: true,
     reviewCard: {

@@ -44,7 +44,15 @@ still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
 decides leaves the Approvals tab, its review stays `PENDING`, and neither
 decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the next step then checks for room
 as it does for any booking without beds. An owner's or officer's own edit is
-refused instead.
+refused instead, an officer's edit of a `DRAFT` included (ALP-1283).
+
+A member's new draft with a child's night no adult covers does the same (ALP-1283). `createDraftBooking`
+checks the party's own nights under the lodge lock. With room the draft is parked
+in `AWAITING_REVIEW` with its beds and no expiry. With none it is saved as
+`DRAFT`, its review `PENDING`, with no beds and the ordinary 72-hour expiry, so
+the nightly clean-up can delete it before an officer decides. The officer's card
+and the booking page both give that time. Approval leaves it `DRAFT` and does not
+extend the 72 hours; paying then needs room. A decline cancels it.
 
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not

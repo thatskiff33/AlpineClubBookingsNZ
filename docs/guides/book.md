@@ -173,6 +173,13 @@ what that member receives.
 signs in, opens it, and pays for it themselves — and *paying* is what confirms
 the booking, so nobody has to come back to you.
 
+When a **member** saves their own draft and a child in it has a night with no
+adult, it goes to an officer first. If the lodge has room it holds its beds while
+it waits. If the lodge is full it holds none, the member's booking page says so,
+and it is removed after 72 hours like any other draft. When you save such a draft
+for a member you are asked for a reason, and it is then approved in your name and
+does not wait.
+
 Three things are worth knowing before you use it:
 
 - **It works for a member you have locked out.** If your club stops unpaid

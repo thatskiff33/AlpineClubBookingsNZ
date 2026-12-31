@@ -108,6 +108,7 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-create.ts|spread:newBookingReviewData(primaryReview){?}|1": { kind: "NO_SALE_STATUS", why: "a new booking's review columns" },
   "src/lib/booking-create.ts|spread:newBookingReviewData(childReview){?}|1": { kind: "NO_SALE_STATUS", why: "its other half's review columns" },
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
+  "src/lib/booking-create.ts|computed:placement.status{?}|1": { kind: "NO_SALE_STATUS", why: "`placeNewDraft` (ALP-1283): DRAFT, or AWAITING_REVIEW when the lodge has room" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|spread:reviewPark{?}|1": { kind: "NO_SALE_STATUS", why: "the review columns of `waitlistConfirmReviewPark` (ALP-1269), never a status" },
   "src/lib/waitlist.ts|payload:updateData{?,AWAITING_REVIEW,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "a member's waitlist accept: it waits for payment, a hold's end or an officer, and spreads the same review columns" },
   "src/lib/waitlist-nights-left.ts|spread:await shortenedStayColumns(tx, candidate, stay, format){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },

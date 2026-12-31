@@ -696,8 +696,8 @@ export function ReviewStep({
               />
               <p className="text-sm text-warning">
                 Go back to add an adult for them or change the stay, or explain here so
-                an admin can review it. The booking will be held until an admin approves
-                it, and payment cannot be taken until then.
+                an admin can review it. Payment cannot be taken until an admin approves
+                it. Beds are held while it waits only if the lodge has room.
               </p>
               <Textarea
                 id="review-justification"

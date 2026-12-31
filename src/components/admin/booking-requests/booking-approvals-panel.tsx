@@ -3,6 +3,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
+import { NoBedsHeldNote } from "@/components/admin/booking-requests/no-beds-held-note";
 import { bookingReviewNotice, releasedStaySentence, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import { adminNotesLabel, ReviewNights } from "@/components/admin/booking-requests/review-nights";
 import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
@@ -64,6 +65,10 @@ interface BookingReviewData {
   createdAt: string;
   /** The nights an open review is about, and the key the approval sends back. */
   reviewCard: SupervisionReviewCard | null;
+  /** ALP-1283: whether it holds its beds now; approving it gives it none. */
+  holdsBeds: boolean;
+  /** When the nightly clean-up may delete it, for a `DRAFT`. */
+  draftExpiresAt: string | null;
   // #2259: the booking's "No emails" switch. The review outcome emails
   // (`booking-review-approved` / `booking-review-rejected`) are booking-scoped,
   // so the mailer withholds them while it is on and the notify prompt stops
@@ -550,6 +555,7 @@ export function BookingApprovalsPanel({
                   </div>
 
                   {booking.reviewCard && <ReviewNights card={booking.reviewCard} />}
+                  {!decided && !booking.holdsBeds && <NoBedsHeldNote status={booking.status} draftExpiresAt={booking.draftExpiresAt} />}
 
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">

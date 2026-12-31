@@ -48,8 +48,8 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import {
   activeLifecycleEditRefusal,
+  editSkipsBookingLifecycle,
   getBookingEditPolicy,
-  usesActiveBookingEditLifecycle,
 } from "@/lib/booking-edit-policy";
 import {
   applyLifecycleTransitions,
@@ -745,8 +745,7 @@ export async function removeBookingGuestInTransaction({
     feeRecordedByThisEditCents: 0,
     format, journal,
     guestsForPricing,
-    skipBookingLifecycleRules:
-      actorRole === "ADMIN" && !usesActiveBookingEditLifecycle(booking.status),
+    skipBookingLifecycleRules: editSkipsBookingLifecycle(booking.status, actorRole),
     reviewUpdate,
   });
 

@@ -33,6 +33,7 @@ function booking(overrides: Record<string, unknown>) {
     adminReviewNotes: null,
     reviewAwaitsOfficer: true,
     paymentWaitsForReview: false,
+    holdsBeds: true,
     changeRequests: [],
     ...overrides,
   } as never;
@@ -108,6 +109,53 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
     expect(container.textContent).toContain(NO_PAYMENT);
     expect(container.textContent).toContain(AMEND);
     expect(container.textContent).not.toContain("cannot be changed while it is under review");
+  });
+
+  describe("a booking whose review found no room (ALP-1283)", () => {
+    const NO_BEDS = "No beds are held for this booking. Once an admin approves it, it can be paid only if the lodge has room then.";
+    const at = { instantDateTime: () => "4 Jul 2026, 9:00 am" } as never;
+    const text = (row: Record<string, unknown>, viewerAuthorizationRole = "USER") =>
+      render(
+        <BookingReviewNotices
+          booking={booking({ status: "DRAFT", paymentWaitsForReview: true, holdsBeds: false, draftExpiresAt: new Date("2026-07-03T21:00:00.000Z"), ...row })}
+          club={at}
+          viewer={{ ...viewer, viewerAuthorizationRole } as BookingDetailViewer}
+          access={accessWith(true)}
+        />,
+      ).container.textContent;
+
+    it("tells the member no beds are held, when it can be paid, and when the draft is removed", () => {
+      expect(text({})).toContain(NO_BEDS);
+      expect(text({})).toContain("This draft is removed after 4 Jul 2026, 9:00 am unless it has been paid by then, even if an admin has not decided.");
+    });
+
+    it.each([
+      ["holds its beds", { status: "AWAITING_REVIEW", holdsBeds: true, draftExpiresAt: null }],
+      ["has been decided", { reviewAwaitsOfficer: false, adminReviewStatus: "APPROVED" }],
+    ])("says none of it once the booking %s", (_name, row) => {
+      expect(text(row)).not.toContain("No beds are held");
+      expect(text(row)).not.toContain("This draft is removed");
+    });
+
+    const NEEDS_ROOM = `${AMEND}, which clears this flag, once the lodge has room for the whole party, or on other dates.`;
+    const ANY_TIME = `${AMEND} if you would like to clear this flag.`;
+    it.each([
+      ["a member's draft", {}, "USER", NEEDS_ROOM, ANY_TIME],
+      ["an unpaid booking", { status: "PAYMENT_PENDING" }, "USER", NEEDS_ROOM, ANY_TIME],
+      ["an unpaid booking, to an officer", { status: "PAYMENT_PENDING" }, "ADMIN", NEEDS_ROOM, ANY_TIME],
+      // An officer's edit that adds an adult to one of these is not checked for beds.
+      ["a draft, to an officer", {}, "ADMIN", ANY_TIME, NEEDS_ROOM],
+      ["a waitlisted booking, to an officer", { status: "WAITLISTED", paymentWaitsForReview: false }, "ADMIN", ANY_TIME, NEEDS_ROOM],
+      ["one that holds its beds", { status: "PAYMENT_PENDING", holdsBeds: true }, "USER", ANY_TIME, NEEDS_ROOM],
+    ])("says when an adult can be added to %s", (_name, row, role, said, notSaid) => {
+      expect(text(row, role)).toContain(said);
+      expect(text(row, role)).not.toContain(notSaid);
+    });
+
+    it("names no removal time for a booking that is not a draft", () => {
+      expect(text({ status: "PAYMENT_PENDING", draftExpiresAt: null })).toContain(NO_BEDS);
+      expect(text({ status: "PAYMENT_PENDING", draftExpiresAt: null })).not.toContain("This draft is removed");
+    });
   });
 
   it("a flagged PAID booking the viewer may edit is told to amend — never that payment cannot be taken", () => {

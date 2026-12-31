@@ -8,6 +8,7 @@ import {
   bookingReviewReasonCodes,
   bookingReviewReasonSentences,
 } from "@/lib/booking-review";
+import { bookingHoldsCapacity } from "@/lib/booking-status";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
 import { adminBookingReviewQueueQuerySchema } from "@/lib/admin-bookings-schemas/review-queues";
 import {
@@ -45,6 +46,8 @@ export async function GET(req: NextRequest) {
     adminReviewedBy: {
       select: { id: true, firstName: true, lastName: true },
     },
+    // Read for `holdsBeds` only; not answered.
+    originBookingRequest: { select: { id: true } },
     guests: {
       select: { id: true, firstName: true, lastName: true, ageTier: true, isMember: true },
     },
@@ -130,10 +133,15 @@ export async function GET(req: NextRequest) {
     prisma,
     rows.filter(reviewAwaitsOfficer).map((booking) => booking.id),
   );
-  const data = rows.map((booking) => {
+  const data = rows.map(({ originBookingRequest, ...booking }) => {
     const codes = bookingReviewReasonCodes(booking);
     return {
       ...booking,
+      holdsBeds: bookingHoldsCapacity({
+        status: booking.status,
+        isRequestConverted: Boolean(originBookingRequest),
+        hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
+      }),
       reviewReasonCodes: codes,
       reviewReasons: bookingReviewReasonSentences(codes),
       /** The nights the officer is asked about; null once decided. */
