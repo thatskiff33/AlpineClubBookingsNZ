@@ -106,6 +106,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-methods";
+import { checkBedsForHeldParty } from "@/lib/held-party-bed-check";
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
@@ -304,11 +305,10 @@ export interface SchoolGuestResolution {
  *   list; only the bulk children are regenerated (`generateSchoolGuests`).
  * - **Lodge capacity binds the new list** — `INV-CAP`, through the one helper
  *   all three school doors share (`assertSchoolGuestsWithinLodgeCapacity`).
- *   This is the static bed count of the lodge, not a per-night availability
- *   read: no beds are held here and no capacity lock is taken, because nothing
- *   in this function reserves anything. The per-night check stays where the
- *   reservation is (`holdBookingRequestSlots`, and approval's re-check —
- *   `INV-ADDPAY-008`).
+ *   This is the lodge's static bed count, not a per-night read, and takes no
+ *   lock: nothing here reserves anything. The per-night check stays where the
+ *   reservation is (`holdBookingRequestSlots`, and approval's re-check), and
+ *   alone decides when `bedsHeld` (`INV-ADDPAY-008`).
  * - **A member linked to a row the regeneration renumbers is refused (422).**
  *   Children are regenerated as numbered placeholders, so a link stored against
  *   child #7 would come to mean a DIFFERENT child once the list is renumbered,
@@ -337,6 +337,8 @@ export async function resolveSchoolGuestOverride(input: {
    * lodge, not the request's selector.
    */
   lodgeId: string | null;
+  /** This converts a live hold, so `checkBedsForHeldParty` bounds the list. */
+  bedsHeld?: boolean;
   /**
    * Which guest positions carry a member link — REQUIRED, with no default, so a
    * future third caller cannot get the refusal above skipped by forgetting it.
@@ -365,7 +367,7 @@ export async function resolveSchoolGuestOverride(input: {
   if (guests.length === 0) {
     throw new BookingRequestError("At least one guest is required", 422);
   }
-  if (overridden) {
+  if (overridden && !input.bedsHeld) {
     await assertSchoolGuestsWithinLodgeCapacity({
       guestCount: party.length,
       lodgeId: input.lodgeId,
@@ -832,7 +834,7 @@ export async function approveSchoolBookingRequest(input: {
     request,
     pendingAdultCount: request.pendingAdultCount,
     childCounts: input.guestOverride?.childCounts,
-    lodgeId: approvalLodgeId,
+    lodgeId: approvalLodgeId, bedsHeld: expectedHeldBookingId !== null,
     // The STORED blob, because that is the map applied positionally against the
     // regenerated list a few lines down (`buildApprovalGuestCreates`) — so an
     // override that renumbers a linked child is refused here rather than
@@ -1291,28 +1293,25 @@ export async function approveSchoolBookingRequest(input: {
         }
 
         // F6 (#1352): re-check per-night capacity for the NEW guest list
-        // before the swap, excluding the held booking's own guests — the hold
-        // reserved only the ORIGINAL N spots, and a guestOverride can approve
-        // M > N children whose extra beds may already be taken on some
-        // nights. Runs under the same advisory lock as every other capacity
-        // writer, mirroring the fresh-create branch below; the sentinel
-        // aborts the transaction, so the APPROVED status-claim rolls back and
-        // the admin sees the same capacityExceeded outcome with the full
-        // nights listed. (This makes the docstring's "capacity re-checked
-        // against the new list" promise true on this branch.)
-        const heldCapacity = await checkCapacityForGuestRanges(
-          bookingLodgeId,
-          request.checkIn,
-          request.checkOut,
-          guests.map((_guest, index) => ({
+        // before the swap — the hold reserved only the ORIGINAL N spots, and a
+        // guestOverride can approve M > N children whose extra beds may already
+        // be taken on some nights. A party no bigger than the hold keeps its
+        // beds whoever came in since (ALP-1374). Runs under the same advisory
+        // lock as every other capacity writer; the sentinel aborts the
+        // transaction, so the APPROVED status-claim rolls back and the admin
+        // sees the same capacityExceeded outcome, naming the refused nights.
+        // (This makes the docstring's "capacity re-checked against the new
+        // list" promise true on this branch.)
+        const heldCapacity = await checkBedsForHeldParty(tx, bookingLodgeId, held, {
+          checkIn: request.checkIn,
+          checkOut: request.checkOut,
+          guests: guests.map((_guest, index) => ({
             stayStart: request.checkIn, stayEnd: request.checkOut,
             memberId: linkedMembers.get(index) ?? null,
           })),
-          held.id,
-          tx
-        );
+        });
         if (!heldCapacity.available) {
-          capacityFullNights = getCapacityFullNights(heldCapacity.nightDetails);
+          capacityFullNights = getCapacityFullNights(heldCapacity.refusedNights);
           throw new Error("CAPACITY_EXCEEDED_SENTINEL");
         }
 

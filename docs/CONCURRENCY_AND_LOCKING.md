@@ -8138,10 +8138,12 @@ claim. `updatedAt` is `TIMESTAMP(3)` (millisecond precision): two writes in the
 same millisecond share a timestamp and would silently defeat a `updatedAt` CAS,
 which the integer counter cannot.
 
-School approval has two deliberately different branches. Fresh-create is a
-capacity-only admission and takes only the per-lodge lock. Held-reuse converts
+School approval takes **global first, then per-lodge**, whether it creates its
+booking or converts a hold. Held-reuse converts
 an existing AWAITING_REVIEW booking that cancellation/release may claim, so it
-takes **global first, then per-lodge**, re-reads the request and hold under both,
+re-reads the request and hold under both,
+counts the lodge as it stands and with this party in the hold's place
+(`checkBedsForHeldParty`, ALP-1374; public approval does the same),
 and uses a status-guarded `AWAITING_REVIEW -> CONFIRMED` claim before side
 effects. A lost claim aborts the transaction.
 
