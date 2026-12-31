@@ -25,6 +25,8 @@ import {
   MEMBER_CONFIRM_QUESTION,
 } from "@/lib/adult-supervision-question";
 import { ApiError } from "@/lib/api-error";
+import { createAuditLog } from "@/lib/audit";
+import { bookingOwner } from "@/lib/booking-owner";
 import { reviewParkLacksBeds } from "@/lib/booking-modify-hold";
 import {
   resolveModifyReviewUpdate,
@@ -77,16 +79,37 @@ export async function openConfirmReview(
   await writeSupervisionReview(tx, booking.id, update);
 }
 
-/** Record that an officer approved the nights they were shown, with their reason. */
+/**
+ * Record that an officer approved the nights they were shown, with their reason. The
+ * audit entry commits with it, and stays when a later edit clears the review.
+ */
 export async function approveConfirmGap(
-  tx: Pick<Prisma.TransactionClient, "booking">,
-  booking: ConfirmingBooking & { id: string },
+  tx: Pick<Prisma.TransactionClient, "booking" | "auditLog">,
+  booking: ConfirmingBooking & Parameters<typeof bookingOwner>[0],
   { gap, format, reason, officerId }: Recorded & { reason: string; officerId: string },
 ): Promise<void> {
   const update = resolveModifyReviewUpdate({
     booking, role: "ADMIN", actorId: officerId, change: gap.change, format, door: { approvedNote: reason },
   });
   await writeSupervisionReview(tx, booking.id, update);
+  await createAuditLog(
+    {
+      action: "booking.review.approve",
+      memberId: officerId,
+      targetId: booking.id,
+      subjectMemberId: bookingOwner(booking).memberId,
+      entityType: "Booking",
+      entityId: booking.id,
+      category: "booking",
+      outcome: "success",
+      summary: "Admin approved a child's nights with no adult while confirming the booking",
+      details: reason,
+      // The member reads it on their booking as the "Admin note" (`INV-PRIV-018`).
+      memberDisclosure: { visibility: "member-facing", text: reason },
+      metadata: { decision: "APPROVED", decidedNights: gap.nights },
+    },
+    tx,
+  );
 }
 
 /** Thrown inside a transaction so nothing in it is kept: the nights, for whoever is confirming. */
@@ -138,6 +161,7 @@ export async function reviewAtHeldConfirm(
 export async function settleDraftGap(
   tx: Prisma.TransactionClient,
   booking: ConfirmingBooking &
+    Parameters<typeof bookingOwner>[0] &
     Parameters<typeof reviewParkLacksBeds>[1]["booking"] & {
       guests: Parameters<typeof reviewParkLacksBeds>[1]["guests"];
     },

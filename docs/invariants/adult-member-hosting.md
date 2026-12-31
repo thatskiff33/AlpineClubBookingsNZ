@@ -1333,10 +1333,12 @@ compliant indefinitely.
   later run. The run that ends an unpaid stay at the close of its check-in day does not
   ask first.
 - **An officer's confirm** asks for the reason, and records the approval only once its
-  claim is won. A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`, for a new
+  claim is won, with an audit entry. A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`, for a new
   gap or an open review: nothing is written and nobody alerted.
 - **What an officer approved is never asked again**, with or without stored nights
   (`INV-HOST-056`). A booking already awaiting payment, or paid, is not judged here.
+- **Two doors are not covered yet** (ALP-1415): a hold paid by a guest payment link
+  before it is due, and one an officer records as paid.
 
   One helper: `judgeAtConfirm` (`src/lib/adult-supervision-confirm.ts`). Pin:
   `children-need-an-adult-confirm.realdb.test.ts`.

@@ -136,6 +136,7 @@ vi.mock("@/lib/email", () => ({
 
 vi.mock("@/lib/audit", () => ({
   logAudit: (...args: unknown[]) => mockLogAudit(...args),
+  createAuditLog: vi.fn(async () => {}),
   createAuditLog: (...args: unknown[]) => mockCreateAuditLog(...args),
 }));
 

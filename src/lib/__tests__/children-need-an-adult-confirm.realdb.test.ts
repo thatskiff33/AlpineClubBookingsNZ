@@ -201,6 +201,8 @@ async function approve(row: Row, key?: string) {
   return answer(await reviewRoute.PATCH(send("PATCH", { status: "APPROVED", notifyMember: false, reviewKey }), params(row)));
 }
 const read = (row: Row) => prisma.booking.findUniqueOrThrow({ where: { id: row.id }, include: { payment: true } });
+const approvalsLogged = (row: Row) =>
+  prisma.auditLog.findMany({ where: { targetId: row.id, action: "booking.review.approve" }, select: { actorMemberId: true, details: true } });
 /** The officers' "please look at this booking" emails. */
 const officerEmails = () => prisma.emailLog.count({ where: { templateName: "admin-new-booking", to: `${OFFICER}@example.invalid` } });
 const choose = (supervisionMode: "DISABLED" | "ADMIN_REVIEW_REQUIRED") =>
@@ -491,6 +493,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(stripe.charges).toBe(0);
       expect(await officerConfirms(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 200, body: { status } });
       expect(await read(row)).toMatchObject({ status, adminReviewStatus: "APPROVED", adminReviewNotes: REASON, adminReviewedById: OFFICER });
+      expect(await approvalsLogged(row)).toEqual([{ actorMemberId: OFFICER, details: REASON }]);
     });
 
     it("an approval is not kept when the lodge turns out to be full", async () => {
@@ -498,6 +501,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const row = await held(GAP);
       expect(await officerConfirms(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { error: "CAPACITY_EXCEEDED" } });
       expect(await read(row)).toMatchObject({ status: "PENDING", ...NO_REVIEW });
+      expect(await approvalsLogged(row)).toEqual([]);
     });
 
     it.each([{ free: true, card: false }, { card: true }, { card: false }])("an open review is decided first: %o", async (options) => {
@@ -620,6 +624,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const { row, anna } = await waiting(COVERED, { status: "PAID" });
       const child = await seed(CHILDREN, { status: "PAID", memberId: row.ownerId, parentBookingId: row.id });
       await prisma.booking.updateMany({ where: { id: { in: [row.id, child.id] } }, data: { requiresAdminReview: true, adminReviewStatus, adminReviewedById: OFFICER, adminReviewNotes: "Decided." } });
+      // Stored nights on the half with the child, or an old approval would be left alone anyway.
+      await prisma.booking.update({ where: { id: child.id }, data: { adultSupervisionEvidence: { version: 1, uncovered: [{ guestId: child.guests[0]!, nights: [FRI, SAT] }], decided: [] } } });
       const before = await Promise.all([reviewOf(row), reviewOf(child)]);
       await agree(row, row.guests[0]!, anna);
       expect(await Promise.all([reviewOf(row), reviewOf(child)])).toEqual(before);
