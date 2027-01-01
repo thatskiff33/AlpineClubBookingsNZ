@@ -1,7 +1,7 @@
 /**
  * A member's other live Xero invoices for a season that the app did not count as
  * their subscription, and the billing preview's warning about them (ALP-1462,
- * `INV-MONEY-063`). The one home of which are worth pointing out, how they are
+ * `INV-MONEY-064`). The one home of which are worth pointing out, how they are
  * stored on the season row, and what the preview says (`INV-SSOT`).
  *
  * THE FAULT. Sam paid a $115 invoice somebody raised by hand with only the fee's

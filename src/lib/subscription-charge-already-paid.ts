@@ -255,7 +255,7 @@ export const AGE_UP_SETTLE_IN_XERO_CODE = "AGE_UP_SETTLE_IN_XERO";
 export const AGE_UP_CHECK_JOINED_DATE_CODE = "AGE_UP_CHECK_JOINED_DATE";
 
 /**
- * ALP-1462 (`INV-MONEY-063`): the preview's warning that a member it bills has
+ * ALP-1462 (`INV-MONEY-064`): the preview's warning that a member it bills has
  * another invoice in Xero for the season that the app did not count as their
  * subscription (`subscription-uncounted-invoice.ts`). Only a person can say what
  * it was for, so it never withholds: see {@link exceptionWithholds}.

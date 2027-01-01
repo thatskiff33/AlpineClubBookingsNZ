@@ -210,7 +210,7 @@ export type SubscriptionBillingPreview = {
   // a byte-identical token. `totalCents` stays the season entries' total.
   ageUpAdjustments: SubscriptionBillingAgeUpAdjustment[];
   confirmationToken: string;
-  // ALP-1462 (INV-MONEY-063): members billed here, with a Xero contact, whose other
+  // ALP-1462 (INV-MONEY-064): members billed here, with a Xero contact, whose other
   // invoices for the season no membership check has looked for yet. 0 while Xero is
   // off. A count to act on, not part of the token: looking changes no charge.
   uncheckedForOtherInvoices: number;

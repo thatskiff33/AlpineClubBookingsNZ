@@ -1,5 +1,5 @@
 /**
- * ALP-1462 (`INV-MONEY-063`): which of a member's other Xero invoices the billing
+ * ALP-1462 (`INV-MONEY-064`): which of a member's other Xero invoices the billing
  * preview points out, whose have not been looked for, and the words. When the
  * membership check saves the list is `xero-membership-charge-reconciliation.test.ts`.
  */

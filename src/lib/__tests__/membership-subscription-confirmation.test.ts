@@ -130,7 +130,7 @@ describe("membership subscription confirmation", () => {
     mocks.categoryFee.mockResolvedValue(null);
   });
 
-  describe("another Xero invoice the app did not count (ALP-1462, INV-MONEY-063)", () => {
+  describe("another Xero invoice the app did not count (ALP-1462, INV-MONEY-064)", () => {
     const INVOICE = { id: "third", number: "INV-0003", totalCents: 11_500, paid: true };
     const memberWith = (uncountedXeroInvoices: unknown) => mocks.memberFindMany.mockResolvedValue([{
       id: "member-1", firstName: "Sam", lastName: "Example", email: "sam@example.test", role: "USER", xeroContactId: "contact-1",

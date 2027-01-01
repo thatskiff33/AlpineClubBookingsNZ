@@ -608,11 +608,11 @@ export function documentNamedByLink(link: Pick<DeletedPaymentLinkRow, "role" | "
  * cannot each spend the cap. A run that dies after its claim waits a full
  * interval; the links stay marked.
  */
-async function claimRecheckSlot(minimumIntervalMs: number): Promise<boolean> {
+export async function claimRecheckSlot(minimumIntervalMs: number, resourceType = DELETED_PAYMENT_RECHECK_CURSOR_RESOURCE): Promise<boolean> {
   const now = new Date();
   try {
     await prisma.xeroSyncCursor.create({
-      data: { resourceType: DELETED_PAYMENT_RECHECK_CURSOR_RESOURCE, scope: DEFAULT_XERO_SYNC_SCOPE, lastSuccessfulSyncAt: now },
+      data: { resourceType, scope: DEFAULT_XERO_SYNC_SCOPE, lastSuccessfulSyncAt: now },
     });
     return true;
   } catch (error) {
@@ -620,7 +620,7 @@ async function claimRecheckSlot(minimumIntervalMs: number): Promise<boolean> {
   }
   const { count } = await prisma.xeroSyncCursor.updateMany({
     where: {
-      resourceType: DELETED_PAYMENT_RECHECK_CURSOR_RESOURCE,
+      resourceType,
       scope: DEFAULT_XERO_SYNC_SCOPE,
       OR: [{ lastSuccessfulSyncAt: null }, { lastSuccessfulSyncAt: { lte: new Date(now.getTime() - minimumIntervalMs) } }],
     },

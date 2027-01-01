@@ -1006,9 +1006,9 @@ check the others.
   provider-side convergence pattern as the contact path, F7/#1355) rather than a
   DB lock held across the provider call; the DB-level backstop is the raw partial
   unique index `XeroObjectLink_entrance_fee_active_unique` guaranteeing at most
-  one ACTIVE entrance-fee link per member. Residual: a same-day re-issue after a
-  void can be returned the voided invoice by the idempotency key within Xero's
-  key-retention window — acceptable for a one-time charge. Second residual: the
+  one ACTIVE entrance-fee link per member. A fee with a row is judged by that row
+  instead, and its key names each voided invoice, so a re-issue is never handed one
+  (`INV-MONEY-063`). Residual: the
   member-scoped mint key makes convergence Xero's responsibility, so if Xero ever
   failed to collapse a concurrent duplicate, a second invoice could mint and its
   link upsert would then fail on the partial unique index — leaving an orphan
@@ -1509,8 +1509,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
   gives a new season row, post an explicit zero.
 - **R19, once per member**, in the approval, at the approval's own price. One
   resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
-  A repeat, changed schedule or later push never prices it again. An
-  officer's own skip posts nothing.
+  A repeat, changed schedule or later push never prices it again
+  (`INV-MONEY-063`). An officer's own skip posts nothing.
 - **A void posts nothing.** Voiding an invoice in Xero is a fact about a document,
   so the debt stands unless another invoice covers everyone on it
   (`INV-MONEY-062`). A new bill for the same season takes the voided one out of
@@ -1599,9 +1599,41 @@ them has not (owner decision, 31 Dec 2026, ALP-1396).
 Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.test.ts`,
 `member-money-subscription-posting.test.ts`, `member-money-subscription-census.test.ts`.
 
----
-
 ## INV-MONEY-063
+
+**Related: `INV-MONEY-060`, `INV-MONEY-061`, `INV-LOCK-001`, `INV-LOCK-002`.**
+
+A member's joining fee has one row, `MemberJoiningFeeCharge`, one debt and at most
+one live Xero invoice (ALP-1394).
+
+- **The row answers first.** A charged fee is invoiced at the row's amount
+  whatever the schedule or queue says. A different amount is refused.
+  An exempt member stays exempt. Its id is the member first charged, so R19's key
+  survives a merge, which moves `memberId`.
+- **A later officer invoice charges the fee**: row, R19 and the queued invoice
+  commit together, under the member's lifecycle key (`chargeJoiningFeeLater`).
+- **Payments** post as a subscription's do (`INV-MONEY-061`), from a whole
+  read of the invoice the row names. Each leaves a payment link, so its later deletion
+  is noticed.
+- **A void leaves the debt, once.** It reverses the payments recorded on THAT
+  invoice, clears it from the row and turns its links off, recorded as VOIDED. A
+  later event about it finds no fee. A stamp never names a voided invoice, and turns
+  off links to it. The next one's idempotency key names every voided one.
+- **Two fees after a merge** both stand. Neither is invoiced again.
+- **An earlier release's gaps** are closed from its records
+  (`ensureJoiningFeeCharge`): at the next charge, invoice read or merge, or by the
+  six-hourly sweep, which also re-reads invoices, a paid fee's every four weeks, and
+  posts a fee charged while the journal was paused. An invoice is a fee's only when
+  the operation that made it was for that fee's own member. A fee with neither row nor
+  R19 is the copy-in's (ALP-1421), through `recordPastJoiningFee`.
+- **Locks.** Payments, stamps and voids hold only the fee's row, after any
+  subscription charge and before credit, `MemberSubscription` and `Member`.
+
+A Xero credit note is not cash and posts nothing.
+
+Pins: `joining-fee-ledger.realdb.test.ts`, `joining-fee-ledger.test.ts`, `member-money-subscription-posting.test.ts`.
+
+## INV-MONEY-064
 
 **Related: `INV-MONEY-060`, `INV-MONEY-062`, `INV-SSOT-001`.**
 

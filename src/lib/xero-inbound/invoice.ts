@@ -1,5 +1,6 @@
 import { reconcileOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
 import { type Invoice } from "xero-node";
+import { isJoiningFeeInvoiceRole, recordJoiningFeeInvoice, repairJoiningFeeOfInvoice } from "@/lib/joining-fee-invoice";
 import { prisma } from "@/lib/prisma";
 import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubToday } from "@/lib/club-time";
@@ -107,6 +108,8 @@ export async function reconcileXeroInvoice(
 
   await reconcileOrganiserExtraInvoiceCash(invoice);
   const invoiceUrl = buildXeroInvoiceUrl(invoice.invoiceID);
+  // ALP-1394: before the links are read, so a joining fee's own link is among them.
+  const ofJoiningFee = await repairJoiningFeeOfInvoice(invoice.invoiceID);
   const [existingLinks, recoveredBookingScopedLinks] = await Promise.all([
     prisma.xeroObjectLink.findMany({
       where: {
@@ -140,6 +143,8 @@ export async function reconcileXeroInvoice(
     (invoice.overpayments?.length ?? 0) + (invoice.prepayments?.length ?? 0);
   for (const link of relatedLinks) {
     if (link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE) continue;
+    // ALP-1394: written only under the fee's row, so a stale read never turns a voided invoice's links back on.
+    if (ofJoiningFee && isJoiningFeeInvoiceRole(link.role)) continue;
     // A voided reversal stops counting as coverage and is not raised again (`INV-PAY-151`).
     const retired = retiredCardRefundReversalLink(link.role, invoice.status);
     await upsertXeroObjectLink({
@@ -244,6 +249,8 @@ export async function reconcileXeroInvoice(
   // R07 (#4519): a subscription or top-up charge's payments, from this full read,
   // and those the check above confirmed deleted.
   await recordSubscriptionInvoicePayments({ tenantId, invoice, deletedPaymentIds: deletedPaymentLinks.confirmedDeleted });
+  // The same for a joining fee's invoice, and its void (ALP-1394).
+  await recordJoiningFeeInvoice({ tenantId, invoice, deletedPaymentIds: deletedPaymentLinks.confirmedDeleted });
 
   const seasonYear = await buildSeasonYearFromInvoice(invoice, yearEndMonth);
   // Member-less inbound gate (#2109 FIX-3): the reconciler sees ONE invoice at a

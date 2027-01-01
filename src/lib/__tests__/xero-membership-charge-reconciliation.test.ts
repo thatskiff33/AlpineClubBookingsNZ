@@ -786,7 +786,7 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
   });
 
   // Which invoices are worth pointing out is `subscription-uncounted-invoice.test.ts`; here, when the check saves, replaces and empties the list.
-  describe("the invoices it saw and did not count, kept on the row for the billing preview (ALP-1462, INV-MONEY-063)", () => {
+  describe("the invoices it saw and did not count, kept on the row for the billing preview (ALP-1462, INV-MONEY-064)", () => {
     const third = () => listed("third", { invoiceNumber: "INV-0003", status: Invoice.StatusEnum.PAID, total: 115, amountCredited: 0, lineItems: line("205", "FULL") });
     const THIRD = [{ id: "third", number: "INV-0003", totalCents: 11_500, paid: true }];
     /** Every list written to his row, added or changed, in order. */

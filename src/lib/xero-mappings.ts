@@ -609,12 +609,17 @@ export function buildEntranceFeeInvoiceIdempotencyKey(
 // fee is a one-time per-member charge, so a member-only key matches the
 // domain. Kept distinct from the amount-scoped correlation key above, which
 // still governs outbox-operation dedupe semantics.
-export function buildEntranceFeeInvoiceMintIdempotencyKey(memberId: string) {
+//
+// ALP-1394: after a void it also names every invoice of this fee voided so far.
+// Xero answers a repeated key with its first answer for some minutes, which
+// would hand the voided invoice back. The first invoice's key is unchanged.
+export function buildEntranceFeeInvoiceMintIdempotencyKey(memberId: string, voidedInvoiceIds: readonly string[] = []) {
   return buildXeroIdempotencyKey(
     "member",
     memberId,
     "entrance-fee-invoice",
     "mint",
-    "v1"
+    "v1",
+    ...voidedInvoiceIds
   );
 }

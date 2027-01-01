@@ -207,7 +207,7 @@ async function merge(from: string, to: string) {
 
   it("R19 posts once at the first fee; an exempt member is one ZERO", async () => {
     const [joiner, exempt] = [await member(), await member()];
-    const post = (memberId: string, feeAmountCents: number | null) => db.$transaction((tx) => postJoiningFee(tx, context, { memberId, feeAmountCents }));
+    const post = (memberId: string, feeAmountCents: number | null) => db.$transaction((tx) => postJoiningFee(tx, context, { memberId, feeAmountCents, chargedAt: context.effectiveAt }));
     expect([await post(joiner, 2_300), await post(joiner, 9_900)]).toEqual([true, false]);
     expect([await post(exempt, null), await post(exempt, 2_300)]).toEqual([true, false]);
     expect([await balance(joiner), await balance(exempt)]).toEqual([2_300, 0]);
