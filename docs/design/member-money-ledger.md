@@ -1138,11 +1138,15 @@ Each booking is one transaction, in this order:
    kept against what the journal holds. Anything that differs leaves the whole
    booking out. Two findings are the live journal's own expected state, and pass
    on a booking it already held: cash collected on a charge cut since, as far as
-   the cut goes, and a reservation whose card refund row is still open.
+   the cut goes, and a reservation whose card refund row is still open. Funding
+   a refund takes its receipt's collection back and collects the rest again.
+   That is no new collection, and the excess it leaves is that much smaller.
 
 A booking with no charge to post is "not a sale" only where nothing says it was
 one. A paid event, money received before any cancellation, or account credit a
-cancellation did not give back leaves it out instead: `DATE_UNKNOWN` where its
+cancellation did not give back leaves it out instead. A paid event a later
+reversal took back says nothing, and neither does a $0.00 one on a $0.00 booking
+with no money and no credit on it. The reason is `DATE_UNKNOWN` where its
 cancellation has no day, else `SALE_WITHOUT_CHARGE`. The old ledger confirms a
 cancelled booking only from its cancellation's stored figures, so one cancelled
 before events were kept, or refunded in full first, has none.

@@ -3521,10 +3521,10 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 | Line | Meaning |
 | --- | --- |
 | `READY` | Every check passes. Any note under it is worth a look, not a fault |
-| `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out, is right as it stands |
+| `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out or only part refunded, is right as it stands |
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
 | `GROUP WAITS` | A group organiser's one payment. Groups are judged whole by the next part (Sekreton ALP-1441); their places are not run |
-| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places and bookings cancelled unpaid |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
@@ -3568,8 +3568,8 @@ run itself failed.
 
 **The summary.** It totals the ready bookings, and the ones already posted,
 apart: what members still owe, refunds the club still owes, and account credit
-still to come. What the left-out bookings took and gave back is said on a line of
-its own, from their own records, and is in no other figure.
+still to come. What the left-out bookings took and gave back, in money and in
+account credit, is said on a line of its own, from their own records, and is in no other figure.
 
 ### Census the booking ledger identity (#3340)
 
