@@ -396,6 +396,22 @@ describe("what the app's records say and the journal would lack", () => {
     expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "REFUND_STILL_OWED", cents: 10_000 }] });
   });
 
+  it("a hand-back still to pay, whose payment the journal already holds with no debt, leaves the booking out", async () => {
+    const t = oldBooking(10_000);
+    t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+    t.task("task", { status: "OPEN", amountCents: 10_000, completedAt: null });
+    const { postHandBackPayment } = await import("@/lib/member-money/doors");
+    const charge = legacy.backPostBooking.getMockImplementation()!;
+    legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+      const outcome = await charge(tx);
+      await postHandBackPayment(tx, context.journal, { bookingId: ID, taskId: "task", cents: 10_000, account: "CASH", fundingTransactionIds: [], actorMemberId: OFFICER, debtorRead: "booking-row" });
+      return outcome;
+    });
+    const outcome = await t.run();
+    expect(outcome).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS" });
+    expect(JSON.stringify(outcome)).toContain("Hand-back still to pay, on task task");
+  });
+
   it("a hand-back its door already posted with no debt is left as it is, and gets none now", async () => {
     const t = oldBooking(10_000);
     t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 10_000 });
