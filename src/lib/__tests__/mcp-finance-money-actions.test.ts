@@ -805,6 +805,7 @@ describe("list_refund_requests", () => {
       notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null, stillInXero: true }],
       onRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }],
     },
+    stripeRefundToAnswer: false,
   };
 
   it("answers with the appeals, their payment and ceilings, never the requester's email or the Stripe id", async () => {
