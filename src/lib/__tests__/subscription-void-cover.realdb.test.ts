@@ -23,6 +23,7 @@ import { randomUUID } from "node:crypto";
 import type { MembershipLockoutSettings, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readSubscriptionCensus } from "@/lib/member-money";
+import { paidSeasonRowWhere } from "@/lib/subscription-lockout-facts";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
@@ -553,6 +554,70 @@ const { balance, live, collected } = fixture;
     creditInFull(sam, hand);
     await webhook(hand);
     expect(await rowOf(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: hand });
+  });
+
+  describe("the app's $115 is dated outside the season, so Xero never lists its void (ALP-1445)", () => {
+    /** Billed $115 before the season began, and that invoice raised. */
+    async function billedEarly() {
+      const { createInvoices } = transport.xero.accountingApi;
+      transport.xero.accountingApi.createInvoices = ((tenantId, body, ...rest) =>
+        createInvoices(tenantId, { ...body, invoices: body.invoices!.map((invoice) => ({ ...invoice, date: "2026-03-20" })) }, ...rest)) as typeof createInvoices;
+      const { sam, raise } = await billedSam();
+      const raised = await raise();
+      transport.xero.accountingApi.createInvoices = createInvoices;
+      return { sam, ...raised };
+    }
+
+    it.each<[string, (made: Awaited<ReturnType<typeof billedEarly>>) => Promise<void>]>([
+      ["before the void", async ({ sam, own }) => {
+        creditInFull(sam, await byHand(sam.contact, 300));
+        await voidIt(own);
+      }],
+      ["after the void, with his row on it", async ({ sam, own }) => {
+        await voidIt(own);
+        const hand = await byHand(sam.contact, 300);
+        await webhook(hand);
+        expect([await rowOf(sam), await balance(sam.id)]).toEqual([expect.objectContaining({ status: "UNPAID", xeroInvoiceId: hand }), 0]);
+        creditInFull(sam, hand);
+        await webhook(hand);
+      }],
+    ])("a hand-made invoice credited in full %s never makes him read as paid: he still owes his own bill and can be billed again", async (_name, happens) => {
+      const made = await billedEarly();
+      const { sam, chargeId } = made;
+      await happens(made);
+      for (const _again of [1, 2]) {
+        expect(await check(sam)).toEqual({ status: "NOT_INVOICED" });
+        expect(await rowOf(sam)).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
+        // What the booking lockout looks his season up by.
+        expect(await db.memberSubscription.count({ where: paidSeasonRowWhere(sam.id, SEASON) })).toBe(0);
+        expect([await balance(sam.id), await live(chargeId), await censusOf([chargeId])]).toEqual([11_500, 11_500, stands(11_500)]);
+      }
+      const { chargeIds } = await bill([sam]);
+      expect(chargeIds).toHaveLength(1);
+      expect([await balance(sam.id), await live(chargeId), await live(chargeIds[0]!)]).toEqual([11_500, 0, 11_500]);
+    });
+
+    it("one credited in full still reads as it always did when the only voided bill is another member's, or was billed in the app only", async () => {
+      const [sam, ann] = [await payingMember(), await payingMember()];
+      await voidedFamilyBill([ann]);
+      const { chargeId } = await voidedFamilyBill([sam]);
+      const hand = await byHand(sam.contact, 300);
+      creditInFull(sam, hand);
+      await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { appOnly: true, xeroInvoiceId: null, xeroInvoiceNumber: null } });
+      expect(await check(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: hand });
+      await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { appOnly: false } });
+      expect(await check(sam)).toEqual({ status: "NOT_INVOICED" });
+    });
+
+    it("a $300 raised by hand and paid in cash still makes him read as paid, and clears the $115", async () => {
+      const { sam, own, chargeId } = await billedEarly();
+      await voidIt(own);
+      const hand = await byHand(sam.contact, 300);
+      fake.payInvoice("pays", hand, 30_000);
+      await webhook(hand);
+      expect(await check(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: hand });
+      expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
+    });
   });
 
   it("2: Ann's app invoice on Sam's contact, its id lost with Xero's reply, neither clears his $115 nor is taken for his own", async () => {

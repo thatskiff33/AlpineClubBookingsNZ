@@ -1478,6 +1478,9 @@ that follows the charge by invoice id or, before it is saved, by its immutable
 reference. Skip the same invoice, a voided or deleted one and one recorded for
 another purpose, such as a joining fee. A failed Xero read counts as live.
 
+Beside a bill voided in Xero, listed there or known only to the app
+(`hasReleasedVoidedBill`), an invoice credited in full is never the row's.
+
 The new invoice is emailed straight away, as any is (owner decision,
 31 Dec 2026, ALP-1343). One task exists for each row and pair of invoices, ever:
 a resolved one is not raised again.
@@ -1494,7 +1497,7 @@ row still naming a retired one. Nothing else releases the hold: not a different
 Xero contact, a member merge or resolving the task.
 
 Pins: `subscription-second-live-invoice.realdb.test.ts`,
-`subscription-other-live-invoice.test.ts`.
+`subscription-other-live-invoice.test.ts`, `subscription-void-cover.realdb.test.ts`.
 
 ## INV-MONEY-060
 

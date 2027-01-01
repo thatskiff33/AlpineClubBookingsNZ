@@ -54,7 +54,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: mocks.coverageFindFirst,
       updateMany: mocks.coverageUpdateMany,
     },
-    membershipSubscriptionCharge: { findUnique: vi.fn(async () => null), updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
+    membershipSubscriptionCharge: { findUnique: vi.fn(async () => null), updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
     // #5190 PR 3: the sweep maps top-up invoices to their adjustments; none here.
     memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(async () => []) },
     // #5190: the sync reads the liability rule strictly; no row is NOT_CHOSEN.
@@ -566,6 +566,45 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     it("one paid by an overpayment, or whose amounts cannot be read, stays in the running", async () => {
       expect(await checked(listed("voided", VOIDED), listed("family", { ...CREDITED, overpayments: [{ appliedAmount: 300 }] }))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
       expect(await checked(listed("voided", VOIDED), listed("family", { ...CREDITED, total: undefined }))).toMatchObject({ xeroInvoiceId: "family" });
+    });
+  });
+
+  describe("when the app voided a bill of his that Xero does not list, being dated outside the season (ALP-1445)", () => {
+    beforeEach(async () => {
+      const { prisma } = await import("@/lib/prisma");
+      vi.mocked(prisma.membershipSubscriptionCharge.count).mockResolvedValue(1);
+    });
+    afterEach(async () => {
+      const { prisma } = await import("@/lib/prisma");
+      vi.mocked(prisma.membershipSubscriptionCharge.count).mockResolvedValue(0);
+    });
+
+    it.each([["the row names nothing", null], ["the row names it", "family"]])("an invoice credited in full is not his: %s", async (_name, named) => {
+      const { prisma } = await import("@/lib/prisma");
+      rowNames(named);
+      expect(await checked(listed("family", CREDITED))).toEqual({ status: "NOT_INVOICED" });
+      expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
+      // The row leaves whatever it named.
+      expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "NOT_INVOICED", xeroInvoiceId: null }) }));
+      // His own bill, voided in Xero and let go of: not another member's, one never in Xero, or one still held.
+      expect(prisma.membershipSubscriptionCharge.count).toHaveBeenCalledExactlyOnceWith({
+        where: { status: "VOIDED", appOnly: false, coverage: { some: { subscriptionId: "row", releasedAt: { not: null } } } } });
+    });
+
+    it("gives way to a live one", async () => {
+      expect(await checked(listed("family", CREDITED), listed("second"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "second" });
+    });
+
+    it.each<[string, Partial<Invoice>]>([
+      ["an overpayment", { overpayments: [{ appliedAmount: 300 }] }],
+      ["a prepayment", { prepayments: [{ appliedAmount: 300 }] }],
+      ["an overpayment and a credit note", { overpayments: [{ appliedAmount: 0.01 }] }],
+    ])("one paid by %s is paid", async (_name, applied) => {
+      expect(await checked(listed("family", { ...CREDITED, ...applied }))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+    });
+
+    it("one whose amounts cannot be read stays in the running", async () => {
+      expect(await checked(listed("family", { ...CREDITED, total: undefined }))).toMatchObject({ xeroInvoiceId: "family" });
     });
   });
 
