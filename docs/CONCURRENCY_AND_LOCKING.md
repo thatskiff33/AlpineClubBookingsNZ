@@ -14297,7 +14297,7 @@ open. Under the locks every local fact is read again and judged against those
 readings; an invoice linked since is not among them, so it reads as not known and
 nothing changes.
 
-**What the check did not count is saved with the release (ALP-1462, `INV-MONEY-064`).**
+**What the check did not count is saved with the release (ALP-1462, `INV-MONEY-063`).**
 No new lock, key or order. The contact's other invoices are judged with no transaction
 open, then written to `MemberSubscription.uncountedXeroInvoices` by the write that
 leaves the season free to bill: the not-invoiced write, or the release's own

@@ -682,7 +682,7 @@ const { balance, live, collected } = fixture;
     });
   });
 
-  // ALP-1462 (`INV-MONEY-064`): found by the money review of ALP-1445, on PostgreSQL.
+  // ALP-1462 (`INV-MONEY-063`): found by the money review of ALP-1445, on PostgreSQL.
   describe("an invoice the app did not count, where the fee has its own code and Item code matching is left off", () => {
     const feeCodes = (codes: { xeroAccountCode: string | null; xeroItemCode: string | null }) => db.membershipAnnualFeeComponent.updateMany({ where: { membershipAnnualFeeId: FEE }, data: codes });
     beforeEach(() => feeCodes({ xeroAccountCode: "205", xeroItemCode: "FULL" }));

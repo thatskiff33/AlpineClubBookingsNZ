@@ -3677,7 +3677,7 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
     -> no live one counted -> the contact's others, less any plainly for something else, are kept on the season row
-       (`uncountedXeroInvoices`, INV-MONEY-064, ALP-1462); the next preview that bills the member warns of them and confirming still bills
+       (`uncountedXeroInvoices`, INV-MONEY-063, ALP-1462); the next preview that bills the member warns of them and confirming still bills
   a VOIDED charge, all claims released, no payment, not replaced -> every member it covered read in Xero as holding
   another live or paid season invoice -> its debt leaves the money journal; the charge stays VOIDED (INV-MONEY-062)
     -> one of them no longer covered (that invoice voided, credited in full or excluded), or marked paid by hand -> the
@@ -3804,7 +3804,7 @@ PAID (manual) -> UNPAID            manual reversal on a legacy row that somehow 
 PAID (manual) -> Xero-derived       a real Xero invoice links: Xero is authoritative again and the write clears the manual provenance columns
 ```
 
-`uncountedXeroInvoices` is a note beside the status, never a status (`INV-MONEY-064`):
+`uncountedXeroInvoices` is a note beside the status, never a status (`INV-MONEY-063`):
 each check that leaves a row `NOT_INVOICED` replaces it, one that links an invoice or
 reads `NOT_REQUIRED` empties it, and a manual mark or its reversal leaves it alone.
 

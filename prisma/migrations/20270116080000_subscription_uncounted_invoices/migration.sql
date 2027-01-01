@@ -1,6 +1,6 @@
 BEGIN;
 
--- ALP-1462 (INV-MONEY-064): the member's other live Xero invoices for the season that
+-- ALP-1462 (INV-MONEY-063): the member's other live Xero invoices for the season that
 -- the membership check saw and did not count as their subscription, so the billing
 -- preview can point them out before an officer confirms.
 --

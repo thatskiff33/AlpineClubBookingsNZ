@@ -1601,7 +1601,7 @@ Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.
 
 ---
 
-## INV-MONEY-064
+## INV-MONEY-063
 
 **Related: `INV-MONEY-060`, `INV-MONEY-062`, `INV-SSOT-001`.**
 
