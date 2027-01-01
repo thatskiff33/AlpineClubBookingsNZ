@@ -12,6 +12,8 @@ import { ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX, ORGANISER_CHILD_REFUND_KEY_PRE
 vi.mock("server-only", () => ({}));
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { firstGroupDebt, type GroupCardPaymentRows } from "./support/group-card-payment-fake";
+import { matchesWhere, type WhereInput } from "./support/prisma-where";
 
 const A = "pi_first";
 const B = "pi_second";
@@ -20,7 +22,7 @@ const GROUP = "group-1";
 const BOOKING = { organiserSettled: true, parentBookingId: "organiser-booking" };
 
 interface Receipt { eventKey: string; account: string; amountCents: number; evidence: Record<string, unknown> }
-interface Debt { id: string; paymentId: string; paymentIntentId: string; idempotencyKey: string; amountCents: number; status: string; createdAt: Date }
+type Debt = GroupCardPaymentRows["debts"][number];
 
 const rows = vi.hoisted(() => ({
   settlement: null as Record<string, unknown> | null,
@@ -59,16 +61,8 @@ vi.mock("@/lib/prisma", () => {
         if (!row) throw new Error(`no debt ${where.id}`);
         return row;
       },
-      findFirst: async ({ where, orderBy }: { where: { paymentId: string; OR: { idempotencyKey: { startsWith: string } }[] }; orderBy: { createdAt?: "asc" | "desc" }[] }) => {
-        const found = rows.debts
-          .filter((row) => row.paymentId === where.paymentId && where.OR.some(({ idempotencyKey }) => row.idempotencyKey.startsWith(idempotencyKey.startsWith)))
-          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-        return (orderBy[0]?.createdAt === "desc" ? found.at(-1) : found[0]) ?? null;
-      },
-      findMany: async ({ where }: { where: { paymentIntentId: string; status: string | { not: string }; OR: { idempotencyKey: { startsWith: string } }[] } }) =>
-        rows.debts.filter((row) => row.paymentIntentId === where.paymentIntentId
-          && (typeof where.status === "string" ? row.status === where.status : row.status !== where.status.not)
-          && where.OR.some(({ idempotencyKey }) => row.idempotencyKey.startsWith(idempotencyKey.startsWith))),
+      findFirst: async (query: Parameters<typeof firstGroupDebt>[1]) => firstGroupDebt(rows.debts, query),
+      findMany: async ({ where }: { where: WhereInput }) => rows.debts.filter((row) => matchesWhere(row, where)),
     },
     manualRefundTask: {
       findMany: async ({ where }: { where: { occurrenceKey: { in: string[] } } }) =>
@@ -193,6 +187,11 @@ describe("the earlier payment that paid for a joiner, once the group has been pa
   it("MUTATION: is the one the oldest debt names, when a later debt names another", async () => {
     rows.debts = [owed("wrong", B, "2026-06-20"), owed("first", A, "2026-06-01")];
     expect(await earlier()).toMatchObject({ paymentIntentId: A, payment: { capturedCents: 9_000 } });
+  });
+
+  it("uses the lower debt id when both debts have the same timestamp", async () => {
+    rows.debts = [owed("debt-2", B, "2026-06-01"), owed("debt-1", A, "2026-06-01")];
+    expect(await earlier()).toMatchObject({ paymentIntentId: A });
   });
 
   it("is none for a booking the organiser did not settle", async () => {

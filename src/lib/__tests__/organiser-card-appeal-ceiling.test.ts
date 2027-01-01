@@ -86,6 +86,7 @@ describe("the appeal cap once the group has been paid again (ALP-1433)", () => {
     expect(await cap(rows, 500)).toMatchObject({ maxRefundableCents: 1_000 });
     // Money gone out of the second payment changes nothing here; a cent more out of the first does.
     rows.refunds.push({ paymentId: "pay-3", stripePaymentIntentId: "pi_second", amountCents: 4_500 });
+    rows.refunds.push({ paymentId: JOINER.id, stripePaymentIntentId: "pi_first", amountCents: 1_500, status: "failed" });
     expect(await cap(rows)).toMatchObject({ maxRefundableCents: 1_500 });
     rows.refunds.push({ paymentId: "pay-2", stripePaymentIntentId: "pi_first", amountCents: 1 });
     expect(await cap(rows)).toMatchObject({ maxRefundableCents: 1_499 });
