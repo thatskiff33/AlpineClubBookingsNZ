@@ -1035,9 +1035,12 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoice-restate` | Raising a queued extra invoice in place to a change's larger settled total, never beside a mark. Moved out of the enqueue, which holds the key (ALP-1225). |
 | `xero-resolve-mark` | The resolve route's mark on any row that asks for no credit note number: an extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
 | `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125), and does no officer's mark stand on it (ALP-1179) or, for a Retry, on another amount for the same change (ALP-1258). It also puts every try of the call through two checks: Xero still remembers the key (ALP-1154), and the run still owns its row (ALP-1179). It includes the organiser-extra waiver check (#4299). |
-| `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
-| `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count, whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
+| `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`, and so does one whose connection dropped or that Xero answered with a 5xx on any try: the error is marked here, or carried across tries by `withXeroRetry` (ALP-1270). A refusal, a connection that never opened (refused, timed out as it opened, or its name not found) and a read are not marked. A write left so with no status starts the same two-minute pause as a 5xx, so one run holds one document, not the whole queue. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
+| `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count (either of `ENDED_WITHOUT_AN_ANSWER_CODES`, so a dead worker's too, ALP-1270), which send of a document is the last, so the only one an officer may retry (`otherSendRetryRefusal`: a credit note's Retry has a row of its own), when one send of a note settles another (`readNoteSettlement`, the one rule, which the failed-operation overview asks too), whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
 | `xero-outbox-held-copy` | The outbox's last look before any Xero call: a copy of a document an officer resolved, or one Xero never answered for, is closed unsent, and a refund note, or a group's replacement invoice, waits (`INV-INT-025`, `INV-INT-058`). |
+| `xero-invoices-by-reference` | The one look for the invoices Xero holds under a reference: an entrance fee's, a subscription's, and a cancelled booking's (ALP-1270). |
+| `xero-cancelled-invoice-in-doubt` | Before a cancelled booking's invoice operation closes as "nothing owed": where an earlier send of it went unanswered, the app looks in Xero by reference, and the row stays held if an invoice is there or Xero cannot be asked (ALP-1270, `INV-INT-058`). |
+| `xero-operation-queue-type-hint` | Which kind of document an operation is, from its queue type or else its key, and every key one document can carry (`documentKeys`): a booking change's account credit note is queued under one name and retried under another, and a Retry from before ALP-1270 says nothing else of what it is. The retry groups, the failed-operation overview, Resolve, Retry and the booking repair all ask here. |
 | `xero-requeue-key` | Leaf, pure: the key that ties an officer's queued retry to the operation it repeats. |
 | `xero-unanswered-exit` | Leaf, pure: how an officer settles each kind of create Xero never answered, whichever way the look in Xero goes (ALP-1198). The Xero screens show it; the resolve route refuses by the same rows. |
 | `xero-unanswered-write-alert` | Tells the officers once of each invoice, credit note, payment, allocation or bank transaction Xero never answered for (ALP-1198), stored so the payments cron can send it again (`INV-INT-042`). |
@@ -3846,7 +3849,8 @@ Scheduled hardening (cron tasks, all idempotent):
   The repeated-failure alert needs three failures in a day, so
   `alertUnansweredXeroWrite` sends the same email the first time an invoice,
   credit note, payment, allocation or bank transaction ends FAILED or PARTIAL
-  under `XERO_WRITE_UNANSWERED`: once ever for each document, by the key it was
+  under `XERO_WRITE_UNANSWERED` (a time-out, a dropped connection or a 5xx; a
+  dead worker's is not told, because an officer has just reset it): once ever for each document, by the key it was
   first sent under, so a Retry on a row of its own tells nobody again, and stored
   as owed so a stop before the send does not lose it. A contact is not told of, nor
   a payment or allocation row that is one part of a larger job, whose own row is.
@@ -5218,7 +5222,10 @@ recorded fee), not its fee alone:
   `INV-PAY-194`): what is still due on one the cancel overtook, committed with
   the link, a refund whose credit note was refused
   (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
-  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
+  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). One more is raised by an
+  officer's Retry that closed on a payment of the card payment's amount which
+  nothing shows is that payment (`PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT`,
+  ALP-1312), before the row closes. The booking-vs-Xero repair pass expects no invoice or
   note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
@@ -5302,7 +5309,9 @@ recorded fee), not its fee alone:
   zero repair amount on a non-zero invoice is reported as taken by applied
   credit, but that path is defensive and effectively unreachable today: every
   create that skips its payment records `paymentSkipped`, which refuses the
-  repair.
+  repair. What it may close on, and the one read after it pays, are in
+  [the retry's lifecycle](../STATE_MACHINES.md) (ALP-1312). How long live Xero
+  repeats an answer naming a payment deleted since is not verified.
 - **Limits.** A card capture of the anchor edit's own ask is recorded against
   the gap invoice by the capture's own receipt (#3953, `INV-PAY-139`, the row
   above): the link save queues receipts for captures the primary's cash does
@@ -6506,10 +6515,11 @@ once, by card, and Xero is told about the payment without a second invoice.
   held with a daily alert: the officer checks the invoice, records the payment if
   it is missing, then uses Mark failed and Resolve. A queued row is held at once.
   For queued rows and rows without a start time, Mark failed is unavailable:
-  ask the system administrator for help. One ended at its time limit or marked
-  failed after a stall is held at once. Resolved attempts stay fenced against
-  another send but no longer use a work slot or raise an alert. A dropped
-  connection or a 5xx still follows the ordinary retry policy (ALP-1270).
+  ask the system administrator for help. One ended at its time limit, by a
+  dropped connection or by a 5xx (ALP-1270), or marked failed after a stall, is
+  held at once. Resolved attempts stay fenced against
+  another send but no longer use a work slot or raise an alert. A refusal, or a
+  connection that never opened, still follows the ordinary retry policy.
 - **Xero first closes the request.** An unpaid request that carries nothing, or that
   carried only earlier credit-release requests (all of it stands on the booking's invoice),
   is closed when Xero shows its invoice paid (`credit-release-ask-close.ts`), the seam the

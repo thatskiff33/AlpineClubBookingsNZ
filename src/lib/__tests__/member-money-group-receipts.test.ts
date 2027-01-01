@@ -147,7 +147,7 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
     const evidence = g.db.rows("memberMoneyLine", { journalId: g.journalOf(SECOND)!.id, side: "DEBIT" })[0]!.evidence as Record<string, unknown>;
     evidence.stripePaymentIntentId = "pi_other";
     expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([
-      { eventKey: FIRST, payment: { kind: "CARD", intent: "pi_group" } }, { eventKey: SECOND, payment: { kind: "UNPROVEN" } }]);
+      { eventKey: FIRST, cashCents: 10_000, payment: { kind: "CARD", intent: "pi_group" } }, { eventKey: SECOND, cashCents: 4_500, payment: { kind: "UNPROVEN" } }]);
     await g.payAgain({ d: { cents: 3_000 } }, { intent: "pi_third" });
     expect(receipts(g)).toEqual([FIRST, SECOND]);
   });
@@ -194,7 +194,7 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
     it("MUTATION: posts nothing where an earlier bank receipt names no invoice, but a card payment is still told apart from it", async () => {
       const g = await bankGroup();
       cashOf(g, FIRST).evidence = {};
-      expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([{ eventKey: FIRST, payment: { kind: "BANK", invoice: null } }]);
+      expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([{ eventKey: FIRST, cashCents: 10_000, payment: { kind: "BANK", invoice: null } }]);
       expect(await g.census()).toEqual([]);
       // Alone, it is still held to what the settlement says it took.
       const settlement = g.db.rows("groupBookingSettlement")[0]!;
@@ -219,7 +219,7 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
       await g.payAgain({ c: { cents: 4_500 } }, { intent: null });
       cashOf(g, BANK_SECOND).evidence = { xeroInvoiceId: "invoice-other" };
       expect(await readSettlementGroupReceipts(g.db.tx, SETTLEMENT)).toEqual([
-        { eventKey: FIRST, payment: { kind: "CARD", intent: "pi_group" } }, { eventKey: BANK_SECOND, payment: { kind: "UNPROVEN" } }]);
+        { eventKey: FIRST, cashCents: 10_000, payment: { kind: "CARD", intent: "pi_group" } }, { eventKey: BANK_SECOND, cashCents: 4_500, payment: { kind: "UNPROVEN" } }]);
       await g.payAgain({ d: { cents: 3_000 } }, { intent: "pi_third" });
       expect(receipts(g)).toEqual([FIRST, BANK_SECOND]);
     });

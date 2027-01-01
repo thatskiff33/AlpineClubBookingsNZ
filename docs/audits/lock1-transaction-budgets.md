@@ -82,6 +82,9 @@ The close as already paid, the cancellation approval, the waiver after a
 cancellation's credit note and the age-up credit's settle run on the budget. The
 billing confirm is the sixth exception (below).
 
+On 1 Jan 2027 ALP-1424 adds one: the cap before a joiner's refund is sent out of a
+group's card payment, on the budget.
+
 The summary table below is as of 18 Nov (157 openers) and is not re-cut: the
 four removed rows were defaults before the follow-up, and the two new
 writers came after it.
@@ -290,6 +293,7 @@ the opener's callback.
 | `lib/member-guest-consent-service.ts` | \$transaction | `expireMemberGuestConsent#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
+| `lib/member-money-back-post.ts` | \$transaction | `lockBookingForBackPost#1` | `lockBookingForBackPost` → `backPostBooking` | shared budget (new in #4521; always rolls back) | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/membership-cancellation-admin.ts` | \$transaction | `reviewMembershipCancellationParticipant#1` | direct | defaults (#4519) | budget |
@@ -298,6 +302,7 @@ the opener's callback.
 | `lib/membership-subscription-charge-close.ts` | \$transaction | `closeAlreadyPaidSubscriptionCharge#1` | direct | defaults (#4519) | budget |
 | `lib/organiser-child-refund-executor.ts` | \$transaction | `processOrganiserChildRefundOperation#1` | direct | defaults | budget |
 | `lib/organiser-child-refund-executor.ts` | \$transaction | `recordOrganiserChildRefundStatus#1` | direct | defaults | budget |
+| `lib/organiser-child-refund-source.ts` | \$transaction | `assertGroupCardPaymentCoversDebts#1` | direct | new (ALP-1424) | budget |
 | `lib/organiser-child-refund.ts` | \$transaction | `planOrganiserCancelChildRefunds#1` | direct | defaults | budget |
 | `lib/organiser-extra-raced-cash.ts` | \$transaction | `reserveOrganiserExtraRacedCash#1` | direct | defaults | budget |
 | `lib/organiser-extra-receipt.ts` | \$transaction | `syncOrganiserExtraInvoiceCash#1` | direct | defaults | budget |

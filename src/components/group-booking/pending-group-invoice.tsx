@@ -70,7 +70,7 @@ export function PendingGroupInvoice({
         <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11">
           {notOnInvoice.length > 0 ? (
             <p>
-              Not on this invoice: {notOnInvoice.join(", ")}. They joined after it was sent, so
+              Not on this invoice: {notOnInvoice.join(", ")}. It was prepared without them, so
               their places are not confirmed yet.
             </p>
           ) : null}
@@ -112,6 +112,7 @@ export function PaidGroupSummary({
   settleComplete,
   notPaidFor,
   paysOwn,
+  someoneWaits,
 }: {
   amountCents: number | null;
   /**
@@ -123,6 +124,8 @@ export function PaidGroupSummary({
   notPaidFor: string[];
   /** Joiners who joined after the payment and pay for their own places. */
   paysOwn: string[];
+  /** A joiner still waits for an officer, so not everyone is confirmed. */
+  someoneWaits: boolean;
 }) {
   const format = useClubFormat();
   const allPaidFor = settleComplete || notPaidFor.length === 0;
@@ -133,7 +136,7 @@ export function PaidGroupSummary({
         <p className="text-sm font-medium">
           Paid{amountCents != null ? ` — ${formatCents(amountCents, format)}` : ""}.
           {allPaidFor
-            ? settleComplete || paysOwn.length > 0
+            ? settleComplete || someoneWaits || paysOwn.length > 0
               ? " Everyone you paid for is confirmed."
               : " Everyone in your group is confirmed."
             : ""}
@@ -142,7 +145,7 @@ export function PaidGroupSummary({
       {allPaidFor ? null : <NotPaidForYetNotice names={notPaidFor} />}
       {paysOwn.length > 0 ? (
         <p className="text-sm text-muted-foreground">
-          Paying for themselves: {paysOwn.join(", ")}. They joined after your payment, so they pay
+          Paying for themselves: {paysOwn.join(", ")}. They were not in your payment, so they pay
           for their own places. You don&apos;t need to do anything.
         </p>
       ) : null}
@@ -162,6 +165,22 @@ function NotPaidForYetNotice({ names }: { names: string[] }) {
     <p className="text-sm text-warning-11">
       Not paid for yet: {names.join(", ")}. They joined after your payment, so their places are
       not confirmed. Contact the club to pay for them.
+    </p>
+  );
+}
+
+/**
+ * `INV-HOST-060`: joiners an officer has yet to approve, who are in no payment of the
+ * organiser's. Why they wait is theirs and the officers' to know, so it is not said.
+ */
+export function WaitingJoinersNotice({ names, organiserHasPaid }: { names: string[]; organiserHasPaid: boolean }) {
+  if (names.length === 0) return null;
+  return (
+    <p className="text-sm text-warning-11">
+      Waiting for a Booking Officer: {names.join(", ")}.{" "}
+      {organiserHasPaid
+        ? "They were not in your payment. If they are approved, they pay for their own places."
+        : "They are not in this payment. You can pay for them once they are approved."}
     </p>
   );
 }

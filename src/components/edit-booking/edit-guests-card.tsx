@@ -452,7 +452,7 @@ export function EditGuestsCard({
                     // rowIndex is always in range here by construction — the
                     // grid renders one row per entry of remainingGuests and
                     // passes back that entry's own index (same reasoning as
-                    // handleToggleGuestNight in edit-booking-panel.tsx).
+                    // toggleGuestNight in use-guest-nights.ts).
                     if (!guest) return true;
                     const set = dateModes.existingGuestNights[guest.id];
                     return set ? set.includes(nightKey) : true;

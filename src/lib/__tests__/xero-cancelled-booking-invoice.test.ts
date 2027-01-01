@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
     payment: { findUniqueOrThrow: vi.fn() },
     memberCredit: { findMany: vi.fn() },
     xeroObjectLink: { findMany: vi.fn() },
-    xeroSyncOperation: { findMany: vi.fn() },
+    xeroSyncOperation: { findMany: vi.fn(), findUnique: vi.fn() },
     paymentTransaction: { findMany: vi.fn() },
   },
   evidence: vi.fn(), creditGivenBack: vi.fn(), late: vi.fn(), gap: vi.fn(), gapWithEvidence: vi.fn(), atLink: vi.fn(),

@@ -1554,6 +1554,7 @@ describe("resume of interrupted organiser-cancel cleanups (#1236)", () => {
                 deletedAt: null,
                 status: {
                   in: [
+                    BookingStatus.AWAITING_REVIEW,
                     BookingStatus.PAYMENT_PENDING,
                     BookingStatus.CONFIRMED,
                     BookingStatus.PAID,

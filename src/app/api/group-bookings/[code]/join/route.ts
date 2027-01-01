@@ -19,10 +19,8 @@ import {
   BookingGuestValidationError,
   getBookingGuestValidationErrorResponse,
 } from "@/lib/booking-guests";
-import {
-  BookingPromoError,
-  BookingReviewJustificationRequiredError,
-} from "@/lib/booking-create";
+import { BookingPromoError } from "@/lib/booking-create";
+import { supervisionAnswerShape, SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
 import {
   getMembershipTypeBookingPolicyErrorBody,
   MembershipTypeBookingPolicyError,
@@ -55,6 +53,8 @@ const joinSchema = z
       .enum(BOOKING_PAYMENT_METHOD_VALUES)
       .optional()
       .default(DEFAULT_BOOKING_PAYMENT_METHOD),
+    // Why a child may stay with no adult: sends the join to an officer (`INV-HOST-060`).
+    adultSupervisionReason: supervisionAnswerShape.adultSupervisionReason,
   })
   .strict();
 
@@ -118,6 +118,7 @@ export async function POST(
         code,
         guests: parsed.data.guests,
         paymentMethod: parsed.data.paymentMethod,
+        adultSupervisionReason: parsed.data.adultSupervisionReason,
       },
       session.user.id,
       authorizationRoleFromAccessRoles(session.user)
@@ -176,15 +177,9 @@ export async function POST(
         { status: err.status }
       );
     }
-    if (err instanceof BookingReviewJustificationRequiredError) {
-      return NextResponse.json(
-        {
-          error:
-            "This booking needs an adult guest. Please include an adult, or ask the organiser to add these guests.",
-          code: "REVIEW_JUSTIFICATION_REQUIRED",
-        },
-        { status: 400 }
-      );
+    // A child's nights with no adult: which, and a reason to ask for (`INV-HOST-060`).
+    if (err instanceof SupervisionReasonRequiredError) {
+      return NextResponse.json(err.question, { status: err.status });
     }
     if (err instanceof BookingPromoError) {
       return NextResponse.json({ error: err.message }, { status: 400 });

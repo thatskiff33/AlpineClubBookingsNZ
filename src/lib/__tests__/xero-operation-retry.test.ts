@@ -70,8 +70,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-invoice-balance")),
   readXeroInvoice: vi.fn(async (invoiceID: string) => {
-    const links: { xeroObjectId: string; xeroObjectType?: string }[] = (await mocks.findManyXeroObjectLink()) ?? [];
-    return { invoiceID, payments: links.filter((link) => link.xeroObjectType === "PAYMENT").map((link) => ({ paymentID: link.xeroObjectId, reference: "Recorded earlier", status: "AUTHORISED" })) };
+    const links: { xeroObjectId: string; xeroObjectType?: string; metadata?: { invoiceId?: string; amountCents?: number; amount?: number; status?: string } }[] = (await mocks.findManyXeroObjectLink()) ?? [];
+    return {
+      invoiceID,
+      payments: links.filter((link) => link.xeroObjectType === "PAYMENT" && link.metadata?.invoiceId === invoiceID)
+        .map(({ xeroObjectId, metadata }) => ({ paymentID: xeroObjectId, reference: "Recorded earlier", amount: metadata?.amount ?? (metadata?.amountCents === undefined ? undefined : metadata.amountCents / 100), status: metadata?.status ?? "AUTHORISED" })),
+    };
   }),
 }));
 vi.mock("@/lib/xero-invoicing-guard", () =>
@@ -116,6 +120,8 @@ vi.mock("@/lib/prisma", () => {
     },
     payment: {
       findUnique: mocks.findUniquePayment,
+      // ALP-1312: the booking a payment known by its amount alone is asked about.
+      findUniqueOrThrow: async () => ({ bookingId: "book_123" }),
       update: mocks.updatePayment,
     },
     member: {
@@ -132,6 +138,8 @@ vi.mock("@/lib/prisma", () => {
       findFirst: mocks.findFirstPaymentTransaction,
       // Only a case of a capture no change can be read from counts one.
       count: async () => (await mocks.countPaymentTransaction()) ?? 0,
+      // ALP-1312: no other writer sent a card payment of this booking's.
+      findMany: async () => [],
     },
     // #3971: a subscription invoice retry reads its charge first.
     membershipSubscriptionCharge: {
@@ -281,6 +289,7 @@ import {
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { CLUB_NAME } from "@/config/club-identity";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
+import { UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE } from "@/lib/xero-unfinished-card-invoice";
 import { PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE } from "@/lib/xero-partial-invoice-repair-amount";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
@@ -1258,6 +1267,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_9", 4500, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
     });
   });
@@ -1276,6 +1286,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_9", 4500, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
       memberCreditId: "credit_9",
     });
@@ -1776,6 +1787,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_123", 2345, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
     });
   });
@@ -2696,6 +2708,7 @@ describe("retryXeroSyncOperation", () => {
       refundAmountCents: 3750,
       bookingModificationId: "mod_account",
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
     });
     expect(mocks.createXeroCreditNoteForModification).not.toHaveBeenCalled();
   });
@@ -2876,6 +2889,8 @@ describe("retryXeroSyncOperation", () => {
         invoiceId: "inv_123",
         amountCents: 4567,
       },
+      // ALP-1312: a booking's card payment is looked for on the invoice before it is linked.
+      confirmAnswered: expect.any(Function),
     });
   });
 
@@ -4331,7 +4346,7 @@ describe("retryXeroSyncOperation", () => {
         expect.objectContaining({
           where: expect.objectContaining({
             id: { not: "op_123" },
-            correlationKey: "membership-charge:charge_1:invoice-and-email:v1",
+            correlationKey: { in: ["membership-charge:charge_1:invoice-and-email:v1"] },
             manuallyResolvedAt: { gt: queuedAt },
           }),
         }),
@@ -4923,18 +4938,21 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: null }]);
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
-    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+    // Known by its amount alone (ALP-1312): none is sent, and finance is asked.
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data.lastErrorCode)).toEqual(["PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT"]);
   });
 
   // Xero can answer a blank reference as null, which is also how a stored send with none is read: the two must not match.
-  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not close the row", async () => {
+  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not make it ours", async () => {
     const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
     vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", reference: null, amount: 45.67, status: "AUTHORISED" }] } as never);
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: { payments: [{ amount: 45.67 }] } }]);
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
-    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(mocks.completeXeroSyncOperation.mock.calls)).not.toContain("xpay_bank");
+    // Known by its amount alone (ALP-1312): none is sent, and finance is asked.
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data.lastErrorCode)).toEqual(["PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT"]);
   });
 
   it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
@@ -4986,19 +5004,12 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     mocks.findManyXeroObjectLink.mockResolvedValue([paymentLink(metadata)]);
 
     await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({
-      message: "The payment was already recorded in Xero; closed the operation without paying again.",
+      message: UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE,
     });
-    expect(mocks.findManyXeroObjectLink).toHaveBeenCalledWith({
-      where: {
-        localModel: "Payment",
-        localId: "pay_123",
-        xeroObjectType: "PAYMENT",
-        role: "INVOICE_PAYMENT",
-        active: true,
-        metadata: { path: ["invoiceId"], equals: "inv_123" },
-      },
-      select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
-    });
+    // ALP-1312: known by its amount alone, so finance is asked, once, before the row closes.
+    const asked = { entityType: "REVIEW", localModel: "Booking", localId: "book_123", lastErrorCode: "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT", replayable: false, requestPayload: expect.objectContaining({ gapCents: 4567, xeroPaymentId: "xpay_earlier" }) };
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data)).toEqual([expect.objectContaining(asked)]);
+    expect(mocks.createOperation.mock.invocationCallOrder[0]).toBeLessThan(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]!);
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_123" }),

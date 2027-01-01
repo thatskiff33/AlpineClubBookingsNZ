@@ -492,7 +492,7 @@ describe("the officer-only internal-code admission (census)", () => {
     const service = readFileSync(path.join(root, "lib", "booking-batch-modification-service.ts"), "utf8");
     const plan = readFileSync(path.join(root, "lib", "booking-modify-plan.ts"), "utf8");
     expect(service).toContain(
-      "skipBookingLifecycleRules: dates.skipBookingLifecycleRules || workPartyCorrectionSkipsBedCheck(officerWorkPartyCorrection, booking.status),",
+      'skippedBedCheck: dates.skipBookingLifecycleRules ? "status-holds-no-beds" : workPartyCorrectionSkippedBedCheck(officerWorkPartyCorrection, booking.status),',
     );
     // Inside calculateModifiedPricing the flag gates the capacity branch and
     // nothing else; a second use would also skip it for a correction.
@@ -500,8 +500,8 @@ describe("the officer-only internal-code admission (census)", () => {
       plan.indexOf("export async function calculateModifiedPricing("),
       plan.indexOf("export function resolvePromoBeneficiarySelection("),
     );
-    expect(pricing.match(/\bskipBookingLifecycleRules\b/g)).toHaveLength(3);
-    expect(pricing).toContain("  if (skipBookingLifecycleRules) {");
+    expect(pricing.match(/\bskippedBedCheck\b/g)).toHaveLength(4);
+    expect(pricing).toContain('  let bedCheck: EditBedCheck = skippedBedCheck ?? "fits";\n  if (skippedBedCheck) {');
   });
 
   it("is not a request-body field on any route", () => {

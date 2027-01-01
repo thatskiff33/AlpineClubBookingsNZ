@@ -108,7 +108,7 @@ row, in the same section.
 | Global-cohort money or status transition, `lock(1)` | [The cohort](#the-global-cohort-cancel-capture-settle-release-and-refund-writers) · [additional ask's queue (#4442)](#an-additional-asks-queue-excludes-a-capture-of-its-balance-4442) · [organiser child refunds (#3653)](#organiser-child-refunds-from-the-combined-card-payment-3653-3956) · [ledger lines (#3854)](#booking-ledger-lines-join-the-cohort-3854) · [unpaid ask retirement (#3954)](#retiring-an-unpaid-ask-at-every-reduction-door-3954) · [ended booking (#4316)](#retiring-an-ask-on-an-ended-booking-and-the-never-captured-cancel-4316) · [organiser hand-back (#4042)](#the-organisers-hand-back-joins-the-claim-4042) · [late-capture holds (#2700)](#deleted-modification-refund-tasks-and-late-capture-holds-2700-3639) · [shortfall tasks (#4097)](#refund-shortfall-tasks-in-the-paid-cancel-and-the-capacity-void-4097-4154) · [deleted-modification webhook counterpart (#2760)](#the-deleted-modification-tasks-webhook-counterpart-in-deleted-booking-modification-paymentts-close-or-create-under-lock1-2760) · [late-capture read and edit review settle (#4149, #3032)](#the-late-capture-handlers-shared-writer-and-unlocked-read-and-settling-an-edit-review-on-that-lockless-path-4149-3032) · [night prices (#3191)](#night-prices-on-the-lockless-path-3191-3214) · [money columns (#3219)](#the-bookings-money-columns-and-the-promo-row-lock-3219) · [review completion (#3582, #3791)](#an-edit-reviews-completion-takes-lock1-then-the-members-credit-key-and-its-hand-backs-3582-3791) · [promo row timing (#3257)](#when-the-promo-row-lock-is-taken-and-the-bookings-payment-re-read-3257-3194) · [review reopen (#3498)](#reopening-a-dismissed-edit-review-takes-lock1-3498) · [key scopes (#3170)](#refund-and-charge-key-scopes-and-two-officers-settling-shares-3170) · [charge raise (#3402)](#the-charge-raise-is-single-flight-per-edit-3402) · [refunded total (#3640)](#the-refunded-total-a-safe-write-and-one-lock-order-3640) · [a voided note with no proof of capture (#3911)](#a-voided-note-on-a-payment-with-no-proof-of-capture-3911) · [Payment row first (#4217)](#ledger-row-writers-take-the-payment-row-first-4217) · [booking-edit read](#one-read-inside-the-booking-edit-lock-envelope) · [booking soft-delete](#booking-soft-delete-cancels-its-paymentintents-after-the-commit-never-under-lock1) · [global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) |
 | Both tiers, `lock(1)` then per-lodge | [Capture, approvals, Internet Banking](#capture-confirm-pending-approvals-and-the-internet-banking-switch) · [waitlist offer window restart (#5433)](#the-waitlist-offer-windows-restart-5433) · [compensating transaction (#2623)](#a-compensating-transaction-gets-its-own-budget-its-own-guard-and-an-operator-door-2623) · [group settlement (#3672)](#group-settlement-initiation-its-combined-invoice-and-joiner-payers-3672) · [race harness (#1881)](#the-postgresql-race-harness-ci-wiring-and-its-probes-1881) |
 | Member-night guard, per-member key | [Across lodges](#member-night-guard--per-member-lock-across-lodges) |
-| Narrow row or table lock | [Lock raw, read typed (#2289)](#lock-raw-read-typed-2289) · [held-party guests (#3029)](#held-party-guest-rows-before-a-dietary-rebuild-3029) · [ledger back-post (#3583)](#booking-ledger-back-post-3583) · [kept late-capture task (#3635)](#kept-late-capture-task-row-3635) · [capture-receipt manifest (#4525)](#capture-receipt-manifest-the-captures-paymenttransaction-row-4525) · [induction baseline (#2361)](#trusted-legacy-induction-baseline-2361) · [promo codes (#3827)](#promo-code-rows-on-create-and-modification-3827) · [bunk pairing, club theme (#2322)](#bunk-pairing-room-row-and-the-club-theme-logo-writer-2322) · [login throttle (#4609)](#login-throttle-claim-4609) · [member photo (#171)](#member-photo-writer-epic-171) · [Alpine Central Server (#4436)](#alpine-central-server-connection-and-version-recorder-4436) · [other lodges (#4485)](#owned-lodge-list-other-lodges-and-central-lodge-link-writers-4485) · [message board (#4586)](#message-board-posts-and-their-images-4586-4588) · [deletion-request release (#2627)](#deletion-request-approval-release-2627) · [adding one (#2623)](#adding-a-row-lock-update-this-inventory-2623) |
+| Narrow row or table lock | [Lock raw, read typed (#2289)](#lock-raw-read-typed-2289) · [held-party guests (#3029)](#held-party-guest-rows-before-a-dietary-rebuild-3029) · [ledger back-post (#3583)](#booking-ledger-back-post-3583) · [member-money trial (#4521)](#member-money-trial-run-4521) · [kept late-capture task (#3635)](#kept-late-capture-task-row-3635) · [capture-receipt manifest (#4525)](#capture-receipt-manifest-the-captures-paymenttransaction-row-4525) · [induction baseline (#2361)](#trusted-legacy-induction-baseline-2361) · [promo codes (#3827)](#promo-code-rows-on-create-and-modification-3827) · [bunk pairing, club theme (#2322)](#bunk-pairing-room-row-and-the-club-theme-logo-writer-2322) · [login throttle (#4609)](#login-throttle-claim-4609) · [member photo (#171)](#member-photo-writer-epic-171) · [Alpine Central Server (#4436)](#alpine-central-server-connection-and-version-recorder-4436) · [other lodges (#4485)](#owned-lodge-list-other-lodges-and-central-lodge-link-writers-4485) · [message board (#4586)](#message-board-posts-and-their-images-4586-4588) · [deletion-request release (#2627)](#deletion-request-approval-release-2627) · [adding one (#2623)](#adding-a-row-lock-update-this-inventory-2623) |
 | Member merge (E11 #1937) | [Key order](#merges-key-order-policy-set-lodges-lifecycle-partner-links) · [Member-row fence](#merges-member-row-fence-xero-contacts-and-account-deletion) · [re-read and window](#merges-re-read-guard-matrix-and-transaction-window) · [participant-row wait (#2623 T6)](#member-merge-the-fences-blocking-counterpart-one-savepoint-and-a-bounded-wait-2623-t6-4876) · [bed-allocation cohort (#2595)](#merges-partner-share-prefix-what-it-holds-where-and-why-no-global-key-2595) · [guest-row derivation (#2672)](#merges-guest-row-derivation-and-why-the-date-filter-is-gone-2672) · [evidence and cost](#merges-derivation-against-real-postgresql-and-what-it-costs) · [two checks](#merges-rejected-alternative-and-its-two-checks) · [deadlock analysis](#merges-deadlock-analysis-for-its-edge-set-2672) · [tests and sweep](#merges-tests-its-double-bed-sweep-and-two-consequences) · [no Payment-row wait (#4823)](#member-merge-never-waits-for-a-payment-row-4823) · [booking row first (#4840)](#a-booking-writer-takes-the-booking-row-before-a-member-key-share-4840) · [one Member row at a time (#4855)](#merge-never-holds-a-member-row-while-waiting-for-another-4855) · [one duplicate booking at a time (#4860)](#merge-never-holds-one-of-the-duplicates-bookings-while-waiting-for-another-4860) · [credit-key try-lock (#4517)](#m5c-credit-writers-and-member-merges-credit-transfer-4517) |
 
 **Lock families.** Most keys have a row in
@@ -324,7 +324,10 @@ pay is settled here as well: capacity check under the lodge key, a second
 `updateMany` guarded on the released status, then the ledger lines and the hosting
 check. Every refusal THROWS, so the review claim rolls back with everything else.
 The invoice request, the superseded card attempts and the email run after the
-commit.
+commit. A waitlist stay whose review opened without parking it, because a guest
+left a full lodge, takes the same path (ALP-1362). It holds no beds, so the
+capacity check is what stops it being booked into a full lodge; its guarded claims
+name the status it kept.
 
 **The approval of any other parked booking that owes nothing** and has no payment
 row settles in the same place (`INV-MOD-065`), through the same
@@ -885,10 +888,14 @@ after the completion's
 (`lockPaymentForRefundedTotal`), with no provider call. Proven against real
 PostgreSQL by `edit-financial-review-cancelled-refund-xero.realdb.test.ts`.
 
-A note whose request the app ended at its time limit stops being in flight with
-no answer (ALP-1198, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
+A note whose request ended with no clear answer (the app's time limit, a dropped
+connection, a 5xx, or a dead worker reset as stale) stops being in flight and may
+still be in Xero (ALP-1198, ALP-1270, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
 same way until an officer settles it, and is asked straight after the in-flight
-check, so a note that fails between the two is seen by the second. The outbox
+check, so a note that fails between the two is seen by the second. An officer's
+Retry goes on only of the last send of the note (`otherSendRetryRefusal`, asked
+as it is queued and again as it runs, ALP-1270), and not while another send of it
+is stuck RUNNING: that worker may have made the note before it died. The outbox
 asks the same thing at its claim (`findUnansweredCreateHolding`), before its
 resolved-sibling read, so a copy whose row is resolved between the two reads
 still closes. A group's replacement invoice waits at the same claim for an
@@ -966,7 +973,10 @@ this invoice, this amount), with no second Xero call. A booking invoice's repair
 reads the invoice in Xero before it pays, under its claim and outside any
 transaction (ALP-1300): a live payment under the app's own reference, or the one
 the repair's own PAYMENT operation recorded, closes the row with nothing sent.
-After a dead worker the payment's link alone never closes it.
+So does a live one known by its amount alone, after a finance task is raised
+(ALP-1312). Where it pays, it reads the invoice once more, again under its claim
+and outside any transaction, before the payment is linked. No key, order or site
+is added (`INV-LOCK-001` to `INV-LOCK-003`).
 A PARTIAL gap invoice raised by an officer's Retry is repaired from the row it
 was queued on (ALP-1119, `INV-PAY-183`): the repair claims the PARTIAL row, and
 where the payment must not be recorded it sets the FAILED queued row unpaid with
@@ -3630,6 +3640,23 @@ mispricing a booking.
   without it (`ensurePaymentTransactionsBackfilled`), so the intent's unique key
   decides: the later insert waits, skips the row and reads the winner's.
 
+#### Member-money trial run (#4521)
+
+- **Member-money trial run** — `src/lib/member-money-back-post.ts`
+  (`postBookingHistory`, #4521, Ledger M9 part 2a): an operator command that
+  posts one old booking's whole money history into the journal, judges it and
+  always throws its rollback, one booking per transaction. It adds no key and no
+  order (`INV-LOCK-001` to `INV-LOCK-003`): every lock is taken by
+  `lockBookingForBackPost`, above, so global, lodge, sorted members, Payment
+  row, booking row, with the same five-second limit on each wait after the
+  first. The doors it then calls re-take the Payment and booking rows it
+  already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
+  250 ms between bookings. It saves nothing, but it holds the global key for as
+  long as a real post would, so it is for a restored copy only. It runs
+  `SET CONSTRAINTS ALL IMMEDIATE` after its last posting, because the journal's
+  deferred checks wait for a commit that never comes. Raced against a live card
+  refund and a live cancel in `member-money-back-post.realdb.test.ts`.
+
 #### Kept late-capture task row (#3635)
 
 - **Kept late-capture task row** — `src/lib/xero-kept-late-capture-invoice.ts`
@@ -5915,6 +5942,17 @@ judges can change, and its bed reconcile commits with the move. An invited adult
 (`INV-HOST-059`) settles the review under the locks its answer already holds. No key or
 order is new (`INV-LOCK-001` to `INV-LOCK-003`).
 
+Joining a group asks it too (`INV-HOST-060`). `verifyAndCreateNonMemberJoin` keeps its
+one lodge key: it judges and parks the booking it has just written, inside that
+transaction. Placing the beds needs the global key, so it follows the commit in its own
+transaction (`placeWaitingJoin`); the parked status already holds them. A payment link
+used by a joiner nobody has judged opens the review in a short transaction of its own,
+global then lodge, as the hold job does (`openJoinerReviewAtLink`), re-reads everything
+under them, and makes no provider call. An organiser cancelling before paying also
+claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
+resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
+fails the officer's locked re-read (`INV-MOD-057`).
+
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the
 per-lodge lock, then re-reads status, hold state and dates. Both set-time
@@ -6219,6 +6257,21 @@ transaction open, then takes `lock(1)` and the child's `Payment` row
 mirror, Xero note, settlement status and the debt's close together, so a
 concurrent headroom read sees the debt either owed or recorded. The status-
 guarded recovery claim is the guarded claim before the provider effect.
+
+Before it reserves and sends, the recorder checks the payment the debt names
+(ALP-1424, `assertGroupCardPaymentCoversDebts`): a `lock(1)` transaction of its
+own, no row lock and no new key, that writes nothing and commits before Stripe is
+asked. Refunds made, debts still owed (this one among them) and "Paid another
+way" bank closes on that payment must not exceed what it took; each of their
+writers holds `lock(1)`. It re-reads this debt's status there too, and refuses one
+closed since the sender claimed it. That payment may no longer be the settlement's, since a
+group refunded in full can be paid again. What proves it settled the group
+(`findGroupCardPaymentOfChild`) is read first with no transaction open, from
+Stripe only when the app's own rows do not say, and is repeated on the same
+evidence under `lock(1)` here, in the record and in the bank close
+(`lockDeadCardRefundRow`). The record moves the settlement's status only while
+the settlement is still on that payment. The two joiners of an earlier payment,
+one after the other, are proven in `member-money-group-refunds.realdb.test.ts`.
 
 A refusal the webhook reports before that record has written the refund's row
 (`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and

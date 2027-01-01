@@ -1798,9 +1798,9 @@ capacity or double-booking violation.
 
 - **Once a waiting member's first night has passed, the waitlist offers only the
   nights left** (ALP-1269, #4480). A
-  night has passed when the club's day is after it (`INV-DATE-002`). Place
-  kept: `createdAt` never moves (`INV-CAP-041`).
-- Every offer, accept, hand confirm and approval shortens through
+  night has passed when the club's day is after it (`INV-DATE-002`). `createdAt`
+  never moves (`INV-CAP-041`).
+- Offers, accepts, hand confirms and approvals shorten through
   `waitlist-nights-left.ts`. Guests with none left leave.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
@@ -1812,7 +1812,7 @@ capacity or double-booking violation.
   price). Paying later keeps the accepted price.
 - **Review before payment:** a paying party with an undecided child's night (`INV-HOST-055`), or open review, at its
   own lodge waits in `AWAITING_REVIEW`; elsewhere any such night waits.
-  **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  **Approval, parked or not, never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
   take off the nights left what they did then or do now, whichever totals
   more.

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, ClubFormatTestProvider } from "@/lib/__tests__/support/club-time-render";
 import { StrictMode, type ReactNode } from "react";
@@ -221,6 +222,29 @@ describe("#4300 (INV-PAY-138): a superseded earlier payment on the /pay link", (
     expect(screen.queryByText("Payment received - check booking status")).toBeNull();
     expect(screen.queryByRole("button", { name: "Pay by card" })).toBeNull();
     expect(screen.queryByTestId("stripe-provider")).toBeNull();
+  });
+
+  // `INV-HOST-060`: a group joiner nobody had judged presses Pay by card.
+  it("a review opened by pressing Pay by card says so, and offers no card or bank payment", async () => {
+    installIntentSequence([{ status: 409, body: { ...OPEN_REVIEW_BLOCKS_PAYMENT_BODY } }]);
+    render(<PayByLinkPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pay by card" }));
+    expect(await screen.findByText("Waiting for an officer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload payment status" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay by card" })).toBeNull();
+    expect(screen.queryByText(/BOOK-123|internet banking/i)).toBeNull();
+  });
+
+  it("a card success met by an open review never says no money was taken", async () => {
+    installIntentSequence([
+      { status: 200, body: { clientSecret: "secret_old", paymentIntentId: "pi_old" } },
+      { status: 409, body: { ...OPEN_REVIEW_BLOCKS_PAYMENT_BODY } },
+    ]);
+    render(<PayByLinkPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pay by card" }));
+    fireEvent.click(await screen.findByRole("button", { name: "trigger-card-success" }));
+    expect(await screen.findByText("Payment received - check booking status")).toBeInTheDocument();
+    expect(screen.queryByText(/No money was taken/)).toBeNull();
   });
 
   it("a card success the server settled reads as complete", async () => {

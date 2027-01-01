@@ -116,9 +116,10 @@ export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_ST
  * UNMATCHED_CASH (ALP-1198): cash on an invoice an officer named, to check.
  * REFUND_NOTE_REFUSED (ALP-1294): a refund of a cancelled booking whose credit
  * note the app would not queue. CARD_MONEY_LEFT_OFF (ALP-1294): card money of a
- * cancelled booking its invoice was too small to hold.
+ * cancelled booking its invoice was too small to hold. UNPROVEN_CARD_PAYMENT
+ * (ALP-1312): a Retry closed on a payment nothing shows to be the card payment.
  */
-export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH", REFUND_NOTE_REFUSED: "PRIMARY_INVOICE_REFUND_NOTE_REFUSED", CARD_MONEY_LEFT_OFF: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF" } as const;
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH", REFUND_NOTE_REFUSED: "PRIMARY_INVOICE_REFUND_NOTE_REFUSED", CARD_MONEY_LEFT_OFF: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", UNPROVEN_CARD_PAYMENT: "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT" } as const;
 
 /**
  * ALP-1343 (`INV-MONEY-059`): the officer's task where a member's season holds
@@ -134,14 +135,25 @@ export const SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE = "SECOND_LIVE_SUBSCRIPTION_I
 export const VOIDED_FAMILY_BILL_PART_COVERED_CODE = "VOIDED_FAMILY_BILL_PART_COVERED";
 
 /**
- * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
- * Xero may have made the change. On a FAILED create nobody has settled, the app
+ * ALP-1198, ALP-1270 (`INV-INT-058`): a write went out and Xero gave no clear
+ * answer: the app ended it at its time limit, the connection dropped, or Xero
+ * answered with an error of its own (5xx). So Xero may have made the change. On a FAILED create nobody has settled, the app
  * sends no other copy of that document by itself: an officer checks Xero, then
  * retries or resolves the row (`xero-unanswered-write.ts`).
  */
 export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";
 
-/** The row's last run ended without the app hearing: a dead worker, or a write ended at the time limit. What it sent may be in Xero. */
-export function endedWithoutAnAnswer(code: string | null): boolean {
-  return code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE || code === XERO_WRITE_UNANSWERED_ERROR_CODE;
+/**
+ * ALP-1312 (`INV-INT-058`): Xero answered a Retry's card payment with one that is
+ * not on the invoice, so nothing was recorded. The stored message is written for
+ * the officer and shown whole. Not an unanswered write: the invoice was read.
+ */
+export const XERO_CARD_PAYMENT_GONE_CODE = "CARD_PAYMENT_NOT_ON_INVOICE";
+
+/** THE codes of a row that may have left something in Xero nobody knows of: its worker died, or a write of its got no clear answer. */
+export const ENDED_WITHOUT_AN_ANSWER_CODES = [XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE] as const;
+
+/** The row's last run ended without the app hearing. What it sent may be in Xero. */
+export function endedWithoutAnAnswer(code: string | null | undefined): boolean {
+  return ENDED_WITHOUT_AN_ANSWER_CODES.some((ended) => ended === code);
 }

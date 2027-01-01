@@ -949,18 +949,34 @@ predicate `bookingHasCapacityOverride(booking)` reads it.
 force-confirm (#1668/waitlist), confirm-pending-guests ($0 and priced gates,
 #1366), and admin capacity-hold (#1764). These are **one-shot admissions** — the
 booking's nights are fixed at the moment they run, so the stamp is set once and
-never needs clearing. The date and batch modification services (#1668) instead
-**reconcile** the marker: they re-run the capacity check against the new range,
-so they re-stamp when the new nights are still an admin-confirmed overbook and
-**clear** any prior stamp when the modification moved the booking back within
-capacity. Without that clear, a booking overbooked on its old nights and then
-modified to an in-capacity range would keep a stale flag that wrongly suppressed
-a legitimate cancel once the new nights filled. A price-preserving batch edit (a
-corrected name, a saved account credit choice) moves no guest or night and does
-not re-check an approved overbook, so it leaves the stamp alone on every booking
-(ALP-1282): the approval still describes the booking's current nights. The marker
-is **not** cleared on cancel — a cancelled booking never re-enters a re-check, so
-the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
+never needs clearing.
+
+The date edits, the batch edit and the guest add instead **reconcile** the
+marker. Each says what it did about the beds (`EditBedCheck`), and
+`capacityOverrideAfterEdit` in `src/lib/booking-capacity-override.ts` turns that
+one answer into what is written (ALP-1384):
+
+| What the edit did about the beds | The stamp | When |
+| --- | --- | --- |
+| Checked them, and the party fits | Cleared | An ordinary date or guest change, including a guest add |
+| Checked them, and an officer confirmed the overbook | Written afresh | A date or batch edit under the admin override |
+| Did not check: no guest or night moved | Left alone | A price-preserving edit (a corrected name, a saved credit choice, ALP-1282); a work-party correction of a booking whose status holds its beds |
+| Did not check: the status holds no beds | Cleared | An officer's edit of a draft, waitlisted, offered or bumped booking |
+
+A stamp wiped when nothing moved, or kept when the party now fits, each costs a
+club something:
+
+- **Wiped wrongly.** A joiner whose organiser's payment falls through goes back
+  to waiting, holds no beds, and is refused payment on a full lodge. Before that,
+  the deadline job counts the party as one let in within capacity, so it reads
+  the overbook as [a cut in the lodge's capacity](#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288)
+  and cancels somebody else's approved, unpaid request.
+- **Kept wrongly.** An unpaid booking that holds no beds still pays after others
+  have taken them, overbooking the lodge with no officer having agreed to it.
+
+A guest removal checks no beds and leaves the stamp alone. An edit refused for
+beds writes nothing. The marker is **not** cleared on cancel — a cancelled
+booking never re-enters a re-check, so the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
 the provisional non-member child booking (#738) inherits the same override as
 its member parent — otherwise the parent would survive payment while the
 hold cron silently bumped the unstamped child, a partial-drop against an

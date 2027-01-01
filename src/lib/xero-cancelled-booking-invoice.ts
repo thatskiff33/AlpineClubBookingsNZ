@@ -33,6 +33,7 @@ import { prisma } from "@/lib/prisma";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { cancelGaveBackAllThatPaid } from "@/lib/xero-cancelled-booking-credit";
+import { assertCancelledBookingInvoiceNotInXero } from "@/lib/xero-cancelled-invoice-in-doubt";
 import { cancelledBookingNoInvoiceReason, type CancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -66,8 +67,9 @@ export async function whyCancelledBookingOwesNoInvoice(booking: CancellableBooki
   return (await cancelGaveBackAllThatPaid(booking.id)) ? "cancelled-booking-credit-given-back" : null;
 }
 
-/** Closes the create, saying why it raised nothing. Loud, as every other create that is abandoned is (#1765). */
+/** Closes the create, saying why it raised nothing. Loud, as every other create that is abandoned is (#1765). Never one whose earlier send may be in Xero: that throws, and the row stays held (ALP-1270). */
 export async function closeInvoiceOfCancelledBooking(bookingId: string, refusal: CancelledBookingNoInvoiceRefusal, claim: XeroOperationClaim | null | undefined): Promise<void> {
+  await assertCancelledBookingInvoiceNotInXero(bookingId, claim);
   const reason = cancelledBookingNoInvoiceReason(bookingId, refusal);
   logger.warn({ bookingId, syncOperationId: claim?.id ?? null }, reason);
   if (claim) await completeXeroSyncOperation(claim, { status: "CANCELLED", responsePayload: { skipped: true, refusal, reason } });
