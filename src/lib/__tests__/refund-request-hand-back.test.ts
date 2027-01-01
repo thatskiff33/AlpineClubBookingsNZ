@@ -411,6 +411,15 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     await expect(approvalCeilingCents(selectingStore({ refundedAmountCents: 1000 }) as never, payment)).resolves.toBe(6500);
   });
 
+  it("MUTATION: counts a second refund before the $180 card debt, but reserves the debt for new payments", async () => {
+    const debt = { ...owingOperation, amountCents: 18_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 18_000 }] };
+    const store = selectingStore({ amountCents: 40_000, refundedAmountCents: 20_000, recoveryOperations: [debt] });
+    store.manualRefundTask.aggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+    store.memberCredit.aggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+    await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(2_000);
+    await expect(approvalCeilingCents(store as never, payment, { countingNotes: true })).resolves.toBe(20_000);
+  });
+
   it("#4124 server: the card debt is this payment's, capped at what it can still refund", async () => {
     // $100 captured, $60 refunded: a $50 refused card refund can owe only the $40 left.
     const store = selectingStore({ refundedAmountCents: 6000, dashboardRefundAnswers: [], recoveryOperations: [{ ...owingOperation, amountCents: 5000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5000, stripeKeySuffix: "refused1" }] }] });

@@ -68,8 +68,8 @@ it("MUTATION: once a failed card refund leaves only $20 of a $70 hold, says so, 
 });
 
 it.each([
-  ["a Stripe refund nobody has answered for decides how much is left", 2_000, true, /Only \$20\.00 of the \$70\.00.*Say what it paid in Stuck States first/],
-  ["nothing is left", 0, false, /None of the \$70\.00 on hold can be refunded now/],
+  ["a Stripe refund nobody has answered for decides how much is left", 2_000, true, /Only \$20\.00 of the \$70\.00.*Stuck States.*stops retrying.*treasurer/],
+  ["an unanswered Stripe refund leaves nothing", 0, true, /None of the \$70\.00 on hold can be refunded now/],
 ])("MUTATION: offers no payment while %s", async (_why, ceilingCents, stripeRefundToAnswer, words) => {
   rows = [{ ...held(), requestedAmountCents: 7_000, stripeRefundToAnswer } as never];
   rows[0]!.booking.appealCeilingCents = ceilingCents;
@@ -77,6 +77,16 @@ it.each([
   expect(await screen.findByText(words)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Same refund/ })).toBeNull();
   expect(screen.getByRole("button", { name: /Second refund/ })).toBeInTheDocument();
+});
+
+it("MUTATION: Same refund closes a $50 hold at zero without promising a bank transfer", async () => {
+  rows[0]!.requestedAmountCents = 5_000;
+  rows[0]!.booking.appealCeilingCents = 0;
+  render(<RefundRequestsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Same refund: pay nothing" }));
+  expect(await screen.findByText("Close this as the same refund?")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close without emailing" }));
+  await waitFor(() => expect(sent).toMatchObject([{ body: { status: "APPROVED", approvedAmountCents: 0 } }]));
 });
 
 it("MUTATION: lists the refunds on record, what to do with one not yet paid, and asks the one question", async () => {
