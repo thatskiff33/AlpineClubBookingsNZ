@@ -20,6 +20,7 @@ import { resolveBookingNarrative } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 
 const T0 = new Date("2026-07-01T00:00:00.000Z");
 
@@ -495,6 +496,12 @@ describe("deriveBookingCashCover: group children", () => {
     const earlier = { ...sibling("bk-2", 4_500), paymentRecoveryOperations: [{ id: "debt", paymentIntentId: "pi_first", idempotencyKey: "organiser_child_refund_cancel_gs_bk-2", createdAt: new Date("2026-06-01T00:00:00.000Z") }] };
     const paidAgain = group({ settlement: settlement("SUCCEEDED", 4_500), siblings: [sibling("bk-1", 4_500), earlier] });
     expect(deriveBookingCashCover(child({ group: paidAgain }))).toEqual({ kind: "covered" });
+  });
+
+  it("MUTATION (#4521): is covered where the organiser paid an extra for another joiner later: their share is less it", () => {
+    const withExtra = sibling("bk-2", 5_500);
+    const siblings = [sibling("bk-1", 4_500), { ...withExtra, payment: { ...withExtra.payment, transactions: [{ amountCents: 1_000, status: "SUCCEEDED" as const, reason: ORGANISER_EXTRA_RECEIPT_REASON }] } }];
+    expect(deriveBookingCashCover(child({ group: group({ siblings }) }))).toEqual({ kind: "covered" });
   });
 
   it("is unknown when the shares do not add up to what the settlement collected", () => {

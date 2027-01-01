@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPaymentNamedByDebts, paidByEarlierGroupPayment, type JoinerRefundDebt } from "@/lib/group-joiner-payment";
+import { cardPaymentNamedByDebts, joinerShareCents, paidByEarlierGroupPayment, type JoinerRefundDebt } from "@/lib/group-joiner-payment";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX, buildOrganiserChildAppealRefundKey, buildOrganiserChildCancellationRefundKey, buildOrganiserChildModificationRefundKey } from "@/lib/payment-recovery-keys";
 
 const MAY = new Date("2026-05-01T00:00:00.000Z");
@@ -35,5 +36,14 @@ describe("which payment of a group paid for a joiner", () => {
     expect(paidByEarlierGroupPayment(onBank, debts)).toBe(true);
     // No debt: nothing has gone back for them, so no later payment can have followed theirs.
     expect(paidByEarlierGroupPayment(onCard("pi_second"), [])).toBe(false);
+  });
+});
+
+describe("a joiner's share of the group's payment", () => {
+  it("MUTATION: is their payment less each extra the organiser paid, and never less one that failed or any other row", () => {
+    const row = (amountCents: number, reason: string | null, status: "SUCCEEDED" | "FAILED" = "SUCCEEDED") => ({ amountCents, reason, status });
+    expect(joinerShareCents({ amountCents: 4_500, transactions: [] })).toBe(4_500);
+    expect(joinerShareCents({ amountCents: 5_500, transactions: [row(4_500, ORGANISER_SHARE_RECEIPT_REASON), row(1_000, ORGANISER_EXTRA_RECEIPT_REASON)] })).toBe(4_500);
+    expect(joinerShareCents({ amountCents: 4_500, transactions: [row(1_000, ORGANISER_EXTRA_RECEIPT_REASON, "FAILED"), row(500, null)] })).toBe(4_500);
   });
 });

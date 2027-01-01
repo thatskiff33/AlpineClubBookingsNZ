@@ -57,9 +57,23 @@ type Tx = Prisma.TransactionClient;
 /** Between two bookings or groups, so whatever waits on the club-wide key gets a turn. */
 export const TRIAL_PAUSE_MS = 250;
 
+/** What one transaction posts: a booking, with the joiner's organiser where one has still to pay for it, or a paid group. */
+type Subject = { kind: "booking"; bookingId: string; awaitingOrganiser: string | null } | { kind: "group"; settlementId: string };
+/** What it came to. An organiser can pay for a joiner between the run's read of it and these locks: then the whole group is what to try. */
+type Posted = TrialOutcome | { kind: "PAID_FOR_SINCE"; organiserBookingId: string };
+
+async function postSubject(tx: Tx, subject: Subject, context: TrialContext, onGlobalLock: () => void): Promise<Posted> {
+  if (subject.kind === "group") return postGroupHistory(tx, subject.settlementId, context, onGlobalLock);
+  const { bookingId, awaitingOrganiser } = subject;
+  if (awaitingOrganiser !== null && await lockBookingForBackPost(tx, bookingId, onGlobalLock) && (await readJoinerOf(tx, bookingId))?.isPaid) {
+    return { kind: "PAID_FOR_SINCE", organiserBookingId: awaitingOrganiser };
+  }
+  return postBookingHistory(tx, bookingId, context, onGlobalLock);
+}
+
 /** Ends a booking's or group's transaction with its outcome. Thrown for every one, ready or not: this is the rollback. */
-class TrialRollback<Outcome> extends Error {
-  constructor(readonly outcome: Outcome) {
+class TrialRollback extends Error {
+  constructor(readonly outcome: Posted) {
     super("member-money trial: rolled back");
     this.name = "TrialRollback";
   }
@@ -73,19 +87,18 @@ function failureWords(error: unknown, id: string): { reason: TrialRefusal; detai
   return { reason: "UNEXPECTED_ERROR", detail: message };
 }
 
-type Tried<Outcome> = { outcome: Outcome | { failed: unknown }; lock: TrialLock | null };
-
 /** One booking or group, in a transaction that always throws its rollback. The only place this command opens one. */
-async function tryOne<Outcome extends object>(client: Pick<PrismaClient, "$transaction">, of: string, post: (tx: Tx, onGlobalLock: () => void) => Promise<Outcome>): Promise<Tried<Outcome>> {
+async function tryOne(client: Pick<PrismaClient, "$transaction">, subject: Subject, context: TrialContext): Promise<{ outcome: Posted | { kind: "FAILED"; error: unknown }; lock: TrialLock | null }> {
   let lockedAt: number | null = null;
+  const of = subject.kind === "group" ? subject.settlementId : subject.bookingId;
   const lock = (): TrialLock | null => (lockedAt === null ? null : { of, heldMs: Math.round(performance.now() - lockedAt) });
   try {
     await client.$transaction(async (tx) => {
-      throw new TrialRollback(await post(tx, () => { lockedAt ??= performance.now(); }));
+      throw new TrialRollback(await postSubject(tx, subject, context, () => { lockedAt ??= performance.now(); }));
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     throw new Error("a trial transaction was saved instead of rolled back");
   } catch (error) {
-    return { outcome: error instanceof TrialRollback ? (error.outcome as Outcome) : { failed: error }, lock: lock() };
+    return { outcome: error instanceof TrialRollback ? error.outcome : { kind: "FAILED", error }, lock: lock() };
   }
 }
 
@@ -145,8 +158,9 @@ export async function runMemberMoneyTrial(args: {
     if (groupsDone.has(settlementId)) return;
     groupsDone.add(settlementId);
     await next();
-    const { outcome, lock } = await tryOne(args.client, settlementId, (tx, onGlobalLock) => postGroupHistory(tx, settlementId, context, onGlobalLock));
-    report("failed" in outcome ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.failed, settlementId), joiner: null, gaps: [], figures: null } : outcome, lock);
+    const { outcome, lock } = await tryOne(args.client, { kind: "group", settlementId }, context);
+    if (outcome.kind === "PAID_FOR_SINCE") throw new Error("a group is never another group's joiner");
+    report(outcome.kind === "FAILED" ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.error, settlementId), joiner: null, gaps: [], figures: null } : outcome, lock);
   };
   const one = async (bookingId: string) => {
     seen.add(bookingId);
@@ -155,19 +169,15 @@ export async function runMemberMoneyTrial(args: {
     const group = joiner?.isPaid ? groups.get(joiner.organiserBookingId) ?? (await readPaidGroups(args.client)).get(joiner.organiserBookingId) : undefined;
     if (group) return oneGroup(group);
     await next();
-    const { outcome, lock } = await tryOne(args.client, bookingId, async (tx, onGlobalLock) => {
-      // An organiser can pay for a joiner between that read and these locks: then the whole group is what to try.
-      if (joiner && !joiner.isPaid && await lockBookingForBackPost(tx, bookingId, onGlobalLock) && (await readJoinerOf(tx, bookingId))?.isPaid) return { paidForSince: joiner.organiserBookingId };
-      return postBookingHistory(tx, bookingId, context, onGlobalLock);
-    });
-    if ("paidForSince" in outcome) {
+    const { outcome, lock } = await tryOne(args.client, { kind: "booking", bookingId, awaitingOrganiser: joiner && !joiner.isPaid ? joiner.organiserBookingId : null }, context);
+    if (outcome.kind === "PAID_FOR_SINCE") {
       if (lock) locks.push(lock);
-      const since = (await readPaidGroups(args.client)).get(outcome.paidForSince);
+      const since = (await readPaidGroups(args.client)).get(outcome.organiserBookingId);
       if (since) await oneGroup(since);
       return;
     }
-    if (!("failed" in outcome)) return report(outcome, lock);
-    const { reason, detail } = failureWords(outcome.failed, bookingId);
+    if (outcome.kind !== "FAILED") return report(outcome, lock);
+    const { reason, detail } = failureWords(outcome.error, bookingId);
     report(leftOut(bookingId, reason, detail, null), lock);
   };
 

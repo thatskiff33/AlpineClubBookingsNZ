@@ -3615,7 +3615,8 @@ mispricing a booking.
 #### Booking-ledger back-post (#3583)
 
 - **Booking-ledger back-post** — `src/lib/booking-ledger-back-post.ts`
-  (`lockBookingForBackPost`, #3583): the operator back-post posts a historical
+  (`lockBookingsForBackPost`, #3583; `lockBookingForBackPost` is it for one
+  booking): the operator back-post posts a historical
   booking's ledger lines on a live database, one booking per transaction. It
   takes `pg_advisory_xact_lock(1)` (the key every settle, cancel, edit and
   closure posts under), then `SET LOCAL lock_timeout = '5s'` so no later wait
@@ -3643,19 +3644,28 @@ mispricing a booking.
 #### Member-money trial run (#4521)
 
 - **Member-money trial run** — `src/lib/member-money-back-post.ts`
-  (`postBookingHistory`, #4521, Ledger M9 part 2a): an operator command that
-  posts one old booking's whole money history into the journal, judges it and
-  always throws its rollback, one booking per transaction. It adds no key and no
+  (`postBookingHistory`, and `postGroupHistory` in `-group.ts`; #4521, Ledger
+  M9 part 2): an operator command that posts one old booking's, or one paid
+  group's, whole money history into the journal, judges it and always throws
+  its rollback, one booking or group per transaction. It adds no key and no
   order (`INV-LOCK-001` to `INV-LOCK-003`): every lock is taken by
-  `lockBookingForBackPost`, above, so global, lodge, sorted members, Payment
+  `lockBookingsForBackPost`, above, so global, lodge, sorted members, Payment
   row, booking row, with the same five-second limit on each wait after the
-  first. The doors it then calls re-take the Payment and booking rows it
+  first. A group takes them for the organiser's booking and every joiner paid
+  for together: every lodge key sorted, then every member key sorted, then every
+  Payment row and then every booking row, each in id order in one statement.
+  Which joiners those are is read only once the global key is held, as the settle
+  and the cancel change it under that key. A joiner whose organiser pays between
+  the run's list and its locks is found under them and tried with the whole
+  group. The doors it then calls re-take the Payment and booking rows it
   already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
-  250 ms between bookings. It saves nothing, but it holds the global key for as
+  250 ms between them. It saves nothing, but it holds the global key for as
   long as a real post would, so it is for a restored copy only. It runs
   `SET CONSTRAINTS ALL IMMEDIATE` after its last posting, because the journal's
   deferred checks wait for a commit that never comes. Raced against a live card
-  refund and a live cancel in `member-money-back-post.realdb.test.ts`.
+  refund and a live cancel in `member-money-back-post.realdb.test.ts`, and a
+  group against a live settle, a joiner's refund and an organiser cancel in
+  `member-money-back-post-group.realdb.test.ts`.
 
 #### Kept late-capture task row (#3635)
 

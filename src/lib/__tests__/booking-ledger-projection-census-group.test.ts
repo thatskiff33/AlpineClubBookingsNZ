@@ -18,7 +18,7 @@ import {
 import { organiserChildCommittedRefundFrom } from "@/lib/group-settlement-refund-plan";
 import { planGroupSettlementRefundLine, planGroupSettlementShareLines } from "@/lib/booking-ledger-group-settlement-posting";
 import { planCancellationChargeLines } from "@/lib/booking-ledger-cancellation-posting";
-import { refundKey } from "@/lib/booking-ledger-posting-keys";
+import { captureKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import {
@@ -27,8 +27,10 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateBookingLedgerIdentities } from "@/lib/booking-ledger-projection-census";
+import { unpostedSettlements } from "@/lib/booking-ledger-projection-census-classes";
 import { plannedGroupChildLines } from "@/lib/booking-ledger-projection-census-group";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 
 const B = "child-1";
@@ -777,5 +779,37 @@ describe("#4521: a group paid again after its card payment went back whole", () 
     expect(disagreeing(earlierJoiner("made"))).toEqual([]);
     expect(disagreeing(earlierJoiner("failed later"))).toEqual([]);
     expect(disagreeing(now(earlierJoiner("failed later"), { stripePaymentIntentId: "pi-second" }))).toEqual([]);
+  });
+
+  /**
+   * $45.00 in the group's bank payment, then $10.00 for a dearer night on an invoice of its own: the app adds the extra to
+   * the joiner's payment and gives the share a row of its own (`organiser-extra-receipt.ts`).
+   */
+  const withExtra = (): BookingLedgerCensusRow => {
+    const { row } = settledChild("INTERNET_BANKING");
+    const money = { source: "INTERNET_BANKING" as const, xeroInvoiceId: null, refundedAmountCents: 0, withdrawnAt: null, createdAt: LATER, insertionSeq: 1 };
+    const extra: BookingLedgerPosting = { bookingId: B, lodgeId: "l1", side: "SETTLEMENT", kind: "BANK_RECEIPT", sign: 1, quantity: 1, unitCents: 1_000, anchorKind: "PAYMENT_TRANSACTION", anchorId: "extra",
+      settlementMethod: "INTERNET_BANKING", narration: "Extra paid", postingKey: captureKey("extra") };
+    return {
+      ...row,
+      payment: { ...row.payment!, amountCents: 5_500 },
+      transactions: [
+        { ...money, id: "share", kind: "PRIMARY", status: "SUCCEEDED", amountCents: 4_500, reason: ORGANISER_SHARE_RECEIPT_REASON },
+        { ...money, id: "extra", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 1_000, reason: ORGANISER_EXTRA_RECEIPT_REASON },
+      ],
+      lines: [...row.lines, ...toLines([extra])],
+    };
+  };
+
+  it("MUTATION: an extra the organiser paid later is no part of the joiner's share, so the share's line is no SOURCE_DRIFT", () => {
+    expect(integrity(withExtra())).toEqual([]);
+    const wrong = withExtra();
+    expect(integrity({ ...wrong, payment: { ...wrong.payment!, amountCents: 5_600 } })).toContain("SOURCE_DRIFT");
+  });
+
+  it("MUTATION: the share's own row is not a second payment with no line, and the extra's is where its line is missing", () => {
+    expect(unpostedSettlements(withExtra()).count).toBe(0);
+    const unposted = withExtra();
+    expect(unpostedSettlements({ ...unposted, lines: unposted.lines.filter((line) => line.anchorId !== "extra") })).toMatchObject({ capturedCents: 1_000, count: 1 });
   });
 });

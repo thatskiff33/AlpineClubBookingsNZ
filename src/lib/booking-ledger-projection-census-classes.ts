@@ -257,9 +257,8 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
  * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`). The row that
- * mirrors a group joiner's share, made once an extra is paid for them, is not
- * one: the settlement's own line holds that money (`syncBookingLedgerSettlements`).
+ * rule, the settlement sync posts from (`planSettlementLines`). Not the row that
+ * mirrors a group joiner's share: the settlement's own line holds that money.
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
@@ -602,8 +601,7 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     )
     // #4117: less the slices its plan marks made - those are on the ledger already.
     .reduce((sum, operation) => sum + cardRefundOperationUnmadeCents(operation), 0);
-  // V5: the card refund plan - a member cancel's row, a group joiner's debt to the organiser's card (#4521), or a
-  // capacity race's per intent (#4147) - paid less than the
+  // V5: the card refund plan - a member cancel's row, a group joiner's (#4521), or a capacity race's per intent (#4147) - paid less than the
   // refund due: the snapshot's, or all a capacity race did not retain that the ledger captured (its settled is the plan's, #4125).
   const plannedCents = row.recoveryOperations
     .filter(({ idempotencyKey }) => isBookingCancelCardRefundRecoveryKey(row.booking.id, idempotencyKey) || organiserChildRefundOwedBy(idempotencyKey)?.door === "cancellation")

@@ -234,6 +234,7 @@ const AGGREGATE_CAPTURED_STATUS_AUTHORITY_READERS = new Map([
   ["src/lib/credit-release-ask.ts", "payment.status: a booking whose payment has taken nothing owes its price as the PRIMARY payment, not a released-credit ask (#4253)"],
   ["src/lib/finance-booking-metrics.ts", "payment.status: a change fee is income only once captured (#3750, #3955 F9)"],
   ["src/lib/member-money-back-post-booking.ts", "payment.status: what a payment from before its rows were kept says it took (#4521)"],
+  ["src/lib/member-money-back-post-group.ts", "payment.status: which joiners, and which payment of the group's, the organiser has paid (#4521)"],
   ["src/lib/payment-net-collected.ts", "payment.status in netCollectedPaymentTookMoney (#3372)"],
   ["src/lib/refunded-total-shortfall-audit.ts", "Prisma payment.findMany status filter"],
   ["src/lib/xero-booking-edit-conditions.ts", "primary-invoice payment.status"],

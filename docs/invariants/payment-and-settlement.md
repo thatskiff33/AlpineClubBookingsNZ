@@ -5849,9 +5849,9 @@ A booking cancelled before invoicing (ALP-1294):
 **`INV-MONEY-058`** (the journal's receipts).
 
 - **A group joiner's card refund comes out of the payment its debt names, also
-  after a later payment has replaced that one on the settlement** (ALP-1424). A
-  group refunded in full can be paid again, and Stripe can still fail a refund
-  out of the earlier payment. Nothing is ever taken from the later one.
+  after a later payment has replaced that one on the settlement** (ALP-1424),
+  such as when Stripe fails a refund out of the first. Nothing is ever taken from
+  the later one.
 - **One proof that the payment settled the group**
   (`findGroupCardPaymentOfChild`), for the send, its record and the bank close,
   on the first that holds:
@@ -5865,12 +5865,13 @@ A booking cancelled before invoicing (ALP-1294):
 - **The cap before a send** (`assertGroupCardPaymentCoversDebts`): refunds made,
   debts owed and bank closes on that payment are no more than it took. Over it,
   nothing is reserved or sent and the debt stays owed. Nor is a debt closed since
-  the sender claimed it. The record counts refunds only, since that money has
-  moved. A bank close is not capped here, or a debt the send refuses would have no
-  way out.
+  its claim sent. The record counts refunds only. A bank close is not capped here.
 - **The settlement's status follows its current payment only.**
+- **One rule for which payment paid for a joiner** (`paidByEarlierGroupPayment`,
+  #4521): an earlier one if their oldest refund debt names a card payment the
+  settlement has left. Extras paid later are no part of their share.
 - **An earlier joiner's appeal, cancel and edit refunds come out of it too**
-  (`findEarlierCardPaymentOfChild`): their oldest refund debt names it. Unproven
-  by 1 or 2, nothing is refunded; Stripe is not asked.
+  (`findEarlierCardPaymentOfChild`). Unproven by 1 or 2, nothing is refunded;
+  Stripe is not asked.
 - Proven by `organiser-child-refund-source.test.ts`, `organiser-card-appeal-ceiling.test.ts`,
   `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.

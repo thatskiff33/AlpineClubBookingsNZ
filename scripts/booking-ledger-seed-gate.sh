@@ -6,8 +6,8 @@
 #
 #   seed (real writers, lines stripped; #3854's group-settled children among
 #   them) -> census (must be SHUT, not crash) -> the member-money trial run
-#   (#4521: every booking of money ready, the 7 paid groups waiting, every table
-#   as it was) -> back-post dry run -> --apply
+#   (#4521: every booking of money and 6 paid groups ready, the group refunded
+#   in one old combined refund left out, every table as it was) -> back-post dry run -> --apply
 #   (must post every seeded booking, none CANNOT POST; #3854's group children
 #   among them) -> --apply again
 #   (must post nothing) -> the member-money trial run again (the same list) ->
@@ -64,8 +64,8 @@ FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
 SQL
 }
 
-# The member-money trial run (#4521, Ledger M9). It always rolls back, and it ends 2 here because the seeded groups
-# wait for the next part. $1 names its list.
+# The member-money trial run (#4521, Ledger M9). It always rolls back, and it ends 2 here because one seeded
+# group is left out: its one old combined refund has no record for each joiner. $1 names its list.
 member_money_trial() {
   local before after status
   before="$(table_hashes)"
@@ -79,7 +79,7 @@ member_money_trial() {
   set -e
   if (( status != 2 )); then
     cat "$work/$1.txt"
-    echo "The member-money trial run ended ${status}, not 2 for the seeded groups that wait." >&2
+    echo "The member-money trial run ended ${status}, not 2 for the one seeded group that is left out." >&2
     exit 1
   fi
   after="$(table_hashes)"
@@ -93,15 +93,16 @@ member_money_trial() {
     const text = fs.readFileSync(process.argv[1], "utf8");
     const { outcomes } = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
     const of = (kind) => outcomes.filter((outcome) => outcome.kind === kind);
-    const found = { ready: of("READY").length, waiting: of("GROUP_WAITS").length, leftOut: of("LEFT_OUT").length,
-      already: of("ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
-    if (found.ready !== 9 || found.waiting !== 7 || found.leftOut + found.already + found.notASaleWithMoney !== 0) {
-      console.error(`The trial run is not the history the seed builds (9 ready, 7 groups waiting): ${JSON.stringify(found)}`);
-      for (const outcome of of("LEFT_OUT")) console.error(`  ${outcome.bookingId} ${outcome.reason}: ${outcome.detail}`);
+    const groupsOut = of("GROUP_LEFT_OUT").map((outcome) => outcome.reason).join(",");
+    const found = { ready: of("READY").length, groupsReady: of("GROUP_READY").length, groupsOut, leftOut: of("LEFT_OUT").length,
+      already: of("ALREADY_POSTED").length + of("GROUP_ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
+    if (found.ready !== 9 || found.groupsReady !== 6 || found.groupsOut !== "GROUP_REFUND_NOT_RECORDED" || found.leftOut + found.already + found.notASaleWithMoney !== 0) {
+      console.error(`The trial run is not the history the seed builds (9 bookings and 6 groups ready, 1 group left out): ${JSON.stringify(found)}`);
+      for (const outcome of [...of("LEFT_OUT"), ...of("GROUP_LEFT_OUT")]) console.error(`  ${outcome.bookingId ?? outcome.settlementId} ${outcome.reason}: ${outcome.detail}`);
       process.exit(1);
     }
     fs.writeFileSync(process.argv[2], JSON.stringify(outcomes));
-    console.log(`Trial run: ${found.ready} bookings ready, ${found.waiting} paid groups waiting, every table as it was.`);
+    console.log(`Trial run: ${found.ready} bookings and ${found.groupsReady} paid groups ready, 1 group left out, every table as it was.`);
   ' "$work/$1.txt" "$work/$1.json"
 }
 
