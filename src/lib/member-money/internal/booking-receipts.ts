@@ -30,6 +30,13 @@ export interface BookingReceiptDecision {
   effectiveAt?: Date;
   /** A provider-owned civil payment day, when it supplies no time of day. */
   effectiveDate?: CalendarDate;
+  /**
+   * #4521 (Ledger M9), the whole-history back-post alone: post only the rows this decision names, so each receipt takes
+   * its own date and never its line's `postedAt`, which on a back-posted line is the day of the run. A receipt M4b's
+   * catch-up left unapplied may be collected; one its writer decided not to collect may not. `reversedAt` dates the
+   * reversal of a named receipt; null where nothing stored says when, and then a reversal still to post is refused.
+   */
+  history?: { reversedAt: Date | null };
 }
 
 /**
@@ -71,6 +78,9 @@ export function receiptFactContext(context: MemberMoneyPostingContext, at: Date)
   const effectiveAt = requireInstant(at);
   return { ...context, effectiveAt, effectiveDate: clubCalendarDateOf(effectiveAt, context.zone) };
 }
+
+/** The same for a door's own context: an inactive journal posts nothing, whatever the day (#4521). */
+export const journalOnDay = (context: BookingJournalContext, at: Date): BookingJournalContext => (isBookingJournalInactive(context) ? context : receiptFactContext(context, at));
 
 /** The id of a debtor, member or organisation; one rule for receipts and refunds (`INV-SSOT`). */
 export const debtorId = (debtor: MemberMoneyDebtor) => (debtor.kind === "MEMBER" ? debtor.memberId : debtor.organisationId);
@@ -315,7 +325,13 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
       || [...(await readMergedDebtorBalances(tx, owner.bookingId, debtor.memberId)).values()].every((cents) => cents === 0))) return 0;
   }
   let posted = 0;
+  const reversalDate = (reversal: { id: string; postedAt: Date }): Date => {
+    if (!decision?.history) return reversal.postedAt;
+    if (!decision.history.reversedAt) throw new MemberMoneyPlanError([`nothing stored says when the receipt reversed by line ${reversal.id} was reversed`]);
+    return decision.history.reversedAt;
+  };
   for (const { line, row, kind, selected, reversal } of receipts) {
+    if (decision?.history && !selected) continue;
     const eventKey = bookingReceiptEventKey(row, line);
     // #5290 (`INV-PAY-171`): card money Stripe has no record of has no capture event to decide later whether it is
     // collected, so whichever call posts its receipt first collects what the charge still owes.
@@ -343,30 +359,33 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
     const receipt = await tx.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey }, select: { journal: { select: { id: true, eventId: true, reversedBy: { select: { id: true } } } } } });
     if (reversal) {
       if (!receipt.journal!.reversedBy) {
+        const reversedOn = receiptFactContext(context, reversalDate(reversal));
         // Its collection first, whichever credit that applied (its own line, a residue move's or a stand-in's), so no
         // collection outlives the cash it applied; the receipt's own reversal then finds none left to copy.
         const collection = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.collect(eventKey) },
           select: { journal: { select: { id: true, reversedBy: { select: { id: true } } } } } });
         if (collection?.journal && !collection.journal.reversedBy) {
-          await reverseMemberMoneyJournal(tx, receiptFactContext(context, reversal.postedAt), { reversesJournalId: collection.journal.id, origin: "OFFICER",
+          await reverseMemberMoneyJournal(tx, reversedOn, { reversesJournalId: collection.journal.id, origin: "OFFICER",
             source: { kind: "PAYMENT", id: row.id, version: memberMoneyEventKeys.reversal(collection.journal.id) }, reason: "Reverse an officer receipt's collection" });
           posted++;
         }
-        const reversed = await reverseMemberMoneyJournal(tx, receiptFactContext(context, reversal.postedAt), {
+        const reversed = await reverseMemberMoneyJournal(tx, reversedOn, {
           reversesJournalId: receipt.journal!.id, origin: "OFFICER", source: { kind: "PAYMENT", id: row.id, version: reversal.id }, reason: "Reverse officer receipt" });
         const debit = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: reversed.journalId, account: "MEMBER_RECEIVABLE", side: "DEBIT" }, select: { id: true } });
         await linkLegacyLinesToPostedBatch(tx, { journalId: reversed.journalId, receivableLegId: debit.id, lines: [{ id: reversal.id, version: reversal.postingKey ?? reversal.id }] });
         posted++;
       }
-      await moveMergedDebtorResidue(tx, receiptFactContext(context, reversal.postedAt), booking, debtor, memberMoneyEventKeys.reversal(receipt.journal!.id));
+      // One already reversed keeps its line's date here, so an undated one is refused only where its reversal is still to post.
+      await moveMergedDebtorResidue(tx, receiptFactContext(context, decision?.history?.reversedAt ?? reversal.postedAt), booking, debtor, memberMoneyEventKeys.reversal(receipt.journal!.id));
       continue;
     }
     if (!collect || receipt.journal!.reversedBy) continue;
     const collectKey = memberMoneyEventKeys.collect(eventKey);
     if (await eventPosted(tx, collectKey)) continue;
     const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journal!.id, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });
-    // Only this writer's own receipt: posted now, or deferred by its writer to this decision. Never a catch-up's.
-    if (!postedNow && receiptPostedAs(sourceLine.evidence) !== "deferred") continue;
+    // Only this writer's own receipt: posted now, or deferred by its writer to this decision. Never a catch-up's, but for M9's history (#4521).
+    const postedAs = receiptPostedAs(sourceLine.evidence);
+    if (!postedNow && postedAs !== "deferred" && !(decision?.history && postedAs === "catch-up")) continue;
     posted += await collectReceiptCredit(tx, factContext, { booking, debtor, eventKey, eventId: receipt.journal!.eventId,
       sourceLine, collectKey, source, applicationId: row.id });
   }
