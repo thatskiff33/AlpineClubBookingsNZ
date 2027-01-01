@@ -280,15 +280,18 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
 
   describe.each([["a request with no beds held", request], ["a request whose quote held its beds", heldRequest]] as const)("a guest linked to a member, on %s", (_kind, make) => {
     /** The hold job at its deadline, and an officer correcting a name: both judge the saved booking again. */
-    async function judgedAgain(bookingId: string) {
+    async function expectStillAfterJudgedAgain(bookingId: string, review: object) {
       await prisma.booking.update({ where: { id: bookingId }, data: { nonMemberHoldUntil: day("2026-06-30") } });
       await cron.confirmPendingBookings();
-      const kid = (await read(bookingId)).guests.find(({ firstName }) => firstName === "Mia")!;
+      // Looked at between the two: the edit would clear a review the job had wrongly opened.
+      const afterTheJob = await read(bookingId);
+      expect(afterTheJob).toMatchObject({ status: "PENDING", ...review });
+      const kid = afterTheJob.guests.find(({ firstName }) => firstName === "Mia")!;
       await batches.modifyBookingBatch({
         bookingId, actor: { id: OFFICER, role: Role.ADMIN }, input: { guestUpdates: [{ guestId: kid.id, firstName: "Maia", lastName: "Reid" }] },
         ipAddress: "127.0.0.1", todayAtClub: requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
       });
-      return read(bookingId);
+      expect(await read(bookingId)).toMatchObject({ status: "PENDING", ...review });
     }
 
     it("who is a young member typed as an adult is asked about, and the approval stands afterwards", async () => {
@@ -300,14 +303,14 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await read(reply.body.bookingId)).toMatchObject({
         ...APPROVED, finalPriceCents: PRICE_CENTS, guests: [{ firstName: "Lin", ageTier: "ADULT", priceCents: PRICE_CENTS / 2 }, { firstName: "Mia", priceCents: PRICE_CENTS / 2 }],
       });
-      expect(await judgedAgain(reply.body.bookingId)).toMatchObject({ status: "PENDING", ...APPROVED });
+      await expectStillAfterJudgedAgain(reply.body.bookingId, APPROVED);
     });
 
     it("who is an adult member typed as a child is the adult, and no review opens afterwards", async () => {
       const reply = await approve(await make([{ ...LIN, ageTier: "CHILD" }, KID], await linkedTo("ADULT")));
       expect(reply, JSON.stringify(reply.body)).toMatchObject({ http: 200 });
       expect(await read(reply.body.bookingId)).toMatchObject({ ...NO_REVIEW, guests: [{ firstName: "Lin", ageTier: "CHILD" }, {}] });
-      expect(await judgedAgain(reply.body.bookingId)).toMatchObject({ status: "PENDING", ...NO_REVIEW });
+      await expectStillAfterJudgedAgain(reply.body.bookingId, NO_REVIEW);
     });
 
     it("is not asked about where the lodge allows it", async () => {
