@@ -1,6 +1,6 @@
 ## Who
 
-finance admin
+officer
 
 ## What to do
 
