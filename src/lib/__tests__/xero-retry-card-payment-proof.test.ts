@@ -25,7 +25,7 @@ vi.mock("@/lib/xero-api-client", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     payment: { findUnique: async () => ({ stripePaymentIntentId: "pi_card" }), findUniqueOrThrow: async () => ({ bookingId: "book_1" }) },
-    paymentTransaction: { findMany: async () => [{ id: "txn_card", stripePaymentIntentId: "pi_card" }, { id: "txn_release", stripePaymentIntentId: "pi_release" }, { id: "txn_cash", stripePaymentIntentId: null }] },
+    paymentTransaction: { findMany: async () => [{ id: "txn_card", kind: "PRIMARY", stripePaymentIntentId: "pi_card" }, { id: "txn_old", kind: "PRIMARY", stripePaymentIntentId: "pi_old" }, { id: "txn_release", kind: "ADDITIONAL", stripePaymentIntentId: "pi_release" }, { id: "txn_cash", kind: "ADDITIONAL", stripePaymentIntentId: null }] },
     xeroObjectLink: { findMany: () => mocks.otherWritersLinks() },
     xeroSyncOperation: { findMany: (args: { where: { idempotencyKey?: string } }) => (args.where.idempotencyKey ? mocks.repairSends() : mocks.otherSends(args)) },
   },
@@ -154,9 +154,14 @@ describe("what a Retry closes on", () => {
     await expect(findRepairPayment({ ...operation, requestPayload }, repair)).resolves.toBeNull();
   });
 
-  it("MUTATION: a payment under another of the booking's own captures is that one's, not this card payment, though nothing links it", async () => {
+  it("MUTATION: a payment under one of the booking's additional captures is that one's, not this card payment, though nothing links it", async () => {
     mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_release", reference: "Stripe pi_release" })));
     await expect(findRepairPayment(operation, repair)).resolves.toBeNull();
+  });
+
+  it("MUTATION: one under an earlier primary capture, which an old link does not name, may be ours: nothing is sent beside it", async () => {
+    mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_old", reference: "Stripe pi_old" })));
+    await expect(findRepairPayment(operation, repair)).resolves.toMatchObject({ paymentId: "xpay_old", unproven: true });
   });
 
   const release = (over: object = {}) => ({ requestPayload: { payments: [{ invoice: { invoiceID: "inv_1" }, amount: 59.97, reference: "Stripe pi_card", ...over }] } });
@@ -174,6 +179,6 @@ describe("what a Retry closes on", () => {
     expect(found?.unproven ?? false).toBe(unproven);
     // No receipt is kept of an unproven one as this card payment's.
     expect(found?.reference).toBe(unproven ? undefined : "Stripe pi_card");
-    expect(mocks.otherSends).toHaveBeenCalledWith(expect.objectContaining({ where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: "PaymentTransaction", localId: { in: ["txn_card", "txn_release", "txn_cash"] }, xeroObjectId: null } }));
+    expect(mocks.otherSends).toHaveBeenCalledWith(expect.objectContaining({ where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: "PaymentTransaction", localId: { in: ["txn_card", "txn_old", "txn_release", "txn_cash"] }, xeroObjectId: null } }));
   });
 });

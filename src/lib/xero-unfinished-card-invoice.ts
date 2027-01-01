@@ -219,9 +219,9 @@ async function findCardPaymentInXero(
   const references = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference, ...sentUnder].filter(Boolean);
   const named = mayBeOurs.filter((candidate) => sentByRepair.includes(candidate.paymentID) || (Boolean(candidate.reference) && references.includes(candidate.reference!)));
   const ours = cardPaymentOfCents(named, amountCents);
-  const captures = await prisma.paymentTransaction.findMany({ where: { paymentId }, select: { id: true, stripePaymentIntentId: true } });
-  // One under the reference of another of the booking's captures says itself that it is that one's, linked as such or not.
-  const otherCaptures = captures.flatMap((capture) => (capture.stripePaymentIntentId ? [primaryInvoiceStripePaymentReference(capture.stripePaymentIntentId)] : []));
+  const captures = await prisma.paymentTransaction.findMany({ where: { paymentId }, select: { id: true, kind: true, stripePaymentIntentId: true } });
+  // One under the reference of a later, additional capture says itself that it is that one's, linked as such or not. Never a primary one's: an old link may not name the intent the create sent ours under.
+  const otherCaptures = captures.flatMap((capture) => (capture.kind === "ADDITIONAL" && capture.stripePaymentIntentId ? [primaryInvoiceStripePaymentReference(capture.stripePaymentIntentId)] : []));
   const match = ours ?? mayBeOurs.find((candidate) => isOfCents(candidate, amountCents) && !otherCaptures.includes(candidate.reference ?? ""));
   if (!match) return null;
   const extraLinks = recoveredPrimaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match);
