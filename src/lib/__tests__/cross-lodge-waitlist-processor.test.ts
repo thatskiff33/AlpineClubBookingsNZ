@@ -138,6 +138,7 @@ function makeTx(candidates: ReturnType<typeof candidate>[]) {
     },
     // #5433: the offer records its owed notices in this transaction.
     owedNotice: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    waitlistRefusalReceipt: { createManyAndReturn: vi.fn().mockResolvedValue([]) },
   };
 }
 
@@ -223,6 +224,10 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     // Judged on the pass's own connection, and a refused entry costs no bed check.
     expect(mocks.waitlistStayRefusal.mock.calls.every(([db]) => db === currentTx)).toBe(true);
     expect(mocks.checkCapacityForGuestRanges.mock.calls.filter(([lodgeId]) => lodgeId === "lodge-b")).toHaveLength(1);
+    // ALP-1447: the one passed over is recorded in the same transaction, for the lodge that refused.
+    expect(currentTx.waitlistRefusalReceipt.createManyAndReturn).toHaveBeenCalledWith(expect.objectContaining({
+      data: [{ bookingId: "entry-a", offeredLodgeId: "lodge-b", refusalCode: "PAID_UP_ADULT" }],
+    }));
   });
 
   // #2258: a suppressed booking must never enter candidacy. If it did, the
