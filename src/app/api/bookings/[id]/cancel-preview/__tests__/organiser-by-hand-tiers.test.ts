@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 // ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
 vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireActiveSessionUser: mocks.requireActiveSessionUser }));
 // #4866: no live superseded capture on these payments (`superseded-capture-hold-back.test.ts`, its realdb proof).
