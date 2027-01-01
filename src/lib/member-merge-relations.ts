@@ -124,6 +124,9 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   }),
   spec("MembershipSubscriptionCharge", "recipient", "recipientMemberId", "move"),
   spec("MembershipSubscriptionCharge", "confirmedBy", "confirmedByMemberId", "move"),
+  // ALP-1394 (INV-MONEY-063): the fee's id stays the member first charged, so its journal key holds.
+  spec("MemberJoiningFeeCharge", "member", "memberId", "move"),
+  spec("MemberJoiningFeeCharge", "createdBy", "createdByMemberId", "move"),
   // #2161 (D2): audit back-refs on the family "already invoiced" marker. Both are
   // nullable + SetNull actor columns with NO member unique constraint, exactly
   // mirroring MembershipSubscriptionCharge.confirmedByMemberId above (the schema

@@ -210,6 +210,13 @@ vi.mock("@/lib/capacity", () => ({
   LODGE_CAPACITY: 29,
 }));
 
+// A full-lodge cancel gives account credit back (`INV-PAY-019`); nothing here has any.
+vi.mock("@/lib/member-credit", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-credit")),
+  lockMemberCreditLedger: vi.fn(async () => undefined),
+  restoreCreditFromBooking: vi.fn(async () => 0),
+}));
+
 vi.mock("@/lib/promo", () => ({
   validatePromoCodeRules: vi.fn(),
   validateAndCalculatePromoDiscount: vi.fn().mockResolvedValue({

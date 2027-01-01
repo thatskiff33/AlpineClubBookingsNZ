@@ -84,6 +84,7 @@ let prisma: PrismaClient;
 let batchService: typeof import("@/lib/booking-batch-modification-service");
 let dateService: typeof import("@/lib/booking-date-modification-service");
 let removalService: typeof import("@/lib/booking-guest-removal-service");
+let repriceService: typeof import("@/lib/booking-guest-reprice");
 let clubTimeServer: typeof import("@/lib/club-time/server");
 let clubTimeKernel: typeof import("@/lib/club-time");
 let nightAdjustments: typeof import("@/lib/night-adjustment-write");
@@ -325,7 +326,7 @@ async function seedPromotions(
         },
       },
     });
-    const repriced = await removalService.recalculateBookingPromo({
+    const repriced = await repriceService.recalculateBookingPromo({
       tx,
       bookingId: BOOKING_ID,
       booking: stored,
@@ -435,6 +436,7 @@ async function removeGuest(guestId: string) {
       batchService = await import("@/lib/booking-batch-modification-service");
       dateService = await import("@/lib/booking-date-modification-service");
       removalService = await import("@/lib/booking-guest-removal-service");
+      repriceService = await import("@/lib/booking-guest-reprice");
       clubTimeServer = await import("@/lib/club-time/server");
       clubTimeKernel = await import("@/lib/club-time");
       nightAdjustments = await import("@/lib/night-adjustment-write");

@@ -344,6 +344,7 @@ export function bookingBumpedTemplate(
   // silently mail a login-less contact a members-only link (#2430 review).
   recipientCanBookOnline: boolean,
   calendarNote = "", // #5249: `calendarRemovalNote`; appended, so "" renders as before
+  creditRestoredMessage = "", // ALP-1431: as the calendar note: the sentence about account credit given back
 ): string {
   const rebook = bookingBumpedRebookAction(recipientCanBookOnline);
   return layout(`
@@ -354,7 +355,7 @@ export function bookingBumpedTemplate(
       { label: "Check-out", value: emailCalendarDay(checkOut) },
       { label: "Guests", value: String(guestCount) },
     ])}
-    ${alertBox("Your card has not been charged.", "info")}${calendarNote ? paragraph(escapeHtml(calendarNote)) : ""}
+    ${alertBox("Your card has not been charged.", "info")}${creditRestoredMessage ? alertBox(escapeHtml(creditRestoredMessage), "success") : ""}${calendarNote ? paragraph(escapeHtml(calendarNote)) : ""}
     ${paragraph("As a non-member booking, priority is given to club members when the lodge reaches capacity. You're welcome to rebook for different dates where availability exists.")}
     ${button(rebook.label, BASE_URL + rebook.path)}
     ${supportContactSentence("If you have any questions, contact the club at ")}
@@ -419,7 +420,8 @@ export function bookingCancelledTemplate(
 export function bookingGuestsCancelledTemplate(
   firstName: string,
   checkIn: Date,
-  checkOut: Date
+  checkOut: Date,
+  creditRestoredMessage = "", // ALP-1431: as in bookingBumpedTemplate
 ): string {
   return layout(`
     ${heading("Booking Cancelled")}
@@ -428,7 +430,7 @@ export function bookingGuestsCancelledTemplate(
       { label: "Check-in", value: emailCalendarDay(checkIn) },
       { label: "Check-out", value: emailCalendarDay(checkOut) },
     ])}
-    ${alertBox("Your card has not been charged.", "info")}
+    ${alertBox("Your card has not been charged.", "info")}${creditRestoredMessage ? alertBox(escapeHtml(creditRestoredMessage), "success") : ""}
     ${paragraph("You're welcome to rebook for different dates where availability exists.")}
     ${button("Book Again", BASE_URL + "/book")}
   `);

@@ -1666,7 +1666,9 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
 const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // #4519 (Ledger M7): the charge rows, in id order, that every journal event after R18 is written holding. After lock(1)
   // where a door takes revenue back, and before the subscription's own guarded write, as the invoice worker and the close order them.
-  "src/lib/member-money/internal/subscription-posting.ts": 1,
+  // ALP-1394: and the joining fee rows (`lockJoiningFeeCharges`), after them, held by whoever records or takes back a fee's payment, names its
+  // invoice or takes one off; its counterparts are the member merge, straight after its charges, and each other.
+  "src/lib/member-money/internal/subscription-posting.ts": 2,
   // #4519: a billing confirm's last claim, `FOR SHARE` on the members it bills, so a cancellation still committing is waited for.
   "src/lib/member-season-subscription.ts": 1,
   "src/lib/school-organisations.ts": 1,
@@ -3104,7 +3106,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     };
     for (const [file, start, end, roster] of [
       ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
-      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "async function removeGuestChoreAssignments(", "await removeGuestChoreAssignments("],
       ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
     ] as const) {
       const door = between(source(file), start, end);

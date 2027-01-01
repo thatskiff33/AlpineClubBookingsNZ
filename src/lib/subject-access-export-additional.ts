@@ -16,7 +16,7 @@ import type { AdditionalRecordModel } from "@/lib/subject-access-export-coverage
 export async function readAdditionalSubjectRecords(memberId: string) {
   const own = { memberId };
   const [
-    MembershipSubscriptionChargeCoverage, MembershipBillingException, SeasonalMembershipAssignment,
+    MembershipSubscriptionChargeCoverage, MemberJoiningFeeCharge, MembershipBillingException, SeasonalMembershipAssignment,
     MemberLifecycleActionRequest, PromoRedemption, PromoRedemptionAllocation, PromoCodeAssignment,
     HostingCoverageReevaluation, FinanceSyncRun, AiAssistantUsageEvent, NoticeAudience, NoticeReadReceipt,
     BookingModification, NewBookingPolicyExceptionRequest, MemberLodgeAccess, FamilyGroupJoinRequest,
@@ -28,6 +28,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     BookingCreateRequest,
   ] = await Promise.all([
     prisma.membershipSubscriptionChargeCoverage.findMany({ where: own, select: { chargeId: true, releasedAt: true, createdAt: true } }),
+    prisma.memberJoiningFeeCharge.findMany({ where: own, select: { chargedCents: true, chargedAt: true } }),
     prisma.membershipBillingException.findMany({ where: own, select: { seasonYear: true, code: true, firstSeenAt: true, resolvedAt: true } }),
     prisma.seasonalMembershipAssignment.findMany({ where: own, select: { seasonYear: true, applyFrom: true, createdAt: true } }),
     prisma.memberLifecycleActionRequest.findMany({
@@ -138,7 +139,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     prisma.bookingCreateRequest.findMany({ where: { requestedById: memberId }, select: { createdAt: true } }),
   ]);
   return {
-    MembershipSubscriptionChargeCoverage, MembershipBillingException, SeasonalMembershipAssignment,
+    MembershipSubscriptionChargeCoverage, MemberJoiningFeeCharge, MembershipBillingException, SeasonalMembershipAssignment,
     MemberLifecycleActionRequest, PromoRedemption, PromoRedemptionAllocation, PromoCodeAssignment,
     HostingCoverageReevaluation, FinanceSyncRun, AiAssistantUsageEvent, NoticeAudience, NoticeReadReceipt,
     BookingModification, NewBookingPolicyExceptionRequest, MemberLodgeAccess, FamilyGroupJoinRequest,

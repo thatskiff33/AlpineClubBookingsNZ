@@ -1031,25 +1031,22 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await credits(booking)).toEqual(before);
     });
 
-    // A stated limit (ALP-1277, ALP-1324): approval settles nothing, so the officer's save does.
-    it("approved with credit that covers it, it cannot be paid by card, and an officer's small edit marks it paid", async () => {
+    // ALP-1407 (`INV-MOD-065`): the approval books it, where it used to wait for a payment no door takes.
+    it("approved with credit that covers it, it is booked once the lodge has room, and refused until then", async () => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
       const leaving = await adultHasAgreed(booking);
       await applyCredit(booking, 20_000);
-      await fill();
+      const others = await fill();
       await takeSelfOff(booking, leaving);
+      expect((await decide(booking, "APPROVED")).http).toBe(409);
+      await expectWaitingUnparked(booking, "PAYMENT_PENDING");
+
+      await free(others);
       expect((await decide(booking, "APPROVED")).http).toBe(200);
-      expect((await pay(booking)).http).toBe(400);
-      const young = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: booking.id } });
-      await batches.modifyBookingBatch({
-        bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
-        input: { guestUpdates: [{ guestId: young.id, firstName: "Yung", lastName: young.lastName }] },
-        todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
-      });
       const paid = await read(booking);
       expect(paid).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: 0 } });
       expect((await credits(booking)).reduce((sum, row) => sum + row.amountCents, 0)).toBe(5_000);
-      // The save queues the invoice after it answers: wait for it, so the clean-up between cases takes it too (#4234).
+      // The approval queues the invoice after it answers: wait for it, so the clean-up between cases takes it too (#4234).
       await vi.waitFor(async () => expect(await prisma.xeroSyncOperation.count({ where: { localId: paid.payment!.id } })).toBe(1), { timeout: 20_000, interval: 20 });
     });
 

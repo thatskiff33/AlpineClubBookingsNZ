@@ -177,19 +177,22 @@ then Save or Cancel.
    next hold run, within about three hours, if the lodge still has room. To do it now,
    open the booking and press **Confirm pending guests now**. A waiting hold usually
    keeps no beds, so do not leave it long. If its last non-member has been taken off,
-   neither applies: the member pays on their booking page once you approve. One with
-   nothing to pay cannot be confirmed yet: cancel it and make the booking again.
+   neither applies: the member pays on their booking page once you approve.
 
-   If an `AWAITING_REVIEW` booking has nothing left to pay, because it is free or
-   account credit covers it, approving books it at once. Credit above the price
+   If a booking has nothing left to pay, because it is free or account credit covers
+   it, approving books it at once, whether it waited in `AWAITING_REVIEW`, on hold
+   with no non-member left, or for a payment. Credit above the price
    goes back to the member. If you choose to email the member, they get the
    approval and the confirmation. If a night still to come has no bed, the approval
    is refused and nothing changes. The message says which it is: the lodge has no
    bed, so free a bed and approve again, or decline; or another booking holds the
    whole lodge, so clear that hold and approve again, or decline. This can happen
    even to a booking that kept its beds while it waited, if others were then booked
-   over capacity or given the whole lodge. A booking made from a booking request,
-   or one that already has a payment record, is only approved, not booked.
+   over capacity or given the whole lodge. Some are only approved, not booked: a
+   booking made from a booking request, one already paid, invoiced or switched to
+   internet banking, a draft, and a place on hold or waiting for payment that a
+   group's organiser pays for. A card payment that was started and never finished does
+   not matter.
 
    A booking that came from the waitlist may have lost nights while it waited.
    See [When you approve a stay from the waitlist](waitlist.md#when-you-approve-a-stay-from-the-waitlist).
