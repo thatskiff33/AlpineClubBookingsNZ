@@ -67,6 +67,7 @@ import {
 } from "@/lib/payment-recovery";
 import { paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { cancellationHandBackReason, disputedCancellationHandBackReason } from "@/lib/manual-refund-task-copy";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold, type HoldingDispute } from "@/lib/stripe-dispute-hold";
 import { runOrganiserChildRefundDebtNow } from "@/lib/organiser-child-refund-executor";
 import {
@@ -489,6 +490,9 @@ async function performBookingCancellation(input: CancellationInput): Promise<Can
     const error = "refundRefused" in claim ? CANCEL_REFUND_REFUSED_MESSAGE : "This booking is already being cancelled or has been cancelled";
     return { status: 409, error };
   }
+
+  // #5466: a lost dispute comes off what this payment now owes by hand first, so less of its shared note may count as gone.
+  if (claim.disputes.length > 0) await recountAfterCardReturn(claim.payment.id, "disputed-card-cancelled");
 
   await runPaidCancellationAfterCommit({ ctx, claim });
 

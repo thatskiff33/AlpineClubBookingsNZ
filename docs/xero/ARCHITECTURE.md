@@ -3074,8 +3074,11 @@ only one goes. The limits are at the end of this section.
     never went back, B gives back $400. What has gone back is
     `organiserChildRefundedCents`, the one answer the cancellations and the card
     cap use: the larger of the payment's stored total and its refund rows, so
-    one refund is never counted twice, plus what a lost card dispute has taken off
-    A's refunds by hand (`lossAppliedOnPayment`). That A's own refunded total cannot show
+    one refund is never counted twice, plus all that lost card disputes took from
+    A, once: the part an open hand-back has still to give up to the loss is
+    counted there, as owed, and not again (`lostToDisputesCents`). All $400 lost:
+    nothing held, B gives back $350. $370 lost after A was cancelled: $350 of it
+    is A's own refund, so $30 is held and B gives back $380. That A's own refunded total cannot show
     the note, because Stripe refunded nothing for it, moves nothing and claims
     nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
@@ -3110,8 +3113,8 @@ withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
 repair recount the payments the note reaches after their commit
 (`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
 repaired payment's booking), and report a recount that did not settle in their
-result. A writer that records money going back on a card payment recounts the
-payments its notes reach after its commit (`recountAfterCardReturn`), never the
+result. A writer that records money going back on a card payment, a lost dispute
+included, recounts the payments its notes reach after its commit (`recountAfterCardReturn`), never the
 card payment itself, so a refund made in Stripe's dashboard reaches B at once.
 Any recount of an anchor then recounts the payments its notes spill into. Writers
 that change an anchor without a recount (a refund note recorded, a link backfill,
@@ -3173,10 +3176,18 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
   Dismissed because a lost dispute already gave the cardholder the $50, the note
   still counts nowhere, so B gives back $400 and $800 goes out.
-- **A card dispute lost for more than A was owed by hand.** Only the part set
-  against A's refund by hand is counted as gone back. A paid $400, its $50 note
-  paid B, and a dispute is lost for all $400: B gives back $400, $800 out of $750.
-  Before cancelling B, check A for a lost dispute.
+- **A card dispute lost after B is finished.** B cancelled first gave back $400,
+  rightly then. The bank then takes all $400 of A's card payment: $800 out of
+  $750. Nothing can be taken back from a finished cancellation. A dispute still
+  open counts nothing, so wait for its result before cancelling B.
+- **Part of a card dispute lost while A is live.** It counts as a card refund
+  does. $20 lost leaves $30 held, so B cancelled first gives back $380. A
+  cancelled later owes $350 less the $20, so $730 goes out of $750 and B's member
+  is $20 short. With A cancelled first the $20 comes off A's refund and B gives
+  back $400.
+- **A group organiser's disputed card payment.** It is one payment for several
+  bookings, and its dispute names no joiner's payment, so none of it counts on a
+  joiner's booking A. Before cancelling B, check the organiser's payment.
 - **Money the club kept that no edit recorded.** Held money is not matched to its
   reason. What an edit's policy kept is recorded and comes off, but a later cut's
   refund by hand that was dismissed, or an edit review's own decision to return

@@ -11,7 +11,7 @@
  * policy kept of A's price cuts (`bookingEditPolicyKeptCents`), which is the
  * club's: A cut by $50 at 50% gives $25 back, the club keeps $25, and the $25
  * note has nothing held for it once that $25 is back. Money a lost card dispute
- * took, set against what A was owed by hand, has gone back too.
+ * took has gone back too, all of it, once (`lostToDisputesCents`).
  *
  * - **A not cancelled**: that figure as cancelling A now would freeze it, from
  *   the cancellation's own money (`paidCancellationMoney`, `INV-SSOT`), which
@@ -44,8 +44,8 @@ import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
-import { lossAppliedOnPayment, lostCentsOnPayment, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
-import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { disputeLossAvailableToTask, isDisputeLossHandBack, lostCentsOnPayment, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
+import { CANCELLATION_HAND_BACK_WHERE, isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { organiserChildCancelBasis, organiserChildRefundedCents } from "@/lib/organiser-child-refund";
@@ -87,7 +87,12 @@ type AppliedCredit = { appliedCreditCents: number; tieredCreditCents: number };
  */
 async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<GoneOrOwed> {
   const byOrganiserCard = paidByOrganiserCard({ ...anchor.booking, payment: anchor });
-  const notOwnedCents = await cancelNotOwnedCents(store, anchor.id, await readCardPlanHeldBackAsAdvice(store, anchor.id), { organiserCard: byOrganiserCard });
+  let notOwnedCents = await cancelNotOwnedCents(store, anchor.id, await readCardPlanHeldBackAsAdvice(store, anchor.id), { organiserCard: byOrganiserCard });
+  if (anchor.booking.status === BookingStatus.CANCELLED) {
+    // Its own cancellation's refund, while owed, comes off as it would once made: by card above, by hand here.
+    const ownHandBacks = await store.manualRefundTask.aggregate({ where: { paymentId: anchor.id, status: "OPEN", ...CANCELLATION_HAND_BACK_WHERE }, _sum: { amountCents: true } });
+    notOwnedCents += ownHandBacks._sum.amountCents ?? 0;
+  }
   const payment = { id: anchor.id, refundedAmountCents: (await readRefundedAfterCardPlanHeldBack(store, anchor.id)) ?? anchor.refundedAmountCents };
   const returnedCents = byOrganiserCard
     ? (await organiserChildCancelBasis(store, anchor.booking, payment)).committedRefundCents
@@ -96,14 +101,20 @@ async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAncho
 }
 
 /**
- * What lost card disputes have taken off A's refunds by hand (#4516): the bank
- * gave it to the cardholder, so it has gone back though no refund records it.
- * So lowering or dismissing such a task moves nothing here: what is owed falls
- * by exactly what this rises. Never more than the disputes that read lost now.
+ * What lost card disputes took from A (#4516): the bank gave it to the
+ * cardholder, so all of it has gone back though no refund records it. Less the
+ * part an open hand-back counted in `notOwnedCents` has still to give up to it
+ * (`disputeLossAvailableToTask`): the same cents, already counted there as owed.
+ * So lowering or dismissing that task moves nothing here: what is owed falls by
+ * exactly what this rises. A late win takes the loss away.
  */
 async function lostToDisputesCents(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<number> {
-  const { disputes, paymentTasks } = await readHandBackDisputeContext(store, { bookingId: anchor.bookingId, paymentId: anchor.id });
-  return Math.min(lossAppliedOnPayment(anchor.id, paymentTasks), lostCentsOnPayment(anchor.id, disputes));
+  const context = await readHandBackDisputeContext(store, { bookingId: anchor.bookingId, paymentId: anchor.id });
+  const cancelled = anchor.booking.status === BookingStatus.CANCELLED;
+  const countedAsOwedCents = context.paymentTasks
+    .filter((task) => task.status === "OPEN" && isDisputeLossHandBack(task) && (cancelled || isEditRefundHandBackTask(task)))
+    .reduce((sum, task) => sum + Math.min(task.amountCents ?? 0, disputeLossAvailableToTask(task, context)), 0);
+  return lostCentsOnPayment(anchor.id, context.disputes) - countedAsOwedCents;
 }
 
 /** What cancelling A now would keep beyond the policy, as its claim would freeze it; the policy's own tier changes nothing here. */
@@ -132,9 +143,7 @@ async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardA
   const snapshot = parseCancelledEventSnapshot(event?.snapshot);
   const beyondMirrorCents = snapshot?.appliedCreditCents == null ? 0 : credit.appliedCreditCents - credit.tieredCreditCents;
   const creditStillKeptCents = (snapshot?.appliedCreditCents ?? 0) - (snapshot?.creditRestoredCents ?? 0) - beyondMirrorCents;
-  // Its own cancellation's refund, while owed, comes off here as it would once made: by card in `notOwnedCents`, by hand here.
-  const ownHandBacks = await store.manualRefundTask.aggregate({ where: { paymentId: anchor.id, status: "OPEN", ...CANCELLATION_HAND_BACK_WHERE }, _sum: { amountCents: true } });
-  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents - (ownHandBacks._sum.amountCents ?? 0) + creditStillKeptCents;
+  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents + creditStillKeptCents;
   if (!snapshot) return stillThereCents;
   if (snapshot.keptCents !== null && snapshot.policyKeptCents !== null) {
     return Math.min(stillThereCents, snapshot.keptCents - snapshot.policyKeptCents - beyondMirrorCents);

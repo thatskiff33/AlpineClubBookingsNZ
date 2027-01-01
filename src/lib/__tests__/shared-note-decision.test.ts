@@ -81,6 +81,7 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
 }));
 
 import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync, readAnchorSharedNotes } from "@/lib/xero-inbound/linked-refunded-total";
+import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
 import { cardAnchorOverflowCents, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
 import { findSharedNoteOwnerChanges, runSharedNoteOwnerReportCli } from "@/lib/xero-shared-note-owner-report";
@@ -448,22 +449,28 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect((await centsOf()).b).toBe(15_000);
   });
 
-  describe("a lost card dispute taken off A's refund by hand", () => {
+  describe("a card dispute on A, lost for $50 unless told: all of it has gone back, once", () => {
+    const EDIT_KEY = editRefundHandBackOccurrenceKey("another-edit");
     const task = (row: Row) => db.tasks.push({
       id: "task", paymentId: "pay-a", status: "OPEN", createdAt: new Date(0), kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, partPaymentReviewPaymentId: null, reason: "x", dismissalOutcome: null, raisedAmountCents: 5_000, ...row,
     });
-    const dispute = (status: string) => db.disputes.push({ bookingId: "booking-a", stripeDisputeId: "dp", status, amountCents: 5_000, paymentId: "pay-a" });
     it.each([
-      { label: "MUTATION: reduced by it: gone back, though no refund records it", status: "LOST", row: { amountCents: 3_000 }, b: 2_000 },
-      { label: "MUTATION: dismissed for it, all it was raised for", status: "LOST", row: { status: "DISMISSED", amountCents: 5_000 }, b: 5_000 },
+      { label: "MUTATION: no hand-back at all", b: 5_000 },
+      { label: "only $20 lost", lostCents: 2_000, b: 2_000 },
+      { label: "a hand-back reduced by it", row: { amountCents: 0 }, b: 5_000 },
+      { label: "a hand-back dismissed for it", row: { status: "DISMISSED", amountCents: 5_000 }, b: 5_000 },
+      { label: "a hand-back the member declined, which took no lost cents", row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 5_000 },
+      { label: "MUTATION: $20 lost, and an edit's $30 hand-back still to give it up: the $20 is in the $30 owed", lostCents: 2_000, row: { occurrenceKey: EDIT_KEY, amountCents: 3_000, raisedAmountCents: 3_000 }, owedCents: 3_000, b: 3_000 },
+      { label: "the same once it has given it up", lostCents: 2_000, row: { occurrenceKey: EDIT_KEY, amountCents: 1_000, raisedAmountCents: 3_000 }, owedCents: 1_000, b: 3_000 },
       { label: "MUTATION: won since, the money is the club's again", status: "WON", row: { status: "DISMISSED", amountCents: 5_000 }, b: 0 },
-      { label: "a task the member declined took no lost cents", status: "LOST", row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 0 },
-    ])("$label: B counts $b", async ({ status, row, b }) => {
+      { label: "still open, nothing has gone back", status: "OPEN", b: 0 },
+    ])("$label: B counts $b", async ({ status = "LOST", lostCents = 5_000, row, owedCents = 0, b }) => {
       db.payments.push(pay("a", "STRIPE"), pay("b"));
       editNote("a");
       allocate("a", "inv-b", 5_000);
-      dispute(status);
-      task(row);
+      db.disputes.push({ bookingId: "booking-a", stripeDisputeId: "dp", status, amountCents: lostCents, paymentId: "pay-a" });
+      db.notOwnedCents = owedCents;
+      if (row) task(row);
       expect((await centsOf()).b).toBe(b);
     });
   });

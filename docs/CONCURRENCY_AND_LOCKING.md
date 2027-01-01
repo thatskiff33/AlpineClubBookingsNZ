@@ -11978,6 +11978,13 @@ Who recounts what, after its own commit:
     (`manual-refund-task-resolution.ts`, `manual-refund-task-reopen.ts`) and a card
     refund closed as paid another way (`card-refund-paid-another-way.ts`,
     `card-refund-group-paid-another-way.ts`);
+  - a card dispute recorded lost, whose whole amount has gone back from then, or
+    won, a late win included (`stripe-dispute.ts`): at every delivery of a closed
+    dispute, before its alerts, so Stripe's redelivery makes good a run lost to a
+    crash. A hand-back the late win reopens recounts again in its own door;
+  - a card booking cancelled while a dispute is open or lost (`booking-cancel.ts`):
+    a lost one comes off what the booking now owes by hand first, so less of it
+    may count for the note;
   - a refund request approved, which owes the money from then
     (`refund-requests/[id]/route.ts`);
   - a card refund debt closed, lowered or owed again with no refund made: nothing
@@ -11986,13 +11993,13 @@ Who recounts what, after its own commit:
     `card-refund-dashboard-answer-officer.ts`), and the developer's repair
     (`card-refund-dead-row-repair.ts`).
   These move money too, but not what A holds for its note, so they recount
-  nothing: a cancellation settled as credit or by hand (what it returns was owed,
-  not held), an edit's refund raised, or taken as account credit (the price falls
+  nothing: a cancellation settled as credit or by hand with no dispute (what it
+  returns was owed, not held), an edit's refund raised, or taken as account credit (the price falls
   at least as far), an imported booking's refund given as credit (its
   cancellation already owed it), and a refund by hand reduced by a lost card
-  dispute (`manual-refund-task-dispute-reduction.ts`): A owes $100 less and the
-  bank has given the cardholder $100, which counts as gone back, so what A holds
-  stays the same to the cent.
+  dispute (`manual-refund-task-dispute-reduction.ts`): A owes $100 less and $100
+  more of the loss counts as gone back instead of as owed, so what A holds stays
+  the same to the cent.
 - **Writers that change A without a recount** (a refund note recorded or its
   status written, a link backfill, the booking repair's link writes, an edit of
   A's price, an extra payment on A) leave B at its figure until A's next recount,
