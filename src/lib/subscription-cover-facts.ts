@@ -18,6 +18,24 @@ export const otherInvoiceLink = { ...seasonInvoiceLink, role: OTHER_SUBSCRIPTION
 
 type Db = Pick<Prisma.TransactionClient | PrismaClient, "memberSubscription" | "xeroObjectLink" | "membershipSubscriptionCharge">;
 
+/** A bill whose Xero invoice was voided. One billed in the app only, let off when its last member left, never had one. */
+export const VOIDED_XERO_BILL = { status: "VOIDED", appOnly: false } as const satisfies Prisma.MembershipSubscriptionChargeWhereInput;
+
+/**
+ * ALP-1445: the bills for this season row that were voided in Xero and let go of it, and
+ * what their invoices said. Xero's list of the season's invoices leaves such a void out
+ * when the bill is dated outside the season, so the membership check asks here as well.
+ */
+export async function readReleasedVoidedBills(db: Pick<Db, "membershipSubscriptionCharge">, rowId: string) {
+  return db.membershipSubscriptionCharge.findMany({
+    where: { ...VOIDED_XERO_BILL, coverage: { some: { subscriptionId: rowId, releasedAt: { not: null } } } },
+    select: {
+      xeroInvoiceId: true, seasonYear: true, coveredMonths: true, chargedAmountCents: true, membershipTypeName: true, subscriptionCategoryName: true, xeroAccountCode: true, xeroItemCode: true,
+      components: { select: { chargedAmountCents: true, xeroAccountCode: true, xeroItemCode: true, description: true } },
+    },
+  });
+}
+
 /** Which of these invoices the app recorded as something else, such as a joining fee. */
 export async function invoicesOfAnotherPurpose(db: Pick<Db, "xeroObjectLink">, invoiceIds: readonly string[]): Promise<ReadonlySet<string>> {
   if (invoiceIds.length === 0) return new Set();

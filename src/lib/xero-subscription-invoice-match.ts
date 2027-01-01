@@ -71,6 +71,67 @@ interface SubscriptionInvoiceMatch {
   isStrong: boolean;
 }
 
+/** What an invoice, or a bill the app remembers raising, says it is for. */
+interface BillText {
+  reference?: string | null;
+  lineItems?: readonly { accountCode?: string | null; itemCode?: string | null; description?: string | null }[];
+}
+
+/** Whether what a bill says marks it as a membership subscription, and how surely; null when nothing does. Its season is the caller's to check. */
+function subscriptionSignals(bill: BillText, options: SubscriptionInvoiceMatchOptions): { isStrong: boolean } | null {
+  const {
+    accountCode,
+    itemCodes = [],
+    primaryItemCode = null,
+    textFallbackEnabled = true,
+  } = options;
+  const itemCodeSet = new Set(itemCodes.filter((code): code is string => Boolean(code)));
+
+  // Match on the configured chart-of-account code (e.g. 203 "Annual Subs").
+  const hasAccountCode = Boolean(
+    bill.lineItems?.some((li) => li.accountCode === accountCode)
+  );
+
+  // Match on the flat primary item code (a strong signal) versus a union-only
+  // fee-schedule code (a weaker signal shared with hut/joining/promo fees).
+  const hasPrimaryItemCode = Boolean(
+    primaryItemCode &&
+      bill.lineItems?.some((li) => li.itemCode === primaryItemCode)
+  );
+  const hasUnionItemCode =
+    itemCodeSet.size > 0 &&
+    Boolean(
+      bill.lineItems?.some(
+        (li) => li.itemCode != null && itemCodeSet.has(li.itemCode)
+      )
+    );
+
+  let hasTextMatch = false;
+  if (textFallbackEnabled) {
+    const hasRefMatch = invoiceTextSuggestsMembershipSubscription(
+      bill.reference
+    );
+    const hasDescriptionMatch = bill.lineItems?.some((lineItem) =>
+      invoiceTextSuggestsMembershipSubscription(lineItem.description)
+    );
+    hasTextMatch = Boolean(hasRefMatch || hasDescriptionMatch);
+  }
+
+  // "Strong" = matched by a DISTINGUISHING signal (the account code, the
+  // flat primary/fallback item code, or the text fallback) rather than ONLY
+  // a union-only fee-schedule code shared with hut/joining/promo fees. A
+  // union-only match is the sole weak signal; every strong signal outranks
+  // it in selection (#2109 FIX-1) and qualifies the member-less inbound path
+  // (#2109 FIX-3).
+  const isStrong = hasAccountCode || hasPrimaryItemCode || hasTextMatch;
+  return isStrong || hasUnionItemCode ? { isStrong } : null;
+}
+
+/** Whether a bill known to be for the season carries a STRONG match, as {@link hasStrongSubscriptionInvoiceMatch} means it: for one Xero does not list (ALP-1445). */
+export function isStrongSubscriptionBill(bill: BillText, options: SubscriptionInvoiceMatchOptions): boolean {
+  return subscriptionSignals(bill, options)?.isStrong === true;
+}
+
 /**
  * Collect EVERY invoice in the season window whose lines mark it as a membership
  * subscription (#2109). An invoice matches if any line uses the configured
@@ -86,13 +147,6 @@ export function collectSubscriptionInvoiceMatches(
   seasonYear: number,
   options: SubscriptionInvoiceMatchOptions
 ): SubscriptionInvoiceMatch[] {
-  const {
-    accountCode,
-    itemCodes = [],
-    primaryItemCode = null,
-    textFallbackEnabled = true,
-  } = options;
-  const itemCodeSet = new Set(itemCodes.filter((code): code is string => Boolean(code)));
   // The club's configured financial year-end, taken from the options so it is
   // read once for the whole sweep and a single batch cannot classify two
   // invoices against two different windows.
@@ -126,39 +180,8 @@ export function collectSubscriptionInvoiceMatches(
 
     if (seasonYearOfCalendarDate(invoiceDate, yearEndMonth) !== seasonYear) return;
 
-    // Match on the configured chart-of-account code (e.g. 203 "Annual Subs").
-    const hasAccountCode = Boolean(
-      invoice.lineItems?.some((li) => li.accountCode === accountCode)
-    );
-
-    // Match on the flat primary item code (a strong signal) versus a union-only
-    // fee-schedule code (a weaker signal shared with hut/joining/promo fees).
-    const hasPrimaryItemCode = Boolean(
-      primaryItemCode &&
-        invoice.lineItems?.some((li) => li.itemCode === primaryItemCode)
-    );
-    const hasUnionItemCode =
-      itemCodeSet.size > 0 &&
-      Boolean(
-        invoice.lineItems?.some(
-          (li) => li.itemCode != null && itemCodeSet.has(li.itemCode)
-        )
-      );
-
-    let hasTextMatch = false;
-    if (textFallbackEnabled) {
-      const hasRefMatch = invoiceTextSuggestsMembershipSubscription(
-        invoice.reference
-      );
-      const hasDescriptionMatch = invoice.lineItems?.some((lineItem) =>
-        invoiceTextSuggestsMembershipSubscription(lineItem.description)
-      );
-      hasTextMatch = Boolean(hasRefMatch || hasDescriptionMatch);
-    }
-
-    if (!(hasAccountCode || hasPrimaryItemCode || hasUnionItemCode || hasTextMatch)) {
-      return;
-    }
+    const signals = subscriptionSignals(invoice, options);
+    if (!signals) return;
 
     matches.push({
       invoice,
@@ -169,13 +192,7 @@ export function collectSubscriptionInvoiceMatches(
       // "PAID" — while also dragging the due-date comparison, and therefore the
       // club's calendar, into a ranking that has no use for either (#2869).
       isPaid: invoice.status === Invoice.StatusEnum.PAID,
-      // "Strong" = matched by a DISTINGUISHING signal (the account code, the
-      // flat primary/fallback item code, or the text fallback) rather than ONLY
-      // a union-only fee-schedule code shared with hut/joining/promo fees. A
-      // union-only match is the sole weak signal; every strong signal outranks
-      // it in selection (#2109 FIX-1) and qualifies the member-less inbound path
-      // (#2109 FIX-3).
-      isStrong: hasAccountCode || hasPrimaryItemCode || hasTextMatch,
+      isStrong: signals.isStrong,
     });
   });
 

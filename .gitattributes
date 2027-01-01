@@ -211,3 +211,4 @@ pnpm-lock.yaml linguist-generated
 src/lib/__tests__/support/email-render-pins.txt linguist-generated
 src/lib/theme/__tests__/theme-goldens.json linguist-generated
 scripts/ci/e2e-spec-durations.mjs linguist-generated
+scripts/ci/realdb-file-seconds.mjs linguist-generated

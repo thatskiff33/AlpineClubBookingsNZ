@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { dealBySeconds } from "./deal-by-seconds.mjs";
 import { REALDB_FILE } from "./realdb-file-pattern.mjs";
-import { REALDB_FILE_SECONDS, REALDB_OTHER_FILE_SECONDS } from "./realdb-file-seconds.mjs";
+import { REALDB_FILE_SECONDS } from "./realdb-file-seconds.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const QUARANTINE_FILE = "scripts/ci/realdb-quarantine.txt";
@@ -63,16 +63,23 @@ export function parseRealdbShard(value) {
 }
 
 /**
+ * What a file with no measured time is dealt as (ALP-1461): a slow one, so it
+ * leaves room in its shard. The census fails until the file has a time; until
+ * then its branch's shards, and a log refresh that misses it, still deal safely.
+ */
+export const UNMEASURED_FILE_SECONDS = 60;
+
+/**
  * All `total` shards of the list as `{ files, seconds }`: dealt by
- * `dealBySeconds`, with the slow files at their measured seconds and every
- * other file at one small equal figure (ALP-1321), so the slow ones are spread.
+ * `dealBySeconds` with each file at its measured seconds (ALP-1321), or at
+ * `UNMEASURED_FILE_SECONDS` when it has none.
  * A pure function of the list, so every shard computes the same partition: the
  * shares are disjoint and together are the whole list, for any shard count. A
  * share may be empty when there are fewer files than shards;
  * `realdbFilesForShard` refuses that.
  */
 export function dealRealdbShards(files, total, seconds = REALDB_FILE_SECONDS) {
-  return dealBySeconds(files, total, (file) => seconds[file] ?? REALDB_OTHER_FILE_SECONDS);
+  return dealBySeconds(files, total, (file) => seconds[file] ?? UNMEASURED_FILE_SECONDS);
 }
 
 /**
