@@ -600,7 +600,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       });
 
       it("MUTATION: the second card payment came too late for anyone and went back: the first is still proved, and no reader is wrong", async () => {
-        await paidTwice("card", "late", {
+        await paidTwice("card", "madelate", {
           asked: async ({ group, second }) => {
             const { markGroupSettlementIntentRefunded } = await import("@/lib/group-settlement");
             expect(await markGroupSettlementIntentRefunded(second)).toEqual({ outcome: "recorded" });
