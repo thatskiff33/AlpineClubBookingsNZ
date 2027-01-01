@@ -16,9 +16,12 @@ const legacy = vi.hoisted(() => ({
   classifyVoidedBankRefundNote: vi.fn(),
   resolveContext: vi.fn(),
   groupIds: vi.fn(async (): Promise<string[]> => []),
+  postGroup: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost }));
+// One group's own decisions are `member-money-back-post-group.test.ts`'s; here it is what the run does with them.
+vi.mock("@/lib/member-money-back-post-group", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money-back-post-group")), postGroupHistory: legacy.postGroup }));
+vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost, lockBookingsForBackPost: vi.fn() }));
 vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async (tx: Prisma.TransactionClient, id: string) => ({ handBacks: (await readBookingHandBackJournal(tx, [id])).get(id) }) }));
 vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote, isCardMoneyVoidReason: (reason: string) => reason === "card-refund" }));
 vi.mock("@/lib/club-format-settings", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/club-format-settings")), getClubFormat: async () => CLUB_FORMAT_TEST }));
@@ -867,46 +870,84 @@ describe("how much of a card refund row's debt its own records account for", () 
 });
 
 describe("the run", () => {
-  type Booking = { id: string; organiserSettled?: boolean; parentBookingId?: string };
-  /** A client whose transactions say whether any was allowed to finish, which would have saved it. */
-  function client(bookings: Booking[], transaction?: (id: number) => unknown) {
+  type Booking = { id: string; organiserSettled?: boolean; parentBookingId?: string; payment?: { status: string } | null };
+  /** A client whose transactions say whether any was allowed to finish, which would have saved it. `locked` is what a transaction reads of a booking instead. */
+  function client(bookings: Booking[], { failing, locked = {} }: { failing?: (nth: number) => unknown; locked?: Record<string, Partial<Booking>> } = {}) {
     const saved: unknown[] = [];
     let opened = 0;
-    const rows = bookings.map((booking) => ({ organiserSettled: false, parentBookingId: null, ...booking }));
+    const rows = bookings.map((booking) => ({ organiserSettled: false, parentBookingId: null, payment: null, ...booking }));
+    const findUnique = (over: Record<string, Partial<Booking>>) => async ({ where }: { where: { id: string } }) => ({ ...rows.find((row) => row.id === where.id), ...over[where.id] });
     return { saved, client: {
       booking: {
+        findUnique: findUnique({}),
         findMany: async ({ where, take }: { where: { id?: { gt?: string; in?: string[] } }; take?: number }) =>
           rows.filter((row) => !where.id || (where.id.in ? where.id.in.includes(row.id) : row.id > where.id.gt!)).slice(0, take),
-                count: async ({ where }: { where: { parentBookingId: string } }) => rows.filter((row) => row.parentBookingId === where.parentBookingId).length,
       },
-      groupBookingSettlement: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, groupBooking: { organiserBookingId: `${id}-organiser` } })) },
+      groupBookingSettlement: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, source: "STRIPE", status: "SUCCEEDED", groupBooking: { organiserBookingId: `${id}-organiser` } })) },
       $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
-        const failure = transaction?.(++opened);
+        const failure = failing?.(++opened);
         if (failure) throw failure;
-        saved.push(await work({}));
+        saved.push(await work({ booking: { findUnique: findUnique(locked) } }));
       },
     } as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"] };
   }
   const lost = () => legacy.lockBookingForBackPost.mockImplementation(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return false; });
+  const PAID = { status: "SUCCEEDED" };
+  const subjects = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => ("bookingId" in outcome ? outcome.bookingId : outcome.settlementId));
+  beforeEach(() => {
+    legacy.postGroup.mockImplementation(async (_tx: unknown, settlementId: string, _context: unknown, onGlobalLock?: () => void): Promise<TrialOutcome> => {
+      onGlobalLock?.();
+      return { kind: "GROUP_READY", settlementId, organiserBookingId: `${settlementId}-organiser`, payments: [], joiners: [], notes: [], acknowledgementsGone: [] };
+    });
+  });
 
   it("rolls every booking back, whatever became of it", async () => {
     lost();
     const t = client([{ id: "a" }, { id: "b" }]);
     const result = await runMemberMoneyTrial({ client: t.client, pauseMs: 0 });
     expect(result.outcomes.map((outcome) => outcome.kind)).toEqual(["NOT_A_SALE", "NOT_A_SALE"]);
-    expect(result.locks.map((lock) => lock.bookingId)).toEqual(["a", "b"]);
+    expect(result.locks.map((lock) => lock.of)).toEqual(["a", "b"]);
     expect(t.saved).toEqual([]);
   });
 
-  it("lists a paid group once, in place of its places, and one with no places left at the end", async () => {
+  it("tries a paid group once, where the first of its joiners falls, and one with no joiners left at the end; each rolled back", async () => {
     lost();
     legacy.groupIds.mockResolvedValue(["g1", "g2"]);
-    const place = { organiserSettled: true, parentBookingId: "g1-organiser" };
-    const bookings = [{ id: "a", ...place }, { id: "b", ...place }, { id: "c", organiserSettled: true, parentBookingId: "unpaid-organiser" }, { id: "g1-organiser" }];
-    const kinds = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => (outcome.kind === "GROUP_WAITS" ? `${outcome.settlementId}:${outcome.paidCents}:${outcome.places}` : outcome.bookingId));
-    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2", "c", "g1-organiser", "g2:9000:0"]);
-    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, bookingIds: ["b", "a"], pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2"]);
-    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, limit: 1, pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2", "c"]);
+    const joiner = { organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID };
+    const bookings = [{ id: "a", ...joiner }, { id: "b", ...joiner }, { id: "c", organiserSettled: true, parentBookingId: "unpaid-organiser" }, { id: "g1-organiser" }];
+    const whole = client(bookings);
+    const result = await runMemberMoneyTrial({ client: whole.client, pauseMs: 0 });
+    expect(subjects(result.outcomes)).toEqual(["g1", "c", "g1-organiser", "g2"]);
+    expect(result.locks.map((lock) => lock.of)).toEqual(["g1", "c", "g1-organiser", "g2"]);
+    expect(whole.saved).toEqual([]);
+    expect(subjects((await runMemberMoneyTrial({ client: client(bookings).client, bookingIds: ["b", "a"], pauseMs: 0 })).outcomes)).toEqual(["g1"]);
+    // A whole group counts as one of the first so many.
+    expect(subjects((await runMemberMoneyTrial({ client: client(bookings).client, limit: 2, pauseMs: 0 })).outcomes)).toEqual(["g1", "c"]);
+  });
+
+  it("a joiner of a paid group whom nobody has paid for yet is tried as a booking", async () => {
+    lost();
+    legacy.groupIds.mockResolvedValue(["g1"]);
+    const bookings = [{ id: "new", organiserSettled: true, parentBookingId: "g1-organiser", payment: { status: "PENDING" } }];
+    expect(subjects((await runMemberMoneyTrial({ client: client(bookings).client, bookingIds: ["new"], pauseMs: 0 })).outcomes)).toEqual(["new"]);
+    expect(legacy.postGroup).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: one the organiser pays for before its locks are taken is tried with the whole group, never alone", async () => {
+    legacy.groupIds.mockResolvedValueOnce([]).mockResolvedValue(["g1"]);
+    const t = client([{ id: "a", organiserSettled: true, parentBookingId: "g1-organiser", payment: { status: "PENDING" } }], { locked: { a: { payment: PAID } } });
+    const result = await runMemberMoneyTrial({ client: t.client, bookingIds: ["a"], pauseMs: 0 });
+    expect(subjects(result.outcomes)).toEqual(["g1"]);
+    expect(result.locks.map((lock) => lock.of)).toEqual(["a", "g1"]);
+    expect(t.saved).toEqual([]);
+  });
+
+  it("a group whose transaction fails is left out with its payment, and its joiners' dollars are counted as not read", async () => {
+    legacy.groupIds.mockResolvedValue(["g1"]);
+    legacy.postGroup.mockRejectedValue(Object.assign(new Error("Transaction already closed"), { code: "P2028" }));
+    const { outcomes } = await runMemberMoneyTrial({ client: client([{ id: "a", organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID }]).client, pauseMs: 0 });
+    expect(outcomes).toEqual([{ kind: "GROUP_LEFT_OUT", settlementId: "g1", organiserBookingId: "g1-organiser", payments: [{ cents: 9_000, by: "card", which: "current" }], reason: "TOOK_TOO_LONG",
+      detail: expect.stringContaining("did not finish within"), joiner: null, gaps: [], figures: null }]);
   });
 
   it.each([
@@ -915,7 +956,7 @@ describe("the run", () => {
     [new Error("record cmr1b88yo001avxo5og6kd53z of a"), "UNEXPECTED_ERROR"],
   ])("%s ends only its own booking, as %s", async (failure, reason) => {
     lost();
-    const t = client([{ id: "a" }, { id: "b" }], (nth) => (nth === 1 ? failure : null));
+    const t = client([{ id: "a" }, { id: "b" }], { failing: (nth) => (nth === 1 ? failure : null) });
     const { outcomes } = await runMemberMoneyTrial({ client: t.client, pauseMs: 0 });
     expect(outcomes).toMatchObject([{ kind: "LEFT_OUT", bookingId: "a", reason }, { kind: "NOT_A_SALE", bookingId: "b" }]);
     if (reason === "UNEXPECTED_ERROR") expect(outcomes[0]).toMatchObject({ detail: "record <record> of a" });
