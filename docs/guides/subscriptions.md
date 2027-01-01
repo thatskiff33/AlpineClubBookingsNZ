@@ -292,9 +292,12 @@ and a $115 one was raised for him by mistake. You void the $115 in Xero. The app
 stops recording it as owed once it can read, in Xero, another approved or paid
 subscription invoice for the season on **Sam's own Xero contact**. If that invoice
 is later voided, credited in full or marked **Not a subscription for this season**,
-the $115 is owed again. Xero shows an invoice credited in full as paid, but beside a
-voided bill the app does not count it, so Sam does not read as paid. The app checks when Xero reports a change, and at the first
+the $115 is owed again. The app checks when Xero reports a change, and at the first
 refresh of each day.
+
+Xero shows an invoice credited in full, or one for $0, as paid. Once the app has voided
+a bill of Sam's for the season, it does not count such an invoice raised by hand: at
+his next paid-status check he reads as not invoiced, and can be billed again.
 
 **Not a subscription for this season** is offered only for a second invoice, not for
 the one Sam's own row is on. If that one is wrong, correct it in Xero. If it is

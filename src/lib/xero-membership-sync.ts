@@ -581,12 +581,12 @@ const withoutCreditedInFull = (invoices: Invoice[]) => invoices.filter((invoice)
  * The season invoice among a contact's invoices, for a row no live charge bills. ALP-1396:
  * a voided one, or one the app raised for somebody else, must not hide the live one raised
  * by hand beside it. One credited in full, PAID in Xero though nobody paid it, is never
- * preferred, and beside a voided bill, listed or (ALP-1445) known only to the app, never picked.
+ * preferred; beside a voided bill, listed or (ALP-1445) known only to the app, neither it nor a fee sharing a code is picked.
  */
 async function findSeasonInvoice(candidates: Invoice[], row: { id: string; xeroInvoiceId: string | null } | null, search: SeasonSearch): Promise<Invoice | null> {
   const uncredited = withoutCreditedInFull(candidates);
   const isBesideVoid = async () => hasStrongSubscriptionInvoiceMatch(candidates.filter(isVoidedXeroInvoice), search.year, search.matchOptions) || (row !== null && await hasReleasedVoidedBill(prisma, row.id));
-  const standing = uncredited.length < candidates.length && await isBesideVoid() ? uncredited : candidates;
+  const standing = uncredited.length < candidates.length && await isBesideVoid() ? uncredited.filter((invoice) => hasStrongSubscriptionInvoiceMatch([invoice], search.year, search.matchOptions)) : candidates;
   const pick = findSubscriptionInvoice(standing, search.year, search.matchOptions);
   const handMade = pick && await findHandMadeInvoice(standing, pick, search, row?.xeroInvoiceId);
   return handMade && isCreditedInFull(handMade) !== true ? handMade : pick;

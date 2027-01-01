@@ -591,6 +591,21 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
         where: { status: "VOIDED", appOnly: false, coverage: { some: { subscriptionId: "row", releasedAt: { not: null } } } } });
     });
 
+    it("nor is a hut fee that only shares a fee code, paid or not, nor an invoice for nothing", async () => {
+      const { prisma } = await import("@/lib/prisma");
+      vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue({ useFeeScheduleItemCodes: true, textFallbackEnabled: false } as never);
+      const codes = vi.spyOn(await import("@/lib/xero-mappings"), "getSubscriptionItemCodes").mockResolvedValue(["SHARED"]);
+      try {
+        for (const status of [Invoice.StatusEnum.PAID, Invoice.StatusEnum.AUTHORISED]) {
+          expect(await checked(listed("family", CREDITED), listed("hut", { status, lineItems: line("301", "SHARED") }))).toEqual({ status: "NOT_INVOICED" });
+        }
+      } finally {
+        codes.mockRestore();
+        vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue(null);
+      }
+      expect(await checked(listed("nothing", { status: Invoice.StatusEnum.PAID, total: 0, amountCredited: 0 }))).toEqual({ status: "NOT_INVOICED" });
+    });
+
     it("gives way to a live one", async () => {
       expect(await checked(listed("family", CREDITED), listed("second"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "second" });
     });
