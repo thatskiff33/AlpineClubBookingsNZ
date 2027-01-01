@@ -114,7 +114,8 @@ const ADOPTED = [
   // The subscription invoice line's season name: #5190 PR 3 moved the line
   // builders out of `membership-subscription-billing.ts` into this module.
   "src/lib/membership-charge-calculation.ts",
-  "src/lib/xero-subscription-invoices.ts",
+  // The invoice's own lines, moved out of `xero-subscription-invoices.ts` by ALP-1445.
+  "src/lib/subscription-charge-invoice-lines.ts",
   "src/lib/membership-cancellation-xero.ts",
   "src/lib/xero-record-activity.ts",
 ];
