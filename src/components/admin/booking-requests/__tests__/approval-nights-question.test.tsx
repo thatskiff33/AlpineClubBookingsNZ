@@ -116,7 +116,7 @@ it("drops the question, and its reason, once the request itself has changed", ()
   const { result } = renderHook(() => useApprovalNightsQuestion(() => undefined));
   const asItWas = { id: "req-1", version: 3 };
   const { status, body } = asked("Give a reason.", "2026-08-01");
-  act(() => { expect(result.current.ask(asItWas, status, body)).toBe(true); });
+  act(() => { expect(result.current.ask(asItWas, status, body)).toBe("first"); });
   act(() => result.current.setReason("Aunt is next door."));
   expect(result.current.answerFor(asItWas)).toMatchObject({ adultSupervisionReason: "Aunt is next door." });
   for (const changed of [{ ...asItWas, version: 4 }, { ...asItWas, id: "req-2" }]) {

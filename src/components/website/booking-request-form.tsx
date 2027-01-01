@@ -28,6 +28,66 @@ function emptyGuest(): RequestGuest {
 }
 
 /**
+ * What the server says of the party as it is typed: an indicative price, when the club
+ * shows one, and the nights a child has no adult (`INV-HOST-061`), which are shown and
+ * never stop the request. Asked with prices hidden too, for the nights.
+ */
+function useBookingRequestQuote({ ready, checkIn, checkOut, guests, lodgeId }: {
+  ready: boolean;
+  checkIn: string;
+  checkOut: string;
+  guests: readonly RequestGuest[];
+  lodgeId: string | undefined;
+}) {
+  const [indicativePriceCents, setIndicativePriceCents] = useState<number | null>(null);
+  const [uncoveredNights, setUncoveredNights] = useState<string[]>([]);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  // The refetch is keyed on the request as it is sent, not the array identity: the
+  // guest list is a fresh filter result every render, so using it directly would re-arm
+  // the debounce timer on unrelated re-renders.
+  const requestJson = ready ? JSON.stringify({ checkIn, checkOut, guests, lodgeId }) : null;
+
+  // `isCurrent` turns false once the form has changed, so a late reply about an
+  // earlier party is dropped.
+  const fetchQuote = useCallback(async (isCurrent: () => boolean) => {
+    if (requestJson === null) {
+      setIndicativePriceCents(null);
+      return;
+    }
+    setQuoteLoading(true);
+    try {
+      const res = await fetch("/api/booking-requests/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestJson,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!isCurrent()) return;
+      setIndicativePriceCents(res.ok ? (data.indicativePriceCents ?? null) : null);
+      setUncoveredNights(res.ok && Array.isArray(data.uncoveredNights) ? data.uncoveredNights : []);
+    } catch {
+      if (isCurrent()) setIndicativePriceCents(null);
+    } finally {
+      if (isCurrent()) setQuoteLoading(false);
+    }
+  }, [requestJson]);
+
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(() => void fetchQuote(() => current), 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      // These were about the party before this change.
+      setUncoveredNights([]);
+      setQuoteLoading(false);
+    };
+  }, [fetchQuote]);
+
+  return { indicativePriceCents, uncoveredNights, quoteLoading };
+}
+
+/**
  * The public booking-request (request to book / request for price) form.
  *
  * Extracted from the former `(public)/booking-requests/page.tsx` so it can render
@@ -84,10 +144,6 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
     null,
   );
   const [showPricing, setShowPricing] = useState<boolean | null>(null);
-  const [indicativePriceCents, setIndicativePriceCents] = useState<number | null>(null);
-  // The nights a child has no adult (`INV-HOST-061`): shown, never a reason to stop.
-  const [uncoveredNights, setUncoveredNights] = useState<string[]>([]);
-  const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
@@ -129,58 +185,14 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
   // up yet, and the request cannot be sent (the server would refuse it).
   const lodgeNotSetUp = !isLodgeSetUpForBookings(effectiveCapacity);
 
-  // The quote refetch is keyed on the serialized guest list, not the array
-  // identity: `validGuests` is a fresh filter result every render, so using it
-  // directly would re-arm the debounce timer on unrelated re-renders.
-  const validGuestsJson = JSON.stringify(validGuests);
-
-  // Asked with prices hidden too, for the nights. `isCurrent` turns false once the
-  // form has changed, so a late reply about an earlier party is dropped.
-  const fetchQuote = useCallback(async (isCurrent: () => boolean) => {
-    const quoteGuests = JSON.parse(validGuestsJson) as RequestGuest[];
-    if (
-      showPricing === null ||
-      !datesValid ||
-      quoteGuests.length === 0 ||
-      (lodgeChoiceRequired && !lodgeId)
-    ) {
-      setIndicativePriceCents(null);
-      return;
-    }
-    setQuoteLoading(true);
-    try {
-      const res = await fetch("/api/booking-requests/quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          checkIn,
-          checkOut,
-          guests: quoteGuests,
-          lodgeId: lodgeChoiceRequired ? lodgeId : undefined,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!isCurrent()) return;
-      setIndicativePriceCents(res.ok ? (data.indicativePriceCents ?? null) : null);
-      setUncoveredNights(res.ok && Array.isArray(data.uncoveredNights) ? data.uncoveredNights : []);
-    } catch {
-      if (isCurrent()) setIndicativePriceCents(null);
-    } finally {
-      if (isCurrent()) setQuoteLoading(false);
-    }
-  }, [showPricing, datesValid, checkIn, checkOut, lodgeChoiceRequired, lodgeId, validGuestsJson]);
-
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(() => void fetchQuote(() => current), 400);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-      // These were about the party before this change.
-      setUncoveredNights([]);
-      setQuoteLoading(false);
-    };
-  }, [fetchQuote]);
+  const { indicativePriceCents, uncoveredNights, quoteLoading } = useBookingRequestQuote({
+    // Not until the settings have said whether there is a lodge to choose.
+    ready: showPricing !== null && datesValid && validGuests.length > 0 && (!lodgeChoiceRequired || Boolean(lodgeId)),
+    checkIn,
+    checkOut,
+    guests: validGuests,
+    lodgeId: lodgeChoiceRequired ? lodgeId : undefined,
+  });
 
   function updateGuest(index: number, field: keyof RequestGuest, value: string) {
     setGuests((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));

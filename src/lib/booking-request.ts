@@ -57,7 +57,6 @@ import {
   collectNotifiedMemberGuestIds,
   notifyMemberGuestsHoldReleased,
   planBookingRequestGuestConsent,
-  reportOwnerSubstitution,
   toPipelineGuestCreateData,
   type HeldBookingGuestInput,
   type OwnerSubstitution,
@@ -65,6 +64,7 @@ import {
 import {
   findHeldApprovalLodge,
   notifyMemberGuestsAfterApproval,
+  reportOwnerSubstitution,
 } from "@/lib/booking-request-approval-shared";
 import { decideRequestGap } from "@/lib/booking-request-supervision";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";

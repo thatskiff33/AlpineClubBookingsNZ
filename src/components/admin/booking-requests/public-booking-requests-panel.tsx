@@ -1159,17 +1159,8 @@ export function PublicBookingRequestsPanel({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data) {
-        if (response.status === 409 && Array.isArray(data?.fullNights)) {
-          throw new ApiRefusalError(
-            `The lodge is at capacity for: ${data.fullNights
-              .map((d: string) => formatStayDate(d, format))
-              .join(", ")}`
-          );
-        }
-        const askedAgain = nightsQuestion.questionFor(request) !== null;
-        // The first time, the question itself says what to do.
-        if (nightsQuestion.ask(request, response.status, data) && !askedAgain) return;
-        throw refusals.approve(response, data);
+        if (nightsQuestion.ask(request, response.status, data) === "first") return;
+        throw refusals.approve(response, data, format);
       }
       const notice = approvalResultNotice(data, format);
       if (notice.tone === "warning") {

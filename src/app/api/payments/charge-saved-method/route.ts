@@ -9,9 +9,7 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { isHostingCoverageParticipantRetry } from "@/lib/adult-member-hosting-queue-participants";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
-import {
-  reconcileBedAllocationsForBookingWithLodgeLockHeld,
-} from "@/lib/bed-allocation-lifecycle";
+import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
 import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";

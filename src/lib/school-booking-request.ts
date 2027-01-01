@@ -92,13 +92,13 @@ import {
   buildApprovalGuestCreates,
   claimAlreadyConvertedBookingRequest,
   planBookingRequestGuestConsent,
-  reportOwnerSubstitution,
   toPipelineGuestCreateData,
   type OwnerSubstitution,
 } from "@/lib/booking-request-shared";
 import {
   findHeldApprovalLodge,
   notifyMemberGuestsAfterApproval,
+  reportOwnerSubstitution,
 } from "@/lib/booking-request-approval-shared";
 import {
   loadMemberGuestAddPolicy,

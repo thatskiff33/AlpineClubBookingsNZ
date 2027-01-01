@@ -32,13 +32,18 @@ export function useApprovalNightsQuestion<Request extends AskedRequest>(
       const childNights = questionFor(request);
       return childNights ? { adultSupervisionReason: reason.trim(), adultSupervisionShown: childNights } : {};
     },
-    /** Keeps the question from a refused approval, and says whether it was one. */
-    ask(request: Request, status: number, body: unknown): boolean {
+    /**
+     * Keeps the question from a refused approval. The first time, it says all there is to
+     * say; asked again, the refusal's own sentence says the nights have changed. Null when
+     * the refusal is about something else.
+     */
+    ask(request: Request, status: number, body: unknown): "first" | "again" | null {
       const childNights = uncoveredChildrenAsked(status, body);
-      if (!childNights) return false;
-      if (!questionFor(request)) setReason("");
+      if (!childNights) return null;
+      const again = questionFor(request) !== null;
+      if (!again) setReason("");
       setAsked({ sentAs: sentAs(request), childNights });
-      return true;
+      return again ? "again" : "first";
     },
     needsReason: (request: Request) => questionFor(request) !== null && !reason.trim(),
     approveLabel: (request: Request) =>
