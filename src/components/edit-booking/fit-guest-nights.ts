@@ -21,9 +21,10 @@ export function fitGuestNights(nights: string[], chosenFor: StayDates, dates: St
  *
  * The server takes a booking's dates from its guests' nights (`INV-MOD-004`),
  * so a typed date that no guest's nights reach would be dropped without a word.
- * Everyone on the party's first or last night gains extensions at that end,
- * even with gaps. When shortening into an empty night, those same guests
- * cover it. An unchanged end switched off in the grid stays off.
+ * Everyone holding the first or last night of `chosenFor` gains extensions at
+ * that end, even with gaps. When shortening into an empty night, those same
+ * guests cover it. An end nobody holds stays as it is: someone who left early
+ * never gains it, and the editor shows the date the nights will book.
  */
 export function fitPartyNights(party: string[][], chosenFor: StayDates, dates: StayDates): string[][] {
   const fitted = party.map((nights) => fitGuestNights(nights, chosenFor, dates));
@@ -31,22 +32,22 @@ export function fitPartyNights(party: string[][], chosenFor: StayDates, dates: S
   const firstNight = stay[0];
   const lastNight = stay.at(-1);
   if (firstNight === undefined || lastNight === undefined) return fitted;
-  const held = party.flat().sort();
+  const chosenStay = eachNightKey(chosenFor.checkIn, chosenFor.checkOut);
 
-  const cover = (edgeNight: string, heldEdge: string | undefined, addedNights: string[]) => {
-    if (heldEdge === undefined) return;
+  const cover = (edgeNight: string, chosenEdge: string | undefined, addedNights: string[]) => {
+    if (chosenEdge === undefined) return;
     if (!addedNights.length && fitted.some((nights) => nights.includes(edgeNight))) return;
     const toAdd = addedNights.length > 0 ? addedNights : [edgeNight];
     party.forEach((nights, index) => {
-      if (!nights.includes(heldEdge)) return;
+      if (!nights.includes(chosenEdge)) return;
       fitted[index] = [...new Set([...(fitted[index] ?? []), ...toAdd])].sort();
     });
   };
   if (dates.checkIn !== chosenFor.checkIn) {
-    cover(firstNight, held[0], stay.filter((night) => night < chosenFor.checkIn));
+    cover(firstNight, chosenStay[0], stay.filter((night) => night < chosenFor.checkIn));
   }
   if (dates.checkOut !== chosenFor.checkOut) {
-    cover(lastNight, held.at(-1), stay.filter((night) => night >= chosenFor.checkOut));
+    cover(lastNight, chosenStay.at(-1), stay.filter((night) => night >= chosenFor.checkOut));
   }
   return fitted;
 }

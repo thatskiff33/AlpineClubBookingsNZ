@@ -203,10 +203,10 @@ current envelope is not rejected —
 it auto-expands the booking's dates (issue #713). So when the booking editor
 sends night sets and the typed dates change, `fitPartyNights`
 (`src/components/edit-booking/fit-guest-nights.ts`) refits every guest's nights
-to those dates. Nights outside go. Everyone on the party's first or last
-occupied night gains extensions at that end, keeping interior gaps. If a
-shortened end is empty, the same guests cover it. A guest left with no nights
-gets the full new stay (ALP-1311). The database enforces the
+to those dates. Nights outside go. Everyone who held the stay's first or last
+night gains extensions at that end, keeping interior gaps. If a shortened end
+is empty, the same guests cover it. An end nobody held gains nothing. A guest
+left with no nights gets the full new stay (ALP-1311). The database enforces the
 envelope as a safety net with deferred constraint triggers
 (`BookingGuest_stay_range_within_booking`,
 `Booking_dates_consistent_with_guests`) that validate at COMMIT, so a

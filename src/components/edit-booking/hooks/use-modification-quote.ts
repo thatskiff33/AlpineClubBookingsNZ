@@ -217,6 +217,7 @@ export function useDebouncedModificationQuote({
       quoteRequestSeqRef.current++;
       quotedPayloadRef.current = null;
       setQuoteLoading(false);
+      setQuoteError("");
       setQuote(null);
       setExceptionOfferState(null);
       return;
@@ -234,7 +235,7 @@ export function useDebouncedModificationQuote({
     // locally-declared setters. Both are `useState` setters with React-guaranteed
     // stable identity, so the effect still re-runs on exactly the two things it
     // ever re-ran on.
-  }, [fetchQuote, modificationPayloadJson, setQuote, setQuoteLoading, setExceptionOfferState]);
+  }, [fetchQuote, modificationPayloadJson, setQuote, setQuoteLoading, setQuoteError, setExceptionOfferState]);
 
   // #4924 (`INV-MOD-062`): price the pending edit again NOW, for the save's
   // `EDIT_PRICE_CHANGED` refusal — the payload did not change, so the debounce

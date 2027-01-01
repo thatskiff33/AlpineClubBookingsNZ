@@ -55,6 +55,17 @@ describe("fitPartyNights", () => {
     expect(fit([[1, 2], [1, 3]], 1, 6)).toEqual([[1, 2], [1, 3, 4, 5]]);
   });
 
+  it("gives a new night to no one when nobody held the last night, not to whoever left early", () => {
+    // Alex held the 3rd and has been taken off the booking; Kim left after the 1st.
+    expect(fit([[1]], 1, 5)).toEqual([[1]]);
+    expect(fit([[1], [1, 2]], 1, 5)).toEqual([[1], [1, 2]]);
+  });
+
+  it("gives an earlier night to no one when nobody held the first night", () => {
+    expect(fitPartyNights([[night(4)], [night(3), night(4)]], stay(2, 5), stay(1, 5)))
+      .toEqual([[night(4)], [night(3), night(4)]]);
+  });
+
   it("leaves a last night switched off when only the check-in changes", () => {
     expect(fit([[1, 2], [2]], 2, 4)).toEqual([[2], [2]]);
   });

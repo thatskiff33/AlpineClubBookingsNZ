@@ -252,15 +252,16 @@ Things worth knowing:
 
 On **Edit Booking**, **Multiple date ranges** opens automatically if a guest
 has a gap. Changing the dates drops nights outside the new stay. Extending
-either end adds nights for everyone who stayed on the first or last occupied
-night at that end. If shortening leaves the new end empty, those guests cover
+either end adds nights for everyone who was staying the booking's first or
+last night at that end. If shortening leaves the new end empty, those guests cover
 it. Anyone left with no nights gets the whole new stay.
 
 For example, Alex stays Friday through Sunday. Kim stays Friday and Sunday.
 Add Monday and both pay for Monday. Kim still has Saturday off. Someone who
 left on Saturday morning does not get Monday. Untick Monday for anyone who
 isn't staying. Check each row and **New price** before saving. If nobody
-stays at one end, the editor shows the date the selected nights will book.
+stays at one end, the new nights there go to no one, and the editor shows the
+date the selected nights will book. Tick the nights you want to add.
 
 ### How a booking change is priced
 

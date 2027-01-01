@@ -267,6 +267,24 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     expect(save.checkOut).toBe(quote.checkOut);
   });
 
+  it.each(["before", "after"] as const)(
+    "gives a new night to no one who left early, with the longer-staying guest removed %s the dates change",
+    async (order) => {
+      renderPanel([cal, { ...ann, nights: ["2026-09-01"], stayEnd: "2026-09-02" }]);
+      fireEvent.click(screen.getByLabelText("Multiple date ranges"));
+      const removeCal = () => fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+      if (order === "before") removeCal();
+      typeDates({ checkOut: "2026-09-05" });
+      if (order === "after") removeCal();
+      expect(nightsShownOn("Ann")).toHaveLength(1);
+      expect(screen.getByText(/Selected nights set check-out to .*2 Sep/i)).toBeVisible();
+      const { quote, save } = await saveAndReadBodies();
+      expect(stays(save)).toEqual({ ann: ["2026-09-01"] });
+      expect(save.checkOut).toBe("2026-09-02");
+      expect(quote.checkOut).toBe(save.checkOut);
+    },
+  );
+
   it("disables Save until the quote matches the latest grid payload", async () => {
     renderPanel([ann]);
     typeDates({ checkOut: "2026-09-06" });
@@ -283,10 +301,27 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     renderPanel([ann]);
     typeDates({ checkOut: "2026-09-06" });
     await waitFor(() => expect(quoteBodies).toHaveLength(1), { timeout: 2500 });
+    expect(screen.getByText("Calculating price changes...")).toBeVisible();
     typeDates({ checkOut: "" });
     await act(async () => release());
+    expect(screen.queryByText("Calculating price changes...")).toBeNull();
     expect(screen.queryByText("New price")).toBeNull();
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByText("Enter both dates to see the price")).toBeVisible();
+  });
+
+  it("takes an old refusal off the screen when a grid date is cleared", async () => {
+    const answer = global.fetch;
+    global.fetch = vi.fn(async (input: unknown, init?: RequestInit) =>
+      String(input).includes("/modify-quote")
+        ? jsonResponse({ error: "These dates are closed." }, 400)
+        : answer(input as RequestInfo, init),
+    ) as unknown as typeof fetch;
+    renderPanel([ann]);
+    typeDates({ checkOut: "2026-09-06" });
+    await screen.findByText("These dates are closed.", {}, { timeout: 2500 });
+    typeDates({ checkOut: "" });
+    expect(screen.queryByText("These dates are closed.")).toBeNull();
     expect(screen.getByText("Enter both dates to see the price")).toBeVisible();
   });
 
