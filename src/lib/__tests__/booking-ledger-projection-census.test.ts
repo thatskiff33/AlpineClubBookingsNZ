@@ -29,7 +29,7 @@ import {
 } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateBookingLedgerPages } from "@/lib/booking-ledger-projection-census-store";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
-import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
+import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents, liveOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { planSettlementLines, type PostedSettlementLine } from "@/lib/booking-ledger-settlement-posting";
 import { buildBookingLedgerRows, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
@@ -46,6 +46,7 @@ import {
   buildCardRefundFailedLaterRecoveryKey,
   isBookingCancelCardRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
+import { LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
 const B = "bk-3583";
@@ -1599,6 +1600,36 @@ describe("every named class lands in its class; a cent either way, or its eviden
     expect(handBack.deltaCents).toBe(legacy.deltaCents);
     expect(handBack.status).toBe("DISAGREE");
     expect(handBack.explainedBy).toEqual([]);
+  });
+
+  // MUTATION (ALP-1426): leave the V3 hand-back out of `legacySeedCents` and each case counts its $190.00 twice, $380.00 in all.
+  describe.each(LEGACY_BACKFILL_REASONS)("a V3 hand-back on a payment row filled in later (%s)", (reason) => {
+    /** $190.00 went back in all; the officer's hand-back is `handBackCents` of it. */
+    const onFilledInRow = (handBackCents = 19_000): BookingLedgerCensusRow => {
+      const subject = v3({ amountCents: handBackCents });
+      return { ...subject, transactions: subject.transactions.map((transaction) => ({ ...transaction, reason })) };
+    };
+    const refunded = (subject: BookingLedgerCensusRow) => identity(subject, "REFUNDED");
+
+    it("is explained once, by the hand-back; in owed terms it is still money no line records, once", () => {
+      expect(refunded(onFilledInRow())).toMatchObject({ status: "CLASSIFIED", deltaCents: 19_000, explainedBy: [{ name: "V3_LEGACY_HAND_BACK", cents: 19_000 }] });
+      expect(liveOwedComponents(onFilledInRow(), { priceCents: 0, withCarriedCents: 0, changeFeeCents: 0 })[0]).toContainEqual({ name: "UNPOSTED_LEGACY_REFUND", cents: 19_000 });
+    });
+
+    it("leaves the legacy seed only what the hand-back does not explain", () => {
+      expect(refunded(onFilledInRow(17_000))).toMatchObject({
+        status: "CLASSIFIED",
+        deltaCents: 19_000,
+        explainedBy: [
+          { name: "V3_LEGACY_HAND_BACK", cents: 17_000 },
+          { name: "REFUND_MIRROR_LEGACY_SEED", cents: 2_000 },
+        ],
+      });
+    });
+
+    it("a cent either way on the column is still a disagreement", () => {
+      for (const by of [1, -1] as const) expect(refunded(bumpPayment(onFilledInRow(), "refundedAmountCents", by)).status).toBe("DISAGREE");
+    });
   });
 
   it("an in-flight card refund planned short is both classes at once, summing exactly", () => {

@@ -3331,7 +3331,12 @@ per booking that posts or cannot:
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
   from before the refund, and re-run; if it is still listed, an officer looks at
-  the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
+  the payment in Stripe. A late payment an officer handed back by bank on a
+  deleted booking is not asked for here: no card refund was made. It is listed
+  `CENSUS_WOULD_NOT_PASS`, a `PRICE` disagreement for the amount handed back,
+  because no ledger line records that hand-back. Check it was paid, then
+  acknowledge that figure and, for the census, its `V3_LEGACY_HAND_BACK` class.
+  `LEGACY_REFUND_STARTS_WORK`
   (#4521) — Stripe's records prove the refund, but recording it would have the
   app raise something new: a Xero refund note paid from the Stripe account
   (tonight, on an officer's answer about a voided note, or once the booking has a
