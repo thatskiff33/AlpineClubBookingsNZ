@@ -25,6 +25,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import { MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { bookingAppliedCreditWhere } from "@/lib/member-credit-booking-rows";
 import { readBridgedLineIds } from "@/lib/member-money/doors";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
@@ -87,6 +88,13 @@ export interface ReceiptDate {
 /** Nothing stored says when part of a booking's money moved, so the booking is left out rather than dated by guess. */
 export class HistoryDateUnknown extends Error {}
 
+/** Whether account credit covered the whole booking, so its paid event is about the credit and no payment row's. */
+async function paidByCreditAlone(tx: Tx, bookingId: string): Promise<boolean> {
+  const { finalPriceCents } = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { finalPriceCents: true } });
+  const spent = await tx.memberCredit.findMany({ where: bookingAppliedCreditWhere(bookingId), select: { amountCents: true } });
+  return spent.length > 0 && spent.reduce((sum, row) => sum - row.amountCents, 0) >= finalPriceCents;
+}
+
 /** A settle writes its payment's row and its event together, each with its own clock reading. */
 const SAME_SETTLE_MS = 60_000;
 
@@ -113,7 +121,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
   const taken = rows.filter((row) => isCapturedTransactionStatus(row.status) || isReversed(row));
   // The row the paid event is about: the one recorded as settling the booking, else the only first payment there is.
   const firstPayments = taken.filter((row) => row.kind === "PRIMARY");
-  const settlerId = settledByTransactionId ?? (firstPayments.length === 1 ? firstPayments[0]!.id : null);
+  const settlerId = settledByTransactionId ?? (firstPayments.length === 1 && !(await paidByCreditAlone(tx, bookingId)) ? firstPayments[0]!.id : null);
   const lastReversal = reversals.at(-1)?.occurredAt;
   /** When the settler was recorded paid: after any payment taken back before it, and never before its own row. */
   const settledOn = (row: (typeof rows)[number]) => (row.id !== settlerId ? undefined

@@ -127,7 +127,7 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
     select: { stripeRefundId: true, status: true, stripeCreatedAt: true, createdAt: true } })).map((refund) => [refund.stripeRefundId, refund]));
   const recordedRefundIds = new Set([...refunds.values()].filter((refund) => isRecordedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId));
   // A refund staff made in Stripe is applied by its own answer (`postCardRefundCash`), never by a reservation of ours.
-  const answers = await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId: input.paymentId, answered: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { stripeRefundId: true, createdAt: true } });
+  const answers = await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId: input.paymentId, answered: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { stripeRefundId: true, createdAt: true, undoneAt: true } });
   const answered = new Set(answers.map((answer) => answer.stripeRefundId));
 
   const provable: Array<{ row: HistoryRefundRow; obligation: CardRefundObligationRef }> = [];
@@ -160,7 +160,7 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
   if (!first) return;
   // Each refund takes its own record's day, and so does its answer: staff's for one made in Stripe, the refund's for ours.
   const answeredOn = new Map([...refunds].map(([id, refund]) => [id, stripeMadeAt(refund)]));
-  for (const answer of answers) answeredOn.set(answer.stripeRefundId, answer.createdAt);
+  for (const answer of answers) answeredOn.set(answer.stripeRefundId, answer.undoneAt ?? answer.createdAt);
   await reconcileMadeRefundReservations(tx, on(stripeMadeAt(first)), input.paymentId, { answeredOn });
 }
 

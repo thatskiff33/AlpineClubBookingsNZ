@@ -170,6 +170,31 @@ describe("one booking's whole history", () => {
     expect(await unknown.run()).toMatchObject({ notes: [{ kind: "PAID_MORE" }, { kind: "DAY_NOT_PROVED", cents: 40_000 }] });
   });
 
+  it("a booking account credit paid whole has a paid event about the credit, so a card payment beside it keeps its own day", async () => {
+    const t = oldBooking(20_000);
+    t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -20_000, appliedToBookingId: ID });
+    t.paid("late-card", 5_000, MARCH);
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
+    await t.run();
+    expect(t.days()).toMatchObject({ [keys.capture("pi_late-card")]: "2026-03-10" });
+    expect(t.notes()).toContainEqual({ kind: "DAY_NOT_PROVED", cents: 5_000 });
+  });
+
+  it("staff's answer to a refund made in Stripe takes the day they gave it, and its undoing the day they undid it", async () => {
+    const t = oldBooking(14_000);
+    t.paid("card", 20_000, MARCH);
+    t.refunded("re_1", 6_000, MARCH, "card");
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ paymentTransactionId: "card", amountCents: 6_000, madeRefundId: "re_1" }] });
+    t.db.seed("cardRefundDashboardAnswer", { id: "answer", paymentId: PAYMENT, paymentTransactionId: "card", stripeRefundId: "re_1", amountCents: 6_000, paymentRecoveryOperationId: "op", sliceIndex: 0,
+      answered: true, source: "officer", answeredByMemberId: OFFICER, createdAt: APRIL });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [] });
+    expect(t.days()).toMatchObject({ [keys.refund("re_1")]: "2026-03-10", [keys.refundAnswer("re_1")]: "2026-04-15" });
+    t.db.rows("cardRefundDashboardAnswer")[0]!.undoneAt = MAY;
+    legacy.backPostBooking.mockResolvedValue({ ...NO_BACK_POST_EXTRAS, bookingId: ID, kind: "NOTHING_TO_POST", classes: [] });
+    await t.run();
+    expect(Object.entries(t.days()).filter(([key]) => key.startsWith("reversal:")).map(([, day]) => day)).toEqual(["2026-05-20", "2026-05-20"]);
+  });
+
   it("paid, taken back, then paid by card: the card takes the second paid event, not the first", async () => {
     const t = oldBooking(20_000);
     t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });

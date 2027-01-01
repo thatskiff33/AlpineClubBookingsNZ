@@ -136,7 +136,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   justAnswered?: ReadonlySet<string>;
   /** #5535: the answer an officer is undoing now, so the reversal it posts, and no other, names them. */
   undone?: { stripeRefundId: string; memberId: string };
-  /** #4521 (M9), history alone: the day each refund was answered to its debt. A live caller's answer is made now, its context's day. */
+  /** #4521 (M9), history alone: the day each refund was answered to its debt, or its answer undone. A live caller's answer is made now, its context's day. */
   answeredOn?: ReadonlyMap<string, Date>;
 }): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
@@ -159,7 +159,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   for (const row of rows) {
     const answers = dashboard.get(row.stripeRefundId);
     if (isRecordedRefundStatus(row.status)) {
-      if (answers) posted += await catchUp(row.stripeRefundId, () => reverseUngivenAnswer(tx, context, input.paymentId, row, answers.live, input.undone));
+      if (answers) posted += await catchUp(row.stripeRefundId, () => reverseUngivenAnswer(tx, answering(row.stripeRefundId), input.paymentId, row, answers.live, input.undone));
       continue;
     }
     const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
