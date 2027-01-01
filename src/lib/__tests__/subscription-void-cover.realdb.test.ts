@@ -44,7 +44,8 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-const PREFIX = `race-1396-${randomUUID().slice(0, 8)}-`;
+// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
+const PREFIX = `race-1396-x${randomUUID().slice(0, 8)}-`;
 const SEASON = 2026;
 const DECISION = new Date("2026-07-01T00:00:00.000Z");
 const [TYPE, FEE] = [`${PREFIX}type`, `${PREFIX}fee`];
