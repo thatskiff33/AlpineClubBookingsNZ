@@ -49,7 +49,8 @@ import {
 } from "@/lib/organiser-child-appeal-refund";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { APPEAL_CEILING_NOTE_REASON, heldRefundAmountMovedMessage, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { APPEAL_CEILING_NOTE_REASON, HELD_REFUND_WAITS_FOR_STRIPE, heldRefundAmountMovedMessage, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { refuseHeldApproval } from "@/lib/held-refund-approval";
 import { declineHeldRefund, emailHeldRefundAnswer } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
@@ -109,7 +110,7 @@ export async function PUT(
   const { status, adminNotes, approvedAmountCents, heldAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
-  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
+  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-196`): the app's own request, never the member's appeal
 
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
@@ -200,8 +201,6 @@ export async function PUT(
       // authority; this re-read only puts the answer before the cap.
       const current = await tx.refundRequest.findUnique({ where: { id }, select: { status: true, requestedAmountCents: true } });
       if (current?.status !== "PENDING") return { kind: "lost" as const };
-      // ALP-1230: paid for exactly what was held, or not at all: a cancel can have added to it since the page was read.
-      if (held && current.requestedAmountCents !== approvedAmountCents) return { kind: "heldAmountMoved" as const, heldCents: current.requestedAmountCents ?? 0 };
       // #4124 F2 (`INV-LOCK-002`): the Payment row, BEFORE every read below, so no
       // writer holding it without `lock(1)` (a hand-back's completion, a refund's
       // record, a failed-later debt) lands between them (`RefundAppealHandedBack`).
@@ -213,6 +212,9 @@ export async function PUT(
         payment: lockedPayment,
         uncountedNoteCents,
       } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id }, { answeringRequestId: id });
+      // ALP-1230: paid for exactly what is on hold and can still be refunded, or not at all: both can move after the page was read.
+      const notPayable = held ? await refuseHeldApproval(tx, { paymentId: payment.id, heldCents: current.requestedAmountCents ?? 0, ceilingCents: maxRefundable, approvedCents: approvedAmountCents }) : null;
+      if (notPayable) return notPayable;
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
       // by card has no transaction of its own to plan a refund from - the money
       // sits in the organiser's combined payment, so its appeal is refunded out
@@ -374,7 +376,7 @@ export async function PUT(
     if (capped.kind === "contended") return capped.response;
 
     if (capped.kind === "heldAmountMoved") {
-      return NextResponse.json({ error: heldRefundAmountMovedMessage(money.cents(capped.heldCents)) }, { status: 409 });
+      return NextResponse.json({ error: capped.waitsForStripe ? HELD_REFUND_WAITS_FOR_STRIPE : heldRefundAmountMovedMessage(money.cents(capped.payableCents)) }, { status: 409 });
     }
 
     if (capped.kind === "exceeds") {
@@ -635,7 +637,7 @@ export async function PUT(
         reviewedAt: new Date(),
       },
     });
-    // ALP-1230 (`INV-PAY-195`): declining a held request says its credit note was a second refund, which goes onto the payment.
+    // ALP-1230 (`INV-PAY-196`): declining a held request says its credit note was a second refund, which goes onto the payment.
     const rejected = held && payment
       ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id, answeredCents: heldAmountCents }, declineClaim)
       : { ...(await declineClaim(prisma)), declinedCents: 0 };

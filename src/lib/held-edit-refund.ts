@@ -1,6 +1,6 @@
 /**
  * THE PART OF AN EDIT'S REFUND THAT WAITS FOR AN OFFICER (ALP-1230,
- * `INV-PAY-195`), for the one step every edit door settles through
+ * `INV-PAY-196`), for the one step every edit door settles through
  * (`applyPaymentAdjustments`), so no door can hold money without a request that
  * says so. `refundableCashForModification` has already left the held money out
  * of what the edit pays; this works out what the edit would have paid of it, by
@@ -65,12 +65,11 @@ async function sizeHeldEditRefund(tx: Prisma.TransactionClient, { settlementMeth
   return { basisCents, held, ...splitHeldRefund(held, (leftAloneCents) => refundOfBasis(basisLeavingAlone(leftAloneCents))) };
 }
 
-export async function editRefundPartlyHeld(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">) {
+/** What saving this edit would put on hold, for each way its refund can go back, for the preview to say: never the money before the policy. */
+export async function editRefundHeldCents(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">): Promise<{ card: number; credit: number }> {
   const cents = async (settlementMethod: BookingModificationSettlementMethod) =>
     (await sizeHeldEditRefund(db, { ...edit, settlementMethod }, { advice: true }))?.newlyHeldCents ?? 0;
-  const card = await cents("card");
-  const credit = await cents("credit");
-  return { refundPartlyHeld: card > 0 || credit > 0, heldRefundCents: { card, credit } };
+  return { card: await cents("card"), credit: await cents("credit") };
 }
 
 export async function holdEditRefund(tx: Prisma.TransactionClient, edit: HeldEditTerms): Promise<HeldEditRefund> {

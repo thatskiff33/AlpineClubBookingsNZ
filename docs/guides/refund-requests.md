@@ -215,11 +215,18 @@ the club will let them know. They asked for nothing, so it is not an appeal.
 4. Give one of the two answers. Each asks you to confirm and whether to email the
    member. You can't undo either in the app, so check first.
    - **No: Same refund: pay $200.00.** The amount goes on the refund list on
-     **Admin → Finance → Payments**. Send it, then mark it paid there. It is always
-     the whole amount on hold. Dismissing it there later does not reopen the
+     **Admin → Finance → Payments**. Send it, then mark it paid there. It is
+     the whole amount on hold, or what is left of it (see below). Dismissing it there later does not reopen the
      question: the credit note stays answered as the same refund.
    - **Yes: Second refund: pay nothing.** The credit note is counted as a refund the
      member already has, so it can't be asked for again.
+
+Another refund can change while this one is on hold. If Stripe fails an older card
+refund, for example, that money is owed to the card again. The page then says how
+much is left, such as "Only $20.00 of the $70.00 on hold can be refunded now", and
+**Same refund** pays $20.00. If a refund made by hand in Stripe is still waiting to
+be matched, the page offers no payment until it is: answer it on
+[Stuck States](stuck-states.md) if it is listed there.
 
 If the request names several credit notes, one answer covers them all. Where one
 is only paperwork and another is a real second refund, neither button is right:

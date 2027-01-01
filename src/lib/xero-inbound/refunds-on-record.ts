@@ -1,6 +1,6 @@
 /**
  * EVERY REFUND THE APP HAS ON RECORD FOR A PAYMENT, for the officer who looks
- * for one at the bank that is not among them (ALP-1230, `INV-PAY-195`,
+ * for one at the bank that is not among them (ALP-1230, `INV-PAY-196`,
  * `refunds-on-record-words.ts`):
  *
  * - each hand-back marked paid, or still on the refund list: an edit's, a refund

@@ -169,7 +169,7 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
     "planInternetBankingCashSettlement filters and sums the rows (the IB primary rows, the ledger's " +
     "refunded total, the captured non-IB cash); no figure depends on the order.",
   "src/lib/xero-inbound/uncounted-note-cancel.ts > countNotesBeforeCancel":
-    "ALP-1230 (INV-PAY-195): isPaidByBankTransfer asks whether the payment has a captured receipt of its own " +
+    "ALP-1230 (INV-PAY-196): isPaidByBankTransfer asks whether the payment has a captured receipt of its own " +
     "(`.some`), not which row comes first.",
   "src/lib/xero-inbound/uncounted-note-excess.ts > readPaymentFacts":
     "#5561 (INV-PAY-180): asks whether ANY row was captured (`.some`), and collects the edits that have an " +

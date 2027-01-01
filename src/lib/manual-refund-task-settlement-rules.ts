@@ -336,7 +336,7 @@ export function refundRequestIdOfHandBack(task: {
 
 /**
  * An approved APPEAL's hand-back: money given back beyond what the cancellation owed, posted against goodwill. Never a
- * refund the app held (ALP-1230, `INV-PAY-195`), which the policy or an edit owed: a member who declines that one
+ * refund the app held (ALP-1230, `INV-PAY-196`), which the policy or an edit owed: a member who declines that one
  * leaves the club booking income, as with any refund it owed.
  */
 export function isAppealHandBackTask(task: { kind: ManualRefundTaskKind | string | null; occurrenceKey: string | null }): boolean {
@@ -468,7 +468,7 @@ export function refundAppealCeilingParts(
   creditsFromCancellation: readonly { amountCents: number; description: string | null; type?: string | null }[] | null | undefined,
   /** #4872 (`INV-PAY-150`): a live superseded capture's hold-back (`readSupersededCaptureHeldBack()`), which the approval nets too. */
   supersededHeldBack: SupersededCaptureHeldBackReading = NO_SUPERSEDED_HELD_BACK,
-  /** ALP-1230 (`INV-PAY-195`): what the payment's credit notes show beyond its stored total (`readUncountedNoteRefundCents`), which the approval nets too. */
+  /** ALP-1230 (`INV-PAY-196`): what the payment's credit notes show beyond its stored total (`readUncountedNoteRefundCents`), which the approval nets too. */
   uncountedNoteCents = 0,
 ): { ceilingCents: number; cardRefundOwedCents: number } {
   const handedBackCents = sumOpenNonCancellationHandBackCents(payment?.manualRefundTasks) + sumInternetBankingLateCashCreditCents(creditsFromCancellation);

@@ -1,5 +1,5 @@
 /**
- * ALP-1230 (`INV-PAY-195`): the admin alert that a bank transfer refund waits
+ * ALP-1230 (`INV-PAY-196`): the admin alert that a bank transfer refund waits
  * for an officer, because a credit note in Xero may be the paperwork for a
  * refund already made, or for a second one.
  *

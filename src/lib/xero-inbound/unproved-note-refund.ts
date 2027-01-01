@@ -1,6 +1,6 @@
 /**
  * THE MONEY HELD WHILE AN OFFICER SAYS WHICH REFUND A CREDIT NOTE IS FOR
- * (ALP-1230, `INV-PAY-195`; owner decision, 31 Dec 2026).
+ * (ALP-1230, `INV-PAY-196`; owner decision, 31 Dec 2026).
  *
  * A bank transfer's credit note typed into Xero may be the paperwork for a
  * refund already on its rows, or a second one (`note-only-beside-rows.ts`). A
@@ -75,9 +75,10 @@ export type HeldBankRefund = {
 /**
  * What is held on this payment now, or null when nothing is. `officerPays`: this refund goes out as an officer's task
  * whatever the booking, so its notes are the task's to check. `seen` is the caller's own payment, which answers at once
- * for a card payment; every figure is read again here.
+ * for a card payment; every figure is read again here. `overcountedCents`: what a cancel being previewed will first take off
+ * the stored total (`readOvercountedNoteCents`).
  */
-export async function readHeldBankRefund(db: Tx, seen: { id: string; source: PaymentSource }, { officerPays = false }: { officerPays?: boolean } = {}): Promise<HeldBankRefund | null> {
+export async function readHeldBankRefund(db: Tx, seen: { id: string; source: PaymentSource }, { officerPays = false, overcountedCents = 0 }: { officerPays?: boolean; overcountedCents?: number } = {}): Promise<HeldBankRefund | null> {
   if (seen.source !== PaymentSource.INTERNET_BANKING) return null;
   const paymentId = seen.id;
   const payment = await db.payment.findUnique({
@@ -85,7 +86,7 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
     select: { bookingId: true, source: true, amountCents: true, refundedAmountCents: true },
   });
   if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return null;
-  const leftCents = Math.max(0, payment.amountCents - payment.refundedAmountCents);
+  const leftCents = Math.max(0, payment.amountCents - (payment.refundedAmountCents - overcountedCents));
   // Nothing is left to refund, so there is nothing to hold or to check.
   if (leftCents === 0) return null;
   const { unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);

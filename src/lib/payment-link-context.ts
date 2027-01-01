@@ -129,7 +129,7 @@ export async function getPaymentLinkContext(
         : 0,
       // #4097: a card cancel's shortfall parts, so the page says which are done.
       cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
-      // ALP-1230 (`INV-PAY-195`): where a refund on hold stands.
+      // ALP-1230 (`INV-PAY-196`): where a refund on hold stands.
       heldRefund: cancelled ? await readHeldRefundState(tx, booking.id) : undefined,
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.

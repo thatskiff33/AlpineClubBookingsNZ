@@ -259,12 +259,17 @@ let refundCreatedSeconds = 0;
       await settleKept();
     }
 
-    it.each([[20_000, 20_000, 15_000, 60_000], [10_000, 8_000, 5_000, 48_000]])("two cards: first %i, owed %i, by hand %i, repaid total %i", async (first, debt, hand, total) => {
+    it.each([
+      ["another card", 20_000, 20_000, 15_000], ["another card", 10_000, 8_000, 5_000],
+      ["a bank transfer", 20_000, 20_000, 15_000], ["a bank transfer", 10_000, 8_000, 5_000],
+    ])("MUTATION (ALP-1230): beside 400 dollars by %s, a hand-made Stripe refund nobody has answered for is set aside once: charge %i, owed %i, by hand %i", async (other, first, debt, hand) => {
+      const byCard = other === "another card";
+      const total = 40_000 + debt;
       await seedPayment();
       const paid = first + 40_000;
       await prisma.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: paid, finalPriceCents: paid } });
-      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { source: "STRIPE", stripePaymentIntentId: "pi_other", amountCents: paid, status: "SUCCEEDED" } });
-      await prisma.paymentTransaction.update({ where: { id: BANK_TXN_ID }, data: { source: "STRIPE", stripePaymentIntentId: "pi_other", amountCents: 40_000, status: "SUCCEEDED", reason: null } });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { ...(byCard ? { source: "STRIPE", stripePaymentIntentId: "pi_other" } : {}), amountCents: paid, status: "SUCCEEDED" } });
+      await prisma.paymentTransaction.update({ where: { id: BANK_TXN_ID }, data: { ...(byCard ? { source: "STRIPE", stripePaymentIntentId: "pi_other", reason: null } : {}), amountCents: 40_000, status: "SUCCEEDED" } });
       await prisma.paymentTransaction.update({ where: { id: CARD_TXN_ID }, data: { amountCents: first } });
       const raised = new Date("2026-06-20T00:00:00.000Z");
       await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { status: "FAILED", succeededAt: null, updatedAt: raised, amountCents: debt, allocationPlan: [{ paymentTransactionId: CARD_TXN_ID, amountCents: debt }] } });
@@ -280,12 +285,17 @@ let refundCreatedSeconds = 0;
       await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { nextRetryAt: raised } });
       expect(await runPaymentRecoveryOperationNow(OP_ID, CLUB_FORMAT_TEST)).toBe("failed");
       await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { updatedAt: raised } });
-      await cancelledInFull();
-      expect(refunds.map((row) => row.amount)).toEqual([hand, 40_000]);
+      const { credits, requests } = await cancelledInFull();
+      const free = total - debt;
+      const sent = byCard ? [hand, free] : [hand];
+      expect(requests).toEqual([]);
+      expect(credits).toEqual(byCard ? [] : [{ amountCents: free }]);
+      expect(refunds.map((row) => row.amount)).toEqual(sent);
       const { answerDashboardRefund } = await import("@/lib/card-refund-dashboard-answer-officer");
       await answerDashboardRefund({ operationId: OP_ID, stripeRefundId: LATER_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents: first - hand, paysNone: false });
-      expect(refunds.map((row) => row.amount)).toEqual([hand, 40_000, debt - hand]);
-      expect((await refunded()).refundedAmountCents).toBe(total);
+      expect(refunds.map((row) => row.amount)).toEqual([...sent, debt - hand]);
+      // Every cent but what nobody was owed: by hand, by the cancel, and the rest of the debt once the officer answers "repaid".
+      expect(refunds.reduce((sum, row) => sum + row.amount, 0) + credits.reduce((sum, row) => sum + row.amountCents, 0)).toBe(total);
     });
 
     async function recount() {

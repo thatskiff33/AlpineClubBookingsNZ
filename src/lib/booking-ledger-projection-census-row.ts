@@ -179,7 +179,7 @@ export type BookingLedgerCensusRow = {
    */
   appeals: ReadonlyArray<{ id: string; refundedCents: number; recoveryKeys?: readonly string[] }>;
   /**
-   * ALP-1230 (`INV-PAY-195`): the cents of a refund the app holds until an officer answers: owed, and on no task yet.
+   * ALP-1230 (`INV-PAY-196`): the cents of a refund the app holds until an officer answers: owed, and on no task yet.
    * Never an appeal: once approved, its task is read as the cancellation's own. Absent where none waits.
    */
   heldRefundCents?: number;

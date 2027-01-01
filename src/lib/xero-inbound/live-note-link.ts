@@ -1,7 +1,7 @@
 /**
  * WHETHER ANY LIVE LINK COULD MAKE A PAID BANK TRANSFER COUNT AN INVOICE
  * CORRECTION (ALP-1068, `INV-PAY-126`) OR A REFUND ONLY ITS OWN NOTE RECORDS
- * (ALP-1230, `INV-PAY-195`), asked before the decision itself
+ * (ALP-1230, `INV-PAY-196`), asked before the decision itself
  * (`readRecountedRefundedTotal`, 20 to 30 reads). False proves none can, which
  * is most bank transfers; it is wider than the decision on purpose, so true
  * only means "decide".
@@ -25,7 +25,7 @@ import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-note-
 
 /** The two kinds of link either reading below looks for, each written once. */
 const LIVE_NOTE = Prisma.sql`note."active" AND note."xeroObjectType" = 'CREDIT_NOTE' AND note."role" = ${MODIFICATION_CREDIT_NOTE_ROLE}`;
-/** ALP-1230 (`INV-PAY-195`): the payment's own refund note, which the recount adds to the rows where only it records its refund. */
+/** ALP-1230 (`INV-PAY-196`): the payment's own refund note, which the recount adds to the rows where only it records its refund. */
 const LIVE_REFUND_NOTE = Prisma.sql`own."active" AND own."xeroObjectType" = ${REFUND_CREDIT_NOTE_LINK_WHERE.xeroObjectType} AND own."role" = ${REFUND_CREDIT_NOTE_LINK_WHERE.role} AND own."localModel" = 'Payment'`;
 const LIVE_ALLOCATION = Prisma.sql`allocation."active" AND allocation."xeroObjectType" = 'ALLOCATION' AND allocation."role" IN (${NOTE_ALLOCATION_ROLE}, ${ROLELESS_ALLOCATION_ROLE})`;
 const LIVE_PAYMENT_INVOICE = Prisma.sql`invoice."active" AND invoice."xeroObjectType" = 'INVOICE' AND invoice."localModel" = 'Payment'`;

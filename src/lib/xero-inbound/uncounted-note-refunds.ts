@@ -1,6 +1,6 @@
 /**
  * WHAT A BANK TRANSFER'S XERO NOTES SHOW REFUNDED THAT ITS STORED TOTAL DOES
- * NOT HOLD YET (ALP-1230, `INV-PAY-195`). A note's link commits before the
+ * NOT HOLD YET (ALP-1230, `INV-PAY-196`). A note's link commits before the
  * recount that counts it, and closing the refund a note was set against makes
  * that note a refund of its own with no sync to say so. Until the total is
  * decided again, a refund sized on it would give that money back a second time.
@@ -17,10 +17,10 @@ import { hasLiveNoteLink } from "./live-note-link";
 
 type Tx = Prisma.TransactionClient;
 
-/** What the notes show beyond the stored total, and the two figures it was measured from, so a later look at the total can tell what has moved since. */
-export type UncountedNoteRefunds = { cents: number; storedCents: number; rowsCents: number };
+/** What the notes show beyond the stored total (`cents`) or short of it (`overCents`), and the two figures it was measured from, so a later look at the total can tell what has moved since. */
+export type UncountedNoteRefunds = { cents: number; overCents: number; storedCents: number; rowsCents: number };
 
-const ALL_COUNTED: UncountedNoteRefunds = { cents: 0, storedCents: 0, rowsCents: 0 };
+const ALL_COUNTED: UncountedNoteRefunds = { cents: 0, overCents: 0, storedCents: 0, rowsCents: 0 };
 
 /** The cents alone; 0 for a card payment. */
 export const readUncountedNoteRefundCents = async (db: Tx, paymentId: string): Promise<number> => (await readUncountedNoteRefunds(db, paymentId)).cents;
@@ -36,7 +36,7 @@ export async function readUncountedNoteRefunds(db: Tx, paymentId: string): Promi
   const { readRecountedRefundedTotal } = await import("./recounted-refunded-total");
   const rowsCents = Math.max(0, rows._sum.refundedAmountCents ?? 0);
   const { refundedAmountCents } = await readRecountedRefundedTotal(db, payment, rowsCents);
-  return { cents: Math.max(0, refundedAmountCents - payment.refundedAmountCents), storedCents: payment.refundedAmountCents, rowsCents };
+  return { cents: Math.max(0, refundedAmountCents - payment.refundedAmountCents), overCents: Math.max(0, payment.refundedAmountCents - refundedAmountCents), storedCents: payment.refundedAmountCents, rowsCents };
 }
 
 /**

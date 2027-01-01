@@ -104,7 +104,7 @@ export async function writePaidCancellationEvent(
     handBackToOrganisation: boolean;
     /** #4097 (`INV-PAY-129`): the card's part and the two parts its plan could not carry, for the narrative. */
     cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
-    /** ALP-1230 (`INV-PAY-195`): the held refund request beside this cancel, and how much of it this cancel put there: neither refunded nor in `retainedAmountCents`. */
+    /** ALP-1230 (`INV-PAY-196`): the held refund request beside this cancel, and how much of it this cancel put there: neither refunded nor in `retainedAmountCents`. */
     heldRefund?: { refundRequestId: string; cents: number; newlyHeldCents: number };
   }
 ): Promise<void> {

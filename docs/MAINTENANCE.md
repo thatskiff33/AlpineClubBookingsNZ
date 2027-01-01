@@ -3909,7 +3909,7 @@ could again take the total below that cash. The same holds for a failure the old
 version handles during a deploy. This audit still lists any such payment.
 
 **A live booking short by a refund only a Xero credit note records (ALP-1230,
-`INV-PAY-195`).** Before ALP-1230 an edit's refund marked paid was stored as the
+`INV-PAY-196`).** Before ALP-1230 an edit's refund marked paid was stored as the
 larger of itself and an older refund known only from its credit note, never the
 two together. Such a payment is listed with a shortfall another reason explains
 and no invoice correction. Its next recount or credit note sync puts it right, and

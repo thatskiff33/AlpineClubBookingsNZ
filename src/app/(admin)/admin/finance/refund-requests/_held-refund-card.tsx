@@ -1,5 +1,5 @@
 /**
- * A refund the app put on hold (ALP-1230, `INV-PAY-195`): the credit notes it
+ * A refund the app put on hold (ALP-1230, `INV-PAY-196`): the credit notes it
  * cannot place, what to check, and the two answers. It is not the member's
  * appeal, so it never uses that word. The page's own dialog confirms the answer
  * and sends it. Beside the page so the page shell stays under its size ceiling.
@@ -12,7 +12,7 @@ import { RefundsOnRecord } from "@/components/admin/refunds-on-record"
 import { heldRefundNotePhrase, heldRefundNotesSentence } from "@/lib/bank-refund-held-note"
 import type { ClubFormat } from "@/lib/club-format"
 import { formatStayDateOrNull } from "@/lib/club-time"
-import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_PAID_DETAIL, HELD_REFUND_SECOND_LABEL, HELD_REFUND_TITLE, heldRefundSameLabel } from "@/lib/held-refund-request"
+import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_PAID_DETAIL, HELD_REFUND_SECOND_LABEL, HELD_REFUND_TITLE, HELD_REFUND_WAITS_FOR_STRIPE, heldRefundPayableCents, heldRefundSameLabel } from "@/lib/held-refund-request"
 import { type RefundOnRecord, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words"
 import { formatCents } from "@/lib/utils"
 import { RefundAppealHeaderActions, type RefundAppealHeaderInput } from "./_appeal-header-actions"
@@ -31,6 +31,8 @@ export interface HeldRefundCardRequest extends RefundAppealHeaderInput {
   approvedAmountCents: number | null
   adminNotes: string | null
   heldRefund?: HeldRefundQuestion | null
+  /** A Stripe refund nobody has answered for decides how much is left. */
+  stripeRefundToAnswer?: boolean
   booking: RefundAppealHeaderInput["booking"] & { checkOut: string; status: string; appealCeilingCents: number }
 }
 
@@ -43,8 +45,10 @@ export function HeldRefundCard({ req, format, answerButton }: {
   const clubTime = useClubTime()
   const day = (value: string | null | undefined) => (value ? clubTime.instantDate(new Date(value)) : null)
   const amount = formatCents(req.requestedAmountCents ?? 0, format)
-  const payable = req.booking.appealCeilingCents
-  const short = payable < (req.requestedAmountCents ?? 0)
+  const payableCents = heldRefundPayableCents(req.requestedAmountCents ?? 0, req.booking.appealCeilingCents)
+  const payable = formatCents(payableCents, format)
+  const short = payableCents < (req.requestedAmountCents ?? 0)
+  const canPay = payableCents > 0 && !(short && req.stripeRefundToAnswer)
   const wordsOf = (note: HeldRefundQuestion["notes"][number]) => ({ number: note.creditNoteNumber, amount: formatCents(note.cents, format), recordedOn: day(note.recordedAt) })
   const notes = req.heldRefund?.notes ?? []
   const gone = notes.filter((note) => !note.stillInXero)
@@ -78,16 +82,18 @@ export function HeldRefundCard({ req, format, answerButton }: {
         {req.status === "PENDING" ? (
           <>
             <RefundsOnRecord refunds={req.heldRefund?.onRecord ?? []} format={format} />
-            {short ? (
+            {short && (
               <p role="alert" className="text-warning-11">
-                Only {formatCents(payable, format)} of the {amount} on hold can now be refunded. Check any outstanding card refund and the bank records before answering. Leave this on hold until you have reconciled the difference. Closing it pays nothing.
+                {payableCents > 0 ? `Only ${payable} of the ${amount} on hold can be refunded now` : `None of the ${amount} on hold can be refunded now`}: another refund on this booking has changed since it was held.{" "}
+                {req.stripeRefundToAnswer ? HELD_REFUND_WAITS_FOR_STRIPE : "Check the refunds on the booking before you answer."}
               </p>
-            ) : <ul className="list-disc space-y-1 pl-5">
-              <li>No: choose {heldRefundSameLabel(amount)}. It goes on the refund list to pay.</li>
+            )}
+            <ul className="list-disc space-y-1 pl-5">
+              {canPay && <li>No: choose {heldRefundSameLabel(payable)}. It goes on the refund list to pay.</li>}
               <li>Yes: choose {HELD_REFUND_SECOND_LABEL}.</li>
-            </ul>}
+            </ul>
             <div className="flex flex-wrap gap-2 pt-2">
-              {!short && answerButton("APPROVED", heldRefundSameLabel(amount), "default")}
+              {canPay && answerButton("APPROVED", heldRefundSameLabel(payable), "default")}
               {answerButton("REJECTED", HELD_REFUND_SECOND_LABEL, "outline")}
             </div>
           </>

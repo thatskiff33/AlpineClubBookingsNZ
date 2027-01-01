@@ -156,7 +156,7 @@ export type AutoRefundedManualRefundTaskRow = {
 };
 
 export type OpenManualRefundTaskPayload = {
-  /** ALP-1230 (`INV-PAY-195`): set where a credit note has to be checked before this refund is paid. */
+  /** ALP-1230 (`INV-PAY-196`): set where a credit note has to be checked before this refund is paid. */
   refundsOnRecord: RefundOnRecord[] | null;
   id: string;
   bookingId: string;
@@ -188,7 +188,7 @@ export type OpenManualRefundTaskPayload = {
    * appeal's, so neither the cancellation nor the edit sentence fits it.
    */
   refundRequestHandBack: boolean;
-  /** ALP-1230 (`INV-PAY-195`): of those, one the app had on hold: the club owed it, so a member who declines it leaves the club the money. */
+  /** ALP-1230 (`INV-PAY-196`): of those, one the app had on hold: the club owed it, so a member who declines it leaves the club the money. */
   heldRefundHandBack: boolean;
   /**
    * #3949 (`INV-PAY-137`): either of those two, or the joiner's own cancellation's

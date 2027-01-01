@@ -1,6 +1,6 @@
 /**
  * The refunded total of a bank transfer whose refunds are partly on its rows and
- * partly only on a Xero credit note (ALP-1230, `INV-PAY-195`, `INV-ADDPAY-021`):
+ * partly only on a Xero credit note (ALP-1230, `INV-PAY-196`, `INV-ADDPAY-021`):
  * the one step every writer of that total takes, on a fake store.
  */
 import { PaymentStatus } from "@prisma/client";

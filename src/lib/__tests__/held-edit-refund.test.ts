@@ -1,6 +1,6 @@
 /**
  * An edit's one reading of the money held while an officer checks a credit note,
- * and the applied credit its preview quotes beside it (ALP-1230, `INV-PAY-195`),
+ * and the applied credit its preview quotes beside it (ALP-1230, `INV-PAY-196`),
  * on a fake transaction. The edits themselves run on PostgreSQL in
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */
@@ -18,7 +18,7 @@ import { noReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { refundableCashForModification } from "@/lib/booking-modify-settlement-options";
 import { requireCalendarDate } from "@/lib/club-time";
 import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
-import { editRefundPartlyHeld } from "@/lib/held-edit-refund";
+import { editRefundHeldCents } from "@/lib/held-edit-refund";
 
 const payment = { id: "payment-1", bookingId: "booking-1", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 20_000, changeFeeCents: 0 };
 const HELD = { spokenForCents: 0, heldCents: 20_000, leftAloneIfSecondCents: 20_000, waiting: null, memberId: "member-1", notes: [{}], uncountedCents: 0, asRead: { storedCents: 20_000, rowsCents: 20_000 } };
@@ -75,19 +75,19 @@ describe("the preview", () => {
   const edit = { booking: { id: "booking-1", status: "PAID", checkIn: new Date("2026-08-01T00:00:00.000Z"), lodgeId: "lodge-1", payment } as never, todayAtClub: requireCalendarDate("2026-07-01"), untiered: false };
   const policy = (percent: number) => m.policy.mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percent, creditRefundPercentage: percent, fixedFeeCents: 0, creditFixedFeeCents: 0 }]);
 
-  it("MUTATION: says part of the refund is on hold only where the policy would pay some of it", async () => {
+  it("MUTATION: says how much of the refund is on hold, by card or as credit, only where the policy would pay some of it", async () => {
     m.held.mockResolvedValue(HELD);
     m.policy.mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 75 }]);
-    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ refundPartlyHeld: true, heldRefundCents: { card: 5_000, credit: 7_500 } });
+    await expect(editRefundHeldCents(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ card: 5_000, credit: 7_500 });
     policy(0);
-    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ refundPartlyHeld: false, heldRefundCents: { card: 0, credit: 0 } });
+    await expect(editRefundHeldCents(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ card: 0, credit: 0 });
   });
 
   it("MUTATION: never asks for the save's lock", async () => {
     m.held.mockResolvedValue(HELD);
     m.giveBack.mockResolvedValue(0);
     policy(50);
-    await editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) });
+    await editRefundHeldCents(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) });
     await readEditQuotedFigures(client(), {
       booking: { id: "booking-1", status: "PAID", memberId: "member-1", member: { id: "member-1" }, payment } as never,
       price: { newFinalPriceCents: 30_000, priceDiffCents: -10_000, changeFeeCents: 0, netChargeCents: -10_000 }, reduction: noReductionAgainstUnpaidAsk(-10_000), settlementOptions: null, todayAtClub: requireCalendarDate("2026-07-01"), advice: true,

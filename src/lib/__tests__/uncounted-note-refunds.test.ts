@@ -1,7 +1,7 @@
 /**
  * What a bank transfer's Xero notes show refunded beyond its stored total, and
  * the total decided again when a refund task closes unpaid (ALP-1230,
- * `INV-PAY-195`), on a fake store. PostgreSQL:
+ * `INV-PAY-196`), on a fake store. PostgreSQL:
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */
 import { beforeEach, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ vi.mock("@/lib/xero-inbound/live-note-link", () => ({ hasLiveNoteLink: m.linked 
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: m.recount }));
 vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({ decideBankTransferRefundedTotal: m.decide }));
 
-import { countNotesOfDismissedHandBack, readUncountedNoteRefundCents, setNotesAgainstReopenedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { countNotesOfDismissedHandBack, readUncountedNoteRefundCents, readUncountedNoteRefunds, setNotesAgainstReopenedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
 
 let payment: { id: string; source: string; refundedAmountCents: number };
 let status: string;
@@ -37,7 +37,7 @@ it("MUTATION: is what the next recount would add, corrections included, off the 
   payment.refundedAmountCents = 50_000;
   await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
   payment.refundedAmountCents = 60_000;
-  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
+  await expect(readUncountedNoteRefunds(db, "payment-1")).resolves.toMatchObject({ cents: 0, overCents: 10_000 });
 });
 
 it("is nothing for a card payment or one no live note reaches, and the recount is not read", async () => {

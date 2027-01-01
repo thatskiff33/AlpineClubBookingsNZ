@@ -539,7 +539,7 @@ async function reopenInTransaction(
     actorMemberId: reopenBy.by === "officer" ? reopenBy.actingMemberId : null,
     reopenedForLess: forLess && reopenBy.by === "officer" ? { amountCents: forLess.reopenedCents, actorMemberId: reopenBy.actingMemberId } : null,
   });
-  // ALP-1230 (`INV-PAY-195`): a credit note the dismissal counted may be this refund's paperwork again.
+  // ALP-1230 (`INV-PAY-196`): a credit note the dismissal counted may be this refund's paperwork again.
   const leftUnproven = task.paymentId !== null && (await setNotesAgainstReopenedHandBack(tx, { bookingId: task.bookingId, paymentId: task.paymentId }));
 
   await recordManualRefundTaskReopenAudit({

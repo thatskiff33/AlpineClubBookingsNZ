@@ -1,6 +1,6 @@
 /**
  * Where a booking's story says its held refund stands (ALP-1230,
- * `INV-PAY-195`), on a fake store. The real answers run in
+ * `INV-PAY-196`), on a fake store. The real answers run in
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */
 import { expect, it, vi } from "vitest";

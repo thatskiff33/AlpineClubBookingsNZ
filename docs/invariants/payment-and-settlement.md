@@ -3052,7 +3052,7 @@ _Legacy: settles tasks raised before #4317._
     It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
-    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-195`'s hold; edits
+    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-196`'s hold; edits
     (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
@@ -3100,7 +3100,7 @@ _Legacy: settles tasks raised before #4317._
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
     Follow failures and carries. Exclude parts no record shows refunded,
     closed rows' too (limits: `backingOfCardRefundRows`).
-  - **A cash-settled payment is refused** (not `INV-PAY-195`'s): a dismissed
+  - **A cash-settled payment is refused** (not `INV-PAY-196`'s): a dismissed
     hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
@@ -4361,7 +4361,7 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-126
 
-**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-195`**.
+**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-196`**.
 
 - **An invoice correction is not a refund** (#3979, owner decision 13 Oct
   2026). A modification note worded *Invoice correction* ([INV-PAY-116]) moved
@@ -5218,7 +5218,7 @@ edit's by-hand refund).
 
 **Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
-call in a transaction), **`INV-PAY-195`**.
+call in a transaction), **`INV-PAY-196`**.
 
 - **Only an operator retires a refund-note link whose note Xero cannot find**
   (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
@@ -5659,7 +5659,7 @@ Officers are told of automatic answers, can undo them (#5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-195`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-196`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026), without a second officer: Finance edit, fresh sign-in, a
@@ -5737,7 +5737,7 @@ Officers are told of automatic answers, can undo them (#5535).
 
 ## INV-PAY-192
 
-**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-195`**.
+**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-196`**.
 
 - **Count refunds recorded only by Xero notes once** when sizing late transfers
   on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
@@ -5838,7 +5838,7 @@ A booking cancelled before invoicing (ALP-1294):
   `xero-cancelled-booking-credit.test.ts`, `xero-cancelled-credit-told.test.ts`,
   `primary-invoice-edit-race.realdb.test.ts`.
 
-## INV-PAY-195
+## INV-PAY-196
 
 **Related: `INV-PAY-117`**, **`INV-PAY-118`**, **`INV-PAY-126`**, **`INV-PAY-172`**, **`INV-PAY-189`**, **`INV-PAY-192`**.
 
@@ -5847,11 +5847,10 @@ A booking cancelled before invoicing (ALP-1294):
   (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`).
 - **Proved:** a live note naming no hand-back, recorded before any refund on
   the rows or still on the refund list was raised, or its cents above those.
-- **Unclear:** one recorded since, up to those refunds, even where the app made
-  that refund's own note; every note, where rows are unexplained or
-  [INV-PAY-192] doubts all. Added only once answered second.
+- **Unclear:** one recorded since, up to those refunds; every note, where rows
+  are unexplained or [INV-PAY-192] doubts all. Added only once answered second.
 - **A failed card refund's note** is neither if app-raised; any other of its
-  cents is held (`readFailedCardRefundNotes`).
+  cents is held.
 - **Held, not paid**
   ([owner, 31 Dec 2026](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8243774427)):
   a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
@@ -5866,7 +5865,9 @@ A booking cancelled before invoicing (ALP-1294):
   beyond the stored total (`readUncountedNoteRefundCents`).
 - **Officers get one unmuteable email**; **members hear it is on hold**
   (`heldRefundSentence`), never kept or an appeal.
-- The cancel recounts first (`countNotesBeforeCancel`).
+- The cancel and its preview recount first, up or down, where a live note counts
+  (`countNotesBeforeCancel`).
+- Approve what other refunds have left (`heldRefundPayableCents`).
 - `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** No answer is undone; old cancellations are not re-sized. A
   cancel holding nothing, and a group cancel, ask nothing. A note set aside,

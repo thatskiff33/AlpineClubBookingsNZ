@@ -39,6 +39,7 @@ import { checkRateLimit, rateLimitedResponse, rateLimiters } from "@/lib/rate-li
 import { cancelledCardWhose } from "@/lib/cancel-hand-back-words";
 import { heldRefundRecipientOf, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { formatCents } from "@/lib/utils";
+import { readOvercountedNoteCents } from "@/lib/xero-inbound/uncounted-note-cancel";
 import { readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 
@@ -179,13 +180,15 @@ export async function GET(
     // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
     // The refund below is sized past it as the cancel's money is, on the larger refunded figure, and the card line is planned on it.
     const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
+    // ALP-1230 (`INV-PAY-196`): the cancel recounts the refunded total first, which can lower it.
+    const overcountedCents = partPayment ? 0 : await readOvercountedNoteCents(prisma, booking.payment);
     const previewInput = {
       // #3643: the cash the cancel will record, not the invoice's face value.
       payment: partPayment
         ? { ...booking.payment, amountCents: partPayment.paidCents, refundedAmountCents: 0 }
         : {
             ...booking.payment,
-            refundedAmountCents: Math.max(booking.payment.refundedAmountCents, cardPlan.refundedAmountCents), // ALP-1048: a refund recorded since is not missed
+            refundedAmountCents: Math.max(booking.payment.refundedAmountCents, cardPlan.refundedAmountCents) - overcountedCents, // ALP-1048: a refund recorded since is not missed
             ...(organiserByBank ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(booking.payment.changeFeeCents, await readOrganiserExtraState(prisma, booking.id)) } : {}), // #4299 N4
             ...(organiserCard
               ? { refundedAmountCents: organiserCard.settlement ? organiserCard.committedRefundCents : booking.payment.amountCents }
@@ -211,8 +214,8 @@ export async function GET(
       // #3809 (`INV-PAY-115`): capped only where the cancel caps it.
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(booking.id, prisma),
     };
-    // ALP-1230 (`INV-PAY-195`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
-    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition });
+    // ALP-1230 (`INV-PAY-196`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
+    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition, overcountedCents });
     const { preview, heldForCheckCents } = previewWithHeldRefund(held, disposition.refundMethod, (leftAloneCents) =>
       calculateCancellationPreview({ ...previewInput, openNonCancellationHandBackCents: previewInput.openNonCancellationHandBackCents + leftAloneCents }));
     // #3653: the organiser's cancellation of the group already owes this

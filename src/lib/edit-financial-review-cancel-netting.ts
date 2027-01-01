@@ -287,7 +287,7 @@ export async function capturedShareOwedAfterCancellation({
   const paidCents = frozenCents(snapshot, "paidAmountCents");
   const changeFeeCents = frozenCents(snapshot, "changeFeeCents");
   const settledCents = frozenCents(snapshot, "settledAmountCents");
-  // ALP-1230 (`INV-PAY-195`): what the cancel put on hold is this refund's too, whichever way the officer answers it.
+  // ALP-1230 (`INV-PAY-196`): what the cancel put on hold is this refund's too, whichever way the officer answers it.
   const refundedCents = settledCents === null ? null : settledCents + (frozenCents(jsonRecord(snapshot?.heldRefund), "newlyHeldCents") ?? 0);
   const appliedRowsCents = frozenCents(ledger, "appliedCreditCents");
   const appliedBaseCents = frozenAppliedCreditBaseCents(snapshot);

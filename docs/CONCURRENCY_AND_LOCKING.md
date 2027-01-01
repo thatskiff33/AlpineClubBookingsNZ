@@ -7193,7 +7193,7 @@ has nothing to apply to here**: the reopen calls no provider, sends no email,
 writes no allocation and re-prices nothing — the transaction reads, takes the
 row locks above, runs one status-fenced `updateMany`, restores or lowers the
 debt, decides a live bank transfer's refunded total again (ALP-1230,
-`INV-PAY-195`: the `Payment` row, before the audit row) and writes one audit
+`INV-PAY-196`: the `Payment` row, before the audit row) and writes one audit
 row, all local. One advisory key (`lock(1)`),
 composing with no narrower tier, so `INV-LOCK-002`'s global -> lodge -> member
 order is satisfied trivially and no cycle is reachable. Registered as
@@ -11518,7 +11518,7 @@ against the matrix. No advisory key is added, and no order changes
   the new reason out until the new version answers. An old server's own later
   task, sized without the refund, stands and is not re-sized.
 - **A bank transfer refund held for an officer's check** (ALP-1230,
-  `INV-PAY-195`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Four
+  `INV-PAY-196`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Four
   places take locks they did not, all below: the decline of a held request, an
   acceptance's booking row, and the `Payment` row where a dismissal or a reopen
   had not taken it. The paid cancel files or raises the held `RefundRequest` and its
@@ -11533,7 +11533,8 @@ against the matrix. No advisory key is added, and no order changes
   come off the total and no longer off the hold (`heldAfterRecount`), so once.
   An acceptance whose cash covers it takes the booking row before it files, as a
   member merge orders them. The approval is any request's, and re-reads the held
-  amount under its locks: one a cancel raised meanwhile answers 409. The decline
+  amount and what is left to refund under its locks: one a cancel raised, or
+  another refund lowered, meanwhile answers 409 (`refuseHeldApproval`). The decline
   of a held request, unlike an appeal's, takes `lock(1)`, the booking row and
   the `Payment` row, in the approval's order, re-reads the held amount and
   answers 409 where it is not the one the officer was shown, claims the request,
@@ -11548,7 +11549,8 @@ against the matrix. No advisory key is added, and no order changes
   cancel, an edit and both ceilings leave alone what a recount would add to the
   stored total (`readUncountedNoteRefundCents`). The paid cancel then recounts the
   payment under the `Payment` row it already holds, before its fold
-  (`countNotesBeforeCancel`), so those cents end on the rows and no appeal can be
+  (`countNotesBeforeCancel`), which can also lower it where a refund listed since
+  has put a counted note in doubt, so those cents end on the rows and no appeal can be
   approved for them. A group cancel does not. A dismissal decides a live
   booking's total again in its own transaction, under its `lock(1)` and the
   `Payment` row (`countNotesOfDismissedHandBack`), and a reopen does after its

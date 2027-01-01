@@ -51,7 +51,7 @@ import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
-import { cardRefundOwedBesideSupersededHeldBack, openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { cardRefundOwedBesideSupersededHeldBack, openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction, unansweredRefundCentsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { compareLedgerRowsNewestFirst, compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
 import { isCapturedTransactionStatus, isStripeTransaction, planCardRefundFromLedger } from "@/lib/payment-transactions";
@@ -235,9 +235,15 @@ export function cardPlanHeldBack(input: {
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
   const owedHeldCents = Math.max(0, heldCents - superseded.totalCents);
+  // ALP-1230: only a bank transfer's refund is ever held, and the runner's own row is not cash another door owes.
   if (payment.source !== "INTERNET_BANKING" || rest.planningOperationId !== undefined) return { superseded, byTransaction, owedHeldCents };
+  const heldOn = (id: string) => Math.max(0, (byTransaction.get(id) ?? 0) - (superseded.byTransaction.get(id) ?? 0));
   let owedCents = cardRefundOwedBesideSupersededHeldBack(payment, superseded);
-  for (const [id, reserved] of rest.inFlightByTransaction ?? []) owedCents += Math.min(reserved, Math.max(0, (byTransaction.get(id) ?? 0) - (superseded.byTransaction.get(id) ?? 0)));
+  // A refund in flight is owed beside them, on no row.
+  for (const [id, reservedCents] of rest.inFlightByTransaction ?? []) owedCents += Math.min(reservedCents, heldOn(id));
+  // What a hand-made Stripe refund nobody has answered for may have paid already is not set aside a second time.
+  const owedOn = openCardRefundOwedByTransaction(payment);
+  for (const [id, unansweredCents] of unansweredRefundCentsByTransaction(payment)) owedCents -= Math.min(unansweredCents, Math.max(0, (owedOn.get(id) ?? 0) - heldOn(id)));
   return { superseded, byTransaction, owedHeldCents, ...(owedCents > owedHeldCents ? { owedCents } : {}) };
 }
 

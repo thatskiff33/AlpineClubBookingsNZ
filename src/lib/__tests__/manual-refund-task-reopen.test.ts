@@ -322,7 +322,7 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
     expect(written).not.toHaveProperty("note");
   });
 
-  it("MUTATION: sets its credit notes against it again, after a won claim only (ALP-1230, INV-PAY-195)", async () => {
+  it("MUTATION: sets its credit notes against it again, after a won claim only (ALP-1230, INV-PAY-196)", async () => {
     const { setNotesAgainstReopenedHandBack } = await import("@/lib/xero-inbound/uncounted-note-refunds");
     mocks.findUnique.mockResolvedValue({ ...DISMISSED_BY_OFFICER, paymentId: "payment-1" });
     await reopen();

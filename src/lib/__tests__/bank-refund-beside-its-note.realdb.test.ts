@@ -1,7 +1,7 @@
 /**
  * Real-PostgreSQL proofs that a bank transfer gives back no more than was paid
  * where one refund is known only from its Xero credit note and another only from
- * the app (ALP-1230, `INV-PAY-195`), through the REAL edits, the REAL close of a
+ * the app (ALP-1230, `INV-PAY-196`), through the REAL edits, the REAL close of a
  * refund task, the REAL note worker and credit-note sync, the REAL cancel and
  * the REAL refund request route.
  *
@@ -203,7 +203,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     });
   });
 
-  it.each(["APPROVED", "REJECTED"] as const)("recounts a high total before cancel: 50 NZD card, 130 note, 200 edit, 20 now (%s)", async (status) => {
+  it.each(["APPROVED", "REJECTED"] as const)("MUTATION: a total an edit left too high is recounted by the cancel and its preview: 50 dollars back by card, a note for 130, 200 on the list, so 20 is paid and 130 held (%s)", async (status) => {
     const { paymentId } = b;
     await prisma.paymentTransaction.update({ where: { id: `${b.id}-txn` }, data: { amountCents: 20_000 } });
     const card = await prisma.paymentTransaction.create({ data: { paymentId, kind: "ADDITIONAL", source: "STRIPE", status: "PARTIALLY_REFUNDED", stripePaymentIntentId: `pi_${b.id}`, amountCents: 20_000, refundedAmountCents: 5_000 } });
@@ -212,6 +212,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     await b.typedNote(13_000);
     await b.cutNight();
     expect(await b.given()).toMatchObject({ toPay: [20_000] });
+    expect(await b.cancelPreview()).toMatchObject({ refundAmountCents: 2_000, heldForCheckCents: 13_000 });
     expect((await b.cancel()).status).toBe(200);
     expect(await b.requests()).toEqual([HELD(13_000)]);
     expect(await b.given()).toMatchObject({ credit: [2_000] });
@@ -221,6 +222,38 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     await b.payOpenTask("edit");
     if (status === "APPROVED") await b.payOpenTask("cancel");
     expect((await b.shown()).refunded).toBe(40_000);
+  });
+
+  it("MUTATION: a hold is answered for what is left of it once Stripe fails an older card refund: $70 held, $50 owed by card again, $20 paid", async () => {
+    const { paymentId } = b;
+    await prisma.paymentTransaction.update({ where: { id: `${b.id}-txn` }, data: { amountCents: 20_000 } });
+    const card = await prisma.paymentTransaction.create({ data: { paymentId, kind: "ADDITIONAL", source: "STRIPE", status: "PARTIALLY_REFUNDED", stripePaymentIntentId: `pi_${b.id}`, amountCents: 20_000, refundedAmountCents: 7_000 } });
+    const [failing] = await Promise.all([5_000, 2_000].map((amountCents, nth) => prisma.paymentRefund.create({ data: { paymentId, paymentTransactionId: card.id, stripeRefundId: `re_${b.id}_${nth}`, amountCents, currency: "nzd", status: "succeeded", createdAt: new Date("2026-06-20T00:00:00.000Z") } })));
+    await prisma.payment.update({ where: { id: paymentId }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 7_000 } });
+    // The $50's own note, as the app raised it.
+    await prisma.xeroSyncOperation.create({ data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${b.id}-card-note`, correlationKey: `payment-credit-note:${paymentId}:5000:cardrefund:${failing!.stripeRefundId}`, requestPayload: { queueType: "REFUND_CREDIT_NOTE", paymentId, refundAmountCents: 5_000, watermarkCents: 0, cardRefundId: failing!.stripeRefundId } } });
+    await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${b.id}-card-note`, role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 5_000, status: "AUTHORISED", total: 50, perDelta: true } } });
+    // $330 by the typed note leaves $70, which it may also be the paperwork for: all an edit could pay is held.
+    await b.typedNote(33_000);
+    await b.cutNight();
+    expect(await b.given()).toMatchObject({ toPay: [] });
+    expect(await b.requests()).toEqual([HELD(7_000)]);
+
+    // Stripe fails the $50: it comes off its charge, and a card refund owes it again.
+    await prisma.paymentRefund.update({ where: { id: failing!.id }, data: { status: "failed" } });
+    await prisma.paymentTransaction.update({ where: { id: card.id }, data: { refundedAmountCents: 2_000 } });
+    await prisma.paymentRecoveryOperation.create({ data: { type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", bookingId: b.id, paymentId, paymentIntentId: `pi_${b.id}`, amountCents: 5_000, allocationPlan: [{ paymentTransactionId: card.id, amountCents: 5_000 }], idempotencyKey: `card_refund_failed_later_${failing!.stripeRefundId}`, attempts: 1 } });
+    const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+    await reconcilePaymentAggregates({ paymentId });
+
+    expect(await b.heldOnThePage()).toEqual({ heldCents: 7_000, payableCents: 2_000, stripeRefundToAnswer: false });
+    const whole = await b.answer({ status: "APPROVED", approvedAmountCents: 7_000 });
+    expect(whole).toMatchObject({ http: 409, error: expect.stringContaining("The amount on hold is now $20.00") });
+    expect(await b.answer({ status: "APPROVED", approvedAmountCents: 2_000 })).toEqual({ http: 200, error: undefined });
+    // The $330 the note records, the card's $20 among it, $50 owed by card again and this $20: $400.
+    expect(await b.given()).toEqual({ paid: [], toPay: [2_000], credit: [] });
+    const { readOpenCardRefundDebt } = await import("@/lib/card-plan-held-back");
+    expect(33_000 + (await readOpenCardRefundDebt(prisma, paymentId)).cardRefundOwedCents + 2_000).toBe(40_000);
   });
 
   describe("a $200 note typed in after a $200 refund", () => {

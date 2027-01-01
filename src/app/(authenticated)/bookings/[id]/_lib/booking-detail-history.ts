@@ -128,7 +128,7 @@ export async function loadBookingDetailHistory({
       facts: read,
       // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
       cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
-      // ALP-1230 (`INV-PAY-195`): where the refund on hold stands, its refund task included.
+      // ALP-1230 (`INV-PAY-196`): where the refund on hold stands, its refund task included.
       heldRefund: cancelled ? await readHeldRefundState(tx, booking.id) : undefined,
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.

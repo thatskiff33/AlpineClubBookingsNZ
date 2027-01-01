@@ -337,20 +337,39 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
     expect(cardPlanHeldBack({ superseded: held.superseded, payment, charges: [chargeB, short], planningOperationId: "op-2" })).not.toHaveProperty("owedCents");
   });
 
-  it("matches main's per-charge reserve for card-only cancellations and edits, before and after either officer answer", () => {
-    for (const first of [10_000, 20_000, 23_457]) for (const debt of [first, first - 2_000, 3_333]) for (const hand of [1, 2_001, debt - 1, debt, first]) {
-      const charges = [charge("first", first, 0, hand), charge("other", 40_000, 5)];
-      for (const answer of ["waiting", "repaid", "none"]) {
-        const payment = {
-          ...owedPayment([owing("op", "first", debt)], first + 40_000), source: "STRIPE" as const, refundedAmountCents: hand,
-          refunds: [{ stripeRefundId: "re_hand", paymentTransactionId: "first", amountCents: hand, status: "succeeded", createdAt: new Date(at.getTime() + 900_000), stripeCreatedAt: null }],
-          dashboardRefundAnswers: [{ stripeRefundId: "re_hand", answered: answer !== "waiting", source: answer === "waiting" ? "automatic" as const : "officer" as const, paymentRecoveryOperationId: answer === "repaid" ? "op" : null, sliceIndex: null }],
-        };
-        const main = cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment, charges });
-        const held = cardPlanHeldBack({ superseded: NO_SUPERSEDED_HELD_BACK, payment, charges });
-        expect(cardPlanHeldBackCents(held)).toBe([...main.values()].reduce((sum, cents) => sum + cents, 0));
+  /** A debt on the first charge, and a refund made by hand in Stripe since, before and after an officer answers for it. */
+  const byHand = (source: "STRIPE" | "INTERNET_BANKING", { first, debt, hand, answer }: { first: number; debt: number; hand: number; answer: "waiting" | "repaid" | "paid none" }) => {
+    const left = answer === "repaid" && hand < debt ? [{ paymentTransactionId: "first", amountCents: debt - hand }] : [];
+    const plan = answer === "repaid" ? [{ paymentTransactionId: "first", amountCents: Math.min(hand, debt), madeRefundId: "re_hand" }, ...left] : [{ paymentTransactionId: "first", amountCents: debt }];
+    const payment = {
+      ...owedPayment([{ ...owing("op", "first", debt), allocationPlan: plan }], first + 40_000), source, refundedAmountCents: hand,
+      refunds: [{ stripeRefundId: "re_hand", paymentTransactionId: "first", amountCents: hand, status: "succeeded", createdAt: new Date(at.getTime() + 900_000), stripeCreatedAt: null }],
+      dashboardRefundAnswers: [{ stripeRefundId: "re_hand", answered: answer !== "waiting", source: answer === "waiting" ? "automatic" as const : "officer" as const, paymentRecoveryOperationId: answer === "repaid" ? "op" : null, sliceIndex: answer === "repaid" ? 0 : null }],
+    };
+    const charges = [charge("first", first, 0, hand), charge("other", 40_000, 5)];
+    const mainCents = [...cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment, charges }).values()].reduce((sum, cents) => sum + cents, 0);
+    return { mainCents, cents: cardPlanHeldBackCents(cardPlanHeldBack({ superseded: NO_SUPERSEDED_HELD_BACK, payment, charges })) };
+  };
+
+  it("MUTATION (ALP-1230): over generated debts and hand-made refunds, a card-only booking never has more set aside than main sets aside, before or after either answer", () => {
+    let compared = 0;
+    for (const first of [10_000, 20_000, 23_457]) for (const debt of [first, first - 2_000, 3_333]) for (const hand of [1, 2_001, 5_000, debt - 1, debt, first]) {
+      for (const answer of ["waiting", "repaid", "paid none"] as const) {
+        const { cents, mainCents } = byHand("STRIPE", { first, debt, hand, answer });
+        expect(cents, JSON.stringify({ first, debt, hand, answer })).toBe(mainCents);
+        // A booking also paid by bank has no more set aside either, while nobody has answered.
+        if (answer === "waiting") expect(byHand("INTERNET_BANKING", { first, debt, hand, answer }).cents).toBe(mainCents);
+        compared += 1;
       }
     }
+    expect(compared).toBe(162);
+  });
+
+  it("MUTATION (ALP-1230): what a hand-made refund nobody has answered for may have paid is not set aside again; answered 'paid none', the debt is whole", () => {
+    // $200 owed out of a $200 charge, $150 of it refunded by hand: $50 is there to send.
+    expect(byHand("INTERNET_BANKING", { first: 20_000, debt: 20_000, hand: 15_000, answer: "waiting" }).cents).toBe(5_000);
+    expect(byHand("INTERNET_BANKING", { first: 20_000, debt: 20_000, hand: 15_000, answer: "repaid" }).cents).toBe(5_000);
+    expect(byHand("INTERNET_BANKING", { first: 20_000, debt: 20_000, hand: 15_000, answer: "paid none" }).cents).toBe(20_000);
   });
 
   it("a payment that is not there holds the superseded hold-back alone", () => {

@@ -15,7 +15,7 @@ import {
 } from "@/lib/edit-quoted-figures";
 
 /** What the preview also asks of the same edit (ALP-1230), beside its figures. */
-export { editRefundPartlyHeld } from "@/lib/held-edit-refund";
+export { editRefundHeldCents } from "@/lib/held-edit-refund";
 
 type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0];
 

@@ -672,7 +672,7 @@ const chargeRefundedCents = async (id: string) => (await prisma.paymentTransacti
       expect(await audited()).toEqual([]);
     });
 
-    // ALP-1230 (`INV-PAY-195`): $300 paid less the $100 correction leaves $200, whatever the price. Before, the cancel
+    // ALP-1230 (`INV-PAY-196`): $300 paid less the $100 correction leaves $200, whatever the price. Before, the cancel
     // credited the whole price here ($250, $280 and $300, or $125 at 50%): $50, $80, $100 and $25 too much.
     it.each([
       { policy: "100%", price: 25_000, credited: 20_000, cancel: expectCancelCredits },

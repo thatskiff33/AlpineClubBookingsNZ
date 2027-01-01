@@ -1,6 +1,6 @@
 /**
  * The bookings and the REAL doors of `bank-refund-beside-its-note.realdb.test.ts`
- * (ALP-1230, `INV-PAY-195`): a $400 bank transfer, its edits, the treasurer's
+ * (ALP-1230, `INV-PAY-196`): a $400 bank transfer, its edits, the treasurer's
  * close, a note typed into Xero, the note worker, the cancel and the officer's
  * answer. No provider is called: Xero and Stripe are the shared fakes.
  */
@@ -214,6 +214,34 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         } finally {
           policy.mockRestore();
         }
+      },
+
+      /** What the member is shown before cancelling, through the real route, at 100%. */
+      async cancelPreview() {
+        const { raceSession } = await import("./race-session-double");
+        const { NextRequest } = await import("next/server");
+        const cancellation = await import("@/lib/cancellation");
+        const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100, fixedFeeCents: 0, creditFixedFeeCents: 0 }] as never);
+        await db.member.update({ where: { id: names.memberId }, data: { canLogin: true } });
+        raceSession.current = { user: { id: names.memberId, role: "USER" } } as never;
+        try {
+          const { GET } = await import("@/app/api/bookings/[id]/cancel-preview/route");
+          return (await (await GET(new NextRequest(`http://localhost/api/bookings/${id}/cancel-preview`), { params: Promise.resolve({ id }) })).json()) as Record<string, unknown>;
+        } finally {
+          policy.mockRestore();
+        }
+      },
+
+      /** The held request as the officers' page is given it, and what its "Same refund" button would pay. */
+      async heldOnThePage() {
+        const { raceSession } = await import("./race-session-double");
+        const { NextRequest } = await import("next/server");
+        const { heldRefundPayableCents } = await import("@/lib/held-refund-request");
+        const { GET } = await import("@/app/api/admin/refund-requests/route");
+        raceSession.current = { user: { id: names.officerId, role: "ADMIN" } } as never;
+        const { data } = (await (await GET(new NextRequest("http://localhost/api/admin/refund-requests?status=PENDING&pageSize=100"))).json()) as { data: Array<{ bookingId: string; requestedAmountCents: number; stripeRefundToAnswer: boolean; booking: { appealCeilingCents: number } }> };
+        const { requestedAmountCents: heldCents, stripeRefundToAnswer, booking } = data.find((one) => one.bookingId === id)!;
+        return { heldCents, payableCents: heldRefundPayableCents(heldCents, booking.appealCeilingCents), stripeRefundToAnswer };
       },
 
       /** The officer's answer through the real route. A decline is of the amount the page shows when it is pressed. */

@@ -607,7 +607,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       });
     }
 
-    describe("a refund the app held (ALP-1230, INV-PAY-195)", () => {
+    describe("a refund the app held (ALP-1230, INV-PAY-196)", () => {
       const HELD_ID = "held_booking_1_1";
       const answer = (body: object) => PUT(
         new NextRequest(`http://localhost/api/admin/refund-requests/${HELD_ID}`, { method: "PUT", headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify(body) }),
@@ -635,6 +635,18 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       it("MUTATION: any amount but the one held is refused before the claim", async () => {
         expect((await answer({ status: "APPROVED", approvedAmountCents: 1000 })).status).toBe(409);
         expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: once another refund has left only $20 of it, $20 is what can be approved, and the whole is refused with that amount", async () => {
+        paidBy("INTERNET_BANKING");
+        mocks.paymentFindUnique.mockResolvedValue({ id: "payment_1", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 10000, refundedAmountCents: 8000, recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] });
+        const whole = await answer({ status: "APPROVED", approvedAmountCents: 2500 });
+        expect(whole.status).toBe(409);
+        expect((await whole.json()).error).toContain("The amount on hold is now $20.00");
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+        mocks.manualRefundTaskFindUniqueOrThrow.mockResolvedValueOnce({ id: "hand-back-1", amountCents: 2000 });
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 2000 })).status).toBe(200);
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2000, answer: "still_owed" }), expect.anything());
       });
 
       it("MUTATION: declined for the amount the officer was shown, which the member is told", async () => {

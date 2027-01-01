@@ -120,7 +120,7 @@ export const REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE =
   "Part of this payment is still owed as a card refund, and other refunds are already promised back by hand. Check the booking's payments, settle or dismiss those refund tasks, or confirm a smaller amount.";
 
 /**
- * ALP-1230 (`INV-PAY-195`): the same cap, when only a credit note in Xero lowers it below the amount. The note may
+ * ALP-1230 (`INV-PAY-196`): the same cap, when only a credit note in Xero lowers it below the amount. The note may
  * already have given this money back, so the officer settles what it is first.
  */
 export const REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE =

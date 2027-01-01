@@ -9,6 +9,7 @@ import { OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT, refundAppealCeilingParts } fr
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
+import { waitsForStripeRefundAnswer } from "@/lib/held-refund-approval";
 import { isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { readHeldRequestNotes } from "@/lib/xero-inbound/unproved-note-refund";
@@ -128,8 +129,8 @@ export async function GET(req: NextRequest) {
       const request = {
         ...listed,
         ...outcomes.get(listed.id),
-        // ALP-1230 (`INV-PAY-195`): the credit notes a held request asks about, and which Xero has voided since.
-        ...(isHeldRefundRequestId(listed.id) ? { heldRefund: await readHeldRequestNotes(prisma, { bookingId: listed.bookingId, refundRequestId: listed.id }) } : {}),
+        // ALP-1230 (`INV-PAY-196`): the credit notes a held request asks about, and which Xero has voided since.
+        ...(isHeldRefundRequestId(listed.id) ? { heldRefund: await readHeldRequestNotes(prisma, { bookingId: listed.bookingId, refundRequestId: listed.id }), stripeRefundToAnswer: waitsForStripeRefundAnswer(loadedPayment) } : {}),
         booking: {
           ...bookingRest,
           payment: screenPayment,

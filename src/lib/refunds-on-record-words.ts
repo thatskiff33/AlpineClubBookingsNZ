@@ -1,5 +1,5 @@
 /**
- * WHAT AN OFFICER COMPARES WITH THE BANK (ALP-1230, `INV-PAY-195`): every
+ * WHAT AN OFFICER COMPARES WITH THE BANK (ALP-1230, `INV-PAY-196`): every
  * refund the app has on record for a payment, and the one question about them.
  *
  * Counting refunds at the bank answers it wrongly both ways. A note may be the

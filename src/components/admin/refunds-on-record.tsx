@@ -2,7 +2,7 @@
 
 /**
  * The refunds an officer compares with the bank, and the one question about
- * them (ALP-1230, `INV-PAY-195`): on a refund on hold, and on a refund task that
+ * them (ALP-1230, `INV-PAY-196`): on a refund on hold, and on a refund task that
  * carries the check. The words are `refunds-on-record-words.ts`.
  */
 import { useClubTime } from "@/components/club-time-provider"

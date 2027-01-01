@@ -1,5 +1,5 @@
 /**
- * The refunds an officer compares with the bank (ALP-1230, `INV-PAY-195`), on a
+ * The refunds an officer compares with the bank (ALP-1230, `INV-PAY-196`), on a
  * fake store: how each went, and what is never listed as one. The real doors
  * run in `bank-refund-beside-its-note.realdb.test.ts`, and an invoice
  * correction in `recounted-refunded-total.realdb.test.ts`.

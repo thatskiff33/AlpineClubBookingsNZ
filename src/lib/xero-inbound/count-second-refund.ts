@@ -1,5 +1,5 @@
 /**
- * AN OFFICER SAID A CREDIT NOTE WAS A SECOND REFUND (ALP-1230, `INV-PAY-195`):
+ * AN OFFICER SAID A CREDIT NOTE WAS A SECOND REFUND (ALP-1230, `INV-PAY-196`):
  * its cents have gone back, so they are counted, once, whichever way it was
  * asked: a held request declined, or a task that carried the check dismissed as
  * raised in error. That task can be for more than the note, so what a second

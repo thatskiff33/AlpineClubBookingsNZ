@@ -20,7 +20,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { RefundAppealHeaderActions } from "./_appeal-header-actions"
 import { HeldRefundCard, heldRefundConfirmation, type HeldRefundQuestion } from "./_held-refund-card"
-import { HELD_REFUND_SECOND_LABEL, isHeldRefundRequestId } from "@/lib/held-refund-request"
+import { HELD_REFUND_SECOND_LABEL, heldRefundPayableCents, isHeldRefundRequestId } from "@/lib/held-refund-request"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -93,6 +93,7 @@ interface RefundRequestData extends Partial<ApprovedAppealOutcome> {
   approvedAmountCents: number | null
   reviewedAt: string | null
   createdAt: string
+  stripeRefundToAnswer?: boolean
   heldRefund?: HeldRefundQuestion | null // ALP-1230: the app's own request, and the credit notes it asks about
   booking: {
     id: string
@@ -236,7 +237,7 @@ export default function RefundRequestsPage() {
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false)
   const approvedAmountCents = parseDecimalDollarsToCents(approvedAmount)
   const rejectingAppeal = notifyChoice?.status === "REJECTED"
-  // ALP-1230 (`INV-PAY-195`): a refund the app held has its own answers and words, never an appeal's.
+  // ALP-1230 (`INV-PAY-196`): a refund the app held has its own answers and words, never an appeal's.
   const heldWords = notifyChoice?.heldAmountCents !== undefined
     ? heldRefundConfirmation(notifyChoice.status, formatCents(notifyChoice.heldAmountCents, format))
     : null
@@ -580,7 +581,7 @@ export default function RefundRequestsPage() {
                 const isReviewing = reviewingRefundId === req.id
                 if (isHeldRefundRequestId(req.id)) {
                   return <HeldRefundCard key={req.id} req={req} format={format} answerButton={(status, label, variant) => (
-                    <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} size="sm" variant={variant} disabled={processingRefund} onClick={() => startRefundNotifyChoice(req.id, status, req.requestedAmountCents ?? 0)}>{label}</ViewOnlyActionButton>
+                    <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} size="sm" variant={variant} disabled={processingRefund} onClick={() => startRefundNotifyChoice(req.id, status, status === "APPROVED" ? heldRefundPayableCents(req.requestedAmountCents ?? 0, req.booking.appealCeilingCents) : req.requestedAmountCents ?? 0)}>{label}</ViewOnlyActionButton>
                   )} />
                 }
 

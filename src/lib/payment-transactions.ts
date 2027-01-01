@@ -1025,7 +1025,7 @@ export async function recordStripeRefundsAgainstTransaction({
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
-    // ALP-1230 (`INV-PAY-195`): the count above could not know of that failure yet, and still took the refund's own note
+    // ALP-1230 (`INV-PAY-196`): the count above could not know of that failure yet, and still took the refund's own note
     // for a refund. Counted again now it is on record, or a cancel straight after would keep money that never went back.
     if (failedLater.length > 0) payment = await reconcilePaymentAggregates({ paymentId, store: db });
     // `INV-PAY-190`: that can hand what the failed refund paid to another an officer named, so the journal of that one's answer follows here, not in Stripe's next delivery.

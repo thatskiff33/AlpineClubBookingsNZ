@@ -1,7 +1,7 @@
 /**
  * What a payment has promised back by hand and not yet sent (`INV-PAY-117`), in
  * a leaf of its own: `edit-refund-hand-back.ts` sizes its caps past the refunds
- * a credit note may record (ALP-1230, `INV-PAY-195`), and that reading needs
+ * a credit note may record (ALP-1230, `INV-PAY-196`), and that reading needs
  * this figure, so the two would import each other.
  */
 import type { PrismaClient } from "@prisma/client";

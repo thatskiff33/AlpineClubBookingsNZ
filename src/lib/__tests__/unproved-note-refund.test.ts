@@ -1,7 +1,7 @@
 /**
  * What is held while an officer says which refund a credit note is for, the
  * request that holds it, and what a decline puts on the payment (ALP-1230,
- * `INV-PAY-195`), on a fake transaction. PostgreSQL:
+ * `INV-PAY-196`), on a fake transaction. PostgreSQL:
  * `bank-refund-beside-its-note.realdb.test.ts`, which the money coverage job skips.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,7 +51,7 @@ beforeEach(() => {
   marker = { id: "marker-1", snapshot: { kind: "bank_refund_held", paymentId: "payment-1", refundRequestId: "held_booking-1_1", cents: 10_000, owedIfSecondCents: null, notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null }] } };
   m.beside.mockResolvedValue({ rowsCents: 20_000, provedCents: 0, unclear: [NOTE], refundRaisedAt: new Date("2026-06-10T00:00:00.000Z") });
   m.unnamed.mockResolvedValue({ unnamed: [{ linkedNoteId: "note-1", number: "CN-1", cents: 20_000, since: null }] });
-  m.uncounted.mockResolvedValue({ cents: 0, storedCents: 0, rowsCents: 0 });
+  m.uncounted.mockResolvedValue({ cents: 0, overCents: 0, storedCents: 0, rowsCents: 0 });
   m.ceiling.mockResolvedValue({ ceilingCents: 20_000 });
   writes.raise.mockResolvedValue({ count: 1 });
 });
@@ -61,6 +61,8 @@ describe("how much is held", () => {
     await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 20_000, memberId: "member-1" });
     payment.refundedAmountCents = 35_000;
     await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ heldCents: 5_000 });
+    // A cancel being previewed will first take $80 off that total, so there is more to doubt.
+    await expect(readHeldBankRefund(tx, payment as never, { overcountedCents: 8_000 })).resolves.toMatchObject({ heldCents: 13_000 });
   });
 
   it("MUTATION: less what an open task about the same note would not owe either, as the caller nets that task whole", async () => {
@@ -106,7 +108,7 @@ it("MUTATION: what the notes show that the stored total has not caught up with i
   m.uncounted.mockResolvedValue({ cents: 5_000, storedCents: 21_000, rowsCents: 19_000 });
   await expect(readHeldBankRefund(tx, payment as never)).resolves.toMatchObject({ spokenForCents: 5_000, heldCents: 5_000, uncountedCents: 5_000, asRead: { storedCents: 21_000, rowsCents: 19_000 } });
   payment.refundedAmountCents = 25_000;
-  m.uncounted.mockResolvedValue({ cents: 0, storedCents: 0, rowsCents: 0 });
+  m.uncounted.mockResolvedValue({ cents: 0, overCents: 0, storedCents: 0, rowsCents: 0 });
   await expect(readHeldBankRefund(tx, payment as never)).resolves.toBeNull();
 });
 

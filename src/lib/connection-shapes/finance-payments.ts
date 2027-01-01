@@ -447,6 +447,8 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
       notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null; stillInXero: boolean }>;
       onRecord: RefundOnRecord[];
     } | null;
+    /** ALP-1230: a Stripe refund nobody has answered for decides how much of the held refund is left. */
+    stripeRefundToAnswer: boolean;
     member: { id: string; firstName: string; lastName: string };
     booking: {
       id: string;
@@ -502,6 +504,7 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
       notes: { creditNoteId: true, creditNoteNumber: true, cents: true, recordedAt: true, stillInXero: true },
       onRecord: { cents: true, at: true, how: true, creditNoteNumber: true },
     },
+    stripeRefundToAnswer: true,
     member: { id: true, firstName: true, lastName: true },
     booking: {
       id: true,

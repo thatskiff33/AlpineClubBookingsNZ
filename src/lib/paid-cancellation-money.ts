@@ -191,7 +191,7 @@ export function paidCancellationMoney({
 }
 
 /**
- * ALP-1230 (`INV-PAY-195`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
+ * ALP-1230 (`INV-PAY-196`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
  * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
  * alone, and the split is `splitHeldRefund`'s. Everything else - the fee, the applied-credit slice, the
  * base - is the first answer's: what is held is still this refund's, so it must

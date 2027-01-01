@@ -174,7 +174,7 @@ export async function lowerReopenedHandBackObligation(tx: Db, context: BookingJo
 }
 
 /**
- * ALP-1230 (`INV-PAY-195`): which of these hand-backs an officer recorded as paid in cash, from the live R14 of each
+ * ALP-1230 (`INV-PAY-196`): which of these hand-backs an officer recorded as paid in cash, from the live R14 of each
  * (`postHandBackPayment`). BANK is no such record: it is also what a plain "Mark paid back" posts, which asks nothing.
  */
 export async function readHandBacksPaidInCash(db: Db, taskIds: readonly string[]): Promise<Set<string>> {

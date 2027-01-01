@@ -149,7 +149,7 @@ export type GuestAcceptanceReprice =
        */
       organiserChildRefund: { amountCents: number } | null;
       accountCreditAmountCents: number;
-      /** ALP-1230 (`INV-PAY-195`): on hold while an officer checks a credit note. */
+      /** ALP-1230 (`INV-PAY-196`): on hold while an officer checks a credit note. */
       heldForCheckCents: number;
       refundCheckRaised: boolean;
       xeroRefundAmountCents: number;

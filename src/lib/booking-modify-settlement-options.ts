@@ -167,7 +167,7 @@ export async function editReductionRefundsToCard(
  * a refund recorded in between is then counted twice, never missed, and the one cash figure every arm (card,
  * credit, hand-back) is sized on can only err low. The quote reads it lock-free (`advice`).
  *
- * ALP-1230 (`INV-PAY-195`): nor the bank transfer money held while an officer says which refund a credit note is for.
+ * ALP-1230 (`INV-PAY-196`): nor the bank transfer money held while an officer says which refund a credit note is for.
  * The edit files that part as a request where it settles (`holdEditRefund`, `applyPaymentAdjustments`).
  */
 export async function refundableCashForModification(

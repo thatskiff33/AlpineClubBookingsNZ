@@ -35,7 +35,7 @@ export function organiserCardRefundPendingSentence(amount: string): string {
 }
 
 /**
- * ALP-1230 (`INV-PAY-195`): a bank transfer refund held while an officer says
+ * ALP-1230 (`INV-PAY-196`): a bank transfer refund held while an officer says
  * whether a Xero credit note is for a refund already made. ONE sentence for the
  * cancel dialog and its answer, the cancelled and edited emails, the booking
  * page and the AI app. Never beside "refunded in full" or "no refund applies".
@@ -287,7 +287,7 @@ export function bookingCancelledRefundSentence(
   amount: string,
   refundMethod: BookingCancelledRefundMethod,
   shortfall?: OwnCardShortfallParts,
-  /** ALP-1230 (`INV-PAY-195`): the amount on hold, or null: said beside a refund, and never beside "no refund". */
+  /** ALP-1230 (`INV-PAY-196`): the amount on hold, or null: said beside a refund, and never beside "no refund". */
   heldAmount: string | null = null,
 ): string {
   if (heldAmount !== null) {

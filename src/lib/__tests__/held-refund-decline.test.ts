@@ -1,6 +1,6 @@
 /**
  * An officer's "second refund" on a refund the app held (ALP-1230,
- * `INV-PAY-195`), on a fake transaction: it answers only the amount they were
+ * `INV-PAY-196`), on a fake transaction: it answers only the amount they were
  * shown, and counts the note only with a won claim. PostgreSQL:
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */

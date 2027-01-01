@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * A refund the app put on hold, on Refunds & Credits (ALP-1230, `INV-PAY-195`):
+ * A refund the app put on hold, on Refunds & Credits (ALP-1230, `INV-PAY-196`):
  * the credit note and both dates, the two answers, each confirmed first, what
  * each sends, and never the member's "appeal".
  */
@@ -56,13 +56,27 @@ it("says what to check: the credit note, when it came, and when the earlier refu
   expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
 });
 
-it("warns when a failed card refund leaves only $20 of a $70 hold payable", async () => {
+it("MUTATION: once a failed card refund leaves only $20 of a $70 hold, says so, and $20 is what 'Same refund' pays", async () => {
   rows[0]!.requestedAmountCents = 7_000;
   rows[0]!.booking.appealCeilingCents = 2_000;
-  rows[0]!.booking.appealCardRefundOwedCents = 5_000;
   render(<RefundRequestsPage />);
-  expect(await screen.findByText(/Only \$20.00 of the \$70.00 on hold/)).toBeInTheDocument();
+  expect(await screen.findByText(/Only \$20\.00 of the \$70\.00 on hold can be refunded now: another refund on this booking has changed/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Same refund: pay $20.00" }));
+  expect(await screen.findByText("Pay $20.00?")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Pay without emailing" }));
+  await waitFor(() => expect(sent).toMatchObject([{ body: { status: "APPROVED", approvedAmountCents: 2_000 } }]));
+});
+
+it.each([
+  ["a Stripe refund nobody has answered for decides how much is left", 2_000, true, /Only \$20\.00 of the \$70\.00.*Answer it in Stuck States/],
+  ["nothing is left", 0, false, /None of the \$70\.00 on hold can be refunded now/],
+])("MUTATION: offers no payment while %s", async (_why, ceilingCents, stripeRefundToAnswer, words) => {
+  rows = [{ ...held(), requestedAmountCents: 7_000, stripeRefundToAnswer } as never];
+  rows[0]!.booking.appealCeilingCents = ceilingCents;
+  render(<RefundRequestsPage />);
+  expect(await screen.findByText(words)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Same refund/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Second refund/ })).toBeInTheDocument();
 });
 
 it("MUTATION: lists the refunds on record, what to do with one not yet paid, and asks the one question", async () => {

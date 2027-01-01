@@ -1,6 +1,6 @@
 /**
  * The cancel's money, and its preview, with part of the refund on hold
- * (ALP-1230, `INV-PAY-195`): the held part is exactly what the policy would have
+ * (ALP-1230, `INV-PAY-196`): the held part is exactly what the policy would have
  * paid of it, and the fee and the applied credit are the whole refund's.
  */
 import { describe, expect, it, vi } from "vitest";

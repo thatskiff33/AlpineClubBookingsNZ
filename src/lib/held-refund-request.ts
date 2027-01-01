@@ -1,5 +1,5 @@
 /**
- * A REFUND REQUEST THE APP MADE ITSELF (ALP-1230, `INV-PAY-195`): money held
+ * A REFUND REQUEST THE APP MADE ITSELF (ALP-1230, `INV-PAY-196`): money held
  * back because a Xero credit note may be the paperwork for a refund already on
  * record, or a second one, until an officer says which. It is never the
  * member's appeal, so every page, timeline and email that words a refund
@@ -41,7 +41,7 @@ export const heldRefundSameLabel = (amount: string): string => `Same refund: pay
 export const HELD_REFUND_SECOND_LABEL = "Second refund: pay nothing";
 
 /**
- * A REFUND WITH PART OF IT ON HOLD (ALP-1230, `INV-PAY-195`), split one way for the cancel, its preview and an edit
+ * A REFUND WITH PART OF IT ON HOLD (ALP-1230, `INV-PAY-196`), split one way for the cancel, its preview and an edit
  * (`INV-SSOT-001`). `refundLeavingAlone` is the caller's own refund with that much of the cash left alone, asked once
  * with only what is already gone or promised and once with everything in doubt, so what is newly held is exactly what
  * the policy would have paid of the doubted cash. Where an officer's task pays, nothing is held.
@@ -55,6 +55,16 @@ export function splitHeldRefund(
   const holds = held !== null && held.heldCents > held.spokenForCents;
   return { wholeCents, owedIfSecondCents, newlyHeldCents: holds ? wholeCents - owedIfSecondCents : 0 };
 }
+
+/**
+ * What "the same refund" pays now: what is on hold, or what the payment can still give back where another refund has taken
+ * some of it since (a card refund Stripe failed later is owed again). One figure for the page and the approval.
+ */
+export const heldRefundPayableCents = (heldCents: number, ceilingCents: number): number => Math.max(0, Math.min(heldCents, ceilingCents));
+
+/** Why less than the whole cannot be paid yet: the answer to that Stripe refund decides how much is left. */
+export const HELD_REFUND_WAITS_FOR_STRIPE =
+  "A refund made in Stripe on this booking has not been matched to the card refund it may have paid. Answer it in Stuck States if it is listed there, or wait for the app to match it. That decides how much of this can be refunded.";
 
 /** Why either answer is refused once a later cancel or edit has added to the request. */
 export const heldRefundAmountMovedMessage = (amount: string): string =>

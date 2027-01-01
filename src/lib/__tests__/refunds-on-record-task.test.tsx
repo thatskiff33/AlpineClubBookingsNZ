@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * ALP-1230 (`INV-PAY-195`): where a refund on hold is shown to an officer
+ * ALP-1230 (`INV-PAY-196`): where a refund on hold is shown to an officer
  * outside its own card. A refund task that carries the check lists the refunds
  * the app has on record; the panel after a cancel for a member speaks of the
  * member; and a held refund's task is never called an appeal.

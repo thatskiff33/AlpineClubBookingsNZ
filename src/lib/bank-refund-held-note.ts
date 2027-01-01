@@ -1,5 +1,5 @@
 /**
- * ALP-1230 (`INV-PAY-195`) - the words of the officers' notice that a bank
+ * ALP-1230 (`INV-PAY-196`) - the words of the officers' notice that a bank
  * transfer refund waits on them, shared by its hand-built HTML
  * (`email-templates/admin-bank-refund-held.ts`) and the `{{heldRefundNote}}`
  * token (#2268). Pure: the caller passes the club's formatters.

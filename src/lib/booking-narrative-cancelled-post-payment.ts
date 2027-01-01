@@ -350,7 +350,7 @@ export function buildCancelledPostPaymentNarrative(
   const retainedAmountCents =
     snapshot?.retainedAmountCents ??
     Math.max(paidAmountCents - settledAmountCents, 0);
-  // ALP-1230 (`INV-PAY-195`): money on hold, never in what was retained.
+  // ALP-1230 (`INV-PAY-196`): money on hold, never in what was retained.
   const heldRefund = snapshot?.heldRefund;
 
   const paidOn = club.instantDate(paidEvent.occurredAt);

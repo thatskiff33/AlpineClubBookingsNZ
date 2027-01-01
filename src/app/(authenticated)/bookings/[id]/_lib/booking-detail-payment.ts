@@ -156,7 +156,7 @@ export function resolveBookingDetailPayment({
   const retainedCash = booking.payment
     ? getNetCollectedCashParts({ ...booking.payment, booking })
     : null;
-  // ALP-1230 (`INV-PAY-195`): a refund on hold is neither refunded nor retained until an officer answers.
+  // ALP-1230 (`INV-PAY-196`): a refund on hold is neither refunded nor retained until an officer answers.
   const heldRefund = heldRefundSummary(booking.refundRequests);
   const refundOnHoldCents = heldRefund?.status === "PENDING" ? heldRefund.cents : 0;
   /** An officer reading someone else's booking is never told the money is theirs. */
