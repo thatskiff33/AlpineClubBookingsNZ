@@ -653,7 +653,7 @@ export function BookingApprovalsPanel({
               : "The booking will be approved."
             : notifyChoice?.decision === "REJECTED"
               ? "The booking is declined and cancelled either way, and the member always receives the standard cancellation notice. Choose whether they also receive the review-declined explainer email — your choice is recorded in the audit log."
-              : "The booking is approved either way. Choose whether the member receives the standard review-approved email — your choice is recorded in the audit log."
+              : "The booking is approved either way. Choose whether the member receives the standard review-approved email. Someone with no login gets their payment link in it, so without it they have no way to pay online. Your choice is recorded in the audit log."
         }
         // #2259: with the booking's "No emails" switch on, the review outcome
         // email is withheld whatever is chosen — and so, on the reject path,

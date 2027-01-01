@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   bookingUpdateMany: vi.fn(),
   cancelBooking: vi.fn(),
   sendApprovedEmail: vi.fn(),
+  reasonRequired: vi.fn(() => false),
   sendRejectedEmail: vi.fn(),
   logAudit: vi.fn(),
   releaseBookingPromoRedemptions: vi.fn(),
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 // (`children-need-an-adult.realdb.test.ts`); here nothing is left uncovered.
 vi.mock("@/lib/adult-supervision-card", () => ({
   loadSupervisionDecision: async () => ({
-    card: { key: "nothing-shown", uncoveredNights: [], hostingNights: [], hostingPending: false },
+    card: { key: "nothing-shown", uncoveredNights: [], hostingNights: [], hostingPending: false, reasonRequired: mocks.reasonRequired() },
     evidence: { version: 1, uncovered: [], decided: [] },
   }),
 }));
@@ -163,6 +164,21 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
         data: expect.objectContaining({ adminReviewNotes: null }),
       }),
     );
+  });
+
+  // `INV-HOST-060`: a group join with nights listed.
+  it("asks for the officer's own reason when the card needs one, and writes nothing without it", async () => {
+    mocks.reasonRequired.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "b1", memberId: "m1", adminReviewStatus: "PENDING", status: "AWAITING_REVIEW", memberReviewJustification: "Their aunt is there.",
+      member: { email: "a@b.co", firstName: "A" }, checkIn: new Date(), checkOut: new Date(),
+    });
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+    const refused = await PATCH(makeRequest({ status: "APPROVED", adminNotes: "  ", reviewKey: "nothing-shown" }), { params });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toMatchObject({ error: expect.stringMatching(/stays with no adult. Add admin notes/) });
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect((await PATCH(makeRequest({ status: "APPROVED", adminNotes: "I rang them.", reviewKey: "nothing-shown" }), { params })).status).toBe(200);
   });
 
   it("409s when booking is not pending review", async () => {

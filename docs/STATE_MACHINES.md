@@ -81,6 +81,14 @@ reject, request decline, hold release), never a member self-cancel: the
 member-facing cancel doors read `MEMBER_CANCELLABLE_BOOKING_STATUSES`, which
 excludes it (`INV-MOD-057`, #3497).
 
+### Joining a group with a child's night and no adult (`INV-HOST-060`)
+
+A join whose own party leaves a child a night with no adult is created
+`AWAITING_REVIEW`, whether the joiner signed in or confirmed from an emailed link, in
+place of `PAYMENT_PENDING` or `PENDING`. It holds its beds, has no payment link and is on
+no organiser bill. An officer's approval, always with a written reason while nights are
+listed, moves it to `PAYMENT_PENDING` (a free one is booked); a rejection cancels it.
+
 ### Minimum-stay exception foundation (#2363)
 
 A minimum-stay violation causes **no booking-state transition** in this release.
@@ -380,7 +388,8 @@ no saved card: its beds are already held, and the override would release them
 (ALP-1255). Before the hold deadline's charge, free confirm, payment link or longer hold, the
 job asks whether each child's night has an adult (`INV-HOST-058`). If not, it opens a
 review and the booking stays `PENDING` with its deadline as it was; once an officer
-approves, the next run carries on. A gap never ends the hold, but an ordinary one
+approves, the next run carries on. A group joiner's own payment link asks it as well, and
+opens the same review in place of a payment (`INV-HOST-060`). A gap never ends the hold, but an ordinary one
 keeps no beds while it waits, so a full lodge still can. The override asks the
 officer for a reason instead, on all three of its branches, each under both locks.
 Otherwise the override
@@ -633,7 +642,9 @@ persists `GroupBooking.CANCELLED` first under the settlement lock as its durable
 settlement fence, then performs provider work outside the transaction; a third
 reaper phase therefore re-drives any ORGANISER_PAYS group under a `CANCELLED`
 organiser booking that still has active organiser-settled children after the
-short grace (regardless of the already-fenced group status). The re-drive is
+short grace (regardless of the already-fenced group status). This includes
+`AWAITING_REVIEW`: cancellation releases the beds, ends the wait without an
+officer decision (`INV-MOD-057`) and emails the joiner. The re-drive is
 idempotent because the first run persists the per-child refund plan
 (`{childId: cents}`) on the settlement **before** the Stripe refund and
 **before** the settlement flips to `REFUNDED`/`PARTIALLY_REFUNDED`: a re-drive
@@ -5894,7 +5905,8 @@ An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds 
 (ALP-1385, `booking-review-waiting-notice.ts`): `booking-review-waiting-officers`
 (`admin-booking-review-waiting`, on the "Booking review required" preference). The
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
-records it as its last write; the payload says which, for the wording. Cleared when the
+records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
+payment link that opened a review (`INV-HOST-060`). The payload says which, for the wording. Cleared when the
 booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.

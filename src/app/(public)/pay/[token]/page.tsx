@@ -28,6 +28,7 @@ import {
   internetBankingHeading,
   NarrativeCard,
   PAY_LINK_PAGE_HEADING,
+  openReviewRefusal,
   paymentRecoveryForRefusal,
   type Narrative,
   type PaymentLinkContext,
@@ -130,7 +131,7 @@ export default function PayByLinkPage() {
       if (!res.ok) {
         // The refusals a payer must not answer with another payment (#4300 adds
         // a superseded payment going back), in one table beside the page.
-        const recovery = res.status === 409 ? paymentRecoveryForRefusal(data) : null;
+        const recovery = res.status === 409 ? (paymentRecoveryForRefusal(data) ?? openReviewRefusal(data)) : null;
         if (recovery) {
           setPaymentRecovery(recovery);
           return;

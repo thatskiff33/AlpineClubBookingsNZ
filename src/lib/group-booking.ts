@@ -64,6 +64,23 @@ import {
 } from "@/lib/email";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import {
+  ADULT_SUPERVISION_CONFIRM_REQUIRED,
+  ADULT_SUPERVISION_NIGHTS_COVERED,
+  MEMBER_JOIN_NIGHTS_COVERED,
+  PUBLIC_JOIN_QUESTION,
+} from "@/lib/adult-supervision-question";
+import { recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
+import {
+  assessJoiningParty,
+  memberJoinQuestion,
+  nightsToShowSignUp,
+  parkConfirmedJoinWithGap,
+  placeWaitingJoin,
+  readJoinStanding,
+} from "@/lib/group-join-supervision";
+import type { GroupJoinStanding } from "@/lib/group-join-standing";
+import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
+import {
   HOSTING_COVERAGE_RETRY_CODE,
   HOSTING_COVERAGE_RETRY_MESSAGE,
   isHostingCoverageParticipantRetry,
@@ -76,6 +93,7 @@ import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } f
 import logger from "@/lib/logger";
 import {
   buildGuestCreateData,
+  BookingReviewJustificationRequiredError,
   createConfirmedBooking,
   GroupJoinConflictError,
   type BookingGuestInput as PricedGuestInput,
@@ -168,6 +186,8 @@ export class GroupBookingError extends Error {
    * body would otherwise render no link on this path alone.
    */
   exceptionRequestPath?: string;
+  /** Dates a child has no adult, for a public sign-up: never whose (`INV-HOST-060`). */
+  adultSupervision?: { nights: string[] };
 
   constructor(
     message: string,
@@ -179,6 +199,7 @@ export class GroupBookingError extends Error {
       exceptionReview?: AggregatedPolicyExceptions;
       exceptionRequestPath?: string;
       reasonCodes?: string[];
+      adultSupervision?: { nights: string[] };
     }
   ) {
     super(message);
@@ -190,6 +211,7 @@ export class GroupBookingError extends Error {
     this.exceptionReview = options?.exceptionReview;
     this.reasonCodes = options?.reasonCodes;
     this.exceptionRequestPath = options?.exceptionRequestPath;
+    this.adultSupervision = options?.adultSupervision;
   }
 }
 
@@ -697,6 +719,8 @@ export async function joinGroupBookingAsMember(
     code: string;
     guests: BookingGuestInput[];
     paymentMethod?: BookingPaymentMethod;
+    /** Why a child may stay with no adult; sends the join to an officer (`INV-HOST-060`). */
+    adultSupervisionReason?: string;
   },
   sessionUserId: string,
   sessionRole: string
@@ -1072,6 +1096,27 @@ export async function joinGroupBookingAsMember(
     }
   }
 
+  // The booking-create guest shape. v1 joins use the organiser's dates with no
+  // per-guest night selection, so only the scalar fields carry over.
+  const joiningGuests = guests.map((g) => ({
+    firstName: g.firstName,
+    lastName: g.lastName,
+    ageTier: g.ageTier,
+    isMember: g.isMember,
+    memberId: g.memberId,
+  }));
+  // `INV-HOST-060`: a child's night with no adult needs a reason, and goes to an
+  // officer. Asked after every refusal above, so it says nothing about another member
+  // they would not; whether the lodge has room is the create's to answer, under its lock.
+  const joiningParty = () => assessJoiningParty(groupLodgeId, joiningGuests, { checkIn, checkOut });
+  const supervision = await joiningParty();
+  if (supervision.nights.length > 0 && !input.adultSupervisionReason) {
+    throw memberJoinQuestion(supervision, format);
+  }
+  if (supervision.nights.length === 0 && input.adultSupervisionReason) {
+    throw new GroupBookingError(MEMBER_JOIN_NIGHTS_COVERED, 409, { code: ADULT_SUPERVISION_NIGHTS_COVERED });
+  }
+
   // #4628, #4660: an EACH_PAYS_OWN joiner paying by internet banking binds its
   // charge in the journal inside the create, and a $0 join confirms there; the
   // context is read here, on the join's zone, before the create's transaction
@@ -1104,15 +1149,7 @@ export async function joinGroupBookingAsMember(
     lodgeId: groupLodgeId,
     checkIn,
     checkOut,
-    // Map to the booking-create guest shape. v1 joins use the organiser's dates
-    // with no per-guest night selection, so only the scalar fields carry over.
-    guests: guests.map((g) => ({
-      firstName: g.firstName,
-      lastName: g.lastName,
-      ageTier: g.ageTier,
-      isMember: g.isMember,
-      memberId: g.memberId,
-    })),
+    guests: joiningGuests,
     groupDiscount,
     status: hold.status,
     shouldBePending: hold.shouldBePending,
@@ -1134,8 +1171,13 @@ export async function joinGroupBookingAsMember(
     // #3029 (`INV-MOD-059`): the joiner's guest rows are new, so a linked member
     // is seeded from their current profile. Read here, outside every transaction.
     guestDietarySeeding: await resolveBookingGuestDietarySeeding(),
+    memberReviewJustification: input.adultSupervisionReason,
     });
   } catch (err) {
+    // The create judges again: the lodge's choice changed since the question above.
+    if (err instanceof BookingReviewJustificationRequiredError) {
+      throw memberJoinQuestion(await joiningParty(), format);
+    }
     if (isHostingCoverageParticipantRetry(err)) {
       throw new GroupBookingError(HOSTING_COVERAGE_RETRY_MESSAGE, 409, {
         code: HOSTING_COVERAGE_RETRY_CODE,
@@ -1215,6 +1257,8 @@ export interface NonMemberJoinRequestInput {
   contactEmail: string;
   contactPhone?: string | null;
   guests: NonMemberJoinGuest[];
+  /** The dates with no adult they were shown and went on with (`INV-HOST-060`). */
+  adultSupervisionNights?: string[];
 }
 
 /**
@@ -1358,6 +1402,15 @@ export async function createNonMemberJoinRequest(
     );
   }
 
+  // `INV-HOST-060`: a child's nights with no adult, in dates only and before the member
+  // lookup, so a known and an unknown address get the same answer.
+  const nights = await nightsToShowSignUp(groupLodgeId, input, group.organiserBooking);
+  if (nights) {
+    throw new GroupBookingError(PUBLIC_JOIN_QUESTION, 409, {
+      code: ADULT_SUPERVISION_CONFIRM_REQUIRED, adultSupervision: { nights },
+    });
+  }
+
   // A real login member should use the authenticated member path so we don't
   // create a duplicate non-login member for them.
   const existingMember = await prisma.member.findFirst({
@@ -1444,7 +1497,11 @@ export type VerifyNonMemberJoinResult =
   // `PUBLIC_GROUP_JOIN_ADULT_MEMBER_HOSTING_MESSAGE` for why there is no
   // exception-door body here while every member-authenticated path gets one.
   | { outcome: "adult_member_hosting"; message: string }
-  | { outcome: "already_done"; bookingId: string }
+  // `standing` says where that booking has got to (`INV-HOST-060`).
+  | { outcome: "already_done"; bookingId: string; standing: GroupJoinStanding }
+  // A child has a night with no adult: an officer decides first, and there is no
+  // payment link until they do.
+  | { outcome: "waiting"; bookingId: string }
   | {
       outcome: "created";
       bookingId: string;
@@ -1490,7 +1547,8 @@ export function parseNonMemberJoinGuests(
  * a non-login Member, a PENDING child Booking linked to the organiser booking,
  * a PENDING Payment, and a tokenised PaymentLink. Guests are priced from the
  * live season rates (not an admin price). The pay-link email is sent after the
- * transaction commits.
+ * transaction commits. A child's night with no adult parks the booking for an
+ * officer instead, with no link and no link email (`INV-HOST-060`).
  *
  * Idempotent: a second call once the row is consumed returns `already_done`
  * with the existing bookingId rather than creating a duplicate.
@@ -1541,7 +1599,7 @@ export async function verifyAndCreateNonMemberJoin(
   }
   // Already consumed → idempotent success (the joiner already got the pay link).
   if (join.bookingId) {
-    return { outcome: "already_done", bookingId: join.bookingId };
+    return { outcome: "already_done", bookingId: join.bookingId, standing: await readJoinStanding(join.bookingId) };
   }
   if (
     !join.verificationTokenExpiresAt ||
@@ -1710,7 +1768,7 @@ export async function verifyAndCreateNonMemberJoin(
   const { token: payToken, tokenHash: payTokenHash } = issueActionToken();
 
   let capacityFullNights: string[] | null = null;
-  let created: { bookingId: string; memberId: string };
+  let created: { bookingId: string; memberId: string; waiting: boolean; reviewOwed: OwedNoticeMarker | null };
   // #3029: read before the capacity-lock transaction below (`INV-LOCK-004`).
   const guestDietarySeeding = await resolveBookingGuestDietarySeeding();
 
@@ -1827,6 +1885,10 @@ export async function verifyAndCreateNonMemberJoin(
         data: { bookingId: booking.id, joinerMemberId: member.id },
       });
 
+      // `INV-HOST-060`: judged on the saved rows, once the row above says this is
+      // nobody's other half.
+      const waiting = await parkConfirmedJoinWithGap(tx, booking.id, format);
+
       // #2364. A verified NON-MEMBER joiner booking is all non-member guests
       // owned by a fresh non-login contact, so nobody ON IT can host. It hangs
       // off the organiser's booking by `parentBookingId`, but it belongs to a
@@ -1849,23 +1911,23 @@ export async function verifyAndCreateNonMemberJoin(
       // unauthenticated path answers with.
       await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
-      await tx.payment.create({
-        data: {
-          bookingId: booking.id,
-          amountCents: priceCents,
-          status: PaymentStatus.PENDING,
-        },
-      });
+      // A waiting join has neither, as a member's has not: approval makes the link, and
+      // a free stay is booked by the approval only while it has no payment row.
+      if (!waiting) {
+        await tx.payment.create({
+          data: { bookingId: booking.id, amountCents: priceCents, status: PaymentStatus.PENDING },
+        });
+        await tx.paymentLink.create({
+          data: { bookingId: booking.id, tokenHash: payTokenHash, expiresAt: paymentLinkExpiresAt },
+        });
+      }
 
-      await tx.paymentLink.create({
-        data: {
-          bookingId: booking.id,
-          tokenHash: payTokenHash,
-          expiresAt: paymentLinkExpiresAt,
-        },
-      });
-
-      return { bookingId: booking.id, memberId: member.id };
+      return {
+        bookingId: booking.id,
+        memberId: member.id,
+        waiting,
+        reviewOwed: waiting ? await recordReviewWaitingOwed(tx, { bookingId: booking.id, cause: "group-join" }) : null,
+      };
     });
   } catch (err) {
     if (err instanceof Error && err.message === CAPACITY_EXCEEDED && capacityFullNights) {
@@ -1879,7 +1941,7 @@ export async function verifyAndCreateNonMemberJoin(
         select: { bookingId: true },
       });
       if (latest?.bookingId) {
-        return { outcome: "already_done", bookingId: latest.bookingId };
+        return { outcome: "already_done", bookingId: latest.bookingId, standing: await readJoinStanding(latest.bookingId) };
       }
       return { outcome: "invalid" };
     }
@@ -1939,6 +2001,11 @@ export async function verifyAndCreateNonMemberJoin(
     actorMemberId: created.memberId,
     amountCents: priceCents,
   });
+
+  if (created.waiting) {
+    await placeWaitingJoin(created.bookingId, created.reviewOwed);
+    return { outcome: "waiting", bookingId: created.bookingId };
+  }
 
   try {
     // Reuses the booking-request pay-link email (same /pay/[token] flow); a
