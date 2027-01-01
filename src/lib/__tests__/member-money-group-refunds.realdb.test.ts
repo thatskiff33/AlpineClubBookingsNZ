@@ -506,7 +506,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     describe("the group read after it is paid again", () => {
       interface Twice { group: GroupHistory; joiner: string; second: string }
       /** The group paid again for one new joiner, looked at while the second payment is asked for and not made, then once it is. */
-      async function paidTwice(by: "card" | "bank", key: string, looks: { asked?: (at: Twice) => Promise<void>; paid: (at: Twice) => Promise<void> }, beforeLedger?: string) {
+      async function paidTwice(by: "card" | "bank", key: string, looks: { asked?: (at: Twice) => Promise<void>; paid?: (at: Twice) => Promise<void> }, beforeLedger?: string) {
         const code = `M6B${key.toUpperCase()}`;
         const group = await refundedCardGroup(key, code, beforeLedger);
         const joiner = await join(code, JOINER);
@@ -518,6 +518,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
             const { applyGroupSettlementSucceeded, createGroupSettlementIntent } = await import("@/lib/group-settlement");
             expect(await createGroupSettlementIntent(code, names.memberId)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
             await looks.asked?.({ group, joiner, second });
+            if (!looks.paid) return;
             vi.setSystemTime(new Date("2026-07-03T00:00:00.000Z"));
             expect(await applyGroupSettlementSucceeded({ id: second, amount: GROUP_CHILD_CENTS, latest_charge: { refunded: false } as Stripe.Charge }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
             await looks.paid({ group, joiner, second });
@@ -525,6 +526,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
             await withBankTransfer(async (bank) => {
               const second = await bank.invoice(group, code, GROUP_CHILD_CENTS);
               await looks.asked?.({ group, joiner, second });
+              if (!looks.paid) return;
               vi.setSystemTime(new Date("2026-07-03T00:00:00.000Z"));
               expect(await bank.reported(second, GROUP_CHILD_CENTS)).toMatchObject({ settledGroupSettlements: 1 });
               await looks.paid({ group, joiner, second });
@@ -597,6 +599,18 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
         }, "2026-05-20T00:00:00.000Z");
       });
 
+      it("MUTATION: the second card payment came too late for anyone and went back: the first is still proved, and no reader is wrong", async () => {
+        await paidTwice("card", "late", {
+          asked: async ({ group, second }) => {
+            const { markGroupSettlementIntentRefunded } = await import("@/lib/group-settlement");
+            expect(await markGroupSettlementIntentRefunded(second)).toEqual({ outcome: "recorded" });
+            expect(await readers(group.children)).toEqual({ census: [], backPost: ["NOTHING_TO_POST"] });
+            const { outcome } = await lookAtGroup(db, group.settlement);
+            expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_ALREADY_POSTED", payments: [first, { cents: GROUP_CHILD_CENTS, by: "card", which: "paid for nobody" }] });
+          },
+        });
+      });
+
       it("a refund out of the first payment that Stripe fails after the second: owed once, on its own joiner, in the census and in the trial", async () => {
         await paidTwice("card", "failread", {
           paid: async ({ group, joiner }) => {
@@ -608,8 +622,10 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
             expect(await readers([...group.children, joiner])).toEqual({ census: [], backPost: ["NOTHING_TO_POST"] });
             const { outcome } = await lookAtGroup(db, group.settlement);
             expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_ALREADY_POSTED" });
-            const notes = outcome.kind === "GROUP_LEFT_OUT" ? [] : outcome.joiners.flatMap((each) => each.notes.map((note) => [each.bookingId, note]));
+            const notes = outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "GROUP_NOTHING_PAID_FOR" ? [] : outcome.joiners.flatMap((each) => each.notes.map((note) => [each.bookingId, note]));
             expect(notes).toEqual([[child, { kind: "REFUND_STILL_OWED", cents: GROUP_CHILD_CENTS }]]);
+            // The recovery runner in the cases below sends every refund still owed, so this one is not left for them.
+            await db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { status: "SUCCEEDED" } });
           },
         });
       });

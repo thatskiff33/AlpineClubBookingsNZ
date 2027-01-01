@@ -37,8 +37,8 @@ let trial: typeof import("@/lib/member-money-back-post");
 
 const run = (bookingIds?: string[]) => trial.runMemberMoneyTrial({ client: prisma, bookingIds, pauseMs: 0 });
 const look = (g: GroupHistory) => lookAtGroup(prisma, g.settlement);
-const moneyOf = (outcome: TrialGroupOutcome, bookingId: string) => (outcome.kind === "GROUP_LEFT_OUT" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === bookingId)?.money);
-const notesOf = (outcome: TrialGroupOutcome, bookingId: string) => (outcome.kind === "GROUP_LEFT_OUT" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === bookingId)?.notes);
+const moneyOf = (outcome: TrialGroupOutcome, bookingId: string) => (outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "GROUP_NOTHING_PAID_FOR" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === bookingId)?.money);
+const notesOf = (outcome: TrialGroupOutcome, bookingId: string) => (outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "GROUP_NOTHING_PAID_FOR" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === bookingId)?.notes);
 const later = () => vi.setSystemTime(new Date(Date.now() + 60_000));
 
 async function settled(key: string, source: "STRIPE" | "INTERNET_BANKING" = "STRIPE", joiners = 2): Promise<GroupHistory> {
@@ -259,6 +259,10 @@ async function sameBothWays(g: GroupHistory) {
       const unpaid = groupHistory(PREFIX, "unpaid", "STRIPE", 1);
       await createGroupHistory(prisma, NAMES, unpaid);
       expect((await run([...unpaid.children])).outcomes).toMatchObject([{ kind: "NOT_A_SALE", bookingId: unpaid.children[0], receivedCents: 0 }]);
+      // The webhook's own mark on a payment that came too late for anyone.
+      const { markGroupSettlementIntentRefunded } = await import("@/lib/group-settlement");
+      expect(await markGroupSettlementIntentRefunded(unpaid.pi!)).toEqual({ outcome: "recorded" });
+      expect((await look(unpaid)).outcome).toMatchObject({ kind: "GROUP_NOTHING_PAID_FOR", payments: [{ cents: GROUP_CHILD_CENTS, which: "paid for nobody" }] });
     }, 60_000);
 
     it("two whole runs give one report, each paid group in it once, and leave every table as it was", async () => {

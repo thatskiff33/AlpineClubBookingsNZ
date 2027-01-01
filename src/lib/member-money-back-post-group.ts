@@ -99,8 +99,9 @@ interface Group {
 }
 
 /** The payment the settlement is on now. */
-export const currentPaymentOf = (settlement: Pick<Settlement, "amountCents" | "source" | "status">): TrialGroupPayment =>
-  ({ cents: settlement.amountCents, by: settlement.source === "STRIPE" ? "card" : "bank transfer", which: isCapturedPaymentStatus(settlement.status) ? "current" : "not paid yet" });
+export const currentPaymentOf = (settlement: Pick<Settlement, "amountCents" | "source" | "status">, settledNothing = false): TrialGroupPayment =>
+  ({ cents: settlement.amountCents, by: settlement.source === "STRIPE" ? "card" : "bank transfer",
+    which: settledNothing ? "paid for nobody" : isCapturedPaymentStatus(settlement.status) ? "current" : "not paid yet" });
 
 /** The settlement, its joiners and which payment paid for each, read under every lock. */
 async function readGroup(tx: Tx, settlementId: string): Promise<Group> {
@@ -111,21 +112,24 @@ async function readGroup(tx: Tx, settlementId: string): Promise<Group> {
   const debts = before.flatMap((joiner) => joiner.paymentRecoveryOperations).sort(compareCardRefundOperations);
   const intents = [...new Set(debts.map((debt) => debt.paymentIntentId))].filter((intent) => before.some((joiner) => cardPaymentNamedByDebts(joiner.paymentRecoveryOperations) === intent));
   const earlier = new Map(intents.map((intent) => [intent, before.filter((joiner) => cardPaymentNamedByDebts(joiner.paymentRecoveryOperations) === intent)]));
-  const isPaid = isCapturedPaymentStatus(settlement.status);
+  // A card payment made too late is given back whole, and only marks the settlement refunded
+  // (`markGroupSettlementIntentRefunded`): it has no joiner, and any paid date there is an earlier payment's.
+  const settledNothing = settlement.status === "REFUNDED" && (settlement.paidAt === null || earlier.size > 0) && currentPaymentShares(settlement, joiners).length === 0;
+  const isPaid = isCapturedPaymentStatus(settlement.status) && !settledNothing;
   return { settlement, joiners, earlier, isPaid, payments: [
     ...[...earlier.values()].map((paidFor): TrialGroupPayment => ({ cents: paidFor.reduce((sum, joiner) => sum + joinerShareCents(joiner.payment!), 0), by: "card", which: "earlier" })),
-    currentPaymentOf(settlement),
+    currentPaymentOf(settlement, settledNothing),
   ] };
 }
 
-const paidCentsOf = (payments: readonly TrialGroupPayment[]) => payments.reduce((sum, payment) => sum + (payment.which === "not paid yet" ? 0 : payment.cents), 0);
+const paidCentsOf = (payments: readonly TrialGroupPayment[]) => payments.reduce((sum, payment) => sum + (payment.which === "not paid yet" || payment.which === "paid for nobody" ? 0 : payment.cents), 0);
 
 /** Step 2: what leaves the group out before anything posts. */
 async function refuseUnprovable(tx: Tx, { settlement, joiners, earlier, isPaid, payments }: Group, money: TrialContext["money"]): Promise<void> {
   for (const [index, [intent, [first]]] of [...earlier].entries()) {
     // No evidence is passed, so only the settlement and its receipts can prove it: Stripe is never asked.
     if (await findGroupCardPaymentOfChild(tx, first!, intent, null)) continue;
-    const then = payments.slice(index + 1).map(({ cents, by, which }) => `${money(cents)} by ${by}${which === "not paid yet" ? " asked for and not paid yet" : ""}`);
+    const then = payments.slice(index + 1).map(({ cents, by, which }) => `${money(cents)} by ${by}${which === "not paid yet" ? " asked for and not paid yet" : which === "paid for nobody" ? " that paid for nobody and was given back" : ""}`);
     throw new GroupLeftOut("GROUP_PAID_AGAIN", `paid ${money(payments[index]!.cents)} by card, refunded, then ${then.join(", then ")}. The ${money(payments[index]!.cents)} payment is not in the journal`);
   }
   if (joiners.length === 0) throw new GroupLeftOut("GROUP_SHARES_DO_NOT_RECONCILE", "the organiser paid, and no joiner they paid for is left");
@@ -232,10 +236,11 @@ export async function postGroupHistory(tx: Tx, settlementId: string, context: Tr
   for (const joiner of group.joiners) starts.push(await readBookingStart(tx, joiner.id));
   const named = { settlementId, organiserBookingId, payments: group.payments };
   const leftOut = async ({ reason, detail, gaps, joiner }: GroupLeftOut): Promise<TrialGroupLeftOut> => {
-    const outcome: TrialGroupLeftOut = { kind: "GROUP_LEFT_OUT", ...named, reason, detail, gaps, joiner, figures: starts.map((start) => start.figures) };
+    const outcome: TrialGroupLeftOut = { kind: "GROUP_LEFT_OUT", ...named, reason, detail, gaps, joiner, figures: starts.map(({ bookingId, figures }) => ({ bookingId, ...figures })) };
     // A refusal can be the database's, which then answers nothing more in this transaction; its words name no record.
     return reason === "JOURNAL_REFUSED" || joiner?.reason === "JOURNAL_REFUSED" ? outcome : inLastingNames(tx, starts, outcome);
   };
+  if (group.joiners.length === 0 && group.payments.every((payment) => payment.which === "paid for nobody")) return { kind: "GROUP_NOTHING_PAID_FOR", ...named };
   try {
     await refuseUnprovable(tx, group, context.money);
     const { posted, ...judged } = await postAndJudge(tx, context, group, starts);

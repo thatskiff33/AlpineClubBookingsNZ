@@ -894,10 +894,14 @@ describe("the run", () => {
   const lost = () => legacy.lockBookingForBackPost.mockImplementation(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return false; });
   const PAID = { status: "SUCCEEDED" };
   const subjects = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => ("bookingId" in outcome ? outcome.bookingId : outcome.settlementId));
+  /** The joiners each group's outcome speaks for. */
+  const spokenFor: Record<string, string[]> = {};
   beforeEach(() => {
+    spokenFor.g1 = ["a", "b"];
     legacy.postGroup.mockImplementation(async (_tx: unknown, settlementId: string, _context: unknown, onGlobalLock?: () => void): Promise<TrialOutcome> => {
       onGlobalLock?.();
-      return { kind: "GROUP_READY", settlementId, organiserBookingId: `${settlementId}-organiser`, payments: [], joiners: [], notes: [], acknowledgementsGone: [] };
+      return { kind: "GROUP_READY", settlementId, organiserBookingId: `${settlementId}-organiser`, payments: [], notes: [], acknowledgementsGone: [],
+        joiners: (spokenFor[settlementId] ?? []).map((bookingId) => ({ bookingId, notes: [], money: { chargeCents: 0, receiptCents: 0, cardRefundCents: 0, handBackCents: 0, leftOwingCents: 0 } })) };
     });
   });
 
@@ -940,6 +944,22 @@ describe("the run", () => {
     expect(subjects(result.outcomes)).toEqual(["g1"]);
     expect(result.locks.map((lock) => lock.of)).toEqual(["a", "g1"]);
     expect(t.saved).toEqual([]);
+  });
+
+  it("one first paid for after the run listed the paid groups is tried with the whole group, never alone", async () => {
+    lost();
+    legacy.groupIds.mockResolvedValueOnce([]).mockResolvedValue(["g1"]);
+    const t = client([{ id: "a", organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID }]);
+    expect(subjects((await runMemberMoneyTrial({ client: t.client, bookingIds: ["a"], pauseMs: 0 })).outcomes)).toEqual(["g1"]);
+  });
+
+  it("MUTATION: one the organiser pays for after the run has tried the group is listed to run again, never dropped", async () => {
+    lost();
+    spokenFor.g1 = ["a"];
+    legacy.groupIds.mockResolvedValue(["g1"]);
+    const joiner = { organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID };
+    const { outcomes } = await runMemberMoneyTrial({ client: client([{ id: "a", ...joiner }, { id: "new", ...joiner }]).client, pauseMs: 0 });
+    expect(outcomes).toMatchObject([{ kind: "GROUP_READY", settlementId: "g1" }, { kind: "LEFT_OUT", bookingId: "new", reason: "PAID_DURING_THE_RUN", figures: null }]);
   });
 
   it("a group whose transaction fails is left out with its payment, and its joiners' dollars are counted as not read", async () => {

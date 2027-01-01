@@ -138,7 +138,7 @@ function paidGroup(source: "STRIPE" | "INTERNET_BANKING" = "STRIPE") {
   return t;
 }
 
-const moneyOf = (outcome: TrialGroupOutcome, id: string) => (outcome.kind === "GROUP_LEFT_OUT" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === id));
+const moneyOf = (outcome: TrialGroupOutcome, id: string) => (outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "GROUP_NOTHING_PAID_FOR" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === id));
 
 beforeEach(() => {
   legacy.backPostBooking.mockReset();
@@ -293,6 +293,23 @@ describe("a group paid, given back whole and paid again", () => {
     t.settlement.amountCents = 4_500;
     expect(await t.run()).toMatchObject({ kind: "GROUP_READY", payments: [{ which: "earlier" }, { cents: 4_500, by: "card", which: "not paid yet" }], joiners: [{ bookingId: "ana" }, { bookingId: "ben" }] });
     expect(t.receipts()).toEqual([receiptKey]);
+  });
+
+  it("MUTATION: the second made too late for anyone and given back: the first is still right, and the second has no receipt", async () => {
+    const t = await firstPayment(true);
+    t.paidAgain({ card: "pi_late" }, "PENDING"); // the webhook then marks it refunded, and leaves the first payment's day
+    Object.assign(t.settlement, { amountCents: 4_500, status: "REFUNDED" });
+    const outcome = await t.run();
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_READY", payments: [{ cents: 9_000, which: "earlier" }, { cents: 4_500, by: "card", which: "paid for nobody" }] });
+    expect(t.receipts()).toEqual([receiptKey]);
+  });
+
+  it("the only payment made too late for anyone and given back: nothing to post; with a paid day of its own it is left out", async () => {
+    const t = paidGroup();
+    Object.assign(t.settlement, { amountCents: 9_000, status: "REFUNDED", paidAt: null });
+    expect(await t.run()).toEqual({ kind: "GROUP_NOTHING_PAID_FOR", settlementId: SETTLEMENT, organiserBookingId: "organiser", payments: [{ cents: 9_000, by: "card", which: "paid for nobody" }] });
+    t.settlement.paidAt = MAY;
+    expect(await t.run()).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "GROUP_SHARES_DO_NOT_RECONCILE" });
   });
 
   it("the first payment not in the journal: both payments said in dollars, and nothing posted", async () => {

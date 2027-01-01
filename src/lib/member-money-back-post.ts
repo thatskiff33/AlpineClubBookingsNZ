@@ -49,7 +49,7 @@ import { formatCents } from "@/lib/utils";
 import { isTransactionTimeLimit } from "@/lib/prisma-errors";
 import { leftOut, plainMessage, postBookingHistory, type TrialContext } from "@/lib/member-money-back-post-booking";
 import { currentPaymentOf, postGroupHistory, readJoinerOf } from "@/lib/member-money-back-post-group";
-import type { TrialGroupPayment } from "@/lib/member-money-back-post-group-report";
+import { isGroupOutcome, joinerIdsOf, type TrialGroupOutcome, type TrialGroupPayment } from "@/lib/member-money-back-post-group-report";
 import type { MemberMoneyTrial, TrialLock, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
 type Tx = Prisma.TransactionClient;
@@ -148,33 +148,40 @@ export async function runMemberMoneyTrial(args: {
   const named = args.bookingIds && args.bookingIds.length > 0 ? [...new Set(args.bookingIds)] : null;
   const limit = named ? null : args.limit ?? null;
   const seen = new Set<string>();
-  const groupsDone = new Set<string>();
+  /** Each group tried, with the joiners its outcome speaks for; null where its transaction failed before they were read. */
+  const groupsDone = new Map<string, readonly string[] | null>();
   let tried = 0;
   const next = async () => {
     if (tried > 0) await new Promise((resolve) => setTimeout(resolve, args.pauseMs ?? TRIAL_PAUSE_MS));
     tried += 1;
   };
-  const oneGroup = async ({ settlementId, organiserBookingId, payment }: PaidGroup) => {
-    if (groupsDone.has(settlementId)) return;
-    groupsDone.add(settlementId);
+  /** The organiser paid for this joiner after the run had tried their group: never dropped, and never posted without the rest. */
+  const paidDuringTheRun = (bookingId: string) => report(leftOut(bookingId, "PAID_DURING_THE_RUN", "the organiser paid for this booking after the run had tried the rest of the group", null), null);
+  const oneGroup = async ({ settlementId, organiserBookingId, payment }: PaidGroup, joinerId: string | null) => {
+    const spokenFor = groupsDone.get(settlementId);
+    if (spokenFor !== undefined) {
+      if (joinerId !== null && spokenFor !== null && !spokenFor.includes(joinerId)) paidDuringTheRun(joinerId);
+      return;
+    }
     await next();
     const { outcome, lock } = await tryOne(args.client, { kind: "group", settlementId }, context);
     if (outcome.kind === "PAID_FOR_SINCE") throw new Error("a group is never another group's joiner");
-    report(outcome.kind === "FAILED" ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.error, settlementId), joiner: null, gaps: [], figures: null } : outcome, lock);
+    const said: TrialGroupOutcome | Exclude<typeof outcome, { kind: "FAILED" }> = outcome.kind === "FAILED" ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.error, settlementId), joiner: null, gaps: [], figures: null } : outcome;
+    groupsDone.set(settlementId, isGroupOutcome(said) ? joinerIdsOf(said) : null);
+    report(said, lock);
   };
   const one = async (bookingId: string) => {
     seen.add(bookingId);
     const joiner = await readJoinerOf(args.client, bookingId);
     // A group first paid since the run began is not in the list it began with.
     const group = joiner?.isPaid ? groups.get(joiner.organiserBookingId) ?? (await readPaidGroups(args.client)).get(joiner.organiserBookingId) : undefined;
-    if (group) return oneGroup(group);
+    if (group) return oneGroup(group, bookingId);
     await next();
     const { outcome, lock } = await tryOne(args.client, { kind: "booking", bookingId, awaitingOrganiser: joiner && !joiner.isPaid ? joiner.organiserBookingId : null }, context);
     if (outcome.kind === "PAID_FOR_SINCE") {
       if (lock) locks.push(lock);
       const since = (await readPaidGroups(args.client)).get(outcome.organiserBookingId);
-      if (since) await oneGroup(since);
-      return;
+      return since ? oneGroup(since, bookingId) : paidDuringTheRun(bookingId);
     }
     if (outcome.kind !== "FAILED") return report(outcome, lock);
     const { reason, detail } = failureWords(outcome.error, bookingId);
@@ -200,6 +207,6 @@ export async function runMemberMoneyTrial(args: {
   }
   const whole = named === null && limit === null;
   // A group whose joiners have all gone still took the money, and is still owed its turn.
-  if (whole) for (const group of groups.values()) await oneGroup(group);
+  if (whole) for (const group of groups.values()) await oneGroup(group, null);
   return { outcomes, locks, acknowledgementsNotFound: whole ? acknowledgements.filter((entry) => !seen.has(entry.bookingId)) : [] };
 }

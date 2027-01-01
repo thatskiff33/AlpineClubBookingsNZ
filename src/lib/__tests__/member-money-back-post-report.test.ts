@@ -14,7 +14,7 @@ const group: Extract<TrialOutcome, { kind: "GROUP_READY" }> = { kind: "GROUP_REA
   joiners: [{ bookingId: "j-1", notes: [], money: { ...half, chargeCents: 4_500, cardRefundCents: 0 } }, { bookingId: "j-2", notes: [{ kind: "REFUND_STILL_OWED", cents: 100 }], money: half }] };
 const joinerFigures = { priceCents: 4_500, payment: { cents: 4_500, status: "SUCCEEDED" }, receivedCents: 4_500, refundedCents: 0, creditSpentCents: 0, creditGivenBackCents: 0 };
 const groupOut: Extract<TrialOutcome, { kind: "GROUP_LEFT_OUT" }> = { kind: "GROUP_LEFT_OUT", settlementId: "s-2", organiserBookingId: "b-6", payments: group.payments, reason: "GROUP_JOINER_LEFT_OUT",
-  detail: "joiner j-4's $45.00 place cannot be proved, so all $90.00 of the group is left out. UNPRICED_NIGHT: a night has no price", joiner: { bookingId: "j-4", reason: "UNPRICED_NIGHT" }, gaps: [], figures: [joinerFigures, joinerFigures] };
+  detail: "joiner j-4's $45.00 place cannot be proved, so all $90.00 of the group is left out. UNPRICED_NIGHT: a night has no price", joiner: { bookingId: "j-4", reason: "UNPRICED_NIGHT" }, gaps: [], figures: [{ bookingId: "j-3", ...joinerFigures }, { bookingId: "j-4", ...joinerFigures }] };
 const noSale: Extract<TrialOutcome, { kind: "NOT_A_SALE" }> = { kind: "NOT_A_SALE", bookingId: "b-4", receivedCents: 0, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: [] };
 const trial = (outcomes: TrialOutcome[], overrides: Partial<MemberMoneyTrial> = {}): MemberMoneyTrial => ({ outcomes, acknowledgementsNotFound: [], locks: [], ...overrides });
 const signed = { bookingId: "b-1", identity: "CAPTURED" as const, cents: 500, reference: "signed" };
@@ -69,7 +69,20 @@ describe("the owner's list", () => {
     const totals = trialTotals([ready(), group, { ...group, kind: "GROUP_ALREADY_POSTED", settlementId: "s-3" }, groupOut, { ...groupOut, settlementId: "s-4", figures: null, reason: "TOOK_TOO_LONG" }]);
     expect(totals).toMatchObject({ bookings: 1, groups: { ready: 1, alreadyPosted: 1, leftOut: 2, joiners: 4 }, readyMoney: { chargeCents: 24_000 + 6_750, receiptCents: 30_000 + 9_000, cardRefundCents: 6_000 + 2_250, refundsStillOwedCents: 100 },
       alreadyPostedMoney: { receiptCents: 9_000 }, leftOutMoney: { receivedCents: 9_000, unread: 1 }, reasons: { GROUP_JOINER_LEFT_OUT: 1, TOOK_TOO_LONG: 1 } });
-    expect(formatTrialSummary(trial([group, groupOut]), money)).toContain("Paid groups: 2   ready: 1   already posted: 0   left out: 1   (joiners judged with them: 2, not counted above)");
+    expect(formatTrialSummary(trial([group, groupOut]), money)).toContain("Paid groups: 2   ready: 1   already posted: 0   left out: 1   paid for nobody: 0   (not counted above: 2 joiners judged with them, 2 left out with them)");
+  });
+
+  it("a paid group with no joiner left has no figures, and says so rather than $0.00", () => {
+    const empty: TrialOutcome = { ...groupOut, reason: "GROUP_SHARES_DO_NOT_RECONCILE", joiner: null, figures: [] };
+    expect(trialTotals([empty]).leftOutMoney).toMatchObject({ receivedCents: 0, unread: 1 });
+    expect(formatTrialSummary(trial([empty]), money)).toContain("(1 not read: its own run failed, or its group has no joiner left)");
+  });
+
+  it("a card payment that paid for nobody and went back is one line, with nothing to do", () => {
+    const nobody: TrialOutcome = { kind: "GROUP_NOTHING_PAID_FOR", settlementId: "s-5", organiserBookingId: "b-7", payments: [{ cents: 9_000, by: "card", which: "paid for nobody" }] };
+    expect(formatTrialOutcome(nobody, money)).toEqual(["NOT A SALE  group s-5, organiser's booking b-7: $90.00 by card that paid for nobody, given back. There is nothing to post"]);
+    expect(trialNeedsAttention(trial([nobody]))).toBe(false);
+    expect(formatTrialSummary(trial([nobody]), money)).toContain("Paid groups: 1   ready: 0   already posted: 0   left out: 0   paid for nobody: 1");
   });
 
   it("says nothing of a booking that is no sale unless money moved on it", () => {
@@ -100,7 +113,7 @@ describe("the owner's list", () => {
     expect(words).toContain("the club still owes refunds of $60.00");
     expect(words).toContain("still to come (part 3): $50.00 of account credit spent, $20.00 given back as credit");
     expect(words).toContain("They received $20.00 and gave back $5.00; for a person, where the two differ: 1");
-    expect(words).toContain("(1 not read, because its own run failed)");
+    expect(words).toContain("(1 not read: its own run failed, or its group has no joiner left)");
   });
 
   it("says whose figure each one is, in the trial's words and the old back-post's", () => {

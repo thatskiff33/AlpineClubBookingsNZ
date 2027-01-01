@@ -16,6 +16,7 @@
  */
 import type { PaymentSource, PaymentStatus, Prisma } from "@prisma/client";
 
+import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
@@ -48,12 +49,8 @@ type SettlementPayment = { source: PaymentSource; stripePaymentIntentId: string 
 
 /** The card payment the joiner's oldest debt to the organiser's card names; null where they have none. */
 export function cardPaymentNamedByDebts(debts: readonly JoinerRefundDebt[]): string | null {
-  const own = debts.filter((debt) => isOrganiserChildRefundKey(debt.idempotencyKey));
-  if (own.length === 0) return null;
-  return own.reduce((oldest, debt) => {
-    const later = debt.createdAt.getTime() - oldest.createdAt.getTime();
-    return later < 0 || (later === 0 && debt.id < oldest.id) ? debt : oldest;
-  }).paymentIntentId;
+  const [oldest] = debts.filter((debt) => isOrganiserChildRefundKey(debt.idempotencyKey)).sort(compareCardRefundOperations);
+  return oldest?.paymentIntentId ?? null;
 }
 
 /** Whether the settlement is on this card payment now. */

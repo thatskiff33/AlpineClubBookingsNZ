@@ -3547,7 +3547,7 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 | `READY` | Every check passes. Any note under it is worth a look, not a fault. A `group` line says how the organiser paid, with a line for each joiner under it. A joiner nobody has paid for yet is run as a booking of their own |
 | `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out or only part refunded, is right as it stands |
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
-| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
@@ -3565,8 +3565,9 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
 | `GROUP_JOINER_LEFT_OUT` | $90.00 paid for two joiners, and one has a night with no price | Put that joiner right on the live site. The line gives their own reason and what it asks |
 | `GROUP_PAID_AGAIN` | $90.00 by card, all refunded, then $45.00 by card for a new joiner, and the $90.00 payment is not in the journal | Nothing on the live site. It stays on the list with both payments. Give the list to the club's owner |
-| `GROUP_REFUND_NOT_RECORDED` | $45.00 went back in one old combined refund, or two refunds of $15.00 to one joiner were for two different debts, and no record says which was which | Nothing on the live site. It stays on the list. Give the list to the club's owner |
+| `GROUP_REFUND_NOT_RECORDED` | $45.00 went back in one old combined refund, or two refunds of $15.00 to one joiner were for two different debts, and no record says which was which. Or a group paid by bank transfer was cancelled, and no hand-back record says whose share of the $45.00 was repaid | Nothing on the live site. It stays on the list. Give the list to the club's owner |
 | `GROUP_SHARES_DO_NOT_RECONCILE` | The organiser paid $135.00 and the joiners' places add to $90.00 | Correct the group |
+| `PAID_DURING_THE_RUN` | The organiser paid $45.00 for a new joiner after the run had tried the group | Run it again |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
 | `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking or group, or it did not finish in 30 seconds | Run it again. A large refunded group can need more than 30 seconds (below) |
