@@ -314,7 +314,8 @@ sentence), and `confirmWaitlistOffer` re-checks the paid-up-adult requirement be
 claiming transaction - outside it, like the minimum-stay check beside it - failing closed
 WITHOUT consuming the offer, so the member keeps their place and can fix the party or ask
 a Booking Officer instead of the offer being burnt. That refusal answers 409 with the
-shared refusal body, not a bare message.
+shared refusal body, not a bare message. The offer pass asks the same question first and
+skips the entry (`INV-CAP-046`).
 
 ### INV-LOCKOUT-016
 
@@ -438,7 +439,7 @@ rule.** `confirmCrossLodgeWaitlistOffer` calls `createConfirmedBooking` DIRECTLY
 so the create route's gate never ran, while the offer sweep had already re-based
 the entry's stored price at current rates and inherited the reprice — a party the
 create route would have refused could be promoted here and charged non-member
-rates instead. Fixed as Phase 0b, with the same semantics as its same-lodge twin:
+rates instead. Fixed in Phase 0, with the same semantics as its same-lodge twin:
 the mode and the party are read before Phase 1 opens the transaction that holds the
 offered lodge's capacity lock; the requirement is judged against the OFFERED lodge,
 since that is where the booking will exist; a violation fails closed WITHOUT
@@ -446,7 +447,8 @@ consuming the offer (the entry reverts to `WAITLISTED` so the member keeps their
 place) and answers with the shared refusal body, which the waitlist-confirm route
 already maps to a 409 with no cross-lodge special case. The rate notice rides the
 success result too, because a cross-lodge quote can differ from the member's own
-lodge by the whole member/non-member spread.
+lodge by the whole member/non-member spread. Its same-lodge twin and the offer pass
+ask the same function (`INV-CAP-046`).
 
 ### INV-LOCKOUT-025
 

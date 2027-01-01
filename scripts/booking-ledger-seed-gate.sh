@@ -5,10 +5,12 @@
 # ledger and open the cut-over gate"), against a throwaway database:
 #
 #   seed (real writers, lines stripped; #3854's group-settled children among
-#   them) -> census (must be SHUT, not crash) -> back-post dry run -> --apply
+#   them) -> census (must be SHUT, not crash) -> the member-money trial run
+#   (#4521: every booking of money ready, the 7 paid groups waiting, every table
+#   as it was) -> back-post dry run -> --apply
 #   (must post every seeded booking, none CANNOT POST; #3854's group children
 #   among them) -> --apply again
-#   (must post nothing) ->
+#   (must post nothing) -> the member-money trial run again (the same list) ->
 #   acknowledgement draft (must be exactly the class instances the history is
 #   built to show; never KNOWN_DEFECT_HISTORY) -> census --acknowledged
 #   --fail-on-gap (must be OPEN). The database is dropped on exit.
@@ -53,6 +55,56 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# One line a table: its row count and the md5 of every row. What the trial run must leave as it found.
+table_hashes() {
+  psql "$url" -v ON_ERROR_STOP=1 -qAt <<'SQL'
+SELECT format($q$SELECT %L, count(*), md5(coalesce(string_agg(t::text, chr(10) ORDER BY t::text), '')) FROM public.%I t$q$, tablename, tablename)
+FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
+\gexec
+SQL
+}
+
+# The member-money trial run (#4521, Ledger M9). It always rolls back, and it ends 2 here because the seeded groups
+# wait for the next part. $1 names its list.
+member_money_trial() {
+  local before after status
+  before="$(table_hashes)"
+  if (( $(wc -l <<< "$before") < 200 )); then
+    echo "The table checksum read too few tables to prove anything." >&2
+    exit 1
+  fi
+  set +e
+  pnpm run --silent member-money:back-post --json > "$work/$1.txt" 2>&1
+  status=$?
+  set -e
+  if (( status != 2 )); then
+    cat "$work/$1.txt"
+    echo "The member-money trial run ended ${status}, not 2 for the seeded groups that wait." >&2
+    exit 1
+  fi
+  after="$(table_hashes)"
+  if [[ "$before" != "$after" ]]; then
+    diff <(echo "$before") <(echo "$after") >&2 || true
+    echo "The member-money trial run left something behind." >&2
+    exit 1
+  fi
+  node -e '
+    const fs = require("node:fs");
+    const text = fs.readFileSync(process.argv[1], "utf8");
+    const { outcomes } = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
+    const of = (kind) => outcomes.filter((outcome) => outcome.kind === kind);
+    const found = { ready: of("READY").length, waiting: of("GROUP_WAITS").length, leftOut: of("LEFT_OUT").length,
+      already: of("ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
+    if (found.ready !== 9 || found.waiting !== 7 || found.leftOut + found.already + found.notASaleWithMoney !== 0) {
+      console.error(`The trial run is not the history the seed builds (9 ready, 7 groups waiting): ${JSON.stringify(found)}`);
+      for (const outcome of of("LEFT_OUT")) console.error(`  ${outcome.bookingId} ${outcome.reason}: ${outcome.detail}`);
+      process.exit(1);
+    }
+    fs.writeFileSync(process.argv[2], JSON.stringify(outcomes));
+    console.log(`Trial run: ${found.ready} bookings ready, ${found.waiting} paid groups waiting, every table as it was.`);
+  ' "$work/$1.txt" "$work/$1.json"
+}
+
 echo "==> Creating and migrating ${database}"
 psql "$admin_url" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${database}\""
 created=1
@@ -79,6 +131,9 @@ if (( status != 2 )); then
   exit 1
 fi
 
+echo "==> Member-money trial run, before any line is back-posted"
+member_money_trial trial-before
+
 echo "==> Back-post, dry run"
 pnpm run --silent booking-ledger:back-post | tee "$work/dry-run.txt"
 
@@ -93,6 +148,13 @@ echo "==> Back-post, --apply again: must post nothing"
 pnpm run --silent booking-ledger:back-post --apply --confirm-database "$database" | tee "$work/apply-again.txt"
 if ! grep -q "posted: 0 (0 line(s))" "$work/apply-again.txt"; then
   echo "A second --apply posted lines: the back-post is not idempotent." >&2
+  exit 1
+fi
+
+echo "==> Member-money trial run, over the lines just back-posted: the same list"
+member_money_trial trial-after
+if ! cmp -s "$work/trial-before.json" "$work/trial-after.json"; then
+  echo "The trial run says something else once the old ledger's lines are there." >&2
   exit 1
 fi
 

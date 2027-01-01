@@ -84,6 +84,13 @@ export function isTransactionContention(error: unknown): boolean {
 }
 
 /**
+ * P2028 alone: the transaction did not finish, or did not start, inside its time limit. For a caller that tells an
+ * operator it ran out of time apart from a write conflict (#4521); anyone deciding whether to retry asks
+ * `isTransactionContention`.
+ */
+export const isTransactionTimeLimit = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === "P2028";
+
+/**
  * `isTransactionContention` plus `P2002`, for the settings writers where a
  * unique-constraint violation can only mean a concurrent save won a race (the
  * create arm of a constant-id singleton upsert, or club-tax's same-date

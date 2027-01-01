@@ -623,7 +623,7 @@ describe("the sixth refusal site, and the paths that were missing (#2543)", () =
     // prices, so the whole stay re-bases. Both halves of the owner's rule now reach
     // it: the refusal, and the explanation on the offer.
     const source = readRepoFile("src/lib/waitlist.ts");
-    const check = source.indexOf("evaluateNonMemberPricingRequirements(prisma, {");
+    const check = source.indexOf("waitlistStayRefusal(prisma, {");
     const transaction = source.indexOf("result = await prisma.$transaction(");
     expect(check).toBeGreaterThan(-1);
     expect(transaction).toBeGreaterThan(-1);
@@ -721,36 +721,22 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     },
   );
 
-  it("the waitlist passes the owner on BOTH its evaluations", () => {
-    // The confirm is where the refusal lives; the offer reads only the rate notice
-    // and is threaded so the two cannot drift. #5433: the offer's evaluation moved
-    // with the offer email into its owed-notice deliverer, which carries the
-    // owner as `recipientMemberId` (built from `bookingOwner(...).memberId` by the
-    // offer pass and by the sweep's read alike).
-    const confirm = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist.ts"));
-    const offer = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-offer-notices.ts"));
-
-    expect(confirm).toHaveLength(1);
-    expect(offer).toHaveLength(1);
-    expect(confirm[0]).toContain("bookingOwnerMemberId: bookingOwner(offerKind).memberId");
-    expect(offer[0]).toContain("bookingOwnerMemberId: notice.recipientMemberId");
-  });
-
-  it("the cross-lodge promotion passes the owner too", () => {
-    // The seventh money path, and the one that reached NONE of the rule: it calls
-    // `createConfirmedBooking` directly, so the create route's gate never ran, while
-    // the offer sweep had already re-based the stored price and inherited the
-    // reprice. `confirmWaitlistOffer` had the same defect and was fixed; leaving its
-    // cross-lodge twin unfixed would mean the answer depended on which lodge the
-    // sweep happened to offer.
-    const source = readRepoFile("src/lib/waitlist-cross-lodge.ts");
-    const calls = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-other-lodge-pricing.ts"));
-
-    // ALP-1363: one evaluation for the offer pass and the accept, so they cannot disagree.
+  it("threads the owner through the shared offer and accept rule and the notice", () => {
+    const calls = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-stay-refusal.ts"));
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain("bookingOwnerMemberId: input.ownerMemberId");
-    expect(source).toContain("ownerMemberId: bookingOwner(preflight).memberId");
-    expect(readRepoFile("src/lib/waitlist.ts")).toContain("ownerMemberId: bookingOwner(candidate).memberId");
+    for (const [file, db, owner] of [
+      ["waitlist", "tx", "candidate"],
+      ["waitlist", "prisma", "offerKind"],
+      ["waitlist-cross-lodge", "prisma", "preflight"],
+    ]) {
+      const source = readRepoFile(`src/lib/${file}.ts`);
+      const call = source.split(`await waitlistStayRefusal(${db}, {`)[1]?.split("});")[0];
+      expect(call).toContain(`ownerMemberId: bookingOwner(${owner}).memberId`);
+    }
+    const offer = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-offer-notices.ts"));
+    expect(offer).toHaveLength(1);
+    expect(offer[0]).toContain("bookingOwnerMemberId: notice.recipientMemberId");
   });
 
   it("the exception-request re-evaluation resolves the owner server-side, so the widened door opens", () => {
@@ -868,7 +854,7 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     const source = readRepoFile("src/lib/subscription-lockout-enforcement.ts");
     expect(source).toContain("const repricedMemberIds = partyMemberIds");
     expect(source).toContain("memberIds: settlementMemberIds,");
-    expect(source).toContain("where: { id: { in: partyMemberIds } }");
+    expect(readRepoFile("src/lib/party-subscription-facts.ts")).toContain("where: { id: { in: partyMemberIds } }");
     // And the notice follows the reprice, not the requirement, now that the two
     // are different questions.
     expect(source).toContain("repricedMemberIds.length > 0\n        ? formatUnpaidSubscriptionRateReason(");
@@ -961,7 +947,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
   });
 
   it("the cross-lodge promotion evaluates and reads the mode before its first lock", () => {
-    // Phase 0b sits with Phase 0's minimum-stay check, ahead of the Phase 1
+    // Phase 0 asks this rule with the minimum stay, ahead of the Phase 1
     // transaction that takes the offered lodge's capacity lock — the house pattern,
     // and load-bearing twice over: `resolveSubscriptionLockoutMode` can reseed the
     // financial-year cache from Xero, and the party read would otherwise take a
@@ -969,7 +955,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
     const source = readRepoFile("src/lib/waitlist-cross-lodge.ts");
     const modeRead = source.indexOf("await resolveSubscriptionLockoutMode()");
     const evaluation = source.indexOf(
-      "await evaluateOtherLodgePricing(prisma, {",
+      "await waitlistStayRefusal(prisma, {",
     );
     const phaseOne = source.indexOf(
       "// Phase 1 — validate the offer and re-check the quote",

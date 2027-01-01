@@ -309,16 +309,18 @@ async function readLedgerTableStatistics(tx: Prisma.TransactionClient): Promise<
  * the same evaluation the census uses. Null where the booking does not exist.
  * It reads no hand-back facts (#5185): refund debts are not the back-post's to
  * fill, so the hand-back classes, `REFUND_PAYABLE_UNBALANCED` (#5668) and report v3 never refuse its lines.
+ * The member-money trial (#4521, M9) posts refund debts too, so it asks for them (`handBacks`).
  */
 export async function readBookingLedgerCensusRow(
   tx: CensusReadStore,
   bookingId: string,
+  options: { handBacks: boolean } = { handBacks: false },
 ): Promise<BookingLedgerCensusRow | null> {
   const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: CENSUS_SELECT });
   if (!booking) return null;
   const credits = await tx.memberCredit.findMany({ where: bookingsCreditRowsWhere([bookingId]), orderBy: ASC, select: CREDIT_SELECT });
   return (
-    await censusRows(tx, [booking], (id) => (id === bookingId ? credits.filter((credit) => bookingIdOfCreditRow(credit) === bookingId) : []), { handBacks: false })
+    await censusRows(tx, [booking], (id) => (id === bookingId ? credits.filter((credit) => bookingIdOfCreditRow(credit) === bookingId) : []), options)
   )[0]!;
 }
 

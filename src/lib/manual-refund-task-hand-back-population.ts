@@ -72,3 +72,22 @@ export function isCancellationOwnHandBack(task: HandBackFacts): boolean {
 
 /** The hand-back of a bank transfer that arrived too late (ALP-1136): the only one whose money can turn out never to have arrived. */
 export const isLateCashHandBack = (task: HandBackFacts) => isCancellationOwnHandBack(task) && isLateCashTask(task);
+
+/** Why a hand-back's debt is withdrawn, as the journal says it. */
+const HAND_BACK_WITHDRAWAL_REASONS = {
+  "declined-appeal": "Approved appeal's refund cancelled: the member declined it",
+  "never-arrived": "Late bank transfer's hand-back dismissed: the money never arrived, so nothing is owed back",
+  "raised-in-error": "Hand-back dismissed as raised in error: a duplicate, or a refund recorded elsewhere",
+  "dispute-lost": "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money",
+  "shortfall-checked": "Card refund shortfall part to check dismissed: the officer confirmed the member already has it",
+  "given-as-credit": "Imported booking's cancellation refund given as account credit: no bank refund is owed",
+  /** An old booking's alone (#4521): dismissed before the app asked why. */
+  "no-reason-kept": "Hand-back dismissed before the app kept a reason: nothing is owed",
+} as const;
+export type HandBackWithdrawalWhy = keyof typeof HAND_BACK_WITHDRAWAL_REASONS;
+
+/** The debt a withdrawn hand-back closes, its reason and the only Stripe key prefix it may release: the live doors' and the trial run's (`INV-SSOT`). */
+export const handBackWithdrawal = (taskId: string, why: HandBackWithdrawalWhy) => ({
+  scope: "hand-back" as const, id: taskId, reason: HAND_BACK_WITHDRAWAL_REASONS[why],
+  senderKeyPrefix: `hand-back-${why === "given-as-credit" ? "credit" : "dismiss"}:${taskId}`,
+});
