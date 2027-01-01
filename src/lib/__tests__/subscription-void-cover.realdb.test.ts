@@ -30,6 +30,7 @@ import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { billingExceptionsFor } from "./support/whole-club-billing-exceptions";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -688,6 +689,7 @@ const { balance, live, collected } = fixture;
     afterEach(() => feeCodes({ xeroAccountCode: null, xeroItemCode: null }));
 
     const previewOf = (...members: Member[]) => billing.buildSubscriptionBillingPreview({ seasonYear: SEASON, decisionDate: DECISION, memberIds: members.map(({ id }) => id), yearEndMonth: 3, xeroInvoicingOff: false });
+    const warningsFor = (sam: Member, preview: Awaited<ReturnType<typeof previewOf>>) => billingExceptionsFor(preview, (id) => id === sam.id);
     const listOf = async (sam: Member) => (await db.memberSubscription.findUniqueOrThrow({ where: { memberId_seasonYear: { memberId: sam.id, seasonYear: SEASON } }, select: { uncountedXeroInvoices: true } })).uncountedXeroInvoices;
     /** Raised by hand with only the fee's own account and code, and paid. */
     async function paidThird(sam: Member) {
@@ -712,11 +714,12 @@ const { balance, live, collected } = fixture;
       const preview = await previewOf(sam);
       expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
       expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
-      expect(preview.exceptions.map(({ code, memberId }) => [code, memberId])).toEqual([["UNCOUNTED_XERO_INVOICE", sam.id]]);
-      expect(preview.exceptions[0]!.message).toContain(`did not count as a subscription: ${third.id} for $115.00, paid. Look at it in Xero before you confirm.`);
+      const warnings = warningsFor(sam, preview);
+      expect(warnings.map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
+      expect(warnings[0]!.message).toContain(`did not count as a subscription: ${third.id} for $115.00, paid. Look at it in Xero before you confirm.`);
       expect(preview.uncheckedForOtherInvoices).toBe(0);
-      const { chargeIds, exceptionCount } = await bill([sam]);
-      expect([chargeIds.length, exceptionCount]).toEqual([1, 0]);
+      const { chargeIds } = await bill([sam]);
+      expect(chargeIds).toHaveLength(1);
       expect(await live(chargeIds[0]!)).toBe(11_500);
       expect(await db.membershipBillingException.count({ where: { memberId: sam.id } })).toBe(0);
     }
@@ -739,16 +742,16 @@ const { balance, live, collected } = fixture;
       const { id } = await rowOf(sam);
       await mark(id, "paid");
       const paid = await previewOf(sam);
-      expect([paid.entries, paid.exceptions, paid.uncheckedForOtherInvoices]).toEqual([[], [], 0]);
+      expect([paid.entries, warningsFor(sam, paid), paid.uncheckedForOtherInvoices]).toEqual([[], [], 0]);
       await mark(id, "unpaid");
-      expect((await previewOf(sam)).exceptions.map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
+      expect(warningsFor(sam, await previewOf(sam)).map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
     });
 
     it("voided in Xero, the next check clears it", async () => {
       const { sam, third } = await paidTwice();
       (fake as unknown as { invoices: Map<string, { status: string }> }).invoices.get(third.id)!.status = "VOIDED";
       await check(sam);
-      expect([await listOf(sam), (await previewOf(sam)).exceptions]).toEqual([[], []]);
+      expect([await listOf(sam), warningsFor(sam, await previewOf(sam))]).toEqual([[], []]);
     });
 
     it("counted, the column empties", async () => {

@@ -13,6 +13,7 @@
  * each route is the route map's and the guard's job, tested with them, and
  * who is shown each action is `mcp-finance-action-visibility.test.ts`.
  */
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClubTimeZone } from "@/lib/club-time";
@@ -1156,6 +1157,7 @@ describe("subscription billing actions", () => {
       seasonYear: 2026,
       decisionDate: new Date("2026-07-01T00:00:00.000Z"),
       yearEndMonth: 3,
+      format: CLUB_FORMAT_TEST,
       xeroInvoicingOff: false,
     });
   });
