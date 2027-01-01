@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
+import { CreditNote } from "xero-node";
 
 // -----------------------------------------------------------------------------
 // F5 (#1353): repairRefundedPaymentBusinessState must treat the local ledger as
@@ -429,7 +430,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
 
     const result = await repairRefundedPaymentBusinessState({
       creditNoteId: "cn-current",
-      creditNote: { status: "AUTHORISED", total: 50 },
+      creditNote: { status: CreditNote.StatusEnum.AUTHORISED, total: 50 },
       directPaymentIds: [direct.id],
       modificationRefundAmountsByPaymentId: new Map([[recipient.id, 5000]]),
     });
