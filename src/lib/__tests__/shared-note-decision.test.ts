@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 
 /** The store's tables, and a where-clause matcher for the shapes these modules use (scalars, in, not, AND/OR/NOT, a JSON path). */
 const db = vi.hoisted(() => {
-  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, ownHandBackCents: 0, noCash: [] as string[], disputes: [] as Array<Record<string, unknown>>, tasks: [] as Array<Record<string, unknown>> };
+  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, ownHandBackCents: 0, noCash: [] as string[], disputes: [] as Array<Record<string, unknown>>, owedByCharge: {} as Record<string, number>, tasks: [] as Array<Record<string, unknown>> };
   const matches = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
     for (const [key, cond] of Object.entries(where ?? {})) {
       if (key === "AND") { if (!(cond as Array<Record<string, unknown>>).every((part) => matches(row, part))) return false; continue; }
@@ -67,8 +67,11 @@ vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
   };
   return { readFailedCardRefundRecountCentsByPayment: read, readFailedCardRefundRecountCentsIn: read };
 });
-// What a cancellation leaves out as owed already is its own suites'; here it is one figure.
-vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({ ...((await importOriginal()) as object), readCardPlanHeldBackAsAdvice: async () => ({}) }));
+// What a cancellation leaves out as owed already is its own suites'; here it is one figure, and what of it each charge owes.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({ ...((await importOriginal()) as object), readCardPlanHeldBackAsAdvice: async () => {
+  const byTransaction = new Map(Object.entries(db.owedByCharge));
+  return { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction, owedHeldCents: [...byTransaction.values()].reduce((sum, cents) => sum + cents, 0) };
+} }));
 vi.mock("@/lib/paid-cancellation-money", async (importOriginal) => ({ ...((await importOriginal()) as object), cancelNotOwnedCents: async () => db.notOwnedCents }));
 vi.mock("@/lib/xero-inbound/refund-request-paid-back", () => ({ readRefundRequestPaidBackCentsByPaymentId: async () => new Map() }));
 vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ noCashModificationNoteIds: async () => new Set(db.noCash), invoiceCorrectionNoteIds: async () => new Set() }));
@@ -81,7 +84,7 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
 }));
 
 import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync, readAnchorSharedNotes } from "@/lib/xero-inbound/linked-refunded-total";
-import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
 import { cardAnchorOverflowCents, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
 import { findSharedNoteOwnerChanges, runSharedNoteOwnerReportCli } from "@/lib/xero-shared-note-owner-report";
@@ -115,7 +118,7 @@ const centsOf = async () => {
 };
 
 beforeEach(() => {
-  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.ownHandBackCents = 0; db.noCash = []; db.disputes = []; db.tasks = []; nextLink = 0;
+  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.ownHandBackCents = 0; db.noCash = []; db.disputes = []; db.owedByCharge = {}; db.tasks = []; nextLink = 0;
 });
 
 describe("the shared-note decision (#5466)", () => {
@@ -454,7 +457,13 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     const task = (row: Row) => db.tasks.push({
       id: "task", paymentId: "pay-a", status: "OPEN", createdAt: new Date(0), kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: EDIT_KEY, partPaymentReviewPaymentId: null, reason: "x", dismissalOutcome: null, raisedAmountCents: 5_000, ...row,
     });
-    const lose = (amountCents: number, status = "LOST") => db.disputes.push({ bookingId: "booking-a", stripeDisputeId: `dp-${db.disputes.length}`, status, amountCents, paymentId: "pay-a" });
+    const lose = (amountCents: number, status = "LOST", paymentTransactionId = "charge-1") =>
+      db.disputes.push({ bookingId: "booking-a", stripeDisputeId: `dp-${db.disputes.length}`, status, amountCents, paymentId: "pay-a", paymentTransactionId });
+    /** What A's charges still owe back on the card, beside anything owed by hand. */
+    const oweOnCard = (owedByCharge: Record<string, number>) => {
+      db.owedByCharge = owedByCharge;
+      db.notOwnedCents += Object.values(owedByCharge).reduce((sum, cents) => sum + cents, 0);
+    };
     /** A paid $400 (some of it credit), was cut by $50, and its note of `noteCents` pays B. */
     const shared = ({ cents = PAID, credit = 0, capped = true, noteCents = 5_000 } = {}) => {
       const a = { ...pay("a", "STRIPE"), amountCents: cents, creditAppliedCents: credit };
@@ -499,6 +508,82 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
       cancelA(a);
       a.booking.status = "CONFIRMED";
       expect(await countedOnB()).toBe(5_000);
+    });
+
+    it("MUTATION: A cancelled under the recount, which read it live, its dispute still open: its new hand-back is not taken off a live A", async () => {
+      // MUTATION: drop the cancelled-only check on A's own hand-backs in `readGoneOrOwed` and B reads $50.
+      const a = shared();
+      lose(PAID, "OPEN");
+      cancelA(a);
+      a.booking.status = "CONFIRMED";
+      expect(await countedOnB()).toBe(0);
+    });
+
+    it("MUTATION: an approved refund request's hand-back is not one a lost dispute comes off, so it goes out as well", async () => {
+      // A's own $350 given up to a $370 loss, and a $20 request to pay by hand: $370 + $20 leaves $10 of the note's $50.
+      // MUTATION: drop `isDisputeLossHandBack(task)` in `lostToDisputesCents` and B reads $20.
+      const a = shared();
+      lose(37_000);
+      cancelA(a);
+      Object.assign(db.tasks[0]!, { status: "DISMISSED" });
+      db.ownHandBackCents = 0;
+      task({ id: "request", occurrenceKey: refundRequestHandBackOccurrenceKey("request"), amountCents: 2_000, raisedAmountCents: 2_000 });
+      db.notOwnedCents = 2_000;
+      expect(await countedOnB()).toBe(4_000);
+    });
+
+    describe("with a card refund A is owed that has not gone through", () => {
+      // MUTATION: leave `withinOwedCardCents` out of `unappliedLossCents` and every row but the $400 one counts the loss again.
+      it.each([
+        { lostCents: 2_000, b: 0 }, { lostCents: 10_000, b: 0 }, { lostCents: 35_000, b: 0 }, { lostCents: 37_000, b: 2_000 }, { lostCents: PAID, b: 5_000 },
+      ])("MUTATION: A cancelled and its 350 dollar card refund refused, $lostCents cents lost: B counts $b", async ({ lostCents, b }) => {
+        const a = shared();
+        cancelA(a);
+        db.tasks = [];
+        db.ownHandBackCents = 0;
+        oweOnCard({ "charge-1": 35_000 });
+        lose(lostCents);
+        expect(await countedOnB()).toBe(b);
+      });
+
+      it("MUTATION: A live, a second $50 cut's card refund owed, $350 lost: B counts nothing", async () => {
+        const a = shared();
+        a.booking.finalPriceCents -= 5_000;
+        oweOnCard({ "charge-1": 5_000 });
+        lose(35_000);
+        expect(await countedOnB()).toBe(0);
+      });
+
+      it("MUTATION: owed on another charge, it still goes out in full, so it gives none of the loss up", async () => {
+        // MUTATION: set the whole loss against all that A's charges owe and B reads $0: $350 + $50 + $400 is $800.
+        const a = shared();
+        a.booking.finalPriceCents -= 5_000;
+        oweOnCard({ "charge-2": 5_000 });
+        lose(35_000);
+        expect(await countedOnB()).toBe(5_000);
+      });
+
+      it("MUTATION: an open dispute beside a lost one takes nothing, so the refund owed on its charge gives nothing up", async () => {
+        // MUTATION: drop `disputeIsLost` in `lossWithinOwedCardRefundsCents` and B reads $0.
+        const a = shared();
+        a.booking.finalPriceCents -= 5_000;
+        oweOnCard({ "charge-2": 5_000 });
+        lose(35_000);
+        lose(5_000, "OPEN", "charge-2");
+        expect(await countedOnB()).toBe(5_000);
+      });
+
+      it.each([
+        { lostCents: 5_000, b: 0 }, { lostCents: 10_000, b: 0 }, { lostCents: 35_000, b: 0 }, { lostCents: 37_000, b: 2_000 }, { lostCents: PAID, b: 5_000 },
+      ])("50 dollars owed by hand and 50 on the card, $lostCents cents lost: no cent comes off both, so B counts $b", async ({ lostCents, b }) => {
+        const a = shared();
+        a.booking.finalPriceCents -= 10_000;
+        task({ amountCents: 5_000 });
+        db.notOwnedCents = 5_000;
+        oweOnCard({ "charge-1": 5_000 });
+        lose(lostCents);
+        expect(await countedOnB()).toBe(b);
+      });
     });
 
     it.each([

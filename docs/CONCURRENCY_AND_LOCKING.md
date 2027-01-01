@@ -12027,7 +12027,10 @@ Who recounts what, after its own commit:
     (`card-refund-dead-row-repair.ts`).
   These move money too, but not what A holds for its note, so they recount
   nothing: a cancellation settled as credit or by hand (what it returns was owed,
-  not held; a lost card dispute had come off A's price already), an edit's refund
+  not held; a lost card dispute had come off A's price already, except that credit
+  a part-refund cancellation keeps can cover some of it, which leaves B up to that
+  much short until A's refund by hand is closed: the stated limit in
+  `docs/xero/ARCHITECTURE.md`), an edit's refund
   raised, or taken as account credit (the price falls at least as far, and what the
   policy kept comes off before a lost dispute does), an imported booking's refund given as credit (its
   cancellation already owed it), and a refund by hand reduced by a lost card

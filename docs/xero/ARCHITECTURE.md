@@ -3079,10 +3079,16 @@ only one goes. The limits are at the end of this section.
     cap use: the larger of the payment's stored total and its refund rows, so
     one refund is never counted twice, plus all that lost card disputes took from
     A, once: the part an open hand-back has still to give up to the loss is
-    counted there, as owed, and not again (`lostToDisputesCents`). A loss comes off
+    counted there, as owed, and not again (`lostToDisputesCents`). So is the part
+    lost on a charge that still owes a card refund, or is a duplicate to go back:
+    Stripe refunds nothing on a lost charge. A refund owed on another of A's
+    charges still goes out in full, so it takes none of the loss
+    (`lossWithinOwedCardRefundsCents`). A loss comes off
     A's own price first, then off what the club kept of A's price cuts, and off the
     note's money last, whether A is cancelled yet or not. So B gives back the same
-    whichever goes first, and A's cancellation recounts nothing. Up to $350 lost:
+    whichever goes first, and A's cancellation recounts nothing. One case differs:
+    A paid partly with credit and cancelled at less than 100%, in the limits below.
+    Up to $350 lost:
     the $50 is still held and B gives back $400. $370 lost: $30 is held, B gives
     back $380. All $400 lost: nothing is held, B gives back $350. Each way $750 goes
     out once A is cancelled too. That A's own refunded total cannot show
@@ -3188,6 +3194,17 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   cancellation. A loss of up to $350 then comes off A's own refund and $750 goes
   out. Above that it does not fit: $770 goes out at $370 lost, $800 at $400. A
   dispute still open counts nothing, so wait for its result before cancelling B.
+- **Money already paid back by hand, and then the whole card lost.** A paid $400
+  by card, a second $50 cut was paid by hand, and all $400 is then lost. A alone
+  has cost the club $450, so $800 goes out even with B at $350.
+- **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
+  paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
+  lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
+  $25 of the loss, so B may give back $375. But A's cancellation recounts nothing,
+  so B gives back $350 until A's refund by hand is closed, or if B went first: $725
+  out of $750, $25 short for B's member. Cancelled before the loss is recorded, or
+  closed first, B gives back the $375. It never pays out more than came in.
+  Before cancelling B, close A's refund by hand.
 - **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
   full $400. A's member has had the $20 from the bank and still has the booking,
   so the $20 is between the club and A's member. The app does not ask for it.

@@ -16,7 +16,10 @@
  * (`lostToDisputesCents`). It comes off A's own price first, whether A is
  * cancelled yet or not, so B's share is the same whichever goes first: $20 of
  * A's $400 lost leaves the $50 held, $370 leaves $30. Until a refund by hand
- * gives a loss up it only caps what is held at the money A has left.
+ * gives a loss up it only caps what is held at the money A has left. Money lost
+ * on a charge that still owes a card refund is in what is owed already
+ * (`lossWithinOwedCardRefundsCents`). One order differs: credit that A's
+ * part-refund cancellation keeps covers that much of the loss (a stated limit).
  *
  * - **A not cancelled**: that figure as cancelling A now would freeze it, from
  *   the cancellation's own money (`paidCancellationMoney`, `INV-SSOT`), which
@@ -54,7 +57,8 @@ import { CANCELLATION_HAND_BACK_WHERE, isEditRefundHandBackTask } from "@/lib/ma
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { organiserChildCancelBasis, organiserChildRefundedCents } from "@/lib/organiser-child-refund";
-import { cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelCashHeldBackByCharge, cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { disputeIsLost } from "@/lib/stripe-dispute-note";
 
 /** The `Payment` fields this reads. */
 export const CARD_ANCHOR_HELD_SELECT = {
@@ -87,7 +91,7 @@ export async function readCardAnchorHeldCents(store: Prisma.TransactionClient, a
   return Math.max(0, Math.min(heldCents, cardLeftCents + creditLeftCents));
 }
 
-/** `unappliedLossCents`: lost to a card dispute, and neither given up by a refund by hand nor within one still owed. */
+/** `unappliedLossCents`: lost to a card dispute, and neither given up by a refund by hand nor within one still owed, by hand or on the card. */
 type GoneOrOwed = { returnedCents: number; notOwnedCents: number; unappliedLossCents: number };
 type AppliedCredit = { appliedCreditCents: number; tieredCreditCents: number };
 /** What A has beyond its price before a loss no hand-back gave up, and the applied credit A still has that no cancellation gives back. */
@@ -100,7 +104,8 @@ type Held = { beyondPriceCents: number; creditLeftCents: number };
  */
 async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<GoneOrOwed> {
   const byOrganiserCard = paidByOrganiserCard({ ...anchor.booking, payment: anchor });
-  let notOwnedCents = await cancelNotOwnedCents(store, anchor.id, await readCardPlanHeldBackAsAdvice(store, anchor.id), { organiserCard: byOrganiserCard });
+  const heldBack = await readCardPlanHeldBackAsAdvice(store, anchor.id);
+  let notOwnedCents = await cancelNotOwnedCents(store, anchor.id, heldBack, { organiserCard: byOrganiserCard });
   if (anchor.booking.status === BookingStatus.CANCELLED) {
     // Its own cancellation's refund, while owed, comes off as it would once made: by card above, by hand here.
     const ownHandBacks = await store.manualRefundTask.aggregate({ where: { paymentId: anchor.id, status: "OPEN", ...CANCELLATION_HAND_BACK_WHERE }, _sum: { amountCents: true } });
@@ -111,7 +116,23 @@ async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAncho
     ? (await organiserChildCancelBasis(store, anchor.booking, payment)).committedRefundCents
     : await organiserChildRefundedCents(store, payment);
   const lost = await lostToDisputesCents(store, anchor);
-  return { returnedCents: returnedCents + lost.appliedCents, notOwnedCents, unappliedLossCents: lost.unappliedCents };
+  const withinOwedCardCents = await lossWithinOwedCardRefundsCents(store, anchor.id, cancelCashHeldBackByCharge(heldBack, { organiserCard: byOrganiserCard }));
+  // The refunds by hand took theirs first: this takes off only what they left, so no cent is absorbed twice.
+  return { returnedCents: returnedCents + lost.appliedCents, notOwnedCents, unappliedLossCents: Math.max(0, lost.unappliedCents - withinOwedCardCents) };
+}
+
+/**
+ * What lost disputes took out of a charge that still owes a card refund, or is itself a duplicate to go back: owed
+ * already in `notOwnedCents`, and no longer there to send, since no card refund issues on a lost charge (`INV-PAY-154`).
+ * Charge by charge: a refund owed on another charge still goes out in full, so it takes none of the loss.
+ */
+async function lossWithinOwedCardRefundsCents(store: Prisma.TransactionClient, paymentId: string, owedByCharge: ReadonlyMap<string, number>): Promise<number> {
+  if (owedByCharge.size === 0) return 0;
+  const lostByCharge = new Map<string, number>();
+  for (const { paymentTransactionId, status, amountCents } of await store.stripeDispute.findMany({ where: { paymentId }, select: { paymentTransactionId: true, status: true, amountCents: true } })) {
+    if (paymentTransactionId && disputeIsLost(status)) lostByCharge.set(paymentTransactionId, (lostByCharge.get(paymentTransactionId) ?? 0) + amountCents);
+  }
+  return [...owedByCharge].reduce((sum, [chargeId, owedCents]) => sum + Math.min(owedCents, lostByCharge.get(chargeId) ?? 0), 0);
 }
 
 /**

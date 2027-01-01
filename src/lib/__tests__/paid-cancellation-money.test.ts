@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { cancelRefundableBaseCents } from "@/lib/booking-payment-state";
-import { cancelCashHeldBackCents, cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
+import { cancelCashHeldBackByCharge, cancelCashHeldBackCents, cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
 import {
   calculateAppliedCreditRestore,
   calculateRefundAmount,
@@ -124,6 +124,12 @@ describe("cancelCashHeldBackCents (ALP-1048)", () => {
   it("an organiser-paid joiner nets the superseded hold-back alone: its base already counts every child refund owed", () => {
     // MUTATION: net the owed cash here too and this reads 7_000, the joiner's owed refund counted twice.
     expect(cancelCashHeldBackCents(heldBack, { organiserCard: true })).toBe(2_000);
+  });
+
+  it.each([true, false])("the same cash by charge, a lost dispute's to set against its own charge (ALP-1371), organiser-paid: %s", (organiserCard) => {
+    // MUTATION: hand back every charge's cash for an organiser-paid joiner too and it reads 7_000 beside 2_000.
+    const byCharge = cancelCashHeldBackByCharge(heldBack, { organiserCard });
+    expect([...byCharge.values()].reduce((sum, cents) => sum + cents, 0)).toBe(cancelCashHeldBackCents(heldBack, { organiserCard }));
   });
 
   it("a $200.00 payment with $50.00 owed by another door's card refund tiers $150.00, never the cash in flight", () => {
