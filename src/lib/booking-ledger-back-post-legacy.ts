@@ -28,6 +28,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { summarizeAdditionalLedgerGap } from "@/lib/additional-ledger-gap";
+import { figure } from "@/lib/booking-ledger-back-post-outcome";
 import type { BackPostDisagreement, BackPostLegacyRefund, BackPostRefusal, BackPostSeededRow, BackPostStaleAcknowledgement } from "@/lib/booking-ledger-back-post-report";
 import { JOURNAL_IDENTITIES, type BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
 import { legacySeedCents, unrecordedRefundedCents } from "@/lib/booking-ledger-projection-census-classes";
@@ -53,8 +54,6 @@ type LegacyRefusal = {
   /** Both figures of each amount the refusal is about. */
   figures: BackPostDisagreement[];
 };
-
-const figure = (identity: string, columnCents: number, ledgerCents: number): BackPostDisagreement => ({ identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents });
 
 // ---------------------------------------------------------------------------
 // Missing transaction rows

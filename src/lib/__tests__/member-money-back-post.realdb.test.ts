@@ -212,6 +212,23 @@ async function cancelledAndRefunded(name: string): Promise<string> {
       expect(journal.days.filter(([, day]) => !["2026-03", "2026-04", "2026-05"].includes(day.slice(0, 7)))).toEqual([]);
     }, 60_000);
 
+    it("booked in March by bank transfer, its payment row written then, and paid in April: the money is April's", async () => {
+      const today = new Date();
+      const late = named("paid-later");
+      vi.setSystemTime(MARCH);
+      await createHistoryBooking(prisma, NAMES, late, { payment: { amountCents: 20_000, source: "INTERNET_BANKING", xeroInvoiceId: `${late}-invoice` } });
+      await prisma.paymentTransaction.create({ data: { paymentId: `${late}-payment`, source: "INTERNET_BANKING", kind: "PRIMARY", status: "PENDING", amountCents: 20_000, reason: "internet_banking_booking_payment" } });
+      vi.setSystemTime(APRIL);
+      const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
+      await syncInternetBankingPaymentsForPaidInvoice({ invoiceID: `${late}-invoice`, invoiceNumber: `INV-${late}`, status: "PAID", amountPaid: 200, payments: [{ paymentID: `${late}-xpay`, amount: 200 }] } as never, [`${late}-payment`], CLUB_FORMAT_TEST);
+      vi.setSystemTime(today);
+      expect(await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${late}-payment` } })).toMatchObject({ status: "SUCCEEDED", createdAt: MARCH });
+      await stripAllLines(prisma, late);
+      const { outcome, journal } = await look(late);
+      expect(outcome).toMatchObject({ kind: "READY", notes: [] });
+      expect(months(journal.days)).toMatchObject({ "booking-charge": "2026-04", receipt: "2026-04" });
+    }, 60_000);
+
     it("with no confirming event the charge takes the day of the first money, and with no money the day it was made", async () => {
       const undated = await paidByCard("no-event");
       await stripAllLines(prisma, undated); // dates its booking to 2020
@@ -245,7 +262,7 @@ async function cancelledAndRefunded(name: string): Promise<string> {
       await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: twice } } });
       const extra = { additionalPaymentIntentId: `pi_${twice}`, additionalAmountCents: 500, additionalPaymentStatus: "SUCCEEDED" };
       await prisma.payment.update({ where: { bookingId: twice }, data: extra });
-      expect(await runOne(twice)).toMatchObject({ kind: "LEFT_OUT", reason: "ONE_CHARGE_NAMED_TWICE", detail: expect.stringContaining(`pi_${twice}`), figures: { priceCents: 20_000, paidCents: 20_000 } });
+      expect(await runOne(twice)).toMatchObject({ kind: "LEFT_OUT", reason: "ONE_CHARGE_NAMED_TWICE", detail: expect.stringContaining(`pi_${twice}`), figures: { priceCents: 20_000, payment: { cents: 20_000 } } });
       await prisma.payment.update({ where: { bookingId: twice }, data: { additionalPaymentIntentId: null, additionalAmountCents: 0, additionalPaymentStatus: null } });
       expect(await runOne(twice)).toMatchObject({ kind: "READY" });
 
@@ -285,10 +302,10 @@ async function cancelledAndRefunded(name: string): Promise<string> {
       expect(await runOne(short)).toMatchObject({ kind: "LEFT_OUT", reason: "CONFIRMATION_DOES_NOT_RECONCILE", gaps: [{ columnCents: 20_000, ledgerCents: 18_000, deltaCents: 2_000 }] });
     }, 60_000);
 
-    it("a booking never confirmed is no sale", async () => {
+    it("a booking never confirmed is no sale, and says what its bank transfer is still asked for", async () => {
       const id = named("never-confirmed");
       await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "INTERNET_BANKING" } });
-      expect(await runOne(id)).toEqual({ kind: "NOT_A_SALE", bookingId: id, movedCents: 0, acknowledgementsGone: [] });
+      expect(await runOne(id)).toEqual({ kind: "NOT_A_SALE", bookingId: id, receivedCents: 0, givenBackCents: 0, awaitingCents: 20_000, acknowledgementsGone: [] });
     }, 60_000);
   });
 

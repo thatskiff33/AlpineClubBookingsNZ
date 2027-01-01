@@ -93,8 +93,9 @@ member_money_trial() {
     const text = fs.readFileSync(process.argv[1], "utf8");
     const { outcomes } = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
     const of = (kind) => outcomes.filter((outcome) => outcome.kind === kind);
-    const found = { ready: of("READY").length, waiting: of("GROUP_WAITS").length, leftOut: of("LEFT_OUT").length };
-    if (found.ready !== 9 || found.waiting !== 7 || found.leftOut !== 0) {
+    const found = { ready: of("READY").length, waiting: of("GROUP_WAITS").length, leftOut: of("LEFT_OUT").length,
+      already: of("ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
+    if (found.ready !== 9 || found.waiting !== 7 || found.leftOut + found.already + found.notASaleWithMoney !== 0) {
       console.error(`The trial run is not the history the seed builds (9 ready, 7 groups waiting): ${JSON.stringify(found)}`);
       for (const outcome of of("LEFT_OUT")) console.error(`  ${outcome.bookingId} ${outcome.reason}: ${outcome.detail}`);
       process.exit(1);

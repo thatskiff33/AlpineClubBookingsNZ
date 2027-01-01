@@ -19,8 +19,8 @@ const legacy = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost }));
-vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async () => ({}) }));
-vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote }));
+vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async (tx: Prisma.TransactionClient, id: string) => ({ handBacks: (await readBookingHandBackJournal(tx, [id])).get(id) }) }));
+vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote, isCardMoneyVoidReason: (reason: string) => reason === "card-refund" }));
 vi.mock("@/lib/club-format-settings", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/club-format-settings")>()), getClubFormat: async () => ({ currencyCode: "NZD" }) }));
 vi.mock("@/lib/member-money", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money")>()), groupSettlementPopulationIds: legacy.groupIds }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money/doors")>()), resolveBookingMoneyPostingContext: legacy.resolveContext }));
@@ -29,11 +29,14 @@ import { BackPostRollback, cannotPost, withFigure } from "@/lib/booking-ledger-b
 import { NO_BACK_POST_EXTRAS } from "@/lib/booking-ledger-back-post-report";
 import { handBackKey } from "@/lib/booking-ledger-posting-keys";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
+import { MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MemberMoneyPlanError, memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
+import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import { postBookingHistory, runMemberMoneyTrial, type TrialContext } from "@/lib/member-money-back-post";
 import { accountedDebtCents, type HistoryRefundRow } from "@/lib/member-money-back-post-refunds";
-import type { TrialOutcome } from "@/lib/member-money-back-post-report";
+import type { TrialNote, TrialOutcome } from "@/lib/member-money-back-post-report";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/member-money-fixtures";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
 
@@ -66,6 +69,7 @@ function oldBooking(chargeCents: number) {
   const line = (kind: string, anchorId: string, amountCents: number, extra: Record<string, unknown> = {}) =>
     db.seed("bookingLedgerLine", { id: `line-${kind}-${anchorId}`, bookingId: ID, lodgeId: "lodge", side: "SETTLEMENT", kind, anchorKind: "PAYMENT_TRANSACTION", anchorId, amountCents, postedAt: new Date("2026-06-30T00:00:00.000Z"), postingKey: `key-${kind}-${anchorId}`, ...extra });
   let sequence = 0;
+  let said: TrialNote[] = [];
   return {
     db,
     /** Money taken: its row, and the line the old ledger's back-post writes for it, dated the day that ran. */
@@ -84,7 +88,14 @@ function oldBooking(chargeCents: number) {
       db.seed("manualRefundTask", { id, bookingId: ID, paymentId: PAYMENT, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", reason: "Hand back", createdAt: APRIL, completedAt: MAY, completedByMemberId: OFFICER, ...fields }),
     handedBack: (taskId: string, cents: number) => line("BANK_REFUND", taskId, -cents, { anchorKind: "REVIEW_TASK", postingKey: handBackKey(taskId) }),
     line,
-    run: () => postBookingHistory(db.tx, ID, context),
+    run: async () => {
+      const outcome = await postBookingHistory(db.tx, ID, context);
+      // A payment event is seeded only where a day is under test; elsewhere the note it would save is left out.
+      const dated = db.rows("bookingEvent").length > 0;
+      said = "notes" in outcome ? outcome.notes.filter((note) => dated || note.kind !== "DAY_NOT_PROVED") : [];
+      return "notes" in outcome ? { ...outcome, notes: said } : outcome;
+    },
+    notes: () => said,
     /** Each event of the booking's history: its key and the day it is dated. */
     days: () => Object.fromEntries(db.rows("memberMoneyEvent").map((event) => [event.eventKey, (event.effectiveAt as Date).toISOString().slice(0, 10)])),
     applied: (eventKey: string) => db.rows("memberMoneyApplication", { journal: { is: { event: { is: { eventKey } } } } }).reduce((sum, row) => sum + Number(row.amountCents), 0),
@@ -114,6 +125,40 @@ describe("one booking's whole history", () => {
     expect(t.applied(keys.refund("re_1"))).toBe(6_000);
     expect(Object.values(t.days())).not.toContain("2026-07-01"); // the day of the run
     expect(Object.values(t.days())).not.toContain("2026-06-30"); // the day the old lines were back-posted
+  });
+
+  it("a refund its row does not mark posts with no debt, and is said: a debt is never guessed from its amount", async () => {
+    const t = oldBooking(24_000);
+    t.paid("card", 30_000, MARCH);
+    t.refunded("re_1", 6_000, MAY, "card");
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ paymentTransactionId: "card", amountCents: 6_000 }] });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "UNAPPLIED_REFUND", cents: 6_000 }], money: { leftOwingCents: 0 } });
+    expect(t.db.rows("memberMoneyObligation", { kind: "REFUND" })).toEqual([]);
+  });
+
+  it("booked in March by bank transfer and paid in April: the money is April's, as the payment event says", async () => {
+    const t = oldBooking(20_000);
+    t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [] });
+    expect(t.days()).toMatchObject({ [keys.receipt("bank", "line-BANK_RECEIPT-bank")]: "2026-04-15" });
+    // An extra asked for in March has no such event: it takes its row's day, and the list says so.
+    const extra = oldBooking(25_000);
+    extra.paid("card", 20_000, MARCH);
+    extra.paid("extra", 5_000, MARCH);
+    extra.db.rows("paymentTransaction", { id: "extra" })[0]!.kind = "ADDITIONAL";
+    extra.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
+    expect(await extra.run()).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 5_000 }] });
+    expect(extra.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-04-15", [keys.capture("pi_extra")]: "2026-03-10" });
+  });
+
+  it("one payment row paid, taken back and paid again has no one day, so the booking is left out", async () => {
+    const t = oldBooking(20_000);
+    t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });
+    t.line("CASH_RECORDED", "cash", -20_000, { id: "line-back", reversesLineId: "line-CASH_RECORDED-cash", postingKey: "key-back" });
+    t.line("BANK_RECEIPT", "cash", 20_000);
+    t.db.seed("bookingEvent", { id: "event", bookingId: ID, type: "CANCELLED", occurredAt: APRIL, reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON });
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", detail: expect.stringContaining("was taken more than once") });
   });
 
   it("a second run posts nothing more and says so", async () => {
@@ -178,11 +223,11 @@ describe("one booking's whole history", () => {
       t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });
       t.db.rows("paymentTransaction")[0]!.status = "FAILED";
       t.line("CASH_RECORDED", "cash", -20_000, { id: "line-back", reversesLineId: "line-CASH_RECORDED-cash", postingKey: "key-back" });
-      if (withEvent) t.db.seed("bookingEvent", { id: "event", bookingId: ID, type: "CANCELLED", occurredAt: MAY, reason: "Manually recorded payment reversed — the booking is unpaid again and was not cancelled." });
+      if (withEvent) t.db.seed("bookingEvent", { id: "event", bookingId: ID, type: "CANCELLED", occurredAt: MAY, reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON });
       return t;
     };
     const dated = reversed(true);
-    expect(await dated.run()).toMatchObject({ kind: "READY", notes: [{ kind: "STILL_OWED", cents: 20_000 }] });
+    expect(await dated.run()).toMatchObject({ kind: "READY", notes: [{ kind: "STILL_OWED", cents: 20_000 }, { kind: "DAY_NOT_PROVED", cents: 20_000 }] });
     expect(Object.entries(dated.days()).filter(([key]) => key.startsWith("reversal:")).map(([, day]) => day)).toEqual(["2026-05-20"]);
     expect(await reversed(false).run()).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", detail: "nothing stored says when the payment on row cash was taken back", figures: { priceCents: 20_000 } });
   });
@@ -192,7 +237,8 @@ describe("one booking's whole history", () => {
     t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 10_000 });
     t.task("task", { amountCents: 10_000 });
     t.handedBack("task", 10_000);
-    expect(await t.run()).toMatchObject({ kind: "READY", notes: [], money: { handBackCents: 10_000, leftOwingCents: 0 } });
+    expect(await t.run()).toMatchObject({ kind: "READY", money: { handBackCents: 10_000, leftOwingCents: 0 } });
+    expect(t.notes()).toEqual([{ kind: "BANK_ASSUMED", cents: 10_000 }]);
     expect(t.days()).toMatchObject({ [keys.refundObligation("hand-back", "task")]: "2026-04-15", [keys.handBackPaid("task")]: "2026-05-20" });
     expect(t.applied(keys.handBackPaid("task"))).toBe(10_000);
     expect(t.applied(keys.refundFunding(`${keys.handBackPaid("task")}:bank`))).toBe(10_000);
@@ -232,6 +278,71 @@ describe("one booking's whole history", () => {
   });
 });
 
+describe("what the app's records say and the journal would lack", () => {
+  const CHARGE = [{ paymentTransactionId: "card", amountCents: 6_000 }];
+
+  it("a card refund still to send is a debt owed; one raised again after Stripe failed the first, which names no debt, leaves the booking out", async () => {
+    const t = oldBooking(24_000);
+    t.paid("card", 30_000, MARCH);
+    t.row("op", REFUND_KEY, 6_000, { status: "PENDING", allocationPlan: CHARGE });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "REFUND_STILL_OWED", cents: 6_000 }] });
+    const failed = oldBooking(24_000);
+    failed.paid("card", 30_000, MARCH);
+    failed.refunded("re_1", 6_000, APRIL, "card", "failed");
+    failed.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ ...CHARGE[0], madeRefundId: "re_1" }] });
+    failed.row("again", buildCardRefundFailedLaterRecoveryKey("re_1"), 6_000, { status: "PENDING", allocationPlan: CHARGE });
+    expect(await failed.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("still to send on row again"), columnCents: 6_000, ledgerCents: 0 }] });
+  });
+
+  it("the part of a card refund the club kept, where its debt is not provable", async () => {
+    const t = oldBooking(14_000);
+    t.paid("card", 20_000, MARCH);
+    t.refunded("re_1", 2_000, APRIL, "card");
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ ...CHARGE[0], amountCents: 2_000 }, { ...CHARGE[0], amountCents: 4_000 }] });
+    t.task("close", { amountCents: 3_000, raisedAmountCents: 4_000, occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op", { xeroRefundNote: "now" }) });
+    t.handedBack("close", 3_000);
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", gaps: [{ identity: expect.stringContaining("the club kept, on record close"), columnCents: 1_000 }] });
+  });
+
+  it("a close whose debt is not provable but which kept nothing is a bank refund with no debt, and is said", async () => {
+    const t = oldBooking(14_000);
+    t.paid("card", 20_000, MARCH);
+    t.refunded("re_1", 2_000, APRIL, "card");
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ ...CHARGE[0], amountCents: 2_000 }, { ...CHARGE[0], amountCents: 4_000 }] });
+    t.task("close", { amountCents: 4_000, raisedAmountCents: 4_000, occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op", { xeroRefundNote: "now" }) });
+    t.handedBack("close", 4_000);
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "UNAPPLIED_REFUND", cents: 6_000 }], money: { leftOwingCents: 0 } });
+  });
+
+  it("a late card payment the club kept, and a hand-back the member declined that nobody is named on", async () => {
+    const kept = oldBooking(10_000);
+    kept.paid("late", 8_000, MARCH);
+    kept.task("decision", { kind: "LATE_CAPTURE_APPROVAL", status: "DISMISSED", amountCents: 8_000, lateCaptureApprovalIntentId: "pi_late" });
+    expect(await kept.run()).toMatchObject({ kind: "LEFT_OUT", gaps: [{ identity: expect.stringContaining("Late card payment the club kept"), columnCents: 8_000 }] });
+    const declined = oldBooking(10_000);
+    declined.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+    declined.task("task", { status: "DISMISSED", amountCents: 10_000, dismissalOutcome: "CLUB_KEEPS", completedByMemberId: null });
+    expect(await declined.run()).toMatchObject({ kind: "LEFT_OUT", gaps: [{ identity: expect.stringContaining("Hand-back the member declined"), columnCents: 10_000 }] });
+  });
+
+  it("a hand-back its door already posted with no debt is left as it is, and gets none now", async () => {
+    const t = oldBooking(10_000);
+    t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 10_000 });
+    t.task("task", { amountCents: 10_000 });
+    t.handedBack("task", 10_000);
+    const { postHandBackPayment } = await import("@/lib/member-money/doors");
+    const charge = legacy.backPostBooking.getMockImplementation()!;
+    legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+      const outcome = await charge(tx);
+      await postHandBackPayment(tx, context.journal, { bookingId: ID, taskId: "task", cents: 10_000, account: "CASH", fundingTransactionIds: [], actorMemberId: OFFICER, debtorRead: "booking-row" });
+      return outcome;
+    });
+    await t.run();
+    expect(t.db.rows("memberMoneyObligation", { kind: "REFUND" })).toEqual([]);
+    expect(t.db.rows("memberMoneyEvent", { eventKey: keys.handBackPaid("task") })).toHaveLength(1);
+  });
+});
+
 describe("what leaves a booking out", () => {
   it.each([
     ["the back-post's refusal, with the gap its words name", withFigure(cannotPost(ID, "CONFIRMATION_DOES_NOT_RECONCILE", "18000, 20000"), "Final price", 20_000, 18_000), [{ columnCents: 20_000, ledgerCents: 18_000, deltaCents: 2_000 }]],
@@ -241,11 +352,15 @@ describe("what leaves a booking out", () => {
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "CONFIRMATION_DOES_NOT_RECONCILE", gaps, figures: { priceCents: 20_000 } });
   });
 
-  it("names a line this run wrote by its key, never by an id that changes each run", async () => {
+  it("names a record this run wrote by its lasting name, and one that was there by its id", async () => {
     const t = oldBooking(20_000);
-    t.paid("card", 20_000, MARCH);
-    legacy.backPostBooking.mockRejectedValue(new BackPostRollback({ ...cannotPost(ID, "CENSUS_WOULD_NOT_PASS", "the census would report an integrity finding"), integrity: ["SOURCE_DRIFT on line line-CARD_CAPTURE-card: drift"] }));
-    expect(await t.run()).toMatchObject({ detail: "the census would report an integrity finding; SOURCE_DRIFT on line key-CARD_CAPTURE-card: drift" });
+    t.line("CARD_CAPTURE", "old", 100);
+    legacy.backPostBooking.mockImplementation(async () => {
+      t.paid("fresh-row", 20_000, MARCH, { intent: "pi_1" });
+      t.line("CARD_REFUND", "x", -1, { id: "fresh-line", postingKey: "capture:fresh-row" });
+      throw new BackPostRollback({ ...cannotPost(ID, "CENSUS_WOULD_NOT_PASS", "a finding"), integrity: ["DRIFT on line fresh-line", "DRIFT on line line-CARD_CAPTURE-old"] });
+    });
+    expect(await t.run()).toMatchObject({ detail: "a finding; DRIFT on line capture:PRIMARY pi_1; DRIFT on line line-CARD_CAPTURE-old" });
   });
 
   it.each([
@@ -260,10 +375,10 @@ describe("what leaves a booking out", () => {
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "HAND_BACK_QUESTION", gaps: cents === null ? [] : [{ columnCents: cents }] });
   });
 
-  it.each(["handled", "spare", "not-in-scope"])("one that is %s is not", async (kind) => {
+  it.each(["handled", "spare", "not-in-scope", "unmatched"])("one that is %s is not (unmatched: because it recorded card money)", async (kind) => {
     const t = oldBooking(20_000);
     t.db.seed("xeroObjectLink", { id: "link", localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", xeroObjectId: "note" });
-    legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification: { kind } });
+    legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification: { kind, reason: "card-refund" } });
     expect(await t.run()).toMatchObject({ kind: "READY" });
   });
 
@@ -290,7 +405,7 @@ describe("what leaves a booking out", () => {
     const t = oldBooking(20_000);
     legacy.backPostBooking.mockResolvedValue({ ...NO_BACK_POST_EXTRAS, bookingId: ID, kind: "NOTHING_TO_POST", classes: [] });
     t.paid("card", 2_000, MARCH);
-    expect(await t.run()).toEqual({ kind: "NOT_A_SALE", bookingId: ID, movedCents: 2_000, acknowledgementsGone: [] });
+    expect(await t.run()).toEqual({ kind: "NOT_A_SALE", bookingId: ID, receivedCents: 2_000, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: [] });
   });
 });
 
@@ -333,9 +448,9 @@ describe("the run", () => {
     const rows = bookings.map((booking) => ({ organiserSettled: false, parentBookingId: null, ...booking }));
     return { saved, client: {
       booking: {
-        findMany: async ({ where, take }: { where: { id?: { gt: string } }; take: number }) => rows.filter((row) => !where.id || row.id > where.id.gt).slice(0, take),
-        findUnique: async ({ where }: { where: { id: string } }) => rows.find((row) => row.id === where.id) ?? null,
-        count: async ({ where }: { where: { parentBookingId: string } }) => rows.filter((row) => row.parentBookingId === where.parentBookingId).length,
+        findMany: async ({ where, take }: { where: { id?: { gt?: string; in?: string[] } }; take?: number }) =>
+          rows.filter((row) => !where.id || (where.id.in ? where.id.in.includes(row.id) : row.id > where.id.gt!)).slice(0, take),
+                count: async ({ where }: { where: { parentBookingId: string } }) => rows.filter((row) => row.parentBookingId === where.parentBookingId).length,
       },
       groupBookingSettlement: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, groupBooking: { organiserBookingId: `${id}-organiser` } })) },
       $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
@@ -383,6 +498,12 @@ describe("the run", () => {
     const t = oldBooking(20_000);
     legacy.backPostBooking.mockRejectedValue(new MemberMoneyPlanError(["C1_source_cap: broken"]));
     expect(await t.run()).toMatchObject({ reason: "JOURNAL_REFUSED", detail: expect.stringContaining("C1_source_cap"), figures: { priceCents: 20_000 } });
+  });
+
+  it("a booking named twice is tried once, and one that is not there stops the run before it starts", async () => {
+    lost();
+    expect((await runMemberMoneyTrial({ client: client([{ id: "a" }]).client, bookingIds: ["a", "a"], pauseMs: 0 })).outcomes).toHaveLength(1);
+    await expect(runMemberMoneyTrial({ client: client([{ id: "a" }]).client, bookingIds: ["a", "typo"], pauseMs: 0 })).rejects.toThrow("No booking typo in this database.");
   });
 
   it("a sign-off for a booking a whole run did not meet is said, and a club whose journal is off has nothing to try", async () => {

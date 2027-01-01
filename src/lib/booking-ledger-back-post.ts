@@ -77,7 +77,7 @@ import { completedReviewsWithoutRebase, judgeBackPost, seedLegacyPaymentRows, se
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
-import { isBookingJournalInactive, postBookingLedgerJournal, receiptFactContext, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { journalOnDay, postBookingLedgerJournal, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readBookingChargeDates, type BookingChargeDates } from "@/lib/member-money-back-post-dates";
 import { planConfirmationChargeLines } from "@/lib/booking-ledger-confirmation-posting";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
@@ -492,9 +492,6 @@ async function planHistoricChargeLines(
 // The whole charge history, for the member-money trial (#4521, Ledger M9)
 // ---------------------------------------------------------------------------
 
-/** The journal's context on a day of its own; an inactive journal posts nothing, whatever the day. */
-const onDay = (journal: BookingJournalContext, at: Date): BookingJournalContext => (isBookingJournalInactive(journal) ? journal : receiptFactContext(journal, at));
-
 /**
  * Post every charge line the booking holds but its cancellation's into the
  * journal: the confirmation (R01), then an R26 for each edit and each review
@@ -517,7 +514,7 @@ async function postHistoricCharges(
   const keysOf = (rows: typeof lines) => rows.flatMap((line) => (line.postingKey ? [line.postingKey] : []));
   const confirmation = keysOf(lines.filter((line) => line.anchorKind === "CONFIRMATION"));
   if (confirmation.length === 0) return null; // never confirmed: no sale to post
-  await postBookingLedgerJournal(tx, onDay(journal, dates.charge), {
+  await postBookingLedgerJournal(tx, journalOnDay(journal, dates.charge), {
     bookingId: booking.id, lodgeId: booking.lodgeId, event: { kind: "confirmation" }, postingKeys: confirmation, leaveOtherLines: true,
   });
   const events = new Map<string, { at: Date | null; name: string; keys: string[] }>();
@@ -529,7 +526,7 @@ async function postHistoricCharges(
   const undated = [...events.values()].find((event) => event.at === null);
   if (undated) return `nothing stored says when ${undated.name} happened`;
   for (const event of [...events.values()].sort((left, right) => left.at!.getTime() - right.at!.getTime() || compareOrdinal(left.name, right.name))) {
-    await postBookingLedgerJournal(tx, onDay(journal, event.at!), {
+    await postBookingLedgerJournal(tx, journalOnDay(journal, event.at!), {
       bookingId: booking.id, lodgeId: booking.lodgeId, event: { kind: "back-post" }, postingKeys: event.keys, leaveOtherLines: true,
     });
   }
@@ -651,7 +648,7 @@ export async function backPostBooking(tx: Tx, bookingId: string, { journal, curr
   if (dates && !dates.cancellation && (cancels || cancellationPosted)) {
     throw refuse(cannotPost(bookingId, "DATE_UNKNOWN", "no event says when the booking was cancelled"));
   }
-  const cancellationJournal = dates?.cancellation ? onDay(journal, dates.cancellation) : journal;
+  const cancellationJournal = dates?.cancellation ? journalOnDay(journal, dates.cancellation) : journal;
   if (dates && cancellationPosted) {
     const kept = await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorKind: "CANCELLATION", side: { not: "SETTLEMENT" } }, orderBy: { id: "asc" }, select: { postingKey: true } });
     await postBookingLedgerJournal(tx, cancellationJournal, { bookingId, lodgeId: booking.lodgeId, event: { kind: "cancellation" },

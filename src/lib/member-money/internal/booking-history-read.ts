@@ -4,7 +4,7 @@ import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
 import { eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { rowsJournaledByReversal } from "./credit-posting";
-import { memberMoneyEventKeys, type RefundObligationScope } from "./keys";
+import { memberMoneyEventKeys } from "./keys";
 
 /**
  * WHAT THE JOURNAL HOLDS OF ONE BOOKING, FOR M9'S JUDGEMENT (#4521, Ledger M9). Reads only, inside the transaction
@@ -27,14 +27,18 @@ export interface BookingJournalPosition {
   receivableCents: number;
   /** Refunds the club still owes. */
   refundPayableCents: number;
+  /** Money handed back by bank or in cash that answers no debt. (A card refund that answers none is the refund census's.) */
+  unappliedHandBackCents: number;
   /** The caps the refund and receipt applications must keep (C1, C3, C4), each as `<cap>: <what broke it>`, naming no fresh row id. */
   capProblems: string[];
 }
 
 export async function readBookingJournalPosition(tx: Db, bookingId: string): Promise<BookingJournalPosition> {
-  const lines = await tx.memberMoneyLine.findMany({ where: { bookingId }, select: { account: true, side: true, amountCents: true, journalId: true } });
+  const lines = await tx.memberMoneyLine.findMany({ where: { bookingId }, select: { account: true, side: true, amountCents: true, journalId: true,
+    journal: { select: { reversedBy: { select: { id: true } }, event: { select: { kind: true } } } } } });
   const debit = (...accounts: MemberMoneyAccount[]) => lines.filter((line) => accounts.includes(line.account))
     .reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
+  const byHand = new Set(lines.filter((line) => line.side === "CREDIT" && (line.account === "BANK" || line.account === "CASH") && line.journal.event.kind === "REFUND" && !line.journal.reversedBy).map((line) => line.journalId));
   const state = await readMemberMoneyApplicationState(tx, bookingId);
   return {
     inJournal: await eventPosted(tx, memberMoneyEventKeys.bookingCharge(bookingId)),
@@ -44,6 +48,7 @@ export async function readBookingJournalPosition(tx: Db, bookingId: string): Pro
     bankAndCashCents: debit("BANK", "CASH"),
     receivableCents: debit("MEMBER_RECEIVABLE"),
     refundPayableCents: 0 - debit("REFUND_PAYABLE"),
+    unappliedHandBackCents: lines.filter((line) => byHand.has(line.journalId) && line.account === "MEMBER_RECEIVABLE" && line.side === "DEBIT").reduce((sum, line) => sum + line.amountCents, 0),
     capProblems: memberMoneyConservationProblems(state).map(({ identity, problem }) => {
       // C1 names a line by its id, which a rolled-back run mints afresh each time; its account and amount do not move.
       const line = state.sources.find((source) => source.id === identity);
@@ -70,11 +75,6 @@ export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Prom
     usedCents: unposted.reduce((sum, row) => sum + Math.max(0, -row.amountCents), 0),
     givenBackCents: unposted.reduce((sum, row) => sum + Math.max(0, row.amountCents), 0),
   };
-}
-
-/** Whether a door ever posted this refund debt, live or withdrawn since: history never raises such a one again. */
-export async function refundDebtEverPosted(tx: Db, scope: RefundObligationScope, id: string): Promise<boolean> {
-  return eventPosted(tx, memberMoneyEventKeys.refundObligation(scope, id));
 }
 
 /**

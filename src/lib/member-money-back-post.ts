@@ -36,12 +36,12 @@ import "server-only";
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { classifyVoidedBankRefundNote } from "@/lib/bank-refund-void-scan";
+import { classifyVoidedBankRefundNote, isCardMoneyVoidReason } from "@/lib/bank-refund-void-scan";
 import { backPostBooking, lockBookingForBackPost, type BackPostRunContext } from "@/lib/booking-ledger-back-post";
 import { judgeBackPost } from "@/lib/booking-ledger-back-post-legacy";
-import { BackPostRollback, cannotPost, errorMessage, isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
+import { BackPostRollback, cannotPost, errorMessage, figure, isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
 import type { BackPostDisagreement } from "@/lib/booking-ledger-back-post-report";
-import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
+import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -57,7 +57,8 @@ import {
   type BookingJournalPosition,
 } from "@/lib/member-money/doors";
 import { HistoryDateUnknown, readReceiptDates } from "@/lib/member-money-back-post-dates";
-import { postMoneyBackHistory } from "@/lib/member-money-back-post-refunds";
+import { postMoneyBackHistory, readRecordsNotInJournal } from "@/lib/member-money-back-post-refunds";
+import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
 type Tx = Prisma.TransactionClient;
@@ -79,8 +80,6 @@ class TrialRollback extends Error {
 const leftOut = (bookingId: string, reason: TrialRefusal, detail: string, figures: TrialBookingFigures | null, gaps: BackPostDisagreement[] = []): TrialLeftOut =>
   ({ kind: "LEFT_OUT", bookingId, reason, detail, gaps, figures });
 
-const gap = (identity: string, columnCents: number, ledgerCents: number): BackPostDisagreement => ({ identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents });
-
 // ---------------------------------------------------------------------------
 // The steps, in order
 // ---------------------------------------------------------------------------
@@ -88,47 +87,59 @@ const gap = (identity: string, columnCents: number, ledgerCents: number): BackPo
 /**
  * Every receipt, oldest first, each on its own day. With account credit still
  * to post, the cash is posted and left uncollected: collected now it would fill
- * the charge, and the credit would later be refused.
+ * the charge, and the credit would later be refused. Returns what it posted on
+ * the day of a row no record of the money arriving backs up.
  */
-export async function postReceiptHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<void> {
+async function postReceiptHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<{ dayNotProvedCents: number }> {
+  let dayNotProvedCents = 0;
   const creditFirst = (await readBookingUnpostedCredit(tx, input.bookingId)).rows > 0;
-  for (const { transactionId, receivedAt, reversed, reversedAt } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
-    if (reversed && !reversedAt) throw new HistoryDateUnknown(`nothing stored says when the payment on row ${transactionId} was taken back`);
-    await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
+  for (const { transactionId, amountCents, receivedAt, proved, reversedAt, undatable } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
+    if (undatable) throw new HistoryDateUnknown(undatable);
+    const posted = await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
       transactionIds: [transactionId], effectiveAt: receivedAt, history: { reversedAt },
       ...(creditFirst ? { collect: false, deferred: true } : { collect: true }),
     } });
+    if (posted > 0 && !proved) dayNotProvedCents += amountCents;
   }
+  return { dayNotProvedCents };
 }
 
 /** The bank refund notes Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
 async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detail: string; gaps: BackPostDisagreement[] } | null> {
   const links = await tx.xeroObjectLink.findMany({ where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE" }, orderBy: { id: "asc" }, select: { id: true } });
-  const open: Array<{ noteId: string; cents: number | null }> = [];
+  const open: Array<{ noteId: string; cents: number | null; waiting: boolean }> = [];
   for (const link of links) {
     const note = await classifyVoidedBankRefundNote(tx, link.id);
     if (!note) continue;
     const { classification } = note;
     if (classification.kind === "not-in-scope" || classification.kind === "handled" || classification.kind === "spare") continue;
-    open.push({ noteId: note.link.xeroObjectId, cents: classification.kind === "undo" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
+    // A note that recorded card money asks nothing of the bank: Stripe's own record says what went back.
+    if (classification.kind === "unmatched" && isCardMoneyVoidReason(classification.reason)) continue;
+    open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
   }
   if (open.length === 0) return null;
+  const named = (notes: typeof open) => notes.map((note) => note.noteId).join(", ");
+  const [waiting, asked] = [open.filter((note) => note.waiting), open.filter((note) => !note.waiting)];
   return {
-    detail: `voided Xero note(s) ${open.map((note) => note.noteId).join(", ")} suggest money was paid back by bank. Did that transfer happen?`,
-    gaps: open.flatMap((note) => (note.cents === null ? [] : [gap(`Refund on voided note ${note.noteId} (found is what is proved)`, note.cents, 0)])),
+    detail: [
+      ...(asked.length > 0 ? [`voided Xero note(s) ${named(asked)} suggest money was paid back by bank. Did that transfer happen?`] : []),
+      ...(waiting.length > 0 ? [`the app's nightly check has not finished with voided Xero note(s) ${named(waiting)}: run this again once it has`] : []),
+    ].join("; "),
+    gaps: open.flatMap((note) => (note.cents === null ? [] : [figure(`Refund on voided note ${note.noteId} (found is what is proved)`, note.cents, 0)])),
   };
 }
 
 /** The old ledger's settlement lines of the booking, by where the money moved. */
 async function readOldLedgerCash(tx: Tx, bookingId: string) {
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT" }, select: { kind: true, amountCents: true } });
+  const capturesTo = (card: boolean) => CAPTURE_KINDS.filter((kind) => (CAPTURE_KIND_RECEIPTS[kind].cash === "STRIPE_CLEARING") === card);
   const sum = (kinds: readonly string[]) => lines.filter((line) => kinds.includes(line.kind)).reduce((total, line) => total + line.amountCents, 0);
   return {
     receiptCents: sum(CAPTURE_KINDS),
     cardRefundCents: 0 - sum(["CARD_REFUND"]),
     handBackCents: 0 - sum(["BANK_REFUND"]),
-    cardCents: sum(["CARD_CAPTURE", "CARD_REFUND"]),
-    bankAndCashCents: sum(["BANK_RECEIPT", "CASH_RECORDED", "BANK_REFUND"]),
+    cardCents: sum([...capturesTo(true), "CARD_REFUND"]),
+    bankAndCashCents: sum([...capturesTo(false), "BANK_REFUND"]),
   };
 }
 
@@ -138,11 +149,13 @@ type Judgement = { kind: "passes"; money: TrialMoney; notes: TrialNote[] } | { k
  * Whether the journal, as this transaction leaves it, is right for the booking.
  * Two things pass as notes: a refund no stored row names a debt for, and cash
  * left uncollected for account credit still to come. Anything else fails.
+ * `said` is what the posting itself has to say: days and accounts no record proves.
  */
-export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, paymentId: string | null, position: BookingJournalPosition): Promise<Judgement> {
+async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, paymentId: string | null, position: BookingJournalPosition, said: { dayNotProvedCents: number; byHandCents: number }): Promise<Judgement> {
   const gaps: BackPostDisagreement[] = [];
   const problems: string[] = position.capProblems.map((problem) => `cap broken, ${problem}`);
-  const evaluation = evaluateWithJournal((await readBookingLedgerCensusRow(tx, bookingId, { handBacks: true }))!);
+  const row = (await readBookingLedgerCensusRow(tx, bookingId, { handBacks: true }))!;
+  const evaluation = evaluateWithJournal(row);
   const judged = judgeBackPost(evaluation, context.acknowledgements);
   if (judged.kind === "refuse") {
     const census = cannotPost(bookingId, judged.reason, judged.detail, evaluation, judged.stale);
@@ -150,17 +163,18 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
     problems.push(judged.detail, ...evaluation.integrity.map((finding) => finding.kind), ...census.coverage);
   }
   const cash = await readOldLedgerCash(tx, bookingId);
-  if (cash.cardCents !== position.cardCents) gaps.push(gap("Card money (expected is the old ledger, found is the journal)", cash.cardCents, position.cardCents));
-  if (cash.bankAndCashCents !== position.bankAndCashCents) gaps.push(gap("Bank and cash money (expected is the old ledger, found is the journal)", cash.bankAndCashCents, position.bankAndCashCents));
+  if (cash.cardCents !== position.cardCents) gaps.push(figure("Card money (expected is the old ledger, found is the journal)", cash.cardCents, position.cardCents));
+  if (cash.bankAndCashCents !== position.bankAndCashCents) gaps.push(figure("Bank and cash money (expected is the old ledger, found is the journal)", cash.bankAndCashCents, position.bankAndCashCents));
 
   const credit = await readBookingUnpostedCredit(tx, bookingId);
   const notes: TrialNote[] = [];
-  let unappliedCents = 0;
+  let unappliedCents = position.unappliedHandBackCents;
   if (paymentId !== null) {
+    gaps.push(...await readRecordsNotInJournal(tx, { bookingId, paymentId }, row.handBacks));
     for (const finding of await readBookingReceiptCensus(tx, paymentId)) {
       if (finding.kind === "UNAPPLIED_RECEIPT_ON_OPEN_CHARGE" && credit.rows > 0) continue;
       problems.push(`${finding.kind} (${finding.identity})`);
-      gaps.push(gap(`${finding.kind} (found is what is explained)`, finding.cents, 0));
+      gaps.push(figure(`${finding.kind} (found is what is explained)`, finding.cents, 0));
     }
     for (const finding of await readBookingRefundCensus(tx, paymentId)) {
       if (finding.kind === "UNAPPLIED_CARD_REFUND" || finding.kind === "RESERVATION_SKIPPED_NO_RECEIPT") {
@@ -168,7 +182,7 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
         continue;
       }
       problems.push(`${finding.kind} (${finding.identity})`);
-      gaps.push(gap(`${finding.kind} (found is what is explained)`, finding.cents, 0));
+      gaps.push(figure(`${finding.kind} (found is what is explained)`, finding.cents, 0));
     }
   }
   if (gaps.length > 0 || problems.length > 0) {
@@ -179,10 +193,13 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
   const leftOwingCents = position.receivableCents - credit.usedCents + credit.givenBackCents;
   const note = (kind: TrialNote["kind"], cents: number) => { if (cents > 0) notes.push({ kind, cents }); };
   note("UNAPPLIED_REFUND", unappliedCents);
-  note("CREDIT_TO_COME", credit.usedCents + credit.givenBackCents);
+  note("CREDIT_TO_COME", credit.usedCents);
+  note("CREDIT_BACK_TO_COME", credit.givenBackCents);
   note("STILL_OWED", leftOwingCents);
   note("REFUND_STILL_OWED", position.refundPayableCents);
   note("PAID_MORE", -leftOwingCents);
+  note("DAY_NOT_PROVED", said.dayNotProvedCents);
+  note("BANK_ASSUMED", said.byHandCents);
   return { kind: "passes", notes, money: { chargeCents: position.chargeCents, receiptCents: cash.receiptCents, cardRefundCents: cash.cardRefundCents, handBackCents: cash.handBackCents, leftOwingCents } };
 }
 
@@ -190,16 +207,38 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
 // One booking
 // ---------------------------------------------------------------------------
 
-async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: string | null; figures: TrialBookingFigures }> {
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { finalPriceCents: true, payment: { select: { id: true, amountCents: true, refundedAmountCents: true } } } });
+async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: string | null; awaitingCents: number; figures: TrialBookingFigures }> {
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true } } } });
   const { payment } = booking;
-  return { paymentId: payment?.id ?? null, figures: { priceCents: booking.finalPriceCents, paidCents: payment?.amountCents ?? 0, refundedCents: payment?.refundedAmountCents ?? 0 } };
+  // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
+  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED";
+  return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
+    figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, refundedCents: payment?.refundedAmountCents ?? 0 } };
 }
 
-/** A line this transaction wrote has a fresh id each run, so a finding names it by its posting key instead, and two runs read the same. */
-async function namingLinesByKey(tx: Tx, bookingId: string, texts: readonly string[]): Promise<string[]> {
-  const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId }, select: { id: true, postingKey: true } });
-  return texts.map((text) => lines.reduce((words, line) => (line.postingKey ? words.replaceAll(line.id, line.postingKey) : words), text));
+/**
+ * What a record this transaction wrote is called in the report. Its id is fresh each run, so its own lasting name is
+ * used instead, and two runs read the same: a ledger line's posting key, a seeded payment row's Stripe charge, a
+ * refund's Stripe id. A key can hold another fresh id, so names are applied until nothing changes.
+ */
+async function readFreshNames(tx: Tx, bookingId: string): Promise<Map<string, string>> {
+  const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId }, orderBy: { id: "asc" }, select: { id: true, postingKey: true } });
+  const rows = await tx.paymentTransaction.findMany({ where: { payment: { bookingId } }, orderBy: { id: "asc" }, select: { id: true, kind: true, stripePaymentIntentId: true } });
+  const refunds = await tx.paymentRefund.findMany({ where: { payment: { bookingId } }, orderBy: { id: "asc" }, select: { id: true, stripeRefundId: true } });
+  return new Map([
+    ...lines.flatMap((line) => (line.postingKey ? [[line.id, line.postingKey] as const] : [])),
+    ...rows.map((row) => [row.id, `${row.kind} ${row.stripePaymentIntentId ?? "payment"}`] as const),
+    ...refunds.map((refund) => [refund.id, refund.stripeRefundId] as const),
+  ]);
+}
+
+async function inLastingNames(tx: Tx, bookingId: string, known: ReadonlyMap<string, string>, item: TrialLeftOut): Promise<TrialLeftOut> {
+  const fresh = [...await readFreshNames(tx, bookingId)].filter(([id]) => !known.has(id));
+  const lasting = (text: string): string => {
+    const words = fresh.reduce((so, [id, name]) => so.replaceAll(id, name), text);
+    return words === text ? text : lasting(words);
+  };
+  return { ...item, detail: lasting(item.detail), gaps: item.gaps.map((each) => ({ ...each, identity: lasting(each.identity) })) };
 }
 
 /**
@@ -209,9 +248,10 @@ async function namingLinesByKey(tx: Tx, bookingId: string, texts: readonly strin
  */
 export async function postBookingHistory(tx: Tx, bookingId: string, context: TrialContext, onGlobalLock?: () => void): Promise<Exclude<TrialOutcome, { kind: "GROUP_WAITS" }>> {
   if (!(await lockBookingForBackPost(tx, bookingId, onGlobalLock))) {
-    return { kind: "NOT_A_SALE", bookingId, movedCents: 0, acknowledgementsGone: context.acknowledgements.filter((entry) => entry.bookingId === bookingId) };
+    return { kind: "NOT_A_SALE", bookingId, receivedCents: 0, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: context.acknowledgements.filter((entry) => entry.bookingId === bookingId) };
   }
-  const { paymentId, figures } = await readFigures(tx, bookingId);
+  const { paymentId, awaitingCents, figures } = await readFigures(tx, bookingId);
+  const known = await readFreshNames(tx, bookingId);
   const before = await readBookingJournalPosition(tx, bookingId);
   let gone: BookingLedgerAcknowledgement[];
   try {
@@ -222,19 +262,19 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
     if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
     if (!(error instanceof BackPostRollback) || error.outcome.kind !== "CANNOT_POST") throw error;
     const { reason, detail, integrity, coverage, disagreements, staleAcknowledgements } = error.outcome;
-    const found = await namingLinesByKey(tx, bookingId, integrity);
-    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => gap(`${entry.identity ?? entry.class ?? "Signed-off"} difference (expected is what was signed off)`, entry.cents, cents)));
-    return leftOut(bookingId, reason, [detail, ...coverage, ...found].join("; "), figures, [...(error.figure ? [error.figure] : []), ...disagreements, ...signedOff]);
+    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => figure(`${entry.identity ?? entry.class ?? "Signed-off"} difference (expected is what was signed off)`, entry.cents, cents)));
+    return inLastingNames(tx, bookingId, known, leftOut(bookingId, reason, [detail, ...coverage, ...integrity].join("; "), figures, [...(error.figure ? [error.figure] : []), ...disagreements, ...signedOff]));
   }
 
+  const said = { dayNotProvedCents: 0, byHandCents: 0 };
   if (paymentId !== null) {
     try {
-      await postReceiptHistory(tx, context, { bookingId, paymentId });
-      await postMoneyBackHistory(tx, context.journal, { bookingId, paymentId });
+      Object.assign(said, await postReceiptHistory(tx, context, { bookingId, paymentId }));
+      Object.assign(said, await postMoneyBackHistory(tx, context.journal, { bookingId, paymentId }));
     } catch (error) {
       if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
       if (!(error instanceof HistoryDateUnknown)) throw error;
-      return leftOut(bookingId, "DATE_UNKNOWN", error.message, figures);
+      return inLastingNames(tx, bookingId, known, leftOut(bookingId, "DATE_UNKNOWN", error.message, figures));
     }
     const question = await openHandBackQuestions(tx, paymentId);
     if (question) return leftOut(bookingId, "HAND_BACK_QUESTION", question.detail, figures, question.gaps);
@@ -244,25 +284,22 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
   try {
     await runDeferredJournalChecks(tx);
   } catch (error) {
-    if (isTimeLimit(error)) throw error;
+    // Only a refusal is the journal's; running out of time, or losing a lock, is the transaction's.
+    if (isTransactionContention(error) || isLockTimeout(error)) throw error;
     return leftOut(bookingId, "JOURNAL_REFUSED", `the database's own money checks refuse it at the final save: ${plainMessage(error, bookingId)}`, figures);
   }
 
   const position = await readBookingJournalPosition(tx, bookingId);
   if (!position.inJournal) {
     const cash = await readOldLedgerCash(tx, bookingId);
-    return { kind: "NOT_A_SALE", bookingId, movedCents: cash.receiptCents + cash.cardRefundCents + cash.handBackCents, acknowledgementsGone: gone };
+    return { kind: "NOT_A_SALE", bookingId, receivedCents: cash.receiptCents, givenBackCents: cash.cardRefundCents + cash.handBackCents, awaitingCents, acknowledgementsGone: gone };
   }
-  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position);
+  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position, said);
   if (judgement.kind === "fails") {
-    const [detail] = await namingLinesByKey(tx, bookingId, [judgement.detail]);
-    return leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", detail!, figures, judgement.gaps);
+    return inLastingNames(tx, bookingId, known, leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", judgement.detail, figures, judgement.gaps));
   }
   return { kind: position.journals > before.journals ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone: gone };
 }
-
-/** Prisma's answer when a transaction runs past its time limit, or could not start inside it. */
-const isTimeLimit = (error: unknown) => (error as { code?: unknown } | null)?.code === "P2028";
 
 const isJournalRefusal = (error: unknown) =>
   error instanceof MemberMoneyPlanError || error instanceof MemberMoneyReservationRefused || error instanceof MemberMoneyPostingConflictError;
@@ -276,7 +313,7 @@ function plainMessage(error: unknown, bookingId: string): string {
 function outcomeOfFailure(bookingId: string, error: unknown): TrialOutcome {
   const message = plainMessage(error, bookingId);
   if (isLockTimeout(error)) return leftOut(bookingId, "LOCK_TIMEOUT", `another writer held this booking's records too long (${message})`, null);
-  if (isTimeLimit(error)) return leftOut(bookingId, "TOOK_TOO_LONG", `it ran past ${LOCK1_HOLDER_TRANSACTION_BUDGET.timeout / 1000} seconds`, null);
+  if (isTransactionTimeLimit(error)) return leftOut(bookingId, "TOOK_TOO_LONG", `it did not finish within ${LOCK1_HOLDER_TRANSACTION_BUDGET.timeout / 1000} seconds`, null);
   return leftOut(bookingId, "UNEXPECTED_ERROR", message, null);
 }
 
@@ -347,7 +384,7 @@ export async function runMemberMoneyTrial(args: {
     listed.add(group.settlementId);
     report(group);
   };
-  const named = args.bookingIds && args.bookingIds.length > 0 ? args.bookingIds : null;
+  const named = args.bookingIds && args.bookingIds.length > 0 ? [...new Set(args.bookingIds)] : null;
   const limit = named ? null : args.limit ?? null;
   const seen = new Set<string>();
   let tried = 0;
@@ -363,9 +400,10 @@ export async function runMemberMoneyTrial(args: {
   };
 
   if (named) {
-    for (const id of named) {
-      await one(await args.client.booking.findUnique({ where: { id }, select: RUN_BOOKING_SELECT }) ?? { id, organiserSettled: false, parentBookingId: null });
-    }
+    const found = await args.client.booking.findMany({ where: { id: { in: named } }, orderBy: { id: "asc" }, select: RUN_BOOKING_SELECT });
+    const missing = named.filter((id) => !found.some((booking) => booking.id === id));
+    if (missing.length > 0) throw new Error(`No booking ${missing.join(", ")} in this database.`);
+    for (const id of named) await one(found.find((booking) => booking.id === id)!);
   } else {
     let after: string | null = null;
     while (limit === null || tried < limit) {

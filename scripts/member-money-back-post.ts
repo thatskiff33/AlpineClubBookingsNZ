@@ -65,6 +65,7 @@ function parseArgs(argv: readonly string[]): Options {
       options.limit = limit;
     } else throw new Error(`Unknown argument: ${arg}\n\n${USAGE}`);
   }
+  if (options.bookingIds.length > 0 && options.limit !== null) throw new Error(`--booking and --limit cannot be used together\n\n${USAGE}`);
   return options;
 }
 

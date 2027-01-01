@@ -37,9 +37,10 @@ export {
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext } from "./internal/door-context";
 
-export { postBookingReceipts, receiptFactContext, type BookingReceiptDecision } from "./internal/booking-receipts";
+export { journalOnDay, postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
 // #4521 (M9): what the journal holds of one booking, its deferred checks run early, for the whole-history trial.
-export { readBookingJournalPosition, readBookingUnpostedCredit, refundDebtEverPosted, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
+export { eventPosted } from "./internal/booking-journal-read";
+export { readBookingJournalPosition, readBookingUnpostedCredit, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
 export { postGroupSettlementReceipt } from "./internal/group-receipt";
 export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 

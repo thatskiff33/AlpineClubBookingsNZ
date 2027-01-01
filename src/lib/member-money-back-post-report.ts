@@ -37,15 +37,20 @@ export type TrialMoney = {
 export const TRIAL_NOTES = [
   "UNAPPLIED_REFUND",
   "CREDIT_TO_COME",
+  "CREDIT_BACK_TO_COME",
   "STILL_OWED",
   "REFUND_STILL_OWED",
   "PAID_MORE",
+  /** No record says which day the money arrived, so it takes the day its payment row was made. */
+  "DAY_NOT_PROVED",
+  /** Handed back by hand, and the app did not keep whether by bank or in cash. */
+  "BANK_ASSUMED",
 ] as const;
 /** Something true of a ready booking that a person may want to look at. */
 export type TrialNote = { kind: (typeof TRIAL_NOTES)[number]; cents: number };
 
-/** What the booking's own columns say, so a booking left out is listed with its dollars whatever stopped it. */
-export type TrialBookingFigures = { priceCents: number; paidCents: number; refundedCents: number };
+/** What the booking's own columns say, so one left out is listed with its dollars. None are read where the transaction itself failed. */
+export type TrialBookingFigures = { priceCents: number; payment: { cents: number; status: string } | null; refundedCents: number };
 
 export type TrialLeftOut = {
   kind: "LEFT_OUT";
@@ -62,8 +67,11 @@ export type TrialOutcome =
   | { kind: "READY"; bookingId: string; money: TrialMoney; notes: TrialNote[]; acknowledgementsGone: BookingLedgerAcknowledgement[] }
   /** The journal already holds all of it. */
   | { kind: "ALREADY_POSTED"; bookingId: string; money: TrialMoney; notes: TrialNote[]; acknowledgementsGone: BookingLedgerAcknowledgement[] }
-  /** Never confirmed, so it is no sale: the journal holds nothing of it. `movedCents` is any money that moved on it all the same. */
-  | { kind: "NOT_A_SALE"; bookingId: string; movedCents: number; acknowledgementsGone: BookingLedgerAcknowledgement[] }
+  /**
+   * Never confirmed, so history has no charge of it to post. Any money that moved on it all the same is said, and so is
+   * what a bank transfer still to come was asked for: that one joins the journal when it is paid.
+   */
+  | { kind: "NOT_A_SALE"; bookingId: string; receivedCents: number; givenBackCents: number; awaitingCents: number; acknowledgementsGone: BookingLedgerAcknowledgement[] }
   | TrialLeftOut
   /** One payment for a whole group: listed once, its places not run (ALP-1441 judges them together). */
   | { kind: "GROUP_WAITS"; settlementId: string; organiserBookingId: string; paidCents: number; places: number };
@@ -104,21 +112,23 @@ export const TRIAL_ADVICE: Record<TrialRefusal, { advice: string; runAgain?: tru
   UNEXPECTED_ERROR: { advice: "Run it again; if it repeats, give it to a developer", runAgain: true },
 };
 
-const EMPTY_MONEY: TrialMoney = { chargeCents: 0, receiptCents: 0, cardRefundCents: 0, handBackCents: 0, leftOwingCents: 0 };
-
 export function trialTotals(outcomes: readonly TrialOutcome[]) {
   const of = <Kind extends TrialOutcome["kind"]>(kind: Kind) => outcomes.filter((outcome): outcome is Extract<TrialOutcome, { kind: Kind }> => outcome.kind === kind);
   const ready = of("READY");
   const leftOut = of("LEFT_OUT");
   const groups = of("GROUP_WAITS");
-  const money = { ...EMPTY_MONEY };
-  for (const outcome of ready) for (const key of Object.keys(money) as (keyof TrialMoney)[]) money[key] += outcome.money[key];
+  const money = { chargeCents: 0, receiptCents: 0, cardRefundCents: 0, handBackCents: 0 };
+  for (const outcome of ready) for (const key of Object.keys(money) as (keyof typeof money)[]) money[key] += outcome.money[key];
+  const leftOwing = ready.map((outcome) => outcome.money.leftOwingCents);
   const reasons: Partial<Record<TrialRefusal, number>> = {};
   for (const outcome of leftOut) reasons[outcome.reason] = (reasons[outcome.reason] ?? 0) + 1;
   return {
     bookings: outcomes.length - groups.length,
     ready: ready.length,
     money,
+    // Apart, so one member's debt is never hidden by another's overpayment.
+    membersOweCents: leftOwing.reduce((sum, cents) => sum + Math.max(0, cents), 0),
+    clubHoldsCents: leftOwing.reduce((sum, cents) => sum + Math.max(0, -cents), 0),
     alreadyPosted: of("ALREADY_POSTED").length,
     notASale: of("NOT_A_SALE").length,
     leftOut: leftOut.length,
@@ -141,21 +151,23 @@ type Money = (cents: number) => string;
 const NOTE_WORDS: Record<TrialNote["kind"], (amount: string) => string> = {
   UNAPPLIED_REFUND: (amount) => `${amount} refund recorded, not matched to a debt`,
   CREDIT_TO_COME: (amount) => `${amount} of account credit still to come (part 3)`,
+  CREDIT_BACK_TO_COME: (amount) => `${amount} given back as account credit still to come (part 3)`,
   STILL_OWED: (amount) => `The member still owes ${amount}`,
   REFUND_STILL_OWED: (amount) => `The club still owes a refund of ${amount}`,
   PAID_MORE: (amount) => `The club holds ${amount} more than the booking costs`,
+  DAY_NOT_PROVED: (amount) => `${amount} received is dated by its payment row: nothing stored says which day it arrived`,
+  BANK_ASSUMED: (amount) => `${amount} handed back is shown as paid from the bank: the app did not keep whether it was cash`,
 };
 
 const signOff = (entry: BookingLedgerAcknowledgement, money: Money) =>
   `    SIGN-OFF MATCHES NOTHING: ${entry.identity ?? entry.class ?? ""} ${money(entry.cents)}; remove it from the file`;
 
-function moneyWords(sums: TrialMoney, money: Money): string {
+function moneyWords(sums: Omit<TrialMoney, "leftOwingCents">, money: Money): string {
   return [
     `charge ${money(sums.chargeCents)}`,
     `received ${money(sums.receiptCents)}`,
     `refunded to card ${money(sums.cardRefundCents)}`,
     `handed back ${money(sums.handBackCents)}`,
-    `left owing ${money(sums.leftOwingCents)}`,
   ].join(", ");
 }
 
@@ -166,22 +178,23 @@ export function formatTrialOutcome(outcome: TrialOutcome, money: Money): string[
     case "GROUP_WAITS":
       return [`GROUP WAITS  settlement ${outcome.settlementId}, organiser's booking ${outcome.organiserBookingId}: ${money(outcome.paidCents)} paid for ${outcome.places} place(s). Groups are the next part.`];
     case "NOT_A_SALE":
-      return outcome.movedCents === 0 && goneLines.length === 0 ? [] : [
-        `NOT A SALE  ${outcome.bookingId}${outcome.movedCents === 0 ? "" : `  ${money(outcome.movedCents)} moved on a booking that was never confirmed; the journal holds nothing for it, as for one made today`}`,
-        ...goneLines,
+      return [
+        ...(outcome.receivedCents === 0 && outcome.givenBackCents === 0 ? [] : [`NOT A SALE  ${outcome.bookingId}  ${money(outcome.receivedCents)} received and ${money(outcome.givenBackCents)} given back on a booking that was never confirmed, so there is no charge to post it against`]),
+        ...(outcome.awaitingCents === 0 ? [] : [`NOT PAID YET  ${outcome.bookingId}  ${money(outcome.awaitingCents)} asked for by bank transfer; it joins the journal when it is paid`]),
+        ...(goneLines.length === 0 ? [] : [`NOT A SALE  ${outcome.bookingId}`, ...goneLines]),
       ];
     case "LEFT_OUT": {
       const { figures } = outcome;
       return [
         `LEFT OUT  ${outcome.bookingId}  ${outcome.reason}: ${outcome.detail}`,
-        ...(figures ? [`    booking: price ${money(figures.priceCents)}, paid ${money(figures.paidCents)}, refunded ${money(figures.refundedCents)}`] : []),
+        ...(figures ? [`    booking: price ${money(figures.priceCents)}, ${figures.payment ? `payment ${money(figures.payment.cents)} (${figures.payment.status})` : "no payment"}, refunded ${money(figures.refundedCents)}`] : []),
         ...outcome.gaps.map((gap) => `    ${gap.identity}: ${money(gap.columnCents)} expected, ${money(gap.ledgerCents)} found, ${money(Math.abs(gap.deltaCents))} gap`),
         `    what to do: ${TRIAL_ADVICE[outcome.reason].advice}`,
       ];
     }
     default:
       return [
-        `${outcome.kind === "READY" ? "READY" : "ALREADY POSTED"}  ${outcome.bookingId}  ${moneyWords(outcome.money, money)}`,
+        `${outcome.kind === "READY" ? "READY" : "ALREADY POSTED"}  ${outcome.bookingId}  ${moneyWords(outcome.money, money)}, left owing ${money(outcome.money.leftOwingCents)}`,
         ...outcome.notes.map((note) => `    note: ${NOTE_WORDS[note.kind](money(note.cents))}`),
         ...goneLines,
       ];
@@ -194,7 +207,7 @@ export function formatTrialSummary(trial: MemberMoneyTrial, money: Money): strin
   return [
     "Member-money trial run (#4521). NOTHING WAS SAVED: every booking was posted, checked and rolled back.",
     `Bookings: ${totals.bookings}   ready: ${totals.ready}   already posted: ${totals.alreadyPosted}   not a sale: ${totals.notASale}   left out: ${totals.leftOut}`,
-    `Ready bookings come to: ${moneyWords(totals.money, money)}`,
+    `Ready bookings come to: ${moneyWords(totals.money, money)}; members still owe ${money(totals.membersOweCents)}, and the club holds ${money(totals.clubHoldsCents)} beyond what its bookings cost`,
     ...reasons.map(([reason, count]) => `  left out, ${TRIAL_ADVICE[reason as TrialRefusal].runAgain ? "run again" : "for a person"}: ${reason} ${count}`),
     `Paid groups waiting for the next part: ${totals.groupsWaiting} (${money(totals.groupsWaitingCents)})`,
     ...trial.acknowledgementsNotFound.map((entry) => `${signOff(entry, money).trim()} (no booking ${entry.bookingId})`),

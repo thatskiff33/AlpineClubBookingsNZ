@@ -24,11 +24,14 @@ export function cannotPost(bookingId: string, reason: BackPostRefusal, detail: s
   };
 }
 
+/** Two figures that should agree, and the gap between them (`INV-SSOT`): the back-post's and the member-money trial's. */
+export const figure = (identity: string, columnCents: number, ledgerCents: number): BackPostDisagreement => ({ identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents });
+
 /** A refusal whose words name two amounts, with both kept as figures for the member-money trial's list (#4521). */
 export type CannotPostWithFigure = { kind: "WITH_FIGURE"; outcome: CannotPost; figure: BackPostDisagreement };
 
 export function withFigure(outcome: CannotPost, identity: string, columnCents: number, ledgerCents: number): CannotPostWithFigure {
-  return { kind: "WITH_FIGURE", outcome, figure: { identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents } };
+  return { kind: "WITH_FIGURE", outcome, figure: figure(identity, columnCents, ledgerCents) };
 }
 
 /**

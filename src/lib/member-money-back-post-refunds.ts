@@ -9,7 +9,9 @@ import "server-only";
  * every cent of it (`accountedDebtCents`): what Stripe made of it, what a close
  * paid or kept, and what is still to send. A row that does not (one closed
  * before its refunds were marked on it) leaves its refund unapplied, which the
- * report says. Nothing is matched by amount or by time.
+ * report says. Nothing is matched by amount or by time. What the app's records
+ * say is owed or kept and the journal would then lack, `readRecordsNotInJournal`
+ * finds, and the booking is left out.
  *
  * EXAMPLE. A cancelled booking's row says $60.00 is owed to the card, and marks
  * refund `re_1` as the one that sent it: a $60.00 debt, paid by `re_1`. Had the
@@ -18,30 +20,32 @@ import "server-only";
  */
 import type { Prisma } from "@prisma/client";
 
+import { figure } from "@/lib/booking-ledger-back-post-outcome";
+import type { BackPostDisagreement } from "@/lib/booking-ledger-back-post-report";
+import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { handBackKey } from "@/lib/booking-ledger-posting-keys";
 import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { postsHandBackDebt } from "@/lib/manual-refund-task-hand-back-population";
 import { closeKeysOf, isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
-import { reconcileMadeRefundReservations } from "@/lib/member-money";
+import { memberMoneyEventKeys, reconcileMadeRefundReservations } from "@/lib/member-money";
 import {
   cardRefundObligationOfRecoveryKey,
-  isBookingJournalInactive,
+  eventPosted,
+  journalOnDay,
   postHandBackCloseOut,
   postHandBackObligation,
   postHandBackPayment,
   postPaidAnotherWayClose,
   postRefundObligation,
-  receiptFactContext,
   recoveryRowSlices,
-  refundDebtEverPosted,
   reserveCardRefundSlice,
   resolveCardRefundObligation,
   withdrawRefundObligation,
   type BookingJournalContext,
   type CardRefundObligationRef,
 } from "@/lib/member-money/doors";
-import { CARD_REFUND_OPERATION_WHERE, cardRefundOperationUnmadeCents, isOpenCardRefundOperationStatus, stripeMadeAt } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, cardRefundOperationUnmadeCents, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, stripeMadeAt } from "@/lib/open-card-refund-owed";
 import { HistoryDateUnknown } from "@/lib/member-money-back-post-dates";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
@@ -56,7 +60,7 @@ export type HistoryRefundRow = Prisma.PaymentRecoveryOperationGetPayload<{ selec
 
 const TASK_SELECT = {
   id: true, kind: true, status: true, occurrenceKey: true, amountCents: true, raisedAmountCents: true, reason: true, paymentId: true,
-  partPaymentReviewPaymentId: true, dismissalOutcome: true, settledAsCreditId: true, createdAt: true, completedAt: true, completedByMemberId: true,
+  partPaymentReviewPaymentId: true, dismissalOutcome: true, settledAsCreditId: true, lateCaptureApprovalIntentId: true, createdAt: true, completedAt: true, completedByMemberId: true,
 } as const satisfies Prisma.ManualRefundTaskSelect;
 type HistoryTask = Prisma.ManualRefundTaskGetPayload<{ select: typeof TASK_SELECT }>;
 
@@ -95,6 +99,12 @@ const completedAt = (task: HistoryTask, what: string): Date => {
   return task.completedAt;
 };
 
+/** Whether any of these is in the journal, reversed since or not: what a live door has posted for a record is that door's, and history adds nothing to it. */
+async function anyPosted(tx: Tx, keys: readonly Parameters<typeof eventPosted>[1][]): Promise<boolean> {
+  for (const key of keys) if (await eventPosted(tx, key)) return true;
+  return false;
+}
+
 /** Card refunds: each provable debt, then the refunds Stripe made of it, then every other refund with no debt named. */
 async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, input: {
   bookingId: string; paymentId: string; rows: readonly HistoryRefundRow[]; closes: readonly HistoryClose[];
@@ -103,7 +113,7 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
     select: { stripeRefundId: true, status: true, stripeCreatedAt: true, createdAt: true } })).map((refund) => [refund.stripeRefundId, refund]));
   const recordedRefundIds = new Set([...refunds.values()].filter((refund) => isRecordedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId));
   // A refund staff made in Stripe is applied by its own answer (`postCardRefundCash`), never by a reservation of ours.
-  const answers = await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId: input.paymentId, answered: true }, select: { stripeRefundId: true, createdAt: true } });
+  const answers = await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId: input.paymentId, answered: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { stripeRefundId: true, createdAt: true } });
   const answered = new Set(answers.map((answer) => answer.stripeRefundId));
 
   const provable: Array<{ row: HistoryRefundRow; obligation: CardRefundObligationRef }> = [];
@@ -111,8 +121,11 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
     const named = cardRefundObligationOfRecoveryKey(row);
     if (named?.kind !== "door" || accountedDebtCents(row, { rows: input.rows, closes: input.closes, recordedRefundIds }) !== row.amountCents) continue;
     const { scope, id } = named.ref;
-    // A debt a door posted, live or withdrawn since, is that door's: history adds nothing to it.
-    if (!(await refundDebtEverPosted(tx, scope, id))) {
+    const close = closeOf(row, input.closes);
+    const debtKey = memberMoneyEventKeys.refundObligation(scope, id);
+    if (!(await eventPosted(tx, debtKey))) {
+      // A close its door posted with no debt to answer stays so: a debt raised now would never be paid.
+      if (close && (await eventPosted(tx, memberMoneyEventKeys.paidAnotherWay(close.id)))) continue;
       // An approved appeal's debt carries its concession, as its door posts it (`refund-requests/[id]/route.ts`).
       await postRefundObligation(tx, on(row.createdAt), { bookingId: input.bookingId, scope, id, amountCents: row.amountCents, origin: "APP", debtorRead: "booking-row",
         ...(scope === "refund-request" ? { concession: true } : {}) });
@@ -133,11 +146,12 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
         paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, planAttemptKeys: slices.map((each) => each.attemptKey) });
     }
   }
-  // Each refund is dated by its own record; the context's day is only for the answer to one made in Stripe.
-  const lastAnswer = answers.reduce<Date | null>((latest, { createdAt }) => (latest === null || createdAt > latest ? createdAt : latest), null);
-  const anyRefund = [...refunds.values()][0];
-  const day = lastAnswer ?? (anyRefund ? stripeMadeAt(anyRefund) : null);
-  if (day) await reconcileMadeRefundReservations(tx, on(day), input.paymentId);
+  const [first] = refunds.values();
+  if (!first) return;
+  // Each refund takes its own record's day, and so does its answer: staff's for one made in Stripe, the refund's for ours.
+  const answeredOn = new Map([...refunds].map(([id, refund]) => [id, stripeMadeAt(refund)]));
+  for (const answer of answers) answeredOn.set(answer.stripeRefundId, answer.createdAt);
+  await reconcileMadeRefundReservations(tx, on(stripeMadeAt(first)), input.paymentId, { answeredOn });
 }
 
 /** "Paid another way" closes: what the treasurer paid by bank, against the closed row's debt where that is in the journal. */
@@ -167,18 +181,23 @@ async function postCloses(tx: Tx, on: (at: Date) => BookingJournalContext, input
 /** Bank and cash hand-backs: the debt when it was raised, then how it ended. */
 async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, input: {
   bookingId: string; paymentId: string; tasks: readonly HistoryTask[]; paidCentsOf: ReadonlyMap<string, number>; fundingTransactionIds: readonly string[];
-}): Promise<void> {
+}): Promise<{ byHandCents: number }> {
   const { bookingId } = input;
+  /** Cents posted as paid from the bank by this run: the app did not keep which of its hand-backs were cash. */
+  let byHandCents = 0;
   for (const task of input.tasks) {
     const amountCents = task.amountCents ?? 0;
     // What went back by hand is what the old ledger's own line for the task says; with no line it went another way.
     const paidCents = input.paidCentsOf.get(handBackKey(task.id)) ?? 0;
-    const pay = async (at: Date) => postHandBackPayment(tx, on(at), { bookingId, taskId: task.id, cents: paidCents, account: "BANK",
+    const pay = async (at: Date) => {
+      const posted = await postHandBackPayment(tx, on(at), { bookingId, taskId: task.id, cents: paidCents, account: "BANK",
       fundingTransactionIds: input.fundingTransactionIds, actorMemberId: task.completedByMemberId, debtorRead: "booking-row" });
+      if (posted > 0) byHandCents += paidCents;
+    };
     if (task.kind === "EDIT_FINANCIAL_REVIEW") {
       if (task.status !== "COMPLETED" || paidCents <= 0) continue;
       const at = completedAt(task, "review");
-      if (!(await refundDebtEverPosted(tx, "review", task.id))) {
+      if (!(await anyPosted(tx, [memberMoneyEventKeys.refundObligation("review", task.id), memberMoneyEventKeys.handBackPaid(task.id)]))) {
         await postRefundObligation(tx, on(at), { bookingId, scope: "review", id: task.id, amountCents: paidCents, origin: "OFFICER",
           actorMemberId: task.completedByMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
       }
@@ -189,7 +208,8 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     const asCredit = task.settledAsCreditId !== null;
     if (task.status === "COMPLETED" && !asCredit && paidCents <= 0) continue;
     const concession = isRefundRequestHandBackTask(task);
-    if (!(await refundDebtEverPosted(tx, "hand-back", task.id))) {
+    // One its door paid or closed out with no debt to answer stays so, as the live ledger holds it.
+    if (!(await anyPosted(tx, [memberMoneyEventKeys.refundObligation("hand-back", task.id), memberMoneyEventKeys.handBackPaid(task.id), memberMoneyEventKeys.refundCloseOut(task.id)]))) {
       await postHandBackObligation(tx, on(task.createdAt), { bookingId, taskId: task.id, amountCents, origin: "APP", debtorRead: "booking-row", ...(concession ? { concession } : {}) });
       const dismissed = task.status === "DISMISSED";
       if (dismissed && task.dismissalOutcome === "CLUB_KEEPS" && !concession && task.completedByMemberId) {
@@ -201,22 +221,58 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     }
     if (task.status === "COMPLETED" && !asCredit) await pay(completedAt(task, "hand-back"));
   }
+  return { byHandCents };
+}
+
+/** The payment's card refund rows, oldest raised first, and the booking's tasks on it with its "Paid another way" closes apart. */
+async function readMoneyBackRecords(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }) {
+  const rows = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
+  const all = await tx.manualRefundTask.findMany({ where: { bookingId, paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: TASK_SELECT });
+  return { rows, closes: all.filter(isCardRefundPaidAnotherWayTask), tasks: all.filter((task) => !isCardRefundPaidAnotherWayTask(task)) };
 }
 
 /** Post everything the booking gave back, once its charges and its receipts are in the journal. */
-export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContext, input: { bookingId: string; paymentId: string }): Promise<void> {
-  const on = (at: Date): BookingJournalContext => (isBookingJournalInactive(journal) ? journal : receiptFactContext(journal, at));
+export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContext, input: { bookingId: string; paymentId: string }): Promise<{ byHandCents: number }> {
+  const on = (at: Date) => journalOnDay(journal, at);
   const { bookingId, paymentId } = input;
-  const rows = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
-  const tasks = (await tx.manualRefundTask.findMany({ where: { bookingId, paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: TASK_SELECT }));
-  const closes = tasks.filter(isCardRefundPaidAnotherWayTask);
+  const { rows, closes, tasks } = await readMoneyBackRecords(tx, input);
   const bankLines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: "BANK_REFUND", reversesLineId: null, reversedBy: null }, select: { postingKey: true, amountCents: true } });
   // The money rows a hand-back's completion took it from: those that say some of theirs went back, oldest first as it took them.
   const funding = await tx.paymentTransaction.findMany({ where: { paymentId, refundedAmountCents: { gt: 0 } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
 
   await postCardRefunds(tx, on, { bookingId, paymentId, rows, closes });
   await postCloses(tx, on, { bookingId, rows, closes });
-  await postHandBacks(tx, on, { bookingId, paymentId, tasks: tasks.filter((task) => !isCardRefundPaidAnotherWayTask(task)),
+  return postHandBacks(tx, on, { bookingId, paymentId, tasks,
     paidCentsOf: new Map(bankLines.flatMap((line) => (line.postingKey ? [[line.postingKey, -line.amountCents] as const] : []))),
     fundingTransactionIds: funding.map((row) => row.id) });
+}
+
+/**
+ * WHAT THE APP'S RECORDS SAY AND THE JOURNAL, WITH ALL OF THIS POSTED, DOES NOT. The refund censuses compare only the
+ * debts the journal holds, so one it never took on is on neither side of them and agrees at nothing. Each is a gap:
+ *
+ * - a card refund still to send whose debt is not in the journal: one raised again after Stripe failed the first, say;
+ * - the part of a card refund, or the whole hand-back, the club kept, with no revenue posted for it;
+ * - a late card payment the club kept, with no keep posted.
+ *
+ * EXAMPLE. $60.00 went back to the card, Stripe failed it later, and a new row owes it again: $60.00 on the row, $0.00
+ * in the journal. Without this the booking would read as ready, with the club "holding $60.00 more".
+ */
+export async function readRecordsNotInJournal(tx: Tx, input: { bookingId: string; paymentId: string }, held: BookingLedgerCensusRow["handBacks"]): Promise<BackPostDisagreement[]> {
+  const { rows, closes, tasks } = await readMoneyBackRecords(tx, input);
+  const gaps: BackPostDisagreement[] = [];
+  const missing = (what: string, cents: number) => { if (cents > 0) gaps.push(figure(`${what} (found is the journal)`, cents, 0)); };
+  for (const row of rows.filter((each) => isOwedCardRefundOperation(each) && isOpenCardRefundOperationStatus(each.status))) {
+    if (!held?.journalCardRefundKeys.has(row.idempotencyKey)) missing(`Card refund still to send on row ${row.id}`, cardRefundOperationUnmadeCents(row));
+  }
+  for (const close of closes) {
+    const keptCents = paidAnotherWayUnpaidCents(close);
+    if (keptCents > 0 && !(await eventPosted(tx, memberMoneyEventKeys.refundCloseOut(close.id)))) missing(`Part of a card refund the club kept, on record ${close.id}`, keptCents);
+  }
+  for (const task of tasks.filter((each) => each.status === "DISMISSED")) {
+    if (task.lateCaptureApprovalIntentId && held?.keeps.get(task.lateCaptureApprovalIntentId) === false) missing(`Late card payment the club kept, on task ${task.id}`, task.amountCents ?? 0);
+    const kept = task.dismissalOutcome === "CLUB_KEEPS" && postsHandBackDebt(task) && !isRefundRequestHandBackTask(task);
+    if (kept && !(await eventPosted(tx, memberMoneyEventKeys.refundCloseOut(task.id)))) missing(`Hand-back the member declined, on task ${task.id}`, task.amountCents ?? 0);
+  }
+  return gaps;
 }

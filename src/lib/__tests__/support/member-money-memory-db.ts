@@ -26,7 +26,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4521: and the figures a pre-ledger payment's missing rows are seeded from.
   payment: ["id", "bookingId", "manuallyMarkedPaidAt", "source", "status", "amountCents", "refundedAmountCents", "stripePaymentIntentId", "stripePaymentMethodId",
     "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "createdAt"],
-  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled", "finalPriceCents"],
+  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled", "status", "finalPriceCents"],
   paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "refundedAmountCents", "paymentMethodId", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
   stripeBalanceTransactionEvidence: ["id", "type", "amountCents", "currency", "paymentIntentId", "stripeRefundId", "stripeCreatedAt"],
   bookingLedgerLine: ["id", "bookingId", "lodgeId", "side", "kind", "anchorKind", "anchorId", "reversesLineId", "amountCents", "postedAt", "postingKey"],
@@ -69,7 +69,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
   membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
   memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
-  bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
+  bookingLedgerLine: { booking: one("booking", "bookingId"), memberMoneySourceLink: { model: "memberMoneySourceLink", many: false, local: "id", foreign: "bookingLedgerLineId" }, reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
   groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
   groupBookingSettlement: { groupBooking: one("groupBooking", "groupBookingId") },
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
