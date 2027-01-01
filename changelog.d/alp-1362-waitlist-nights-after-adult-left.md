@@ -9,5 +9,8 @@
   an unfinished card payment at the old price is cancelled. If nothing is left to
   pay, the stay is booked when it is approved, or the approval is refused when the
   lodge has no bed. A stay whose nights have all passed can only be declined.
+  If the price would fall but the stay already has an invoice, a bank transfer or
+  a payment at the old price, the approval is refused and nothing changes. Decline
+  it, then make a new booking for the nights left.
 
   Stays approved before this release are not changed.
