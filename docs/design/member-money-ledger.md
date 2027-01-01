@@ -435,7 +435,7 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R23 | Xero credit-note allocation, allocation removal, note/payment void, hand-made note adoption | Post/reverse the specific Xero-owned application or settlement fact through section 6, using its object/version and original links. An allocation changes which debt is settled; it never posts Bank/Stripe cash without a payment fact. App-origin echoes acknowledge coverage only. A void reverses the provider-owned fact once and creates one treasurer task where an app obligation/document still needs resolution. Never reverse an independently evidenced Stripe/officer cash fact just because its note was voided. Legacy note-derived bank hand-backs use section 10's explicit decision. |
 | R24 | Late, superseded, duplicate or deleted-booking capture, retained or refunded | Record actual cash by R06 even if the booking is archived. Automatic return/approval creates RP by R05 and pays it by R12. Held money stays a liability/unapplied negative AR, not income. A keep decision applies it to an existing charge or creates the explicitly retained charge once; rendering uses that charge's invoice. Refunding an unexported/unbilled capture creates no credit against an unrelated booking invoice. |
 | R25 | Ask raised/replaced/carried/withdrawn; intent setup/cancel; reminder; invoice delivery/retry; source-only name/date correction | No new money legs. Instruments name obligations and collectible slices; withdrawing an instrument leaves debt. A real price change is R02. Preserve #3340's collection scope: no automatic catch-up billing of historical under-collection, no card ask for a bank invoice already collecting it. |
-| R26 | Historical import, back-post and correction | Link existing booking lines, credit lots, subscription snapshots, provider receipts and refund facts once. Reconstruct exact event pairs where evidence allows; otherwise an approved, explicitly labelled opening event uses Opening control. Unknown cents/attribution remain a blocking finding, never zero or an invented receipt. Corrections reverse/re-post with provenance; historical export coverage is adopted, not resent. |
+| R26 | Historical import, back-post and correction | Link existing booking lines, credit lots, subscription snapshots, provider receipts and refund facts once. Reconstruct exact event pairs where evidence allows; otherwise an approved, explicitly labelled opening event uses Opening control. Unknown cents/attribution remain a blocking finding, never zero or an invented receipt. Corrections reverse/re-post with provenance; historical export coverage is adopted, not resent. The trial run (#4521) is described [after the steps in section 8](#the-trial-run-of-old-bookings-4521). |
 
 A deposit settle (#5008, `INV-ADDPAY-053`) posts R01 for the whole charge and the
 deposit's R08 applied to it, leaving the rest open; the balance request it raises
@@ -1046,6 +1046,39 @@ old-code rehearsals, rollback evidence and owner-only production operations.
 | F. Move remaining decision inputs and drain legacy operations | Separately move #3586 blueprint groups B–E: non-line Xero amounts, lists/queues/SQL filters/previews, refund sizing, ask/recovery sizing, cancellation/settle inputs, diagnostics and operator scripts. Prove no active reader depends on a mirror; exact #4361 answers replace inference only after legacy cases are resolved. | `payment-reconciliation.ts` remains the settlement lifecycle, not a repair to delete. `reconcilePaymentAggregates` loses economic decision authority; any instrument/status projection stays explicitly named. Replace only recount/reconstruction arms of `xero-booking-repair-*`, `xero-refund-note-link-repair.ts`, `xero-applied-credit-allocation-repair.ts` and `cron-credit-reconciliation.ts` with coverage/task checks. Retain provider failure recovery, missing-document delivery and fraud/double-instrument controls. Restate `INV-PAY-046`/`047` race guards on obligation/instrument revisions. |
 | G. Stop writing obsolete totals | After F deploys and drains, an expand relaxes required legacy columns; code ignores them and removes writes. Census stops comparing abandoned totals, keeps coverage/integrity and adds trial balance/application conservation. Rehearse both colours. | Retire the Payment-mirror half of `INV-PAY-103`, construction/mirror arithmetic of `INV-PAY-047`, mirror-only `INV-PAY-037` clauses, `refunded-total-shortfall-audit.ts` and `payments:audit-refunded-total`, `bookingLedgerCensusSql` and mirror-residual audit scripts. `INV-MONEY-037` becomes a structural coverage monitor. Retire column-only `REFUND_MIRROR_*` classes after every instance is resolved/acknowledged; preserve retired acknowledgement compatibility. |
 | H. Contract on the owner's timing | In a later release after all older colours drain, #3586 drops its six columns. Rollback restores schema only; returning to pre-G readers requires a proved reconstruction and parity, not merely re-adding columns. Subsequent compatibility removal has a separate gate. | Drop `Payment.amountCents`, `creditAppliedCents`, `refundedAmountCents`, `additionalAmountCents`, `changeFeeCents`, `Booking.finalPriceCents`. Retire only mirror clauses of `INV-PAY-018`, `046`, `047`, `INV-MOD-002`/`038`, `INV-ADDPAY-015`; retain captured-truth, traceability and refund-cap equivalents. Legacy backfill/repair entry points retire only after their population is empty, evidence retained and rollback window closed. |
+
+### The trial run of old bookings (#4521)
+
+M9 part 2a delivered step B's dry run for ordinary bookings:
+`pnpm run member-money:back-post`, in
+[`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
+It always rolls back. Groups, account credit, subscriptions and the run that
+saves are later parts.
+
+Each booking is one transaction, in this order:
+
+1. The old ledger's missing lines, then R01, an R26 for each edit and review,
+   and R04, each event with its own lines on its own day.
+2. R06 to R08, one payment row at a time, oldest first. Where the booking has
+   account credit the journal lacks, the cash is posted `deferred`, so part 3
+   can post the credit first.
+3. R05 where a stored row names the debt and accounts for every cent of it; then
+   R12 by the slice key that row marks, and R14. A refund no row names is
+   posted unapplied, and said.
+4. A voided bank refund note nobody has answered leaves the booking out (D2).
+5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
+   They wait for a commit, so a rolled-back run would never meet them.
+6. The judgement: the booking-ledger census with its journal comparisons, the
+   receipt and refund censuses, the application caps, the old ledger's card and
+   bank money against the journal's, and what the app's records say is owed or
+   kept against what the journal holds. Anything that differs leaves the whole
+   booking out.
+
+Two limits. An edit whose price is already inside the confirmation's nights has
+only its fee left to post, so a booking back-posted before its edit shows the
+later price from the first day. The app did not keep whether an old hand-back
+was cash, so it posts from the bank and the list says so.
+
 
 The [#3586 blueprint](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3586#issuecomment-6005385405)
 corrects the old “two migrations and done” assumption: readers and writers'

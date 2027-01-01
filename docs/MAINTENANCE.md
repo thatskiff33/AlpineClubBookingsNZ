@@ -3466,6 +3466,76 @@ but the gap `GROUP_SETTLEMENT_UNPOSTABLE`, which holds. The gate is open when `-
 `VERDICT: GATE_OPEN`. CI runs this same sequence on every pull request over a
 seeded history (`scripts/booking-ledger-seed-gate.sh`).
 
+### Try the member-money back-post on a restored copy (#4521)
+
+`pnpm run member-money:back-post` (`scripts/member-money-back-post.ts`) is a
+trial run. It works out what the member-money journal would hold of every old
+booking, prints it, and saves nothing. It posts each booking's whole history
+through the live posting code, checks it, and rolls it back.
+
+Example: a booking made in March was paid $300.00 by card, then cut by $60.00,
+and $60.00 was refunded. The run prints charge $240.00, received $300.00,
+refunded to card $60.00, left owing $0.00.
+
+> **Run it on a restored copy, never on the live site.** It takes the club-wide
+> booking lock about once a booking, so on the live site members' payments,
+> edits and cancellations would wait behind it. Restore a backup to a throwaway
+> database first, as the cut-over gate above does for its rehearsal.
+
+```bash
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
+```
+
+There is no option that saves, no money moves, and nothing is sent to Stripe,
+Xero or anyone's email. Bookings are named by id, never by a person's name.
+
+**What each line means**
+
+| Line | Meaning |
+| --- | --- |
+| `READY` | Every check passes. Any note under it is worth a look, not a fault |
+| `ALREADY POSTED` | The live site has already put all of it in the journal |
+| `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
+| `GROUP WAITS` | A group organiser's one payment. Groups are judged whole by the next part (Sekreton ALP-1441); their places are not run |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, so there is no charge to post it against |
+| `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
+
+**What a `LEFT OUT` reason asks of you.** The `booking-ledger:back-post` reasons
+above keep their meaning. The rest:
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `ONE_CHARGE_NAMED_TWICE` | The payment names one Stripe charge as both its $200.00 first charge and its $5.00 extra | Compare the payment with Stripe |
+| `CHARGE_ON_ANOTHER_PAYMENT` | The $120.00 charge is already recorded on another booking's payment | Find which booking it paid for |
+| `DATE_UNKNOWN` | A $100.00 cancellation with no event saying when | Find when it happened. Nothing is dated by guess |
+| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2) |
+| `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
+| `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
+| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, or it did not finish in 30 seconds | Run it again |
+
+**Days.** Each amount takes the day its own record says: a payment, Stripe's
+stored record, else the event that recorded it paid. Where neither is stored,
+the payment row's own day is used and a note says so. Fetch Stripe's records
+before the backup is taken (`pnpm run member-money:stripe-evidence --since`) to
+have fewer of those.
+
+**Bank or cash.** The app did not keep whether an old hand-back went by bank or
+in cash. It is shown as paid from the bank, as the old ledger records it, and a
+note gives the amount.
+
+**How long it takes.** In trials each booking held the lock for 0.2 to 0.3
+seconds, 0.9 at worst, with a 250 ms pause between bookings. Allow 45 to 50
+minutes for 5,000 bookings. The last line gives the lock times. Apart from
+those, two runs over the same copy give the same list.
+
+**Exit status.** 0 means every booking is ready. 2 means something is left out, a
+paid group is waiting, or an acknowledgement matches nothing any more. 1 means
+the run itself failed.
+
 ### Census the booking ledger identity (#3340)
 
 `scripts/audit-booking-ledger-residual.ts` is a READ-ONLY census of
