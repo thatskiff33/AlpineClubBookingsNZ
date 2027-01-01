@@ -10,7 +10,8 @@
  */
 import { BookingStatus } from "@prisma/client";
 
-import { approveConfirmGap, reviewAtHeldConfirm, type SupervisionAnswer } from "@/lib/adult-supervision-confirm";
+import type { SupervisionAnswer } from "@/lib/adult-supervision-answer";
+import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubDateFormat } from "@/lib/club-time";

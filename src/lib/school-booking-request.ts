@@ -68,6 +68,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { reconcileAdultMemberHostingReviewWithSiblings } from "@/lib/adult-member-hosting-review";
 import { createAuditLog, logAudit } from "@/lib/audit";
+import { openSchoolGap } from "@/lib/booking-request-supervision";
 import { formatDateOnly } from "@/lib/date-only";
 import {
   MAX_AUDITED_PRUNED_ALLOCATIONS,
@@ -91,7 +92,7 @@ import {
   buildApprovalGuestCreates,
   claimAlreadyConvertedBookingRequest,
   planBookingRequestGuestConsent,
-  sendOwnerSubstitutionAdminAlert,
+  reportOwnerSubstitution,
   toPipelineGuestCreateData,
   type OwnerSubstitution,
 } from "@/lib/booking-request-shared";
@@ -718,6 +719,8 @@ type ApproveSchoolBookingRequestOutcome =
       teacherCount: number;
       teacherHutLeaderAssignmentsCreated: boolean;
       alreadyConverted: boolean;
+      /** The nights a child has no adult, when this call opened a review for them (`INV-HOST-061`). */
+      adultSupervisionReviewNights: string[];
       /**
        * Existing capacity-holding bookings that overlap the approved booking's
        * nights when an exclusive whole-lodge hold was set at approval
@@ -948,6 +951,7 @@ export async function approveSchoolBookingRequest(input: {
       | { invalidMemberId: string | null; substituteMemberId: string; reason: string }
       | null;
     alreadyConverted: boolean;
+    adultSupervisionReviewNights: string[];
   };
 
   // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
@@ -1028,6 +1032,7 @@ export async function approveSchoolBookingRequest(input: {
           teacherContactMemberIds: [],
           ownerSubstitution: null,
           alreadyConverted: true as const,
+          adultSupervisionReviewNights: [],
           // A replay wrote no rows and owes no mail.
           memberGuestNotificationRows: [] as MemberGuestAddNotificationRow[],
           displacedMemberGuestIds: [] as string[],
@@ -1552,6 +1557,7 @@ export async function approveSchoolBookingRequest(input: {
       await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, {
         yearEndMonth, enforcement: "REVIEW_ONLY",
       });
+      const adultSupervisionReviewNights = await openSchoolGap(tx, booking.id, format);
 
       await tx.payment.create({
         data: {
@@ -1764,6 +1770,7 @@ export async function approveSchoolBookingRequest(input: {
         teacherContactMemberIds,
         ownerSubstitution,
         alreadyConverted: false as const,
+        adultSupervisionReviewNights,
         memberGuestNotificationRows,
         displacedMemberGuestIds,
       };
@@ -1949,60 +1956,20 @@ export async function approveSchoolBookingRequest(input: {
       });
     }
 
-    // The held school owner failed re-validation and a fresh contact was
-    // substituted (issue #1255 residual-risk decision 1). Surface it for admin
-    // follow-up: the confirmed booking (and its Xero invoice / manual-invoice
-    // notice) now bill the fresh contact rather than the intended mapped
-    // organisation, so an admin must reconcile the Xero contact. Two attention
-    // channels run post-commit (outside the tx/advisory lock, under
-    // !alreadyConverted so a replay never re-fires): a durable audit row AND an
-    // active admin email alert (F20 residual #2 / #1377) routed to the
-    // Xero-sync-error audience. School org contacts are the case most likely to
-    // be substituted-and-billed, so the alert must fire here for parity with the
-    // generic approveBookingRequest path.
+    // A school's contact is the one most likely to be substituted and then billed.
     if (conversion.ownerSubstitution) {
-      const ownerSubstitution = conversion.ownerSubstitution;
-      logger.warn(
-        {
-          bookingRequestId: request.id,
-          bookingId: conversion.bookingId,
-          invalidMemberId: ownerSubstitution.invalidMemberId,
-          substituteMemberId: ownerSubstitution.substituteMemberId,
-          reason: ownerSubstitution.reason,
-        },
-        "Held school booking owner was invalid at conversion; substituted a fresh non-login contact"
-      );
-      logAudit({
-        action: "booking_request.owner_substituted",
-        memberId: input.adminMemberId,
-        actorMemberId: input.adminMemberId,
-        subjectMemberId: conversion.schoolMemberId,
-        targetId: request.id,
-        entityType: "BookingRequest",
-        entityId: request.id,
-        category: "booking",
-        outcome: "success",
-        summary:
-          "Held school booking-request owner was no longer a valid non-login contact at conversion; a fresh contact was substituted so the accept could proceed",
-        metadata: {
-          bookingId: conversion.bookingId,
-          requestId: request.id,
-          invalidMemberId: ownerSubstitution.invalidMemberId,
-          substituteMemberId: ownerSubstitution.substituteMemberId,
-          reason: ownerSubstitution.reason,
-        },
-      });
-
-      // Fire-and-forget admin email alert. A failed alert must NOT fail the
-      // conversion (the booking is already committed), so it mirrors the
-      // teacher-PIN/manual-invoice try/catch above. Names are a best-effort
-      // readability lookup outside the tx; ids are the source of truth.
-      await sendOwnerSubstitutionAdminAlert({
+      await reportOwnerSubstitution({
         request,
         bookingId: conversion.bookingId,
-        ownerSubstitution,
-        failureLogMessage:
-          "Failed to send owner-substitution admin alert for school conversion",
+        adminMemberId: input.adminMemberId,
+        subjectMemberId: conversion.schoolMemberId,
+        ownerSubstitution: conversion.ownerSubstitution,
+        wording: {
+          logMessage: "Held school booking owner was invalid at conversion; substituted a fresh non-login contact",
+          auditSummary:
+            "Held school booking-request owner was no longer a valid non-login contact at conversion; a fresh contact was substituted so the accept could proceed",
+          failureLogMessage: "Failed to send owner-substitution admin alert for school conversion",
+        },
       });
     }
   } else {
@@ -2033,6 +2000,7 @@ export async function approveSchoolBookingRequest(input: {
     teacherCount: teachers.length,
     teacherHutLeaderAssignmentsCreated: conversion.teacherAssignments.length > 0,
     alreadyConverted: conversion.alreadyConverted,
+    adultSupervisionReviewNights: conversion.adultSupervisionReviewNights,
     exclusiveHoldConflicts,
   };
 }

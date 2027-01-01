@@ -13,7 +13,8 @@ import {
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import { approveConfirmGap, reviewAtHeldConfirm, supervisionAnswerShape } from "@/lib/adult-supervision-confirm";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
+import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
 import { WAITS_FOR_OFFICER_BODY } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";

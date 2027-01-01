@@ -7,10 +7,10 @@
  * booking statuses, invoice differently, and diverge on capacity re-checks — but
  * several regions of their approval transactions are byte-for-byte identical
  * (jscpd, min-tokens 70). Those exact clones live here so a fix to the idempotency
- * guard, the guest-row build + double-book checks, or the owner-substitution admin
- * alert cannot silently land in one pipeline and miss the other (#1529). Regions
- * that only look similar (the substitute/fresh Member creates, whose role and name
- * fields differ; the surrounding logger.warn/logAudit copy) are left in place.
+ * guard, the guest-row build + double-book checks, or the owner-substitution report
+ * cannot silently land in one pipeline and miss the other (#1529). Regions that
+ * only look similar (the substitute/fresh Member creates, whose role and name
+ * fields differ) are left in place.
  *
  * Behaviour-preserving: money stays integer cents, booking dates stay NZ
  * date-only, and every extracted region reproduces its original call sequence
@@ -23,6 +23,7 @@ import {
   Prisma,
   type BookingRequest,
 } from "@prisma/client";
+import { logAudit } from "@/lib/audit";
 import { assertNoBookingMemberNightConflicts } from "@/lib/booking-member-night-conflicts";
 import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { computeMemberGuestBoundary } from "@/lib/booking-guests";
@@ -603,6 +604,50 @@ export async function notifyMemberGuestsHoldReleased(params: {
 }
 
 /**
+ * Tell admins a held booking's owner failed re-validation at conversion and a fresh
+ * contact was substituted (issue #1255 residual-risk decision 1): the booking, and any
+ * Xero invoice, now bill the fresh contact rather than the intended one, so somebody
+ * must reconcile the Xero contact. A log line, a durable audit row, and an email to
+ * the Xero-sync-error audience (F20 residual #2 / #1377). Call it after the commit,
+ * never on a replay. Each pipeline keeps its own wording.
+ */
+export async function reportOwnerSubstitution(params: {
+  request: Parameters<typeof sendOwnerSubstitutionAdminAlert>[0]["request"];
+  bookingId: string;
+  adminMemberId: string;
+  /** The booking's member after the conversion, or null when an organisation owns it. */
+  subjectMemberId: string | null;
+  ownerSubstitution: OwnerSubstitution;
+  wording: { logMessage: string; auditSummary: string; failureLogMessage: string };
+}): Promise<void> {
+  const { request, bookingId, adminMemberId, subjectMemberId, ownerSubstitution, wording } = params;
+  const { invalidMemberId, substituteMemberId, reason } = ownerSubstitution;
+  logger.warn(
+    { bookingRequestId: request.id, bookingId, invalidMemberId, substituteMemberId, reason },
+    wording.logMessage
+  );
+  logAudit({
+    action: "booking_request.owner_substituted",
+    memberId: adminMemberId,
+    actorMemberId: adminMemberId,
+    subjectMemberId,
+    targetId: request.id,
+    entityType: "BookingRequest",
+    entityId: request.id,
+    category: "booking",
+    outcome: "success",
+    summary: wording.auditSummary,
+    metadata: { bookingId, requestId: request.id, invalidMemberId, substituteMemberId, reason },
+  });
+  await sendOwnerSubstitutionAdminAlert({
+    request,
+    bookingId,
+    ownerSubstitution,
+    failureLogMessage: wording.failureLogMessage,
+  });
+}
+
+/**
  * Fire-and-forget admin email alert that a held booking's owner was invalid at
  * conversion and a fresh non-login contact was substituted (F20 residual #2 /
  * #1377). Best-effort name lookups run outside the caller's transaction; ids are
@@ -610,7 +655,7 @@ export async function notifyMemberGuestsHoldReleased(params: {
  * conversion (the booking is already committed), so it is caught and logged with
  * the caller-supplied message (each pipeline keeps its own log text).
  */
-export async function sendOwnerSubstitutionAdminAlert(params: {
+async function sendOwnerSubstitutionAdminAlert(params: {
   request: Pick<
     BookingRequest,
     | "id"

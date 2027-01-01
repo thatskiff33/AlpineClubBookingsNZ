@@ -35,6 +35,7 @@ import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-cov
 import { reconcileAdultMemberHostingReviewWithSiblings } from "@/lib/adult-member-hosting-review";
 import { isHostingCoverageParticipantRetry } from "@/lib/adult-member-hosting-queue-participants";
 import { logAudit } from "@/lib/audit";
+import type { SupervisionAnswer } from "@/lib/adult-supervision-answer";
 import { cancelBooking } from "@/lib/booking-cancel";
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
@@ -56,7 +57,7 @@ import {
   collectNotifiedMemberGuestIds,
   notifyMemberGuestsHoldReleased,
   planBookingRequestGuestConsent,
-  sendOwnerSubstitutionAdminAlert,
+  reportOwnerSubstitution,
   toPipelineGuestCreateData,
   type HeldBookingGuestInput,
   type OwnerSubstitution,
@@ -65,6 +66,7 @@ import {
   findHeldApprovalLodge,
   notifyMemberGuestsAfterApproval,
 } from "@/lib/booking-request-approval-shared";
+import { decideRequestGap } from "@/lib/booking-request-supervision";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { checkBedsForHeldParty } from "@/lib/held-party-bed-check";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
@@ -2060,6 +2062,8 @@ export async function approveBookingRequest(input: {
    * it). Ignored on the held-booking reuse path.
    */
   ownerContactMemberId?: string | null;
+  /** The officer's reason for a child's night with no adult, and the nights they were shown. */
+  supervision?: SupervisionAnswer;
 }): Promise<ApproveBookingRequestOutcome> {
   // The club's format (#3565) and year-end (#5259), resolved once, before any
   // transaction or lock below — never per amount and never inside a transaction.
@@ -2577,6 +2581,11 @@ export async function approveBookingRequest(input: {
       // `school-booking-request.ts`; this general path is not one of them.
       await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
+      // `INV-HOST-061`: before any payment or link exists, so a question rolls everything back.
+      await decideRequestGap(tx, booking.id, {
+        answer: input.supervision ?? {}, officerId: input.adminMemberId, format,
+      });
+
       await tx.payment.create({
         data: {
           bookingId: booking.id,
@@ -2709,56 +2718,19 @@ export async function approveBookingRequest(input: {
       },
     });
 
-    // The held owner failed re-validation and a fresh contact was substituted
-    // (issue #1255 residual-risk decision 1). Surface it for admin follow-up:
-    // the booking (and any Xero invoice) now bill the fresh contact rather than
-    // the intended mapped organisation, so an admin must reconcile the Xero
-    // contact. Two attention channels run post-commit (outside the tx/advisory
-    // lock): a durable audit row (queryable in the admin audit log) AND an active
-    // admin email alert (F20 residual #2 / #1377) routed to the Xero-sync-error
-    // audience so finance/Xero admins are told to repoint the invoice's contact.
     if (conversion.ownerSubstitution) {
-      const ownerSubstitution = conversion.ownerSubstitution;
-      logger.warn(
-        {
-          bookingRequestId: request.id,
-          bookingId: conversion.bookingId,
-          invalidMemberId: ownerSubstitution.invalidMemberId,
-          substituteMemberId: ownerSubstitution.substituteMemberId,
-          reason: ownerSubstitution.reason,
-        },
-        "Held booking owner was invalid at conversion; substituted a fresh non-login contact"
-      );
-      logAudit({
-        action: "booking_request.owner_substituted",
-        memberId: input.adminMemberId,
-        actorMemberId: input.adminMemberId,
-        subjectMemberId: conversion.memberId,
-        targetId: request.id,
-        entityType: "BookingRequest",
-        entityId: request.id,
-        category: "booking",
-        outcome: "success",
-        summary:
-          "Held booking-request owner was no longer a valid non-login contact at conversion; a fresh contact was substituted so the accept could proceed",
-        metadata: {
-          bookingId: conversion.bookingId,
-          requestId: request.id,
-          invalidMemberId: ownerSubstitution.invalidMemberId,
-          substituteMemberId: ownerSubstitution.substituteMemberId,
-          reason: ownerSubstitution.reason,
-        },
-      });
-
-      // Fire-and-forget admin email alert. A failed alert must NOT fail the
-      // conversion (the booking is already committed), so it mirrors the
-      // approved-email try/catch above. Names are a best-effort readability
-      // lookup outside the tx; ids are the source of truth if a name is missing.
-      await sendOwnerSubstitutionAdminAlert({
+      await reportOwnerSubstitution({
         request,
         bookingId: conversion.bookingId,
-        ownerSubstitution,
-        failureLogMessage: "Failed to send owner-substitution admin alert",
+        adminMemberId: input.adminMemberId,
+        subjectMemberId: conversion.memberId,
+        ownerSubstitution: conversion.ownerSubstitution,
+        wording: {
+          logMessage: "Held booking owner was invalid at conversion; substituted a fresh non-login contact",
+          auditSummary:
+            "Held booking-request owner was no longer a valid non-login contact at conversion; a fresh contact was substituted so the accept could proceed",
+          failureLogMessage: "Failed to send owner-substitution admin alert",
+        },
       });
     }
   } else {

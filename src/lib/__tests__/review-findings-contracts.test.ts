@@ -727,7 +727,7 @@ describe("review finding source/schema contracts", () => {
       sliceFrom(
         requestShared,
         "export async function buildApprovalGuestCreates",
-        "export async function sendOwnerSubstitutionAdminAlert"
+        "export async function reportOwnerSubstitution"
       )
     ).toContain("assertNoBookingMemberNightConflicts");
 

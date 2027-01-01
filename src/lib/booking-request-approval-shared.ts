@@ -5,7 +5,7 @@
  * approval transaction, and the member-guest notices after its commit. They
  * belong with the other steps both pipelines share in `booking-request-shared.ts`
  * (its in-transaction clones and its post-commit helpers, such as
- * `notifyMemberGuestsHoldReleased` and `sendOwnerSubstitutionAdminAlert`), and
+ * `notifyMemberGuestsHoldReleased` and `reportOwnerSubstitution`), and
  * sit in this sibling file only because that module is at its 700-line size
  * budget. Each pipeline keeps its own log text, and nothing else between the
  * two pipelines is merged here.

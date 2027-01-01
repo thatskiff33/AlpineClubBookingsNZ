@@ -11,16 +11,15 @@
  * split one, which has its own door.
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
-import { z } from "zod";
 
 import type { AdultMemberHostingPolicyDb } from "@/lib/adult-member-hosting-review";
+import type { SupervisionAnswer } from "@/lib/adult-supervision-answer";
 import {
   loadSupervisionChange,
   writeSupervisionReview,
   type SupervisionChange,
 } from "@/lib/adult-supervision-party";
 import {
-  ADULT_SUPERVISION_REASON_MAX,
   adultSupervisionQuestion,
   MEMBER_CONFIRM_QUESTION,
   OFFICER_NIGHTS_CHANGED_QUESTION,
@@ -37,17 +36,6 @@ import {
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, WAITS_FOR_OFFICER_BODY } from "@/lib/open-review-payment-refusal";
-
-/**
- * The answer to the question, as every door reads it from the body. An officer's is
- * their approval, so it carries back the nights they were shown and covers only those
- * (`INV-HOST-057`); a member's reason sends the booking on, whatever the nights are now.
- */
-export const supervisionAnswerShape = {
-  adultSupervisionReason: z.string().trim().min(1).max(ADULT_SUPERVISION_REASON_MAX).optional(),
-  adultSupervisionShown: z.array(z.object({ name: z.string(), nights: z.array(z.string()) })).max(500).optional(),
-};
-export type SupervisionAnswer = z.infer<z.ZodObject<typeof supervisionAnswerShape>>;
 
 type ConfirmingBooking = ReviewedBooking & Parameters<typeof loadSupervisionChange>[1];
 
@@ -143,6 +131,21 @@ function officerApproval(gap: ConfirmGap, answer: SupervisionAnswer, format: Clu
 }
 
 /**
+ * An officer confirming now: their reason approves the nights it was given for.
+ * With none, or one given for other nights, this throws the question and the
+ * caller's transaction keeps nothing.
+ */
+export async function approveGapOrAsk(
+  tx: Parameters<typeof approveConfirmGap>[0],
+  booking: Parameters<typeof approveConfirmGap>[1],
+  { gap, format, answer, officerId }: Recorded & { answer: SupervisionAnswer; officerId: string },
+): Promise<void> {
+  const { question, reason } = officerApproval(gap, answer, format);
+  if (question) throw new SupervisionReasonRequiredError(question);
+  await approveConfirmGap(tx, booking, { gap, format, reason, officerId });
+}
+
+/**
  * What the review and the children's rule say to a charge or confirm of a held
  * booking by an officer, or by an outside job (`officer` false). A refusal, or the
  * gap to record as approved once the claim is won: the caller returns refusals as
@@ -193,9 +196,7 @@ export async function settleDraftGap(
   },
 ): Promise<"approved" | "parked" | "waits"> {
   if (officerId) {
-    const { question, reason } = officerApproval(gap, answer, format);
-    if (question) throw new SupervisionReasonRequiredError(question);
-    await approveConfirmGap(tx, booking, { gap, format, reason, officerId });
+    await approveGapOrAsk(tx, booking, { gap, format, answer, officerId });
     return "approved";
   }
   const reason = answer.adultSupervisionReason;
