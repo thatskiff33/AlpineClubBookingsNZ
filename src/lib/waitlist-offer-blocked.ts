@@ -3,7 +3,7 @@ import { getAgeTierSettingsStrict } from "@/lib/age-tier";
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
-import { losesAgreementAtAnotherLodge, needsFreshAgreement } from "@/lib/member-guest-consent-replace";
+import { losesAgreementAtAnotherLodge, needsFreshAgreement, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 import { peekSubscriptionLockoutMode, peekSubscriptionLockoutModeStrict } from "@/lib/member-subscription-eligibility";
 import { prisma } from "@/lib/prisma";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
@@ -36,6 +36,18 @@ export interface WaitlistBlockedLodge {
   /** The nights left, which the rule judged. */
   checkIn: Date;
   checkOut: Date;
+}
+
+/**
+ * Whether a party could be offered any lodge but its own, whatever that lodge's
+ * rules say. The pass records no refusal where it could not (`INV-CAP-047`).
+ */
+export function canMoveToAnotherLodge(
+  entry: Parameters<typeof canOfferAtAnotherLodge>[0],
+  guests: Parameters<typeof losesAgreementAtAnotherLodge>[0],
+  policy: MemberGuestReplacementPolicy,
+): boolean {
+  return canOfferAtAnotherLodge(entry) && !losesAgreementAtAnotherLodge(guests, policy);
 }
 
 /** As the screens show it: one sentence for each blocked lodge. */
@@ -95,8 +107,8 @@ export async function waitlistBlockedLodges(
     const entry = waiting.get(target.id);
     const stay = entry && waitlistStayLeft(entry, today);
     if (!entry || !stay) continue;
-    const staysHome = !canOfferAtAnotherLodge(target) || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy);
-    const alternates = staysHome ? [] : target.waitlistAlternateLodges.map((row) => row.lodge);
+    const alternates = canMoveToAnotherLodge(target, stay.guests, memberGuestPolicy)
+      ? target.waitlistAlternateLodges.map((row) => row.lodge) : [];
     const lodges: WaitlistBlockedLodge[] = [];
     let otherLodgeOpen = false;
     for (const choice of [target.lodge, ...alternates]) {

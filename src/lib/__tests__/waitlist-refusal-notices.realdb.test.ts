@@ -141,6 +141,8 @@ async function clean() {
   await prisma.payment.deleteMany({ where: { bookingId: id } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: id } });
   await prisma.booking.deleteMany({ where: { id } });
+  await prisma.promoRedemption.deleteMany({ where: { bookingId: mine } });
+  await prisma.promoCode.deleteMany({ where: { code: mine } });
   await prisma.minimumStayPolicy.deleteMany({ where: { lodgeId: mine } });
   await prisma.memberSubscription.deleteMany({ where: { memberId: mine } });
   await prisma.emailTemplateOverride.deleteMany({ where: { templateName: TEMPLATE } });
@@ -281,6 +283,16 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     const sam = await waiting({ alternates: [B] });
     // Pat agreed to this lodge, and member guests are switched off, so nobody can ask Pat again for B.
     await prisma.bookingGuest.updateMany({ where: { bookingId: sam }, data: { memberId: PAT, consentStatus: "CONFIRMED" } });
+    await pass(B);
+    expect(await receipts()).toEqual([]);
+  });
+
+  it("says nothing of another lodge to an entry with a promo code, which is only offered its own", async () => {
+    await minStay(B);
+    await full(A);
+    const sam = await waiting({ alternates: [B] });
+    const code = await prisma.promoCode.create({ data: { code: `${P}PROMO`, description: "x", type: "PERCENTAGE", valueCents: 0, percentOff: 10 } });
+    await prisma.promoRedemption.create({ data: { promoCodeId: code.id, bookingId: sam, memberId: SAM, discountCents: 0 } });
     await pass(B);
     expect(await receipts()).toEqual([]);
   });

@@ -1891,7 +1891,7 @@ capacity or double-booking violation.
 
 - **A waiting member is emailed once for each lodge and rule that stops an
   offer** (ALP-1447, #4480): when an offer pass first skips them under
-  `INV-CAP-046`, whether or not anyone is offered the place, or when a refused
+  `INV-CAP-046`, even if nobody is offered the place, or when a refused
   accept really puts them back on the waitlist. Only the booking's owner is
   emailed.
 - **Once is a row.** `WaitlistRefusalReceipt` is unique on booking, lodge offered
@@ -1901,18 +1901,19 @@ capacity or double-booking violation.
   the pass's or the return's own transaction, under its locks, skipping a row
   already there. Only a new receipt owes a notice. A rollback or a lost claim
   leaves neither. An entry skipped at one lodge and offered another in the same
-  pass records nothing, nor does one whose party could not move to that lodge
-  anyway (`INV-GUEST-021`).
+  pass records nothing, nor does one that could not move to that lodge anyway: a
+  promo code, or `INV-GUEST-021`. Limit: that lodge's access and rates are not
+  asked.
 - **Sent after the commit, while it is true.** The first send, the sweep and the
-  email retry job each ask `waitlistBlockedLodges` again. They send nothing once the
+  email retry job each ask `waitlistBlockedLodges` again. Nothing goes once the
   booking moved on, the lodge closed or is not theirs, or the reason cleared; a
   retry also stops if the lodge, dates or rule it states have changed. The
-  receipt stays, so that reason is not emailed later. A setting that cannot be
-  read keeps the notice.
+  receipt stays, so that reason is not emailed later. If the unpaid-subscription
+  setting or the age tiers cannot be read, the notice waits.
 - **It names** the lodge, the dates and the rule, and says they keep their place.
   It never says whose subscription is unpaid, or that another lodge cannot offer.
-- "No emails" keeps an entry out of the pass (`INV-LOCKOUT-060`), and withholds and
-  logs an email already owed.
+- "No emails" keeps an entry out of the pass (`INV-LOCKOUT-060`) and withholds an
+  email already owed.
 - Guard: `waitlist-refusal-notices.realdb.test.ts`.
 
 ### INV-LIFE-062

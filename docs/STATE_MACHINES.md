@@ -5190,8 +5190,9 @@ arrived (ALP-1141). A bounce report that names the row's own message clears it
 (`markEmailBounced`). A row cut off mid-send normally stored no message id, so a report
 about that first copy matches no row and the mark stays.
 
-Some templates are asked whether they are still wanted before this job sends them
-(`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`
+Five templates are asked whether they are still wanted before this job sends them
+(`email/retry-still-wanted.ts`): `waitlist-offer`, `waitlist-offer-blocked`
+(`INV-CAP-047`), `booking-lodge-full-cancelled` (ALP-1376), `admin-email-complaint`
 (#5568), and `booking-change-payment-request`, the payment request of a booking
 edit the member was not emailed about (`INV-LOCKOUT-073`). The edit sends that
 request itself, straight after its commit, so the check applies only to one whose
@@ -5643,7 +5644,7 @@ no receipt -> skipped for a rule, or put back by a refused accept -> receipt + n
 receipt exists -> skipped or put back again -> nothing
 notice owed -> still WAITLISTED, rule still refuses there -> sent, cleared
 notice owed -> moved on, lodge closed or dropped, reason cleared -> cleared unsent, receipt kept
-notice owed -> a setting cannot be read -> kept
+notice owed -> the unpaid-subscription setting or the age tiers cannot be read -> kept
 notice owed -> seven days old -> cleared with an error log, officers not alerted
 email FAILED -> retry job: same question, and the copy still says what is true -> replayed
 email FAILED -> retry job: no longer true -> retired

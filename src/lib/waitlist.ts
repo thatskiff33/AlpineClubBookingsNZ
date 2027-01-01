@@ -15,6 +15,7 @@ import {
   confirmCrossLodgeWaitlistOffer,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
+import { canMoveToAnotherLodge } from "@/lib/waitlist-offer-blocked";
 import {
   deliverWaitlistRefusalNotices,
   recordWaitlistRefusalNotices,
@@ -237,8 +238,7 @@ export async function processWaitlistForDates(
           basis: minimumStayBasis, cross, createdById: candidate.createdById, reads,
         });
         if (decision.kind !== "OK") {
-          // Not a lodge the party could be offered whatever the rule said.
-          if (!cross || !losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) {
+          if (!cross || canMoveToAnotherLodge(candidate, stay.guests, memberGuestPolicy)) {
             refused.push({ bookingId: candidate.id, offeredLodgeId: offerLodgeId, refusalCode: decision.kind });
           }
           continue;
