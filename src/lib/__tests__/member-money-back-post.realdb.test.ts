@@ -37,6 +37,7 @@ const NAMES = historyNames(PREFIX);
 
 let prisma: PrismaClient;
 let trial: typeof import("@/lib/member-money-back-post");
+let steps: typeof import("@/lib/member-money-back-post-booking");
 
 const named = (name: string) => `${PREFIX}${name}`;
 type Client = Parameters<typeof import("@/lib/member-money-back-post").runMemberMoneyTrial>[0]["client"];
@@ -64,7 +65,7 @@ async function look(bookingId: string) {
   const context = { journal: await resolveBookingMoneyPostingContext(), currency: "NZD", acknowledgements: [], wholeHistory: true as const, money: (cents: number) => formatCents(cents, CLUB_FORMAT_TEST) };
   const seen: { outcome?: TrialOutcome; journal?: Awaited<ReturnType<typeof projection>> } = {};
   await prisma.$transaction(async (tx) => {
-    seen.outcome = await trial.postBookingHistory(tx, bookingId, context);
+    seen.outcome = await steps.postBookingHistory(tx, bookingId, context);
     seen.journal = await projection(tx, bookingId);
     throw new Error("rolled back by the test");
   }, { timeout: 30_000 }).catch((error: Error) => { if (error.message !== "rolled back by the test") throw error; });
@@ -157,6 +158,7 @@ async function makeQueuedRefund(id: string): Promise<void> {
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
     trial = await import("@/lib/member-money-back-post");
+    steps = await import("@/lib/member-money-back-post-booking");
     await cleanHistories(prisma, PREFIX);
     await seedHistoryFixtures(prisma, PREFIX);
     built = await buildBookingLedgerHistories(prisma, PREFIX, { keepLines: true });

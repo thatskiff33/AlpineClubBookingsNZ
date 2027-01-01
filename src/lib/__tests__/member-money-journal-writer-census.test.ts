@@ -165,6 +165,10 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
     importOnly: true,
   },
+  "src/lib/member-money-back-post.ts": {
+    reason: "#4521 (M9): the trial run's loop: the journal's context, and which groups an organiser paid for (read-only)",
+    importOnly: false,
+  },
   "src/lib/member-money-back-post-dates.ts": {
     reason: "#4521 (M9 part 2a): which of a booking's old ledger lines the journal already holds, through the boundary (read-only)",
     importOnly: false,
@@ -237,7 +241,7 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal",
   "src/lib/booking-ledger-back-post-history.ts": "#4521 (M9): a whole booking's charge history, for the trial run",
   // #4521 (M9 part 2a): history through the live doors, in a transaction that always throws its rollback.
-  "src/lib/member-money-back-post.ts": "R06 to R08 of an old booking, in the trial run that never saves",
+  "src/lib/member-money-back-post-booking.ts": "R06 to R08 of an old booking, in the trial run that never saves",
   "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
   // #4628 (M3c): through `postPendingBookingJournal`, from the lines the confirmation would post.
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",

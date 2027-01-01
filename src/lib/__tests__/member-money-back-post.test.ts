@@ -36,7 +36,8 @@ import { handBackWithdrawal } from "@/lib/manual-refund-task-hand-back-populatio
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MemberMoneyPlanError, memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
 import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
-import { amountsInDollars, postBookingHistory, runMemberMoneyTrial, type TrialContext } from "@/lib/member-money-back-post";
+import { runMemberMoneyTrial } from "@/lib/member-money-back-post";
+import { amountsInDollars, postBookingHistory, type TrialContext } from "@/lib/member-money-back-post-booking";
 import { accountedDebtCents, type HistoryRefundRow } from "@/lib/member-money-back-post-refunds";
 import type { TrialNote, TrialOutcome } from "@/lib/member-money-back-post-report";
 import { formatCentsPlain } from "@/lib/utils";
