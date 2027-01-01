@@ -459,6 +459,7 @@ describe("confirmCrossLodgeWaitlistOffer minimum-stay guard (#2363)", () => {
       CHECK_OUT,
       "lodge-b",
       expect.anything(),
+      undefined,
     );
     // Nothing was priced, claimed or created for a stay the policy refuses.
     expect(mocks.createConfirmedBooking).not.toHaveBeenCalled();

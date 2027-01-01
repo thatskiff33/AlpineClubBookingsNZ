@@ -30,6 +30,7 @@ import { resolveBookingDetailEditAccess } from "./_lib/booking-detail-edit-acces
 import { resolveBookingDetailPayment } from "./_lib/booking-detail-payment";
 import { loadOrganiserCardAppealCeiling, loadSupersededHeldBack } from "./_lib/booking-detail-organiser-card-appeal";
 import { loadBookingDetailWaitlistPosition } from "./_lib/booking-detail-waitlist-position";
+import { waitlistOfferBlocked } from "@/lib/waitlist-offer-blocked";
 import { resolveBookingDetailLinkedParty } from "./_lib/booking-detail-linked-party";
 import { buildBookingDetailEditorData } from "./_lib/booking-detail-editor-data";
 import { renderBookingDetailMessages } from "./_lib/booking-detail-messages";
@@ -428,6 +429,9 @@ export default async function BookingDetailPage({
       <BookingPaymentCards
         booking={booking}
         waitlistPlace={await loadBookingDetailWaitlistPosition(booking)}
+        offerBlocked={isBookingOwner || canViewAsAdmin
+          ? (await waitlistOfferBlocked([booking], clubTodayDateOnly)).get(booking.id)
+          : undefined}
         club={club}
         money={money}
         viewer={viewer}

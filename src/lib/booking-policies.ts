@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { MinimumStayPolicy, PrismaClient } from "@prisma/client";
 
 import { getDefaultLodgeId, resolvePolicyRowsForLodge } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
@@ -49,7 +49,8 @@ export async function validateMinimumStay(
   checkIn: Date,
   checkOut: Date,
   lodgeId?: string | null,
-  db: MinimumStayPolicyDb = prisma
+  db: MinimumStayPolicyDb = prisma,
+  activePolicies?: readonly MinimumStayPolicy[],
 ): Promise<{ valid: boolean; violations: MinimumStayViolation[] }> {
   // Both ends of the stay, read where the policy window is compared against
   // them: a stay with no night breaks no minimum (#2800, INV-DATE).
@@ -65,7 +66,7 @@ export async function validateMinimumStay(
 
   // Fetch the whole active policy type for this lodge plus club-wide rows
   // (the table is small), resolve the override set, then date-filter.
-  const allPolicies = await db.minimumStayPolicy.findMany({
+  const allPolicies = activePolicies ?? await db.minimumStayPolicy.findMany({
     where: {
       active: true,
       OR: [{ lodgeId: effectiveLodgeId }, { lodgeId: null }],

@@ -34,6 +34,7 @@ type BookingPaymentCardsProps = {
    * is shown; `pausedReason` distinguishes alternate offers from a full pause.
    */
   waitlistPlace: DisplayedWaitlistPosition;
+  offerBlocked?: string[];
   club: BoundClubTime;
   money: BoundClubFormat;
   viewer: BookingDetailViewer;
@@ -101,6 +102,7 @@ function waitlistOfferTerms(booking: BookingDetailRecord) {
 export function BookingPaymentCards({
   booking,
   waitlistPlace,
+  offerBlocked,
   club,
   money,
   viewer,
@@ -218,8 +220,9 @@ export function BookingPaymentCards({
                 Position: #{waitlistPlace.position}
               </p>
             )}
+            <WaitlistOfferNotes reasons={offerBlocked} officer={nonOwnerAdminViewer} />
             <p className="text-sm text-cat1-11">
-              {waitlistPlace.pausedReason !== null ? waitlistPauseCopy(waitlistPlace.pausedReason, nonOwnerAdminViewer) : nonOwnerAdminViewer ? (
+              {waitlistPlace.pausedReason !== null ? waitlistPauseCopy(waitlistPlace.pausedReason, nonOwnerAdminViewer) : offerBlocked?.length ? null : nonOwnerAdminViewer ? (
                 <>
                   We&apos;ll email the member when a spot opens up. They&apos;ll
                   have {WAITLIST_OFFER_HOURS} hours to confirm the booking.
@@ -425,3 +428,4 @@ export function BookingPaymentCards({
     </>
   );
 }
+import { WaitlistOfferNotes } from "@/components/waitlist-offer-notes";

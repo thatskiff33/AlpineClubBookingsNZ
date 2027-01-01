@@ -356,6 +356,7 @@ describe("confirmWaitlistOffer minimum-stay guard (#2363)", () => {
       CHECK_OUT,
       LODGE,
       expect.anything(),
+      undefined,
     );
     // The offer is not burnt: the entry is returned to WAITLISTED under the
     // lodge's capacity lock, status-guarded, and bed allocations reconciled.

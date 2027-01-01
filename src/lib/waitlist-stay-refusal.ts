@@ -1,4 +1,4 @@
-import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
+import { WaitlistMinimumStayBasis, type MinimumStayPolicy, type Prisma } from "@prisma/client";
 import { validateMinimumStay } from "@/lib/booking-policies";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { GuestWithConsent } from "@/lib/member-guest-consent";
@@ -15,6 +15,7 @@ export async function waitlistStayRefusal(
     cross: boolean;
     createdById: string | null;
     basis: WaitlistMinimumStayBasis | null;
+    activePolicies?: readonly MinimumStayPolicy[];
     mode: SubscriptionLockoutMode;
     lodgeId: string;
     yearEndMonth: number;
@@ -32,7 +33,7 @@ export async function waitlistStayRefusal(
   if (input.cross || !input.createdById) {
     const start = input.basis === WaitlistMinimumStayBasis.NIGHTS_LEFT
       ? stay.checkIn : (stay.requestedCheckIn ?? stay.checkIn);
-    const checked = await validateMinimumStay(start, stay.checkOut, input.lodgeId, db);
+    const checked = await validateMinimumStay(start, stay.checkOut, input.lodgeId, db, input.activePolicies);
     if (!checked.valid) return { kind: "MINIMUM_STAY" as const, violations: checked.violations };
   }
   const guests = input.cross ? guestsAtAnotherLodge(stay.guests, input.memberGuestPolicy) : stay.guests;

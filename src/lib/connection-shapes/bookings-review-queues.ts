@@ -387,6 +387,7 @@ export interface AdminWaitlistEntry {
   waitlistPosition: number | null;
   /** Why there is no own-lodge number, including when offers may still come from another lodge. */
   waitlistPausedReason: WaitlistPausedReason | null;
+  offerBlocked?: string[];
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;

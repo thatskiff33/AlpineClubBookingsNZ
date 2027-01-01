@@ -67,6 +67,7 @@ import {
 } from "./offer-email-wording";
 import { formatWaitingContext, type WaitlistStayFields } from "./waiting-wording";
 import { DepartedGuestsCard, WaitlistPrice, WaitlistStay } from "./waitlist-stay";
+import { WaitlistOfferNotes } from "@/components/waitlist-offer-notes";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -87,6 +88,7 @@ interface WaitlistEntry extends WaitlistStayFields {
   waitlistPosition: number | null;
   /** Set only while the entry is paused, read with the position (ALP-1211). */
   waitlistPausedReason: WaitlistPausedReason | null;
+  offerBlocked?: string[];
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;
@@ -811,6 +813,7 @@ export default function AdminWaitlistPage() {
                   </TableCell>
                   <TableCell>
                     <WaitlistStay entry={entry} format={format} />
+                    <WaitlistOfferNotes reasons={entry.offerBlocked} officer />
                   </TableCell>
                   <TableCell>{entry.guestCount}</TableCell>
                   <TableCell><WaitlistPrice entry={entry} format={format} /></TableCell>

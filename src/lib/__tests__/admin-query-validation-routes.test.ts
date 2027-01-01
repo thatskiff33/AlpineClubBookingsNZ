@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+vi.mock("@/lib/waitlist-offer-blocked", () => ({ waitlistOfferBlocked: async () => new Map() }));
+
 const mocks = vi.hoisted(() => ({
   readSupersededCaptureHeldBack: vi.fn().mockResolvedValue({ byTransaction: new Map(), totalCents: 0 }),
   auth: vi.fn(),
