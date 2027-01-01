@@ -474,6 +474,10 @@ describe("bed allocation lock topology", () => {
       "FOR NO KEY UPDATE",
       "FOR UPDATE",
     ];
+    const TX_TAKING_FUNCTIONS = [
+      "async function settleBookingPaymentInTransaction(",
+      "async function cancelHoldForFullLodge(", // ALP-1431: the hold job's, under lock(1) and the lodge key
+    ];
     const sites: string[] = [];
     for (const full of walkSources(path.resolve(process.cwd(), "src"))) {
       // Repo-relative POSIX, so the reviewed population below reads the same on
@@ -488,14 +492,17 @@ describe("bed allocation lock topology", () => {
       let at = structure.indexOf(CALL);
       while (at >= 0) {
         // The transaction the call runs in: the nearest enclosing
-        // `$transaction(` callback, or the settle's tx-taking function.
+        // `$transaction(` callback, or one of the named functions that run in
+        // their caller's transaction and take the member key themselves.
         const txAt = structure.lastIndexOf("$transaction(", at);
         let region = txAt >= 0 ? balancedFrom(text, structure.indexOf("(", txAt), structure) : "";
         let offset = txAt;
         if (txAt < 0 || txAt + region.length < at) {
-          const fnAt = structure.lastIndexOf("async function settleBookingPaymentInTransaction(", at);
+          const [fnAt, signature] = TX_TAKING_FUNCTIONS
+            .map((name) => [structure.lastIndexOf(name, at), name] as const)
+            .reduce((nearest, found) => (found[0] > nearest[0] ? found : nearest));
           expect(fnAt, `${rel}: no enclosing transaction for a restore`).toBeGreaterThanOrEqual(0);
-          region = functionBody(text.slice(fnAt), "async function settleBookingPaymentInTransaction(");
+          region = functionBody(text.slice(fnAt), signature);
           offset = text.indexOf(region, fnAt);
         }
         const callInRegion = at - offset;
@@ -542,6 +549,7 @@ describe("bed allocation lock topology", () => {
       "src/lib/booking-cancel.ts",
       "src/lib/booking-cancel.ts",
       "src/lib/booking-cancel.ts",
+      "src/lib/hold-lodge-full-cancel.ts",
       "src/lib/internet-banking-payment-cron.ts",
       "src/lib/orphaned-applied-credit-backfill.ts",
       "src/lib/payment-reconciliation.ts",

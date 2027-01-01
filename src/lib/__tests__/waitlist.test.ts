@@ -308,7 +308,7 @@ vi.mock("@/lib/membership-type-policy", () => ({
   priceBookingGuestsWithMembershipTypePolicy: (...args: unknown[]) =>
     mockPriceWithPolicy(...args),
 }));
-vi.mock("@/lib/booking-guest-removal-service", () => ({
+vi.mock("@/lib/booking-guest-reprice", () => ({
   loadSeasonRateData: (...args: unknown[]) => mockLoadSeasonRateData(...args),
   recalculateBookingPromo: (...args: unknown[]) =>
     mockRecalculateBookingPromo(...args),

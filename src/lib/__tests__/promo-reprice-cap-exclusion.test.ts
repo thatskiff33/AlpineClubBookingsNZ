@@ -36,7 +36,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { applyPromoCodeChanges } from "../booking-modify-plan";
-import { recalculateBookingPromo } from "../booking-guest-removal-service";
+import { recalculateBookingPromo } from "../booking-guest-reprice";
 import {
   validateAndCalculatePromoDiscount,
   validatePromoCodeRules,

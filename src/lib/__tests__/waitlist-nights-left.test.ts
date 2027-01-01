@@ -12,7 +12,7 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const NIGHT_CENTS = 5000;
 const priceGuests = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/membership-type-policy", () => ({ priceBookingGuestsWithMembershipTypePolicy: priceGuests }));
-vi.mock("@/lib/booking-guest-removal-service", () => ({
+vi.mock("@/lib/booking-guest-reprice", () => ({
   loadSeasonRateData: vi.fn().mockResolvedValue([]),
   recalculateBookingPromo: vi.fn().mockResolvedValue({
     newDiscountCents: 0,

@@ -915,8 +915,8 @@ describe("consent columns have exactly one writer", () => {
     // Reads the status of a guest the edit REMOVED, to decide whether the
     // member was ever told about this booking and which sentence they are
     // owed. A null status means no message was ever sent about that row.
-    "src/lib/booking-batch-modification-service.ts":
-      "the batch edit reads a removed guest's consent state to decide who is owed a withdrawal notice",
+    "src/lib/booking-guest-notices.ts":
+      "the batch edit's notices read a removed guest's consent state to decide who is owed a withdrawal notice",
     // #5149: the identity-only pricing echo, moved verbatim out of the batch
     // service. A READER: it carries each guest's stored `consentStatus` into
     // the echoed night rates unchanged, and writes nothing.

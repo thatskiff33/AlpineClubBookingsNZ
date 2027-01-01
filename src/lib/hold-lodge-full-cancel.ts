@@ -4,7 +4,7 @@
  * hold (ALP-1431). Each records its own owed notices after it.
  *
  * Locks (`INV-LOCK-001`): the caller holds `lock(1)` and then the booking's lodge key;
- * giving credit back takes the member's key after both.
+ * the cancel takes the member's credit key after both, before any row.
  */
 import { type Booking, BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -13,7 +13,7 @@ import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-s
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
-import { restoreCreditFromBooking } from "@/lib/member-credit";
+import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 
@@ -48,6 +48,11 @@ export async function cancelHoldForFullLodge(
   journal: BookingJournalContext,
   event: Parameters<typeof writeBumpedEvent>[2],
 ): Promise<Date | null> {
+  // The member's credit key comes before the promo rows released below (`INV-LOCK-002`).
+  // An organisation has no credit ledger, so no key.
+  const creditOwnerId = bookingOwner(booking).memberId;
+  if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
+
   const claimed = await tx.booking.updateMany({
     where: { id: booking.id, status: BookingStatus.PENDING },
     data: {
@@ -75,8 +80,7 @@ export async function cancelHoldForFullLodge(
   await releaseBookingPromoRedemptions(tx, booking.id);
 
   await revokePaymentLinksForBooking(booking.id, tx);
-  // `INV-PAY-019`: account credit put towards it goes back in full. An organisation has none.
-  const creditOwnerId = bookingOwner(booking).memberId;
+  // `INV-PAY-019`: account credit put towards it goes back in full.
   if (creditOwnerId) await restoreCreditFromBooking(creditOwnerId, booking.id, tx, undefined, undefined, journal);
   // #3611: nothing was paid, so nothing is kept; the stay's ledger lines are
   // reversed if a reversed mark-paid left it confirmed there (lock(1) above).

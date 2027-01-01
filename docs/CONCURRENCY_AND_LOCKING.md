@@ -348,7 +348,8 @@ an edit. Everything is read again under them: status, review, amount owed, beds 
 children's rule. The claim is an `updateMany` guarded on `PENDING`, so of an edit, an
 approval and two job runs only one books it, and the job's cancel
 (`cancelHoldForFullLodge`, which the bump shares) is guarded the same way and gives
-account credit back (`INV-PAY-019`), taking the member's credit key after both. An edit
+account credit back (`INV-PAY-019`), taking the member's credit key after both and
+before the promo rows it releases. An edit
 refused for beds throws, so nothing of it is kept. The club's day, format and posting
 context are read before the transaction (`INV-LOCK-004`). The cancelled card attempts,
 the Xero record and the emails run after the commit. No key, tier or order was added

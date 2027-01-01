@@ -237,6 +237,7 @@ vi.mock("../cancellation", () => ({
 const mockRestoreCredit = vi.fn(async (..._args: unknown[]) => 0);
 vi.mock("@/lib/member-credit", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-credit")),
+  lockMemberCreditLedger: vi.fn(async () => undefined),
   restoreCreditFromBooking: (...args: unknown[]) => mockRestoreCredit(...args),
 }));
 
