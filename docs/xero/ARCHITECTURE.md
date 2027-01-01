@@ -507,8 +507,9 @@ nobody has decided about.
 ## Entrance-fee invoices
 
 `ENTRANCE_FEE_INVOICE` is a one-off per-member charge (#1886, F21). Before
-minting, `createXeroEntranceFeeInvoice` re-checks the durable
-`ENTRANCE_FEE_INVOICE` link and then adopts by reference: it searches Xero by
+minting, `createXeroEntranceFeeInvoice` re-checks the invoice named on the fee's own
+row (`INV-MONEY-063`), or, for a fee with none, the durable
+`ENTRANCE_FEE_INVOICE` link, and then adopts by reference: it searches Xero by
 the member-unique reference (`Entrance fee (<Tier>) - <full member id>`) and
 adopts only THIS member's own `AUTHORISED` invoice for the expected amount.
 Voided/deleted/draft invoices are ignored (so a re-issue is never suppressed), a
@@ -3077,8 +3078,21 @@ only one goes. The limits are at the end of this section.
     never went back, B gives back $400. What has gone back is
     `organiserChildRefundedCents`, the one answer the cancellations and the card
     cap use: the larger of the payment's stored total and its refund rows, so
-    one refund is never counted twice, plus what a lost card dispute has taken off
-    A's refunds by hand (`lossAppliedOnPayment`). That A's own refunded total cannot show
+    one refund is never counted twice, plus all that lost card disputes took from
+    A, once: the part an open hand-back has still to give up to the loss is
+    counted there, as owed, and not again (`lostToDisputesCents`). So is the part
+    lost on a charge that still owes a card refund, or is a duplicate to go back:
+    Stripe refunds nothing on a lost charge. A refund owed on another of A's
+    charges still goes out in full, so it takes none of the loss
+    (`lossWithinOwedCardRefundsCents`). A loss comes off
+    A's own price first, then off what the club kept of A's price cuts, and off the
+    note's money last, whether A is cancelled yet or not. So B gives back the same
+    whichever goes first, and A's cancellation recounts nothing. One case differs:
+    A paid partly with credit and cancelled at less than 100%, in the limits below.
+    Up to $350 lost:
+    the $50 is still held and B gives back $400. $370 lost: $30 is held, B gives
+    back $380. All $400 lost: nothing is held, B gives back $350. Each way $750 goes
+    out once A is cancelled too. That A's own refunded total cannot show
     the note, because Stripe refunded nothing for it, moves nothing and claims
     nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
@@ -3113,8 +3127,8 @@ withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
 repair recount the payments the note reaches after their commit
 (`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
 repaired payment's booking), and report a recount that did not settle in their
-result. A writer that records money going back on a card payment recounts the
-payments its notes reach after its commit (`recountAfterCardReturn`), never the
+result. A writer that records money going back on a card payment, a lost dispute
+included, recounts the payments its notes reach after its commit (`recountAfterCardReturn`), never the
 card payment itself, so a refund made in Stripe's dashboard reaches B at once.
 Any recount of an anchor then recounts the payments its notes spill into. Writers
 that change an anchor without a recount (a refund note recorded, a link backfill,
@@ -3176,10 +3190,28 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
   Dismissed because a lost dispute already gave the cardholder the $50, the note
   still counts nowhere, so B gives back $400 and $800 goes out.
-- **A card dispute lost for more than A was owed by hand.** Only the part set
-  against A's refund by hand is counted as gone back. A paid $400, its $50 note
-  paid B, and a dispute is lost for all $400: B gives back $400, $800 out of $750.
-  Before cancelling B, check A for a lost dispute.
+- **More than A's own price lost after B is finished.** B cancelled first gave
+  back $400, rightly then, and nothing can be taken back from a finished
+  cancellation. A loss of up to $350 then comes off A's own refund and $750 goes
+  out. Above that it does not fit: $770 goes out at $370 lost, $800 at $400. A
+  dispute still open counts nothing, so wait for its result before cancelling B.
+- **Money already paid back by hand, and then the whole card lost.** A paid $400
+  by card, a second $50 cut was paid by hand, and all $400 is then lost. A alone
+  has cost the club $450, so $800 goes out even with B at $350.
+- **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
+  paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
+  lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
+  $25 of the loss, so B may give back $375. But A's cancellation recounts nothing,
+  so B gives back $350 until A's refund by hand is closed, or if B went first: $725
+  out of $750, $25 short for B's member. Cancelled before the loss is recorded, or
+  closed first, B gives back the $375. It never pays out more than came in.
+  Before cancelling B, close A's refund by hand.
+- **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
+  full $400. A's member has had the $20 from the bank and still has the booking,
+  so the $20 is between the club and A's member. The app does not ask for it.
+- **A group organiser's disputed card payment.** It is one payment for several
+  bookings, and its dispute names no joiner's payment, so none of it counts on a
+  joiner's booking A. Before cancelling B, check the organiser's payment.
 - **Money the club kept that no edit recorded.** Held money is not matched to its
   reason. What an edit's policy kept is recorded and comes off, but a later cut's
   refund by hand that was dismissed, or an edit review's own decision to return

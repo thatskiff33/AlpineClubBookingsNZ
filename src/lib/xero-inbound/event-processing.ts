@@ -17,6 +17,7 @@ import { reconcileXeroPayment } from "./payment";
 import { reconcileXeroInvoice, runIncrementalInvoiceReconciliation, type XeroInvoiceReconcileOptions } from "./invoice";
 import { reconcileXeroCreditNote } from "./credit-note";
 import { recheckPendingDeletedPaymentLinks } from "./deleted-payment-links";
+import { sweepJoiningFeeInvoices } from "./joining-fee-sweep";
 import { failIfRecountLeftUnsettled } from "./recount-left-unsettled";
 import { type InboundInvoiceAnswerListener, invoiceCashReadInPart, startInboundReconcileOperation } from "./reconcile-operation";
 import { xeroInboundDedupMarkerWhere } from "./dedup-marker";
@@ -422,12 +423,22 @@ export async function runXeroInboundReconciliationCycle(options?: {
     }
   }
 
+  // ALP-1394: joining fees whose payment or void this app may have missed. Never fails the cycle either.
+  let joiningFeeSweep: RunXeroInboundReconciliationCycleResult["joiningFeeSweep"] = null;
+  try {
+    joiningFeeSweep = await sweepJoiningFeeInvoices({ yearEndMonth });
+  } catch (error) {
+    logger.error({ err: error }, "Reading joining fee invoices again failed; the next cycle tries again");
+    joiningFeeSweep = { error: error instanceof Error ? error.message : String(error) };
+  }
+
   return {
     inbound: totals,
     contactReconciliation,
     membershipReconciliation,
     invoiceReconciliation,
     deletedPaymentRecheck,
+    joiningFeeSweep,
     partReadInvoiceNumbers: [...partRead.values()],
   };
 }

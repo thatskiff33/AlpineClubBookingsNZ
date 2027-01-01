@@ -1863,16 +1863,14 @@ export async function approveMemberApplication(
       message: string;
     } | null = null;
     let entranceFeeQueueFailed = false;
-    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, resolved once
-    // and posted here, outside the catch below: the debt is the approval's, not
-    // the invoice's, so it is recorded with Xero off and when the invoice cannot
-    // be queued. An officer's own SKIP charges nothing.
+    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, posted outside the catch below: the debt is the
+    // approval's, not the invoice's, so it stands with Xero off or no invoice queued. An officer's SKIP charges nothing.
     let joiningFee: JoiningFeeCharge | undefined;
     if (requestedEntranceFeeDecision.action === "CREATE") {
       joiningFee = await resolveJoiningFeeCharge(applicantMember.id, {
         store: tx, amountCents: requestedEntranceFeeDecision.amountCents || null, seasonYear, asOf: joiningFeeAsOf,
       });
-      await postJoiningFeeCharge(tx, joiningFeeJournal, { memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId });
+      joiningFee = await postJoiningFeeCharge(tx, joiningFeeJournal, { memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId, source: "APPROVAL", seasonYear, asOf: joiningFeeAsOf });
     }
     if (entranceFeeDecision.action === "CREATE") {
       try {
@@ -1936,6 +1934,7 @@ export async function approveMemberApplication(
       applicantKeptAuth,
       entranceFeeQueue,
       entranceFeeQueueFailed,
+      joiningFeeRefusal: joiningFee?.kind === "refused" ? joiningFee.message : null,
     };
   }).catch((error) => {
     if (isMemberParentPartnerExclusionViolation(error)) {
@@ -1997,6 +1996,7 @@ export async function approveMemberApplication(
     warnings.push("Membership subscription billing could not be queued automatically");
   }
 
+  if (approved.joiningFeeRefusal) warnings.push(approved.joiningFeeRefusal);
   // The entrance-fee outbox row is enqueued INSIDE the approval transaction
   // above (#1886, F22). Post-commit, this block only surfaces the enqueue
   // warning and kicks the outbox worker — the live Xero call — which must

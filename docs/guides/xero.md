@@ -190,6 +190,11 @@ does not record a refund (#4315).
 4. Before a brand-new contact is created the app checks for **similar existing
    Xero contacts** and asks you to confirm if any are found, so link an existing
    contact where one already exists.
+   If you also ask for the joining fee invoice at an amount other than the one already
+   recorded for the member, or the member has two joining fees after a merge, the app
+   refuses before it creates anything. For a different amount, leave the amount blank
+   to invoice the amount recorded. With two joining fees a blank amount is refused too:
+   choose not to raise the joining fee invoice, and give a reason, to create the contact.
 5. If Xero creates the contact, or the local link/import/unlink commits, but a later
    bookkeeping or subscription step fails, the page says exactly which part is
    already complete. **Do not repeat Create, Link, Unlink, or Import.** Check the

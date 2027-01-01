@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
+import { finishFreeHold } from "@/lib/free-hold-settle";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -1029,8 +1030,9 @@ async function runConsentAfterCommitSteps(
     });
   }
 
-  // A no, or a lapse, can take away a child's only adult, as any removal can.
+  // A no, or a lapse, can take away a child's only adult, as any removal can, and can leave a free hold (ALP-1431).
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) {
+    await finishFreeHold(bookingId, outcome.removal.freeHold, { format, job: "guestConsentRemoval", actorMemberId });
     alertBlockedForReview(bookingId, outcome.removal);
   }
 

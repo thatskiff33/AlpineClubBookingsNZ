@@ -115,7 +115,8 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
+import { finishFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -1957,8 +1958,12 @@ export async function modifyBookingBatch({
     };
     if (hostingReconcile !== "CALLER") await reconcileHosting();
 
+    const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+    });
+
     return {
-      booking: updatedBooking,
+      ...settled,
       quotedFigures,
       pendingHostingReconcile:
         hostingReconcile === "CALLER" ? reconcileHosting : undefined,
@@ -2065,38 +2070,7 @@ export async function modifyBookingBatch({
         ],
         entriesByMemberId: guestPlan.memberGuestEntries,
       }),
-      /**
-       * MG4 (#2309): the cross-family member guests this modification took OFF
-       * the booking, carried out for the same post-commit dispatch.
-       *
-       * A NON-NULL `consentStatus` IS THE WHOLE TEST, and it is the right one:
-       * it means a consent record exists for this row, which means the member
-       * was told something — either asked (PENDING) or told they were on it
-       * (CONFIRMED) — and that is precisely the population for whom being
-       * removed silently would leave a false belief standing. A family-scope
-       * row (NULL) was never the subject of any message, so removing it owes
-       * nobody an email, exactly as before MG4.
-       *
-       * The ACTOR is excluded: a member using #2250 self-removal does not need
-       * an email telling them what they just did.
-       */
-      withdrawnMemberGuests: guestPlan.removedGuests
-        .filter(
-          (guest) =>
-            guest.memberId != null &&
-            guest.consentStatus != null &&
-            guest.memberId !== actor.id,
-        )
-        .map((guest) => ({
-          targetMemberId: guest.memberId as string,
-          // A request nobody has answered yet is "called off"; a settled place
-          // is "taken off". Two different things to the reader, so the composed
-          // sentence tells them apart.
-          context:
-            guest.consentStatus === "PENDING"
-              ? ("REQUEST_CANCELLED" as const)
-              : ("TAKEN_OFF" as const),
-        })),
+      withdrawnMemberGuests: memberGuestsTakenOff(guestPlan.removedGuests, actor.id),
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies BatchModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -2134,6 +2108,7 @@ export async function modifyBookingBatch({
       bookingId,
       supersededPrimaryPaymentIntents: result.supersededPrimaryPaymentIntents,
     });
+    await finishFreeHold(bookingId, result.freeHold, { format, job: "batchModify", actorMemberId: actor.id });
 
     const refund = await executeBookingModificationRefund({
       format,

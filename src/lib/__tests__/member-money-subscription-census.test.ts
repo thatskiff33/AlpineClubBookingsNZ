@@ -51,12 +51,12 @@ async function census(input: Case) {
   const legs = [leg(id, input.live ?? posted ?? 0), ...(input.voidedLive === undefined ? [] : [leg("old", input.voidedLive)])];
   const receipts = (input.receipts ?? []).map((receipt, index) => ({ sourceId: id, journal: { id: `j${index}`,
     event: { eventKey: receipt.kind === "manual" ? memberMoneyEventKeys.subscriptionManualReceipt(id) : memberMoneyEventKeys.subscriptionXeroReceipt("t", `p${index}`) },
-    lines: [{ amountCents: receipt.cents, applications: receipt.applied ? [{ amountCents: receipt.applied, journalId: "a" }] : [] }] } }));
+    lines: [{ amountCents: receipt.cents, evidence: {}, applications: receipt.applied ? [{ amountCents: receipt.applied, journalId: "a" }] : [] }] } }));
   const tx = {
     membershipSubscriptionCharge: { findMany: async ({ cursor, where }: { cursor?: unknown; where?: { xeroInvoiceId?: unknown } }) => (where ? (where.xeroInvoiceId ? [] : [{ id }]) : cursor ? [] : [charge]) },
     memberMoneyEvent: { findMany: async ({ where }: { where: { sourceIdentity?: { in: string[] }; eventKey?: { in?: string[] }; kind: unknown } }) =>
       where.kind === "ADJUSTMENT" ? (input.withdrawn ? [{ sourceIdentity: id, journal: { id: "withdrawal" } }] : [])
-        : events.filter((row) => where.eventKey?.in?.includes(row.eventKey) ?? where.sourceIdentity!.in.includes(row.sourceIdentity)) },
+        : events.filter((row) => where.eventKey?.in?.includes(row.eventKey) ?? where.sourceIdentity?.in.includes(row.sourceIdentity) ?? false) },
     memberMoneyJournal: { findMany: async ({ where }: { where: { reversesJournalId: { in: string[] } } }) => reversals.filter((row) => where.reversesJournalId.in.includes(row.reversesJournalId)) },
     memberSubscription: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => (input.onAnotherInvoice ?? []).filter((row) => where.id.in.includes(row)).map((row) => ({ id: row, xeroInvoiceId: `for-${row}` })) },
     memberMoneyLine: { findMany: async ({ where }: { where: { OR: { chargeIdentity: { startsWith: string } }[] } }) =>
@@ -66,6 +66,7 @@ async function census(input: Case) {
         : cursor || !input.strayEvent ? [] : [{ id: "l", sourceId: "gone", journal: { lines: [{ amountCents: 700 }] } }] },
     membershipSubscriptionChargeCoverage: { findMany: async () => (input.voidedLive === undefined ? [] : [{ chargeId: "old", subscriptionId: "s0" }]) },
     xeroObjectLink: { findMany: async () => [] },
+    memberJoiningFeeCharge: { findMany: async () => [] },
     xeroSyncOperation: { findMany: async () => [] },
   } as unknown as Prisma.TransactionClient;
   const result = await readSubscriptionCensus(tx, { since: SINCE });

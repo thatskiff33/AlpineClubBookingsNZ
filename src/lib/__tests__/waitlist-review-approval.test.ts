@@ -82,21 +82,28 @@ beforeEach(() => {
 const UNPARKED = { status: "PAYMENT_PENDING", requiresAdminReview: true, adminReviewStatus: "PENDING" };
 
 describe("parkedApprovalContext", () => {
-  it("reads the zone and the journal for a booking parked for review, and nothing for any other", async () => {
+  it("reads the zone and the journal for a booking an approval may book, and nothing for any other", async () => {
     mock.zone.mockResolvedValue("Pacific/Auckland");
     mock.journal.mockResolvedValue("journal");
-    expect(await parkedApprovalContext(sam({ status: "PENDING" }), CLUB_FORMAT_TEST)).toBeNull();
+    for (const over of [{ status: "PENDING", hasNonMembers: true }, { status: "PAYMENT_PENDING", organiserSettled: true }, { status: "DRAFT" }, { status: "PAID" }]) {
+      expect(await parkedApprovalContext(sam(over), CLUB_FORMAT_TEST)).toBeNull();
+    }
     expect(mock.zone).not.toHaveBeenCalled();
     expect(await parkedApprovalContext(sam(), CLUB_FORMAT_TEST)).toEqual(context);
+    for (const over of [{ status: "PAYMENT_PENDING" }, { status: "PENDING", hasNonMembers: false }]) {
+      expect(await parkedApprovalContext(sam(over), CLUB_FORMAT_TEST)).toEqual(context);
+    }
     expect(await parkedApprovalContext(sam({ waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toEqual(context);
   });
 
   // ALP-1362: left unparked by someone who came off in a full lodge.
-  it("reads them for a waitlist stay under review that was not parked, and nothing for any other stay", async () => {
+  it("reads them for a waitlist stay under review that was not parked, a hold with a non-member included", async () => {
     mock.zone.mockResolvedValue("Pacific/Auckland");
     mock.journal.mockResolvedValue("journal");
     expect(await parkedApprovalContext(sam(UNPARKED), CLUB_FORMAT_TEST)).toEqual(context);
-    expect(await parkedApprovalContext(sam({ ...UNPARKED, waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toBeNull();
+    const held = { ...UNPARKED, status: "PENDING", hasNonMembers: true };
+    expect(await parkedApprovalContext(sam(held), CLUB_FORMAT_TEST)).toEqual(context);
+    expect(await parkedApprovalContext(sam({ ...held, waitlistRequestedCheckIn: null }), CLUB_FORMAT_TEST)).toBeNull();
   });
 });
 

@@ -152,6 +152,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
 | `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
 | `INV-MONEY-062` | A voided bill's debt clears while another invoice covers everyone on it |
+| `INV-MONEY-063` | A joining fee has one row, one debt, one live Xero invoice |
 
 ## Booking Dates And Capacity
 
@@ -560,7 +561,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
 | `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
-| `INV-MOD-065` | Approving a parked booking that owes nothing books it |
+| `INV-MOD-065` | Booking a stay that owes nothing once it waits for nobody |
 
 ### Adult-member hosting
 
