@@ -1,7 +1,10 @@
+import type { Prisma } from "@prisma/client";
 import { reductionLeftAfterAskCents, type ReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import { reductionCardBasisCents, type BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
+import type { LoadedBookingForModify } from "@/lib/booking-modify-validation";
+import { heldEditBasis } from "@/lib/held-edit-refund";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   assertEditQuotedFigures,
@@ -10,6 +13,9 @@ import {
   type EditQuotedFigures,
   type EditQuotedPriceFigures,
 } from "@/lib/edit-quoted-figures";
+
+/** What the preview also asks of the same edit (ALP-1230), beside its figures. */
+export { editRefundHeldCents } from "@/lib/held-edit-refund";
 
 type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0];
 
@@ -24,7 +30,7 @@ type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0
  * member's preview figures, it refuses here (`assertEditQuotedFigures`).
  */
 export async function readEditQuotedFigures(
-  db: GiveBackRead["db"],
+  db: GiveBackRead["db"] & Prisma.TransactionClient,
   {
     booking,
     price,
@@ -32,8 +38,9 @@ export async function readEditQuotedFigures(
     settlementOptions,
     todayAtClub,
     quoted,
+    advice = false,
   }: {
-    booking: GiveBackRead["booking"] & BookingOwnerSource;
+    booking: GiveBackRead["booking"] & BookingOwnerSource & Pick<LoadedBookingForModify, "status" | "payment">;
     price: EditQuotedPriceFigures;
     reduction: ReductionAgainstUnpaidAsk;
     settlementOptions: BookingModificationSettlementOptions | null;
@@ -41,13 +48,17 @@ export async function readEditQuotedFigures(
     todayAtClub: CalendarDate;
     /** The figures the member's preview showed; absent for the preview itself and officer callers. */
     quoted?: EditQuotedFigures;
+    /** The preview, which holds no lock (`ModificationRefundCashRead`); every writer omits it. */
+    advice?: boolean;
   },
 ): Promise<EditQuotedFigures> {
+  // ALP-1230: held cash is the bank payment's to return, never applied credit's, here as in the settlement.
+  const { basisCents: heldBasisCents } = await heldEditBasis(db, { booking, reduction }, { advice });
   const appliedCreditGiveBackCents = await previewPaidReductionCreditGiveBackCents({
     booking,
     ownerMemberId: bookingOwner(booking).memberId ?? null,
     reductionCents: reductionLeftAfterAskCents(reduction),
-    cardBasisCents: reductionCardBasisCents(settlementOptions),
+    cardBasisCents: heldBasisCents + reductionCardBasisCents(settlementOptions),
     todayAtClub,
     db,
   });

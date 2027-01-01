@@ -26,6 +26,8 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: async (fn: (tx: unknown) => unknown, options?: unknown) => (mocks.transactionOptions(options), fn({
       $executeRaw: (...a: unknown[]) => mocks.executeRaw(...(a as [])),
+      // ALP-1230: a cancelled booking, so a reopen sets no note against its refund again.
+      booking: { findUniqueOrThrow: async () => ({ status: "CANCELLED" }) },
       manualRefundTask: { findUnique: mocks.taskFindUnique, findUniqueOrThrow: mocks.taskFindUniqueOrThrow, updateMany: mocks.taskUpdateMany, findMany: mocks.taskFindMany },
       stripeDispute: { findMany: mocks.disputeFindMany },
     })),

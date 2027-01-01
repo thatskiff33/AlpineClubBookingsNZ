@@ -266,10 +266,14 @@ export class MemberMoneyMemoryDb {
       findFirstOrThrow: async (args: Args) => orThrow(args),
       findMany: async (args: Args = {}) => this.find(model, args).map((row) => this.project(model, row, args)),
       count: async (args: Args = {}) => this.rows(model, args.where).length,
-      aggregate: async (args: { where?: WhereInput; _min: Record<string, true> }) => {
+      aggregate: async (args: { where?: WhereInput; _min?: Record<string, true>; _sum?: Record<string, true> }) => {
         const rows = this.rows(model, args.where);
-        return { _min: Object.fromEntries(Object.keys(args._min).map((key) =>
-          [key, this.sorted(model, rows.filter((r) => r[key] !== null), { [key]: "asc" })[0]?.[key] ?? null])) };
+        const each = (keys: Record<string, true> | undefined, of: (present: Row[], key: string) => unknown) =>
+          Object.fromEntries(Object.keys(keys ?? {}).map((key) => [key, of(rows.filter((r) => r[key] !== null), key) ?? null]));
+        return {
+          _min: each(args._min, (present, key) => this.sorted(model, present, { [key]: "asc" })[0]?.[key]),
+          _sum: each(args._sum, (present, key) => (present.length === 0 ? null : present.reduce((sum, r) => sum + Number(r[key]), 0))),
+        };
       },
       createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => ({ count: this.insert(model, args.data, args.skipDuplicates === true) }),
     };

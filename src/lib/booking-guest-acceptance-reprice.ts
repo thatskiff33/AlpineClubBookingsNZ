@@ -49,6 +49,7 @@ import { dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendBookingModifiedEmail } from "@/lib/email/booking";
 import { editRefundBankTransferPayee, raiseEditRefundHandBackIfOwed } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { fullReductionReturnRoute } from "@/lib/booking-guest-acceptance-return-route";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
@@ -149,6 +150,9 @@ export type GuestAcceptanceReprice =
        */
       organiserChildRefund: { amountCents: number } | null;
       accountCreditAmountCents: number;
+      /** ALP-1230 (`INV-PAY-196`): on hold while an officer checks a credit note. */
+      heldForCheckCents: number;
+      refundCheckRaised: boolean;
       xeroRefundAmountCents: number;
       xeroAdditionalAmountCents: number;
       settlementMethod: "card" | "credit" | null;
@@ -318,6 +322,8 @@ export async function repriceBookingAfterGuestAcceptance(
       pendingRefundAmountCents: 0,
       organiserChildRefund: null,
       accountCreditAmountCents: 0,
+      heldForCheckCents: 0,
+      refundCheckRaised: false,
       xeroRefundAmountCents: 0,
       xeroAdditionalAmountCents: 0,
       settlementMethod: null,
@@ -524,6 +530,8 @@ export async function repriceBookingAfterGuestAcceptance(
       ? { amountCents: adjusted.organiserChildRefund.amountCents }
       : null,
     accountCreditAmountCents: paymentImpact.accountCreditAmountCents,
+    heldForCheckCents: paymentImpact.heldForCheckCents,
+    refundCheckRaised: paymentImpact.refundCheck !== null,
     xeroRefundAmountCents: paymentImpact.xeroRefundAmountCents,
     xeroAdditionalAmountCents: paymentImpact.xeroAdditionalAmountCents,
     settlementMethod: paymentImpact.settlementMethod,
@@ -649,6 +657,7 @@ export async function settleGuestAcceptanceRepriceAfterCommit(params: {
     metadata: { bookingId, ...audited },
   });
 
+  await tellOfficersOfHeldEditRefund(reprice, format); // ALP-1230
   // The ordinary edit's email, to the booking's owner (or an organisation's
   // contact), with the same old/new price, refund or credit and coverage note.
   await sendBookingModifiedEmail(
@@ -672,6 +681,7 @@ export async function settleGuestAcceptanceRepriceAfterCommit(params: {
       // The credit share is returned in full by the clamp and reported as
       // account credit above (D-3813-5); #3809's give-back never runs here.
       appliedCreditGivenBackCents: 0,
+      heldForCheckCents: reprice.heldForCheckCents,
       promoCoverageNote: reprice.promoCoverageNote,
       // D-3813-6: an internet-banking refund is the club's to send.
       refundByBankTransfer: reprice.bankTransferRefundPayee, // #3949: the member, or the group organiser

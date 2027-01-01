@@ -50,6 +50,10 @@ const mocks = vi.hoisted(() => ({
   settleRefundRequestCardRefundRow: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
 }));
 
+const heldMocks = vi.hoisted(() => ({ declineHeldRefund: vi.fn(), emailHeldRefundAnswer: vi.fn() }));
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
+vi.mock("@/lib/held-refund-review", () => heldMocks);
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
@@ -236,7 +240,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
           findFirst: mocks.manualRefundTaskFindFirst,
         },
         refundRequest: {
-          findUnique: mocks.lockedRefundRequestFindUnique,
+          findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }),
           updateMany: mocks.refundRequestUpdateMany,
         },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
@@ -603,6 +607,92 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       });
     }
 
+    describe("a refund the app held (ALP-1230, INV-PAY-196)", () => {
+      const HELD_ID = "held_booking_1_1";
+      const answer = (body: object) => PUT(
+        new NextRequest(`http://localhost/api/admin/refund-requests/${HELD_ID}`, { method: "PUT", headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify(body) }),
+        { params: Promise.resolve({ id: HELD_ID }) },
+      );
+      beforeEach(() => {
+        vi.mocked(heldMocks.emailHeldRefundAnswer).mockReset();
+        mocks.refundRequestFindUnique.mockResolvedValue({ ...approvedRefundRequest(), id: HELD_ID, requestedAmountCents: 2500 });
+        mocks.lockedRefundRequestFindUnique.mockResolvedValue({ status: "PENDING", requestedAmountCents: 2500 });
+        paidBy("INTERNET_BANKING");
+      });
+
+      it("MUTATION: approved, all of it goes on the refund list and none to a card the payment also holds, and none of it is a concession: the club owed it", async () => {
+        stripePlans(1000);
+        mocks.manualRefundTaskFindUniqueOrThrow.mockResolvedValueOnce({ id: "hand-back-1", amountCents: 2500 });
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 2500 })).status).toBe(200);
+        expect(mocks.planStripeRefundAllocation).not.toHaveBeenCalled();
+        expect(mocks.manualRefundTaskCreateMany.mock.calls[0]![0].data[0]).toMatchObject({ amountCents: 2500 });
+        const { postHandBackObligation } = await import("@/lib/member-money/doors");
+        expect(vi.mocked(postHandBackObligation)).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ concession: false }));
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "still_owed" }), expect.anything());
+        expect(mocks.sendEmail).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: any amount but the one held is refused before the claim", async () => {
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 1000 })).status).toBe(409);
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: once another refund has left only $20 of it, $20 is what can be approved, and the whole is refused with that amount", async () => {
+        paidBy("INTERNET_BANKING");
+        mocks.paymentFindUnique.mockResolvedValue({ id: "payment_1", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 10000, refundedAmountCents: 8000, recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] });
+        const whole = await answer({ status: "APPROVED", approvedAmountCents: 2500 });
+        expect(whole.status).toBe(409);
+        expect((await whole.json()).error).toContain("The amount on hold is now $20.00");
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+        mocks.manualRefundTaskFindUniqueOrThrow.mockResolvedValueOnce({ id: "hand-back-1", amountCents: 2000 });
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 2000 })).status).toBe(200);
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2000, answer: "still_owed" }), expect.anything());
+      });
+
+      it("MUTATION: a member's own appeal is still never approved at $0", async () => {
+        mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
+        const appeal = await PUT(
+          new NextRequest("http://localhost/api/admin/refund-requests/refund_request_1", { method: "PUT", headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify({ status: "APPROVED", approvedAmountCents: 0 }) }),
+          { params: Promise.resolve({ id: "refund_request_1" }) },
+        );
+        expect(appeal.status).toBe(400);
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: closes at $0 as the same refund where nothing is left of it: no task, and the member is told none is paid", async () => {
+        // $0 is not the amount while any of it can still be paid, and no answer without an amount is taken.
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 0 })).status).toBe(409);
+        expect((await answer({ status: "APPROVED" })).status).toBe(400);
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+        mocks.paymentFindUnique.mockResolvedValue({ id: "payment_1", source: "INTERNET_BANKING", status: "REFUNDED", amountCents: 10000, refundedAmountCents: 10000, recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] });
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 0 })).status).toBe(200);
+        expect(mocks.refundRequestUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "APPROVED", approvedAmountCents: 0 }) }));
+        expect(mocks.manualRefundTaskCreateMany).not.toHaveBeenCalled();
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "nothing_left" }), expect.anything());
+      });
+
+      it("MUTATION: declined for the amount the officer was shown, which the member is told", async () => {
+        heldMocks.declineHeldRefund.mockResolvedValue({ count: 1, declinedCents: 2500 });
+        expect((await answer({ status: "REJECTED", heldAmountCents: 2500 })).status).toBe(200);
+        expect(heldMocks.declineHeldRefund).toHaveBeenCalledWith({ refundRequestId: HELD_ID, bookingId: "booking_1", paymentId: "payment_1", answeredCents: 2500 }, expect.any(Function));
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "already_refunded" }), expect.anything());
+      });
+
+      it("MUTATION: a decline of an amount raised since is refused, and nobody is emailed", async () => {
+        heldMocks.declineHeldRefund.mockResolvedValue({ movedToCents: 4000 });
+        const response = await answer({ status: "REJECTED", heldAmountCents: 2500 });
+        expect(response.status).toBe(409);
+        expect((await response.json()).error).toContain("The amount on hold is now $40.00");
+        expect(heldMocks.emailHeldRefundAnswer).not.toHaveBeenCalled();
+      });
+
+      it("declined twice, the second is told it was already reviewed", async () => {
+        heldMocks.declineHeldRefund.mockResolvedValue({ count: 0, declinedCents: 2500 });
+        expect((await answer({ status: "REJECTED", heldAmountCents: 2500 })).status).toBe(409);
+        expect(heldMocks.emailHeldRefundAnswer).not.toHaveBeenCalled();
+      });
+    });
+
     it("internet banking: the whole amount becomes one task, under the lock, after the claim", async () => {
       mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
       paidBy("INTERNET_BANKING");
@@ -785,7 +875,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
             // #4516 (M4d): a skipped insert means the row already stands; its R05 read finds it.
             findUniqueOrThrow: mocks.manualRefundTaskFindUniqueOrThrow,
           },
-          refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
+          refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
           memberCredit: { aggregate: mocks.memberCreditAggregate },
           // #5290 (PR #5650 review): the bank part's raise records whether no card could carry it.
           booking: { findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "payment_1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })) },

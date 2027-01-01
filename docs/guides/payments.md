@@ -260,7 +260,9 @@ member is told the club will arrange their refund.
      booking change's refund (owner decision Q3: it was promised back on a
      live decision), or on a task with no amount. An approved appeal's refund
      has its own version of this answer, **The member declined it**, which
-     cancels the refund instead of keeping the money as income (see below).
+     cancels the refund instead of keeping the money as income (see below). A
+     refund that was **on hold** was owed all along, so the club keeps it like
+     any other, unless it is for a change to a booking that is still live.
    - **Raised in error**: a duplicate, or a refund already recorded
      elsewhere. The refund owed is cancelled exactly. If the member was never
      owed it, don't use this: correct the cancellation instead. Not offered on

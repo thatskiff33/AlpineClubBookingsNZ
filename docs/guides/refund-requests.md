@@ -181,6 +181,91 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
 3. The settlement shows how much went **to card** versus **as credit**, including
    any restored prior credit.
 
+### Answer a refund on hold
+
+Sometimes the app can't tell whether a member has already had a refund. A
+booking change gives a member $200 back by bank transfer. Later, someone types a
+$200 credit note for that member straight into Xero, without saying what it is
+for. It may be the paperwork for the $200 already paid, or for a second $200.
+
+If the member then cancels, or changes the booking again, the app pays what it is
+sure of and puts the rest **on hold**. It emails everyone who can edit finance,
+once, and lists a **refund on hold** on this page, with the amount, the credit
+note's number, the day the app first saw it and the day the earlier refund was
+raised. The member is told the amount is on hold while the club checks, and that
+the club will let them know. They asked for nothing, so it is not an appeal.
+
+1. Read the list of every refund the app has on record for the payment: the
+   amount, the date, and how it went: in cash, as account credit, to a card, or on
+   the refund list and not yet paid. One you marked paid says "by bank transfer or
+   in cash", unless you told the app it was cash.
+2. If one that is **not yet paid** in the list has in fact been paid, mark that
+   one paid on the refund list first, then come back. It is not a second
+   refund, and it must not be paid twice. If one says **by bank transfer or in
+   cash**, the app has no record of which, so find out first.
+3. Ask one question: **Has the member had a refund for this booking, by bank
+   transfer or in cash, that is not in this list?** Check the club's bank account
+   and its cash records.
+   - Refunds for their other bookings don't count.
+   - One refund can be several transfers, or one transfer several refunds, so
+     compare the amounts. Don't just count the refunds.
+   - Match how each one went. A bank transfer is not the account credit, card
+     refund or cash refund listed for the same amount, so it is not in the list.
+   - If you can't find out, leave it on hold.
+4. Give one of the two answers. Each asks you to confirm and whether to email the
+   member. You can't undo either in the app, so check first.
+   - **No: Same refund: pay $200.00.** The amount goes on the refund list on
+     **Admin → Finance → Payments**. Send it, then mark it paid there. It is
+     the whole amount on hold, or what is left of it (see below). Dismissing it there later does not reopen the
+     question: the credit note stays answered as the same refund.
+   - **Yes: Second refund: pay nothing.** The credit note is counted as a refund the
+     member already has, so it can't be asked for again.
+
+Another refund can change while this one is on hold. If Stripe fails an older card
+refund, for example, that money is owed to the card again. The page then says how
+much is left, such as "Only $20.00 of the $70.00 on hold can be refunded now", and
+**Same refund** pays $20.00. Where nothing is left, **Same refund: pay nothing**
+closes it, and the member is told the rest went back another way. Don't choose
+**Second refund** just to close it: that counts a refund they never had.
+
+If an officer has still to say what a refund made by hand in Stripe paid, the page
+offers only **Second refund** until they have. They say so on
+[Stuck States](stuck-states.md#say-what-a-stripe-refund-was-for), once the app
+stops retrying the card refund it may have paid, usually within six hours of that
+refund failing. Until then, leave this on hold. If Stuck States refuses the
+answer, tell whoever looks after the site, and leave this on hold until they have
+settled the card refund.
+
+If the request names several credit notes, one answer covers them all. Where one
+is only paperwork and another is a real second refund, neither button is right:
+void the paperwork note in Xero, choose **Second refund**, then approve a refund
+appeal for what is still owed.
+
+If the booking is cancelled while a refund from an earlier change is on hold, the
+cancellation's part is added to the same request. If that happens while you have
+the page open, the app refuses the old amount: reload and answer again. If the
+credit note has been voided in Xero since, the page says so.
+
+Where an officer pays the refund anyway (an organisation's booking, a booking the
+group organiser paid for by bank transfer, or a cash payment that is cancelled),
+nothing is put on hold. The refund task says **CHECK FIRST**, names the credit
+note, and shows the same list and question. If the member has had a refund that is not
+in the list, dismiss the task and choose **Raised in
+error**. The app then counts that refund. If the credit note was for less than the
+task, the part still owed comes back on the list as a new task. Any other reason
+says nothing about the credit note, so the app asks again at the next refund. You
+can still give that answer while a card payment on the same booking is disputed.
+
+A refund you enter by hand for a booking change, and a refund a group organiser
+gets when their whole group is cancelled, leave out the credit note's amount. The
+app doesn't ask about it there. The first is refused if it needs that money, and
+the message says to check the credit note. Check a group's credit notes before you
+cancel it: if one only repeats a refund already recorded, void it in Xero first.
+
+The app never holds a refund when it is sure: there is no credit note, the credit
+note is older than every other refund on the booking, or it is the one the app
+made itself.
+
 ### Approve or reject a credit adjustment
 
 1. On a pending manual credit approval, click **Approve** or **Reject**. If *you*

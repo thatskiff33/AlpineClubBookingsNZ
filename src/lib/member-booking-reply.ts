@@ -142,6 +142,7 @@ const MEMBER_EDIT_REPLY_FIELDS = [
   "refundAmountCents",
   "accountCreditAmountCents",
   "appliedCreditGivenBackCents",
+  "heldForCheckCents", // ALP-1230: on hold, never told as "no refund"
   "refundedExcessCreditCents",
   "policyRetainedAmountCents",
   "additionalAmountCents",

@@ -91,6 +91,8 @@ const mocks = vi.hoisted(() => ({
   withdrawRefundObligation: vi.fn(),
 }));
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({
@@ -165,12 +167,12 @@ import {
   LATE_WIN_REOPEN_NOT_WON_MESSAGE,
   LATE_WIN_REOPEN_PART_FREE_MESSAGE,
   REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE,
-  ReopenCountedByCancellationError,
   UNFINISHED_REOPEN_RACED_MESSAGE,
   finishingUnfinishedReopen,
   reopenHandBackAfterLateWin,
   reopenManualRefundTask,
 } from "@/lib/manual-refund-task-reopen";
+import { ReopenCountedByCancellationError } from "@/lib/reopen-counted-by-cancellation-error";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_NEVER_ARRIVED_RETRYING, REOPEN_NEVER_ARRIVED_NO_OFFICER_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
@@ -186,6 +188,7 @@ const tx = {
     calls.push(`lock:${String(sql?.raw?.join("") ?? sql?.strings?.join("") ?? a[0])}`);
     return mocks.executeRaw(...a);
   },
+  refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
   manualRefundTask: {
     findUnique: (...a: unknown[]) => {
       calls.push("findUnique");
@@ -317,6 +320,17 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
     // the record of the decision being questioned, and overwriting it with the
     // reopen's reason would destroy the thing under review.
     expect(written).not.toHaveProperty("note");
+  });
+
+  it("MUTATION: sets its credit notes against it again, after a won claim only (ALP-1230, INV-PAY-196)", async () => {
+    const { setNotesAgainstReopenedHandBack } = await import("@/lib/xero-inbound/uncounted-note-refunds");
+    mocks.findUnique.mockResolvedValue({ ...DISMISSED_BY_OFFICER, paymentId: "payment-1" });
+    await reopen();
+    expect(setNotesAgainstReopenedHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { bookingId: "booking-1", paymentId: "payment-1" });
+    vi.mocked(setNotesAgainstReopenedHandBack).mockClear();
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(reopen()).rejects.toThrow();
+    expect(setNotesAgainstReopenedHandBack).not.toHaveBeenCalled();
   });
 
   it("audits who undid what, and why - the only place the closure now survives", async () => {
@@ -940,7 +954,7 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
     expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
     const reads = [...mocks.aggregate.mock.invocationCallOrder, ...mocks.paymentRead.mock.invocationCallOrder];
-    expect(reads).toHaveLength(2); // the open hand-backs, then the payment with its card refund rows
+    expect(reads).toHaveLength(3); // how it was paid (ALP-1230), the open hand-backs, then the payment with its card refund rows
     for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
     expect(mocks.creditAggregate).not.toHaveBeenCalled();
     expect(mocks.heldBackRead).not.toHaveBeenCalled();
@@ -1561,6 +1575,15 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
 
     expect(door).toHaveBeenCalledTimes(1);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: sets its credit notes against it again, as this release's own reopen does (ALP-1230)", async () => {
+    const { setNotesAgainstReopenedHandBack } = await import("@/lib/xero-inbound/uncounted-note-refunds");
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, paymentId: "payment-1" });
+
+    await expect(finishing(closureDoor())).resolves.toBe("closed");
+
+    expect(setNotesAgainstReopenedHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { bookingId: "booking-1", paymentId: "payment-1" });
   });
 
   it("any other refusal of the door is the door's answer: nothing is finished and nothing retried", async () => {

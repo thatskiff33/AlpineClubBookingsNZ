@@ -14,15 +14,16 @@ export async function raiseQueuedNote(operationId: string, noteId: string): Prom
   const sent: number[] = [];
   const xero = {
     accountingApi: {
-      createCreditNotes: async (_t: string, body: { creditNotes: Array<{ lineItems: Array<{ unitAmount: number }> }> }) => {
-        const total = body.creditNotes[0]!.lineItems[0]!.unitAmount;
+      createCreditNotes: async (_t: string, body: { creditNotes: Array<{ lineItems: Array<{ unitAmount: number; quantity?: number }> }> }) => {
+        // An edit's note itemises what changed, so its total is every line's (ALP-1230).
+        const total = body.creditNotes[0]!.lineItems.reduce((sum, line) => sum + line.unitAmount * (line.quantity ?? 1), 0);
         sent.push(Math.round(total * 100));
         return { body: { creditNotes: [{ creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, total, remainingCredit: total, status: "AUTHORISED", payments: [] }] } };
       },
       getCreditNote: async () => ({ body: { creditNotes: [] } }),
       // #3993: an edit's note first reads what the invoice still owes. As
       // the allocation below always lands, the invoice can take the note.
-      getInvoice: async () => ({ body: { invoices: [{ status: "AUTHORISED", amountDue: 100 }] } }),
+      getInvoice: async () => ({ body: { invoices: [{ status: "AUTHORISED", amountDue: 1000 }] } }),
       createCreditNoteAllocation: async (_t: string, _id: string, body: unknown) => ({ body }),
     },
   };

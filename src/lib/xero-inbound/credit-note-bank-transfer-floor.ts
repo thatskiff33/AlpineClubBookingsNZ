@@ -1,9 +1,10 @@
 import { PaymentSource, type Prisma } from "@prisma/client";
 
 import { hasVoidAwaitingFollowUp } from "@/lib/bank-refund-void-scan";
-import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
+import { editNoteMayStillBeRaised, findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 
 import type { ClubFormat } from "@/lib/club-format";
+import type { NoteOnlyBesideRows } from "./note-only-beside-rows";
 import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -78,6 +79,10 @@ export type BankTransferFloorAlert = {
  * alert. A failed create raises the outbox's own failure alert; once it can
  * no longer run (made non-replayable or resolved), the next writer raises
  * this one.
+ *
+ * ALP-1230 (`INV-PAY-196`): the detail also gains the refunds only their notes
+ * record, proved to be beside it, and no alert goes while an edit's own note is
+ * still to be raised or a held refund waits for an officer's answer.
  */
 export async function bankTransferFloorCents(
   store: Prisma.TransactionClient,
@@ -86,6 +91,8 @@ export async function bankTransferFloorCents(
     xeroDerivedCents: number;
     /** #5289 D: the invoice corrections in `xeroDerivedCents`; 0 when none. */
     correctionCents?: number;
+    /** ALP-1230 (`INV-PAY-196`): what the payment's unnamed refund notes say beside its rows (`readNoteOnlyBesideRows`). */
+    beside?: Pick<NoteOnlyBesideRows, "provedCents" | "unclearCents" | "heldCents">;
     creditNoteId: string | null;
     creditNoteNumber?: string | null;
     /**
@@ -103,9 +110,14 @@ export async function bankTransferFloorCents(
   const detail = await store.paymentTransaction.aggregate({ where: { paymentId: payment.id }, _sum: { refundedAmountCents: true } });
   const floorCents = Math.min(
     payment.refundedAmountCents,
-    Math.max(0, detail._sum.refundedAmountCents ?? 0) + Math.max(0, input.correctionCents ?? 0),
+    Math.max(0, detail._sum.refundedAmountCents ?? 0) + Math.max(0, input.correctionCents ?? 0) + (input.beside?.provedCents ?? 0),
   );
   if (xeroDerivedCents >= floorCents) return { cents: xeroDerivedCents, alert: null };
+  // ALP-1230: Xero is not short while a held refund waits for its answer, nor where a note the
+  // figure leaves out, as it may repeat a refund on the rows, is itself that refund's paperwork.
+  if (input.beside && (input.beside.heldCents > 0 || xeroDerivedCents + input.beside.unclearCents >= floorCents)) {
+    return { cents: floorCents, alert: null };
+  }
   // A voided refund note the nightly follow-up has not handled yet explains
   // the divergence and resolves it: logged, not alerted (review, security 12).
   if (await hasVoidAwaitingFollowUp(store, payment.id)) {
@@ -121,6 +133,14 @@ export async function bankTransferFloorCents(
     if (!input.quiet) logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents, queuedRefundNoteOperationId },
       "Bank-transfer refund total kept at its floor while a refund note for it waits in the Xero outbox (#5289 floor)",
+    );
+    return { cents: floorCents, alert: null };
+  }
+  // ALP-1230: nor while an edit's own note is still to be raised: its refund can be paid first.
+  if (await editNoteMayStillBeRaised(payment.bookingId, store)) {
+    if (!input.quiet) logger.info(
+      { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents },
+      "Bank-transfer refund total kept at its floor while a booking change's credit note waits in the Xero outbox (ALP-1230 floor)",
     );
     return { cents: floorCents, alert: null };
   }

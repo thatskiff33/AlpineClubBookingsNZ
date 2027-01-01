@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   sendFloorAlert: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({
   prisma: { $transaction: mocks.transaction, xeroObjectLink: { findMany: mocks.linkFindMany } },
 }));
@@ -84,6 +85,7 @@ function arrange(input: { refundedAmountCents: number; status: string; detailCen
     },
     // #5289 D: the floor's queued refund-note check; `queuedRefundNote` names one waiting in the outbox.
     xeroSyncOperation: { findFirst: vi.fn().mockResolvedValue(input.queuedRefundNote ? { id: "op-refund-note" } : null) },
+    bookingModification: { findMany: vi.fn().mockResolvedValue([]) }, // ALP-1230: no edit's own note is waiting
     paymentTransaction: {
       aggregate: vi.fn().mockResolvedValue({ _sum: { refundedAmountCents: input.detailCents } }),
       findMany: vi.fn().mockResolvedValue([{ kind: "PRIMARY", status: "PENDING", createdAt: new Date("2026-06-01T00:00:00.000Z"), insertionSeq: 1 }]),

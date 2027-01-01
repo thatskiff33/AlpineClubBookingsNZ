@@ -25,7 +25,7 @@ vi.mock("@/lib/financial-year-server", () => ({ clubFinancialYearEndMonth: async
 const guestPolicy = vi.hoisted(() => ({ approvalRequired: true, membersCanAnswer: true }));
 vi.mock("@/lib/member-guest-add-policy", () => ({ loadMemberGuestReplacementPolicy: async () => guestPolicy }));
 
-import { waitlistOfferBlocked, type WaitlistOfferBlockEntry } from "@/lib/waitlist-offer-blocked";
+import { waitlistBlockedLodges, waitlistOfferBlocked, type WaitlistOfferBlockEntry } from "@/lib/waitlist-offer-blocked";
 
 const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
 const TODAY = day("2026-07-01");
@@ -77,6 +77,18 @@ describe("waitlistOfferBlocked", () => {
 
   it("names only the lodge the stay is too short for, and says another is still open", async () => {
     expect(await notes()).toEqual({ reasons: ["Lodge B: this stay is shorter than the lodge’s minimum stay."], otherLodgeOpen: true });
+  });
+
+  it("gives the longest minimum the stay falls short of, whichever rule comes first", async () => {
+    const rule = (id: string, lodgeId: string, minimumNights: number) => ({
+      id, name: id, lodgeId, active: true, version: 1, minimumNights,
+      startDate: day("2026-08-01"), endDate: day("2026-10-31"), triggerDays: [0, 1, 2, 3, 4, 5, 6],
+    });
+    db.minimumStayPolicy.findMany.mockResolvedValue([rule("1", "b", 5), rule("2", "b", 3), rule("3", "c", 3), rule("4", "c", 5)]);
+    const blocked = (await waitlistBlockedLodges([entry()], TODAY)).get("sam");
+    expect(blocked?.lodges.map(({ rule: refused }) => refused)).toEqual([
+      { code: "MINIMUM_STAY", minimumNights: 5 }, { code: "MINIMUM_STAY", minimumNights: 5 },
+    ]);
   });
 
   it("says no other lodge is open when every one is blocked", async () => {

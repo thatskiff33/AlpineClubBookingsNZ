@@ -214,7 +214,10 @@ describe("every card planner passes the superseded-capture hold-back (#4872)", {
   // ALP-1035 (`INV-SSOT`): the edit's one cash basis nets the merged hold-back the edit's card plan leaves alone, through
   // its readers, never the superseded part alone or a second sum of the owed card refunds; the quote reads it as advice.
   it("sizes the edit's cash basis past the card plan's merged hold-back, and the quote reads it as advice (ALP-1035)", () => {
-    const options = functionText(stripComments(readFileSync(join(ROOT, "src/lib/booking-modify-settlement-options.ts"), "utf8")), "refundableCashForModification");
+    const source = stripComments(readFileSync(join(ROOT, "src/lib/booking-modify-settlement-options.ts"), "utf8"));
+    // ALP-1230 (`INV-PAY-196`): the figure before a held refund comes off, which the one basis is read through.
+    expect(functionText(source, "refundableCashForModification")).toMatch(/\brefundableCashBesideHeld\(/);
+    const options = functionText(source, "refundableCashBesideHeld");
     expect(options).toMatch(/\breadCardPlanHeldBack\(/);
     expect(options).toMatch(/\breadCardPlanHeldBackAsAdvice\(/);
     expect(options).not.toMatch(/\b(?:readSupersededCaptureHeldBack|openCardRefundOwedCents|readOpenCardRefundDebt)\(/);

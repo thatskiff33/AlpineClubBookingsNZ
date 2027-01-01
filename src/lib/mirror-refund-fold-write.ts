@@ -57,7 +57,7 @@ export async function readRefundedTransferHeldBack(
   return (await readSupersededCaptureHeldBack(tx, payment.id)).byTransaction;
 }
 
-/** The fold for a payment `readRefundedTransferHeldBack` answered for: the one caller that accepts a fully REFUNDED payment. */
+/** The fold for a payment `readRefundedTransferHeldBack` answered for, fully REFUNDED. */
 export async function foldRefundedTransferCorrection(
   tx: Prisma.TransactionClient,
   payment: { id: string; status: PaymentStatus; refundedAmountCents: number },

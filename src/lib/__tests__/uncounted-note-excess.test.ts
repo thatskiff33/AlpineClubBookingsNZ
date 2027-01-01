@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn(), transaction: vi.fn(), lock: vi.fn(), stopped: vi.fn() }));
 vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mocks.owed }));
-vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.handBack }));
+vi.mock("@/lib/open-non-cancellation-hand-backs", () => ({ openNonCancellationHandBackCents: mocks.handBack }));
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decisionInvoiceIdsOf: mocks.invoiceIds }));
 vi.mock("@/lib/xero-inbound/stopped-note-cents", () => ({ readStoppedNoteCapCents: mocks.stopped }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));

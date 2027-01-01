@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BookingEventType } from "@prisma/client";
 
 import { resolveBookingNarrative, type NarrativeBooking, type NarrativeEvent } from "@/lib/booking-narrative";
-import type { CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cancelCardRefundEventReason } from "@/lib/cancel-card-refund-event-reason";

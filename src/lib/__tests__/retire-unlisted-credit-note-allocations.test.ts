@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   cardPayments: vi.fn(),
 }));
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroObjectLink: { findMany: mocks.findMany },

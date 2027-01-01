@@ -36,6 +36,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),
     },
     // #4097: a cancelled booking's card refund shortfall tasks, and #4516: a still-owed rest's close record; none here.
+    refundRequest: { findFirst: vi.fn(async () => null) }, // ALP-1230: no refund on hold
     manualRefundTask: {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),

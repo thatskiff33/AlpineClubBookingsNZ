@@ -1,6 +1,6 @@
 /** Client-safe card-refund wording shared by checkout and the booking narrative (INV-SSOT-001). */
 import type { ClubFormat } from "@/lib/club-format";
-import type { CardRefundState } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardRefundState } from "@/lib/cancelled-refund-states";
 import { cardRefundOnItsWay } from "@/lib/booking-modified-email-copy";
 import { formatCents } from "@/lib/utils";
 

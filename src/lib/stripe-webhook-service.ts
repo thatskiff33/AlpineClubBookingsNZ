@@ -1014,10 +1014,11 @@ async function handleChargeRefunded(charge: Stripe.Charge, format: ClubFormat) {
     return;
   }
 
-  // Before the note is sized, so an exact answer is not credited again. A failure still queues the note (INV-PAY-176).
-  const settled = await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds }).catch((error) => {
-    logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs (INV-PAY-176)");
-    return null;
+  // Before the note is sized, so an exact answer is not credited again. A failure still queues the note and sends the alerts
+  // (INV-PAY-176), then fails the delivery, so Stripe sends the event again and the question is asked (ALP-1230).
+  const { settled, failure } = await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds }).then((answer) => ({ settled: answer, failure: null }), (error: unknown) => {
+    logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs and Stripe is asked to send the event again (INV-PAY-176)");
+    return { settled: null, failure: { error } };
   });
 
   logger.info(
@@ -1085,6 +1086,7 @@ async function handleChargeRefunded(charge: Stripe.Charge, format: ClubFormat) {
   // Alerts follow the note, so a slow mail provider never holds it up; stored warnings can also be sent by the payments sweep.
   if (settled) await sendDashboardRefundMatchedAlerts(settled.matchedAnswerIds);
   await alertLateWholeCardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, paymentIntentId, refunds, format });
+  if (failure) throw failure.error;
 }
 
 async function alertPaymentAmountMismatch(

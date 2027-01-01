@@ -76,6 +76,11 @@ when there is something to check: an organisation's booking, nothing credited, a
 part payment, cash shared with other bookings on the invoice, an amount Xero did
 not give in full, or a refund that only a Xero credit note records.
 
+**Waitlist Offer Blocked** (ALP-1447) is an email to a member, so it is not
+listed here. It tells a waiting member which lodge cannot offer them a place, and
+why ([Waitlist](waitlist.md#when-a-rule-blocks-an-offer)). To stop it for one
+booking, turn on that booking's **No emails**. That also pauses offers to it.
+
 The three "not sent" alerts, **Booking confirmation not sent**, **Waitlist
 email not sent** and **Booking email not sent** (#5433), are ordinary admin
 templates here. Each tells officers that an email a member was owed did not

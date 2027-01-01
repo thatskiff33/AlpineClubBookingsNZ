@@ -712,6 +712,16 @@ ask for a payment that would be refused.
 > saved its own wording for that email, the dates and price in it are already
 > right, but the sentence appears only once you add the token.
 
+> **Upgrade note (ALP-1447, waitlist offers a rule blocks).** A new email,
+> **Waitlist Offer Blocked** (`waitlist-offer-blocked`), tells a waiting member that
+> one of their lodges cannot offer them a place, because their stay is shorter than
+> its minimum or their party has no paid-up adult member. It goes once for each
+> booking, lodge and reason ([when it goes](waitlist.md#when-a-rule-blocks-an-offer)).
+> Its wording is editable. Your version must keep `{{lodgeRefusalNote}}`, the sentence
+> that names the lodge, the dates and the rule. Before a copy that failed is tried
+> again, the app checks that the sentence is still true. If it is not, the copy is
+> dropped, and the next search that passes the member over can send a new one.
+
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
 > officers each time the app decides by itself that a refund made in the Stripe
@@ -1053,6 +1063,14 @@ Two consequences worth knowing before you edit one:
   list beside a refund only its Xero credit note records, it says why and what to
   check (ALP-1245). `{{amount}}` is the amount to check and `{{paidAmount}}` what the
   invoice shows. The message is locked to always send.
+- **`{{heldRefundNote}}` on *Bank transfer refund to check* says what to check
+  and how to answer (ALP-1230).** It gives the amount, each credit note's number,
+  amount and date, when the earlier refund was raised, and either the two answers
+  on the Refund requests page or that the refund task has to be checked before it
+  is paid. The message is locked to always send.
+- **`{{heldRefundAnswer}}` on *Your refund on hold* is the club's answer
+  (ALP-1230):** the refund is still owed and comes by bank transfer, or it had
+  already been made. One message serves both, so keep the token.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute
   closes, and once more if a dispute already reported lost is later reported

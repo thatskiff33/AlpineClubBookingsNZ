@@ -133,6 +133,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   PromoCodeAssignment: "additionalRecords.PromoCodeAssignment",
   ChoreAssignment: "choreAssignments",
   BookingWaitlistAlternateLodge: SHARED,
+  WaitlistRefusalReceipt: SHARED,
   HostingCoverageIncident: SHARED,
   HostingCoverageReevaluation: "additionalRecords.HostingCoverageReevaluation",
   IntegrationCredential: SECRET,
