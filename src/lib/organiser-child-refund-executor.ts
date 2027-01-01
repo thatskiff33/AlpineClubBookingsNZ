@@ -34,7 +34,7 @@ import {
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed, organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
 import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import { findProviderRefundForKey, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
-import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, type GroupCardPayment, type GroupCardPaymentEvidence } from "@/lib/organiser-child-refund-source";
+import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, type GroupCardPayment } from "@/lib/organiser-child-refund-source";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -197,7 +197,7 @@ export async function processOrganiserChildRefundOperation(
   stripe: {
     processRefund: typeof processRefund;
     listRefundsForPaymentIntent: typeof listRefundsForPaymentIntent;
-    getPaymentIntent: (paymentIntentId: string) => Promise<GroupCardPaymentEvidence>;
+    getPaymentIntent: typeof getPaymentIntent;
   } = { processRefund, listRefundsForPaymentIntent, getPaymentIntent },
 ): Promise<string> {
   if (!isOrganiserChildRefundKey(operation.idempotencyKey)) {
