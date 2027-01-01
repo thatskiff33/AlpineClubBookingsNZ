@@ -195,6 +195,14 @@ describe("one booking's whole history", () => {
     expect(t.notes().map((note) => note.kind)).not.toContain("DAY_NOT_PROVED");
   });
 
+  it("a paid event from before a payment was asked for is not that payment's", async () => {
+    const t = oldBooking(20_000);
+    t.paid("card", 20_000, MAY);
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 20_000, occurredAt: APRIL });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 20_000 }] });
+    expect(t.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-05-20" });
+  });
+
   it("an imported booking's paid event is the day of the import, so the day its money arrived is not proved", async () => {
     const t = oldBooking(20_000);
     t.paid("cash", 20_000, APRIL, { kind: "CASH_RECORDED", intent: null });
@@ -691,6 +699,12 @@ describe("a booking the live journal already holds", () => {
     expect(await t.run()).toMatchObject({ bookingId: ID, kind: "READY", notes: [{ kind: "REFUND_STILL_OWED", cents: 10_000 }], money: { chargeCents: 10_000, receiptCents: 20_000 } });
     legacy.evaluateWithJournal.mockReturnValue(CLEAN);
     expect(await t.run()).toMatchObject({ kind: "ALREADY_POSTED" });
+  });
+
+  it("a charge, its collection and its cut recorded in one instant are read the same", async () => {
+    const t = await held({ after: cut(10_000) });
+    for (const event of t.db.rows("memberMoneyEvent")) event.recordedAt = LIVE;
+    expect(await t.run()).not.toMatchObject({ kind: "LEFT_OUT" });
   });
 
   it("collected beyond what the cut explains still fails, with both figures", async () => {
