@@ -4003,7 +4003,7 @@ WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole onc
 AWAITING_REVIEW from a live waitlist stay, approve -> PAYMENT_PENDING for the nights left, at the price accepted for them
 AWAITING_REVIEW from a live waitlist stay, approve, nothing left to pay -> PAID, or unchanged and refused (409) when there is no bed
 AWAITING_REVIEW from a live waitlist stay, finished, or already invoiced or paid when its price would fall -> unchanged, approval refused (409)
-PENDING or PAYMENT_PENDING from a live waitlist stay, its review opened without parking it, approve -> the same three answers; with something to pay it keeps its status
+PENDING or PAYMENT_PENDING from a live waitlist stay, its review opened without parking it, approve -> the same three answers, but it keeps its status while something is left to pay or its non-member hold is still running
 AWAITING_REVIEW already finished at hand confirmation -> approve whole: PAID when it owes nothing, otherwise PAYMENT_PENDING
 ```
 
