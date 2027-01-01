@@ -3228,11 +3228,10 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 - **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
   paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
   lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
-  $25 of the loss, so B may give back $375. But A's cancellation recounts nothing,
-  so B gives back $350 until A's refund by hand is closed, or if B went first: $725
-  out of $750, $25 short for B's member. Cancelled before the loss is recorded, or
-  closed first, B gives back the $375. It never pays out more than came in.
-  Before cancelling B, close A's refund by hand.
+  $25 of the loss, so B gives back $375 once A is cancelled, as B's own
+  cancellation recounts first (ALP-1230). If B went first it gives back $350: $725
+  out of $750, $25 short for B's member. It never pays out more than came in.
+  Cancel A before B.
 - **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
   full $400. A's member has had the $20 from the bank and still has the booking,
   so the $20 is between the club and A's member. The app does not ask for it.
