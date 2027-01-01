@@ -336,6 +336,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts",
   // #4516 (M4c): a paid-another-way close resolves the context its R14 posts with, before its transaction.
   "src/lib/card-refund-paid-another-way.ts",
+  // ALP-1347: that close passes its context here, to the answer store's journal step for what a warned Stripe refund paid; it posts nothing itself.
+  "src/lib/card-refund-left-to-refunds.ts",
   // #4516 (M4d): the capacity-race shortfall passes the caller's journal into the shortfall door and posts nothing itself.
   "src/lib/capacity-race-refund-shortfall.ts",
   "src/app/api/bookings/[id]/confirm-draft/route.ts",

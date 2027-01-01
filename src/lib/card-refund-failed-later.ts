@@ -147,6 +147,7 @@ import {
   isRowBeingWorked,
 } from "@/lib/payment-recovery-constants";
 import {
+  buildCardRefundFailedLaterRecoveryKey,
   CARD_REFUND_FAILED_LATER_REASON,
   isRowOfFailedCardRefund,
 } from "@/lib/payment-recovery-keys";
@@ -672,7 +673,7 @@ export async function keepFailedLaterCardRefundsOwed(
   const before = await paymentBeforeFailures(tx, paymentId, seen.filter(({ kind }) => kind === "transition").map(({ refund }) => refund.id));
   const inOrder = (await inDecisionOrder(tx, paymentId, seen)).map(({ refund, kind }) => ({ paymentId, paymentTransactionId, refund, kind, paymentIntentId: stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null }));
   const all = await decideWithClosedRowsShort(tx, inOrder, (each) => keepFailedLaterCardRefundOwed(tx, { ...each, cutoffSeconds, alsoFailing: failing, before: before?.payment }));
-  if ("lost" in all) throw new FailedLaterRefundHeldError(all.lost, "");
+  if ("lost" in all) throw new FailedLaterRefundHeldError(all.lost, buildCardRefundFailedLaterRecoveryKey(all.lost));
   for (const { seen: { refund, kind }, decided } of all.decisions) {
     if (decided.debt) (decided.debt.outcome === "owed-where-counted" ? alsoOwing : decisions.debts).push(decided.debt);
     if (decided.beside) decisions.debts.push(decided.beside);
