@@ -167,7 +167,11 @@ describe("recording the invoice a row is moved off", () => {
     upsertLink.mockResolvedValueOnce({ active: false });
     await record();
     expect(tx.xeroSyncOperation.findFirst).not.toHaveBeenCalled();
-    tx.xeroSyncOperation.findFirst.mockResolvedValue({ id: "told" });
+    await record();
+    const { data: told } = tx.xeroSyncOperation.create.mock.calls[0]![0];
+    tx.xeroSyncOperation.create.mockClear();
+    // The task as it was raised: with the same words to say, nothing is written at all.
+    tx.xeroSyncOperation.findFirst.mockResolvedValue({ id: "told", manuallyResolvedAt: null, lastErrorMessage: told.lastErrorMessage });
     await record();
     expect(tx.xeroSyncOperation.create).not.toHaveBeenCalled();
   });

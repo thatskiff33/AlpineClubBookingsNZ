@@ -787,6 +787,15 @@ async function lookBesideVoid(session: XeroSession, { voided, invoices, candidat
   };
 }
 
+/** Releases a void with no live invoice beside it, and returns what the operation records. */
+async function releaseVoidAlone(tenantId: string, beside: VoidBeside) {
+  // #4519: the invoice's deleted payments come out of the journal first. Once
+  // the void is released the season can be billed again, and a bill that
+  // replaces one still holding a payment is not posted.
+  await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
+  return releasedVoidPayload(beside, await releaseVoidedSubscriptionInvoice(beside.release));
+}
+
 /** What a check answers when a mark by hand landed first and was left alone. */
 const survivingCheck = (write: Awaited<ReturnType<typeof writeXeroDerivedSubscriptionState>>): MembershipStatusCheck =>
   ({ status: write.survivingStatus, paidAt: write.survivingPaidAt ?? undefined, xeroOnlineInvoiceUrl: write.survivingOnlineInvoiceUrl });
@@ -984,12 +993,7 @@ async function readMembershipStatus(
         voided: subscriptionInvoice, invoices, candidates: immutableChargeInvoiceId ? null : candidates, memberId, yearEndMonth, xeroContactId: member.xeroContactId, existing: existingSubscription, search,
       });
       if (!beside.standing) {
-        // #4519: the invoice's deleted payments come out of the journal first. Once
-        // the void is released the season can be billed again, and a bill that
-        // replaces one still holding a payment is not posted.
-        await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
-        const released = await releaseVoidedSubscriptionInvoice(beside.release);
-        await completeXeroSyncOperation(operation, { responsePayload: { fetchedInvoices: invoices.length, ...releasedVoidPayload(beside, released) } });
+        await completeXeroSyncOperation(operation, { responsePayload: { fetchedInvoices: invoices.length, ...await releaseVoidAlone(tenantId, beside) } });
         return { status: "NOT_INVOICED" };
       }
       subscriptionInvoice = beside.standing;
@@ -1020,7 +1024,7 @@ async function readMembershipStatus(
     let subscriptionRecordId: string | null = null;
     let released: VoidReleaseOutcome | null = null;
     if (matchedInvoiceId) {
-      // The voided invoice's deleted payments first, as above.
+      // The voided invoice's deleted payments first, as in `releaseVoidAlone`.
       if (beside) await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
       // ALP-1343 (`INV-MONEY-059`): a check that began before the invoice worker can save another invoice over the charge's own.
       const onOwnCharge = Boolean((immutableChargeInvoiceId && !beside) || (ownReference && ownReference === subscriptionInvoice.reference));
@@ -1174,7 +1178,7 @@ const readGoneInvoiceIds = async ({ voidedInvoiceId, subscriptionId }: VoidRelea
  * the row, and afterwards settles hand-recorded cash and queues the hosting review once,
  * for the state the row ends in.
  */
-async function releaseVoidUnderChargeRows(tx: Prisma.TransactionClient, input: VoidRelease, goneInvoiceIds: readonly string[]): Promise<VoidReleaseOutcome & { rowCleared: boolean }> {
+async function releaseVoidUnderChargeRows(tx: Prisma.TransactionClient, input: VoidRelease, goneInvoiceIds: string[]): Promise<VoidReleaseOutcome & { rowCleared: boolean }> {
   let coverageReleased = false;
   let chargeVoidedId: string | null = null;
   let rowCleared = false;
