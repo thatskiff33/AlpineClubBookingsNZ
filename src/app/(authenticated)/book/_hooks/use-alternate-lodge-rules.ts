@@ -50,8 +50,10 @@ export function useAlternateLodgeRules({
           if (controller.signal.aborted) return;
           // An allowed lodge drops an older refusal too: the same dates can be asked about again.
           setAnswers((current) => {
-            const { [id]: _previous, ...others } = current.question === question ? current.tooShort : {};
-            return { question, tooShort: notMet === null ? others : { ...others, [id]: notMet } };
+            const tooShort = { ...(current.question === question ? current.tooShort : {}) };
+            if (notMet === null) delete tooShort[id];
+            else tooShort[id] = notMet;
+            return { question, tooShort };
           });
           if (notMet !== null) setSelectedIds((current) => current.filter((selected) => selected !== id));
         },

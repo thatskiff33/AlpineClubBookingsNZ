@@ -25,7 +25,7 @@ export function WaitlistOfferNotes({
         ))}
       </ul>
       {block.otherLodgeOpen && !paused && (
-        <p>{officer ? "The member may still be offered another lodge they chose." : "You may still be offered another lodge you chose."}</p>
+        <p>{officer ? "Any other lodge they are waiting for may still offer them a place." : "Any other lodge you are waiting for may still offer you a place."}</p>
       )}
       <p>
         {officer

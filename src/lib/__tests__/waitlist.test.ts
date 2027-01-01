@@ -253,7 +253,7 @@ vi.mock("@/lib/bed-allocation-lifecycle", async () => {
 // (partial mock) so the rest of the policy module stays real for every other
 // consumer in this graph.
 // No minimum refuses a stay unless a test says so: the offer pass asks of every stay (`INV-CAP-046`).
-const mockValidateMinimumStay = vi.fn(async (..._args: unknown[]) => ({ valid: true, violations: [] as unknown[] }));
+const mockValidateMinimumStay = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({ valid: true, violations: [] }));
 vi.mock("@/lib/booking-policies", async () => {
   const actual =
     (await vi.importActual("@/lib/booking-policies")) as typeof import("@/lib/booking-policies");

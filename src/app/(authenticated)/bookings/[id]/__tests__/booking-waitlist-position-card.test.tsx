@@ -76,7 +76,7 @@ describe("member booking page waitlist position (#5402)", () => {
     const html = render(1, null, null, false, { reasons: ["Lodge B: too short."], otherLodgeOpen: true });
     expect(html).toContain("Position: #1<");
     expect(html).toContain("Lodge B: too short.");
-    expect(html).toContain("You may still be offered another lodge you chose.");
+    expect(html).toContain("Any other lodge you are waiting for may still offer you a place.");
     expect(html).toContain("You keep your place in the queue. To change your dates or your party, ask a booking officer.");
     expect(html).toContain("email you when a spot opens up");
   });
@@ -97,6 +97,6 @@ describe("member booking page waitlist position (#5402)", () => {
     expect(closed).not.toContain("may still get offers");
     const silenced = render(null, null, "silenced", false, { reasons: ["Lodge B: too short."], otherLodgeOpen: true });
     expect(silenced).toContain("Offers are paused");
-    expect(silenced).not.toContain("may still be offered");
+    expect(silenced).not.toContain("may still offer");
   });
 });
