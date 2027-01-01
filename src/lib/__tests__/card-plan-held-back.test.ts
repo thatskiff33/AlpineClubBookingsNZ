@@ -330,6 +330,9 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
     const held = cardPlanHeldBack({ superseded: { byTransaction: new Map(), totalCents: 0 }, payment, charges: [chargeB, short] });
     expect(held).toMatchObject({ owedHeldCents: 5_000, owedCents: 8_000 });
     expect(cardPlanHeldBackCents(held)).toBe(8_000);
+    // Nothing is ever held on a card-only booking, so its charge alone is set aside, as on main.
+    expect(cardPlanHeldBackCents(cardPlanHeldBack({ superseded: held.superseded, payment: { ...payment, source: "STRIPE" }, charges: [chargeB, short] }))).toBe(5_000);
+    // A refund in flight on another charge is set aside beside it, not replaced by it.
     expect(cardPlanHeldBackCents(cardPlanHeldBack({ superseded: held.superseded, payment, charges: [chargeB, short], inFlightByTransaction: new Map([[chargeB.id, 2_000]]) }))).toBe(10_000);
     expect(cardRefundOwedBesideSupersededHeldBack(payment, NO_SUPERSEDED_HELD_BACK)).toBe(8_000);
     // The card plan itself still takes only what is on each charge, and the runner's own row reads the charges alone.
@@ -348,7 +351,7 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
     };
     const charges = [charge("first", first, 0, hand), charge("other", 40_000, 5)];
     const mainCents = [...cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment, charges }).values()].reduce((sum, cents) => sum + cents, 0);
-    return { mainCents, cents: cardPlanHeldBackCents(cardPlanHeldBack({ superseded: NO_SUPERSEDED_HELD_BACK, payment, charges })) };
+    return { mainCents, cents: cardPlanHeldBackCents(cardPlanHeldBack({ superseded: { byTransaction: new Map(), totalCents: 0 }, payment, charges })) };
   };
 
   it("MUTATION (ALP-1230): over generated debts and hand-made refunds, a card-only booking never has more set aside than main sets aside, before or after either answer", () => {

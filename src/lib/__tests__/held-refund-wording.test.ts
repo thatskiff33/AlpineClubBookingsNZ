@@ -98,6 +98,10 @@ it("MUTATION: is never read as the member's latest appeal", () => {
   expect(heldRefundSummary([request("appeal-1"), request("held_booking-1_1")])).toEqual({ status: "PENDING", cents: 20_000 });
 });
 
+it("MUTATION: once approved for what was left of it, tells the member that amount and not what was first held", () => {
+  expect(heldRefundSummary([{ id: "held_booking-1_1", status: "APPROVED", requestedAmountCents: 7_000, approvedAmountCents: 2_000 }])).toEqual({ status: "APPROVED", cents: 2_000 });
+});
+
 describe("the officers' words", () => {
   const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecordAsAt: "4 Jul 2026", onRecord: [{ how: "by-hand" as const, phrase: "$200.00 by bank transfer or in cash, marked paid 2 Jul 2026" }] };
   it("MUTATION: list the refunds on record, ask the one question, and say which answer does what", () => {
