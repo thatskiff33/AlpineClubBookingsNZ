@@ -1,0 +1,14 @@
+- **A group joiner's refund appeal is now sized from the payment that paid for
+  them (ALP-1433).** When an organiser pays for a group by card, every joiner is
+  refunded, the organiser pays again for someone new, and Stripe then fails one of
+  the first refunds, that joiner is already owed their money. Before, the app still
+  offered an appeal for it, and approving one took the money out of the later
+  payment, so the same place could be refunded twice.
+
+  The appeal form, the booking page, the officers' list and the approval now all
+  read the joiner's own payment, and show $0.00 while the whole amount is still
+  owed. A joiner the later payment paid for is not affected. An appeal approved
+  before this release is not changed.
+
+  The officers' email about an unexpected card payment now also says where the
+  joiner's card refund stands after the organiser has paid again by bank transfer.
