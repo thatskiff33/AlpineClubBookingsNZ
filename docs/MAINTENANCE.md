@@ -3521,19 +3521,25 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 | Line | Meaning |
 | --- | --- |
 | `READY` | Every check passes. Any note under it is worth a look, not a fault |
-| `ALREADY POSTED` | The live site has already put all of it in the journal |
+| `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out, is right as it stands |
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
 | `GROUP WAITS` | A group organiser's one payment. Groups are judged whole by the next part (Sekreton ALP-1441); their places are not run |
-| `NOT A SALE` | Money moved on a booking that was never confirmed, so there is no charge to post it against |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places and bookings cancelled unpaid |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
 
+A gap line gives two figures: what the records say, or the ledger holds, and what
+the trial found.
+
 **What a `LEFT OUT` reason asks of you.** The `booking-ledger:back-post` reasons
-above keep their meaning. The rest:
+above keep their meaning. Anything you answer or fetch is done on the **live
+site**; then take a new backup, restore it and run the trial on that. The rest:
 
 | Reason | Example | What to do |
 | --- | --- | --- |
-| `DATE_UNKNOWN` | A $100.00 cancellation with no event saying when | Find when it happened. Nothing is dated by guess |
-| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2) |
+| `DATE_UNKNOWN` | A $200.00 booking paid, then cancelled before the app kept events (14 June 2026), so nothing says when | Nothing on the live site. It stays on the list, because nothing is dated by guess. Give the list to the club's owner, who will be asked for the day in a later part (Sekreton ALP-1446) |
+| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`. Where the line says the nightly check has not finished, wait for it |
+| `LEGACY_REFUND_UNPROVEN` | The payment says $100.00 went back, and no stored Stripe record shows it | On the live site, fetch Stripe's records: `pnpm run member-money:stripe-evidence --since` |
+| `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
 | `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, or it did not finish in 30 seconds | Run it again |
@@ -3555,9 +3561,15 @@ seconds, 0.9 at worst, with a 250 ms pause between bookings. Allow 45 to 50
 minutes for 5,000 bookings. The last line gives the lock times. Apart from
 those, two runs over the same copy give the same list.
 
-**Exit status.** 0 means nothing is left out. 2 means a booking is left out, a
-paid group is waiting, or an acknowledgement matches nothing any more. 1 means
-the run itself failed.
+**Exit status.** 0 means nothing needs a person. 2 means a booking is left out, a
+paid group is waiting, a booking that is no sale received and gave back
+different amounts, or an acknowledgement matches nothing any more. 1 means the
+run itself failed.
+
+**The summary.** It totals the ready bookings, and the ones already posted,
+apart: what members still owe, refunds the club still owes, and account credit
+still to come. What the left-out bookings took and gave back is said on a line of
+its own, from their own records, and is in no other figure.
 
 ### Census the booking ledger identity (#3340)
 

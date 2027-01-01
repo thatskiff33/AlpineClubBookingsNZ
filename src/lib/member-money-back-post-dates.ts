@@ -25,8 +25,8 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
-import { PAID_EVENT_TYPES } from "@/lib/booking-narrative";
-import { BOOKING_IMPORT_PAID_REASON, MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { findPaymentTakenEvent, PAID_EVENT_TYPES } from "@/lib/booking-narrative";
+import { BOOKING_IMPORT_PAID_REASON, isManualSettlementReversalEvent, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { readBridgedLineIds } from "@/lib/member-money/doors";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
@@ -46,9 +46,12 @@ export interface BookingChargeDates {
 
 const OLDEST_EVENT_FIRST = [{ occurredAt: "asc" }, { id: "asc" }] satisfies Prisma.BookingEventOrderByWithRelationInput[];
 
-/** Each event that recorded the booking paid, or confirmed for nothing. */
-const readConfirmingEvents = (tx: Tx, bookingId: string) =>
-  tx.bookingEvent.findMany({ where: { bookingId, type: { in: PAID_EVENT_TYPES } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true, amountCents: true, reason: true } });
+/** The event that first recorded the booking paid, or confirmed for nothing. */
+export const readConfirmingEvent = (tx: Tx, bookingId: string) =>
+  tx.bookingEvent.findFirst({ where: { bookingId, type: { in: PAID_EVENT_TYPES } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
+/** The booking's cancellation: the newest, as the back-post reads what it kept from, and never a settlement marker (#5289). */
+export const readCancellationEvent = (tx: Tx, bookingId: string) =>
+  tx.bookingEvent.findFirst({ where: { bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { occurredAt: true } });
 
 /** The dates of a booking's charge events. Read once its payment's missing rows are seeded, so the first money taken is there. */
 export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise<BookingChargeDates> {
@@ -61,9 +64,8 @@ export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise
       manualRefundTasks: { where: { completedAt: { not: null } }, orderBy: { id: "asc" }, select: { id: true, completedAt: true } },
     },
   });
-  const [confirmed] = await readConfirmingEvents(tx, bookingId);
-  // The newest, as the back-post reads what the cancellation kept from: never a settlement marker (#5289).
-  const cancelled = await tx.bookingEvent.findFirst({ where: { bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { occurredAt: true } });
+  const confirmed = await readConfirmingEvent(tx, bookingId);
+  const cancelled = await readCancellationEvent(tx, bookingId);
   const receipts = confirmed || !booking.payment ? [] : await readReceiptDates(tx, bookingId, booking.payment.id);
   return {
     charge: confirmed?.occurredAt ?? receipts[0]?.receivedAt ?? booking.createdAt,
@@ -103,11 +105,9 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
     orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
     select: { paymentIntentId: true, stripeCreatedAt: true },
   });
-  // One for $0.00 is a free confirmation, or account credit's that covered it all, and about no payment row (`paymentEventTime`'s rule).
-  const paid = (await readConfirmingEvents(tx, bookingId)).filter((event) => event.amountCents !== 0);
-  const { settledByTransactionId } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { settledByTransactionId: true } });
-  const reversals = await tx.bookingEvent.findMany({ where: { bookingId, type: "CANCELLED", reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON },
-    orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
+  const events = await tx.bookingEvent.findMany({ where: { bookingId }, orderBy: OLDEST_EVENT_FIRST, select: { type: true, occurredAt: true, amountCents: true, reason: true, snapshot: true } });
+  const { amountCents: paidCents, settledByTransactionId, manuallyMarkedPaidAt } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { amountCents: true, settledByTransactionId: true, manuallyMarkedPaidAt: true } });
+  const reversals = events.filter(isManualSettlementReversalEvent);
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } }, orderBy: { id: "asc" },
     select: { id: true, anchorId: true, kind: true, reversesLineId: true } });
   const bridged = await readBridgedLineIds(tx, lines.map((line) => line.id));
@@ -118,10 +118,17 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
   // The row the paid event is about: the one recorded as settling the booking, else the only first payment there is.
   const firstPayments = taken.filter((row) => row.kind === "PRIMARY");
   const settlerId = settledByTransactionId ?? (firstPayments.length === 1 ? firstPayments[0]!.id : null);
-  const lastReversal = reversals.at(-1)?.occurredAt;
-  /** The event that recorded the settler paid: after any payment taken back before it, and never before its own row. */
-  const settledOn = (row: (typeof rows)[number]) => (row.id !== settlerId ? undefined
-    : paid.find((event) => event.occurredAt.getTime() >= row.createdAt.getTime() - SAME_SETTLE_MS && (isReversed(row) || !lastReversal || event.occurredAt > lastReversal)));
+  /**
+   * The event that recorded the settler paid, by the booking page's own rule (`findPaymentTakenEvent`), and never one
+   * before its own row. A payment taken back had its event, and its hand-recorded stamp, until the reversal.
+   */
+  const settledOn = (row: (typeof rows)[number]) => {
+    if (row.id !== settlerId) return undefined;
+    const since = events.filter((event) => event.occurredAt.getTime() >= row.createdAt.getTime() - SAME_SETTLE_MS);
+    if (!isReversed(row)) return findPaymentTakenEvent(since, { amountCents: paidCents, manuallyMarkedPaidAt });
+    const back = since.findIndex(isManualSettlementReversalEvent);
+    return findPaymentTakenEvent(back < 0 ? since : since.slice(0, back), { amountCents: paidCents, manuallyMarkedPaidAt: row.createdAt });
+  };
   return taken.map((row) => {
     const own = linesOf(row);
     const takings = own.filter((line) => line.reversesLineId === null);

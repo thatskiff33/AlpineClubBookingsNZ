@@ -312,7 +312,7 @@ async function planHistoricChargeLines(
       const posted = plan.postings.reduce((sum, posting) => sum + ledgerLineAmountCents(posting), 0);
       return withFigure(
         cannotPost(booking.id, "CONFIRMATION_DOES_NOT_RECONCILE", `the night rows and promotion come to ${posted}, the final price is ${booking.finalPriceCents}`),
-        "Final price (ledger is what its nights and promotion add up to)", booking.finalPriceCents, posted,
+        "Final price (the second figure is what its nights and promotion add up to)", booking.finalPriceCents, posted,
       );
     }
     postings.push(...plan.postings);
@@ -386,7 +386,7 @@ async function planHistoricChargeLines(
       if ("refusal" in movement) {
         const outcome = cannotPost(booking.id, movement.refusal, movement.detail);
         return movement.lineCents === undefined ? outcome
-          : withFigure(outcome, `Price change of edit ${modification.id} (ledger is what its stored lines add up to)`, modification.priceDiffCents, movement.lineCents);
+          : withFigure(outcome, `Price change of edit ${modification.id} (the second figure is what its stored lines add up to)`, modification.priceDiffCents, movement.lineCents);
       }
       movementCents += movement.cents;
     }
@@ -417,7 +417,7 @@ async function planHistoricChargeLines(
       `edit(s) ${edits.map((modification) => modification.id).join(", ")}: ${plan.reason}${plan.plannedCents === undefined ? "" : ` (planned ${plan.plannedCents}, the edits moved ${movementCents + latest.changeFeeCents})`}`,
     );
     return plan.plannedCents === undefined ? refused
-      : withFigure(refused, "What the edits moved the price by (ledger is what the nights show)", movementCents + latest.changeFeeCents, plan.plannedCents);
+      : withFigure(refused, "What the edits moved the price by (the second figure is what the nights show)", movementCents + latest.changeFeeCents, plan.plannedCents);
   }
   const anchor = derived ? derived.edits[derived.edits.length - 1]!.id : null;
   if (derived && derived.postings.length > 0) {

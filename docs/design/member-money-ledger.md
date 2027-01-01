@@ -1136,7 +1136,16 @@ Each booking is one transaction, in this order:
    receipt and refund censuses, the application caps, the old ledger's card and
    bank money against the journal's, and what the app's records say is owed or
    kept against what the journal holds. Anything that differs leaves the whole
-   booking out.
+   booking out. Two findings are the live journal's own expected state, and pass
+   on a booking it already held: cash collected on a charge cut since, as far as
+   the cut goes, and a reservation whose card refund row is still open.
+
+A booking with no charge to post is "not a sale" only where nothing says it was
+one. A paid event, money received before any cancellation, or account credit a
+cancellation did not give back leaves it out instead: `DATE_UNKNOWN` where its
+cancellation has no day, else `SALE_WITHOUT_CHARGE`. The old ledger confirms a
+cancelled booking only from its cancellation's stored figures, so one cancelled
+before events were kept, or refunded in full first, has none.
 
 Two limits. An edit whose price is already inside the confirmation's nights has
 only its fee left to post, so a booking back-posted before its edit shows the

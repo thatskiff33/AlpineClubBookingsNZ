@@ -26,6 +26,7 @@ import { tableContentHashes } from "@/lib/__tests__/support/table-content-hashes
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import type { TrialOutcome } from "@/lib/member-money-back-post-report";
+import { formatCents } from "@/lib/utils";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -58,7 +59,7 @@ async function projection(db: Prisma.TransactionClient, bookingId: string) {
 /** Post one booking's history as the trial does, look inside before it is rolled back, and leave nothing. */
 async function look(bookingId: string) {
   const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
-  const context = { journal: await resolveBookingMoneyPostingContext(), currency: "NZD", acknowledgements: [], wholeHistory: true as const };
+  const context = { journal: await resolveBookingMoneyPostingContext(), currency: "NZD", acknowledgements: [], wholeHistory: true as const, money: (cents: number) => formatCents(cents, CLUB_FORMAT_TEST) };
   const seen: { outcome?: TrialOutcome; journal?: Awaited<ReturnType<typeof projection>> } = {};
   await prisma.$transaction(async (tx) => {
     seen.outcome = await trial.postBookingHistory(tx, bookingId, context);
@@ -75,9 +76,9 @@ async function paidByCard(name: string, cents = 20_000): Promise<string> {
   return id;
 }
 
-async function cancel(bookingId: string): Promise<void> {
+async function cancel(bookingId: string, refundMethod: "card" | "credit" = "card"): Promise<void> {
   const { cancelBooking } = await import("@/lib/booking-cancel");
-  expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+  expect((await cancelBooking(bookingId, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, refundMethod)).status).toBe(200);
 }
 
 /** A cancelled card booking whose $100.00 refund Stripe has made, recorded as the runner records it: the row marks the refund it sent. */
@@ -178,6 +179,59 @@ async function cancelledAndRefunded(name: string): Promise<string> {
       const again = await look(id);
       expect(again.outcome).toMatchObject({ kind: "ALREADY_POSTED", money: { chargeCents: 20_000, leftOwingCents: 0 } });
       expect(again.journal.days).toEqual(live.days);
+    }, 60_000);
+  });
+
+  describe("a booking the live journal holds in its own expected state", () => {
+    it("cash cancelled at 50%, the hand-back still open: collected $200.00 on a charge of $100.00, and nothing is wrong", async () => {
+      const id = named("live-open-hand-back");
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "INTERNET_BANKING" } });
+      const { markBookingPaymentManuallySettled } = await import("@/lib/payment-reconciliation");
+      await markBookingPaymentManuallySettled({ bookingId: id, actingAdminMemberId: NAMES.officerId, note: "cash", expectedAmountCents: 20_000, notifyMember: false, format: CLUB_FORMAT_TEST });
+      await cancel(id);
+      const expected = { money: { chargeCents: 10_000, receiptCents: 20_000, leftOwingCents: 0 }, notes: expect.arrayContaining([{ kind: "REFUND_STILL_OWED", cents: 10_000 }]) };
+      expect(await runOne(id)).toMatchObject({ kind: "ALREADY_POSTED", ...expected });
+      await stripAllLines(prisma, id);
+      expect(await runOne(id)).toMatchObject({ kind: "READY", ...expected });
+    }, 60_000);
+
+    it("a card payment cancelled to account credit, and one whose card refund is queued", async () => {
+      const credited = await paidByCard("live-to-credit");
+      await cancel(credited, "credit");
+      expect(await runOne(credited)).toMatchObject({ kind: "ALREADY_POSTED", money: { chargeCents: 10_000, receiptCents: 20_000, leftOwingCents: 0 } });
+      const queued = await paidByCard("live-queued");
+      await cancel(queued);
+      const reserved = await prisma.memberMoneyRefundReservation.count({ where: { attemptKey: { contains: (await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: queued } })).stripeKeyPrefix ?? "" }, release: null } });
+      expect(reserved, "the live cancel reserved the refund it queued").toBeGreaterThan(0);
+      expect(await runOne(queued)).toMatchObject({ kind: "ALREADY_POSTED", notes: [{ kind: "REFUND_STILL_OWED", cents: 10_000 }] });
+      // The row closed with no refund marked: the same reservation is now one nothing answers.
+      await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId: queued }, data: { status: "SUCCEEDED", succeededAt: new Date() } });
+      expect(await runOne(queued)).toMatchObject({ kind: "LEFT_OUT" });
+    }, 60_000);
+  });
+
+  describe("a sale the old ledger cannot confirm is never called one that was not", () => {
+    it.each(["still to send", "made"])("paid and cancelled before the app kept events, its old lines gone, its card refund %s: no day for it, and its dollars are in the total", async (refund) => {
+      const id = refund === "made" ? await cancelledAndRefunded("no-events-made") : await paidByCard("no-events-owed");
+      if (refund !== "made") await cancel(id);
+      await stripAllLines(prisma, id);
+      await prisma.bookingEvent.deleteMany({ where: { bookingId: id } });
+      const trialRun = await run([id]);
+      expect(trialRun.outcomes).toMatchObject([{ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", figures: { receivedCents: 20_000 } }]);
+      const { trialNeedsAttention, trialTotals } = await import("@/lib/member-money-back-post-report");
+      expect(trialNeedsAttention(trialRun)).toBe(true);
+      expect(trialTotals(trialRun.outcomes).leftOutMoney.receivedCents).toBe(20_000);
+    }, 60_000);
+
+    it("paid by card, refunded in full in Stripe, then cancelled, its old lines gone: a sale with no charge on record", async () => {
+      const id = await paidByCard("refunded-then-cancelled");
+      const capture = await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${id}-payment` }, select: { id: true } });
+      const { recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions");
+      await recordStripeRefundsAgainstTransaction({ paymentId: `${id}-payment`, paymentTransactionId: capture.id, store: prisma, refunds: [{ id: `re_${id}`, amount: 20_000, currency: "nzd", status: "succeeded", created: null }] });
+      await cancel(id);
+      expect(await prisma.bookingEvent.count({ where: { bookingId: id, type: "MEMBER_PAID" } })).toBe(1);
+      await stripAllLines(prisma, id);
+      expect(await runOne(id)).toMatchObject({ kind: "LEFT_OUT", reason: "SALE_WITHOUT_CHARGE", figures: { receivedCents: 20_000, refundedCents: 20_000 } });
     }, 60_000);
   });
 

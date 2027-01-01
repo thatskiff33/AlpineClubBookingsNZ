@@ -8,8 +8,8 @@
  * checked and rolled back in a transaction of its own, and nothing is sent to
  * Stripe, Xero or anyone's email.
  *
- * Exit status 2 when anything is left out, a paid group is waiting, or a sign-off
- * matches nothing any more.
+ * Exit status 2 when anything is left out, a paid group is waiting, money on a
+ * booking that is no sale does not balance, or a sign-off matches nothing any more.
  */
 import "dotenv/config";
 import { readFileSync } from "node:fs";
@@ -43,8 +43,10 @@ const USAGE = `Usage:
                   part that differs between two runs.
   --help, -h      Show this help.
 
-  Exit status: 0 nothing is left out; 2 a booking is left out or a group waits;
-  1 the run itself failed.`;
+  Exit status: 0 nothing needs a person; 2 a booking is left out, a group waits,
+  a booking that is no sale received and gave back different amounts, or a
+  sign-off in the --acknowledged file matches nothing any more; 1 the run itself
+  failed.`;
 
 type Options = { json: boolean; bookingIds: string[]; limit: number | null; acknowledged: string | null };
 

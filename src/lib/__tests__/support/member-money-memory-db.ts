@@ -51,7 +51,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4521 (M9): the events, edits and credit rows an old booking's history is dated and judged by.
   bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
   bookingModification: ["id", "bookingId", "createdAt"],
-  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId"],
+  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
   xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "role"],
 };
 
@@ -75,7 +75,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
   memberMoneyLine: { reversedBy: { model: "memberMoneyLine", many: false, local: "id", foreign: "originalLineId" }, applications: many("memberMoneyApplication", "sourceLineId"),
     journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
-  memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"),
+  memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"), sourceLine: one("memberMoneyLine", "sourceLineId"),
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).

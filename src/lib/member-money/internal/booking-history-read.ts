@@ -3,7 +3,7 @@ import { formatCentsPlain } from "../../utils";
 import { bookingsCreditRowsWhere } from "../../member-credit-booking-rows";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
-import { eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
+import { chargeLegsOf, eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { rowsJournaledByReversal } from "./credit-posting";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip } from "./refund-family";
@@ -77,6 +77,26 @@ export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Prom
     usedCents: unposted.reduce((sum, row) => sum + Math.max(0, -row.amountCents), 0),
     givenBackCents: unposted.reduce((sum, row) => sum + Math.max(0, row.amountCents), 0),
   };
+}
+
+/**
+ * How much of a charge collected above its amount its own cuts explain: a collection never takes more than the charge
+ * then stood at, so an excess is right only as far as the charge came down after the last one. $200.00 collected,
+ * then cancelled keeping $100.00: $100.00. The live journal holds such a booking until its refund goes out
+ * (`docs/MAINTENANCE.md`, `OVER_COLLECTED`).
+ */
+export async function readChargeCutSinceCollectedCents(tx: Db, bookingId: string): Promise<number> {
+  const at = { journal: { select: { event: { select: { recordedAt: true } } } } } as const;
+  const collected = await tx.memberMoneyApplication.findMany({ where: { reversesApplicationId: null, obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: at });
+  if (collected.length === 0) return 0;
+  const last = Math.max(...collected.map(({ journal }) => journal.event.recordedAt.getTime()));
+  const legs = await tx.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]), select: { journalId: true, side: true, amountCents: true, grossCents: true, ...at } });
+  const centsOf = (leg: (typeof legs)[number]) => (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents);
+  const movedAfter = legs.filter(({ journal }) => journal.event.recordedAt.getTime() > last).reduce((sum, leg) => sum + centsOf(leg), 0);
+  // Recorded in the same instant, which came first is not known: only a journal that cut the charge can be the later one.
+  const sameInstant = new Map<string, number>();
+  for (const leg of legs.filter(({ journal }) => journal.event.recordedAt.getTime() === last)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
+  return Math.max(0, -(movedAfter + [...sameInstant.values()].reduce((sum, cents) => sum + Math.min(0, cents), 0)));
 }
 
 /** Which of these old ledger lines a journal batch already holds. */

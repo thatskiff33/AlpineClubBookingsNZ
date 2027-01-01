@@ -44,6 +44,7 @@ import { BackPostRollback, cannotPost, errorMessage, figure, isLockTimeout } fro
 import { acknowledgementName, type BackPostDisagreement } from "@/lib/booking-ledger-back-post-report";
 import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
+import { bookingHasConfirmationLines } from "@/lib/booking-ledger-read";
 import { evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -54,22 +55,27 @@ import {
   readBookingJournalPosition,
   readBookingUnpostedCredit,
   resolveBookingMoneyPostingContext,
+  readChargeCutSinceCollectedCents,
   runDeferredJournalChecks,
+  stripeKeyOfReservation,
   type BookingJournalPosition,
 } from "@/lib/member-money/doors";
+import { formatCents } from "@/lib/utils";
 import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/member-money-back-post-dates";
-import { postMoneyBackHistory, readRecordsNotInJournal } from "@/lib/member-money-back-post-refunds";
+import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
+import { postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { grossCapturedCents, isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
-import type { MemberMoneyTrial, TrialBookingFigures, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
+import type { MemberMoneyTrial, TrialBookingFigures, TrialGap, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
 type Tx = Prisma.TransactionClient;
 
 /** Between two bookings, so whatever waits on the club-wide key gets a turn. */
 export const TRIAL_PAUSE_MS = 250;
 
-/** What every booking of a run is posted with: the booking-ledger back-post's own context, its whole-history option on. */
-export type TrialContext = BackPostRunContext & { wholeHistory: true };
+/** What every booking of a run is posted with: the booking-ledger back-post's own context, its whole-history option on, and how an amount is said. */
+export type TrialContext = BackPostRunContext & { wholeHistory: true; money: (cents: number) => string };
 
 /** Ends a booking's transaction with its outcome. Thrown for every booking, ready or not: this is the rollback. */
 class TrialRollback extends Error {
@@ -79,7 +85,7 @@ class TrialRollback extends Error {
   }
 }
 
-const leftOut = (bookingId: string, reason: TrialRefusal, detail: string, figures: TrialBookingFigures | null, gaps: BackPostDisagreement[] = []): TrialLeftOut =>
+const leftOut = (bookingId: string, reason: TrialRefusal, detail: string, figures: TrialBookingFigures | null, gaps: TrialGap[] = []): TrialLeftOut =>
   ({ kind: "LEFT_OUT", bookingId, reason, detail, gaps, figures });
 
 // ---------------------------------------------------------------------------
@@ -131,7 +137,7 @@ async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detai
       ...(asked.length > 0 ? [`voided Xero note(s) ${named(asked)} suggest money was paid back by bank. Did that transfer happen?`] : []),
       ...(waiting.length > 0 ? [`the app's nightly check has not finished with voided Xero note(s) ${named(waiting)}: run this again on a newer copy once the live site has`] : []),
     ].join("; "),
-    gaps: open.flatMap((note) => (note.cents === null ? [] : [figure(`Refund on voided note ${note.noteId} (found is what is proved)`, note.cents, 0)])),
+    gaps: open.flatMap((note) => (note.cents === null ? [] : [figure(`Refund on voided note ${note.noteId} (the second figure is what is proved)`, note.cents, 0)])),
   };
 }
 
@@ -149,16 +155,32 @@ async function readOldLedgerCash(tx: Tx, bookingId: string) {
   };
 }
 
-type Judgement = { kind: "passes"; money: TrialMoney; notes: TrialNote[] } | { kind: "fails"; detail: string; gaps: BackPostDisagreement[] };
+type Judgement = { kind: "passes"; money: TrialMoney; notes: TrialNote[] } | { kind: "fails"; detail: string; gaps: TrialGap[] };
+
+const ledgerFigure = (identity: string, heldCents: number, foundCents: number): TrialGap => ({ ...figure(identity, heldCents, foundCents), holder: "ledger" });
+
+/**
+ * How much of a census finding is the live journal's own expected state (`docs/MAINTENANCE.md`), asked only of a booking
+ * the journal already held. Two are, and no other: cash collected on a charge cut since, as far as the cut goes, and a
+ * reservation for a card refund whose row is still open.
+ */
+async function expectedOfLiveJournal(tx: Tx, bookingId: string, paymentId: string): Promise<(finding: { kind: string; identity: string; cents: number }) => number> {
+  const cutCents = await readChargeCutSinceCollectedCents(tx, bookingId);
+  const stillToSend = await readRefundKeysStillToSend(tx, paymentId);
+  return ({ kind, identity, cents }) => (kind === "OVER_COLLECTED" ? Math.min(cents, cutCents)
+    : kind === "STRANDED_RESERVATION" && stillToSend.has(stripeKeyOfReservation(identity)) ? cents : 0);
+}
 
 /**
  * Whether the journal, as this transaction leaves it, is right for the booking.
  * Two things pass as notes: a refund no stored row names a debt for, and cash
- * left uncollected for account credit still to come. Anything else fails.
+ * left uncollected for account credit still to come. For a booking the journal
+ * already held (`wasHeld`), so does what `expectedOfLiveJournal` names. Anything
+ * else fails.
  * `said` is what the posting itself has to say: days and accounts no record proves.
  */
-async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, paymentId: string | null, position: BookingJournalPosition, said: { dayNotProvedCents: number; byHandCents: number }): Promise<Judgement> {
-  const gaps: BackPostDisagreement[] = [];
+async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, paymentId: string | null, position: BookingJournalPosition, said: { dayNotProvedCents: number; byHandCents: number }, wasHeld: boolean): Promise<Judgement> {
+  const gaps: TrialGap[] = [];
   const problems: string[] = position.capProblems.map((problem) => `cap broken, ${problem}`);
   const row = (await readBookingLedgerCensusRow(tx, bookingId, { handBacks: true }))!;
   const evaluation = evaluateWithJournal(row);
@@ -169,26 +191,31 @@ async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, pa
     problems.push(judged.detail, ...evaluation.integrity.map((finding) => finding.kind), ...census.coverage);
   }
   const cash = await readOldLedgerCash(tx, bookingId);
-  if (cash.cardCents !== position.cardCents) gaps.push(figure("Card money (expected is the old ledger, found is the journal)", cash.cardCents, position.cardCents));
-  if (cash.bankAndCashCents !== position.bankAndCashCents) gaps.push(figure("Bank and cash money (expected is the old ledger, found is the journal)", cash.bankAndCashCents, position.bankAndCashCents));
+  if (cash.cardCents !== position.cardCents) gaps.push(ledgerFigure("Card money", cash.cardCents, position.cardCents));
+  if (cash.bankAndCashCents !== position.bankAndCashCents) gaps.push(ledgerFigure("Bank and cash money", cash.bankAndCashCents, position.bankAndCashCents));
 
   const credit = await readBookingUnpostedCredit(tx, bookingId);
   const notes: TrialNote[] = [];
   let unappliedCents = position.unappliedHandBackCents;
   if (paymentId !== null) {
     gaps.push(...await readRecordsNotInJournal(tx, { bookingId, paymentId }, row.handBacks));
+    const expected = wasHeld ? await expectedOfLiveJournal(tx, bookingId, paymentId) : () => 0;
+    const unexplained = (finding: { kind: string; identity: string; cents: number }) => {
+      const explainedCents = expected(finding);
+      if (finding.cents !== 0 && explainedCents === finding.cents) return;
+      problems.push(`${finding.kind} (${finding.identity})`);
+      gaps.push(ledgerFigure(`${finding.kind} (the second figure is what is explained)`, finding.cents, explainedCents));
+    };
     for (const finding of await readBookingReceiptCensus(tx, paymentId)) {
       if (finding.kind === "UNAPPLIED_RECEIPT_ON_OPEN_CHARGE" && credit.rows > 0) continue;
-      problems.push(`${finding.kind} (${finding.identity})`);
-      gaps.push(figure(`${finding.kind} (found is what is explained)`, finding.cents, 0));
+      unexplained(finding);
     }
     for (const finding of await readBookingRefundCensus(tx, paymentId)) {
       if (finding.kind === "UNAPPLIED_CARD_REFUND" || finding.kind === "RESERVATION_SKIPPED_NO_RECEIPT") {
         unappliedCents += finding.cents;
         continue;
       }
-      problems.push(`${finding.kind} (${finding.identity})`);
-      gaps.push(figure(`${finding.kind} (found is what is explained)`, finding.cents, 0));
+      unexplained(finding);
     }
   }
   if (gaps.length > 0 || problems.length > 0) {
@@ -214,12 +241,14 @@ async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, pa
 // ---------------------------------------------------------------------------
 
 async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: string | null; awaitingCents: number; figures: TrialBookingFigures }> {
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true } } } });
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true, transactions: { select: { status: true, amountCents: true } } } } } });
   const { payment } = booking;
+  // A payment from before its rows were kept has only its own total to say what it took.
+  const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedTransactionStatus(payment.status) ? payment.amountCents : 0;
   // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
   const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED" && booking.status !== "BUMPED";
   return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
-    figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, refundedCents: payment?.refundedAmountCents ?? 0 } };
+    figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, receivedCents, refundedCents: payment?.refundedAmountCents ?? 0 } };
 }
 
 /**
@@ -259,17 +288,21 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
   const { paymentId, awaitingCents, figures } = await readFigures(tx, bookingId);
   const known = await readFreshNames(tx, bookingId);
   const before = await readBookingJournalPosition(tx, bookingId);
+  const say = (words: string) => amountsInDollars(words, context.money);
   let gone: BookingLedgerAcknowledgement[];
   try {
     const charged = await backPostBooking(tx, bookingId, context);
-    if (charged.kind === "CANNOT_POST") return leftOut(bookingId, charged.reason, charged.detail, figures, charged.disagreements);
+    if (charged.kind === "CANNOT_POST") return leftOut(bookingId, charged.reason, say(charged.detail), figures, charged.disagreements);
     gone = charged.acknowledgementsGone;
   } catch (error) {
     if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
     if (!(error instanceof BackPostRollback) || error.outcome.kind !== "CANNOT_POST") throw error;
     const { reason, detail, integrity, coverage, disagreements, staleAcknowledgements } = error.outcome;
-    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => figure(`${acknowledgementName(entry)} difference (expected is what was signed off)`, entry.cents, cents)));
-    return inLastingNames(tx, bookingId, known, leftOut(bookingId, reason, [detail, ...coverage, ...integrity].join("; "), figures, [...(error.figure ? [error.figure] : []), ...disagreements, ...signedOff]));
+    // A cancelled sale the old ledger never confirmed: what is missing is its day or its charge, and the differences follow from that.
+    const sale = reason === "CENSUS_WOULD_NOT_PASS" && !(await bookingHasConfirmationLines(tx, bookingId)) ? await readSaleWithoutCharge(tx, bookingId, paymentId) : null;
+    if (sale) return inLastingNames(tx, bookingId, known, leftOut(bookingId, sale.reason, sale.detail, figures, disagreements));
+    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => figure(`${acknowledgementName(entry)} difference (the first figure is what was signed off)`, entry.cents, cents)));
+    return inLastingNames(tx, bookingId, known, leftOut(bookingId, reason, say([detail, ...coverage, ...integrity].join("; ")), figures, [...(error.figure ? [error.figure] : []), ...disagreements, ...signedOff]));
   }
 
   let said = { dayNotProvedCents: 0, byHandCents: 0 };
@@ -296,15 +329,24 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
 
   const position = await readBookingJournalPosition(tx, bookingId);
   if (!position.inJournal) {
+    const sale = await readSaleWithoutCharge(tx, bookingId, paymentId);
+    if (sale) return leftOut(bookingId, sale.reason, sale.detail, figures);
     const cash = await readOldLedgerCash(tx, bookingId);
     return { kind: "NOT_A_SALE", bookingId, receivedCents: cash.receiptCents, givenBackCents: cash.cardRefundCents + cash.handBackCents, awaitingCents, acknowledgementsGone: gone };
   }
-  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position, said);
+  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position, said, before.inJournal);
   if (judgement.kind === "fails") {
     return inLastingNames(tx, bookingId, known, leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", judgement.detail, figures, judgement.gaps));
   }
   return { kind: position.journals > before.journals ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone: gone };
 }
+
+/**
+ * The old back-post's words with each amount in dollars: it writes raw cents, and its own report stays as it is. An
+ * amount is a whole number standing alone, so a date, an id, a posting key and an issue number are left as they are.
+ */
+export const amountsInDollars = (words: string, money: (cents: number) => string) =>
+  words.replace(/(?<![\w$#.:|/-])-?\d+(?![\w:|/-]|\.\d)/g, (cents) => money(Number(cents)));
 
 const isJournalRefusal = (error: unknown) =>
   error instanceof MemberMoneyPlanError || error instanceof MemberMoneyReservationRefused || error instanceof MemberMoneyPostingConflictError;
@@ -375,7 +417,8 @@ export async function runMemberMoneyTrial(args: {
   const acknowledgements = args.acknowledgements ?? [];
   const journal = await resolveBookingMoneyPostingContext();
   if (isBookingJournalInactive(journal)) throw new Error(`The trial has nothing to try: ${journal.detail}`);
-  const context: TrialContext = { journal, currency: (await getClubFormat()).currencyCode, acknowledgements, wholeHistory: true };
+  const format = await getClubFormat();
+  const context: TrialContext = { journal, currency: format.currencyCode, acknowledgements, wholeHistory: true, money: (cents) => formatCents(cents, format) };
   const groups = await readPaidGroups(args.client);
   const outcomes: TrialOutcome[] = [];
   const locks: TrialLock[] = [];

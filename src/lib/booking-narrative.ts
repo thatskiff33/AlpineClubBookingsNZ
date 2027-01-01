@@ -272,9 +272,13 @@ export function paymentEventTime(
   events: readonly NarrativeEvent[],
   paymentTaken: NarrativePaymentTaken,
 ): Date | null {
-  const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
+  return findPaymentTakenEvent(events, paymentTaken)?.occurredAt ?? null;
+}
+
+/** The event `paymentEventTime` reads the day from: the one rule, which the member-money trial dates a receipt by too (#4521). */
+export function findPaymentTakenEvent(events: readonly NarrativeEvent[], paymentTaken: NarrativePaymentTaken): NarrativeEvent | undefined {
+  return findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
     ?? standingPaymentEvents(events, paymentTaken).find((event) => event.amountCents === null);
-  return paid?.occurredAt ?? null;
 }
 
 function sortedByOccurredAt(events: NarrativeEvent[]): NarrativeEvent[] {

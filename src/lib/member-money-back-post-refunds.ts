@@ -26,7 +26,7 @@ import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-cen
 import { handBackKey } from "@/lib/booking-ledger-posting-keys";
 import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
-import { postsHandBackDebt } from "@/lib/manual-refund-task-hand-back-population";
+import { handBackWithdrawal, postsHandBackDebt } from "@/lib/manual-refund-task-hand-back-population";
 import { closeKeysOf, isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
 import { memberMoneyEventKeys, reconcileMadeRefundReservations } from "@/lib/member-money";
 import {
@@ -225,8 +225,8 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
       if (dismissed && task.dismissalOutcome === "CLUB_KEEPS" && !concession && task.completedByMemberId) {
         await postHandBackCloseOut(tx, on(completedAt(task, "hand-back")), { bookingId, taskId: task.id, paymentId: input.paymentId, amountCents, actorMemberId: task.completedByMemberId });
       } else if (dismissed || asCredit) {
-        await withdrawRefundObligation(tx, on(completedAt(task, "hand-back")), { bookingId, scope: "hand-back", id: task.id, actorMemberId: task.completedByMemberId,
-          reason: asCredit ? "Hand-back given as account credit instead" : "Hand-back dismissed: nothing is owed", senderKeyPrefix: `hand-back-dismiss:${task.id}` });
+        await withdrawRefundObligation(tx, on(completedAt(task, "hand-back")), { bookingId, actorMemberId: task.completedByMemberId,
+          ...handBackWithdrawal(task.id, asCredit ? "given-as-credit" : task.dismissalOutcome === "RAISED_IN_ERROR" ? "raised-in-error" : concession && task.dismissalOutcome === "CLUB_KEEPS" ? "declined-appeal" : "no-reason-kept") });
       }
     }
     if (task.status === "COMPLETED" && !asCredit) await pay(completedAt(task, "hand-back"));
@@ -258,6 +258,16 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
 }
 
 /**
+ * The Stripe key of each part of a card refund that is still to send: its row is open, and no refund is marked on it. A
+ * reservation under one of these is a refund in hand, as the live site holds it, not one left behind.
+ */
+export async function readRefundKeysStillToSend(tx: Tx, paymentId: string): Promise<Set<string>> {
+  const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT });
+  return new Set(rows.filter((row) => isOpenCardRefundOperationStatus(row.status))
+    .flatMap((row) => recoveryRowSlices(row).slices.flatMap(({ slice, attemptKey }) => (slice.madeRefundId ? [] : [attemptKey]))));
+}
+
+/**
  * WHAT THE APP'S RECORDS SAY AND THE JOURNAL, WITH ALL OF THIS POSTED, DOES NOT. The refund censuses compare only the
  * debts the journal holds, so one it never took on is on neither side of them and agrees at nothing. Each is a gap:
  *
@@ -275,7 +285,7 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
 export async function readRecordsNotInJournal(tx: Tx, input: { bookingId: string; paymentId: string }, held: BookingLedgerCensusRow["handBacks"]): Promise<BackPostDisagreement[]> {
   const { rows, closes, tasks } = await readMoneyBackRecords(tx, input);
   const gaps: BackPostDisagreement[] = [];
-  const missing = (what: string, cents: number) => { if (cents > 0) gaps.push(figure(`${what} (found is the journal)`, cents, 0)); };
+  const missing = (what: string, cents: number) => { if (cents > 0) gaps.push(figure(what, cents, 0)); };
   for (const row of rows.filter((each) => isOwedCardRefundOperation(each) && isOpenCardRefundOperationStatus(each.status))) {
     if (!held?.journalCardRefundKeys.has(row.idempotencyKey)) missing(`Card refund still to send on row ${row.id}`, cardRefundOperationUnmadeCents(row));
   }
