@@ -168,6 +168,23 @@ describe("one payment for the whole group", () => {
     expect(t.receipts()).toEqual([]);
   });
 
+  it("MUTATION: the database's own checks run once, after the last posting of every joiner, and what they refuse leaves the group out", async () => {
+    const t = paidGroup().join("ana", 4_500).join("ben", 4_500).owed("ben", 2_250, LATER);
+    const writesAtCheck: number[] = [];
+    let refusal: Error | null = null;
+    const tx = { ...t.db.tx, $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      if (sql.join("") !== "SET CONSTRAINTS ALL IMMEDIATE") return t.db.tx.$executeRaw(sql, ...values);
+      writesAtCheck.push(t.db.writes.length);
+      if (refusal) throw refusal;
+      return 0;
+    } } as Prisma.TransactionClient;
+    expect(await postGroupHistory(tx, SETTLEMENT, context)).toMatchObject({ kind: "GROUP_READY" });
+    expect(writesAtCheck).toEqual([t.db.writes.length]);
+    refusal = new Error("the journal does not balance");
+    expect(await postGroupHistory(tx, SETTLEMENT, context)).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "JOURNAL_REFUSED", joiner: null,
+      detail: "the database's own money checks refuse it at the final save: the journal does not balance" });
+  });
+
   it("no stored paid day, shares that do not add up, and a payment with no joiner left are each left out", async () => {
     const undated = paidGroup().join("ana", 4_500);
     undated.settlement.paidAt = null;
