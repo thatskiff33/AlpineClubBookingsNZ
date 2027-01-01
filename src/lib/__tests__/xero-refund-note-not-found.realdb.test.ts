@@ -70,6 +70,8 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => {
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
   recordXeroApiUsage: async () => undefined,
+  // The suites before this one on the shard's database share its Xero day, and can use up the app's share of it (ALP-1461).
+  xeroDailyBudgetAllowsDeferrableCall: async () => true,
 }));
 vi.mock("@/lib/xero-organisation", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-organisation")),
