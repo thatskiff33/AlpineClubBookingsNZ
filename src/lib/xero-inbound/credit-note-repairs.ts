@@ -198,7 +198,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
   // #5466: and the note's owner in that same reading (`syncedNoteOwner`): an edit's note its reading finds anchored counts
   // from the links, any other note is left out of them and added here. With no payment (only an anchor's spills to
   // follow), nothing is read.
-  const notePaymentIds = [...new Set([...paymentIds, ...directPaymentIds])];
+  const notePaymentIds = [...new Set([...paymentIds, ...directPaymentIds])]; // #5466, #5711: the direct payments too, on a retry that leaves them out
   const [{ totals: linkedRefundedCentsByPaymentId, syncedNoteOwner: currentNoteOwner }, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
     payments.length === 0 ? { totals: new Map<string, LinkedRefundedTotal>(), syncedNoteOwner: undefined } : decideLinkedRefundedTotalsOfSync(prisma, payments, { syncedCreditNoteId: input.creditNoteId }),
     input.creditNoteId === null || payments.length === 0 ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, notePaymentIds, prisma),
