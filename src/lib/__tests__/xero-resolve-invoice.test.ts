@@ -22,6 +22,7 @@ const m = vi.hoisted(() => ({
     $transaction: vi.fn(),
   },
   getInvoices: vi.fn(),
+  getInvoice: vi.fn(),
   order: [] as string[],
   owner: vi.fn(),
   enqueueRetry: vi.fn(),
@@ -44,7 +45,7 @@ const m = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-client")),
-  getAuthenticatedXeroClient: async () => ({ xero: { accountingApi: { getInvoices: m.getInvoices } }, tenantId: "tenant" }),
+  getAuthenticatedXeroClient: async () => ({ xero: { accountingApi: { getInvoices: m.getInvoices, getInvoice: m.getInvoice } }, tenantId: "tenant" }),
   callXeroApi: async (call: () => Promise<unknown>) => call(),
 }));
 vi.mock("@/lib/bank-refund-void-answer", () => ({ readPaymentHandMadeNoteExpectation: m.owner, bookingOwnerXeroContactId: (booking: { member?: { xeroContactId: string | null } }) => booking.member?.xeroContactId ?? null }));
@@ -66,14 +67,14 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOrigina
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { namesItsInvoice, requestNamingInvoice, wasNonReplayable } from "@/lib/xero-booking-invoice-mark";
-import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
+import { namesItsInvoice, requestNamingInvoice, requestWithOfficerCheck, wasNonReplayable } from "@/lib/xero-booking-invoice-mark";
+import { readNamedBookingInvoice, readNamedInvoiceFromXero } from "@/lib/xero-named-invoice";
 import { answerInvoiceResolve, resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
 import {
   RESOLVE_BOOKING_INVOICE_NONE_MESSAGE, RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, RESOLVE_BOOKING_INVOICE_NOT_OWED_SAY_SO_MESSAGE, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES,
   RESOLVE_INVOICE_ONE_ANSWER_MESSAGE, RESOLVE_EXTRA_INVOICE_OTHER_WAY_MESSAGE, RESOLVE_INVOICE_BUSY_MESSAGE, RESOLVE_INVOICE_CHANGED_MESSAGE,
   RESOLVE_INVOICE_NOT_ASKED_MESSAGE, RESOLVE_INVOICE_NO_REQUEST_MESSAGE, bookingInvoiceAlreadyLinkedMessage, bookingInvoiceAlreadyNamedMessage,
-  bookingInvoiceBeingLinkedMessage, bookingInvoiceLinkWaitsMessage, extraInvoiceLinkedMessage, extraInvoiceLinkedUnreadMessage, invoiceUsedElsewhereMessage,
+  bookingInvoiceBeingLinkedMessage, bookingInvoiceIsAnotherMessage, bookingInvoiceLinkWaitsMessage, extraInvoiceLinkedMessage, extraInvoiceLinkedUnreadMessage, invoiceUsedElsewhereMessage,
 } from "@/lib/xero-resolve-invoice-copy";
 
 /** The stored request of a row an officer named an invoice on. */
@@ -244,6 +245,37 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
     expect(wasNonReplayable(claimOf().data.requestPayload)).toBe(true);
   });
 
+  describe("one that is non-replayable and names its invoice", () => {
+    const named = (number: string | null = "INV-0007") => use(row({ replayable: false, xeroObjectId: "inv-known", xeroObjectNumber: number, requestPayload: requestNamingInvoice(REQUEST, "app") as never }));
+    /** Xero's answer for the known invoice, read by its id. */
+    const knownIs = (status: string) => m.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv-known", status, total: 200 }] } });
+
+    it("MUTATION: takes that one's number, and refuses another's while it stands", async () => {
+      knownIs("AUTHORISED");
+      inXero(found({ invoiceID: "inv-known", invoiceNumber: "INV-0007" }));
+      expect(await answer(named(), { invoiceNumber: "INV-0007" })).toMatchObject({ metadata: { invoiceId: "inv-known" } });
+      m.prisma.xeroSyncOperation.updateMany.mockClear();
+      inXero(found());
+      for (const number of ["INV-0007", null]) expect(await answer(named(number), { invoiceNumber: "INV-0042" })).toEqual(refused(409, bookingInvoiceIsAnotherMessage(number)));
+      expect(m.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: takes another's once it is voided, for what the booking is worth now", async () => {
+      knownIs("VOIDED");
+      m.worth.mockResolvedValue({ booking: { finalPriceCents: 24_000, payment: { changeFeeCents: 0 } }, markedModificationIdsAtBuild: [] });
+      inXero(found({ total: 240 }));
+      expect(await answer(named(), { invoiceNumber: "INV-0042" })).toMatchObject({ metadata: { invoiceId: "inv-1", amountCents: 24_000 } });
+    });
+
+    it("records nothing where Xero cannot be asked about it, or the booking has gone", async () => {
+      m.getInvoice.mockRejectedValue(new Error("Xero down"));
+      expect(await answer(named(), { invoiceNumber: "INV-0042" })).toEqual(refused(409, /Xero/));
+      nothingWritten();
+      m.worth.mockResolvedValue({ booking: null, markedModificationIdsAtBuild: [] });
+      expect(await answer(refusedRow(), { invoiceNumber: "INV-0042" })).toEqual(refused(409, RESOLVE_INVOICE_CHANGED_MESSAGE));
+    });
+  });
+
   it("MUTATION: a copy queued while Xero was read refuses the number under the lock", async () => {
     use(refusedRow());
     m.liveCopy.mockResolvedValue({ id: "copy" });
@@ -281,6 +313,18 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
     expect(await answer(operation, offered)).toEqual(refused(status, message));
     expect(m.claimMark).not.toHaveBeenCalled();
     nothingWritten();
+  });
+});
+
+describe("a named invoice voided before its link (ALP-1295)", () => {
+  it.each([[true, /marked non-replayable, so the app makes no other/, { replayable: false }], [false, /Press Retry in background/, {}]] as const)("MUTATION: non-replayable before it was named: %s", async (nonReplayable, says, restored) => {
+    const requestPayload = requestPayloadNamingInvoice(requestWithOfficerCheck(QUEUED, { checkedCents: 20_000, nonReplayable }));
+    m.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ requestPayload });
+    const xero = { accountingApi: { getInvoice: async () => ({ body: { invoices: [{ invoiceID: "inv-1", status: "VOIDED" }] } }) } } as never;
+    const named = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, checkedCents: 20_000, markedModificationIdsAtBuild: [] } as const;
+    await expect(readNamedInvoiceFromXero(named, "booking_1", { xero, tenantId: "tenant" })).rejects.toThrow(says);
+    const { data } = m.prisma.xeroSyncOperation.updateMany.mock.calls[0]![0];
+    expect(data).toEqual({ ...restored, xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null, requestPayload: QUEUED });
   });
 });
 

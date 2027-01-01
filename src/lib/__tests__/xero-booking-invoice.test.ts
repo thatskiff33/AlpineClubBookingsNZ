@@ -1719,6 +1719,14 @@ describe("createXeroInvoiceForBooking", () => {
         await expect(run()).resolves.toBe("inv_1");
         expect(queuePrimaryInvoiceWorthGap).toHaveBeenCalledWith(expect.objectContaining({ atLink: expect.objectContaining({ worth: expect.objectContaining({ markedModificationIdsAtBuild: ["mod_before"] }) }) }));
       });
+
+      it("MUTATION: one made by hand bills its total, from the worth it was checked against, whatever its lines or the app's own add up to (ALP-1295)", async () => {
+        mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
+        namedInvoice({ amountPaid: 0, amountDue: 115, total: 115, payments: [], lineItems: [{ quantity: 1, unitAmount: 100 }] }, { namedInvoiceCheckedCents: 11_500 });
+        mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 100 }] } });
+        await expect(run()).resolves.toBe("inv_1");
+        expect(queuePrimaryInvoiceWorthGap).toHaveBeenCalledWith(expect.objectContaining({ atLink: expect.objectContaining({ billedTotalCents: 11_500, worth: expect.objectContaining({ atBuildCents: 11_500, builtTotalCents: 11_500 }) }) }));
+      });
     });
 
     describe("a booking cancelled before, or while, its invoice is raised (ALP-1294, `INV-PAY-194`)", () => {
