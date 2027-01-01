@@ -1,4 +1,5 @@
 import { bookingOwner } from "@/lib/booking-owner";
+import { isSplitGuestChild, isSplitGuestHalf } from "@/lib/split-guest-children";
 import { MEMBER_BOOKING_LIST_ORDER, memberVisibleBookingWhere } from "@/lib/member-self-read";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -83,8 +84,7 @@ export default async function MyBookingsPage() {
         nightAdjustments: BOOKING_MONEY_RECONCILIATION_SELECT.nightAdjustments,
         // #796 discriminator: a group joiner also links to its organiser via
         // parentBookingId, so the list needs the join row to tell it apart from a
-        // genuine #738 split child. Mirrors [id]/page.tsx's nonMemberGuestChildren
-        // filter (`hasNonMembers && !groupBookingJoin`).
+        // genuine #738 split child (`isSplitGuestHalf`).
         groupBookingJoin: { select: { id: true } },
         // INV-CAP-039: the row's own lodge, for `bookingListLodgeLabel` below.
         lodge: BOOKING_LIST_LODGE_SELECT,
@@ -99,8 +99,11 @@ export default async function MyBookingsPage() {
 
   // Split-booking grouping (#738): a mixed party is a member booking plus a
   // linked provisional non-member booking. Label both so a family reads as one.
+  // ALP-1372: only while those guests are provisional, and never for a group
+  // joiner's booking, which the organiser sees here when they are a guest on it.
   const memberBookingIdsWithLinkedGuests = new Set(
     bookings
+      .filter(isSplitGuestChild)
       .map((booking) => booking.parentBookingId)
       .filter((id): id is string => Boolean(id)),
   );
@@ -116,13 +119,9 @@ export default async function MyBookingsPage() {
     );
     // #1975/#796: only a genuine #738 split child (a provisional non-member
     // booking) is nestable. A group joiner also carries parentBookingId but is
-    // presented by the organiser group card, not nested here. Mirror the detail
-    // page's discriminator exactly ([id]/page.tsx nonMemberGuestChildren:
-    // `hasNonMembers && !groupBookingJoin`).
-    const isNestableSplitChild =
-      Boolean(booking.parentBookingId) &&
-      booking.hasNonMembers &&
-      !booking.groupBookingJoin;
+    // presented by the organiser group card, not nested here. The detail page's
+    // "Your non-member guests" section lists by the same rule.
+    const isNestableSplitChild = isSplitGuestHalf(booking);
     return {
       id: booking.id,
       checkIn: booking.checkIn.toISOString(),
@@ -149,7 +148,9 @@ export default async function MyBookingsPage() {
         bookingOwner(booking).memberId !== session.user.id
           ? "guest-linked"
           : isNestableSplitChild
-            ? "provisional-child"
+            ? isSplitGuestChild(booking)
+              ? "provisional-child"
+              : "split-child"
             : memberBookingIdsWithLinkedGuests.has(booking.id)
               ? "linked-parent"
               : null,

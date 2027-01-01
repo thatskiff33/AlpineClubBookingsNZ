@@ -258,7 +258,8 @@ link the recipient cannot use.
 
 A provisional non-member guest created by a Members First split appears as an
 **indented sub-row nested inside its parent member booking** — one card carrying
-both the parent's and the guest's own status badges. Open the booking to see a
+both the parent's and the guest's own status badges. They stay together once the
+guest is confirmed and paid for, and are no longer called provisional. Open the booking to see a
 **Your non-member guests** section listing each guest, their status, dates,
 count, and amount. Your dashboard's **Next Stay** card also shows a "how full for
 your dates" occupancy meter.
