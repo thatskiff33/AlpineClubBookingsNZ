@@ -10,5 +10,9 @@
   owed. A joiner the later payment paid for is not affected. An appeal approved
   before this release is not changed.
 
+  A change that lowers such a joiner's price follows the same rule. If their own
+  payment has nothing left to return, the change is refused instead of taking the
+  money from the later payment.
+
   The officers' email about an unexpected card payment now also says where the
   joiner's card refund stands after the organiser has paid again by bank transfer.

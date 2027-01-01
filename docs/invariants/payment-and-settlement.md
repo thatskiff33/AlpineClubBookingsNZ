@@ -5868,8 +5868,8 @@ A booking cancelled before invoicing (ALP-1294):
   moved. A bank close is not capped here, or a debt the send refuses would have no
   way out.
 - **The settlement's status follows its current payment only.**
-- **An earlier joiner's appeal cap and cancel basis read that payment too**
+- **An earlier joiner's appeal, cancel and edit refunds come out of it too**
   (`findEarlierCardPaymentOfChild`): their oldest refund debt names it. Unproven
-  by 1 or 2, the cap is $0.00; Stripe is not asked.
+  by 1 or 2, nothing is refunded; Stripe is not asked.
 - Proven by `organiser-child-refund-source.test.ts`, `organiser-card-appeal-ceiling.test.ts`,
   `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.

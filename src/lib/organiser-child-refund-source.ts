@@ -3,7 +3,7 @@
  * names it, and the settlement's own pointer cannot prove it: a group refunded in full can be paid again, and the
  * pointer then names the later payment while Stripe can still fail a refund out of the earlier one. The send, its
  * record and the "Paid another way" close all ask here, so a refund always comes out of its own payment. So do the
- * appeal cap and the cancel basis, for the payment an earlier joiner was paid by (ALP-1433).
+ * appeal cap, the cancel basis and an edit's reduction, for the payment an earlier joiner was paid by (ALP-1433).
  */
 import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
