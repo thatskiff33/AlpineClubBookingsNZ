@@ -657,7 +657,7 @@ describe("createXeroInvoiceForBooking", () => {
     });
 
     it("keeps the first unanswered send when rebuilding the booking invoice", async () => {
-      const createSending = { earlierSendUnanswered: true, cents: 8_000, billedChangeIds: ["edit_1"] };
+      const createSending = { earlierSendUnanswered: true, cents: 8_000, billedChangeIds: ["edit_1"], laterUnansweredSends: [] };
       await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1"), createSending })).resolves.toBe("inv_1");
       expect(mocks.prisma.xeroSyncOperation.update).toHaveBeenCalledWith({ where: { id: "op_1" }, data: { requestPayload: expect.objectContaining({ createSending }) } });
     });
