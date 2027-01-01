@@ -67,7 +67,7 @@ export const refusedReleaseVersion = (attemptKey: string) => `${REFUSED_RELEASE_
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
-export async function journalOf(tx: Db, eventKey: string) {
+export async function journalOf(tx: Pick<Db, "memberMoneyEvent">, eventKey: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true, reversedBy: { select: { id: true } },
     applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true, evidence: true } } } } } });
   return event?.journal ?? null;
