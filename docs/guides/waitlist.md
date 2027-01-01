@@ -69,8 +69,9 @@ which by definition that booking is not. See
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
-   for their nights. If your club needs a paid-up adult on the booking, the party
-   must have one for that lodge too. A member they invited does not count until
+   for their nights. The stay must also meet
+   [that lodge's rules](#when-a-rule-blocks-an-offer). A paid-up adult must be
+   paid up for that lodge's booking too. A member they invited does not count until
    they have agreed to the other lodge, so such a party waits for its own lodge.
    So does a party with a member who agreed to come, if you have since switched
    member guests off, because that member could not be asked again. If you switch
@@ -181,6 +182,35 @@ Soon after midnight on 2 September, Sam is offered the 2 nights left. If
 - **If a search fails**, that lodge is searched again on the job's next run,
   about 30 minutes later. The job usually shows as failed. If the database fails
   while an offer is being priced, it can show as successful with no offer made.
+
+### When a rule blocks an offer
+
+A member is not offered a bed that the lodge's rules would refuse when they
+accept. The search passes them over and tries the next person. Two rules count:
+
+- the lodge's **minimum stay**; and
+- the **paid-up adult** rule, where your club prices members with an unpaid
+  subscription as non-members.
+
+For example, Sam is waiting for 2 nights at Lodge A and would also take Lodge B,
+which needs 3 nights. A bed comes free at Lodge B. Pat, next in line, wants
+3 nights and gets the offer. Sam stays first in line for Lodge A.
+
+- **Where you see it.** The **Stay** column says **No offer for now at:** and
+  names each lodge and its rule. The member sees the same on their booking. It
+  goes when the rule, the dates or the party no longer block the stay.
+- **The member keeps their place.** They cannot change a waiting booking
+  themselves, so the note tells them to ask you. You can change its dates or party
+  from the booking. Nothing is emailed to them about it.
+- **If you add or tighten a minimum stay**, members already waiting are passed
+  over from the next search. If one has an open offer, accepting it returns them
+  to their place on the waitlist.
+- **If you joined the member to the waitlist yourself**, they can be offered a
+  stay shorter than the minimum, but only at the lodge you chose. Another lodge's
+  minimum stay still applies, and so does the paid-up adult rule.
+- **You can still confirm by hand.** **Force Confirm** checks neither rule.
+- **Other rules can still refuse an accept**: a lodge that requires an adult
+  member to stay, or a member already booked on the same nights.
 
 ### When a night has passed
 

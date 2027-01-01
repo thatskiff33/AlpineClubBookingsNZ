@@ -427,7 +427,7 @@ export default async function BookingDetailPage({
 
       <BookingPaymentCards
         booking={booking}
-        waitlistPlace={await loadBookingDetailWaitlistPosition(booking)}
+        waitlistPlace={await loadBookingDetailWaitlistPosition(booking, isBookingOwner || canViewAsAdmin ? clubTodayDateOnly : null)}
         club={club}
         money={money}
         viewer={viewer}

@@ -749,7 +749,7 @@ async function clean() {
       at(SECOND_MORNING);
       await threeNightMinimum(LODGE_A);
       await booking(SAM);
-      await booking(PAT, { checkIn: "2026-09-02", minute: 5 });
+      await booking(PAT, { checkIn: "2026-09-02", checkOut: "2026-09-05", minute: 5 });
     });
 
     it.each([

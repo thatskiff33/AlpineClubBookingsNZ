@@ -44,7 +44,7 @@ import {
   type VoidedChargeBooks,
 } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
-import { isReplacedByLaterCharge, NEWEST_CLAIM, readCoverCandidates } from "@/lib/subscription-cover-facts";
+import { isReplacedByLaterCharge, NEWEST_CLAIM, readCoverCandidates, VOIDED_XERO_BILL } from "@/lib/subscription-cover-facts";
 import { postManualSubscriptionReceiptWhenSettled } from "@/lib/subscription-journal-postings";
 import { chargesWithOpenPartCoveredTask, closePartCoveredTasks, raisePartCoveredTask } from "@/lib/subscription-part-covered-task";
 import { getAuthenticatedXeroClient, xeroCallsArePaused } from "@/lib/xero-api-client";
@@ -150,7 +150,7 @@ const candidatesOf = (charge: VoidedCharge): string[] => [...new Set(charge.memb
 async function readVoidedCharges(db: Db, where: Prisma.MembershipSubscriptionChargeWhereInput): Promise<VoidedCharge[]> {
   const rows = await db.membershipSubscriptionCharge.findMany({
     // A claim still held is a member whose own check has not released it yet: that check asks again.
-    where: { AND: [where, { status: "VOIDED", appOnly: false, coverage: { some: {}, none: { releasedAt: null } } }] },
+    where: { AND: [where, { ...VOIDED_XERO_BILL, coverage: { some: {}, none: { releasedAt: null } } }] },
     orderBy: { id: "asc" },
     select: {
       id: true, seasonYear: true, xeroInvoiceId: true, xeroInvoiceNumber: true,

@@ -1822,9 +1822,9 @@ capacity or double-booking violation.
   whole.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
-  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
-  the nights asked for. Accept reads only the offer's stamp. Force-confirm never
-  checks it.
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, the nights
+  asked for. Accept reads only the offer's stamp. Force-confirm never
+  checks it. See `INV-CAP-046`.
 - Guards: `waitlist-nights-left.test.ts`,
   `waitlist-nights-left.realdb.test.ts`,
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
@@ -1856,6 +1856,36 @@ capacity or double-booking violation.
   same run, or the next day's pass, can offer the same bed to someone else; the
   first to accept gets it.
 - Guards: `waitlist-day-pass.realdb.test.ts`, `waitlist-queue.test.ts`.
+
+### INV-CAP-046
+
+- **No waiting member is offered a stay the accept would refuse under the
+  lodge's minimum stay or paid-up-adult rule** (ALP-1327, #4480). The offer pass and
+  both accepts ask one function, `waitlistStayRefusal`, about the lodge offered.
+- **A refused entry is skipped, not changed.** The pass tries the next person.
+  The entry keeps its `createdAt` (`INV-CAP-041`) and its other lodges, and is
+  considered again on every later pass. Rules, age tiers and who is paid up are
+  read once for a pass, not for each person (`waitlistRuleReads`).
+- **The accept asks afresh**, outside its transaction, because a rule can change
+  while an offer is open. A refusal returns the entry to `WAITLISTED`, place
+  kept, and starts no pass.
+- **The minimum stay** counts the nights `INV-CAP-044` says. It is waived only
+  for an entry whose `createdById` is set, and only at its own lodge. Joining sets
+  it when an officer books for a member: they may have allowed a short stay there,
+  and said nothing about other lodges. Nothing compares it with the owner, so it
+  survives a merge of the two records. Deleting that record clears it.
+- **The paid-up-adult rule is never waived** (`INV-LOCKOUT-015`,
+  `INV-LOCKOUT-024`). At another lodge it is judged on the consent the new booking
+  will hold (`INV-GUEST-021`).
+- **They are told.** The booking page and the officer's Waitlist page name each
+  open lodge that is blocked, and why, from the same function
+  (`waitlistOfferBlocked`). Reading a page writes and sends nothing, and the
+  reason never says whose subscription is unpaid. Joining greys out another lodge
+  the stay is too short for; that is a courtesy, and the pass is the rule.
+- **Not covered:** the hosting rule and overlapping stays can still refuse an
+  accept. Force-confirm asks neither rule.
+- Guards: `waitlist-stay-refusal.realdb.test.ts`,
+  `waitlist-offer-blocked.test.ts`, `use-alternate-lodge-rules.test.tsx`.
 
 ### INV-LIFE-062
 

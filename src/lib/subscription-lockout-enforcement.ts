@@ -1,8 +1,4 @@
-import type {
-  AgeTier,
-  MemberGuestConsentStatus,
-  PrismaClient,
-} from "@prisma/client";
+import type { MemberGuestConsentStatus, PrismaClient } from "@prisma/client";
 
 import { ApiError } from "@/lib/api-error";
 import { guestConsentStatus, isGuestOperationallyPresent } from "@/lib/member-guest-consent";
@@ -20,7 +16,7 @@ import {
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { peekSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { resolveMembershipTypePoliciesForMembers } from "@/lib/membership-type-policy";
-import type { HostingMemberFacts } from "@/lib/policies/adult-member-hosting";
+import { loadPartySubscriptionFacts, type PartySubscriptionFacts } from "@/lib/party-subscription-facts";
 import {
   buildPaidUpAdultMemberViolation,
   evaluatePaidUpAdultPresence,
@@ -407,8 +403,6 @@ function participantNights(
   return eachDateOnlyInRange(start, endExclusive).map(formatDateOnly);
 }
 
-type LiveMemberFacts = HostingMemberFacts & { ageTier: AgeTier };
-
 /**
  * Evaluate everything `NON_MEMBER_PRICING` adds, for one party.
  *
@@ -461,6 +455,11 @@ export async function evaluateNonMemberPricingRequirements(
      * own tier policy. See `AgeTierSettingsReader`.
      */
     readAgeTierSettings?: AgeTierSettingsReader;
+    /**
+     * Facts already read for this party, its owner and this season, from a caller
+     * judging many parties or lodges at once. Asked for only when the mode needs them.
+     */
+    readPartyFacts?: () => Promise<PartySubscriptionFacts>;
   },
 ): Promise<NonMemberPricingRequirements | null> {
   const mode = input.mode ?? (await peekSubscriptionLockoutMode());
@@ -490,42 +489,13 @@ export async function evaluateNonMemberPricingRequirements(
       ? [...partyMemberIds, bookingOwnerMemberId]
       : partyMemberIds;
 
-  const policies = await resolveMembershipTypePoliciesForMembers(db, {
-    memberIds: settlementMemberIds,
-    seasonYear: input.seasonYear,
-  });
-  // Live standing facts for the PARTY only: the presence test judges who is on
-  // the booking, and an owner who is not staying is not one of them (nor could
-  // they satisfy the requirement if they were — they are unfinancial).
-  const members: LiveMemberFacts[] = partyMemberIds.length
-    ? await db.member.findMany({
-        where: { id: { in: partyMemberIds } },
-        select: {
-          id: true,
-          ageTier: true,
-          active: true,
-          cancelledAt: true,
-          archivedAt: true,
-        },
-      })
-    : [];
-  const memberById = new Map<string, LiveMemberFacts>(
-    members.map((member) => [member.id, member]),
-  );
-
-  const settlements = await loadMemberSubscriptionSettlements(db, {
-    memberIds: settlementMemberIds,
-    seasonYear: input.seasonYear, yearEndMonth: input.yearEndMonth,
-    subscriptionBehaviorByMember: new Map(
-      [...policies].map(([memberId, policy]) => [
-        memberId,
-        policy.subscriptionBehavior,
-      ]),
-    ),
-    ...(input.readAgeTierSettings
-      ? { readAgeTierSettings: input.readAgeTierSettings }
-      : {}),
-  });
+  const { members: memberById, settlements } = await (input.readPartyFacts?.() ??
+    loadPartySubscriptionFacts(db, {
+      memberIds: settlementMemberIds,
+      partyMemberIds,
+      seasonYear: input.seasonYear, yearEndMonth: input.yearEndMonth,
+      readAgeTierSettings: input.readAgeTierSettings,
+    }));
 
   const settlementFor = (
     memberId: string,

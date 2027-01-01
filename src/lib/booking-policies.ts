@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { MinimumStayPolicy, PrismaClient } from "@prisma/client";
 
 import { getDefaultLodgeId, resolvePolicyRowsForLodge } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
@@ -44,12 +44,16 @@ export type MinimumStayPolicyDb = Pick<
  * forbid. Passing `tx` also makes the read see the transaction's own snapshot
  * rather than a second, later one. See docs/CONCURRENCY_AND_LOCKING.md →
  * "Composition: minimum-stay policy set".
+ *
+ * `activePolicies` is every active rule, already read, for a caller judging many
+ * stays at once. The lodge's own rules are still picked from it here.
  */
 export async function validateMinimumStay(
   checkIn: Date,
   checkOut: Date,
   lodgeId?: string | null,
-  db: MinimumStayPolicyDb = prisma
+  db: MinimumStayPolicyDb = prisma,
+  activePolicies?: readonly MinimumStayPolicy[],
 ): Promise<{ valid: boolean; violations: MinimumStayViolation[] }> {
   // Both ends of the stay, read where the policy window is compared against
   // them: a stay with no night breaks no minimum (#2800, INV-DATE).
@@ -65,7 +69,7 @@ export async function validateMinimumStay(
 
   // Fetch the whole active policy type for this lodge plus club-wide rows
   // (the table is small), resolve the override set, then date-filter.
-  const allPolicies = await db.minimumStayPolicy.findMany({
+  const allPolicies = activePolicies ?? await db.minimumStayPolicy.findMany({
     where: {
       active: true,
       OR: [{ lodgeId: effectiveLodgeId }, { lodgeId: null }],

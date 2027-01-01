@@ -3,7 +3,7 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { isGroupOrganiserHandBackTask, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
-import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { handBackWithdrawal, isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
@@ -393,10 +393,10 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
     return;
   }
   if (!dismissal.withdraws) return;
-  const withdrawal = { bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId, senderKeyPrefix: `hand-back-dismiss:${task.id}` } as const;
+  const withdrawal = { bookingId: task.bookingId, actorMemberId: input.actingMemberId };
   if (dismissal.declinedAppeal) {
     try {
-      await withdrawRefundObligation(tx, journal, { ...withdrawal, reason: "Approved appeal's refund cancelled: the member declined it" });
+      await withdrawRefundObligation(tx, journal, { ...withdrawal, ...handBackWithdrawal(task.id, "declined-appeal") });
     } catch (error) {
       if (!(error instanceof MemberMoneyPlanError)) throw error;
       logger.error({ err: error, taskId: task.id, bookingId: task.bookingId, problems: error.problems }, "A declined appeal's refund was not cancelled: the member-money journal refused to withdraw its debt (#5740)");
@@ -406,13 +406,9 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   }
   await withdrawRefundObligation(tx, journal, {
     ...withdrawal,
-    reason: input.neverArrived
-      ? "Late bank transfer's hand-back dismissed: the money never arrived, so nothing is owed back"
-      : dismissal.outcome === "RAISED_IN_ERROR"
-      ? "Hand-back dismissed as raised in error: a duplicate, or a refund recorded elsewhere"
-      : dismissal.disputeLost
-        ? "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money"
-        : "Card refund shortfall part to check dismissed: the officer confirmed the member already has it",
+    ...handBackWithdrawal(task.id, input.neverArrived ? "never-arrived"
+      : dismissal.outcome === "RAISED_IN_ERROR" ? "raised-in-error"
+      : dismissal.disputeLost ? "dispute-lost" : "shortfall-checked"),
     // A debt a lost dispute already reduced is no longer whole: its open rest is withdrawn instead of a reversal.
     part: { eventKey: memberMoneyEventKeys.handBackRestWithdrawn(task.id), amountCents: "open", debtorRead: "booking-row" },
   });
@@ -431,9 +427,7 @@ export async function withdrawCreditedHandBackDebt(tx: Prisma.TransactionClient,
 }): Promise<void> {
   const { task } = input;
   await withdrawRefundObligation(tx, journal, {
-    bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId,
-    reason: "Imported booking's cancellation refund given as account credit: no bank refund is owed",
-    senderKeyPrefix: `hand-back-credit:${task.id}`,
+    bookingId: task.bookingId, actorMemberId: input.actingMemberId, ...handBackWithdrawal(task.id, "given-as-credit"),
   });
 }
 
