@@ -13,6 +13,7 @@ import {
   reversalLinkCloseId,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { countsTowardRefundNoteCoverage, refundNoteIdSets } from "@/lib/xero-refund-note-status";
 import { sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
@@ -257,7 +258,7 @@ async function handResolvedRetryGroups(paymentId: string, liveNoteIds: ReadonlyS
   const rows =
     (await db.xeroSyncOperation.findMany({
       where: paymentRefundNoteCreateRowsWhere(paymentId),
-      select: { id: true, correlationKey: true, requestPayload: true, xeroObjectId: true },
+      select: { id: true, createdAt: true, correlationKey: true, requestPayload: true, xeroObjectId: true },
     })) ?? [];
   const groupOf = refundNoteRetryGroups(rows);
   const counted = new Set(rows.flatMap((row) => (row.xeroObjectId && liveNoteIds.has(row.xeroObjectId) ? [groupOf.get(row.id)!] : [])));
@@ -465,7 +466,7 @@ export function resolvedSiblingCopySkippedPayload(resolvedOperationId: string) {
 
 /**
  * #3635 round 4 (review N3): a queued copy of a document is stale when an
- * officer resolved a sibling for the SAME document (same correlation key)
+ * officer resolved a sibling for the SAME document (the same `documentKeys`)
  * after this copy was queued - the sibling's hand-made document now stands for
  * it. The outbox checks this after it claims a row and before any Xero call. A
  * copy queued AFTER the resolve (a force-sync override, or a later delta with
@@ -485,7 +486,7 @@ export async function findResolvedSiblingSince(
   const row = await db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },
-      correlationKey: operation.correlationKey,
+      correlationKey: { in: documentKeys(operation.correlationKey) },
       entityType: operation.entityType,
       operationType: operation.operationType,
       manuallyResolvedAt: { gt: operation.createdAt },

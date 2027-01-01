@@ -51,6 +51,17 @@ describe("a member's own money receipt is never marked resolved in Xero (#5527)"
   });
 });
 
+describe("an age-group change's credit Xero never answered for (ALP-1270)", () => {
+  it("MUTATION: is not marked resolved where it failed so before the ending had a code, but is where Xero refused it", async () => {
+    const credit = (statusCode: number) => resolvePrecheckRefusal({
+      id: "operation", status: "FAILED", startedAt: null, queueType: "AGE_UP_CREDIT", requestPayload: { creditNotes: [{}] }, responsePayload: { response: { statusCode, body: {} } },
+      correlationKey: null, entityType: "CREDIT_NOTE", operationType: "CREATE", lastErrorCode: String(statusCode), manuallyResolvedAt: null, xeroObjectId: null, localModel: "MemberSubscriptionAgeUpAdjustment",
+    });
+    await expect(credit(503)).resolves.toContain("Press Retry in background instead");
+    await expect(credit(400)).resolves.toBeNull();
+  });
+});
+
 describe("a deduction correction is never marked resolved in Xero (#5241)", () => {
   it("refuses the mark whatever the row's status, naming retry or cancel", async () => {
     for (const status of ["FAILED", "PARTIAL", "RUNNING"]) {

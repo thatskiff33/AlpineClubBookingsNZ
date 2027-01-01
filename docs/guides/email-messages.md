@@ -882,6 +882,12 @@ ask for a payment that would be refused.
 > the beds. If the app is stopped from sending it, it goes on a later run, for up to
 > seven days while the booking still waits.
 
+> **Upgrade note (ALP-1405).** The same email now also goes out when someone joins a
+> group and a child in their party has a night with no adult, and when someone who joined
+> before this version goes to pay for such a place. `{{waitingNote}}` and
+> `{{waitingBedsNote}}` say which it is, so keep them. For a group join it replaces the
+> **new booking** email, so officers hear once.
+
 > **Upgrade note (ALP-1376).** A booking that holds no beds can be paid after the
 > lodge has filled. The booking is then cancelled and the money goes back. A
 > member who paid by card was told only if they were still on the payment page,

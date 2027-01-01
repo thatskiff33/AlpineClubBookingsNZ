@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { clubIdentity } from "@/config/club-identity";
 import { resolveGroupJoinVerificationLodgeName } from "@/lib/group-booking";
+import { resolveGroupJoinLinkState } from "@/lib/group-join-link-state";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { GroupJoinVerifyPageClient } from "@/app/(website-dynamic)/join/verify/[token]/group-join-verify-page-client";
 
@@ -39,12 +40,18 @@ export default async function GroupJoinVerifyPage({
   // #2919: the "finalise your spot at ..." copy renders BEFORE the joiner
   // clicks Confirm, so the (mutating, POST-only) verify endpoint cannot supply
   // the lodge. Resolve it here instead; null falls back to the club default.
-  const lodgeName = await resolveGroupJoinVerificationLodgeName(token);
+  // `INV-HOST-060`: the dates a child has no adult, or where a used link's booking
+  // stands, so the page never promises a payment that is not due.
+  const [lodgeName, linkState] = await Promise.all([
+    resolveGroupJoinVerificationLodgeName(token),
+    resolveGroupJoinLinkState(token),
+  ]);
   return (
     <GroupJoinVerifyPageClient
       club={clubIdentity}
       token={token}
       lodgeName={lodgeName}
+      {...linkState}
     />
   );
 }

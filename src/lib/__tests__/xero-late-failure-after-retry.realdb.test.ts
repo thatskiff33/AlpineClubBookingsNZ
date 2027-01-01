@@ -321,14 +321,14 @@ function fakeXero() {
     });
 
     /** #4686: the stalled run's late outcome, under its own claim, as an in-place requeue type's handler writes it. */
-    async function lateOutcome(operationId: string, stalledClaimAt: Date, status: "CANCELLED" | "PARTIAL") {
+    async function lateOutcome(operationId: string, stalledClaimAt: Date, status: "CANCELLED" | "PARTIAL", steps: Record<string, unknown> = { invoiceSendError: "Xero 500: the email failed" }) {
       const { completeXeroSyncOperation } = await import("@/lib/xero-sync");
       return completeXeroSyncOperation(
         { id: operationId, startedAt: stalledClaimAt },
         status === "CANCELLED"
           ? { status, responsePayload: { skipped: true, reason: "late skip" } }
           : {
-              status, responsePayload: { invoice: { invoiceID: LATE_INVOICE }, invoiceSendError: "Xero 500: the email failed" },
+              status, responsePayload: { invoice: { invoiceID: LATE_INVOICE }, ...steps },
               xeroObjectType: "INVOICE", xeroObjectId: LATE_INVOICE, xeroObjectNumber: "INV-LATE",
               extraLinks: [{ localModel: "Booking", localId: BOOKING_ID, xeroObjectType: "INVOICE", xeroObjectId: LATE_INVOICE, role: "SUPPLEMENTARY_INVOICE" }],
             },
@@ -397,10 +397,28 @@ function fakeXero() {
       expect(await prisma.xeroObjectLink.count({ where: { xeroObjectId: LATE_INVOICE, active: true } })).toBe(1);
       expect(await lateTrace(operationId)).toEqual([]);
       expect(send).not.toHaveBeenCalled();
+      // ALP-1270 (`INV-INT-058`): the run answered, so what the reset wrote is gone and nothing is held for a step nobody sent.
+      expect(await row(operationId)).toMatchObject({ lastErrorCode: null, lastErrorMessage: null });
 
       xero.creates[0]!.fail(new Error("Xero 500: the stalled create failed"));
       await stalled;
       expect(await row(operationId)).toMatchObject({ status: "PARTIAL", xeroObjectId: LATE_INVOICE });
+    });
+
+    it("MUTATION (ALP-1270): stall, reset, no Retry, then a late PARTIAL whose own payment Xero never answered - the row is held for it, and the officers are told once", async () => {
+      const { operationId, stalled, stalledClaimAt } = await stalledThenReset();
+      const { XeroRequestTimedOutError } = await import("@/lib/xero-request-time-limit");
+      const steps = { paymentError: new XeroRequestTimedOutError(60_000, true) };
+
+      for (let caller = 1; caller <= 2; caller += 1) await lateOutcome(operationId, stalledClaimAt, "PARTIAL", steps);
+      const held = await row(operationId);
+      expect(held).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", xeroObjectId: LATE_INVOICE });
+      const { mayRepeatAnUnansweredWrite } = await import("@/lib/xero-unanswered-write");
+      expect(mayRepeatAnUnansweredWrite(held)).toBe(true);
+      expect(send).toHaveBeenCalledTimes(1);
+
+      xero.creates[0]!.fail(new Error("Xero 500: the stalled create failed"));
+      await stalled;
     });
 
     it("control: stall, reset, no Retry, then the stalled create fails - the failure lands on its own claim's reset row", async () => {

@@ -135,6 +135,7 @@ import {
   rosterOperationalDayRange,
 } from "@/lib/roster-lock";
 import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
@@ -1014,6 +1015,10 @@ export async function modifyBookingDates({
       ...rangeCleanup.choreWarnings,
     ];
 
+    // Persisted capacity override (#1771): this date change checked the
+    // *new* nights, so an approval of the old ones is renewed or cleared —
+    // a stale one would suppress a legitimate cancel when they later fill.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1026,15 +1031,7 @@ export async function modifyBookingDates({
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
         ...supervisionReviewData(reviewUpdate),
-        // Persisted capacity override (#1771): this date change re-evaluates
-        // capacity against the *new* nights (capacityOverridden above), so the
-        // marker must be RECONCILED, not just set. Stamp the acting admin when
-        // the new range was admitted over capacity behind a confirm; CLEAR any
-        // prior stamp when the modification moved the booking back within
-        // capacity — otherwise a stale flag from the old nights would suppress
-        // a legitimate cancel when the new nights later fill.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });
@@ -1866,6 +1863,12 @@ export async function adminShiftBookingDates({
     const newStatus = recalculatedHold.releasesToPaymentPending ? "PAYMENT_PENDING" : booking.status;
 
     await writeSupervisionReview(tx, bookingId, reviewUpdate);
+    // Persisted capacity override (#1771): as on a recalculated date change. A booking
+    // whose status holds no bed is not checked, and nobody approved its new nights.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(
+      capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
+      actor.id,
+    );
     // Update the booking envelope ONLY — every price field is left as booked.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
@@ -1874,14 +1877,7 @@ export async function adminShiftBookingDates({
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
-        // Persisted capacity override (#1771): this shift re-evaluates capacity
-        // against the *new* nights, so RECONCILE the marker — stamp when the
-        // shift was admitted over capacity behind a confirm, and CLEAR any
-        // prior stamp when the shift moved the booking back within capacity (or
-        // into a status that holds no bed), so a stale flag can't suppress a
-        // legitimate cancel on the new nights later.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });

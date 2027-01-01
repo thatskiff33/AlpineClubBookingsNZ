@@ -10,8 +10,18 @@ import type { BookingStatus } from "@prisma/client";
 import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 
-/** Who stopped the booking: the hold job when it fell due, or its member by sending it in. */
-export type ReviewWaitingCause = "hold-stopped" | "member-sent";
+/**
+ * What made the booking wait: the hold job when it fell due, its member sending it in,
+ * someone joining a group, or a group joiner opening their payment link (`INV-HOST-060`).
+ */
+const REVIEW_WAITING_CAUSES = ["hold-stopped", "member-sent", "group-join", "group-join-link"] as const;
+export type ReviewWaitingCause = (typeof REVIEW_WAITING_CAUSES)[number];
+
+/** The cause an owed email was recorded with; an unknown one reads as the hold job's. */
+export function reviewWaitingCauseOf(payload: unknown): ReviewWaitingCause {
+  const stored = (payload as { cause?: unknown } | null)?.cause;
+  return REVIEW_WAITING_CAUSES.find((cause) => cause === stored) ?? "hold-stopped";
+}
 
 /** What happens to the beds meanwhile, by where the booking waits. */
 function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
@@ -20,17 +30,28 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
   if (cause === "hold-stopped") {
     return "A booking on hold usually keeps no beds while it waits, so please decide soon. Once you approve it, open the booking and press Confirm pending guests now, or leave it for the next hold run, which confirms it if the lodge still has room.";
   }
+  if (cause === "group-join-link") {
+    return "A place in a group usually keeps no beds until it is paid for, so please decide soon. Once you approve it, a new payment link is emailed to them.";
+  }
   if (status === "DRAFT") return `The lodge was full, so it keeps no beds, and a draft is removed ${DRAFT_LIFETIME_HOURS} hours after it was saved. Please decide soon.`;
   return "It usually keeps no beds while it waits, so please decide soon.";
 }
 
+const WAITING_NOTE: Record<ReviewWaitingCause, string> = {
+  "hold-stopped":
+    "A booking on hold was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed and nothing was charged. It waits for an officer to decide.",
+  "member-sent":
+    "A member sent this booking to an officer, because a child on it has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
+  "group-join":
+    "Someone joined a group booking, and a child on their own booking has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
+  "group-join-link":
+    "Someone who joined a group booking went to pay for their place, but a child on their own booking has a night with no adult who has agreed to come. Their card payment did not go ahead. It waits for an officer to decide.",
+};
+
 /** The email's changing words. Unescaped: the HTML escapes at its own edge. */
 export function reviewWaitingCopy(cause: ReviewWaitingCause, status: BookingStatus) {
   return {
-    waitingNote:
-      cause === "hold-stopped"
-        ? "A booking on hold was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed and nothing was charged. It waits for an officer to decide."
-        : "A member sent this booking to an officer, because a child on it has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
+    waitingNote: WAITING_NOTE[cause],
     waitingBedsNote: bedsNote(cause, status),
   };
 }
@@ -50,7 +71,7 @@ export const REVIEW_WAITING_REQUIRED_TOKENS: Partial<Record<EmailAuditTemplateNa
 export const REVIEW_WAITING_TRIGGERS: Partial<Record<EmailAuditTemplateName, { triggerSummary: string; frequency: string }>> = {
   "admin-booking-review-waiting": {
     triggerSummary:
-      "A booking on hold was due to be confirmed, or a member sent an unpaid booking in, and a child on it has a night with no adult who has agreed to come",
+      "A booking on hold was due to be confirmed, a member sent an unpaid booking in, or someone joined a group or went to pay for their place in one, and a child on it has a night with no adult who has agreed to come",
     frequency:
       "Once each time a booking starts to wait. If it could not be sent, it is tried again for up to seven days while the booking still waits",
   },

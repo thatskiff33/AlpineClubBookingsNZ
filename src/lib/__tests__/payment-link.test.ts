@@ -1255,6 +1255,90 @@ describe("createPaymentIntentForPaymentLink", () => {
     });
   });
 
+  // `INV-HOST-060`: a joiner with no login, on hold from before the rule was asked.
+  describe("a group joiner nobody has judged", () => {
+    const night = (iso: string) => ({ stayDate: new Date(`${iso}T00:00:00.000Z`) });
+    const guest = (id: string, ageTier: string) => ({
+      id, firstName: "Mia", lastName: "Reid", ageTier, consentStatus: null, stayStart: new Date("2026-08-01T00:00:00.000Z"), stayEnd: new Date("2026-08-03T00:00:00.000Z"),
+      nights: [night("2026-08-01"), night("2026-08-02")],
+    });
+    const joiner = (tiers: string[], overrides: Record<string, unknown> = {}) =>
+      baseBooking({
+        parentBookingId: "organiser", groupBookingJoin: { id: "join-1" }, requiresAdminReview: false, adminReviewStatus: null, adminReviewReason: null,
+        memberReviewJustification: null, adminReviewNotes: null, adminReviewedById: null, adminReviewedAt: null, adultSupervisionEvidence: null,
+        guests: tiers.map((tier, index) => guest(`guest-${index}`, tier)), ...overrides,
+      });
+    const reviewsOpened = vi.fn();
+    const owed = vi.fn();
+    const REFUSED = { status: 409, code: OPEN_REVIEW_BLOCKS_PAYMENT_BODY.code };
+    const open = (booking: ReturnType<typeof joiner>, mode: "DISABLED" | "ADMIN_REVIEW_REQUIRED" = "ADMIN_REVIEW_REQUIRED", underLock: unknown = booking) => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underLock as never);
+      mockedTransaction.mockImplementation(async (fn: (tx: never) => Promise<unknown>) => fn({
+        ...prisma,
+        booking: { ...prisma.booking, findMany: vi.fn().mockResolvedValue([]), updateMany: reviewsOpened },
+        adultMemberHostingPolicy: { findMany: vi.fn().mockResolvedValue([{ scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", supervisionMode: mode }]) },
+        owedNotice: { createMany: owed.mockResolvedValue({ count: 1 }), createManyAndReturn: owed, findMany: vi.fn().mockResolvedValue([]) },
+      } as never));
+      mockedFindOrCreateCustomer.mockResolvedValue({ id: "cus_1" } as never);
+      mockedCreatePaymentIntent.mockResolvedValue({ id: "pi_new", client_secret: "secret_new", currency: "nzd" } as never);
+      vi.mocked(prisma.payment.upsert).mockResolvedValue({ id: "pay-1" } as never);
+      return createPaymentIntentForPaymentLink(RAW_TOKEN);
+    };
+    const paying = (status: string) => {
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status, client_secret: "secret_old", currency: "nzd", amount: 12000, payment_method: null } as never);
+      return joiner(["CHILD"], { payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING } });
+    };
+
+    it("is refused with a child's night and no adult: the review opens, and no payment is made", async () => {
+      await expect(open(joiner(["CHILD"]))).rejects.toMatchObject(REFUSED);
+      expect(reviewsOpened).toHaveBeenCalledWith({
+        where: { id: "booking-1", deletedAt: null },
+        data: expect.objectContaining({ requiresAdminReview: true, adminReviewStatus: "PENDING", memberReviewJustification: expect.stringMatching(/^Automatic: /) }),
+      });
+      expect(owed).toHaveBeenCalledTimes(1);
+      expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("is not handed back a card payment it had started", async () => {
+      await expect(open(paying("requires_payment_method"))).rejects.toMatchObject(REFUSED);
+      expect(vi.mocked(cancelPaymentIntentIfCancellableWithResult)).not.toHaveBeenCalled();
+    });
+
+    it("whose card payment went through has it recorded, and no review opened", async () => {
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid" } as never);
+      expect(await open(paying("succeeded"))).toEqual({ type: "alreadyPaid" });
+      expect(reviewsOpened).not.toHaveBeenCalled();
+    });
+
+    it("whose card payment is still going through is not judged", async () => {
+      await expect(open(paying("processing"))).resolves.toMatchObject({ paymentIntentId: "pi_old" });
+      expect(reviewsOpened).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an adult stays every night", joiner(["ADULT", "CHILD"]), "ADMIN_REVIEW_REQUIRED"],
+      ["the lodge allows it", joiner(["CHILD"]), "DISABLED"],
+      ["it is no group join", joiner(["CHILD"], { groupBookingJoin: null }), "ADMIN_REVIEW_REQUIRED"],
+      ["it already waits for payment", joiner(["CHILD"], { status: BookingStatus.PAYMENT_PENDING }), "ADMIN_REVIEW_REQUIRED"],
+      ["an officer approved it", joiner(["CHILD"], { requiresAdminReview: true, adminReviewStatus: "APPROVED" }), "ADMIN_REVIEW_REQUIRED"],
+    ] as const)("pays as before when %s", async (_why, booking, mode) => {
+      await expect(open(booking, mode)).resolves.toMatchObject({ paymentIntentId: "pi_new" });
+      expect(reviewsOpened).not.toHaveBeenCalled();
+    });
+
+    it("whose review the hold job opened between the link and the locks gets no second one, and no second email", async () => {
+      await expect(open(joiner(["CHILD"]), "ADMIN_REVIEW_REQUIRED", joiner(["CHILD"], { requiresAdminReview: true, adminReviewStatus: "PENDING" }))).rejects.toMatchObject(REFUSED);
+      expect(reviewsOpened).not.toHaveBeenCalled();
+      expect(owed).not.toHaveBeenCalled();
+    });
+
+    it("cancelled between the link and the locks is told so, and no review opens", async () => {
+      await expect(open(joiner(["CHILD"]), "ADMIN_REVIEW_REQUIRED", joiner(["CHILD"], { status: BookingStatus.CANCELLED }))).rejects.toMatchObject({ status: 410 });
+      expect(reviewsOpened).not.toHaveBeenCalled();
+    });
+  });
+
   it("throws NOT_PAYABLE_MESSAGE for a CANCELLED booking", async () => {
     mockedFindUnique.mockResolvedValue(
       baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never

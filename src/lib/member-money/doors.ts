@@ -97,6 +97,7 @@ export { resolveStripeProviderFactClock } from "./internal/door-context";
 
 // #4519 (M7): subscription charges (R18), exemptions, joining fees (R19), their receipts (R07, R08), a close, and what is let off (R20).
 export {
+  clearCoveredVoidedCharge,
   closeSubscriptionCharge,
   lockSubscriptionCharges,
   lockSubscriptionChargesOfMembers,
@@ -106,9 +107,12 @@ export {
   postSubscriptionExemption,
   postSubscriptionManualReceipt,
   postSubscriptionXeroReceipt,
+  restoreClearedVoidedCharge,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
   topUpSubscriptionManualReceipt,
   waiveSubscriptionCharge,
 } from "./internal/subscription-posting";
+// ALP-1396: whether a voided charge is owed or was taken out, and whether a payment stands on it. A read.
+export { voidedChargeBooks, type VoidedChargeBooks } from "./internal/subscription-charge-standing";

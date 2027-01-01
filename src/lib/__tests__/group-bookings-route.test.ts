@@ -103,7 +103,8 @@ vi.mock("@/lib/group-settlement", () => ({
 }));
 
 // Internet Banking module gate (join route).
-vi.mock("@/lib/module-settings", () => ({
+vi.mock("@/lib/module-settings", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/module-settings")),
   loadEffectiveModuleFlags: mocks.loadEffectiveModuleFlags,
 }));
 
@@ -111,6 +112,9 @@ import { POST } from "@/app/api/group-bookings/route";
 import { GET, PATCH } from "@/app/api/group-bookings/[code]/route";
 import { POST as joinPOST } from "@/app/api/group-bookings/[code]/join/route";
 import { POST as joinRequestPOST } from "@/app/api/group-bookings/[code]/join-request/route";
+import { SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
+import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { POST as verifyPOST } from "@/app/api/group-bookings/join/verify/[token]/route";
 import { POST as settlePOST } from "@/app/api/group-bookings/[code]/settle/route";
 import { GroupBookingError } from "@/lib/group-booking";
@@ -531,6 +535,27 @@ describe("POST /api/group-bookings/[code]/join", () => {
   });
 });
 
+describe("a member joining with a child's night and no adult (`INV-HOST-060`)", () => {
+  const guests = [{ firstName: "Mia", lastName: "Reid", ageTier: "CHILD", isMember: true, memberId: "kid" }];
+  const join = (body: object) =>
+    joinPOST(
+      new NextRequest("http://localhost/api/group-bookings/ABCD2345/join", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+
+  it("answers the nights, by name, and passes a reason on", async () => {
+    mocks.auth.mockResolvedValue({ user: { id: "member-1", role: "USER", accessRoles: [{ role: "USER" }] } });
+    const question = adultSupervisionQuestion({ nights: ["2026-09-04"], children: [{ name: "Mia Reid", nights: ["2026-09-04"] }] }, CLUB_FORMAT_TEST);
+    mocks.joinGroupBookingAsMember.mockRejectedValueOnce(new SupervisionReasonRequiredError(question));
+    const asked = await join({ guests });
+    expect(asked.status).toBe(409);
+    await expect(asked.json()).resolves.toEqual(question);
+    mocks.joinGroupBookingAsMember.mockResolvedValueOnce({ bookingId: "b", status: "AWAITING_REVIEW" });
+    expect((await join({ guests, adultSupervisionReason: "  Their aunt is there. " })).status).toBe(201);
+    expect(mocks.joinGroupBookingAsMember).toHaveBeenLastCalledWith(expect.objectContaining({ adultSupervisionReason: "Their aunt is there." }), "member-1", expect.anything());
+  });
+});
+
 describe("POST /api/group-bookings/[code]/join-request (non-member)", () => {
   function reqBody(overrides: Record<string, unknown> = {}) {
     return new NextRequest(
@@ -584,6 +609,25 @@ describe("POST /api/group-bookings/[code]/join-request (non-member)", () => {
     });
     expect(res.status).toBe(201);
     await expect(res.json()).resolves.toEqual({ success: true });
+  });
+
+  // `INV-HOST-060`: the page is public, so the question is dates and nothing else.
+  it("answers a child's nights with no adult in dates, and passes the dates shown back in", async () => {
+    mocks.createNonMemberJoinRequest.mockRejectedValueOnce(
+      Object.assign(new GroupBookingError("A child in your party has no adult.", 409, { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" }), {
+        adultSupervision: { nights: ["2026-09-04"] },
+      }),
+    );
+    const params = { params: Promise.resolve({ code: "ABCD2345" }) };
+    const asked = await joinRequestPOST(reqBody(), params);
+    expect(asked.status).toBe(409);
+    await expect(asked.json()).resolves.toEqual({
+      error: "A child in your party has no adult.", code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", adultSupervision: { nights: ["2026-09-04"] },
+    });
+    mocks.createNonMemberJoinRequest.mockResolvedValueOnce({ id: "join-1" });
+    expect((await joinRequestPOST(reqBody({ adultSupervisionNights: ["2026-09-04"] }), params)).status).toBe(201);
+    expect(mocks.createNonMemberJoinRequest).toHaveBeenLastCalledWith(expect.objectContaining({ adultSupervisionNights: ["2026-09-04"] }));
+    expect((await joinRequestPOST(reqBody({ adultSupervisionNights: ["Friday"] }), params)).status).toBe(422);
   });
 
   it("keeps unknown group codes neutral on the mutation endpoint", async () => {

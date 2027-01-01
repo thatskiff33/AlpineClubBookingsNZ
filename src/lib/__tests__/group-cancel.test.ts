@@ -404,7 +404,7 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
     expect(mocks.cancelPaymentIntentIfCancellable).not.toHaveBeenCalled();
     expect(mocks.bookingUpdate).toHaveBeenCalledTimes(2);
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -637,7 +637,7 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
     });
     expect(mocks.processRefund).not.toHaveBeenCalled();
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -957,7 +957,7 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
     expect(mocks.enqueueXeroRefund).not.toHaveBeenCalled();
     // The child is still cancelled and its bed released.
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -1116,7 +1116,7 @@ describe("settleGroupBookingOnOrganiserCancel re-drivability (#1236)", () => {
       data: { refundedAmountCents: 4500, status: PaymentStatus.REFUNDED },
     });
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -1302,7 +1302,7 @@ describe("settleGroupBookingOnOrganiserCancel re-drivability (#1236)", () => {
     // The child is still cancelled and its bed released, but with no refund
     // mirror yet — the replay writes it after the money actually moves.
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,
@@ -1423,7 +1423,7 @@ describe("settleGroupBookingOnOrganiserCancel re-drivability (#1236)", () => {
     expect(mocks.processRefund).not.toHaveBeenCalled();
     expect(mocks.paymentUpdate).not.toHaveBeenCalled();
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
-      where: { id: "child-1", status: { in: [BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
+      where: { id: "child-1", status: { in: [BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID] } },
       data: {
         status: BookingStatus.CANCELLED,
         adminCapacityHoldAt: null,

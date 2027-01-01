@@ -151,10 +151,13 @@ export function BucketBoard({
                   </span>
                 ) : null}
                 {/* A mixed party is two linked bookings (#738). Label both halves
-                    so the board reads them as one party. */}
+                    so the board reads them as one party. The guests are
+                    provisional only while the badge above says so (ALP-1372). */}
                 {booking.splitHalf === "NON_MEMBER" ? (
                   <span className="rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">
-                    Linked party · provisional non-member guests
+                    {holdsCapacity
+                      ? "Linked party · non-member guests"
+                      : "Linked party · provisional non-member guests"}
                   </span>
                 ) : booking.splitHalf === "MEMBER" ? (
                   <span className="rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">

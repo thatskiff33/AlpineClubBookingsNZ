@@ -11,7 +11,12 @@ export function automaticReviewReason(text: string): string {
   return `${AUTOMATIC}${text}`;
 }
 
+/** The stored reason when a person wrote it; null for the site's own words, or none. */
+export function writtenReviewReason(reason: string | null): string | null {
+  return reason?.startsWith(AUTOMATIC) ? null : reason;
+}
+
 /** The heading for a stored reason: `written` when a person wrote it. */
 export function reviewReasonLabel(reason: string, written: string): string {
-  return reason.startsWith(AUTOMATIC) ? "Reason recorded" : written;
+  return writtenReviewReason(reason) === null ? "Reason recorded" : written;
 }

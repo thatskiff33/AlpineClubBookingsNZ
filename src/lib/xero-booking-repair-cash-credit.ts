@@ -8,7 +8,7 @@ import type {
 } from "./xero-booking-repair-types";
 import { getBlockingOperation, toRetryableOperationMatch } from "./xero-booking-repair-object-resolution";
 import { addAction, addFinding, buildRetryAction } from "./xero-booking-repair-findings";
-import { getOperationQueueTypeHint } from "./xero-booking-repair-utils";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 
 /**
  * #5204 (`INV-PAY-168`): the booking's overpayment- or prepayment-backed

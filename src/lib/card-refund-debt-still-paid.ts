@@ -66,7 +66,7 @@ const planSlices = (row: Row) => (parseRefundAllocationPlan(row.allocationPlan) 
  * Every slice a refund could have been made for, on the rows whose runner metadata it carries: the one its slice key names,
  * else each of its charge and amount. Two edits' refunds can carry the same metadata, so without that key it can be several.
  */
-function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): FitSlice[] {
+export function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): FitSlice[] {
   const made = payment.refunds.find((each) => each.stripeRefundId === refund.id);
   const fits = payment.recoveryOperations
     // A row raised after Stripe made it did not send it.

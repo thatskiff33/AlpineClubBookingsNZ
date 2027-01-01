@@ -90,12 +90,16 @@ vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-d
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
+// ALP-1396: what each look decides is proved in its own suite; here, when the sync asks for one.
+const settleMocks = vi.hoisted(() => ({ row: vi.fn(async (_row: unknown) => undefined), season: vi.fn(async (_seasonYear: number, _look: { pause: () => Promise<void>; askAgain?: object }): Promise<object | null> => ({})) }));
+vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOfRow: settleMocks.row, settleVoidedChargesOfSeason: settleMocks.season }));
+const cursorMocks = vi.hoisted(() => ({ metadata: vi.fn((): object => ({ retryMemberIds: [] })), upsert: vi.fn(async (_input: { metadata?: object }) => undefined) }));
 vi.mock("@/lib/xero-sync-cursors", () => ({
   getXeroSyncCursor: vi.fn().mockResolvedValue(null),
-  getXeroSyncCursorMetadata: vi.fn().mockReturnValue({ retryMemberIds: [] }),
+  getXeroSyncCursorMetadata: cursorMocks.metadata,
   parseXeroError: vi.fn((error: Error) => error.message),
   throttle: vi.fn().mockResolvedValue(undefined),
-  upsertXeroSyncCursor: vi.fn().mockResolvedValue(undefined),
+  upsertXeroSyncCursor: cursorMocks.upsert,
 }));
 vi.mock("@/lib/adult-member-hosting-review", () => ({
   enqueueHostingCoverageReevaluationForMember: mocks.enqueueHostingCoverage,
@@ -476,6 +480,284 @@ describe("membership charge reconciliation", () => {
     }
     expect(mocks.enqueueHostingCoverage).toHaveBeenCalledTimes(2);
     expect(mocks.settleHostingCoverage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a voided bill and the member's other invoices (ALP-1396)", () => {
+  const YEAR = 2026;
+  const line = (accountCode: string, itemCode?: string) => [{ accountCode, itemCode }];
+  const listed = (invoiceID: string, over: Partial<Invoice> = {}): Invoice =>
+    ({ invoiceID, invoiceNumber: invoiceID, type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.AUTHORISED, date: "2026-06-20", dueDate: "2099-04-30", lineItems: line("203"), ...over });
+  const VOIDED = { status: Invoice.StatusEnum.VOIDED };
+  /** Credited in full, which Xero shows as paid. */
+  const CREDITED = { status: Invoice.StatusEnum.PAID, total: 300, amountCredited: 300 };
+  /** Charges the app raised: the invoice id saved on each, if it was, and the reference it gave. */
+  let ownCharges: (string | { id: string | null; reference: string })[] = [];
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    ownCharges = [];
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.membershipSubscriptionCharge.findMany).mockImplementation((async ({ where }: { where: { ageUpAdjustment?: unknown; OR: [{ xeroInvoiceId: { in: string[] } }, { invoiceReference: { in: string[] } }] } }) =>
+      where.ageUpAdjustment ? [] : ownCharges.map((charge) => (typeof charge === "string" ? { xeroInvoiceId: charge, invoiceReference: `of-${charge}` } : { xeroInvoiceId: charge.id, invoiceReference: charge.reference }))
+        .filter((charge) => where.OR[0].xeroInvoiceId.in.includes(charge.xeroInvoiceId ?? "") || where.OR[1].invoiceReference.in.includes(charge.invoiceReference))) as never);
+    mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: "sams-contact" });
+    mocks.startOperation.mockResolvedValue({ id: "operation-1" });
+    mocks.subscriptionUpsert.mockImplementation(async ({ update }: { update: object }) => ({ id: "row", ...update }));
+    mocks.subscriptionUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.objectLinkFindMany.mockResolvedValue([]);
+    mocks.coverageFindFirst.mockResolvedValue(null);
+    mocks.getOnlineInvoice.mockResolvedValue({ body: { onlineInvoices: [] } });
+    rowNames(null);
+  });
+  /** No live charge bills the row, so his contact's invoices are searched. */
+  const rowNames = (xeroInvoiceId: string | null, charge?: { xeroInvoiceId: string | null; invoiceReference: string }) => mocks.subscriptionFindUnique.mockResolvedValue({ id: "row", status: "NOT_INVOICED", xeroInvoiceId, xeroInvoiceNumber: null, xeroOnlineInvoiceUrl: null, paidAt: null, chargeCoverage: charge ? [{ charge }] : [] });
+  /** The invoices a release takes the row off. */
+  const rowLeft = () => mocks.subscriptionUpdateMany.mock.calls.flatMap(([{ where }]) => (where.xeroInvoiceId?.in ? [where.xeroInvoiceId.in] : []));
+  async function checked(...invoices: Invoice[]) {
+    mocks.getInvoices.mockResolvedValue({ body: { invoices } });
+    return checkMembershipStatus("sam", YEAR, { yearEndMonth: 3 });
+  }
+
+  it("links the live invoice raised later, not the voided one before it on the contact", async () => {
+    ownCharges = ["voided"];
+    expect(await checked(listed("voided", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+    // Raised by hand and voided: the same.
+    ownCharges = [];
+    expect(await checked(listed("voided", VOIDED), listed("family"))).toMatchObject({ xeroInvoiceId: "family" });
+  });
+
+  it("prefers a hand-made invoice to one the app raised for somebody else's charge", async () => {
+    ownCharges = ["anns"];
+    expect(await checked(listed("anns"), listed("family"))).toMatchObject({ xeroInvoiceId: "family" });
+  });
+
+  it("still sees and releases the void of the invoice the row is on, then links the live one beside it from the same list", async () => {
+    rowNames("voided");
+    expect(await checked(listed("voided", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+    expect(rowLeft()).toEqual([["voided"]]);
+    expect(mocks.subscriptionUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.subscriptionUpsert.mock.invocationCallOrder[0]!);
+    expect(mocks.getInvoices).toHaveBeenCalledOnce();
+    expect(mocks.completeOperation).toHaveBeenCalledOnce();
+  });
+
+  describe("an invoice credited in full, which Xero shows as paid", () => {
+    it.each<[string, string | null, Invoice[]]>([
+      ["after the voided one", null, [listed("voided", VOIDED), listed("family", CREDITED)]],
+      ["before it", null, [listed("family", CREDITED), listed("voided", VOIDED)]],
+      ["and the row names it", "family", [listed("voided", VOIDED), listed("family", CREDITED)]],
+    ])("beside a voided one, never reads as this member's: %s", async (_name, named, invoices) => {
+      rowNames(named);
+      expect(await checked(...invoices)).toEqual({ status: "NOT_INVOICED" });
+      expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
+      expect(rowLeft()).toEqual([named ? ["voided", named] : ["voided"]]);
+    });
+
+    it("beside a voided one, gives way to another live one", async () => {
+      expect(await checked(listed("voided", VOIDED), listed("family", CREDITED), listed("second"))).toMatchObject({ xeroInvoiceId: "second" });
+    });
+
+    it("with no voided subscription beside it, reads as it always did", async () => {
+      expect(await checked(listed("family", CREDITED))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+      expect(await checked(listed("hut", { ...VOIDED, lineItems: line("301") }), listed("family", CREDITED))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+      expect(await checked(listed("family", CREDITED), listed("second"))).toMatchObject({ xeroInvoiceId: "family" });
+    });
+
+    it("one paid by an overpayment, or whose amounts cannot be read, stays in the running", async () => {
+      expect(await checked(listed("voided", VOIDED), listed("family", { ...CREDITED, overpayments: [{ appliedAmount: 300 }] }))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+      expect(await checked(listed("voided", VOIDED), listed("family", { ...CREDITED, total: undefined }))).toMatchObject({ xeroInvoiceId: "family" });
+    });
+  });
+
+  it("does not prefer a hand-made one credited in full to a live one the app raised for somebody else: nobody paid it, so he does not read as paid", async () => {
+    ownCharges = ["anns"];
+    expect(await checked(listed("anns"), listed("family", CREDITED))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "anns" });
+    // Paid by an overpayment it was, so it is his.
+    expect(await checked(listed("anns"), listed("family", { ...CREDITED, overpayments: [{ appliedAmount: 300 }] }))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+  });
+
+  it("takes a row off somebody else's app invoice once he has a hand-made one of his own", async () => {
+    ownCharges = ["anns"];
+    rowNames("anns");
+    expect(await checked(listed("anns"))).toMatchObject({ xeroInvoiceId: "anns" });
+    expect(await checked(listed("anns"), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+  });
+
+  it("does not take an invoice the app raised for somebody else, its id never saved, for this member's own", async () => {
+    ownCharges = [{ id: null, reference: "MEMSUB-anns" }];
+    expect(await checked(listed("voided", VOIDED), listed("anns", { reference: "MEMSUB-anns" }))).toEqual({ status: "NOT_INVOICED" });
+    expect(await checked(listed("anns", { reference: "MEMSUB-anns" }), listed("voided", VOIDED), listed("family"))).toMatchObject({ xeroInvoiceId: "family" });
+    expect(await checked(listed("voided", VOIDED), listed("joining", { reference: "Entrance fee (Adult) - sam" }))).toEqual({ status: "NOT_INVOICED" });
+  });
+
+  it("does take the one raised for the row's own live charge, whose id is still being saved", async () => {
+    ownCharges = [{ id: null, reference: "MEMSUB-sams" }];
+    rowNames(null, { xeroInvoiceId: null, invoiceReference: "MEMSUB-sams" });
+    expect(await checked(listed("voided", VOIDED), listed("sams", { reference: "MEMSUB-sams" }))).toMatchObject({ xeroInvoiceId: "sams" });
+  });
+
+  it("takes the row off an invoice no longer on the member's contact, though a voided one still is", async () => {
+    rowNames("moved");
+    expect(await checked(listed("voided", VOIDED))).toEqual({ status: "NOT_INVOICED" });
+    expect(rowLeft()).toEqual([["voided", "moved"]]);
+  });
+
+  describe("when the void is of the row's own charge's invoice, which is read alone", () => {
+    beforeEach(() => {
+      ownCharges = ["own"];
+      rowNames("own", { xeroInvoiceId: "own", invoiceReference: "MEMSUB-sams" });
+      mocks.getInvoice.mockResolvedValue({ body: { invoices: [listed("own", VOIDED)] } });
+    });
+
+    it("lists the contact's invoices once, and links the one raised by hand before the void", async () => {
+      expect(await checked(listed("own", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+      expect([mocks.getInvoice.mock.calls.length, mocks.getInvoices.mock.calls.length]).toEqual([1, 1]);
+      expect(rowLeft()).toEqual([["own"]]);
+      // The void is released, and its payments are out, before anything is linked; the family's are not this charge's.
+      expect(receiptMocks.record).toHaveBeenCalledOnce();
+    });
+
+    it("asks Xero for everything, then releases the void and links the live one in one transaction, so nobody is billed between the two", async () => {
+      const seen: string[] = [];
+      let open = 0;
+      const inTransaction = mocks.transaction.getMockImplementation()!;
+      mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => {
+        open += 1;
+        seen.push("begin");
+        try { return await inTransaction(callback); } finally { open -= 1; seen.push("end"); }
+      });
+      mocks.getOnlineInvoice.mockImplementation(async () => { seen.push(`xero, ${open} open`); return { body: { onlineInvoices: [] } }; });
+      mocks.coverageFindFirst.mockResolvedValue({ id: "claim", chargeId: "charge-1" });
+      mocks.coverageUpdateMany.mockImplementation(async () => { seen.push("released"); return { count: 1 }; });
+      mocks.subscriptionUpsert.mockImplementation(async ({ update }: { update: object }) => { seen.push("linked"); return { id: "row", ...update }; });
+      receiptMocks.record.mockImplementationOnce(async () => { seen.push("payments out"); });
+      await checked(listed("own", VOIDED), listed("family"));
+      expect(seen).toEqual(["xero, 0 open", "payments out", "begin", "released", "linked", "end"]);
+      // One review of who may host whom, for where the row ended.
+      expect(mocks.enqueueHostingCoverage).toHaveBeenCalledOnce();
+      expect(mocks.completeOperation).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ responsePayload: expect.objectContaining({
+        released: expect.objectContaining({ matchedInvoiceId: "own", voided: true, coverageReleased: true, chargeVoidedId: "charge-1" }), matchedInvoiceId: "family" }) }));
+    });
+
+    it("fails the check when the link cannot be saved, in the release's own transaction", async () => {
+      mocks.subscriptionUpsert.mockRejectedValueOnce(new Error("the link failed"));
+      await expect(checked(listed("own", VOIDED), listed("family"))).rejects.toThrow("the link failed");
+      // The one transaction that rejected holds the release too, so both go back.
+      expect(mocks.transaction).toHaveBeenCalledOnce();
+      await expect(mocks.transaction.mock.results[0]!.value).rejects.toThrow("the link failed");
+    });
+
+    it("links nothing where there is only somebody else's app invoice, one credited in full, or none", async () => {
+      ownCharges = ["own", "anns"];
+      for (const beside of [[listed("anns")], [listed("family", CREDITED)], []]) {
+        expect(await checked(listed("own", VOIDED), ...beside)).toEqual({ status: "NOT_INVOICED" });
+      }
+      expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
+    });
+
+    it("lists nothing for a member with no contact, whose list would be the whole club's", async () => {
+      mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: null });
+      expect(await checked(listed("family"))).toEqual({ status: "NOT_INVOICED" });
+      expect(mocks.getInvoices).not.toHaveBeenCalled();
+    });
+
+    it("releases nothing when the listing fails, so he cannot be billed beside an invoice nobody has seen, and fails the check, so the refresh asks again", async () => {
+      mocks.getInvoices.mockRejectedValueOnce(new Error("Xero is down"));
+      await expect(checkMembershipStatus("sam", YEAR, { yearEndMonth: 3 })).rejects.toThrow("Xero is down");
+      expect([rowLeft(), receiptMocks.record.mock.calls, mocks.transaction.mock.calls]).toEqual([[], [], []]);
+      expect(settleMocks.row).toHaveBeenCalledOnce();
+      expect(await checked(listed("own", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+      expect(rowLeft()).toEqual([["own"]]);
+    });
+  });
+
+  it("falls back to the pick it always made when there is nothing to prefer", async () => {
+    ownCharges = ["anns"];
+    expect(await checked(listed("anns"))).toMatchObject({ xeroInvoiceId: "anns" });
+    expect(await checked(listed("voided", VOIDED))).toEqual({ status: "NOT_INVOICED" });
+  });
+
+  it("does not take a paid hut fee that only shares a fee code for the subscription a void left behind", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue({ useFeeScheduleItemCodes: true, textFallbackEnabled: false } as never);
+    const codes = vi.spyOn(await import("@/lib/xero-mappings"), "getSubscriptionItemCodes").mockResolvedValue(["SHARED"]);
+    try {
+      expect(await checked(listed("voided", VOIDED), listed("hut", { status: Invoice.StatusEnum.PAID, lineItems: line("301", "SHARED") }))).toEqual({ status: "NOT_INVOICED" });
+      expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
+    } finally {
+      codes.mockRestore();
+      vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue(null);
+    }
+  });
+
+  it("settles the member's voided bills last, however the check ends", async () => {
+    const asked = { memberId: "sam", seasonYear: YEAR };
+    await checked(listed("family"));
+    expect(settleMocks.row).toHaveBeenCalledExactlyOnceWith(asked);
+    expect(settleMocks.row.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.completeOperation.mock.invocationCallOrder[0]!);
+    for (const invoices of [[], [listed("voided", VOIDED)]]) {
+      settleMocks.row.mockClear();
+      await checked(...invoices);
+      expect(settleMocks.row).toHaveBeenCalledExactlyOnceWith(asked);
+    }
+    settleMocks.row.mockClear();
+    mocks.getInvoices.mockRejectedValue(new Error("Xero is down"));
+    await expect(checkMembershipStatus("sam", YEAR, { yearEndMonth: 3 })).rejects.toThrow("Xero is down");
+    expect(settleMocks.row).toHaveBeenCalledExactlyOnceWith(asked);
+  });
+
+  it("the first refresh of the club's day looks at the whole season, and says which day it was", async () => {
+    mocks.memberFindMany.mockResolvedValue([]);
+    mocks.getInvoices.mockResolvedValue({ body: { invoices: [] } });
+    cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-06-30" });
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), uncheckedMemberIds: [], askAgain: undefined });
+    // Its pause is the member loop's own, under Xero's 60 calls a minute.
+    const { throttle } = await import("@/lib/xero-sync-cursors");
+    vi.mocked(throttle).mockClear();
+    await settleMocks.season.mock.calls[0]![1].pause();
+    expect(throttle).toHaveBeenCalledExactlyOnceWith(1200);
+    const { voidedBillsSettledOn } = cursorMocks.upsert.mock.calls[0]![0].metadata as { voidedBillsSettledOn: string };
+    // Noon on 1 July in New Zealand, as the frozen clock has it.
+    expect(voidedBillsSettledOn).toBe("2026-07-01");
+    cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn });
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    expect(settleMocks.season).toHaveBeenCalledTimes(1);
+    expect(cursorMocks.upsert.mock.calls[1]![0].metadata).toMatchObject({ voidedBillsSettledOn });
+    // A look that could not be made is not counted: the next refresh makes it again.
+    const before = { voidedBillsSettledOn: "2026-06-30", voidedBillsToAskAgain: { old: { asked: 1, invoiceIds: ["x"] } } };
+    cursorMocks.metadata.mockReturnValueOnce(before);
+    settleMocks.season.mockResolvedValueOnce(null);
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    // Yesterday's unanswered bills are part of today's whole look, and count from nothing.
+    expect(settleMocks.season).toHaveBeenLastCalledWith(YEAR, expect.objectContaining({ askAgain: undefined }));
+    expect(cursorMocks.upsert.mock.calls[2]![0].metadata).toMatchObject(before);
+  });
+
+  it("tells the season's look whose own check failed in this refresh", async () => {
+    const member = (id: string) => ({ id, email: `${id}@example.test`, firstName: id, lastName: "M", xeroContactId: "sams-contact", updatedAt: new Date(0) });
+    mocks.memberFindMany.mockResolvedValue([member("ann"), member("sam")]);
+    mocks.getInvoices.mockResolvedValue({ body: { invoices: [listed("family", { contact: { contactID: "sams-contact" } })] } });
+    mocks.memberFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      if (where.id === "ann") throw new Error("Xero is down");
+      return { id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: "sams-contact" };
+    });
+    expect(await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 })).toMatchObject({ checked: 1, errors: 1 });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, expect.objectContaining({ uncheckedMemberIds: ["ann"] }));
+  });
+
+  it("the day's next refreshes ask only about the bills Xero did not answer for, until none is left", async () => {
+    mocks.memberFindMany.mockResolvedValue([]);
+    mocks.getInvoices.mockResolvedValue({ body: { invoices: [] } });
+    const left = { c: { asked: 1, invoiceIds: ["stuck"] } };
+    cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: left });
+    settleMocks.season.mockResolvedValueOnce({ c: { asked: 2, invoiceIds: ["stuck"] } });
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), uncheckedMemberIds: [], askAgain: left });
+    expect(cursorMocks.upsert.mock.calls[0]![0].metadata).toMatchObject({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: { c: { asked: 2, invoiceIds: ["stuck"] } } });
+    cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: {} });
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    expect(settleMocks.season).toHaveBeenCalledOnce();
   });
 });
 

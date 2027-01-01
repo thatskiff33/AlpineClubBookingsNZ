@@ -1,3 +1,4 @@
+import type { SkippedBedCheck } from "@/lib/booking-capacity-override";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
 
 /**
@@ -89,16 +90,17 @@ export function workPartyCorrectionCodeDay<T extends string>(
 }
 
 /**
- * Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: whether the pricing pass may skip the bed check. A
- * correction moves no guest or night, so a booking whose status already holds
+ * Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: why the pricing pass need not check the beds, or null
+ * when it must. A correction moves no guest or night, so a booking whose status already holds
  * its beds claims none (a started stay's slept nights, or an officer's
  * overbooking, would otherwise fail it). A booking that holds none yet, such
  * as PAYMENT_PENDING, can become PAID through the $0 auto-pay, so it takes the
- * check like any edit.
+ * check like any edit. Skipping it leaves an officer's overbooking approval as
+ * it is (ALP-1384, `INV-LOCKOUT-042`).
  */
-export function workPartyCorrectionSkipsBedCheck(
+export function workPartyCorrectionSkippedBedCheck(
   correction: OfficerWorkPartyCorrection | null | undefined,
   status: string,
-): boolean {
-  return Boolean(correction) && isCapacityHoldingBookingStatus(status);
+): SkippedBedCheck | null {
+  return correction && isCapacityHoldingBookingStatus(status) ? "beds-unchanged" : null;
 }

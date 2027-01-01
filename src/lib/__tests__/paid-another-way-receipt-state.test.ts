@@ -57,6 +57,7 @@ import { classifyLateCaptureCardNote } from "@/lib/late-capture-card-notes-in-xe
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 
 const cardNote = (amountCents: number) => ({
+  createdAt: new Date("2026-06-20T00:00:00Z"),
   status: "SUCCEEDED",
   lastErrorCode: null as string | null,
   xeroObjectId: "cn_card" as string | null,
@@ -195,6 +196,7 @@ describe("round 13: only a card note in Xero is taken off what is recorded by ha
 describe("round 14: a card note sent with the outcome unknown is named apart, never recorded by hand", () => {
   /** A card note whose `createCreditNotes` call was made but whose reply was lost: FAILED, executed payload, no id. */
   const sentNote = (amountCents: number, status = "FAILED") => ({
+    createdAt: new Date("2026-06-20T00:00:00Z"),
     status,
     lastErrorCode: null as string | null,
     xeroObjectId: null as string | null,
@@ -358,6 +360,7 @@ describe("#4383: a receipt capped at what it recorded", () => {
 describe("round 15: an officer's retry of a card note, and a note Xero refused", () => {
   const queuedFailed = (amountCents: number) => ({ ...cardNote(amountCents), status: "FAILED", xeroObjectId: null });
   const retryRow = (amountCents: number, extra: Record<string, unknown> = {}) => ({
+    createdAt: new Date("2026-06-21T00:00:00Z"),
     status: "SUCCEEDED",
     lastErrorCode: null as string | null,
     xeroObjectId: "cn_1" as string | null,
@@ -452,7 +455,7 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
   });
   /** The officer's retry of it, on a new row, that landed CN-1. */
   const retry = (extra: Record<string, unknown> = {}) => ({
-    id: "op_retry", correlationKey: "key_1", status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "cn_1" as string | null, manuallyResolvedAt: null as Date | null,
+    id: "op_retry", createdAt: new Date("2026-06-21T00:00:00Z"), correlationKey: "key_1", status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "cn_1" as string | null, manuallyResolvedAt: null as Date | null,
     requestPayload: { creditNotes: [{ lineItems: [{ unitAmount: 400 }] }], allocation: { invoiceId: "inv_kept", amount: 400 }, refundMethod: "card", paymentIntentId: "pi_late", retryOfOperationId: "op_original" },
     ...extra,
   });
@@ -474,6 +477,15 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
   it("MUTATION (case 1): the retry's recorded original links them where the keys differ", async () => {
     mocks.notes.mockResolvedValue([original(), retry({ correlationKey: "key_at_retry" })]);
     await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("MUTATION (ALP-1270): an original and its retry resolved for different amounts count the original's, whatever order they are read in", async () => {
+    const byHand = retry({ xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT, requestPayload: { ...retry().requestPayload, allocation: { invoiceId: "inv_kept", amount: 300 }, creditNotes: [{ lineItems: [{ unitAmount: 300 }] }] } });
+    mocks.links.mockResolvedValue([]);
+    for (const rows of [[original(), byHand], [byHand, original()]]) {
+      mocks.notes.mockResolvedValue(rows);
+      await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+    }
   });
 
   it("case 1: a resolved row of another refund, linked to no retry, still counts", async () => {

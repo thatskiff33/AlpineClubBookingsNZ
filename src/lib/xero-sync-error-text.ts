@@ -2,10 +2,12 @@ import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-o
 import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
-import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
+import { xeroWriteWentUnanswered } from "@/lib/xero-json";
+import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
-import { BookingInvoiceNotRecordedError } from "@/lib/xero-unrecorded-booking-invoice";
+import type { StoredXeroInvoiceSendKey } from "@/lib/xero-booking-invoice-outcome";
+import { BookingInvoiceUnsettledError } from "@/lib/xero-unrecorded-booking-invoice";
 import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -37,28 +39,37 @@ export function namedXeroErrorCode(error: unknown): string | null {
   if (error instanceof Error && (error as { code?: unknown }).code === XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE) return XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE;
   // ALP-1198: a write the app ended at its time limit, which Xero may have made.
   if (error instanceof XeroRequestTimedOutError && error.code) return error.code;
-  // ALP-1294: a booking's invoice Xero made whose id the app could not write down.
-  if (error instanceof BookingInvoiceNotRecordedError) return error.code;
-  return isXeroCashCreditRefusalError(error) ? error.code : null;
+  // ALP-1294, ALP-1270: a booking's invoice Xero made whose id the app could not write down, or that may be there for a cancelled booking.
+  if (error instanceof BookingInvoiceUnsettledError) return error.code;
+  if (isXeroCashCreditRefusalError(error)) return error.code;
+  // ALP-1270: a write that went out and got no clear answer: the connection dropped, or Xero answered 5xx.
+  return xeroWriteWentUnanswered(error) ? XERO_WRITE_UNANSWERED_ERROR_CODE : null;
 }
 
 /**
  * ALP-1198 (`INV-INT-058`): what a PARTIAL row records when a later step of a
- * document Xero made, such as its payment, was ended without an answer. The
+ * document Xero made, such as its payment, got no clear answer. The
  * payload holds each step's error as thrown. Null where no step ended that way.
+ * The invoice's email is no such step: sent twice, it makes nothing twice.
  */
 export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<typeof xeroSyncErrorFields> | null {
-  const unanswered = Object.values(responsePayload ?? {}).find((value) => value instanceof XeroRequestTimedOutError && value.code);
+  const unanswered = unansweredStepError(responsePayload);
   return unanswered ? xeroSyncErrorFields(unanswered) : null;
 }
 
+const EMAIL_STEP: StoredXeroInvoiceSendKey = "invoiceSendError";
+const unansweredStepError = (responsePayload: unknown): unknown =>
+  Object.entries(responsePayload ?? {}).find(([step, error]) => step !== EMAIL_STEP && namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE)?.[1];
+
 /**
  * ALP-1300: what a PARTIAL row says when a card payment was not recorded and a
- * step after it failed too. Where either got no answer the time-out's own words
- * stay, so the officer is told to look in Xero before pressing Retry.
+ * step after it failed too. Where either got no clear answer it says so, in the
+ * time-out's own words or in these, never in the raw text of a dropped connection.
  */
 export function unfinishedStepsMessage(what: string, responsePayload: unknown): string {
-  return `${what} ${unansweredStepErrorFields(responsePayload)?.lastErrorMessage ?? "Retry to finish both."}`;
+  const unanswered = unansweredStepError(responsePayload);
+  if (!unanswered) return `${what} Retry to finish both.`;
+  return `${what} ${unanswered instanceof XeroRequestTimedOutError ? unanswered.message : "Xero gave no clear answer to the last request. Xero may have received it."}`;
 }
 
 /**
