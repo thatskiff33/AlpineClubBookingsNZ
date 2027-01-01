@@ -2,6 +2,7 @@ import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-o
 import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { CardPaymentNotConfirmedError } from "@/lib/xero-card-payment-not-confirmed";
 import { xeroWriteWentUnanswered } from "@/lib/xero-json";
 import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
@@ -41,6 +42,8 @@ export function namedXeroErrorCode(error: unknown): string | null {
   if (error instanceof XeroRequestTimedOutError && error.code) return error.code;
   // ALP-1294, ALP-1270: a booking's invoice Xero made whose id the app could not write down, or that may be there for a cancelled booking.
   if (error instanceof BookingInvoiceUnsettledError) return error.code;
+  // ALP-1312: a Retry's card payment Xero answered for that the app did not find on the invoice.
+  if (error instanceof CardPaymentNotConfirmedError) return error.code;
   if (isXeroCashCreditRefusalError(error)) return error.code;
   // ALP-1270: a write that went out and got no clear answer: the connection dropped, or Xero answered 5xx.
   return xeroWriteWentUnanswered(error) ? XERO_WRITE_UNANSWERED_ERROR_CODE : null;
@@ -58,18 +61,21 @@ export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<
 }
 
 const EMAIL_STEP: StoredXeroInvoiceSendKey = "invoiceSendError";
-const unansweredStepError = (responsePayload: unknown): unknown =>
-  Object.entries(responsePayload ?? {}).find(([step, error]) => step !== EMAIL_STEP && namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE)?.[1];
+function unansweredStepError(responsePayload: unknown): unknown {
+  const unanswered = Object.entries(responsePayload ?? {}).filter(([step, error]) => step !== EMAIL_STEP && namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE).map(([, error]) => error);
+  // ALP-1312: a payment Xero has since accepted says more than an earlier try's error the payload still holds.
+  return unanswered.find((error) => error instanceof CardPaymentNotConfirmedError) ?? unanswered[0];
+}
 
 /**
  * ALP-1300: what a PARTIAL row says when a card payment was not recorded and a
  * step after it failed too. Where either got no clear answer it says so, in the
- * time-out's own words or in these, never in the raw text of a dropped connection.
+ * app's own words for it or in these, never in the raw text of a dropped connection.
  */
 export function unfinishedStepsMessage(what: string, responsePayload: unknown): string {
   const unanswered = unansweredStepError(responsePayload);
   if (!unanswered) return `${what} Retry to finish both.`;
-  return `${what} ${unanswered instanceof XeroRequestTimedOutError ? unanswered.message : "Xero gave no clear answer to the last request. Xero may have received it."}`;
+  return `${what} ${unanswered instanceof XeroRequestTimedOutError || unanswered instanceof CardPaymentNotConfirmedError ? unanswered.message : "Xero gave no clear answer to the last request. Xero may have received it."}`;
 }
 
 /**
