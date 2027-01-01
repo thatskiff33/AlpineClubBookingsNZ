@@ -50,6 +50,8 @@ type BillingData = {
     // ALP-1462: members billed here whose other Xero invoices nobody has looked
     // for. Optional for an older cached payload.
     uncheckedForOtherInvoices?: number;
+    // ALP-1462: and those the repair cannot check.
+    couldNotCheckForOtherInvoices?: Array<{ memberId: string; memberName: string }>;
     ageUpAdjustments?: SubscriptionBillingAgeUpAdjustment[];
     entries: Array<{
       key: string;
@@ -216,12 +218,20 @@ function InvoicedMembers({ rows, seasonYear, canEdit, disabled, post }: {
 }
 
 /** ALP-1462: no warning below says nothing about a member whose other Xero invoices nobody has looked for. */
-function UncheckedMembersNote({ count }: { count: number }) {
-  if (count === 0) return null;
+function UncheckedMembersNote({ count, couldNotCheck }: { count: number; couldNotCheck: ReadonlyArray<{ memberName: string }> }) {
   return (
-    <p className="text-sm">
-      {count === 1 ? "1 member billed here has" : `${count} members billed here have`} not been checked for other invoices in Xero. Press Repair Stale Linked Members, then refresh this preview.
-    </p>
+    <>
+      {count > 0 ? (
+        <p className="text-sm">
+          {count === 1 ? "1 member billed here has" : `${count} members billed here have`} not been checked for other invoices in Xero. Press Repair Stale Linked Members, then refresh this preview.
+        </p>
+      ) : null}
+      {couldNotCheck.length > 0 ? (
+        <p className="text-sm">
+          {couldNotCheck.length === 1 ? "1 member" : `${couldNotCheck.length} members`} billed here could not be checked for other invoices. Look at their invoices in Xero before you confirm: {couldNotCheck.map(({ memberName }) => memberName).join(", ")}.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -496,7 +506,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
               <div><p className="text-xs text-muted-foreground">Needs your decision</p><p className="text-xl font-semibold tabular-nums">{needsDecision.length}</p></div>
               <div><p className="text-xs text-muted-foreground">Due</p><p className="text-xl font-semibold tabular-nums">{data.preview.dueDays} days</p></div>
             </div>
-            <UncheckedMembersNote count={data.preview.uncheckedForOtherInvoices ?? 0} />
+            <UncheckedMembersNote count={data.preview.uncheckedForOtherInvoices ?? 0} couldNotCheck={data.preview.couldNotCheckForOtherInvoices ?? []} />
             {data.preview.entries.length > 0 || adjustments.length > 0 ? (
               <div className="space-y-2">
                 {data.preview.entries.map((entry) => (

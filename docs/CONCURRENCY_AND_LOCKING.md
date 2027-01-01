@@ -14428,7 +14428,7 @@ open, then written to `MemberSubscription.uncountedXeroInvoices` by the write th
 leaves the season free to bill: the not-invoiced write, or the release's own
 transaction after the charge rows and the season row. That last write matches only a
 not-invoiced row with no invoice and no mark by hand, so a mark that lands first
-stands. The billing confirm reads the column inside the season key, and its warning is
+stands, and it adds no row. The billing confirm reads the column inside the season key, and its warning is
 in the confirmation token, so a list saved before that read refuses a preview made
 without it. One saved after it is not seen: the member is billed, as the warning would
 have let the officer do.

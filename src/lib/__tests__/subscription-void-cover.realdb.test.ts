@@ -696,7 +696,7 @@ const { balance, live, collected } = fixture;
       const id = await byHand(sam.contact, 115, { reference: "Adult 2026", accountCode: "205", itemCode: "FULL" });
       fake.payInvoice(`pays:${id}`, id, 11_500);
       // The fake numbers an invoice by its id.
-      return { id, stored: [{ id, number: id, totalCents: 11_500, paid: true }] };
+      return { id, stored: [{ id, number: id, totalCents: 11_500, partCredited: false, paid: true }] };
     }
     /** His $115 from the app voided, a $115 on the usual account credited in full, and a third one paid, all found by one check. */
     async function paidTwice() {
@@ -735,6 +735,15 @@ const { balance, live, collected } = fixture;
       expect((await previewOf(sam)).uncheckedForOtherInvoices).toBe(1);
       await check(sam);
       await pointsItOutAndStillBills(sam, third);
+    });
+
+    it("billed on an old not-required row, he is named as one who could not be checked, and the repair count stays at nothing", async () => {
+      const sam = await payingMember();
+      await paidThird(sam);
+      await db.memberSubscription.create({ data: { memberId: sam.id, seasonYear: SEASON, status: "NOT_REQUIRED" } });
+      const preview = await previewOf(sam);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      expect([preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)]).toEqual([0, [sam.id]]);
     });
 
     it("marked paid, he is not offered, and an unmark brings the warning back", async () => {

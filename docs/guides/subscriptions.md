@@ -391,25 +391,43 @@ a warning. Sam's charge stays in the preview, and confirming still bills him.
    row. For a family's charge, mark everyone the charge covers, or the family is still
    billed.
 3. If it is his subscription and is **not fully paid**, do not bill him again. Move it
-   to your usual subscription account in Xero. Then go to **Admin → Finance → Xero
-   Sync**, open **Contact Sync**, and under **Targeted force sync** choose
-   **Membership status** and Sam.
+   to your usual subscription account in Xero. Then press **Incremental Sync** on this
+   page, which uses the season you have chosen.
 4. Press **Refresh preview**. If the invoice was for something else, carry on.
 
 The preview leaves out an invoice that is plainly for something else: one for a booking
 in the app, one the app raised itself, one credited in full, and one whose every line
 uses a hut-fee, joining-fee or promo code, or your own hut-fee account, and no code or
 account a membership fee uses. A hut fee that shares a membership fee's code is still
-pointed out.
+pointed out. An invoice some of which a credit note took off reads "part credited": the
+amount shown is the whole invoice, not what was paid.
 
 **Members not checked yet.** The list comes from each member's last paid-status check,
 not from Xero as the preview opens. A line above the charges says how many members
 billed here have not been checked. Press **Repair Stale Linked Members**, then
-**Refresh preview**. Do this at the start of each season, before the annual run. The app
+**Refresh preview**. Do this at the start of each season, before the annual run. If the
+page then reports an error, or the preview still counts members, run it again, the next
+day if Xero's daily limit was reached. A member whose only subscription invoice was
+voided, and who has no row for the season, stays in the count however often you run it:
+look at their invoices in Xero. The app
 looks for new and changed invoices in the background, for the current season only. To
 see one at once, or for another season, choose the season, press **Incremental Sync**,
-then **Refresh preview**. A member with no Xero contact is never checked, and a member
-billed as you approve their application is billed without a preview.
+then **Refresh preview**.
+
+**Members the app could not check.** A second line names members billed here whom the
+repair passes over, such as one whose row still says **Not Required** from before they
+owed a subscription. Look at their invoices in Xero before you confirm.
+
+**What neither line covers.** Look in Xero yourself before you confirm for:
+
+- **A family's payer the charge does not cover**, such as a parent who needs no
+  subscription but receives the family's bill. The app does not look at the payer's own
+  invoices, so a family invoice already paid on their contact is not pointed out.
+- **A member merged from two records.** An invoice on the duplicate's Xero contact is
+  not pointed out after the merge.
+- **A member with no Xero contact**, who is never checked.
+
+A member billed as you approve their application is billed without a preview.
 
 ### Mark a member paid manually
 

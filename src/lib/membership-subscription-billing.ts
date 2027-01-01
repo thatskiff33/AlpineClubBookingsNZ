@@ -1815,7 +1815,7 @@ export async function buildSubscriptionBillingPreview(input: {
       }
     }
   }
-  const uncounted = uncountedInvoiceWarnings({ seasonYear: input.seasonYear, entries, members, format });
+  const uncounted = uncountedInvoiceWarnings({ seasonYear: input.seasonYear, entries, members, format, xeroInvoicingOff: input.xeroInvoicingOff });
   exceptions.push(...uncounted.warnings.map(exception));
   const ageUpAdjustments = await ageUp.planAdjustments({
     members, entries, membershipTypeOf: (member) => member.seasonalMembershipAssignments[0]?.membershipType
@@ -1874,7 +1874,7 @@ export async function buildSubscriptionBillingPreview(input: {
     totalCents: totalChargedCents(entries),
     ageUpAdjustments,
     confirmationToken: digest(tokenPayload),
-    uncheckedForOtherInvoices: input.xeroInvoicingOff ? 0 : uncounted.uncheckedCount,
+    ...uncounted.notChecked,
     ungroupedCategoryMembers,
   };
 }

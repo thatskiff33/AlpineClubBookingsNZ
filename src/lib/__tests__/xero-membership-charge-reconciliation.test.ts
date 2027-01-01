@@ -788,7 +788,7 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
   // Which invoices are worth pointing out is `subscription-uncounted-invoice.test.ts`; here, when the check saves, replaces and empties the list.
   describe("the invoices it saw and did not count, kept on the row for the billing preview (ALP-1462, INV-MONEY-064)", () => {
     const third = () => listed("third", { invoiceNumber: "INV-0003", status: Invoice.StatusEnum.PAID, total: 115, amountCredited: 0, lineItems: line("205", "FULL") });
-    const THIRD = [{ id: "third", number: "INV-0003", totalCents: 11_500, paid: true }];
+    const THIRD = [{ id: "third", number: "INV-0003", totalCents: 11_500, partCredited: false, paid: true }];
     /** Every list written to his row, added or changed, in order. */
     const saved = () => [...mocks.subscriptionUpdateMany.mock.calls.map(([{ data }]) => data), ...mocks.subscriptionCreateMany.mock.calls.map(([{ data }]) => data[0])]
       .flatMap((data) => ("uncountedXeroInvoices" in data ? [data.uncountedXeroInvoices] : []));
@@ -825,19 +825,19 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
         expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
       });
 
-      it("adds the row where the member has none for the season", async () => {
+      it("adds no row where the member has none for the season: its creation date could change their bill", async () => {
         mocks.subscriptionFindUnique.mockResolvedValue(null);
         mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
         expect(await checked(listed("voided", VOIDED), third())).toEqual({ status: "NOT_INVOICED" });
-        expect(mocks.subscriptionCreateMany).toHaveBeenCalledExactlyOnceWith({ data: [{ memberId: "sam", seasonYear: YEAR, status: "NOT_INVOICED", uncountedXeroInvoices: THIRD }], skipDuplicates: true });
+        expect(saved()).toEqual([THIRD]);
+        expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
       });
 
-      it("reads as not looked at for a member with no contact, and adds them no row", async () => {
+      it("reads as not looked at for a member with no contact", async () => {
         mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: null });
         mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
         await checked(third());
         expect(saved()).toEqual([Prisma.DbNull]);
-        expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
       });
     });
 

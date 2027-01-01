@@ -211,9 +211,13 @@ export type SubscriptionBillingPreview = {
   ageUpAdjustments: SubscriptionBillingAgeUpAdjustment[];
   confirmationToken: string;
   // ALP-1462 (INV-MONEY-064): members billed here, with a Xero contact, whose other
-  // invoices for the season no membership check has looked for yet. 0 while Xero is
-  // off. A count to act on, not part of the token: looking changes no charge.
+  // invoices for the season no membership check has looked for yet, and Repair Stale
+  // Linked Members will. 0 while Xero is off. A count to act on, not part of the
+  // token: looking changes no charge.
   uncheckedForOtherInvoices: number;
+  // ALP-1462: members billed here whose row Repair passes over (an old "not required"
+  // one), named so an officer can look in Xero. Empty while Xero is off; not in the token.
+  couldNotCheckForOtherInvoices: Array<{ memberId: string; memberName: string }>;
   // Subscription-category decoupling (review finding): more than one member
   // billed SOLO (no family group) under the SAME category this run. Solo
   // category billing is deliberately not an error on its own — a club can

@@ -3816,6 +3816,7 @@ PAID (manual) -> Xero-derived       a real Xero invoice links: Xero is authorita
 `uncountedXeroInvoices` is a note beside the status, never a status (`INV-MONEY-064`):
 each check that leaves a row `NOT_INVOICED` replaces it, one that links an invoice or
 reads `NOT_REQUIRED` empties it, and a manual mark or its reversal leaves it alone.
+Releasing a void writes it only on a row that exists, and never adds one.
 
 Guards: manual mark-paid exists for cash payments where NO Xero invoice exists,
 so it is rejected (409) when the row carries a Xero invoice link ("record the

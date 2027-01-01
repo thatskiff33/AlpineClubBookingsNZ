@@ -1246,7 +1246,7 @@ model MemberSubscription {
   voidGeneration       Int       @default(0)
   // ALP-1462 (INV-MONEY-064): the member's other live Xero invoices for the season
   // that the last membership check did not count as their subscription, for the
-  // billing preview to point out: [{id, number, totalCents, paid}] by id, in
+  // billing preview to point out: [{id, number, totalCents, partCredited, paid}] by id, in
   // integer cents. Replaced whole by every check. [] is "looked, and none"; NULL
   // is "not looked at", or a row on an invoice or not required. Shape and rules:
   // src/lib/subscription-uncounted-invoice.ts. Never evidence that anyone paid.

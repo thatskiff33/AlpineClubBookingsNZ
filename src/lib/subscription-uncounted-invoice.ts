@@ -17,7 +17,7 @@ import { Prisma, type SubscriptionStatus } from "@prisma/client";
 import { Invoice } from "xero-node";
 import { z } from "zod";
 import type { ClubFormat } from "@/lib/club-format";
-import type { SubscriptionBillingPlanEntry, SubscriptionBillingPlanException } from "@/lib/membership-subscription-billing-types";
+import type { SubscriptionBillingPlanEntry, SubscriptionBillingPlanException, SubscriptionBillingPreview } from "@/lib/membership-subscription-billing-types";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { prisma } from "@/lib/prisma";
@@ -27,13 +27,15 @@ import { formatCents } from "@/lib/utils";
 import { membershipFeeInvoices, namesABooking } from "@/lib/xero-booking-invoice-reference";
 import { getMembershipFeeCodes, getNonSubscriptionFeeItemCodes, getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { invoiceShownAs } from "@/lib/xero-primary-invoice-review-task";
-import { isCreditedInFull } from "@/lib/xero-subscription-invoice-match";
+import { isCreditedInFull, isCreditedInPart } from "@/lib/xero-subscription-invoice-match";
 
 const uncountedXeroInvoices = z.array(z.object({
   id: z.string(),
   number: z.string().nullable(),
   /** Null when Xero's amount could not be read: it is then left out, never shown as nothing. */
   totalCents: z.number().int().nullable(),
+  /** Credit notes took some of it off, so the amount is not what was paid. */
+  partCredited: z.boolean(),
   /** Xero shows it as fully paid. */
   paid: z.boolean(),
 }));
@@ -55,12 +57,21 @@ function readUncountedInvoices(stored: Prisma.JsonValue): UncountedXeroInvoice[]
 export interface UncountedInvoiceRow { status: SubscriptionStatus | string; uncountedXeroInvoices: Prisma.JsonValue }
 
 /**
- * Whether the member could be billed for the season and nobody has looked for other
- * invoices of theirs yet: no row, or one that reads as not invoiced with no list. The
- * preview counts them, and **Repair Stale Linked Members** checks them.
+ * Whether anyone has looked for a billed member's other invoices for the season.
+ * - `CHECKED`: the row holds a list, which may be empty.
+ * - `UNCHECKED`: no row, or a not-invoiced one with no list. **Repair Stale Linked
+ *   Members** checks these.
+ * - `CANNOT_CHECK`: any other row with no list, such as an old "not required" one.
+ *   Repair passes it over, yet billing may still charge the member.
  */
-export const isUncheckedSeasonRow = (row: UncountedInvoiceRow | null | undefined): boolean =>
-  !row || (row.status === "NOT_INVOICED" && readUncountedInvoices(row.uncountedXeroInvoices) === null);
+function seasonRowReading(row: UncountedInvoiceRow | null | undefined): "CHECKED" | "UNCHECKED" | "CANNOT_CHECK" {
+  if (!row) return "UNCHECKED";
+  if (readUncountedInvoices(row.uncountedXeroInvoices) !== null) return "CHECKED";
+  return row.status === "NOT_INVOICED" ? "UNCHECKED" : "CANNOT_CHECK";
+}
+
+/** Whether the repair has the member to check: the preview's first count. */
+export const isUncheckedSeasonRow = (row: UncountedInvoiceRow | null | undefined): boolean => seasonRowReading(row) === "UNCHECKED";
 
 /** Whether every line of an invoice is plainly for a booking, a joining fee or a promo code. */
 type PlainlyOtherFee = (invoice: Invoice) => boolean;
@@ -105,7 +116,7 @@ export async function findUncountedInvoices(listed: readonly Invoice[]): Promise
   for (const invoice of live) {
     const { invoiceID: id, invoiceNumber, total, status, reference } = invoice;
     if (!id || raisedByApp.has(invoice) || anotherPurpose.has(id) || plainlyOtherFee(invoice) || await namesABooking(reference)) continue;
-    found.push({ id, number: invoiceNumber || null, totalCents: providerAmountToCents(total), paid: status === Invoice.StatusEnum.PAID });
+    found.push({ id, number: invoiceNumber || null, totalCents: providerAmountToCents(total), partCredited: isCreditedInPart(invoice), paid: status === Invoice.StatusEnum.PAID });
   }
   return found.sort((left, right) => compareOrdinal(left.id, right.id));
 }
@@ -113,20 +124,21 @@ export async function findUncountedInvoices(listed: readonly Invoice[]): Promise
 /**
  * Saves what the check saw beside a void and did not count, in the transaction that
  * releases the void. Only on a row with no invoice and no mark by hand: any other
- * state stands. A member with no row gets one that reads as they already did, not
- * invoiced. Null, where nothing was looked at, clears an old list and adds no row.
+ * state stands. Null, where nothing was looked at, clears an old list.
+ *
+ * It NEVER adds a row. "Age today" billing may read a season row's `createdAt` as the
+ * day the member joined (`partSeasonJoin`), so a new one could change their bill. A
+ * member with no row stays counted as not checked, which is true of what is stored.
  */
 export async function saveUncountedBesideVoid(
   tx: Pick<Prisma.TransactionClient, "memberSubscription">,
   { memberId, seasonYear }: { memberId: string; seasonYear: number },
   invoices: readonly UncountedXeroInvoice[] | null,
 ): Promise<void> {
-  const data = { uncountedXeroInvoices: storedUncountedInvoices(invoices) };
-  const { count } = await tx.memberSubscription.updateMany({
-    where: { memberId, seasonYear, status: "NOT_INVOICED", xeroInvoiceId: null, manuallyMarkedPaidAt: null }, data,
+  await tx.memberSubscription.updateMany({
+    where: { memberId, seasonYear, status: "NOT_INVOICED", xeroInvoiceId: null, manuallyMarkedPaidAt: null },
+    data: { uncountedXeroInvoices: storedUncountedInvoices(invoices) },
   });
-  if (count > 0 || !invoices) return;
-  await tx.memberSubscription.createMany({ data: [{ memberId, seasonYear, status: "NOT_INVOICED", ...data }], skipDuplicates: true });
 }
 
 /** The warning's words for one member, and for everyone their charge covers. */
@@ -136,7 +148,7 @@ export function uncountedInvoiceMessage(
   const one = invoices.length === 1;
   const family = coveredNames.length > 1;
   const shown = invoices.map((invoice) =>
-    `${invoiceShownAs(invoice)}${invoice.totalCents === null ? "" : ` for ${formatCents(invoice.totalCents, format)}`}, ${invoice.paid ? "paid" : "not fully paid"}`);
+    `${invoiceShownAs(invoice)}${invoice.totalCents === null ? "" : ` for ${formatCents(invoice.totalCents, format)}`}${invoice.partCredited ? ", part credited" : ""}, ${invoice.paid ? "paid" : "not fully paid"}`);
   const whose = family ? "the family's subscription" : "their subscription";
   const mixed = new Set(invoices.map(({ paid }) => paid)).size > 1;
   const which = (kind: string) => (one ? "it" : mixed ? `one that is ${kind}` : "one of them");
@@ -146,7 +158,7 @@ export function uncountedInvoiceMessage(
     `Look at ${one ? "it" : "them"} in Xero before you confirm.`,
     ...(invoices.some(({ paid }) => paid) ? [`If ${which("paid")} was ${whose}, use ${markPaid} refresh this preview.`] : []),
     ...(invoices.some(({ paid }) => !paid)
-      ? [`If ${which("not fully paid")} is ${whose}, do not bill them again: move it to your usual subscription account in Xero, refresh ${family ? `${memberName}'s` : "their"} membership status, then refresh this preview.`] : []),
+      ? [`If ${which("not fully paid")} is ${whose}, do not bill them again: move it to your usual subscription account in Xero, press Incremental Sync, then refresh this preview.`] : []),
     "If not, carry on.",
   ].join(" ");
 }
@@ -156,22 +168,27 @@ export interface BilledMember { id: string; xeroContactId?: string | null; subsc
 
 /**
  * What the preview says about the members it is about to bill: one warning each for
- * those with an invoice nobody counted, and how many have not been looked at. Somebody
- * with no Xero contact has no invoices to look for, and a fee of nothing bills nobody.
+ * those with an invoice nobody counted, how many have not been looked at, and who could
+ * not be. Somebody with no Xero contact has no invoices to look for, a fee of nothing
+ * bills nobody, and while Xero is off there is nothing to go and look at. Only the
+ * members a charge COVERS: a family's payer it does not cover is not looked at.
  */
 export function uncountedInvoiceWarnings(
-  { seasonYear, entries, members, format }: { seasonYear: number; entries: readonly SubscriptionBillingPlanEntry[]; members: readonly BilledMember[]; format: ClubFormat },
-): { warnings: Omit<SubscriptionBillingPlanException, "fingerprint">[]; uncheckedCount: number } {
+  { seasonYear, entries, members, format, xeroInvoicingOff = false }: { seasonYear: number; entries: readonly SubscriptionBillingPlanEntry[]; members: readonly BilledMember[]; format: ClubFormat; xeroInvoicingOff?: boolean },
+): { warnings: Omit<SubscriptionBillingPlanException, "fingerprint">[]; notChecked: Pick<SubscriptionBillingPreview, "uncheckedForOtherInvoices" | "couldNotCheckForOtherInvoices"> } {
   const byId = new Map(members.filter(({ xeroContactId }) => xeroContactId).map((member) => [member.id, member]));
   const warnings: Omit<SubscriptionBillingPlanException, "fingerprint">[] = [];
   const unchecked = new Set<string>();
+  const couldNotCheck = new Map<string, string>();
   for (const entry of entries) {
     if (entry.billingBasis === "NO_INVOICE") continue;
     for (const { id, name } of entry.coveredMembers) {
       const member = byId.get(id);
       if (!member) continue;
       const row = member.subscriptions?.[0];
-      if (isUncheckedSeasonRow(row)) unchecked.add(id);
+      const reading = seasonRowReading(row);
+      if (reading === "UNCHECKED") unchecked.add(id);
+      if (reading === "CANNOT_CHECK") couldNotCheck.set(id, name);
       const invoices = row ? readUncountedInvoices(row.uncountedXeroInvoices) ?? [] : [];
       if (invoices.length === 0) continue;
       warnings.push({
@@ -183,5 +200,11 @@ export function uncountedInvoiceWarnings(
       });
     }
   }
-  return { warnings, uncheckedCount: unchecked.size };
+  return {
+    warnings,
+    notChecked: {
+      uncheckedForOtherInvoices: xeroInvoicingOff ? 0 : unchecked.size,
+      couldNotCheckForOtherInvoices: xeroInvoicingOff ? [] : [...couldNotCheck].map(([memberId, memberName]) => ({ memberId, memberName })),
+    },
+  };
 }

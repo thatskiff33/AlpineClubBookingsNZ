@@ -93,6 +93,7 @@ const preview = {
   totalCents: 0,
   confirmationToken: "a".repeat(64),
   uncheckedForOtherInvoices: 0,
+  couldNotCheckForOtherInvoices: [],
 };
 
 function request(body: unknown) {

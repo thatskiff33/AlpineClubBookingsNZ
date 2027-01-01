@@ -773,6 +773,20 @@ describe("subscription billing panel", () => {
     if (shown) expect(shown.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it.each([
+    [["Ann Example"], "1 member billed here could not be checked for other invoices. Look at their invoices in Xero before you confirm: Ann Example."],
+    [["Ann Example", "Sam Example"], "2 members billed here could not be checked for other invoices. Look at their invoices in Xero before you confirm: Ann Example, Sam Example."],
+    [[], null],
+  ])("names members the repair cannot check, %j, apart from those it can (ALP-1462)", async (names, line) => {
+    mocks.canEdit.mockReturnValue(true);
+    const base = payload({ decisionDate: CLUB_TODAY });
+    servePayload({ ...base, preview: { ...base.preview, uncheckedForOtherInvoices: 0, couldNotCheckForOtherInvoices: names.map((memberName) => ({ memberId: memberName, memberName })) } });
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    await screen.findByRole("button", { name: "Confirm and queue annual batch" });
+    expect(screen.queryByText(/could not be checked/)?.textContent ?? null).toBe(line);
+    expect(screen.queryByText(/Repair Stale Linked Members/)).toBeNull();
+  });
+
   it("asks the officer to decide for a closed family's member, counted and listed apart from the other exceptions (#4110 decision 4)", async () => {
     mocks.canEdit.mockReturnValue(true);
     mocks.confirm.mockResolvedValue(false);

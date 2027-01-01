@@ -45,12 +45,12 @@ const line = (accountCode?: string, itemCode?: string) => ({ accountCode, itemCo
 const third = (over: Partial<Invoice> = {}): Invoice => ({
   invoiceID: "third", invoiceNumber: "INV-0003", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.PAID, total: 115, amountCredited: 0, lineItems: [line("205", "FULL")], ...over,
 });
-const FOUND = { id: "third", number: "INV-0003", totalCents: 11_500, paid: true };
+const FOUND = { id: "third", number: "INV-0003", totalCents: 11_500, partCredited: false, paid: true };
 
 describe("which invoices are pointed out", () => {
   it("a paid one and an approved one, in exact cents, by id", async () => {
     expect(await findUncountedInvoices([third(), third({ invoiceID: "a", invoiceNumber: "INV-0001", status: Invoice.StatusEnum.AUTHORISED, total: 57.55 })]))
-      .toEqual([{ id: "a", number: "INV-0001", totalCents: 5_755, paid: false }, FOUND]);
+      .toEqual([{ id: "a", number: "INV-0001", totalCents: 5_755, partCredited: false, paid: false }, FOUND]);
   });
 
   it("one whose amount cannot be read, without an amount", async () => {
@@ -63,9 +63,13 @@ describe("which invoices are pointed out", () => {
     expect(await findUncountedInvoices([third({ status })])).toEqual([]);
   });
 
-  it("not one credited in full, though one credited in part is", async () => {
+  it("not one credited in full, though one credited in part is, and says so", async () => {
     expect(await findUncountedInvoices([third({ amountCredited: 115 })])).toEqual([]);
-    expect(await findUncountedInvoices([third({ amountCredited: 15 })])).toEqual([FOUND]);
+    expect(await findUncountedInvoices([third({ amountCredited: 100 })])).toEqual([{ ...FOUND, partCredited: true }]);
+  });
+
+  it("one paid with an overpayment, which Xero counts as credited, is not part credited", async () => {
+    expect(await findUncountedInvoices([third({ amountCredited: 15, overpayments: [{ appliedAmount: 15 }] })])).toEqual([FOUND]);
   });
 
   it("not one for $0, even where what was credited cannot be read", async () => {
@@ -132,7 +136,7 @@ describe("which invoices are pointed out", () => {
 
 describe("what the preview says", () => {
   const PAID: UncountedXeroInvoice = FOUND;
-  const UNPAID: UncountedXeroInvoice = { id: "fourth", number: "INV-0004", totalCents: 11_500, paid: false };
+  const UNPAID: UncountedXeroInvoice = { id: "fourth", number: "INV-0004", totalCents: 11_500, partCredited: false, paid: false };
   const says = (invoices: UncountedXeroInvoice[], coveredNames = ["Sam Example"]) => uncountedInvoiceMessage({ memberName: "Sam Example", coveredNames, invoices, format: CLUB_FORMAT_TEST });
   const HEAD = "Sam Example has another invoice in Xero for this season that the app did not count as a subscription:";
 
@@ -141,17 +145,21 @@ describe("what the preview says", () => {
   });
 
   it("of one not fully paid", () => {
-    expect(says([UNPAID])).toBe(`${HEAD} INV-0004 for $115.00, not fully paid. Look at it in Xero before you confirm. If it is their subscription, do not bill them again: move it to your usual subscription account in Xero, refresh their membership status, then refresh this preview. If not, carry on.`);
+    expect(says([UNPAID])).toBe(`${HEAD} INV-0004 for $115.00, not fully paid. Look at it in Xero before you confirm. If it is their subscription, do not bill them again: move it to your usual subscription account in Xero, press Incremental Sync, then refresh this preview. If not, carry on.`);
+  });
+
+  it("of one credited in part, so its whole amount does not read as what was paid", () => {
+    expect(says([{ ...PAID, partCredited: true }])).toContain("as a subscription: INV-0003 for $115.00, part credited, paid. Look at it");
   });
 
   it("where the charge is a family's", () => {
     const family = ["Ann Example", "Sam Example"];
     expect(says([PAID], family)).toBe(`${HEAD} INV-0003 for $115.00, paid. Look at it in Xero before you confirm. If it was the family's subscription, use Mark as paid (manual) for everyone this charge covers: Ann Example, Sam Example. Then refresh this preview. If not, carry on.`);
-    expect(says([UNPAID], family)).toContain("If it is the family's subscription, do not bill them again: move it to your usual subscription account in Xero, refresh Sam Example's membership status, then refresh this preview.");
+    expect(says([UNPAID], family)).toContain("If it is the family's subscription, do not bill them again: move it to your usual subscription account in Xero, press Incremental Sync, then refresh this preview.");
   });
 
   it("of several, each with what to do about it", () => {
-    expect(says([PAID, UNPAID])).toBe("Sam Example has 2 other invoices in Xero for this season that the app did not count as a subscription: INV-0003 for $115.00, paid; INV-0004 for $115.00, not fully paid. Look at them in Xero before you confirm. If one that is paid was their subscription, use Mark as paid (manual) on their row, then refresh this preview. If one that is not fully paid is their subscription, do not bill them again: move it to your usual subscription account in Xero, refresh their membership status, then refresh this preview. If not, carry on.");
+    expect(says([PAID, UNPAID])).toBe("Sam Example has 2 other invoices in Xero for this season that the app did not count as a subscription: INV-0003 for $115.00, paid; INV-0004 for $115.00, not fully paid. Look at them in Xero before you confirm. If one that is paid was their subscription, use Mark as paid (manual) on their row, then refresh this preview. If one that is not fully paid is their subscription, do not bill them again: move it to your usual subscription account in Xero, press Incremental Sync, then refresh this preview. If not, carry on.");
     expect(says([PAID, { ...PAID, id: "fifth" }])).toContain("If one of them was their subscription, use Mark as paid (manual)");
   });
 
@@ -165,10 +173,12 @@ describe("whom it says it of", () => {
   const entry = (over: object = {}) => ({ billingBasis: "PER_MEMBER", familyGroupId: null, membershipTypeId: "type-1", coveredMembers: [{ id: "sam", name: "Sam Example" }], ...over }) as Warned["entries"][number];
   const row = (uncountedXeroInvoices: Warned["members"][number]["subscriptions"] extends readonly (infer R)[] | undefined ? R extends { uncountedXeroInvoices: infer U } ? U : never : never, status = "NOT_INVOICED") => ({ status, uncountedXeroInvoices });
   const sam = (over: Partial<Warned["members"][number]> = {}) => ({ id: "sam", xeroContactId: "contact", subscriptions: [row([FOUND])], ...over });
-  const asked = (members: Warned["members"], entries = [entry()]) => {
-    const { warnings, uncheckedCount } = uncountedInvoiceWarnings({ seasonYear: 2026, entries, members, format: CLUB_FORMAT_TEST });
-    return [warnings.map(({ memberId }) => memberId), uncheckedCount];
+  const said = (members: Warned["members"], entries = [entry()], over: Partial<Warned> = {}) => uncountedInvoiceWarnings({ seasonYear: 2026, entries, members, format: CLUB_FORMAT_TEST, ...over });
+  const asked = (...args: Parameters<typeof said>) => {
+    const { warnings, notChecked } = said(...args);
+    return [warnings.map(({ memberId }) => memberId), notChecked.uncheckedForOtherInvoices];
   };
+  const couldNotCheck = (...args: Parameters<typeof said>) => said(...args).notChecked.couldNotCheckForOtherInvoices;
 
   it("a member billed here with one, and nobody who is not billed, or is billed nothing", () => {
     expect(asked([sam()])).toEqual([["sam"], 0]);
@@ -189,9 +199,25 @@ describe("whom it says it of", () => {
     expect(asked([sam({ subscriptions: [row({ not: "a list" })] })])).toEqual([[], 1]);
   });
 
-  it("does not count one looked at with none found, one not required, or one with no Xero contact", () => {
+  it("names a billed member whose row the repair passes over as one who could not be checked, apart from that count", () => {
+    for (const status of ["NOT_REQUIRED", "UNPAID"]) {
+      const members = [sam({ subscriptions: [row(null, status)] })];
+      expect(asked(members)).toEqual([[], 0]);
+      expect(couldNotCheck(members)).toEqual([{ memberId: "sam", memberName: "Sam Example" }]);
+      expect(isUncheckedSeasonRow(row(null, status))).toBe(false);
+      // Not one billed nothing, or while Xero is off.
+      expect(couldNotCheck(members, [entry({ billingBasis: "NO_INVOICE" })])).toEqual([]);
+      expect(couldNotCheck(members, undefined, { xeroInvoicingOff: true })).toEqual([]);
+    }
+  });
+
+  it("names nobody who was checked, can be, or has no Xero contact", () => {
+    for (const subscriptions of [[], [row(null)], [row([])], [row([FOUND])]]) expect(couldNotCheck([sam({ subscriptions })])).toEqual([]);
+    expect(couldNotCheck([sam({ xeroContactId: null, subscriptions: [row(null, "NOT_REQUIRED")] })])).toEqual([]);
+  });
+
+  it("does not count one looked at with none found, or one with no Xero contact", () => {
     expect(asked([sam({ subscriptions: [row([])] })])).toEqual([[], 0]);
-    expect(asked([sam({ subscriptions: [row(null, "NOT_REQUIRED")] })])).toEqual([[], 0]);
     expect(asked([sam({ xeroContactId: null, subscriptions: [] })])).toEqual([[], 0]);
     expect([isUncheckedSeasonRow(undefined), isUncheckedSeasonRow(row([]))]).toEqual([true, false]);
   });

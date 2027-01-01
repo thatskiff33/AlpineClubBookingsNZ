@@ -945,6 +945,7 @@ describe("subscription billing actions", () => {
     totalCents: 18_000,
     confirmationToken: TOKEN,
     uncheckedForOtherInvoices: 1,
+    couldNotCheckForOtherInvoices: [{ memberId: "member-8", memberName: "Wiremu Ngata" }],
     entries: [
       {
         key: "entry-1",
