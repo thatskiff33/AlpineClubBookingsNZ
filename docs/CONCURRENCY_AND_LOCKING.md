@@ -324,7 +324,10 @@ pay is settled here as well: capacity check under the lodge key, a second
 `updateMany` guarded on the released status, then the ledger lines and the hosting
 check. Every refusal THROWS, so the review claim rolls back with everything else.
 The invoice request, the superseded card attempts and the email run after the
-commit.
+commit. A waitlist stay whose review opened without parking it, because a guest
+left a full lodge, takes the same path (ALP-1362). It holds no beds, so the
+capacity check is what stops it being booked into a full lodge; its guarded claims
+name the status it kept.
 
 **The approval of any other parked booking that owes nothing** and has no payment
 row settles in the same place (`INV-MOD-065`), through the same
@@ -6256,6 +6259,21 @@ transaction open, then takes `lock(1)` and the child's `Payment` row
 mirror, Xero note, settlement status and the debt's close together, so a
 concurrent headroom read sees the debt either owed or recorded. The status-
 guarded recovery claim is the guarded claim before the provider effect.
+
+Before it reserves and sends, the recorder checks the payment the debt names
+(ALP-1424, `assertGroupCardPaymentCoversDebts`): a `lock(1)` transaction of its
+own, no row lock and no new key, that writes nothing and commits before Stripe is
+asked. Refunds made, debts still owed (this one among them) and "Paid another
+way" bank closes on that payment must not exceed what it took; each of their
+writers holds `lock(1)`. It re-reads this debt's status there too, and refuses one
+closed since the sender claimed it. That payment may no longer be the settlement's, since a
+group refunded in full can be paid again. What proves it settled the group
+(`findGroupCardPaymentOfChild`) is read first with no transaction open, from
+Stripe only when the app's own rows do not say, and is repeated on the same
+evidence under `lock(1)` here, in the record and in the bank close
+(`lockDeadCardRefundRow`). The record moves the settlement's status only while
+the settlement is still on that payment. The two joiners of an earlier payment,
+one after the other, are proven in `member-money-group-refunds.realdb.test.ts`.
 
 A refusal the webhook reports before that record has written the refund's row
 (`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and

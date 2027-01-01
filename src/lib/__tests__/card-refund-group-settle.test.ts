@@ -25,7 +25,14 @@ const state = vi.hoisted(() => ({
   settlement: null as Record<string, unknown> | null,
   settlements: [] as Record<string, unknown>[],
   refunds: [] as Record<string, unknown>[],
-  combined: null as Record<string, unknown> | null,
+  /** The group's settlement as each numbered transaction reads it (1 first), where that differs from the read before it. */
+  settlementUnderLock: {} as Record<number, Record<string, unknown>>,
+  transactions: 0,
+  /** ALP-1424: the card payments the group's receipts name, and what each took. */
+  receipts: {} as Record<string, number>,
+  intent: null as Record<string, unknown> | null,
+  intentReads: [] as string[],
+  owed: null as Record<string, unknown>[] | null,
   refundedBefore: 0,
   claimsAllowed: 1,
   cancelInProgress: false,
@@ -40,7 +47,7 @@ const state = vi.hoisted(() => ({
   processRefunds: 0,
   paymentUpdates: [] as { data?: { refundedAmountCents?: number } }[],
   paymentUpdateMany: [] as unknown[],
-  settlementUpdates: [] as { data?: { status?: string } }[],
+  settlementUpdates: [] as { where?: Record<string, unknown>; data?: { status?: string } }[],
   paymentRefundCreates: 0,
   refundRecords: [] as { refund?: { id?: string } }[],
   /** #4518: what each journal step was asked, and the order of the reservation and the Stripe send. */
@@ -62,7 +69,12 @@ function reset() {
   state.settlement = null;
   state.settlements = [];
   state.refunds = [];
-  state.combined = null;
+  state.settlementUnderLock = {};
+  state.transactions = 0;
+  state.receipts = {};
+  state.intent = null;
+  state.intentReads = [];
+  state.owed = null;
   state.refundedBefore = 0;
   state.claimsAllowed = 1;
   state.cancelInProgress = false;
@@ -104,6 +116,10 @@ vi.mock("@/lib/stripe", async (importOriginal) => {
       if (state.listThrows) return Promise.reject(new Error("stripe down"));
       return Promise.resolve(state.refunds);
     },
+    getPaymentIntent: (id: string) => {
+      state.intentReads.push(id);
+      return state.intent ? Promise.resolve(state.intent) : Promise.reject(new Error("stripe down"));
+    },
     processRefund: () => {
       state.processRefunds += 1;
       return Promise.resolve({ id: "re_sent", amount: 4_500, status: "succeeded" });
@@ -141,7 +157,6 @@ vi.mock("@/lib/organiser-child-refund", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/organiser-child-refund");
   return {
     ...actual,
-    findCombinedCardSettlementForChild: () => Promise.resolve(state.combined),
     organiserChildRefundedCents: () => Promise.resolve(state.refundedBefore),
   };
 });
@@ -258,6 +273,14 @@ function paymentRow(id: string) {
 }
 
 vi.mock("@/lib/prisma", () => {
+  // The group's receipts, as the journal holds them: each card payment named on its own cash leg.
+  const memberMoneyEvent = {
+    findMany: () => Promise.resolve(Object.entries(state.receipts).map(([intent, amountCents]) => ({
+      eventKey: `group-receipt:settle1:stripe:${intent}`,
+      journal: { lines: [{ account: "STRIPE_CLEARING", amountCents, evidence: { stripePaymentIntentId: intent } }] },
+    }))),
+    findUnique: () => Promise.resolve(null),
+  };
   const claim = (args: unknown) => {
     state.claims.push(args);
     const count = state.claimsAllowed > 0 ? 1 : 0;
@@ -272,6 +295,9 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: () => Promise.resolve(1),
     paymentRecoveryOperation: {
       findUnique: () => Promise.resolve(state.operation),
+      findUniqueOrThrow: () => Promise.resolve(state.operation),
+      // The cap's two lists: debts still owed (this row, unless a case says more), and the closed ones.
+      findMany: ({ where }: { where: { status: unknown } }) => Promise.resolve(where.status === "SUCCEEDED" ? [] : state.owed ?? [state.operation]),
       updateMany: claim,
     },
     payment: {
@@ -312,9 +338,11 @@ vi.mock("@/lib/prisma", () => {
         });
       },
     },
+    memberMoneyEvent,
     groupBookingSettlement: {
       findUnique: () => Promise.resolve(state.settlement),
-      updateMany: (args: { data?: { status?: string } }) => {
+      findFirst: () => Promise.resolve(state.settlementUnderLock[state.transactions] ?? state.settlement),
+      updateMany: (args: { where?: Record<string, unknown>; data?: { status?: string } }) => {
         state.settlementUpdates.push(args);
         return Promise.resolve({ count: 1 });
       },
@@ -343,7 +371,8 @@ vi.mock("@/lib/prisma", () => {
   holders.tx = tx;
   return {
     prisma: {
-      $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+      $transaction: (fn: (client: typeof tx) => Promise<unknown>) => { state.transactions += 1; return fn(tx); },
+      memberMoneyEvent,
       paymentRecoveryOperation: {
         findUnique: () => Promise.resolve(state.operation),
         findMany: () => Promise.resolve(state.operations),
@@ -353,6 +382,7 @@ vi.mock("@/lib/prisma", () => {
       paymentTransaction: { findMany: () => Promise.resolve([]) },
       groupBookingSettlement: {
         findUnique: () => Promise.resolve(state.settlement),
+        findFirst: () => Promise.resolve(state.settlement),
         findMany: () => Promise.resolve(state.settlements),
       },
       bookingEvent: { create: recordEvent },
@@ -364,10 +394,10 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
-import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
+import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
-import { GROUP_CARD_REFUND_ALREADY_ON_STRIPE, LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
-import { GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT } from "@/lib/card-refund-repair-copy";
+import { GROUP_CARD_REFUND_ALREADY_ON_STRIPE, GROUP_CARD_REFUND_STRIPE_UNREADABLE, LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
+import { GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL, GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT } from "@/lib/card-refund-repair-copy";
 import { classifyLegacyGroupIntentRefunds, classifyOrganiserChildIntentRefunds, organiserChildRearmAt } from "@/lib/card-refund-group-intent";
 import { closeGroupCardRefundPaidAnotherWay } from "@/lib/card-refund-group-paid-another-way";
 import { tryOrganiserChildCardRefundAgain } from "@/lib/card-refund-group-try-again";
@@ -433,7 +463,6 @@ const closeInput = {
 beforeEach(() => {
   reset();
   state.operation = dead();
-  state.combined = settlement();
   state.settlement = settlement();
 });
 
@@ -564,6 +593,60 @@ describe("paid another way for a per-joiner refund", () => {
     });
     expect(state.tasks).toHaveLength(0);
     expect(state.claims).toHaveLength(0);
+  });
+});
+
+/** ALP-1424: the organiser has paid again since this refund's payment (`pi_1`, $90.00), by another card payment of $45.00. */
+const PAID_AGAIN = { stripePaymentIntentId: "pi_2", amountCents: 4_500 };
+const groupIntent = (groupBookingId = "group-1") =>
+  ({ id: "pi_1", status: "succeeded", amount_received: 9_000, metadata: { type: "group_settlement", groupBookingId } });
+
+describe("ALP-1424: paid another way after the group was paid again", () => {
+  beforeEach(() => {
+    state.settlement = settlement(PAID_AGAIN);
+    state.receipts = { pi_1: 9_000, pi_2: 4_500 };
+  });
+  const nothingWritten = () => expect([state.tasks, state.claims, state.paymentUpdates, state.bankCloses, state.refundRecords, state.settlementUpdates, state.audits]).toEqual([[], [], [], [], [], [], []]);
+
+  it("closes a refund out of the earlier payment, on its receipt alone", async () => {
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "bank", amountCents: 4_500 });
+    expect(state.bankCloses).toEqual([expect.objectContaining({ groupSettlementId: "settle1", amountCents: 4_500 })]);
+    expect(state.settlementUpdates).toEqual([]);
+    expect(state.intentReads).toEqual([]);
+  });
+
+  it("MUTATION: records a refund Stripe already holds without moving the later payment's status", async () => {
+    state.refunds = [liveRefund({ metadata: { organiserChildRefundKey: CHILD_ROW } })];
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "recorded-stripe" });
+    // Fenced on the refund's own payment, so a settlement on `pi_2` matches nothing; the status is of $45.00 in $90.00.
+    expect(state.settlementUpdates).toEqual([expect.objectContaining({ where: expect.objectContaining({ id: "settle1", stripePaymentIntentId: "pi_1" }), data: { status: "PARTIALLY_REFUNDED" } })]);
+  });
+
+  it("closes one from before the ledger on Stripe's own copy of the payment", async () => {
+    state.receipts = { pi_2: 4_500 };
+    state.intent = groupIntent();
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "bank" });
+    expect(state.intentReads).toEqual(["pi_1"]);
+  });
+
+  it("refuses a payment of another group, and writes nothing", async () => {
+    state.receipts = { pi_2: 4_500 };
+    state.intent = groupIntent("another-group");
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject({ status: 409, message: GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL });
+    nothingWritten();
+  });
+
+  it("refuses when Stripe cannot be read, before any transaction", async () => {
+    state.receipts = {};
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject({ status: 409, message: GROUP_CARD_REFUND_STRIPE_UNREADABLE });
+    expect(state.transactions).toBe(0);
+    nothingWritten();
+  });
+
+  it("refuses when the settlement moved to another payment between the read and the lock", async () => {
+    state.settlementUnderLock = { 1: settlement({ stripePaymentIntentId: "pi_3" }) };
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject({ status: 409, message: DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING });
+    nothingWritten();
   });
 });
 
@@ -722,6 +805,11 @@ describe("the executor reads Stripe before every send", () => {
   const requests: unknown[] = [];
   beforeEach(() => { requests.length = 0; });
   const seam = {
+    getPaymentIntent: async (id: string) => {
+      state.intentReads.push(id);
+      if (!state.intent) throw new Error("stripe down");
+      return state.intent;
+    },
     listRefundsForPaymentIntent: async () => state.refunds,
     processRefund: async (request: unknown) => {
       state.processRefunds += 1;
@@ -768,6 +856,61 @@ describe("the executor reads Stripe before every send", () => {
     expect(requests).toEqual([]);
     expect(state.refundRecords).toEqual([]);
     expect(state.claims).toEqual([]);
+  });
+
+  describe("ALP-1424: after the group was paid again", () => {
+    const send = () => processOrganiserChildRefundOperation(state.operation as unknown as PaymentRecoveryOperation, { currencyCode: "NZD", locale: "en-NZ" }, seam as never);
+    const nothingMoved = () => expect([requests, state.reservations, state.refundRecords, state.refundCash, state.paymentUpdates, state.settlementUpdates, state.claims]).toEqual([[], [], [], [], [], [], []]);
+    beforeEach(() => {
+      state.operation = dead({ attempts: 1 });
+      state.settlement = settlement(PAID_AGAIN);
+      state.receipts = { pi_1: 9_000, pi_2: 4_500 };
+    });
+
+    it("MUTATION: sends and records the refund out of its own payment, and leaves the later payment's status alone", async () => {
+      await send();
+      expect(requests).toEqual([expect.objectContaining({ paymentIntentId: "pi_1", amountCents: 4_500, metadata: expect.objectContaining({ groupBookingSettlementId: "settle1" }) })]);
+      expect(state.settlementUpdates).toEqual([expect.objectContaining({ where: expect.objectContaining({ id: "settle1", stripePaymentIntentId: "pi_1" }) })]);
+      expect(state.intentReads).toEqual([]);
+    });
+
+    it("refuses a payment of another group before anything is reserved or sent", async () => {
+      state.receipts = { pi_2: 4_500 };
+      state.intent = groupIntent("another-group");
+      await expect(send()).rejects.toThrow("does not match its group's combined card payment");
+      nothingMoved();
+    });
+
+    it("a Stripe read that fails opens no transaction and writes nothing", async () => {
+      state.receipts = {};
+      await expect(send()).rejects.toThrow("stripe down");
+      expect(state.transactions).toBe(0);
+      nothingMoved();
+    });
+
+    it("sends nothing when more is owed out of the payment than it took", async () => {
+      state.owed = [dead(), dead({ id: "op-2", amountCents: 1 })];
+      await expect(send()).rejects.toThrow("$90.01 is refunded, owed or paid by bank");
+      nothingMoved();
+    });
+
+    it("MUTATION: repeats the proof under the lock before it sends", async () => {
+      // On `pi_1` when read; moved on before the lock, with nothing that proves `pi_1` any more.
+      state.receipts = {};
+      state.settlement = settlement();
+      state.settlementUnderLock = { 1: settlement(PAID_AGAIN) };
+      await expect(send()).rejects.toThrow("does not match its group's combined card payment");
+      nothingMoved();
+    });
+
+    it("MUTATION: repeats the proof under the lock before it records, leaving the sent refund for the next attempt to find", async () => {
+      state.receipts = {};
+      state.settlement = settlement();
+      state.settlementUnderLock = { 2: settlement(PAID_AGAIN) };
+      await expect(send()).rejects.toThrow("does not match its group's combined card payment");
+      expect(requests).toHaveLength(1);
+      expect([state.refundRecords, state.claims]).toEqual([[], []]);
+    });
   });
 
   it("the first attempt, finding no refund for the key, still sends", async () => {
