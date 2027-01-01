@@ -111,13 +111,21 @@ export function endedInDoubtBeforeCodes(row: Omit<WriteOutcome, "queueType"> & P
 export const createMayBeInXero = (row: WriteOutcome & Parameters<typeof endedInDoubtBeforeCodes>[0]): boolean =>
   (row.xeroObjectId === null && isUnansweredXeroCreate(row)) || endedInDoubtBeforeCodes(row);
 
+/** Every send of this failed booking invoice that Xero may have made, oldest first: those a Retry kept, then the row's latest where that had no answer either (ALP-1295). */
+export function unansweredBookingSends(row: Parameters<typeof createMayBeInXero>[0]): Array<{ cents: number | null; billedChangeIds: string[] }> {
+  if (!createMayBeInXero(row)) return [];
+  const kept = earlierBookingSend(row.requestPayload);
+  const sends = kept ? [{ cents: kept.cents, billedChangeIds: kept.billedChangeIds }, ...kept.laterUnansweredSends] : [];
+  if (!isUnansweredCreatingRow(row) && !endedInDoubtBeforeCodes(row)) return sends;
+  const { storedLines } = storedInvoiceRequestLines(row.requestPayload);
+  const cents = storedLines && invoiceLineItemsTotalCents(storedLines);
+  return sends.some((send) => send.cents === cents) ? sends : [...sends, { cents, billedChangeIds: [...(markedEditsAtBuild(row.requestPayload) ?? [])] }];
+}
+
+/** What a Retry of a booking's invoice claims its row with: the row as read, and its unanswered sends, which the run's own outcome would otherwise replace (ALP-1295). */
 export function bookingInvoiceRetryClaim(operation: XeroSyncOperation) {
-  const { storedLines } = storedInvoiceRequestLines(operation.requestPayload);
-  const createSending = createMayBeInXero(operation) ? earlierBookingSend(operation.requestPayload) ?? {
-    earlierSendUnanswered: true,
-    cents: storedLines && invoiceLineItemsTotalCents(storedLines),
-    billedChangeIds: [...(markedEditsAtBuild(operation.requestPayload) ?? [])],
-  } : undefined;
+  const [first, ...laterUnansweredSends] = unansweredBookingSends(operation);
+  const createSending = first && { earlierSendUnanswered: true, ...first, laterUnansweredSends };
   return {
     updatedAt: operation.updatedAt,
     requestPayload: createSending && sanitizeForJson({ ...asRecord(operation.requestPayload), [CREATE_SENDING_KEY]: createSending }),

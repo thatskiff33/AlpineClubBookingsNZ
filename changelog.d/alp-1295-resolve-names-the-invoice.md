@@ -10,7 +10,9 @@
   invoice in Xero, links it, and picks up any payment already on it. If no invoice
   is needed, or it was billed another way, say that instead. Where Xero never
   answered for a booking's own invoice, the app still takes only a number or a
-  **Retry**, because the invoice may be there.
+  **Retry**, because the invoice may be there. It remembers that even when a later
+  Retry fails for another reason, and then takes an invoice for the amount it
+  first sent or for what the booking is worth now.
 
   This works for an operation marked non-replayable too, and for an invoice the
   app never got as far as sending.

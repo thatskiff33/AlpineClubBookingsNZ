@@ -6,6 +6,8 @@ officer
 
 While both versions run, do not retry an invoice you marked non-replayable. If you gave its number and it was then voided or deleted in Xero before the app linked it, an old worker can forget the number without putting the mark back. **Retry** or **Retry Active Failed** could then send a new invoice. Check Xero, mark the operation non-replayable again if needed, and wait for the old workers to stop before using **Resolve**.
 
+For the same reason, do not retry a booking invoice Xero never answered for while both versions run. An old worker can replace the only record of what was first sent.
+
 Look for booking invoices that were resolved before this release with only a reason. The app does not know which Xero invoice belongs to those bookings, so it cannot match the member's payment, and it cannot be told the number now.
 
 1. Open **Admin → Xero operations**. Choose **Failed** as the status, then **All failures** under Failure.

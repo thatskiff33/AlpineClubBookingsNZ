@@ -1611,8 +1611,9 @@ Retry, so it takes either answer. A number lifts that mark, because the app then
 only reads your invoice and sends none.
 
 **If Retry failed too**, look for the first invoice in Xero even if the latest
-error says the app could not connect. When the app remembers the unanswered
-send, it accepts either the original total or the booking's worth now. Give the
+error says the app could not connect. When the app remembers an unanswered
+send, it accepts that send's total or the booking's worth now. Where Xero never
+answered a Retry either, that Retry's total is accepted too. Give the
 number of the invoice that stands. The app works out the difference from that
 invoice. If another operation already names it, finish linking it with **Retry
 in background** on that operation. If two invoices stand, ask the treasurer to

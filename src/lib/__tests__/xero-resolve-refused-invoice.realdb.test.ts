@@ -97,6 +97,27 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     expect(h.invoiceCents()).toEqual([24_000]);
   });
 
+  it("MUTATION: a second unanswered send is remembered too, after a third try is refused and the price changes again", async () => {
+    await h.internetBankingBooking(20_000);
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    h.xero.loseNext("createInvoices", "never-arrived");
+    await h.runInto("time-out");
+    const { id } = await h.unansweredRow();
+    await h.priceChanges(24_000);
+    h.xero.loseNext("createInvoices", "made");
+    await h.retry(id);
+    await h.priceChanges(26_000);
+    h.xero.loseNext("createInvoices", "never-arrived", 0, "400");
+    await h.retry(id);
+    expect(h.xero.allLost()).toBe(true);
+    const invoice = h.fake.snapshot().invoices[0]!;
+    expect(h.invoiceCents()).toEqual([24_000]);
+    expect(await h.resolve(id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+    await h.runWorkers();
+    expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: invoice.invoiceID });
+    expect(h.invoiceCents()).toEqual([24_000, 2_000]);
+  });
+
   async function failLink(id: string, number: string) {
     h.xero.loseNext("getInvoice", "never-arrived", 0, "503");
     expect(await h.resolve(id, number)).toMatchObject({ status: 200 });

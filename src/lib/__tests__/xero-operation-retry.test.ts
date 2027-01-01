@@ -1307,6 +1307,14 @@ describe("retryXeroSyncOperation", () => {
     expect(mocks.createXeroInvoiceForBooking).toHaveBeenLastCalledWith("book_123", expect.objectContaining({ createSending }));
   });
 
+  it("MUTATION: keeps a second unanswered send beside the first when it is retried", async () => {
+    mocks.findUniqueOperation.mockResolvedValue(makeOperation({ lastErrorCode: "XERO_WRITE_UNANSWERED", requestPayload: { invoices: [{ lineItems: [{ quantity: 1, unitAmount: 240 }] }], createSending: { earlierSendUnanswered: true, cents: 20_000 } } }));
+    mocks.findUniquePayment.mockResolvedValue({ bookingId: "book_123" });
+    mocks.createXeroInvoiceForBooking.mockResolvedValue("inv_1");
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroInvoiceForBooking).toHaveBeenCalledWith("book_123", expect.objectContaining({ createSending: expect.objectContaining({ cents: 20_000, laterUnansweredSends: [{ cents: 24_000, billedChangeIds: [] }] }) }));
+  });
+
   it("replays booking invoice creation through the booking payment relationship, CLAIMING the row first (#2262 H3)", async () => {
     mocks.findUniqueOperation.mockResolvedValue(makeOperation());
     mocks.findUniquePayment.mockResolvedValue({ bookingId: "book_123" });

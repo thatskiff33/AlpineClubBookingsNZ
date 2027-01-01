@@ -12878,7 +12878,7 @@ database reads after its claim. Each refuses with a 409 that writes nothing. The
 (id, status, `updatedAt`, not resolved) writes the invoice on the row, lifts a
 non-replayable mark, whose run now only reads, and nothing else: the row's own Retry is queued after the commit, and its worker writes the
 link as it does for any booking invoice. Retry checks `updatedAt` when claiming
-the row and keeps the first unanswered send before looking up the contact.
+the row and keeps every unanswered send before looking up the contact.
 During deployment an old worker can forget a voided or deleted invoice without
 restoring the non-replayable mark. Check Xero and restore that mark before any
 Retry, including Retry Active Failed. Its counterpart is the mark-paid door

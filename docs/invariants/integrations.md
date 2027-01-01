@@ -1608,7 +1608,7 @@ Xero forgets a key in 6 minutes. One maybe landed is never resent.
   booking or membership fee; a group's invoice (void, Retry); entrance
   fees, subscriptions, age-group credits (Retry looks first).
 - **One named invoice per booking.** Any run links it. Retry remembers
-  unanswered sends: accept the original or current total.
+  unanswered sends: accept any such total, or the current one.
 - **Booking cancelled:** closed only once Xero shows no invoice.
 - **Finance's task commits with the link** (`INV-PAY-194`).
 - **A repeated allocation looks first.**

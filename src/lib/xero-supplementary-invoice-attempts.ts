@@ -119,10 +119,18 @@ function sendFigures(stamp: Record<string, unknown>) {
   return { earlierSendUnanswered: stamp.earlierSendUnanswered === true, cents: readNumber(stamp.cents), billedChangeIds: stringsOf(stamp.billedChangeIds) ?? [] };
 }
 
+/**
+ * ALP-1295: what a booking's own invoice row remembers of sends Xero never
+ * answered, under the extra invoice's own stamp and flag. The first is on the
+ * stamp itself; any later one, for another amount, is listed beside it.
+ */
 export function earlierBookingSend(requestPayload: unknown) {
   const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
-  const figures = stamp && sendFigures(stamp);
-  return figures?.earlierSendUnanswered ? figures : null;
+  if (!stamp) return null;
+  const figures = sendFigures(stamp);
+  const later = Array.isArray(stamp.laterUnansweredSends) ? stamp.laterUnansweredSends : [];
+  const laterUnansweredSends = later.map((send) => sendFigures(asRecord(send) ?? {})).map(({ cents, billedChangeIds }) => ({ cents, billedChangeIds }));
+  return figures.earlierSendUnanswered ? { ...figures, laterUnansweredSends } : null;
 }
 
 export function readCreateSendingStamp(requestPayload: unknown): CreateSendingStamp | null {

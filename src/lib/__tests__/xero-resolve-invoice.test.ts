@@ -231,6 +231,21 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
     expect(claimOf().data.requestPayload).toMatchObject({ markedModificationIdsAtBuild: total === 200 ? ["first"] : ["now"] });
   });
 
+  it.each([[200, ["first"]], [240, ["second"]], [260, ["now"]], [250, null]] as const)("MUTATION: every amount sent without an answer is accepted, and the worth now: $%i", async (total, marked) => {
+    const operation = stored(row({ requestPayload: { invoices: [{ lineItems: [{ quantity: 1, unitAmount: 240 }] }], markedModificationIdsAtBuild: ["second"], createSending: { earlierSendUnanswered: true, cents: 20_000, billedChangeIds: ["first"] } } }));
+    m.worth.mockResolvedValue({ booking: { finalPriceCents: 26_000, payment: { changeFeeCents: 0 } }, markedModificationIdsAtBuild: ["now"] });
+    inXero(found({ total }));
+    const result = await answer(operation, { invoiceNumber: "INV-0042" });
+    if (marked === null) return expect(result).toEqual(refused(409, /200\.00 or .*260\.00 or .*240\.00/));
+    expect(result).toMatchObject({ metadata: { amountCents: total * 100 } });
+    expect(claimOf().data.requestPayload).toMatchObject({ markedModificationIdsAtBuild: marked });
+  });
+
+  it("MUTATION: an invoice the app made on a Retry and named is for that Retry's amount, not the first send's", () => {
+    const requestPayload = requestPayloadNamingInvoice({ invoices: [{ lineItems: [{ quantity: 1, unitAmount: 240 }] }], createSending: { earlierSendUnanswered: true, cents: 20_000, billedChangeIds: [] } });
+    expect(resolveInvoicePrompt(row({ replayable: false, xeroObjectId: "inv-1", xeroObjectNumber: "INV-1", requestPayload: requestPayload as never }))).toMatchObject({ resolveInvoiceAmountCents: 24_000 });
+  });
+
   it.each(["inv-1", "inv-2"])("another row already names the booking invoice: %s", async (invoiceId) => {
     m.prisma.xeroSyncOperation.findMany.mockResolvedValue([row({ id: "other", xeroObjectId: invoiceId, xeroObjectNumber: "INV-1", requestPayload: requestPayloadNamingInvoice(REQUEST) as never })]);
     expect(await answer(stored(refusedRow()), { invoiceNumber: "INV-0042" })).toEqual(refused(409, bookingInvoiceAlreadyNamedMessage("INV-1")));

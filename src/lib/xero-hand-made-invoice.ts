@@ -61,7 +61,8 @@ export async function verifyHandMadeInvoice(input: {
   /** Why it cannot be checked when nobody has a contact, after "cannot be checked: ". */
   noContact: string;
   expectedAmountCents: number;
-  currentWorthCents?: number;
+  /** Other amounts it may be for instead (ALP-1295). */
+  otherAmountsCents?: readonly number[];
   workflow: string;
   format: ClubFormat;
 }): Promise<VerifiedHandMadeInvoice> {
@@ -103,8 +104,8 @@ export async function verifyHandMadeInvoice(input: {
   if (other) throw refuse(`Invoice ${number} is for ${other}: its reference in Xero is "${invoice.reference}". So it does not ${purpose}. Check the number. If it is the right invoice, correct its reference in Xero first.`);
   await refuseHandMadeDocumentInAnotherCurrency(asked, invoice, bookingInvoice);
   const amountCents = providerAmountToCents(invoice.total);
-  if (amountCents !== input.expectedAmountCents && amountCents !== input.currentWorthCents) {
-    const allowed = new Set([input.expectedAmountCents, input.currentWorthCents ?? input.expectedAmountCents]);
+  const allowed = new Set([input.expectedAmountCents, ...(input.otherAmountsCents ?? [])]);
+  if (amountCents === null || !allowed.has(amountCents)) {
     throw refuse(wrongHandMadeAmountMessage(asked, amountCents, [...allowed].map((cents) => formatCents(cents, input.format)).join(" or "), input.format));
   }
   return { invoiceId: invoice.invoiceID!, invoiceNumber: number, amountCents, documentDate: xeroCalendarDateText(invoice.date) };
