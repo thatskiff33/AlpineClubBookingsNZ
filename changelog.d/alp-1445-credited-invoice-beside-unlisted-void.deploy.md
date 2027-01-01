@@ -22,10 +22,10 @@ them by itself.
 ## How to check it worked
 
 A member who stays **Paid** has an invoice in Xero that was really paid. One whose only
-other invoice was credited in full now reads **Not invoiced**, and is offered again in
+other invoice was credited in full now reads **Not Invoiced**, and is offered again in
 the billing preview on **Subscriptions**.
 
-Before you bill a member who now reads **Not invoiced**, look at their invoices in Xero.
+Before you bill a member who now reads **Not Invoiced**, look at their invoices in Xero.
 If they paid one raised by hand that carries only the fee's own code, not your usual
 subscription account, the app may not have counted it. Do not bill them again: use
 **Mark as paid (manual)** on **Subscriptions**.

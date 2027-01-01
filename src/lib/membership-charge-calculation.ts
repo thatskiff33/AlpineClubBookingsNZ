@@ -87,7 +87,7 @@ export function calculateMembershipCharge(input: {
 // BECAUSE this text never changes. That is not the mechanism.
 // `MembershipSubscriptionChargeComponent.description` is a persisted column;
 // this function WRITES it at plan time and the mint READS THE STORED COLUMN BACK
-// (`xero-subscription-invoices.ts`, whose fallback branch is the one place that
+// (`subscription-charge-invoice-lines.ts`, whose fallback branch is the one place that
 // re-derives at send time). So changing this derivation changes newly-planned
 // charges only.
 //

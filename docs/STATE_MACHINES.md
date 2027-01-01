@@ -3672,7 +3672,7 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
        (before it releases a void, the check looks once for a live invoice raised by hand on the member's contact, then releases and puts the row on it in one transaction; a listing or a link that fails releases nothing)
     -> later checks: beside that void, while no live charge bills the row, a hand-made one credited in full (PAID in Xero) is not linked and the row
        reads NOT_INVOICED, unless another live one is found; even where the void is dated outside the season and Xero does not list it: the VOIDED charge and its released claim say so (ALP-1445).
-       One known only by a fee code is that other live one only where the voided bill, as Xero lists it or else by the charge's saved lines, was known no better
+       Beside the credited one, one known only by a fee code is that other live one only where the voided bill, as Xero lists it or else by the charge's saved lines, was known no better
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
