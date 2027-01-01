@@ -113,6 +113,7 @@ export function editDoorGuest(overrides: Partial<LoadedGuest> = {}): LoadedGuest
     ageTier: "INFANT",
     isMember: false,
     memberId: null,
+    member: null,
     stayStart: FIXED_NOW,
     stayEnd: FIXED_NOW,
     priceCents: 0,

@@ -1151,6 +1151,7 @@ describe("#2563 the preview, the save and the freeze resolve one party", () => {
         assessAdultSupervision(
           rows.map((row): SupervisionGuest => ({
             ageTier: row.ageTier,
+            member: null,
             consentStatus: null,
             stayStart: parseDateOnly(row.stayStart),
             stayEnd: parseDateOnly(row.stayEnd),
