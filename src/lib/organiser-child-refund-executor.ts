@@ -39,6 +39,7 @@ import {
   readGroupCardPaymentEvidence,
   requireGroupCardPaymentOfChild,
   type GroupCardPayment,
+  type GroupCardPaymentEvidence,
 } from "@/lib/organiser-child-refund-source";
 import {
   alertExhaustedPaymentRecoveryOperation,
@@ -202,7 +203,7 @@ export async function processOrganiserChildRefundOperation(
   stripe: {
     processRefund: typeof processRefund;
     listRefundsForPaymentIntent: typeof listRefundsForPaymentIntent;
-    getPaymentIntent: typeof getPaymentIntent;
+    getPaymentIntent: (paymentIntentId: string) => Promise<GroupCardPaymentEvidence>;
   } = { processRefund, listRefundsForPaymentIntent, getPaymentIntent },
 ): Promise<string> {
   if (!isOrganiserChildRefundKey(operation.idempotencyKey)) {

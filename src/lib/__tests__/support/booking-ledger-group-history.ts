@@ -158,6 +158,10 @@ export function groupHistoryStripe() {
       }
       return refund;
     },
+    /** No case here needs Stripe's copy of the payment: the settlement or its receipt proves it (ALP-1424). */
+    async getPaymentIntent(id: string): Promise<never> {
+      throw new Error(`Stripe was asked for ${id}`);
+    },
     async listRefundsForPaymentIntent(paymentIntentId: string) {
       return [...byKey.values()].filter((refund) => refund.payment_intent === paymentIntentId);
     },
