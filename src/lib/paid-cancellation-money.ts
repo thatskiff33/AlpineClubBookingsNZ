@@ -47,6 +47,11 @@ export function cancelCashHeldBackCents(heldBack: CardPlanHeldBack, { organiserC
   return organiserCard ? heldBack.superseded.totalCents : cardPlanHeldBackCents(heldBack);
 }
 
+/** The same cash by the charge it is owed on, by transaction id (`readCardAnchorHeldCents` sets a lost dispute against its own charge's). Pure. */
+export function cancelCashHeldBackByCharge(heldBack: CardPlanHeldBack, { organiserCard }: { organiserCard: boolean }): ReadonlyMap<string, number> {
+  return organiserCard ? heldBack.superseded.byTransaction : heldBack.byTransaction;
+}
+
 /**
  * ALP-1060 (`INV-SSOT`): everything a cancellation counts as not its own, the one sum its base nets
  * (`openNonCancellationHandBackCents`): the open edit hand-backs, read here, plus the hold-back above. Read under the
