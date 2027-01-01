@@ -591,6 +591,9 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       });
       expect(claimed.attempts).toBe(1);
       const refundId = await executor.processOrganiserChildRefundOperation(claimed, CLUB_FORMAT_TEST, {
+        getPaymentIntent: async () => {
+          throw new Error("The settlement is on this payment, so Stripe's copy of it is not read");
+        },
         listRefundsForPaymentIntent: async () => [made],
         processRefund: async () => {
           asked += 1;

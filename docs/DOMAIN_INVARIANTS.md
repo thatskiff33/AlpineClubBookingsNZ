@@ -443,6 +443,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-036` | Each group-cancel child's refund credit-note enqueue commits inside that child's cancel transaction |
 | `INV-PAY-037` | Failed settlement refunds stay durably owed; no child mirror applies twice |
 | `INV-PAY-114` | An organiser child's refund: one recorded Stripe refund from the combined payment |
+| `INV-PAY-195` | A joiner's refund comes out of its own group card payment |
 | `INV-PAY-123` | An organiser-card child's appeal refunds from the combined payment |
 | `INV-PAY-105` | Group settlements stay bound to their emailed invoice until paid or voided |
 | `INV-PAY-181` | Settling a group never replaces an unread, processing or taken card payment |

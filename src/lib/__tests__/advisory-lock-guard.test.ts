@@ -901,6 +901,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "assertGroupCardPaymentCoversDebts#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1424: the cap before an organiser child's refund is sent out of the group card payment its debt names, which a later payment may have replaced on the settlement. Refunds made, debts still owed and bank closes on that payment are written under this key by the recorders, the debt's writers and the close, so the three are read as one. It writes nothing, takes no row lock, and commits before the reservation and the Stripe call.",
+    invariant: "INV-LOCK-001",
+  },
+  {
     site: "recordOrganiserChildRefundStatus#1",
     tier: "GLOBAL",
     reason:

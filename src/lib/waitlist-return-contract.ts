@@ -98,8 +98,9 @@ type WaitlistStrandAuditReader = Prisma.TransactionClient | PrismaClient;
  *     releases a free `PENDING` non-member hold with every price field left as
  *     booked;
  *  4. `admin/bookings/[id]/review/route.ts` — an `AWAITING_REVIEW` approval of a
- *     free booking that belongs to a booking request, or of one whose review
- *     opened without parking it, because a guest left a full lodge. Before ALP-1324 any free
+ *     free booking that belongs to a booking request, or of one not from the
+ *     waitlist whose review opened without parking it, because a guest left a
+ *     full lodge. Before ALP-1324 any free
  *     booking parked for review came out this way, and rows left then remain;
  *     `approveParkedStay` now books those (`INV-MOD-065`);
  *  5. `cron-group-settlement-reaper.ts` — a price-blind `CONFIRMED ->

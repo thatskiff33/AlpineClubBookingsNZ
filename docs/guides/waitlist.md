@@ -270,6 +270,10 @@ and shows you the new dates and price, how many guests came off, whether the sta
 is now booked, and any credit that went back. The approval email tells the member
 which nights passed, and the dates and price now.
 
+This is the same when the stay was already approved and came back to you, because
+an adult joined it and later took themselves off. If the lodge was full by then, the
+booking holds no beds while it waits.
+
 - **The member pays the price they accepted**, less the nights that have passed.
   Each night left keeps its price, whatever the rates are now. A promo code they
   accepted still counts, even if it has since ended. The total is never more than
