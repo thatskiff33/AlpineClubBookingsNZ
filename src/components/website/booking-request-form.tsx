@@ -506,11 +506,14 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
             />
           </div>
 
-          {uncoveredNights.length > 0 ? (
-            <NoAdultDatesBox nights={uncoveredNights} role="status">
-              <p>You can still send this request. The club will look at it before approving.</p>
-            </NoAdultDatesBox>
-          ) : null}
+          {/* Always here, so a screen reader announces the dates when they arrive. */}
+          <div role="status" className={uncoveredNights.length > 0 ? undefined : "sr-only"}>
+            {uncoveredNights.length > 0 ? (
+              <NoAdultDatesBox nights={uncoveredNights}>
+                <p>You can still send this request. The club will look at it before approving.</p>
+              </NoAdultDatesBox>
+            ) : null}
+          </div>
 
           <LodgeNotSetUpNotice show={lodgeNotSetUp} />
           <Button type="submit" disabled={submitting || lodgeNotSetUp} className="w-full sm:w-auto">

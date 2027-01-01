@@ -19,5 +19,6 @@ save.
 
 ## How to check it worked
 
-Open the public booking request form, enter dates and add only a child. The form lists the
-dates with no adult. You do not need to send it.
+Open the public booking request form. Choose a lodge if asked, enter dates, change the
+first guest to a child and enter a first and last name. The form lists the dates with no
+adult. You do not need to send it.

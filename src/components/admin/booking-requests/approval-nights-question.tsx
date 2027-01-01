@@ -1,36 +1,43 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question";
+import { scrollToError } from "@/hooks/use-scroll-to-feedback";
 import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import type { PublicBookingRequestData } from "./public-booking-request-model";
 
 type AskedRequest = Pick<PublicBookingRequestData, "id" | "version">;
+type Asked = { sentAs: string; childNights: UncoveredChildNights[]; reason: string };
 
 /**
- * The question an approval answers when a public request has a child's night with no
- * adult (`INV-HOST-061`), and the officer's reason. It belongs to the request exactly
- * as it was sent: once the request or the chosen contact changes it is not shown, and
- * its reason is not sent.
+ * The questions approvals answer when a public request has a child's night with no
+ * adult (`INV-HOST-061`), and the officer's reason for each. One belongs to its request
+ * exactly as it was sent: once the request or the chosen contact changes it is not
+ * shown, and its reason is not sent.
  */
 export function useApprovalNightsQuestion<Request extends AskedRequest>(
   contactFor: (request: Request) => string | undefined,
 ) {
-  const [asked, setAsked] = useState<{ sentAs: string; childNights: UncoveredChildNights[] } | null>(null);
-  const [reason, setReason] = useState("");
+  const [askedById, setAskedById] = useState<Record<string, Asked>>({});
 
-  const sentAs = (request: Request) => JSON.stringify([request.id, request.version, contactFor(request) ?? null]);
-  const questionFor = (request: Request) => (asked?.sentAs === sentAs(request) ? asked.childNights : null);
+  const sentAs = (request: Request) => JSON.stringify([request.version, contactFor(request) ?? null]);
+  const questionFor = (request: Request): Asked | null => {
+    const asked = askedById[request.id];
+    return asked?.sentAs === sentAs(request) ? asked : null;
+  };
+  const keep = (request: Request, asked: Asked) => setAskedById((all) => ({ ...all, [request.id]: asked }));
 
   return {
-    reason,
-    setReason,
     questionFor,
+    setReason(request: Request, reason: string) {
+      const asked = questionFor(request);
+      if (asked) keep(request, { ...asked, reason });
+    },
     /** What the approval sends: the reason, with the nights it was given for. */
     answerFor(request: Request): Record<string, unknown> {
-      const childNights = questionFor(request);
-      return childNights ? { adultSupervisionReason: reason.trim(), adultSupervisionShown: childNights } : {};
+      const asked = questionFor(request);
+      return asked ? { adultSupervisionReason: asked.reason.trim(), adultSupervisionShown: asked.childNights } : {};
     },
     /**
      * Keeps the question from a refused approval. The first time, it says all there is to
@@ -40,17 +47,20 @@ export function useApprovalNightsQuestion<Request extends AskedRequest>(
     ask(request: Request, status: number, body: unknown): "first" | "again" | null {
       const childNights = uncoveredChildrenAsked(status, body);
       if (!childNights) return null;
-      const again = questionFor(request) !== null;
-      if (!again) setReason("");
-      setAsked({ sentAs: sentAs(request), childNights });
-      return again ? "again" : "first";
+      const before = questionFor(request);
+      keep(request, { sentAs: sentAs(request), childNights, reason: before?.reason ?? "" });
+      return before ? "again" : "first";
     },
-    needsReason: (request: Request) => questionFor(request) !== null && !reason.trim(),
+    needsReason(request: Request): boolean {
+      const asked = questionFor(request);
+      return asked !== null && !asked.reason.trim();
+    },
     approveLabel: (request: Request) =>
       questionFor(request) ? "Record the reason and approve" : "Approve & send payment link",
   };
 }
 
+/** The question above a request's approve button. It takes the focus when it appears. */
 export function ApprovalNightsQuestion<Request extends AskedRequest>({
   nights,
   request,
@@ -60,16 +70,24 @@ export function ApprovalNightsQuestion<Request extends AskedRequest>({
   request: Request;
   disabled: boolean;
 }) {
-  const childNights = nights.questionFor(request);
-  return childNights ? (
-    <UncoveredNightsQuestion
-      id={`approve-request-${request.id}`}
-      childNights={childNights}
-      explanation="Nothing has been saved. Say why this is alright, then approve again. Your reason and your name are kept with the booking."
-      reasonLabel="Reason"
-      reason={nights.reason}
-      onReasonChange={nights.setReason}
-      disabled={disabled}
-    />
+  const question = useRef<HTMLDivElement>(null);
+  const asked = nights.questionFor(request);
+  const isAsked = asked !== null;
+  useEffect(() => {
+    if (isAsked) scrollToError(question, { block: "center" });
+  }, [isAsked]);
+
+  return asked ? (
+    <div ref={question} tabIndex={-1} role="group" aria-label="Nights with no adult" className="outline-none">
+      <UncoveredNightsQuestion
+        id={`approve-request-${request.id}`}
+        childNights={asked.childNights}
+        explanation="Nothing has been saved. Say why this is alright, then approve again. Your reason and your name are kept with the booking."
+        reasonLabel="Reason"
+        reason={asked.reason}
+        onReasonChange={(reason) => nights.setReason(request, reason)}
+        disabled={disabled}
+      />
+    </div>
   ) : null;
 }

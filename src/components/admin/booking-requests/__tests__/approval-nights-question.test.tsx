@@ -74,6 +74,8 @@ describe.each(["PRICED", "ACCEPTED"])("approving a %s public request with a chil
     replies = [asked("Give a reason.", "2026-08-01", "2026-08-02"), APPROVED];
     await askOnce();
     expect(sent).toEqual([undefined]);
+    // The button is off until there is a reason, so the question takes the focus.
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" }));
     expect(screen.getByText(/Mia Reid/, { selector: "li, li *" }).closest("li")!.textContent).toMatch(/1 Aug 2026.*2 Aug 2026/);
     // The question says it all; no second message in red beside it.
     expect(screen.queryByText("Give a reason.")).toBeNull();
@@ -112,12 +114,23 @@ it("drops the question, and its reason, once another contact is chosen", async (
   expect(sent[1]).toEqual({ ownerContactMemberId: "contact-2" });
 });
 
+it("keeps one request's reason while another is asked about", () => {
+  const { result } = renderHook(() => useApprovalNightsQuestion(() => undefined));
+  const [first, second] = [{ id: "req-1", version: 3 }, { id: "req-2", version: 1 }];
+  const { status, body } = asked("Give a reason.", "2026-08-01");
+  act(() => { result.current.ask(first, status, body); });
+  act(() => result.current.setReason(first, "Aunt is next door."));
+  act(() => { result.current.ask(second, status, body); });
+  expect(result.current.answerFor(first)).toMatchObject({ adultSupervisionReason: "Aunt is next door." });
+  expect(result.current.needsReason(second)).toBe(true);
+});
+
 it("drops the question, and its reason, once the request itself has changed", () => {
   const { result } = renderHook(() => useApprovalNightsQuestion(() => undefined));
   const asItWas = { id: "req-1", version: 3 };
   const { status, body } = asked("Give a reason.", "2026-08-01");
   act(() => { expect(result.current.ask(asItWas, status, body)).toBe("first"); });
-  act(() => result.current.setReason("Aunt is next door."));
+  act(() => result.current.setReason(asItWas, "Aunt is next door."));
   expect(result.current.answerFor(asItWas)).toMatchObject({ adultSupervisionReason: "Aunt is next door." });
   for (const changed of [{ ...asItWas, version: 4 }, { ...asItWas, id: "req-2" }]) {
     expect(result.current.questionFor(changed)).toBeNull();
