@@ -295,6 +295,7 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: () => Promise.resolve(1),
     paymentRecoveryOperation: {
       findUnique: () => Promise.resolve(state.operation),
+      findUniqueOrThrow: () => Promise.resolve(state.operation),
       // The cap's two lists: debts still owed (this row, unless a case says more), and the closed ones.
       findMany: ({ where }: { where: { status: unknown } }) => Promise.resolve(where.status === "SUCCEEDED" ? [] : state.owed ?? [state.operation]),
       updateMany: claim,
