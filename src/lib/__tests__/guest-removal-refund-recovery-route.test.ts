@@ -143,6 +143,7 @@ function makeResult(overrides: Record<string, unknown> = {}) {
     oldGuestCount: 2,
     bookingModificationId: "mod_1",
     zeroDollarAutoPaid: false,
+    freeHold: { outcome: "not-free" },
     supersededPrimaryPaymentIntents: [],
     // #4992: the plan the removal's transaction froze on its pre-persisted row.
     ownCardRefund: { plan: [{ paymentTransactionId: "txn_refund", amountCents: 2000 }] },

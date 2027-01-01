@@ -227,6 +227,8 @@ files=(
   src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts
   # ALP-1405: a member and someone with no login join a group with a child's night and no adult: beds held, nothing paid before an officer approves, an old payment link stopped, and each raced.
   src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts
+  # ALP-1431: a hold or an approved booking with nothing to pay, booked or cancelled, and the writers that meet on it.
+  src/lib/__tests__/free-hold-settle.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
 )

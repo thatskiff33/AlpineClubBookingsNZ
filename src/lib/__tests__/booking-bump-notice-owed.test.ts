@@ -48,15 +48,14 @@ vi.mock("@/lib/booking-bump-alert", () => ({
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
+import { BUMP_NOTICE_MAX_AGE_MS, BUMP_NOTICE_SWEEP_AFTER_MS, bumpNoticeIdempotencyKey } from "@/lib/booking-bump-notice-common";
+import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import {
   NOT_A_SETTLEMENT_MARKER_WHERE,
   SETTLEMENT_MARKER_EVENT_REASONS,
 } from "@/lib/manual-settlement-reversal-event";
 import {
-  BUMP_NOTICE_MAX_AGE_MS,
-  BUMP_NOTICE_SWEEP_AFTER_MS,
   bumpNoticeId,
-  bumpNoticeIdempotencyKey,
   legacyBumpNoticeKey,
   legacyBumpMarkerSource,
   BUMP_NOTICE_DELIVERERS,
@@ -276,7 +275,7 @@ describe("drainOwedNotices, the sweep of the legacy AlertCooldown bump markers",
     await drainOwedNotices(DUE);
 
     // #5433 review: with the job running the sweep, for its logs.
-    expect(mocks.alertOfficers).toHaveBeenCalledWith(cancelledBooking(), true, "owed-notice-sweep");
+    expect(mocks.alertOfficers).toHaveBeenCalledWith(cancelledBooking(), bookingBumpReason(true), "owed-notice-sweep");
     expect(cooldown.rows.size).toBe(0);
   });
 

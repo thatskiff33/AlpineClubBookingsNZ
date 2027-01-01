@@ -252,6 +252,7 @@ beforeEach(() => {
     newNonMemberHoldUntil: null,
     newStatus: args.booking.status,
     zeroDollarAutoPaid: false,
+    freeHold: { outcome: "not-free" },
     supersededPrimaryPaymentIntents: [],
     appliedCreditCents: 0,
     refundedExcessCreditCents: 0,

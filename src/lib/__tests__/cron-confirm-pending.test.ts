@@ -234,6 +234,12 @@ vi.mock("../cancellation", () => ({
 
 // The confirm-pending cron revokes payment links for bumped bookings
 // (issue #707); the behaviour itself is covered in payment-link.test.ts.
+const mockRestoreCredit = vi.fn(async (..._args: unknown[]) => 0);
+vi.mock("@/lib/member-credit", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-credit")),
+  restoreCreditFromBooking: (...args: unknown[]) => mockRestoreCredit(...args),
+}));
+
 const mockRevokePaymentLinksForBooking = vi.fn().mockResolvedValue(0);
 // #1967: the settlement cron mints a guest-portion payment link for a split
 // child with no card on file (default: first transition — returns a fresh
@@ -1054,7 +1060,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     // The pre-lock read selects only the lock key + early-bail fields.
     expect(mockBookingFindUnique).toHaveBeenNthCalledWith(1, {
       where: { id: "b1" },
-      select: { lodgeId: true, status: true, nonMemberHoldUntil: true },
+      select: { lodgeId: true, status: true, nonMemberHoldUntil: true, hasNonMembers: true, organiserSettled: true, checkIn: true },
     });
     // The capacity check ran against the POST-lock dates + guest set (May),
     // never the January data that only the pre-lock read carried.
@@ -1520,6 +1526,8 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(cancellationLedger.postCancellationLedgerLines).toHaveBeenCalledWith(
       expect.objectContaining({ bookingId: "b1", keptCents: 0, site: "confirm-pending:capacity-bump" }),
     );
+    // `INV-PAY-019`: and gives back any account credit, on the member's ledger.
+    expect(mockRestoreCredit).toHaveBeenCalledWith(expect.any(String), "b1", expect.anything(), undefined, undefined, expect.anything());
   });
 
   // #2430: the same bump, but the booking is owned by a contact that can never

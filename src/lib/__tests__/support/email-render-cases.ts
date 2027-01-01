@@ -217,6 +217,7 @@ import { adminBookingConfirmationUnsentTemplate } from "@/lib/email-templates/ad
 import { adminBookingMoneyCensusTemplate } from "@/lib/email-templates/admin-booking-money-census";
 import { adminBookingReviewWaitingTemplate } from "@/lib/email-templates/booking-review-waiting";
 import { adminLodgeFullBookingCancelledTemplate, bookingLodgeFullCancelledTemplate } from "@/lib/email-templates/lodge-full-cancelled";
+import { bookingFreeHoldLodgeFullTemplate } from "@/lib/email-templates/free-hold-lodge-full";
 import { adminBookingNoticeUnsentTemplate } from "@/lib/email-templates/admin-booking-notice-unsent";
 import {
   groupJoinCancelledTemplate,
@@ -840,6 +841,8 @@ const GENERATED_CASES: EmailRenderCase[] = [
     adminNewBookingTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, totalCents: 105, status: "status-6", reviewReason: "reviewReason-7", memberJustification: "memberJustification-8" }, CLUB_FORMAT_TEST) },
   { id: "adminBookingReviewWaitingTemplate:hold-stopped", fn: "adminBookingReviewWaitingTemplate", render: () =>
     adminBookingReviewWaitingTemplate({ cause: "hold-stopped", status: "PENDING", memberName: "memberName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5 <b>", memberReason: null, reviewUrl: "https://example.test/admin/booking-requests" }) },
+  { id: "adminBookingReviewWaitingTemplate:free-hold", fn: "adminBookingReviewWaitingTemplate", render: () =>
+    adminBookingReviewWaitingTemplate({ cause: "free-hold", status: "PENDING", memberName: "memberName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5 <b>", memberReason: null, reviewUrl: "https://example.test/admin/booking-requests" }) },
   { id: "adminBookingReviewWaitingTemplate:member-sent", fn: "adminBookingReviewWaitingTemplate", render: () =>
     adminBookingReviewWaitingTemplate({ cause: "member-sent", status: "DRAFT", memberName: "memberName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5 <b>", memberReason: "memberReason-6 <b>", reviewUrl: "https://example.test/admin/booking-requests" }) },
   { id: "adminBookingReviewWaitingTemplate:group-join", fn: "adminBookingReviewWaitingTemplate", render: () =>
@@ -1239,6 +1242,10 @@ const GENERATED_CASES: EmailRenderCase[] = [
     bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "guests-own-unsettled", figures: { method: "card_pending", refundCents: 104, checkCents: 0, creditRestoredCents: 0 }, recipientCanBookOnline: true, calendarNote: "" }, CLUB_FORMAT_TEST) },
   { id: "bookingLodgeFullCancelledTemplate:full", fn: "bookingLodgeFullCancelledTemplate", render: () =>
     bookingLodgeFullCancelledTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), place: "whole", figures: { method: "card_pending", refundCents: 204, checkCents: 105, creditRestoredCents: 106 }, recipientCanBookOnline: false, calendarNote: "calendarNote-6 <b>" }, CLUB_FORMAT_TEST) },
+  { id: "bookingFreeHoldLodgeFullTemplate:minimal", fn: "bookingFreeHoldLodgeFullTemplate", render: () =>
+    bookingFreeHoldLodgeFullTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, recipientCanBookOnline: true, calendarNote: "" }) },
+  { id: "bookingFreeHoldLodgeFullTemplate:full", fn: "bookingFreeHoldLodgeFullTemplate", render: () =>
+    bookingFreeHoldLodgeFullTemplate({ firstName: "firstName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, recipientCanBookOnline: false, calendarNote: "calendarNote-6 <b>" }) },
   { id: "adminLodgeFullBookingCancelledTemplate:minimal", fn: "adminLodgeFullBookingCancelledTemplate", render: () =>
     adminLodgeFullBookingCancelledTemplate({ memberName: "memberName-1 <b>", bookingId: "bookingId-2", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 105, place: "whole", figures: { method: "credit", refundCents: 106, checkCents: 0, creditRestoredCents: 107 }, bookingUrl: "https://example.test/bookings/bookingId-2" }, CLUB_FORMAT_TEST) },
   { id: "adminLodgeFullBookingCancelledTemplate:guests-own-confirmed", fn: "adminLodgeFullBookingCancelledTemplate", render: () =>
