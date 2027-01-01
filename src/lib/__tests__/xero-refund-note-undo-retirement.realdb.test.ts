@@ -63,6 +63,8 @@ vi.mock("@/lib/manual-refund-task-resolution", async (importOriginal) => {
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
   recordXeroApiUsage: async () => undefined,
+  // The suites before this one on the shard's database share its Xero day, and can use up the app's share of it (ALP-1461).
+  xeroDailyBudgetAllowsDeferrableCall: async () => true,
 }));
 const connected = vi.hoisted(() => ({ name: "Example Alpine Club" }));
 vi.mock("@/lib/xero-organisation", async (importOriginal) => ({
