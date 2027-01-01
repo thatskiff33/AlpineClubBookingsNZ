@@ -142,7 +142,7 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
     expect(everyWriteIsFollowedBy(code, /\bpromoResult = await recalculateBookingPromo\(/, RECORD)).toBe(true);
     // recalculateBookingPromo hands the shared re-price's build-up — every
     // code's targets, each naming its code — back to its callers (#3827).
-    expect(code).toMatch(/return repriceBookingPromotions\(tx, \{/);
+    expect(read("src/lib/booking-guest-reprice.ts")).toMatch(/return repriceBookingPromotions\(tx, \{/);
   },
   "src/lib/booking-review-price-rebase.ts": (code) => {
     // Settling a review re-runs the promotion over the strands' stored nights;
