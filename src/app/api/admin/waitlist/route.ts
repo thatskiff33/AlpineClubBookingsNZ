@@ -17,6 +17,7 @@ import { connectionJson } from "@/lib/mcp-connection-request";
 import { getWaitlistOfferEmailDeliveries } from "@/lib/waitlist-offer-email-visibility";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
+import { waitlistOfferBlocked } from "@/lib/waitlist-offer-blocked";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   getDisplayedWaitlistPositions,
@@ -114,6 +115,7 @@ export async function GET(request: NextRequest) {
         guests: {
           select: {
             id: true, firstName: true, lastName: true, ageTier: true, isMember: true,
+            memberId: true, consentStatus: true,
             stayStart: true, stayEnd: true, nights: { select: { stayDate: true } },
           },
         },
@@ -133,6 +135,7 @@ export async function GET(request: NextRequest) {
   const positions = await getDisplayedWaitlistPositions(prisma, bookings);
 
   const today = await clubTodayDateOnlyInstant();
+  const offerBlocks = await waitlistOfferBlocked(bookings, today);
 
   const entries = bookings.map((b): AdminWaitlistEntry => ({
     id: b.id,
@@ -150,6 +153,7 @@ export async function GET(request: NextRequest) {
     status: b.status,
     waitlistPosition: positions.get(b.id)?.position ?? null,
     waitlistPausedReason: positions.get(b.id)?.pausedReason ?? null,
+    offerBlock: offerBlocks.get(b.id) ?? null,
     waitlistOfferedAt: b.waitlistOfferedAt?.toISOString() || null,
     waitlistOfferExpiresAt: b.waitlistOfferExpiresAt?.toISOString() || null,
     requiresAdminReview: b.requiresAdminReview,

@@ -295,6 +295,21 @@ is later voided, credited in full or marked **Not a subscription for this season
 the $115 is owed again. The app checks when Xero reports a change, and at the first
 refresh of each day.
 
+Xero shows an invoice credited in full, or one for $0, as paid. Once the app has voided
+a bill of Sam's for the season, it does not count such an invoice raised by hand: at
+his next paid-status check he reads as not invoiced, and can be billed again.
+
+If you then raise Sam's subscription again by hand, put it on your usual subscription
+account. The app looks for a fee's own code only where **Item code matching** is set to
+**Use membership fee item codes**, which is not the default (see
+[Subscription lockout](subscription-lockout.md)). Even then, beside an invoice credited
+in full, one that carries only that code counts as his only if the voided bill was known
+by nothing more, because a hut fee can share that code. Otherwise he reads as not
+invoiced even after paying the new one, and the billing preview does not warn you: use
+**Mark as paid (manual)**, and do not bill him again. An invoice known only by the fee's
+code also never clears the voided bill from the money ledger, even where Sam reads as
+paid.
+
 **Not a subscription for this season** is offered only for a second invoice, not for
 the one Sam's own row is on. If that one is wrong, correct it in Xero. If it is
 somebody else's, change its contact there to that person. If it should not exist,
