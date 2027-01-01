@@ -2360,6 +2360,12 @@ name; PostgreSQL background workers are always excluded. Do not filter to a
 process: the file lock below already serialises suites, and a connection left
 behind by an earlier suite must remain visible.
 
+Two things no suite owns are cleared for you before every realdb test, by
+`support/realdb-alert-window-reset.ts`: the global alert windows (#5407), and the
+day's count of Xero calls. The test clock is frozen, so every suite on the
+database adds to the same day's count, and at 850 calls the app stops its
+deferrable Xero reads. A test about that limit writes the count it needs itself.
+
 ### Realdb files take turns on the race database
 
 Running several `*.realdb.test.ts` files in one `vitest run` used to fail
