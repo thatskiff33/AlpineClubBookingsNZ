@@ -1598,3 +1598,37 @@ them has not (owner decision, 31 Dec 2026, ALP-1396).
 
 Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.test.ts`,
 `member-money-subscription-posting.test.ts`, `member-money-subscription-census.test.ts`.
+
+---
+
+## INV-MONEY-064
+
+**Related: `INV-MONEY-060`, `INV-MONEY-062`, `INV-SSOT-001`.**
+
+Before an officer confirms a billing run, the preview points out each member it
+bills who has another live Xero invoice for the season that the app did not count as
+their subscription (ALP-1462).
+
+- **A warning, never a block.** The entry stays and confirming bills it. It is never
+  stored as an exception or withheld, on an approval either (`exceptionWithholds`).
+  It marks nobody paid: a hut fee can share the fee's code.
+- **The fact is the membership check's.** `MemberSubscription.uncountedXeroInvoices`
+  is what `findSeasonInvoice` or `findBesideVoid` left over, saved in the
+  transaction that leaves the season free to bill, and replaced whole by each check.
+  It is never evidence of payment or cover. The preview makes no Xero call.
+- **Three readings.** A list; `[]`, looked and none; `NULL`, not looked at, or a row
+  on an invoice or not required. A billed member with a Xero contact and no row, or
+  a not-invoiced `NULL` one, is counted as not checked, and **Repair Stale Linked
+  Members** checks them (`isUncheckedSeasonRow`).
+- **Quiet only when plainly something else:** not approved or paid, $0, credited in
+  full, the app's own, recorded for another purpose, excluded by an officer, naming
+  a booking the app holds, or with every line on another fee's code and none on a
+  membership fee's. In doubt, it warns.
+- **Part of the confirmation token**, so one that appears after the preview asks for a
+  refresh. The count of members not checked is not.
+
+One home: `src/lib/subscription-uncounted-invoice.ts`.
+
+Pins: `subscription-uncounted-invoice.test.ts`,
+`xero-membership-charge-reconciliation.test.ts`,
+`membership-subscription-confirmation.test.ts`, `subscription-void-cover.realdb.test.ts`.

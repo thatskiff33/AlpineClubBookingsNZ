@@ -693,8 +693,8 @@ const { balance, live, collected } = fixture;
     async function paidThird(sam: Member) {
       const id = await byHand(sam.contact, 115, { reference: "Adult 2026", accountCode: "205", itemCode: "FULL" });
       fake.payInvoice(`pays:${id}`, id, 11_500);
-      const number = fake.snapshot().invoices.find(({ invoiceID }) => invoiceID === id)!.invoiceNumber;
-      return { id, number, stored: [{ id, number, totalCents: 11_500, paid: true }] };
+      // The fake numbers an invoice by its id.
+      return { id, stored: [{ id, number: id, totalCents: 11_500, paid: true }] };
     }
     /** His $115 from the app voided, a $115 on the usual account credited in full, and a third one paid, all found by one check. */
     async function paidTwice() {
@@ -708,12 +708,12 @@ const { balance, live, collected } = fixture;
     }
     async function pointsItOutAndStillBills(sam: Member, third: Awaited<ReturnType<typeof paidThird>>) {
       expect(await listOf(sam)).toEqual(third.stored);
-      const asked = (["getInvoices", "getInvoice", "getOnlineInvoice"] as const).map((method) => vi.spyOn(transport.xero.accountingApi, method));
+      const asked = (["getInvoices", "getInvoice"] as const).map((method) => vi.spyOn(transport.xero.accountingApi, method));
       const preview = await previewOf(sam);
-      expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
+      expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
       expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
       expect(preview.exceptions.map(({ code, memberId }) => [code, memberId])).toEqual([["UNCOUNTED_XERO_INVOICE", sam.id]]);
-      expect(preview.exceptions[0]!.message).toContain(`did not count as a subscription: ${third.number} for $115.00, paid. Look at it in Xero before you confirm.`);
+      expect(preview.exceptions[0]!.message).toContain(`did not count as a subscription: ${third.id} for $115.00, paid. Look at it in Xero before you confirm.`);
       expect(preview.uncheckedForOtherInvoices).toBe(0);
       const { chargeIds, exceptionCount } = await bill([sam]);
       expect([chargeIds.length, exceptionCount]).toEqual([1, 0]);

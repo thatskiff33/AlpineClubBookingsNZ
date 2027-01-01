@@ -152,6 +152,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
 | `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
 | `INV-MONEY-062` | A voided bill's debt clears while another invoice covers everyone on it |
+| `INV-MONEY-064` | Billing preview points out a Xero invoice the app did not count |
 
 ## Booking Dates And Capacity
 

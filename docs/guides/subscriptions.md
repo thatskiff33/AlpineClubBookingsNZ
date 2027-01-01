@@ -305,7 +305,8 @@ account. The app looks for a fee's own code only where **Item code matching** is
 [Subscription lockout](subscription-lockout.md)). Even then, beside an invoice credited
 in full, one that carries only that code counts as his only if the voided bill was known
 by nothing more, because a hut fee can share that code. Otherwise he reads as not
-invoiced even after paying the new one, and the billing preview does not warn you: use
+invoiced even after paying the new one. The billing preview then
+[points the invoice out](#when-the-preview-points-out-another-invoice): use
 **Mark as paid (manual)**, and do not bill him again. An invoice known only by the fee's
 code also never clears the voided bill from the money ledger, even where Sam reads as
 paid.
@@ -377,6 +378,38 @@ run). Genuine, still-failing exceptions stay listed in their current wording.
 A view-only finance user's Refresh only re-reads the preview and never changes
 stored exceptions.
 
+### When the preview points out another invoice
+
+Under **Check before confirming**, the preview names a member it is about to bill who
+has another invoice in Xero for the season that the app did not count as a
+subscription. For example: "Sam Example has another invoice in Xero for this season
+that the app did not count as a subscription: INV-0003 for $115.00, paid." It is only
+a warning. Sam's charge stays in the preview, and confirming still bills him.
+
+1. Look at the invoice in Xero.
+2. If it was his subscription and is **paid**, use **Mark as paid (manual)** on his
+   row. For a family's charge, mark everyone the charge covers, or the family is still
+   billed.
+3. If it is his subscription and is **not fully paid**, do not bill him again. Move it
+   to your usual subscription account in Xero. Then go to **Admin → Finance → Xero
+   Sync**, open **Contact Sync**, and under **Targeted force sync** choose
+   **Membership status** and Sam.
+4. Press **Refresh preview**. If the invoice was for something else, carry on.
+
+The preview leaves out an invoice that is plainly for something else: one for a booking
+in the app, one the app raised itself, one credited in full, and one whose every line
+uses a hut-fee, joining-fee or promo code, or your own hut-fee account, and no code or
+account a membership fee uses. A hut fee that shares a membership fee's code is still
+pointed out.
+
+**Members not checked yet.** The list comes from each member's last paid-status check,
+not from Xero as the preview opens. A line above the charges says how many members
+billed here have not been checked. Press **Repair Stale Linked Members**, then
+**Refresh preview**. Do this at the start of each season, before the annual run. A new
+invoice shows after the next daily refresh. A member with no Xero contact is never
+checked, and a member billed as you approve their application is billed without a
+preview.
+
 ### Mark a member paid manually
 
 1. On a member's row (finance edit), **Mark as paid (manual)** records a payment
@@ -407,7 +440,7 @@ stored exceptions.
 | Season Year / Status / Age Group / Xero Contact Group | Filter the member list | current season / all | A season runs from the month after the financial year-end — April–March by default |
 | Reset | Restore list filters, sort, and page | all / default sort / page 1 | Keeps the selected Season Year; disabled at defaults |
 | Incremental Sync | Low-cost Xero paid-status refresh | — | Only checks linked members |
-| Repair Stale Linked Members | Broader backfill for stuck linked members | — | Slower; linked members only |
+| Repair Stale Linked Members | Broader backfill for stuck linked members, and those not yet checked for other invoices | — | Slower; linked members only |
 | Decision date | The date the billing preview is computed for | today | NZ date-only |
 | Invoice due days | Days until an annual invoice is due | 30 | Integer 1–365 |
 | Family billing mode | Bill families via a billing member, or bill members individually | via billing member | Per-family fee schedules require billing-member mode |
