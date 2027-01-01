@@ -1,15 +1,13 @@
 /**
  * Three approval-time steps the public booking-request pipeline
  * (`booking-request.ts`) and the school pipeline (`school-booking-request.ts`)
- * wrote out identically (#5398): the held booking's lodge read before the
- * approval transaction, and, after its commit, the member-guest notices and the report
- * of a substituted owner. They
- * belong with the other steps both pipelines share in `booking-request-shared.ts`
- * (its in-transaction clones and its post-commit helpers, such as
- * `notifyMemberGuestsHoldReleased`), and
- * sit in this sibling file only because that module is at its 700-line size
- * budget. Each pipeline keeps its own log text, and nothing else between the
- * two pipelines is merged here.
+ * wrote out identically (#5398): the held booking's lodge read before the approval
+ * transaction, and, after its commit, the member-guest notices and the report of a
+ * substituted owner. They belong with the other steps both pipelines share in
+ * `booking-request-shared.ts` (its in-transaction clones and its post-commit helpers,
+ * such as `notifyMemberGuestsHoldReleased`), and sit in this sibling file only because
+ * that module is at its 700-line size budget. Each pipeline keeps its own log text, and
+ * nothing else between the two pipelines is merged here.
  */
 import type { BookingRequest } from "@prisma/client";
 import { logAudit } from "@/lib/audit";
