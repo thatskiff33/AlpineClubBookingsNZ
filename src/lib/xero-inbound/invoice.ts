@@ -1,6 +1,6 @@
 import { reconcileOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
 import { type Invoice } from "xero-node";
-import { recordJoiningFeeInvoice, repairJoiningFeeOfInvoice } from "@/lib/joining-fee-invoice";
+import { isJoiningFeeInvoiceRole, recordJoiningFeeInvoice, repairJoiningFeeOfInvoice } from "@/lib/joining-fee-invoice";
 import { prisma } from "@/lib/prisma";
 import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubToday } from "@/lib/club-time";
@@ -24,7 +24,7 @@ import { syncAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { type IncrementalInvoiceReconciliationResult, type IncrementalMembershipReconciliationResult } from "./types";
 import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";
 import { buildXeroPaymentDisplayNumber } from "./amounts";
-import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, getDerivedInboundPaymentRole, isDeletedXeroPaymentStatus, JOINING_FEE_INVOICE_ROLE, PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
+import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, getDerivedInboundPaymentRole, isDeletedXeroPaymentStatus, PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
 import { invoicePaymentsForAbsence, retireDeletedPaymentLinksAbsentFromPayload } from "./deleted-payment-links";
 import { writeXeroInboundAuditLogs } from "./audit";
 import { resolveMemberIdsForContact } from "./contact";
@@ -144,7 +144,7 @@ export async function reconcileXeroInvoice(
   for (const link of relatedLinks) {
     if (link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE) continue;
     // ALP-1394: written only under the fee's row, so a stale read never turns a voided invoice's links back on.
-    if (ofJoiningFee && (link.role === JOINING_FEE_INVOICE_ROLE || link.role === "ENTRANCE_FEE_INVOICE")) continue;
+    if (ofJoiningFee && isJoiningFeeInvoiceRole(link.role)) continue;
     // A voided reversal stops counting as coverage and is not raised again (`INV-PAY-151`).
     const retired = retiredCardRefundReversalLink(link.role, invoice.status);
     await upsertXeroObjectLink({

@@ -13,7 +13,8 @@ import {
   type XeroClient,
 } from "xero-node";
 import type { Prisma } from "@prisma/client";
-import { joiningFeeToInvoice, memberInvoiceLinkWhere, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -232,7 +233,7 @@ async function recordInvoiceOfFee(input: {
   const id = invoice.invoiceID!;
   const link = { xeroObjectNumber: invoice.invoiceNumber ?? null, xeroObjectUrl: buildXeroInvoiceUrl(id) };
   if (!fee) return [{ ...link, localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", xeroObjectId: id, role: "ENTRANCE_FEE_INVOICE", metadata: input.metadata }];
-  const outcome = await prisma.$transaction((tx) => stampJoiningFeeInvoice(tx, fee.id, { id, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: { ...input.metadata, operationId } }));
+  const outcome = await prisma.$transaction((tx) => stampJoiningFeeInvoice(tx, fee.id, { id, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: { ...input.metadata, operationId } }), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS); // a merge may hold the row
   // Xero answers a repeated request with its first answer for some minutes.
   if (outcome === "void") throw new Error(`Xero answered with joining fee invoice ${id}, which was voided. Retry in ten minutes to raise a new one.`);
   if (outcome === "other") {
@@ -310,10 +311,7 @@ export async function createXeroEntranceFeeInvoice(
   // either writes the link. Adopting the already-linked invoice here stops the
   // second one minting a duplicate. Mirrors the subscription/supplementary
   // guards.
-  const existingLink = fee ? fee.invoice : await prisma.xeroObjectLink.findFirst({
-    where: memberInvoiceLinkWhere(memberId),
-    select: { xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true },
-  });
+  const existingLink = fee ? fee.invoice : await linkedMemberInvoice(prisma, memberId);
   if (existingLink) {
     if (queuedOperation) {
       await completeXeroSyncOperation(queuedOperation, {

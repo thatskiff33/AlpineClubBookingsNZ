@@ -64,9 +64,17 @@ export async function retiredPaymentIds(db: Pick<Prisma.TransactionClient, "xero
   return new Set(rows.map((row) => row.xeroObjectId));
 }
 
-/** What each charge's live receipts leave unpaid of the amount given for it, by charge id. */
-export async function readUnpaidCents(db: Pick<Prisma.TransactionClient, "memberMoneySourceLink">, chargedCents: ReadonlyMap<string, number>): Promise<Map<string, number>> {
-  const unpaid = new Map(chargedCents);
-  for (const receipt of await receiptsOfCharges(db, [...chargedCents.keys()])) unpaid.set(receipt.chargeId, unpaid.get(receipt.chargeId)! - receipt.appliedCents);
-  return unpaid;
+/**
+ * Joining fees whose Xero invoice is worth reading again: what their live receipts
+ * leave unpaid of the amount given, and those still counting a payment whose link this
+ * app has retired as deleted.
+ */
+export async function readJoiningFeesToCheck(db: Pick<Prisma.TransactionClient, "memberMoneySourceLink" | "xeroObjectLink">, chargedCents: ReadonlyMap<string, number>): Promise<{ unpaid: Set<string>; holdingDeleted: Set<string> }> {
+  const receipts = await receiptsOfCharges(db, [...chargedCents.keys()]);
+  const retired = await retiredPaymentIds(db, "MemberJoiningFeeCharge", [...chargedCents.keys()]);
+  const applied = (id: string) => receipts.reduce((sum, receipt) => sum + (receipt.chargeId === id ? receipt.appliedCents : 0), 0);
+  return {
+    unpaid: new Set([...chargedCents].filter(([id, cents]) => applied(id) < cents).map(([id]) => id)),
+    holdingDeleted: new Set(receipts.filter((receipt) => retired.has(receipt.eventKey.split(":").at(-1)!)).map((receipt) => receipt.chargeId)),
+  };
 }

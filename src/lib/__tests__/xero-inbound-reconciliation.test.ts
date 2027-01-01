@@ -174,7 +174,7 @@ const subscriptionReceipts = vi.hoisted(() => ({ recordSubscriptionInvoicePaymen
 vi.mock("@/lib/subscription-xero-receipts", () => subscriptionReceipts);
 // ALP-1394: no invoice here is a joining fee's; `joining-fee-ledger.realdb.test.ts` runs those.
 const joiningFeeSweep = vi.hoisted(() => vi.fn(async () => ({ repaired: 0, read: 0, failed: 0 })));
-vi.mock("@/lib/joining-fee-invoice", () => ({ repairJoiningFeeOfInvoice: async () => false, recordJoiningFeeInvoice: async () => {} }));
+vi.mock("@/lib/joining-fee-invoice", () => ({ repairJoiningFeeOfInvoice: async () => false, recordJoiningFeeInvoice: async () => {}, isJoiningFeeInvoiceRole: () => false }));
 vi.mock("@/lib/xero-inbound/joining-fee-sweep", () => ({ sweepJoiningFeeInvoices: joiningFeeSweep }));
 // #4370: the failed-later recount reads in one read-only snapshot; here it
 // runs on the mocked client, and against a real database in

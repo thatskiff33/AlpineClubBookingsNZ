@@ -85,7 +85,8 @@ or replace a nominator. Money is in integer cents (shown in the club's currency)
 
    A fee recorded as owed keeps its amount if the schedule changes later. Payments
    recorded in Xero on its invoice count towards it by themselves. If you void the
-   invoice in Xero, the fee is still owed.
+   invoice in Xero, the fee is still owed, and the app can invoice it again at the same
+   amount. Today that is only while creating a Xero contact for a member who has none.
 5. Click **Approve**. Because the applicant's email is on file, a dialog asks
    **Approve without emailing** or **Approve and email applicant** — the
    application is approved either way and your choice is recorded in the audit

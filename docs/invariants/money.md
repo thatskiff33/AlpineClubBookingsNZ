@@ -1006,9 +1006,9 @@ check the others.
   provider-side convergence pattern as the contact path, F7/#1355) rather than a
   DB lock held across the provider call; the DB-level backstop is the raw partial
   unique index `XeroObjectLink_entrance_fee_active_unique` guaranteeing at most
-  one ACTIVE entrance-fee link per member. Residual: a same-day re-issue after a
-  void can be returned the voided invoice by the idempotency key within Xero's
-  key-retention window — acceptable for a one-time charge. Second residual: the
+  one ACTIVE entrance-fee link per member. A fee with a row is judged by that row
+  instead, and its key names each voided invoice, so a re-issue is never handed one
+  (`INV-MONEY-063`). Residual: the
   member-scoped mint key makes convergence Xero's responsibility, so if Xero ever
   failed to collapse a concurrent duplicate, a second invoice could mint and its
   link upsert would then fail on the partial unique index — leaving an orphan
@@ -1618,8 +1618,10 @@ one live Xero invoice (ALP-1394).
 - **Two fees after a merge** both stand. The app invoices neither again.
 - **An earlier release's gaps** are closed from what it recorded, never guessed
   (`ensureJoiningFeeCharge`): at the next charge, invoice read or merge, or by the
-  six-hourly sweep, which also re-reads invoices whose news may have been missed. A
-  fee with no R19 is the copy-in's (ALP-1421), through `recordPastJoiningFee`.
+  six-hourly sweep, which also re-reads invoices whose news may have been missed and
+  posts a fee charged while the journal was paused. An invoice is a fee's only when
+  the operation that made it was for that fee's own member. A fee with neither row nor
+  R19 is the copy-in's (ALP-1421), through `recordPastJoiningFee`.
 - **Locks.** Payments, stamps and voids hold only the fee's row, after any
   subscription charge and before credit, `MemberSubscription` and `Member`.
 

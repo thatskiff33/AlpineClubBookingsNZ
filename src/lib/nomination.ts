@@ -1863,18 +1863,14 @@ export async function approveMemberApplication(
       message: string;
     } | null = null;
     let entranceFeeQueueFailed = false;
-    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, resolved once
-    // and posted here, outside the catch below: the debt is the approval's, not
-    // the invoice's, so it is recorded with Xero off and when the invoice cannot
-    // be queued. An officer's own SKIP charges nothing.
+    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, posted outside the catch below: the debt is the
+    // approval's, not the invoice's, so it stands with Xero off or no invoice queued. An officer's SKIP charges nothing.
     let joiningFee: JoiningFeeCharge | undefined;
     if (requestedEntranceFeeDecision.action === "CREATE") {
       joiningFee = await resolveJoiningFeeCharge(applicantMember.id, {
         store: tx, amountCents: requestedEntranceFeeDecision.amountCents || null, seasonYear, asOf: joiningFeeAsOf,
       });
-      joiningFee = await postJoiningFeeCharge(tx, joiningFeeJournal, {
-        memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId, source: "APPROVAL", seasonYear, asOf: joiningFeeAsOf,
-      });
+      joiningFee = await postJoiningFeeCharge(tx, joiningFeeJournal, { memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId, source: "APPROVAL", seasonYear, asOf: joiningFeeAsOf });
     }
     if (entranceFeeDecision.action === "CREATE") {
       try {

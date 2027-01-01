@@ -155,11 +155,12 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     // First mint already wrote the ENTRANCE_FEE_INVOICE link. A second worker
     // run (e.g. an amount-override re-enqueue with a fresh correlation key)
     // must adopt it, not mint again.
-    vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue({
+    vi.mocked(prisma.xeroObjectLink.findMany).mockResolvedValueOnce([{
       xeroObjectId: "inv-existing",
       xeroObjectNumber: "INV-001",
       xeroObjectUrl: "https://xero/inv-existing",
-    } as never);
+      metadata: null,
+    }] as never);
 
     const result = await createXeroEntranceFeeInvoice("member-1", {
       syncOperation: xeroClaim("op-second"),

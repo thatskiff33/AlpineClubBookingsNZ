@@ -253,8 +253,6 @@ export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJ
   return receipts.length > 0;
 }
 
-export interface SubscriptionXeroPayment { tenantId: string; paymentId: string; invoiceId: string }
-
 /** R07 on a subscription charge: a Xero payment, one deleted, and every one of a voided invoice. Caller holds the charge row. */
 export const postSubscriptionXeroReceipt = (tx: Db, context: BookingJournalContext, { chargeId, tenantId, ...payment }: XeroPaymentOnCharge) =>
   postXeroReceipt(tx, context, subscriptionSubject(chargeId), { ...payment, eventKey: memberMoneyEventKeys.subscriptionXeroReceipt(tenantId, payment.paymentId) });

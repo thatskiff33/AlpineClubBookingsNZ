@@ -1,5 +1,5 @@
 import type { MemberJoiningFeeChargeSource, Prisma } from "@prisma/client";
-import { ensureJoiningFeeCharge, memberInvoiceLinkWhere, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeInvoice } from "@/lib/joining-fee-invoice";
+import { ensureJoiningFeeCharge, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeInvoice } from "@/lib/joining-fee-invoice";
 import { lockJoiningFeeCharges, postJoiningFee, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { getJoiningFeeTerms, type JoiningFeeTerms } from "@/lib/xero-mappings";
@@ -41,7 +41,8 @@ export async function resolveJoiningFeeCharge(
   if (charged.some((row) => row.xeroInvoiceId !== null)) return { kind: "already-invoiced" };
   if (rows.length > 0 && charged.length === 0) return { kind: "exempt" };
   if (charged.length > 1) return { kind: "refused", message: TWO_JOINING_FEES_MESSAGE };
-  if (rows.length === 0 && await store.xeroObjectLink.findFirst({ where: memberInvoiceLinkWhere(memberId), select: { id: true } })) return { kind: "already-invoiced" };
+  // An older fee's invoice, which no row names.
+  if (await linkedMemberInvoice(store, memberId)) return { kind: "already-invoiced" };
   const terms = await getJoiningFeeTerms(memberId, store, options.seasonYear, options.asOf);
   // Organisations/schools are exempt from joining fees (owner decision,
   // 2026-07-07) — checked before the amount override so an explicitly

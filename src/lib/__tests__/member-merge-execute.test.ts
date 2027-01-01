@@ -518,7 +518,8 @@ describe("executeMemberMerge", () => {
       xeroSyncOperation.findFirst.mock.invocationCallOrder[2],
     ).toBeGreaterThan(executeRaw.mock.invocationCallOrder[participantLockCall]);
     expect((member as { delete: ReturnType<typeof vi.fn> }).delete).not.toHaveBeenCalled();
-    expect(xeroObjectLink.findMany).not.toHaveBeenCalled();
+    // The teardown never read the duplicate's links.
+    expect(xeroObjectLink.findMany).not.toHaveBeenCalledWith({ where: { localModel: "Member", localId: LOSER_ID, active: true } });
     expectRefusedAudit(
       (auditLog as { create: ReturnType<typeof vi.fn> }).create,
       "merge_blocked",

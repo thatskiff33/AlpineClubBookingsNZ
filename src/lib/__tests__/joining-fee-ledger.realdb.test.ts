@@ -416,6 +416,37 @@ const { balance } = fixture;
     expect([await balance(kept), (await censusOf(kept, duplicate)).information]).toEqual([15_000, expect.arrayContaining([["TWO_JOINING_FEES", 7_500], ["TWO_JOINING_FEES", 7_500]])]);
   });
 
+  it.each(["kept member", "duplicate"])("a merge never gives one member's old invoice, from before the ledger, to the other's fee: the %s has it", async (owner) => {
+    const [kept, duplicate] = [await joiner(), await joiner()];
+    const [old, charged] = owner === "duplicate" ? [duplicate, kept] : [kept, duplicate];
+    const before = fake.createInvoice(randomUUID(), (await db.member.findUniqueOrThrow({ where: { id: old } })).xeroContactId!, 5_000).invoiceID;
+    await db.xeroObjectLink.create({ data: { localModel: "Member", localId: old, xeroObjectType: "INVOICE", xeroObjectId: before, role: "ENTRANCE_FEE_INVOICE", metadata: { feeAmountCents: 5_000 } } });
+    await db.xeroSyncOperation.create({ data: { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Member", localId: old, status: "SUCCEEDED", xeroObjectType: "INVOICE", xeroObjectId: before } });
+    pay(before, 5_000);
+    await approve(charged, { invoice: false });
+    await (await mergeInto(kept, duplicate)).run();
+    await webhook(before);
+    await sweep();
+    expect([await balance(kept), (await feeOf(charged)).xeroInvoiceId]).toEqual([7_500, null]);
+    // One is linked to them already, so no other is raised: as before, an officer looks at it in Xero.
+    expect((await invoiceLater(kept)).message).toContain("already linked");
+  });
+
+  it("an invoice raised while its member was merged into one who has their own is still recorded", async () => {
+    const [{ sam: kept }, duplicate] = [await invoiced(), await joiner()];
+    await approve(duplicate);
+    const release = transport.holdReplyAfterApply("createInvoices");
+    const sending = runWorker();
+    await release.reached;
+    await (await mergeInto(kept, duplicate)).run();
+    release();
+    await sending;
+    const { xeroInvoiceId } = await feeOf(duplicate);
+    pay(xeroInvoiceId!, 7_500);
+    await webhook(xeroInvoiceId!);
+    expect([await balance(kept), (await censusOf(kept, duplicate)).faults]).toEqual([7_500, []]);
+  });
+
   it("a payment being recorded and a merge wait for each other on the fee's row", async () => {
     const [{ sam: duplicate, invoiceId }, kept] = [await invoiced(), await joiner()];
     pay(invoiceId, 7_500);
@@ -446,5 +477,31 @@ const { balance } = fixture;
     }
     await sweep();
     expect(await balance(sam)).toBe(0);
+  });
+
+  it("the sweep posts a fee charged while the ledger was paused, then the payment that waited for it", async () => {
+    const { sam, invoiceId } = await invoiced();
+    const paused = await joiner();
+    await db.memberJoiningFeeCharge.create({ data: { id: paused, memberId: paused, chargedCents: 7_500, chargedAt: schedule.asOf, source: "APPROVAL", createdByMemberId: officer } });
+    expect((await censusOf(paused)).faults).toEqual([["JOINING_FEE_WITHOUT_EVENT", 7_500]]);
+    await sweep();
+    expect([await balance(paused), await censusOf(paused), await balance(sam), invoiceId.length > 0]).toEqual([7_500, QUIET, 7_500, true]);
+  });
+
+  it("an invoice Xero cannot answer for holds up no other, is asked about again in a day, and no deletion is forgotten", async () => {
+    const [unread, other] = [await invoiced(), await invoiced()];
+    for (const { invoiceId } of [unread, other]) pay(invoiceId, 7_500);
+    transport.failBeforeApply("getInvoice", { statusCode: 404 });
+    expect(await sweep()).toMatchObject({ failed: 1, read: 1 });
+    const failed = (await feeOf(unread.sam)).invoiceReadAt! < (await feeOf(other.sam)).invoiceReadAt! ? [unread, other] : [other, unread];
+    expect([await balance(failed[0]!.sam), (await feeOf(failed[0]!.sam)).invoiceReadAt, await balance(failed[1]!.sam)]).toEqual([7_500, new Date("2026-06-25T00:00:00.000Z"), 0]);
+    // The other's payment is then found deleted, and its read fails too.
+    const [{ xeroObjectId: gone }] = await db.xeroObjectLink.findMany({ where: { localId: failed[1]!.sam, role: "JOINING_FEE_PAYMENT" } });
+    fake.deletePayment(gone);
+    await db.xeroObjectLink.updateMany({ where: { xeroObjectId: gone }, data: { active: false } });
+    transport.failBeforeApply("getInvoice", { statusCode: 404 });
+    expect((await sweep()).failed).toBe(1);
+    await sweep();
+    expect(await balance(failed[1]!.sam)).toBe(7_500);
   });
 });
