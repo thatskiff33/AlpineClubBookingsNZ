@@ -73,6 +73,10 @@ Each guard was removed once in a scratch copy, the test named was seen to fail, 
   - the dialog and message leaving out what the payment no longer holds;
   - the advice for card refunds closed before this change, which carry no mark.
 - The fifth is on `main` too and outside the plan: a card refund on hold for a refund nobody has explained, part paid by bank with the rest kept. Filed as ALP-1464.
+- One of `b49edf755d` (all of the above, security, and CI), code read and run. It found no fault in the money rule. Two things are fixed:
+  - PR CI was red: `card-refund-left-to-refunds.ts` passes the journal context on and was not in `CONTEXT_RESOLVERS` of `member-money-journal-writer-census.test.ts`. With that entry taken out again, "has no reader or writer outside the boundary and its named support files" fails.
+  - a lost write on the failed refund's own row threw an error that named no row. It names the row's key now.
+- That review ran 320 new random chains on throwaway PostgreSQL, over the finished code: 120 with most of the payment refunded and "The club keeps the rest" allowed where warned (seeds 50001 to 50120), 100 with that allowed and rows made to look closed by an earlier release (51001 to 51100), and 100 plain (52001 to 52100). None ended short, and none listed money twice. That choice came up in only 9 of them, so it rests mostly on the written cases.
 
 ## Stated limits
 
