@@ -46,8 +46,12 @@ export interface BookingChargeDates {
 
 const OLDEST_EVENT_FIRST = [{ occurredAt: "asc" }, { id: "asc" }] satisfies Prisma.BookingEventOrderByWithRelationInput[];
 
+/** Every event of the booking, oldest first, as the booking page's own rules read them. */
+export const readBookingEvents = (tx: Tx, bookingId: string) =>
+  tx.bookingEvent.findMany({ where: { bookingId }, orderBy: OLDEST_EVENT_FIRST, select: { type: true, occurredAt: true, amountCents: true, reason: true, snapshot: true } });
+
 /** The event that first recorded the booking paid, or confirmed for nothing. */
-export const readConfirmingEvent = (tx: Tx, bookingId: string) =>
+const readConfirmingEvent = (tx: Tx, bookingId: string) =>
   tx.bookingEvent.findFirst({ where: { bookingId, type: { in: PAID_EVENT_TYPES } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
 /** The booking's cancellation: the newest, as the back-post reads what it kept from, and never a settlement marker (#5289). */
 export const readCancellationEvent = (tx: Tx, bookingId: string) =>
@@ -105,7 +109,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
     orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
     select: { paymentIntentId: true, stripeCreatedAt: true },
   });
-  const events = await tx.bookingEvent.findMany({ where: { bookingId }, orderBy: OLDEST_EVENT_FIRST, select: { type: true, occurredAt: true, amountCents: true, reason: true, snapshot: true } });
+  const events = await readBookingEvents(tx, bookingId);
   const { amountCents: paidCents, settledByTransactionId, manuallyMarkedPaidAt } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { amountCents: true, settledByTransactionId: true, manuallyMarkedPaidAt: true } });
   const reversals = events.filter(isManualSettlementReversalEvent);
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } }, orderBy: { id: "asc" },

@@ -5,7 +5,7 @@ import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
 import { chargeLegsOf, eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { rowsJournaledByReversal } from "./credit-posting";
-import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { memberMoneyEventKeys, REFUND_UNCOLLECT_KEY_PREFIX, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip } from "./refund-family";
 
 /**
@@ -59,35 +59,49 @@ export async function readBookingJournalPosition(tx: Db, bookingId: string): Pro
   };
 }
 
+/** Account credit spent on a booking, and credit given back or issued for it. */
+interface BookingCredit { usedCents: number; givenBackCents: number }
+
+const readCreditRows = (tx: Db, bookingId: string) => tx.memberCredit.findMany({ where: bookingsCreditRowsWhere([bookingId]), select: { id: true, amountCents: true } });
+const creditSums = (rows: ReadonlyArray<{ amountCents: number }>): BookingCredit => ({
+  usedCents: rows.reduce((sum, row) => sum + Math.max(0, -row.amountCents), 0),
+  givenBackCents: rows.reduce((sum, row) => sum + Math.max(0, row.amountCents), 0),
+});
+
 /**
  * The booking's account credit rows the journal does not hold yet, summed as each would move the receivable once it
  * posts: credit spent on the booking takes it down (`usedCents`), credit given back or issued takes it up
  * (`givenBackCents`). They are part 3's to post (ALP-1420).
  */
-export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Promise<{ rows: number; usedCents: number; givenBackCents: number }> {
-  const rows = await tx.memberCredit.findMany({ where: bookingsCreditRowsWhere([bookingId]), select: { id: true, amountCents: true } });
+export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Promise<{ rows: number } & BookingCredit> {
+  const rows = await readCreditRows(tx, bookingId);
   if (rows.length === 0) return { rows: 0, usedCents: 0, givenBackCents: 0 };
   const keysOf = (id: string) => [memberMoneyEventKeys.credit(id), memberMoneyEventKeys.creditRestore(id)];
   const events = await tx.memberMoneyEvent.findMany({ where: { eventKey: { in: rows.flatMap((row) => keysOf(row.id)) } }, select: { eventKey: true } });
   const posted = new Set<string>(events.map((event) => event.eventKey));
   const reversing = await rowsJournaledByReversal(tx, rows.map((row) => row.id));
   const unposted = rows.filter((row) => !keysOf(row.id).some((key) => posted.has(key)) && !reversing.has(row.id));
-  return {
-    rows: unposted.length,
-    usedCents: unposted.reduce((sum, row) => sum + Math.max(0, -row.amountCents), 0),
-    givenBackCents: unposted.reduce((sum, row) => sum + Math.max(0, row.amountCents), 0),
-  };
+  return { rows: unposted.length, ...creditSums(unposted) };
 }
+
+/** All the account credit on the booking, in the journal or not. */
+export const readBookingCredit = async (tx: Db, bookingId: string): Promise<BookingCredit> => creditSums(await readCreditRows(tx, bookingId));
 
 /**
  * How much of a charge collected above its amount its own cuts explain: a collection never takes more than the charge
  * then stood at, so an excess is right only as far as the charge came down after the last one. $200.00 collected,
  * then cancelled keeping $100.00: $100.00. The live journal holds such a booking until its refund goes out
  * (`docs/MAINTENANCE.md`, `OVER_COLLECTED`).
+ *
+ * A refund is funded by taking its receipt's collection back and collecting the rest again (`refundUncollect`). That is
+ * no new collection, whatever its time: it only makes the excess smaller. $200.00 collected, cut by $100.00 with $50.00
+ * refunded: $150.00 is left collected on $100.00, and $50.00 is explained, before the refund goes out and after.
  */
 export async function readChargeCutSinceCollectedCents(tx: Db, bookingId: string): Promise<number> {
-  const at = { journal: { select: { event: { select: { recordedAt: true } } } } } as const;
-  const collected = await tx.memberMoneyApplication.findMany({ where: { reversesApplicationId: null, obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: at });
+  const at = { journal: { select: { event: { select: { recordedAt: true, eventKey: true } } } } } as const;
+  const applied = await tx.memberMoneyApplication.findMany({ where: { obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: { amountCents: true, reversesApplicationId: true, ...at } });
+  const forRefund = ({ journal }: (typeof applied)[number]) => journal.event.eventKey.startsWith(REFUND_UNCOLLECT_KEY_PREFIX);
+  const collected = applied.filter((row) => row.reversesApplicationId === null && !forRefund(row));
   if (collected.length === 0) return 0;
   const last = Math.max(...collected.map(({ journal }) => journal.event.recordedAt.getTime()));
   const legs = await tx.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]), select: { journalId: true, side: true, amountCents: true, grossCents: true, ...at } });
@@ -96,7 +110,10 @@ export async function readChargeCutSinceCollectedCents(tx: Db, bookingId: string
   // Recorded in the same instant, which came first is not known: only a journal that cut the charge can be the later one.
   const sameInstant = new Map<string, number>();
   for (const leg of legs.filter(({ journal }) => journal.event.recordedAt.getTime() === last)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
-  return Math.max(0, -(movedAfter + [...sameInstant.values()].reduce((sum, cents) => sum + Math.min(0, cents), 0)));
+  const cutCents = -(movedAfter + [...sameInstant.values()].reduce((sum, cents) => sum + Math.min(0, cents), 0));
+  const takenBackCents = applied.filter((row) => row.journal.event.recordedAt.getTime() > last)
+    .reduce((sum, row) => sum + (row.reversesApplicationId === null ? -row.amountCents : row.amountCents), 0);
+  return Math.max(0, cutCents - takenBackCents);
 }
 
 /** Which of these old ledger lines a journal batch already holds. */

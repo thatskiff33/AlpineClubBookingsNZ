@@ -611,6 +611,9 @@ describe("a booking with no charge to post", () => {
     Object.assign(t.db.rows("payment")[0]!, { status: "REFUNDED", amountCents: 20_000, refundedAmountCents: 20_000 });
     t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 20_000, occurredAt: MARCH });
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", figures: { receivedCents: 20_000, refundedCents: 20_000 } });
+    // Asked for and never paid, its total took nothing.
+    t.db.rows("payment")[0]!.status = "FAILED";
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", figures: { receivedCents: 0 } });
   });
 
   it("the same, where the old ledger's census is what stops it: the missing day is the reason, with the census's gaps", async () => {
@@ -667,6 +670,42 @@ describe("a booking with no charge to post", () => {
     expect(await t.run()).toEqual({ ...NO_SALE, receivedCents: 2_000 });
   });
 
+  const paidEvent = (t: ReturnType<typeof unconfirmed>, id: string, at: Date, amountCents: number, extra: object = {}) =>
+    t.db.seed("bookingEvent", { id, bookingId: ID, type: "MEMBER_PAID", amountCents, occurredAt: at, ...extra });
+
+  it("a free booking, cancelled, was no sale; its $0.00 paid event on a booking credit paid whole says one was", async () => {
+    const free = () => {
+      const t = unconfirmed("CANCELLED");
+      t.db.rows("booking")[0]!.finalPriceCents = 0;
+      paidEvent(t, "paid", MARCH, 0);
+      cancelledIn(t, MAY);
+      return t;
+    };
+    expect(await free().run()).toEqual(NO_SALE);
+    const byCredit = free();
+    byCredit.db.rows("booking")[0]!.finalPriceCents = 20_000;
+    byCredit.db.seed("memberCredit", { id: "spent", memberId: "member", type: "BOOKING_APPLIED", amountCents: -20_000, appliedToBookingId: ID });
+    byCredit.db.seed("memberCredit", { id: "back", memberId: "member", type: "CANCELLATION_REFUND", amountCents: 20_000, sourceBookingId: ID, restoredFromBookingId: ID });
+    expect(await byCredit.run()).toMatchObject({ kind: "LEFT_OUT", reason: "SALE_WITHOUT_CHARGE", detail: expect.stringContaining("an event recorded it paid"), figures: { creditSpentCents: 20_000, creditGivenBackCents: 20_000 } });
+    // Cut to nothing since, the credit alone still says it was bought.
+    byCredit.db.rows("booking")[0]!.finalPriceCents = 0;
+    expect(await byCredit.run()).toMatchObject({ reason: "SALE_WITHOUT_CHARGE", detail: expect.stringContaining("an event recorded it paid") });
+    // Money on a $0.00 booking is never explained by its being free.
+    const money = free();
+    money.paid("card", 2_000, MARCH);
+    expect(await money.run()).toMatchObject({ reason: "SALE_WITHOUT_CHARGE", detail: expect.stringContaining("an event recorded it paid") });
+  });
+
+  it("a payment recorded by mistake and taken back sold nothing; one recorded since did", async () => {
+    const t = unconfirmed("PAYMENT_PENDING");
+    Object.assign(t.db.rows("payment")[0]!, { source: "INTERNET_BANKING", status: "PENDING", amountCents: 20_000 });
+    paidEvent(t, "mistake", MARCH, 20_000);
+    t.db.seed("bookingEvent", { id: "reversed", bookingId: ID, occurredAt: APRIL, amountCents: 20_000, ...REVERSED });
+    expect(await t.run()).toEqual({ ...NO_SALE, awaitingCents: 20_000 });
+    paidEvent(t, "again", MAY, 20_000);
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "SALE_WITHOUT_CHARGE", detail: expect.stringContaining("an event recorded it paid") });
+  });
+
   it("cancelled unpaid, event or none, is no sale", async () => {
     expect(await unconfirmed("CANCELLED").run()).toEqual(NO_SALE);
     expect(await unconfirmed("DRAFT").run()).toEqual(NO_SALE);
@@ -712,6 +751,46 @@ describe("a booking the live journal already holds", () => {
     const [collection] = t.db.rows("memberMoneyApplication");
     collection!.amountCents = 25_000;
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: expect.arrayContaining([expect.objectContaining({ identity: expect.stringContaining("OVER_COLLECTED"), columnCents: 15_000, ledgerCents: 10_000, holder: "ledger" })]) });
+  });
+
+  describe("part refunded, each step a minute after the last", () => {
+    const later = () => vi.setSystemTime(new Date(Date.now() + 60_000));
+    /** $200.00 collected, cut by $100.00 with $50.00 of it refunded, the refund's funding taken back out of the collection. */
+    const partRefunded = async (since: (tx: Prisma.TransactionClient) => Promise<unknown> = async () => undefined) => {
+      const t = await held({ after: async (tx) => { later(); await cut(10_000)(tx); } });
+      const { postRefundObligation, recoveryRowSlices, reserveCardRefundSlice } = await import("@/lib/member-money/doors");
+      t.row("op", REFUND_KEY, 5_000, { status: "PENDING", allocationPlan: [{ paymentTransactionId: "card", amountCents: 5_000 }] });
+      const { slices, senderKeyPrefix } = recoveryRowSlices(t.db.rows("paymentRecoveryOperation")[0] as unknown as HistoryRefundRow);
+      const obligation = { scope: "modification", id: "edit-1" } as const;
+      later();
+      await postRefundObligation(t.db.tx, context.journal, { bookingId: ID, ...obligation, amountCents: 5_000, origin: "APP", debtorRead: "booking-row" });
+      expect(await reserveCardRefundSlice(t.db.tx, context.journal, { paymentId: PAYMENT, obligation, attemptKey: slices[0]!.attemptKey, senderKeyPrefix, paymentTransactionId: "card", amountCents: 5_000, planAttemptKeys: [slices[0]!.attemptKey] })).toMatchObject({ outcome: "reserved" });
+      later();
+      await since(t.db.tx);
+      return t;
+    };
+    const overCollected = (columnCents: number, ledgerCents: number) => ({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: expect.arrayContaining([expect.objectContaining({ identity: expect.stringContaining("OVER_COLLECTED"), columnCents, ledgerCents })]) });
+    const collections = (t: Awaited<ReturnType<typeof held>>) => t.db.rows("memberMoneyApplication").filter((row) => !row.reversesApplicationId);
+
+    it("taking the collection back for the refund and collecting the rest is no new collection: $150.00 on a charge of $100.00 is right", async () => {
+      const t = await partRefunded();
+      expect(await t.run()).toMatchObject({ kind: "ALREADY_POSTED", money: { chargeCents: 10_000 }, notes: expect.arrayContaining([{ kind: "REFUND_STILL_OWED", cents: 5_000 }]) });
+    });
+
+    it("explains no more than the cut less what was taken back for the refund", async () => {
+      const t = await partRefunded();
+      collections(t).find((row) => row.amountCents === 20_000)!.amountCents = 21_000;
+      expect(await t.run()).toMatchObject(overCollected(6_000, 5_000));
+    });
+
+    it("a second collection made after the cut is explained by none of it", async () => {
+      const t = await partRefunded();
+      const again = { ...collections(t).find((row) => row.amountCents === 20_000)!, id: "again", applicationKey: "again", amountCents: 1_000, journalId: "again-journal" };
+      t.db.seed("memberMoneyEvent", { ...t.db.rows("memberMoneyEvent")[0]!, id: "again-event", eventKey: "collect|again", recordedAt: new Date() });
+      t.db.seed("memberMoneyJournal", { id: "again-journal", eventId: "again-event" });
+      t.db.seed("memberMoneyApplication", again);
+      expect(await t.run()).toMatchObject(overCollected(6_000, 0));
+    });
   });
 
   it("collected on a charge already cut before it is not explained by that cut", async () => {

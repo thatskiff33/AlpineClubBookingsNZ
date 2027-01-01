@@ -46,12 +46,14 @@ import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS } from "@/lib/booking-ledger-captu
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import { bookingHasConfirmationLines } from "@/lib/booking-ledger-read";
 import { evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
+import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { MemberMoneyPlanError, MemberMoneyPostingConflictError, MemberMoneyReservationRefused, groupSettlementPopulationIds, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
 import {
   isBookingJournalInactive,
   postBookingReceipts,
+  readBookingCredit,
   readBookingJournalPosition,
   readBookingUnpostedCredit,
   resolveBookingMoneyPostingContext,
@@ -65,7 +67,7 @@ import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/me
 import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
 import { postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { grossCapturedCents, isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
+import { grossCapturedCents } from "@/lib/payment-transaction-status";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialGap, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
@@ -244,11 +246,12 @@ async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: stri
   const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true, transactions: { orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { status: true, amountCents: true } } } } } });
   const { payment } = booking;
   // A payment from before its rows were kept has only its own total to say what it took.
-  const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedTransactionStatus(payment.status) ? payment.amountCents : 0;
+  const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedPaymentStatus(payment.status) ? payment.amountCents : 0;
+  const credit = await readBookingCredit(tx, bookingId);
   // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
   const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED" && booking.status !== "BUMPED";
   return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
-    figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, receivedCents, refundedCents: payment?.refundedAmountCents ?? 0 } };
+    figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, receivedCents, refundedCents: payment?.refundedAmountCents ?? 0, creditSpentCents: credit.usedCents, creditGivenBackCents: credit.givenBackCents } };
 }
 
 /**
@@ -338,7 +341,7 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
   if (judgement.kind === "fails") {
     return inLastingNames(tx, bookingId, known, leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", judgement.detail, figures, judgement.gaps));
   }
-  return { kind: position.journals > before.journals ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone: gone };
+  return { kind: !before.inJournal || position.journals > before.journals ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone: gone };
 }
 
 /**

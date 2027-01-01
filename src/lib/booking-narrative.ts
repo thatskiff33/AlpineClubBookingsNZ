@@ -209,7 +209,7 @@ export const PAID_EVENT_TYPES: BookingEventType[] = [
  * stamp does, and only the last one (`isHandRecordedPaymentEvent`). Events
  * oldest first.
  */
-function standingPaymentEvents(
+export function standingPaymentEvents(
   events: readonly NarrativeEvent[],
   paymentTaken: NarrativePaymentTaken,
 ): readonly NarrativeEvent[] {

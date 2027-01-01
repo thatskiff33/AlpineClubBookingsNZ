@@ -8,7 +8,7 @@ const money = (cents: number) => `$${formatCentsPlain(cents)}`;
 const ready = (overrides: Partial<Extract<TrialOutcome, { kind: "READY" }>> = {}): TrialOutcome => ({ kind: "READY", bookingId: "b-1", notes: [], acknowledgementsGone: [],
   money: { chargeCents: 24_000, receiptCents: 30_000, cardRefundCents: 6_000, handBackCents: 0, leftOwingCents: 0 }, ...overrides });
 const out: TrialOutcome = { kind: "LEFT_OUT", bookingId: "b-2", reason: "CENSUS_WOULD_NOT_PASS", detail: "the census would report a disagreement",
-  gaps: [{ identity: "REFUNDED", columnCents: 10_000, ledgerCents: 9_000, deltaCents: 1_000 }], figures: { priceCents: 20_000, payment: { cents: 20_000, status: "PARTIALLY_REFUNDED" }, receivedCents: 20_000, refundedCents: 10_000 } };
+  gaps: [{ identity: "REFUNDED", columnCents: 10_000, ledgerCents: 9_000, deltaCents: 1_000 }], figures: { priceCents: 20_000, payment: { cents: 20_000, status: "PARTIALLY_REFUNDED" }, receivedCents: 20_000, refundedCents: 10_000, creditSpentCents: 0, creditGivenBackCents: 0 } };
 const group: TrialOutcome = { kind: "GROUP_WAITS", settlementId: "s-1", organiserBookingId: "b-3", paidCents: 9_000, places: 2 };
 const noSale: Extract<TrialOutcome, { kind: "NOT_A_SALE" }> = { kind: "NOT_A_SALE", bookingId: "b-4", receivedCents: 0, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: [] };
 const trial = (outcomes: TrialOutcome[], overrides: Partial<MemberMoneyTrial> = {}): MemberMoneyTrial => ({ outcomes, acknowledgementsNotFound: [], locks: [], ...overrides });
@@ -30,6 +30,12 @@ describe("the owner's list", () => {
       "    REFUNDED: the records say $100.00, the trial found $90.00, $10.00 apart",
       "    what to do: Correct it, or sign off the difference",
     ]);
+  });
+
+  it("says the account credit on one left out, on its own line and in the total", () => {
+    const onCredit = { ...out, figures: { priceCents: 20_000, payment: null, receivedCents: 0, refundedCents: 0, creditSpentCents: 20_000, creditGivenBackCents: 10_000 } } as TrialOutcome;
+    expect(formatTrialOutcome(onCredit, money)[1]).toBe("    booking: price $200.00, no payment, refunded $0.00, $200.00 of account credit spent and $100.00 given back as credit");
+    expect(formatTrialSummary(trial([onCredit, out]), money)).toContain("Their own records say $200.00 received and $100.00 refunded, $200.00 of account credit spent and $100.00 given back as credit");
   });
 
   it("lists a waiting group with its dollars, and says nothing of a booking that is no sale unless money moved on it", () => {

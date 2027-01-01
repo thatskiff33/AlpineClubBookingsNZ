@@ -52,7 +52,7 @@ export const TRIAL_NOTES = [
 export type TrialNote = { kind: (typeof TRIAL_NOTES)[number]; cents: number };
 
 /** What the booking's own columns say, so one left out is listed with its dollars. None are read where the transaction itself failed. */
-export type TrialBookingFigures = { priceCents: number; payment: { cents: number; status: string } | null; receivedCents: number; refundedCents: number };
+export type TrialBookingFigures = { priceCents: number; payment: { cents: number; status: string } | null; receivedCents: number; refundedCents: number; creditSpentCents: number; creditGivenBackCents: number };
 
 /** Two figures that should agree: `columnCents` is what the records say, or with `holder` the ledger holds, and `ledgerCents` what the trial found. */
 export type TrialGap = BackPostDisagreement & { holder?: "ledger" };
@@ -143,6 +143,7 @@ function postedTotals(outcomes: readonly Posted[]) {
 export function trialTotals(outcomes: readonly TrialOutcome[]) {
   const of = <Kind extends TrialOutcome["kind"]>(kind: Kind) => outcomes.filter((outcome): outcome is Extract<TrialOutcome, { kind: Kind }> => outcome.kind === kind);
   const [ready, alreadyPosted, leftOut, notASale, groups] = [of("READY"), of("ALREADY_POSTED"), of("LEFT_OUT"), of("NOT_A_SALE"), of("GROUP_WAITS")];
+  const ofLeftOut = (figure: "receivedCents" | "refundedCents" | "creditSpentCents" | "creditGivenBackCents") => leftOut.reduce((sum, each) => sum + (each.figures?.[figure] ?? 0), 0);
   const reasons: Partial<Record<TrialRefusal, number>> = {};
   for (const outcome of leftOut) reasons[outcome.reason] = (reasons[outcome.reason] ?? 0) + 1;
   return {
@@ -156,7 +157,7 @@ export function trialTotals(outcomes: readonly TrialOutcome[]) {
       unbalanced: notASale.filter(keepsMoney).length },
     leftOut: leftOut.length,
     /** As their own records say; one whose transaction failed has none read. */
-    leftOutMoney: { receivedCents: leftOut.reduce((sum, each) => sum + (each.figures?.receivedCents ?? 0), 0), refundedCents: leftOut.reduce((sum, each) => sum + (each.figures?.refundedCents ?? 0), 0),
+    leftOutMoney: { receivedCents: ofLeftOut("receivedCents"), refundedCents: ofLeftOut("refundedCents"), creditSpentCents: ofLeftOut("creditSpentCents"), creditGivenBackCents: ofLeftOut("creditGivenBackCents"),
       unread: leftOut.filter((each) => each.figures === null).length },
     reasons,
     groupsWaiting: groups.length,
@@ -191,6 +192,10 @@ const NOTE_WORDS: Record<TrialNote["kind"], (amount: string) => string> = {
 const signOff = (entry: BookingLedgerAcknowledgement, money: Money) =>
   `    SIGN-OFF MATCHES NOTHING: ${acknowledgementName(entry)} ${money(entry.cents)}; remove it from the file`;
 
+/** The account credit on a left-out booking, said only where there is any. */
+const creditWords = ({ creditSpentCents, creditGivenBackCents }: Pick<TrialBookingFigures, "creditSpentCents" | "creditGivenBackCents">, money: Money) =>
+  (creditSpentCents === 0 && creditGivenBackCents === 0 ? "" : `, ${money(creditSpentCents)} of account credit spent and ${money(creditGivenBackCents)} given back as credit`);
+
 function moneyWords(sums: Omit<TrialMoney, "leftOwingCents">, money: Money): string {
   return [
     `charge ${money(sums.chargeCents)}`,
@@ -220,7 +225,7 @@ export function formatTrialOutcome(outcome: TrialOutcome, money: Money): string[
       const { figures } = outcome;
       return [
         `LEFT OUT  ${outcome.bookingId}  ${outcome.reason}: ${outcome.detail}`,
-        ...(figures ? [`    booking: price ${money(figures.priceCents)}, ${figures.payment ? `payment ${money(figures.payment.cents)} (${figures.payment.status})` : "no payment"}, refunded ${money(figures.refundedCents)}`] : []),
+        ...(figures ? [`    booking: price ${money(figures.priceCents)}, ${figures.payment ? `payment ${money(figures.payment.cents)} (${figures.payment.status})` : "no payment"}, refunded ${money(figures.refundedCents)}${creditWords(figures, money)}`] : []),
         ...outcome.gaps.map((gap) => `    ${plainIdentity(gap.identity)}: ${gap.holder === "ledger" ? "the ledger holds" : "the records say"} ${money(gap.columnCents)}, the trial found ${money(gap.ledgerCents)}, ${money(Math.abs(gap.deltaCents))} apart`),
         `    what to do: ${TRIAL_ADVICE[outcome.reason].advice}`,
       ];
@@ -248,7 +253,7 @@ export function formatTrialSummary(trial: MemberMoneyTrial, money: Money): strin
     `Ready bookings come to: ${postedWords(totals.readyMoney, money)}`,
     ...(totals.alreadyPosted === 0 ? [] : [`Already posted bookings come to: ${postedWords(totals.alreadyPostedMoney, money)}`]),
     `Not a sale: bookings never confirmed, such as requests, waitlist places and ones cancelled unpaid. Only one with money on it is listed above. They received ${money(totals.notASaleMoney.receivedCents)} and gave back ${money(totals.notASaleMoney.givenBackCents)}; for a person, where the two differ: ${totals.notASaleMoney.unbalanced}`,
-    `Left out bookings are in no figure above. Their own records say ${money(totals.leftOutMoney.receivedCents)} received and ${money(totals.leftOutMoney.refundedCents)} refunded${totals.leftOutMoney.unread === 0 ? "" : ` (${totals.leftOutMoney.unread} not read, because its own run failed)`}`,
+    `Left out bookings are in no figure above. Their own records say ${money(totals.leftOutMoney.receivedCents)} received and ${money(totals.leftOutMoney.refundedCents)} refunded${creditWords(totals.leftOutMoney, money)}${totals.leftOutMoney.unread === 0 ? "" : ` (${totals.leftOutMoney.unread} not read, because its own run failed)`}`,
     ...reasons.map(([reason, count]) => `  left out, ${TRIAL_ADVICE[reason as TrialRefusal].runAgain ? "run again" : "for a person"}: ${reason} ${count}`),
     `Paid groups waiting for the next part: ${totals.groupsWaiting} (${money(totals.groupsWaitingCents)})`,
     ...trial.acknowledgementsNotFound.map((entry) => `${signOff(entry, money).trim()} (no booking ${entry.bookingId})`),
