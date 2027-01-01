@@ -3,7 +3,7 @@ import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { CardPaymentNotConfirmedError } from "@/lib/xero-card-payment-not-confirmed";
-import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { BookingInvoiceNotRecordedError } from "@/lib/xero-unrecorded-booking-invoice";
@@ -51,7 +51,7 @@ export function namedXeroErrorCode(error: unknown): string | null {
  * payload holds each step's error as thrown. Null where no step ended that way.
  */
 export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<typeof xeroSyncErrorFields> | null {
-  const unanswered = Object.values(responsePayload ?? {}).find((value) => value instanceof XeroRequestTimedOutError && value.code);
+  const unanswered = Object.values(responsePayload ?? {}).find((value) => (value instanceof XeroRequestTimedOutError || value instanceof CardPaymentNotConfirmedError) && value.code === XERO_WRITE_UNANSWERED_ERROR_CODE);
   return unanswered ? xeroSyncErrorFields(unanswered) : null;
 }
 

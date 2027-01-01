@@ -21,7 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { cancelledBookingNoInvoiceReason, isCancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
-import { CardPaymentNotConfirmedError, cardPaymentGone, cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
+import { CARD_PAYMENT_NOT_CHECKED_MESSAGE, CardPaymentNotConfirmedError, cardPaymentGone, cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
@@ -43,6 +43,8 @@ type LinkedInvoice = Pick<XeroSyncOperationCompletion, "xeroObjectType" | "xeroO
 
 /** The error a write ended at the time limit throws, for a row that kept only its code. */
 const unansweredWrite = () => new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true);
+/** That error for a row a Retry stopped on again: Xero did answer one whose payment only could not be looked for (ALP-1312), and its words stay. */
+const stillUnproven = (storedMessage: string | null | undefined) => (storedMessage?.includes(CARD_PAYMENT_NOT_CHECKED_MESSAGE) ? cardPaymentNotChecked(undefined) : unansweredWrite());
 const wentUnanswered = (error: unknown) => namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE;
 
 /** What the link records of the card payment: nothing where no error was met. */
@@ -69,11 +71,11 @@ export function cardPaymentMayBeInXero(operation: Pick<XeroSyncOperation, "lastE
  * Xero (`mayBeInXero`), a later error never takes that code's place: it is added
  * after the time-out's words, so Retry all still leaves the row to an officer.
  */
-export function repairFailureFields(error: unknown, mayBeInXero: boolean): ReturnType<typeof xeroSyncErrorFields> {
+export function repairFailureFields(error: unknown, mayBeInXero: boolean, storedMessage?: string | null): ReturnType<typeof xeroSyncErrorFields> {
   const failure = xeroSyncErrorFields(error);
   // ALP-1312: nor after the look that followed an answered write, which says itself whether the payment may be there.
   if (!mayBeInXero || wentUnanswered(error) || error instanceof CardPaymentNotConfirmedError) return failure;
-  const timeout = xeroSyncErrorFields(unansweredWrite());
+  const timeout = xeroSyncErrorFields(stillUnproven(storedMessage));
   return { ...timeout, lastErrorMessage: `${timeout.lastErrorMessage}${stoppedRetry(failure)}` };
 }
 
@@ -182,10 +184,9 @@ async function paymentsOfOtherWriters(paymentIds: string[]): Promise<Set<string>
  * under the same reference, so the one on the invoice may be theirs. Both are
  * kept on the capture's own ledger row.
  */
-async function mayBeAnotherWriters(localPaymentId: string, invoiceId: string, match: LiveXeroPayment, amountCents: number): Promise<boolean> {
-  const captures = await prisma.paymentTransaction.findMany({ where: { paymentId: localPaymentId }, select: { id: true } });
+async function mayBeAnotherWriters(captureIds: string[], invoiceId: string, match: LiveXeroPayment, amountCents: number): Promise<boolean> {
   const sends = await prisma.xeroSyncOperation.findMany({
-    where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: CREDIT_RELEASE_PAYMENT_LOCAL_MODEL, localId: { in: captures.map(({ id }) => id) }, xeroObjectId: null },
+    where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: CREDIT_RELEASE_PAYMENT_LOCAL_MODEL, localId: { in: captureIds }, xeroObjectId: null },
     select: { requestPayload: true, responsePayload: true },
   });
   return sends.some((row) => {
@@ -218,10 +219,13 @@ async function findCardPaymentInXero(
   const references = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference, ...sentUnder].filter(Boolean);
   const named = mayBeOurs.filter((candidate) => sentByRepair.includes(candidate.paymentID) || (Boolean(candidate.reference) && references.includes(candidate.reference!)));
   const ours = cardPaymentOfCents(named, amountCents);
-  const match = ours ?? mayBeOurs.find((candidate) => isOfCents(candidate, amountCents));
+  const captures = await prisma.paymentTransaction.findMany({ where: { paymentId }, select: { id: true, stripePaymentIntentId: true } });
+  // One under the reference of another of the booking's captures says itself that it is that one's, linked as such or not.
+  const otherCaptures = captures.flatMap((capture) => (capture.stripePaymentIntentId ? [primaryInvoiceStripePaymentReference(capture.stripePaymentIntentId)] : []));
+  const match = ours ?? mayBeOurs.find((candidate) => isOfCents(candidate, amountCents) && !otherCaptures.includes(candidate.reference ?? ""));
   if (!match) return null;
   const extraLinks = recoveredPrimaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match);
-  const proven = ours && (sentByRepair.includes(ours.paymentID) || !(await mayBeAnotherWriters(paymentId, invoiceId, ours, amountCents)));
+  const proven = ours && (sentByRepair.includes(ours.paymentID) || !(await mayBeAnotherWriters(captures.map(({ id }) => id), invoiceId, ours, amountCents)));
   // An unproven one names no reference: no receipt is kept of it as this card payment's.
   return { paymentId: match.paymentID, amountCents, extraLinks, ...(proven ? { reference: match.reference ?? repair.reference } : { unproven: true }) };
 }
@@ -267,7 +271,7 @@ export async function leaveCardPaymentForRepair(
  * No payment was sent again before it, so one that may be in Xero still may.
  */
 export async function resumeUnfinishedCardInvoice(
-  operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,
+  operation: Pick<XeroSyncOperation, "lastErrorCode" | "lastErrorMessage" | "requestPayload" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,
   claim: XeroOperationClaim,
   xeroInvoiceId: string,
   resume: (bookingId: string) => Promise<unknown>,
@@ -282,7 +286,7 @@ export async function resumeUnfinishedCardInvoice(
     const { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl } = operation;
     await leaveCardPaymentForRepair(
       claim, bookingId, { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl },
-      { ...stored, unansweredStep: mayBeInXero ? unansweredWrite() : undefined, laterStepError: error },
+      { ...stored, unansweredStep: mayBeInXero ? stillUnproven(operation.lastErrorMessage) : undefined, laterStepError: error },
       error,
     );
     throw error;

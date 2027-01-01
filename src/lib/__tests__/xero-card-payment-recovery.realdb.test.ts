@@ -274,6 +274,16 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       expect(await tasks()).toEqual(askedOf(paymentID));
     });
 
+    it("MUTATION: sends the card payment beside one of the same cents under another of the booking's captures, and asks nobody", async () => {
+      const { first, row } = await doubleFailure({ payment: "refused", allocation: "refused" }, 10_000);
+      await harness.prisma.paymentTransaction.create({ data: { paymentId: harness.PAYMENT, kind: "ADDITIONAL", status: "PENDING", amountCents: CENTS, stripePaymentIntentId: "race-1300-release-intent" } });
+      harness.fake.payInvoice("release", first.xeroObjectId!, CENTS, "Stripe race-1300-release-intent");
+      await harness.retry(first.id);
+      expect(harness.fake.snapshot().payments.map(({ reference, amountCents }) => [reference, amountCents])).toEqual([["Stripe race-1300-release-intent", CENTS], [expect.stringMatching(/invoice payment/), CENTS]]);
+      expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+      expect(await tasks()).toEqual([]);
+    });
+
     it("MUTATION: links nothing and stays open where Xero answers with a payment deleted since, then pays once its key is forgotten", async () => {
       const { first, row } = await doubleFailure({ payment: "refused", allocation: "refused" }, 10_000);
       harness.xero.loseNext("createPayments", "made");
@@ -326,6 +336,11 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
 
       harness.fake.expireIdempotencyKeys();
       harness.xero.forget();
+      // The same fault meets the next Retry's own look first.
+      const again = vi.spyOn(api, "getInvoice").mockRejectedValue(failure());
+      await harness.retry(first.id);
+      again.mockRestore();
+      expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/Xero accepted the card payment.*The last Retry stopped here/) });
       await harness.retry(first.id);
       expect(harness.xero.sent).not.toContain("createPayments");
       expect(harness.paymentCents()).toEqual([CENTS]);

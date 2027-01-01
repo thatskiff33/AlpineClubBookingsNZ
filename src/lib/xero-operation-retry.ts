@@ -348,7 +348,7 @@ async function runWithClaimedOriginal<T>(
   // #4256: a PARTIAL repair claims only PARTIAL and stamps its marker code; a
   // throw, or a stale reset of a dead run, gives the row back PARTIAL with its
   // payload, so it stays repairable. ALP-1300: `mayBeInXero` keeps its unanswered code through the give-back. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
-  options?: { from: "PARTIAL"; mayBeInXero: boolean; marker?: never } | { from: "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
+  options?: { from: "PARTIAL"; mayBeInXero: boolean; storedMessage?: string | null; marker?: never } | { from: "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
 ): Promise<T> {
   const claimedAt = new Date();
   const claimed = await prisma.xeroSyncOperation.updateMany({
@@ -379,7 +379,7 @@ async function runWithClaimedOriginal<T>(
         // Not `abandonedClaimErrors`: the original is back to PARTIAL, not FAILED.
         await prisma.xeroSyncOperation.updateMany({
           where: { id: operationId, ...ownRunningClaim({ id: operationId, startedAt: claimedAt }) },
-          data: { status: "PARTIAL", ...repairFailureFields(error, options.mayBeInXero), completedAt: new Date() },
+          data: { status: "PARTIAL", ...repairFailureFields(error, options.mayBeInXero, options.storedMessage), completedAt: new Date() },
         });
       } else {
         const abandoned = await failXeroSyncOperation({ id: operationId, startedAt: claimedAt }, error, undefined, {
@@ -1551,7 +1551,7 @@ export async function retryXeroSyncOperation(
           await recordRepairCaptureReceipt(receiptRow, repair, paymentId);
           return result;
         },
-        { from: "PARTIAL", mayBeInXero },
+        { from: "PARTIAL", mayBeInXero, storedMessage: operation.lastErrorMessage },
       );
     }
 

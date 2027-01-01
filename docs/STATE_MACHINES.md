@@ -6437,7 +6437,8 @@ PARTIAL invoice payment repair, refund-note repair or modification
   additional-capture payment); one of ours at another amount, or a failed
   read, sends nothing and stays PARTIAL. None of ours there: one live on
   the invoice just read at the exact cents, linked or not, whatever the last
-  error, and neither another writer's nor there before an officer named the
+  error, and neither another writer's (by its link, or the reference of
+  another of the booking's captures) nor there before an officer named the
   invoice, closes the row with nothing sent and a
   PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT task, raised first (ALP-1312); so does one of ours by reference that an
   unrecorded credit-release or additional-capture send matches too. No such

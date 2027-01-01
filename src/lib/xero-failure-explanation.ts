@@ -469,7 +469,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
       return done(known("CARD_PAYMENT_GONE", "Xero answered with a card payment that is no longer on the invoice.", ownMessage(message), "Wait ten minutes, then press Retry in background on the invoice's own operation."));
     }
     // Not through `done`: its steps for an unanswered write send the officer to Xero before a Retry, which looks there itself.
-    if (message === CARD_PAYMENT_NOT_CHECKED_MESSAGE) {
+    if (message.includes(CARD_PAYMENT_NOT_CHECKED_MESSAGE)) {
       return { ...known("CARD_PAYMENT_NOT_CHECKED", "Xero accepted the card payment, but the app could not check it is on the invoice.", ownMessage(message), "Press Retry in background on the invoice's own operation. Do not record the payment in Xero by hand first."), technicalDetail };
     }
     // ALP-1343: likewise.

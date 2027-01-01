@@ -25,7 +25,7 @@ vi.mock("@/lib/xero-api-client", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     payment: { findUnique: async () => ({ stripePaymentIntentId: "pi_card" }), findUniqueOrThrow: async () => ({ bookingId: "book_1" }) },
-    paymentTransaction: { findMany: async () => [{ id: "txn_release" }] },
+    paymentTransaction: { findMany: async () => [{ id: "txn_card", stripePaymentIntentId: "pi_card" }, { id: "txn_release", stripePaymentIntentId: "pi_release" }, { id: "txn_cash", stripePaymentIntentId: null }] },
     xeroObjectLink: { findMany: () => mocks.otherWritersLinks() },
     xeroSyncOperation: { findMany: (args: { where: { idempotencyKey?: string } }) => (args.where.idempotencyKey ? mocks.repairSends() : mocks.otherSends(args)) },
   },
@@ -35,7 +35,10 @@ vi.mock("@/lib/xero-mappings", () => ({ getAccountMapping: async () => "606", ge
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: mocks.raiseTask }));
 
+import { cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
+import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
+import { unfinishedStepsMessage } from "@/lib/xero-sync-error-text";
 import { confirmRepairPayment, findRepairPayment, closingOnRepairPayment, repairFailureFields } from "@/lib/xero-unfinished-card-invoice";
 
 const CENTS = 5_997;
@@ -110,6 +113,20 @@ describe("the look after an answered card payment", () => {
   });
 });
 
+describe("a row whose payment could not be looked for", () => {
+  it("MUTATION: keeps saying Xero accepted it, and that Retry is safe, when the next Retry stops too", () => {
+    const first = repairFailureFields(cardPaymentNotChecked(new Error("503")), false);
+    const next = repairFailureFields(new Error("Service Unavailable"), true, first.lastErrorMessage);
+    expect(next).toEqual({ lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/^Xero accepted the card payment.*The last Retry stopped here: Service Unavailable$/) });
+    expect(next.lastErrorMessage).not.toContain("timed out");
+    expect(explainXeroFailure({ entityType: "INVOICE", code: next.lastErrorCode, message: next.lastErrorMessage, documentInXero: true })).toMatchObject({ kind: "CARD_PAYMENT_NOT_CHECKED", nextStep: expect.stringMatching(/^Press Retry/) });
+    // The same where the invoice checks that run first are what stopped it.
+    expect(unfinishedStepsMessage("Not finished.", { unansweredStep: cardPaymentNotChecked(undefined) })).toMatch(/^Not finished\. Xero accepted the card payment/);
+    // A row with no such message is one Xero never answered, as before.
+    expect(repairFailureFields(new Error("Service Unavailable"), true, "Refused").lastErrorMessage).toContain("timed out");
+  });
+});
+
 describe("what a Retry closes on", () => {
   it("MUTATION: the app's own reference first, though a payment of the same cents is there", async () => {
     mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank" }), there({ paymentID: "xpay_ours", reference: "Stripe pi_card" })));
@@ -137,6 +154,11 @@ describe("what a Retry closes on", () => {
     await expect(findRepairPayment({ ...operation, requestPayload }, repair)).resolves.toBeNull();
   });
 
+  it("MUTATION: a payment under another of the booking's own captures is that one's, not this card payment, though nothing links it", async () => {
+    mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_release", reference: "Stripe pi_release" })));
+    await expect(findRepairPayment(operation, repair)).resolves.toBeNull();
+  });
+
   const release = (over: object = {}) => ({ requestPayload: { payments: [{ invoice: { invoiceID: "inv_1" }, amount: 59.97, reference: "Stripe pi_card", ...over }] } });
   it.each([
     ["of the same invoice, cents and reference", release(), true],
@@ -152,6 +174,6 @@ describe("what a Retry closes on", () => {
     expect(found?.unproven ?? false).toBe(unproven);
     // No receipt is kept of an unproven one as this card payment's.
     expect(found?.reference).toBe(unproven ? undefined : "Stripe pi_card");
-    expect(mocks.otherSends).toHaveBeenCalledWith(expect.objectContaining({ where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: "PaymentTransaction", localId: { in: ["txn_release"] }, xeroObjectId: null } }));
+    expect(mocks.otherSends).toHaveBeenCalledWith(expect.objectContaining({ where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: "PaymentTransaction", localId: { in: ["txn_card", "txn_release", "txn_cash"] }, xeroObjectId: null } }));
   });
 });

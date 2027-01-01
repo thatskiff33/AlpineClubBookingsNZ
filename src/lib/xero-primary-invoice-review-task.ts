@@ -37,8 +37,8 @@
  * repair query mistakes it for a document's operation, and its correlation key
  * is its own, so it neither dedups against nor is counted with the create. It
  * is anchored on the booking (`localModel` `Booking`) so the booking shows it.
- * One per invoice and direction: a re-run of the check finds the first and
- * raises no second.
+ * One per invoice and direction, and for an UNPROVEN_CARD_PAYMENT per payment: a
+ * re-run of the check finds the first and raises no second.
  *
  * WHO BILLS A SHORTFALL (ALP-1257, owner decision 29 Dec 2026, `INV-PAY-136`).
  * While its task is open the app sends the invoice itself as soon as it can and
