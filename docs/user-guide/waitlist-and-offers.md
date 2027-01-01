@@ -25,7 +25,9 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    wizard offers to add you to the **waitlist** instead of booking.
 2. If your club runs more than one lodge, you can **opt into alternate lodges** —
    so an offer can come from another lodge that frees up, not only the one you
-   first chose.
+   first chose. A lodge is greyed out if your stay is shorter than its minimum
+   stay, and the reason is shown under it. Choose more nights to be able to
+   tick it.
 3. Join the waitlist. Your waitlisted entry appears in **My Bookings** with a
    **Waitlist** status; a later offer shows as **Waitlist Offered**.
 4. Open the booking to see your **position**. It is your place in the queue for
@@ -45,6 +47,12 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    also pause if you joined with a promo code or a working-bee discount, because
    a waitlist place with either is only ever offered at your own lodge. When the
    club reactivates your lodge, your original joining time still counts.
+
+   If a lodge's rules stop it offering you a place, your booking says **No offer
+   for now at:** with the lodge and the reason: your stay is too short, or your
+   party needs a paid-up adult member. You keep your place, and you can still be
+   offered any other lodge you chose. To fix it, change your dates or ask a
+   booking officer.
 
 ![The My Bookings list showing a booking with a Waitlist Offered badge alongside a Payment Pending booking](../images/public/member-bookings.png)
 
@@ -101,6 +109,7 @@ the club's multi-lodge configuration.
 | "This offer has changed" when you confirm | A night of your stay passed since you opened the page | Nothing is booked yet. Check the new dates and price, then confirm again |
 | You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, cancel this waitlist place, then join again without a code or working-bee discount and opt into alternate lodges. You lose your original joining time |
 | The offer says a bed is needed but payment is required | Accepting an offer still needs the booking paid | Accept, then pay from the booking's **Complete Payment** card |
+| Your booking says **No offer for now at:** a lodge | Your stay is shorter than that lodge's minimum, or your party has no paid-up adult member. The rule may be newer than your place on the list | Change your dates, or ask a booking officer. You keep your place |
 | You no longer want the nights | Plans changed while you were waiting | Open the booking and cancel it — see [Changing or cancelling a booking](changing-or-cancelling-a-booking.md) |
 
 ## Related links

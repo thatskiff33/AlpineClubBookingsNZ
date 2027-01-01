@@ -314,7 +314,8 @@ sentence), and `confirmWaitlistOffer` re-checks the paid-up-adult requirement be
 claiming transaction - outside it, like the minimum-stay check beside it - failing closed
 WITHOUT consuming the offer, so the member keeps their place and can fix the party or ask
 a Booking Officer instead of the offer being burnt. That refusal answers 409 with the
-shared refusal body, not a bare message.
+shared refusal body, not a bare message. The offer pass asks the same question first and
+skips the entry (`INV-CAP-046`).
 
 ### INV-LOCKOUT-016
 
@@ -446,7 +447,8 @@ consuming the offer (the entry reverts to `WAITLISTED` so the member keeps their
 place) and answers with the shared refusal body, which the waitlist-confirm route
 already maps to a 409 with no cross-lodge special case. The rate notice rides the
 success result too, because a cross-lodge quote can differ from the member's own
-lodge by the whole member/non-member spread.
+lodge by the whole member/non-member spread. Its same-lodge twin and the offer pass
+ask the same function (`INV-CAP-046`).
 
 ### INV-LOCKOUT-025
 

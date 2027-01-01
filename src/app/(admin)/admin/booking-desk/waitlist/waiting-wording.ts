@@ -2,6 +2,7 @@ import type { ClubDateFormat } from "@/lib/club-time";
 import { parseDateOnly } from "@/lib/date-only";
 import { laterStart, waitlistNightsPassed, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
 import type { CalendarDate } from "@/lib/club-time";
+import type { WaitlistOfferBlock } from "@/lib/waitlist-offer-blocked";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 
 /**
@@ -47,6 +48,8 @@ export interface WaitlistStayFields {
   firstNightLeft: string | null;
   /** The check-in asked for, once a night has passed. */
   requestedCheckIn: string | null;
+  /** Which of its lodges a rule blocks (`INV-CAP-046`); null when none does. */
+  offerBlock?: WaitlistOfferBlock | null;
 }
 
 /**

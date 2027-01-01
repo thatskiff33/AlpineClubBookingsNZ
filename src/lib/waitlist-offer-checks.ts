@@ -9,6 +9,7 @@ import { BookingStatus, WaitlistMinimumStayBasis, type Booking, type Prisma } fr
 import { logAudit } from "@/lib/audit";
 import type { AdultSupervisionMode } from "@/lib/adult-supervision";
 import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import type { MinimumStayViolation } from "@/lib/booking-policies";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import type { MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
@@ -63,6 +64,11 @@ export async function waitlistRemovedGuestCount(
   }, 0);
 }
 
+/**
+ * Which nights the minimum stay counts at each lodge one offer pass considers:
+ * the answer to stamp on the offer. Each lodge's setting is read once, on the
+ * pass's own connection. Whether the stay is long enough is `waitlistStayRefusal`'s.
+ */
 export function minimumStayForOfferPass(tx: Prisma.TransactionClient) {
   const settings = new Map<string, WaitlistMinimumStayBasis>();
   return async (lodgeId: string): Promise<WaitlistMinimumStayBasis> => {
@@ -77,8 +83,12 @@ const NIGHTS_LEFT_TOO_FEW_ERROR =
   "A night of your stay has passed, and the nights left are fewer than the lodge's " +
   "minimum stay, so this offer can no longer be confirmed. You've been returned to the waitlist.";
 
+/**
+ * What an accept logs and answers when `waitlistStayRefusal` finds the stay too
+ * short. It reads no policy: the violations are the ones already found.
+ */
 export async function offerMinimumStayRefusal(args: {
-  violations: import("@/lib/booking-policies").MinimumStayViolation[];
+  violations: MinimumStayViolation[];
   bookingId: string;
   offer: { waitlistOfferMinimumStayBasis: WaitlistMinimumStayBasis | null };
   stay: StayRange;

@@ -135,7 +135,7 @@ export async function GET(request: NextRequest) {
   const positions = await getDisplayedWaitlistPositions(prisma, bookings);
 
   const today = await clubTodayDateOnlyInstant();
-  const blocked = await waitlistOfferBlocked(bookings, today);
+  const offerBlocks = await waitlistOfferBlocked(bookings, today);
 
   const entries = bookings.map((b): AdminWaitlistEntry => ({
     id: b.id,
@@ -153,7 +153,7 @@ export async function GET(request: NextRequest) {
     status: b.status,
     waitlistPosition: positions.get(b.id)?.position ?? null,
     waitlistPausedReason: positions.get(b.id)?.pausedReason ?? null,
-    offerBlocked: blocked.get(b.id),
+    offerBlock: offerBlocks.get(b.id) ?? null,
     waitlistOfferedAt: b.waitlistOfferedAt?.toISOString() || null,
     waitlistOfferExpiresAt: b.waitlistOfferExpiresAt?.toISOString() || null,
     requiresAdminReview: b.requiresAdminReview,

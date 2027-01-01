@@ -44,6 +44,9 @@ export type MinimumStayPolicyDb = Pick<
  * forbid. Passing `tx` also makes the read see the transaction's own snapshot
  * rather than a second, later one. See docs/CONCURRENCY_AND_LOCKING.md →
  * "Composition: minimum-stay policy set".
+ *
+ * `activePolicies` is every active rule, already read, for a caller judging many
+ * stays at once. The lodge's own rules are still picked from it here.
  */
 export async function validateMinimumStay(
   checkIn: Date,

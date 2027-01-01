@@ -3976,6 +3976,14 @@ offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
 
+A lodge's minimum stay and paid-up-adult rules decide before and after an offer
+(`INV-CAP-046`):
+
+```text
+WAITLISTED, beds free but a rule refuses the stay -> unchanged, next candidate tried
+WAITLIST_OFFERED, rule changed since the offer, accept -> WAITLISTED, place kept, no new pass
+```
+
 An entry may legitimately sit over nights a whole-lodge hold covers (#2930).
 That became reachable when the member calendar started letting a full future
 night be selected — which is how the waitlist is reached at all — so

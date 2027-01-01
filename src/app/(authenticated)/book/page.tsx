@@ -156,15 +156,15 @@ export default function BookPage() {
     lodgeLabel,
     cancellationSchedule,
     waitlistAlternateLodgeIds,
+    waitlistAlternateTooShortReasons,
     setWaitlistAlternateLodgeIds,
     bringingBackWork,
     restoredWorkNotice,
     startAgain,
   } = useBookingWizard();
 
-  // Hint the help widget which wizard step is active so its chips lead with the
-  // questions tagged for that step (epic #2094 C2). `step` is the wizard step id
-  // ("dates" | "guests" | "review" | "pay").
+  // Tell the help widget the wizard step, so its chips lead with that step's
+  // questions (epic #2094 C2).
   useHelpWidgetHint({ group: step });
 
   // #2543 — the same unpaid subscription means three different things depending
@@ -175,14 +175,14 @@ export default function BookPage() {
   // holds. The hook reads the mode once (`readSubscriptionLockoutView`) and
   // derives `bookingBlockedBySubscription` from that same view (#4941).
 
-  // Built once so the two doors to the waitlist offer the same control with the
-  // same state (#2930 fix round). Null when there is no second eligible lodge.
+  // One control for both doors to the waitlist (#2930). Null with no second lodge.
   const waitlistAlternateLodges = (
     <WaitlistAlternateLodges
       lodges={lodges}
       lodgeId={lodgeId}
       waitlistAlternateLodgeIds={waitlistAlternateLodgeIds}
       setWaitlistAlternateLodgeIds={setWaitlistAlternateLodgeIds}
+      tooShortReasons={waitlistAlternateTooShortReasons}
       disabled={joiningWaitlist}
     />
   );

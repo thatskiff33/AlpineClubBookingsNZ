@@ -177,6 +177,14 @@ rules — see
    the set. Review every deletion and keep the automatic pre-apply backup. This
    is the sole replace-set exception — ordinary config categories do not delete.
 
+#### Waitlist: members already waiting
+
+A minimum stay also decides who is offered a bed from the waitlist. A member whose
+stay is too short for a lodge is passed over there, even if they joined before you
+added the rule. They keep their place, and the
+[Waitlist page](waitlist.md#when-a-rule-blocks-an-offer) says why. The setting
+below is a different question: which nights to count once one has passed.
+
 #### Waitlist: when a night has passed
 
 Someone on the waitlist keeps their place when their first night passes, and is

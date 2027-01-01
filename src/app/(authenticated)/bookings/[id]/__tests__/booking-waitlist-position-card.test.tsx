@@ -7,6 +7,7 @@ import { bindClubFormat } from "@/lib/club-format-bound";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import type { DisplayedWaitlistPosition } from "@/lib/waitlist-queue";
 import { BookingPaymentCards } from "../_components/booking-payment-cards";
+import type { BookingDetailWaitlistPlace } from "../_lib/booking-detail-waitlist-position";
 
 /**
  * #5402: the waitlist card shows the position the page read from the live
@@ -18,11 +19,12 @@ function render(
   storedPosition: number | null,
   pausedReason: DisplayedWaitlistPosition["pausedReason"] = null,
   nonOwnerAdminViewer = false,
+  offerBlock: BookingDetailWaitlistPlace["offerBlock"] = null,
 ) {
   return renderToStaticMarkup(
     <BookingPaymentCards
       booking={{ id: "booking-1", status: "WAITLISTED", finalPriceCents: 10_000, waitlistPosition: storedPosition, payment: null } as never}
-      waitlistPlace={{ position, pausedReason }}
+      waitlistPlace={{ position, pausedReason, offerBlock }}
       club={{} as never}
       money={bindClubFormat(CLUB_FORMAT_TEST)}
       viewer={{ canManageBooking: true, isBookingOwner: !nonOwnerAdminViewer, nonOwnerAdminViewer, canSeeAdminTools: false, canEditFinance: false } as never}
@@ -68,5 +70,24 @@ describe("member booking page waitlist position (#5402)", () => {
     expect(html).not.toContain("Position:");
     expect(html).not.toContain("Offers are paused");
     expect(html).toContain("email you when a spot opens up");
+  });
+
+  it("names the blocked lodge, keeps the number, and still promises an email while another lodge is open (ALP-1327)", () => {
+    const html = render(1, null, null, false, { reasons: ["Lodge B: too short."], otherLodgeOpen: true });
+    expect(html).toContain("Position: #1<");
+    expect(html).toContain("Lodge B: too short.");
+    expect(html).toContain("You can still be offered another lodge you chose.");
+    expect(html).toContain("You keep your place in the queue. You can change your dates, or ask a booking officer for help.");
+    expect(html).toContain("email you when a spot opens up");
+  });
+
+  it("promises no email when every lodge is blocked (ALP-1327)", () => {
+    const block = { reasons: ["Lodge A: too short."], otherLodgeOpen: false };
+    const html = render(1, null, null, false, block);
+    expect(html).not.toContain("still be offered another lodge");
+    expect(html).not.toContain("email you");
+    const officer = render(1, null, null, true, block);
+    expect(officer).toContain("The member keeps their place in the queue.");
+    expect(officer).not.toContain("email the member");
   });
 });

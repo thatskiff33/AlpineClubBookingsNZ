@@ -1,6 +1,7 @@
 import { additionalAskCause } from "@/lib/additional-ask-cause";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
+import { WaitlistOfferNotes } from "@/components/waitlist-offer-notes";
 import { BookingPaymentSection } from "@/components/booking-payment-section";
 import { SwitchToInternetBankingButton } from "@/components/switch-to-internet-banking-button";
 import { SendGuestPaymentLinkButton } from "@/components/send-guest-payment-link-button";
@@ -24,7 +25,7 @@ import type { BookingDetailLinkedParty } from "../_lib/booking-detail-linked-par
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
 import type { BookingDetailMessages } from "../_lib/booking-detail-messages";
-import type { DisplayedWaitlistPosition } from "@/lib/waitlist-queue";
+import type { BookingDetailWaitlistPlace } from "../_lib/booking-detail-waitlist-position";
 
 type BookingPaymentCardsProps = {
   booking: BookingDetailRecord;
@@ -33,8 +34,7 @@ type BookingPaymentCardsProps = {
    * the page (`loadBookingDetailWaitlistPosition`). `position` is null when none
    * is shown; `pausedReason` distinguishes alternate offers from a full pause.
    */
-  waitlistPlace: DisplayedWaitlistPosition;
-  offerBlocked?: string[];
+  waitlistPlace: BookingDetailWaitlistPlace;
   club: BoundClubTime;
   money: BoundClubFormat;
   viewer: BookingDetailViewer;
@@ -44,13 +44,42 @@ type BookingPaymentCardsProps = {
   messages: BookingDetailMessages;
 };
 
-function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["pausedReason"]>, nonOwnerAdminViewer: boolean) {
+function waitlistPauseCopy(reason: NonNullable<BookingDetailWaitlistPlace["pausedReason"]>, nonOwnerAdminViewer: boolean) {
   if (reason === "alternates_only") {
     return nonOwnerAdminViewer
       ? "This lodge is closed. The member may still get offers at other open lodges they chose. Their original join time still counts."
       : "This lodge is closed. You may still get offers at other open lodges you chose. Your original join time still counts.";
   }
   return "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
+}
+
+/** The member's place, then what stops an offer, or when to expect one. */
+function WaitingCard({ place, officer }: { place: BookingDetailWaitlistPlace; officer: boolean }) {
+  const { position, pausedReason, offerBlock } = place;
+  // With every lodge blocked, no email is coming: the notes say what to do instead.
+  const expectsOffer = !offerBlock || offerBlock.otherLodgeOpen;
+  return (
+    <Card className="border-cat1-6 bg-cat1-3">
+      <CardHeader>
+        <CardTitle headingLevel={2} className="text-cat1-11">On the Waitlist</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {position !== null && (
+          <p className="text-sm font-medium text-cat1-11">Position: #{position}</p>
+        )}
+        <WaitlistOfferNotes block={offerBlock} officer={officer} />
+        {pausedReason !== null ? (
+          <p className="text-sm text-cat1-11">{waitlistPauseCopy(pausedReason, officer)}</p>
+        ) : expectsOffer ? (
+          <p className="text-sm text-cat1-11">
+            {officer
+              ? `We'll email the member when a spot opens up. They'll have ${WAITLIST_OFFER_HOURS} hours to confirm the booking.`
+              : `We'll email you when a spot opens up. You'll have ${WAITLIST_OFFER_HOURS} hours to confirm your booking.`}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 /**
@@ -102,7 +131,6 @@ function waitlistOfferTerms(booking: BookingDetailRecord) {
 export function BookingPaymentCards({
   booking,
   waitlistPlace,
-  offerBlocked,
   club,
   money,
   viewer,
@@ -210,32 +238,7 @@ export function BookingPaymentCards({
 
       {/* Waitlisted booking: show position */}
       {isWaitlisted && (
-        <Card className="border-cat1-6 bg-cat1-3">
-          <CardHeader>
-            <CardTitle headingLevel={2} className="text-cat1-11">On the Waitlist</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {waitlistPlace.position !== null && (
-              <p className="text-sm font-medium text-cat1-11">
-                Position: #{waitlistPlace.position}
-              </p>
-            )}
-            <WaitlistOfferNotes reasons={offerBlocked} officer={nonOwnerAdminViewer} />
-            <p className="text-sm text-cat1-11">
-              {waitlistPlace.pausedReason !== null ? waitlistPauseCopy(waitlistPlace.pausedReason, nonOwnerAdminViewer) : offerBlocked?.length ? null : nonOwnerAdminViewer ? (
-                <>
-                  We&apos;ll email the member when a spot opens up. They&apos;ll
-                  have {WAITLIST_OFFER_HOURS} hours to confirm the booking.
-                </>
-              ) : (
-                <>
-                  We&apos;ll email you when a spot opens up. You&apos;ll have{" "}
-                  {WAITLIST_OFFER_HOURS} hours to confirm your booking.
-                </>
-              )}
-            </p>
-          </CardContent>
-        </Card>
+        <WaitingCard place={waitlistPlace} officer={nonOwnerAdminViewer} />
       )}
 
       {/* Waitlist offered: show confirm button with countdown */}
@@ -428,4 +431,3 @@ export function BookingPaymentCards({
     </>
   );
 }
-import { WaitlistOfferNotes } from "@/components/waitlist-offer-notes";

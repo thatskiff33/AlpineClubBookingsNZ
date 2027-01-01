@@ -246,6 +246,14 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
   });
 
   const row = (id: string) => prisma.booking.findUniqueOrThrow({ where: { id } });
+  async function notes(id: string) {
+    const { waitlistOfferBlocked } = await import("@/lib/waitlist-offer-blocked");
+    const entry = await prisma.booking.findUniqueOrThrow({
+      where: { id },
+      include: { guests: { include: { nights: { select: { stayDate: true } } } } },
+    });
+    return (await waitlistOfferBlocked([entry], day("2026-07-01"))).get(id);
+  }
   async function nextInLine() {
     const pat = await join(PAT, A, { waitlist: true, alternateLodgeIds: [B], checkOut: "2026-09-04" });
     await prisma.booking.update({ where: { id: pat.id }, data: { createdAt: new Date("2026-07-01T00:01:00Z") } });
@@ -260,6 +268,9 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
     const pat = await nextInLine();
     expect(original.createdAt < (await row(pat)).createdAt).toBe(true);
     await prisma.waitlistMinimumStayPolicy.create({ data: { lodgeId: B, scopeKey: B, basis } });
+    // The booking page says what the pass will do, and only for the lodge it will skip.
+    expect(await notes(sam.id)).toEqual({ reasons: [expect.stringContaining(`${B}: this stay is shorter`)], otherLodgeOpen: true });
+    expect(await notes(pat)).toBeUndefined();
     expect((await cancelIt(FRED, fred.id)).http).toBe(200);
     await vi.waitFor(async () =>
       expect([(await row(sam.id)).status, (await row(pat)).status]).toContain("WAITLIST_OFFERED"),
@@ -287,6 +298,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
     expect((await row(sam.id)).createdById).toBe(OFF);
     await pass(B);
     expect((await row(sam.id)).status).toBe("WAITLISTED");
+    expect((await notes(sam.id))?.reasons).toEqual([expect.stringContaining(`${B}: `)]);
     await cap(A, 2);
     await pass(A);
     expect((await accept(SAM, sam.id)).http).toBe(200);
@@ -313,7 +325,9 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
         { memberId: PAT, seasonYear, status: "PAID" },
       ],
     });
+    expect(await notes(sam.id)).toBeUndefined();
     lockout.mode = "NON_MEMBER_PRICING";
+    expect(await notes(sam.id)).toEqual({ reasons: [expect.stringContaining(`${A}: this booking needs a paid-up adult`)], otherLodgeOpen: false });
     await cap(A, 2);
     await pass(A);
     expect((await row(sam.id)).status).toBe("WAITLISTED");
