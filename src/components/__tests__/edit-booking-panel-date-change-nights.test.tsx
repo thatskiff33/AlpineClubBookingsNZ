@@ -242,4 +242,18 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     typeDates({ checkIn: "2026-09-02" });
     expect(nightsShownOn("Cal")).toHaveLength(2);
   });
+
+  it("prices and saves nothing while a date is empty, so a gap is never filled in unseen", async () => {
+    renderPanel([ann, cal]);
+    // The server reads an empty night list as "no nights given" and would put
+    // Ann on every night of the new stay, over a grid that shows none.
+    typeDates({ checkIn: "", checkOut: "2026-09-06" });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(quoteBodies).toEqual([]);
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+
+    typeDates({ checkIn: "2026-09-01" });
+    const { save } = await saveAndReadBodies();
+    expect(stays(save).ann).toEqual(["2026-09-01", "2026-09-03"]);
+  });
 });

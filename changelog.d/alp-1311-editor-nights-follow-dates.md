@@ -7,5 +7,5 @@
   new night. If a new first or last night would be left with nobody, the guests
   who arrived first or left last cover it. The night grid shows the result, and
   the price is worked out on it, before anything is saved. Clearing a date box
-  with **Multiple date ranges** on no longer breaks the page. Nothing to do after
-  upgrading.
+  with **Multiple date ranges** on no longer breaks the page; nothing is priced or
+  can be saved until both dates are filled in. Nothing to do after upgrading.

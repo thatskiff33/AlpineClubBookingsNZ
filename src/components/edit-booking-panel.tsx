@@ -746,8 +746,11 @@ export function EditBookingPanel({
   // fires — otherwise a member-shaped quote would run and (for a fully-past
   // booking) error, confusing the admin.
   const overrideQuoteReady = !overrideEnabled || Boolean(overridePricingMode);
+  // ALP-1311: an empty date box leaves the grid with no nights, and the server
+  // reads an empty night list as the whole stay, so nothing is priced or saved.
+  const gridDatesReady = !multiDateRangesEnabled || Boolean(checkIn && checkOut);
   const modificationPayloadJson =
-    hasChanges && overrideQuoteReady
+    hasChanges && overrideQuoteReady && gridDatesReady
       ? JSON.stringify(buildModificationPayload())
       : null;
   /**
@@ -1864,7 +1867,7 @@ export function EditBookingPanel({
             <Button
               onClick={handleSaveClick}
               disabled={
-                !hasChanges ||
+                !modificationPayloadJson ||
                 // #4533: said by the finished-stay card above, never silent.
                 finishedStayLocked ||
                 saving ||
