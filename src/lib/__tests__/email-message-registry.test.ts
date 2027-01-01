@@ -31,6 +31,7 @@ describe("email message registry", () => {
     ["booking-modified", "calendarUpdateNote", calendarUpdateNote()],
     // ALP-1431: account credit given back, in the same optional way.
     ["booking-bumped", "creditRestoredMessage", CREDIT_BACK],
+    ["booking-guests-cancelled", "creditRestoredMessage", CREDIT_BACK],
     ["booking-free-hold-lodge-full", "creditRestoredMessage", CREDIT_BACK],
   ] as const)("offers %s an optional {{%s}} previewed from its composer (#5249)", (templateName, token, sample) => {
     const definition = getEmailTemplateDefinition(templateName)!;

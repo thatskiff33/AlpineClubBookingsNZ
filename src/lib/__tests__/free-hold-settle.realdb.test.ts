@@ -581,6 +581,14 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         expect(mail.sent[0]!.html).toContain("$20.00 of previously applied account credit has been restored to your account in full.");
       });
 
+      it("says so too when the owner had asked for the whole booking to go if the guests could not come", async () => {
+        const row = await holdWithGus([], { nonMemberHoldUntil: day("2026-06-30"), cancelIfGuestsBumped: true });
+        await applyCredit(row, 2_000);
+        expect(await runJob()).toMatchObject({ bumpedBookingIds: [row.id], failedBookingIds: [] });
+        expect(mail.sent[0]!.html).toContain("you asked us to cancel your whole booking");
+        expect(mail.sent[0]!.html).toContain("$20.00 of previously applied account credit has been restored to your account in full.");
+      });
+
       it("makes good once the emails a stopped run never sent", async () => {
         const row = await stuck(1);
         mail.stopBeforeSending = true;

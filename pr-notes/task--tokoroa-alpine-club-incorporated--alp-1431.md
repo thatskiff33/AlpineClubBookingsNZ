@@ -14,6 +14,7 @@ None
   - a child's night not judged: 2 red; an open review ignored: 2 red; money owed ignored: 3 red; an invoice ignored: 1 red; an organiser's place not left out: 2 red
   - a booking that came from a booking request not left out: 1 red; one held for a booking request not left out: 1 red
   - the credit given back not put in the owed email: 2 red
+  - the credit sentence not passed to the `booking-guests-cancelled` email: 1 red, “says so too when the owner had asked for the whole booking to go if the guests could not come”
   - credit, with the job using its own card branch: 9 red; credit not given back on a cancel: 1 red
   - moving the credit lock after promo release failed “locks the member's credit before releasing a full hold's promo rows” in `bed-allocation-lock-topology-contract.test.ts`
   - storing zero credit and removing both member-only checks failed “stores restored credit only on member notices” in `booking-bump-notice-owed.test.ts`: the zero case showed unwanted amounts and the 2,000-cent case showed both officer notices carrying the amount

@@ -5918,8 +5918,8 @@ A free booking left on hold that the hold job cancels because the lodge is full 
 two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
 (`booking-free-hold-lodge-full`) and `free-hold-full-officers` (`admin-booking-bumped`
 with its own reason). The cancel records both as its last write. The member's marker, here
-and for a bump, carries the account credit given back, which `booking-bumped` and
-`booking-free-hold-lodge-full` name. They are cleared, wait
+and for a bump, carries the account credit given back, which `booking-bumped`,
+`booking-guests-cancelled` and `booking-free-hold-lodge-full` name. They are cleared, wait
 and expire as the bump's do (`BUMP_KIND_COMMON`). They are kinds of their own because the
 release before, sweeping during a deploy, would send an unknown variant of the bump's as
 the "non-member booking" email; a kind it does not know it leaves.

@@ -876,9 +876,9 @@ ask for a payment that would be refused.
 > Full**, when their own free booking was left on hold and the lodge is now full, so the
 > hold job cancels it. It says the lodge is full, that nothing was charged, and that they
 > can book other dates or contact the club. If account credit had been used on the booking,
-> it also says how much went back: **Booking Bumped** now does the same, through
-> `{{creditRestoredMessage}}`. If you saved your own wording for **Booking Bumped**, add
-> that token to show it; it is empty when there was none. The new email is not **Booking Bumped**, which speaks of
+> it also says how much went back: **Booking Bumped** and **Booking Guests Cancelled** now do
+> the same, through `{{creditRestoredMessage}}`. If you saved your own wording for either
+> of those two, add that token to show it; it is empty when there was none. The new email is not **Booking Bumped**, which speaks of
 > a non-member booking, so wording you saved for that message does not apply here. Keep
 > `{{checkIn}}` and `{{checkOut}}` if you edit it. Officers get **Admin Booking Bumped**
 > with a reason that says the same. Its built-in text no longer says "at its hold

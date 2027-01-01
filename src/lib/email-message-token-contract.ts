@@ -80,6 +80,7 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // #5249: the calendar sentences, EMPTY unless an entry was offered.
   "booking-bumped": ["creditRestoredMessage", "calendarRemovalNote"],
   "booking-free-hold-lodge-full": ["creditRestoredMessage", "calendarRemovalNote"], // ALP-1431
+  "booking-guests-cancelled": ["creditRestoredMessage"], // ALP-1431
   "booking-modified": ["paymentNote", "calendarUpdateNote"],
   // #2268 sweep. Each of these was an "[only when …]" annotated line.
   "checkin-reminder": ["choreListNote"],

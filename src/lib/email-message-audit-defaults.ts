@@ -54,7 +54,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "booking-guests-cancelled": {
     "defaultSubject": "Booking Cancelled - {{CLUB_LODGE_NAME}}",
-    "defaultBody": "Booking Cancelled\n\nHi {{firstName}}, you asked us to cancel your whole booking if your non-member guests couldn't come. The lodge filled up with member bookings, so we've cancelled it.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour card has not been charged.\n\nYou're welcome to rebook for different dates where availability exists.\n\nBook Again: {{BASE_URL}}/book"
+    "defaultBody": "Booking Cancelled\n\nHi {{firstName}}, you asked us to cancel your whole booking if your non-member guests couldn't come. The lodge filled up with member bookings, so we've cancelled it.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour card has not been charged.\n\n{{creditRestoredMessage}}\n\nYou're welcome to rebook for different dates where availability exists.\n\nBook Again: {{BASE_URL}}/book"
   },
   "booking-cancelled": {
     "defaultSubject": "Booking Cancelled - {{CLUB_LODGE_NAME}}",

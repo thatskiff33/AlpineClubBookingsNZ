@@ -835,17 +835,19 @@ export async function sendBookingGuestsCancelledEmail(
   checkOut: Date,
   // Booking's lodge (multi-lodge phase 8): see sendBookingConfirmedEmail.
   lodgeId?: string | null,
+  creditRestoredMessage = "", // ALP-1431: as in sendBookingBumpedEmail
 ): Promise<EmailSendOutcome> {
   return sendEmail({
     to: email,
     subject: `Booking Cancelled - ${EMAIL_DEFAULT_LODGE_NAME}`,
-    html: await renderEmailHtml(() => bookingGuestsCancelledTemplate(firstName, checkIn, checkOut)),
+    html: await renderEmailHtml(() => bookingGuestsCancelledTemplate(firstName, checkIn, checkOut, creditRestoredMessage)),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
     templateName: "booking-guests-cancelled",
     templateData: {
       firstName,
       checkIn: emailCalendarDay(checkIn),
       checkOut: emailCalendarDay(checkOut),
+      creditRestoredMessage,
     },
     lodgeId,
     idempotencyKey: bookingContext.idempotencyKey,

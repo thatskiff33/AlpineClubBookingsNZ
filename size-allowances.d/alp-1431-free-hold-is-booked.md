@@ -31,8 +31,12 @@ lines: 718
 reason: the wider selection and one branch beside the other outcomes' branches.
 
 file: src/lib/email-message-token-contract.ts
-lines: 744
-reason: one row for the new template in the one table of its kind.
+lines: 745
+reason: one row each for the new template and `booking-guests-cancelled` in the one table of its kind.
+
+file: src/lib/email/booking.ts
+lines: 1857
+reason: `sendBookingGuestsCancelledEmail` takes the credit sentence and passes it on, as its neighbour does.
 
 file: src/lib/member-guest-consent-service.ts
 lines: 1468

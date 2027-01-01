@@ -420,7 +420,8 @@ export function bookingCancelledTemplate(
 export function bookingGuestsCancelledTemplate(
   firstName: string,
   checkIn: Date,
-  checkOut: Date
+  checkOut: Date,
+  creditRestoredMessage = "", // ALP-1431: as in bookingBumpedTemplate
 ): string {
   return layout(`
     ${heading("Booking Cancelled")}
@@ -429,7 +430,7 @@ export function bookingGuestsCancelledTemplate(
       { label: "Check-in", value: emailCalendarDay(checkIn) },
       { label: "Check-out", value: emailCalendarDay(checkOut) },
     ])}
-    ${alertBox("Your card has not been charged.", "info")}
+    ${alertBox("Your card has not been charged.", "info")}${creditRestoredMessage ? alertBox(escapeHtml(creditRestoredMessage), "success") : ""}
     ${paragraph("You're welcome to rebook for different dates where availability exists.")}
     ${button("Book Again", BASE_URL + "/book")}
   `);

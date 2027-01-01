@@ -70,6 +70,7 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   "admin-stripe-dispute": { reason: "fraudulent" },
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
   "booking-bumped": HOLD_CREDIT_RESTORED,
+  "booking-guests-cancelled": HOLD_CREDIT_RESTORED,
   "booking-free-hold-lodge-full": HOLD_CREDIT_RESTORED,
   // #5501: the composed title line, as sendAdminIssueReportAlert writes it.
   "admin-issue-report": { pageTitleLine: issueReportPageTitleLine("Book a Stay") },

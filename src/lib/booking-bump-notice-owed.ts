@@ -163,6 +163,7 @@ async function sendBumpedMemberNotice(
         booking.checkIn,
         booking.checkOut,
         booking.lodgeId,
+        await creditRestoredMessageOf(marker),
       );
     } else {
       await sendBookingBumpedEmail(

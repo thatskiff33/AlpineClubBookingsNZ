@@ -793,6 +793,8 @@ const GENERATED_CASES: EmailRenderCase[] = [
     bookingCancelledTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104, CLUB_FORMAT_TEST, "credit", 105) },
   { id: "bookingGuestsCancelledTemplate:minimal", fn: "bookingGuestsCancelledTemplate", render: () =>
     bookingGuestsCancelledTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z")) },
+  { id: "bookingGuestsCancelledTemplate:credit", fn: "bookingGuestsCancelledTemplate", render: () =>
+    bookingGuestsCancelledTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "creditRestoredMessage-4 <b>") },
   { id: "bookingReviewApprovedTemplate:minimal", fn: "bookingReviewApprovedTemplate", render: () =>
     bookingReviewApprovedTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "adminNotes-4", "bookingId-5", "approvalNote-6 <b>", "buttonLabel-7") },
   { id: "bookingReviewApprovedTemplate:no-button", fn: "bookingReviewApprovedTemplate", render: () =>
