@@ -1862,7 +1862,14 @@ export async function adminShiftBookingDates({
     const newStatus = recalculatedHold.releasesToPaymentPending ? "PAYMENT_PENDING" : booking.status;
 
     await writeSupervisionReview(tx, bookingId, reviewUpdate);
-    // Update the booking envelope ONLY — every price field is left as booked.
+    // Persisted capacity override (#1771): as on a recalculated date change. A booking
+    // whose status holds no bed is not checked, and nobody approved its new nights.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(
+      capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
+      actor.id,
+    );
+    // Update the booking envelope ONLY — every price field is left as booked,
+    // and every field is named here so the money writer census can see that.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1870,13 +1877,7 @@ export async function adminShiftBookingDates({
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
-        // Persisted capacity override (#1771): as on a recalculated date change.
-        // A booking whose status holds no bed is not checked, and nobody
-        // approved its new nights.
-        ...capacityOverrideAfterEdit(
-          capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
-          actor.id,
-        ),
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });
