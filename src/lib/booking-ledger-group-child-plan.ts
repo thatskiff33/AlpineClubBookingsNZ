@@ -249,7 +249,7 @@ export function organiserCardAppealRefundsFromRows(input: {
  * `organiserChildCommittedRefundCents`'s evidence, read from rows already in
  * hand (the census's snapshot): the child payment's recorded refunds, and its
  * `organiser_child_refund_` debts on the settlement's intent not yet SUCCEEDED
- * — the same filter `organiser-child-refund.ts` (`committedCents`) puts in its
+ * — the same filter `organiser-child-refund-committed.ts` (`committedCents`) puts in its
  * query. Exhausted debts count: the money is still owed.
  */
 export function organiserChildRefundEvidenceFromRows(input: {

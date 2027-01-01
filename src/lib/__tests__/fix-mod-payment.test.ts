@@ -1287,6 +1287,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
       paymentRefund: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
       paymentRecoveryOperation: {
         findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null), // ALP-1433: no refund debt names an earlier payment
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: "op_child" })),
       },

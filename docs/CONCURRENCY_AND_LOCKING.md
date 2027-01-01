@@ -6313,7 +6313,11 @@ past it before the claim, claims the request with its status-guarded
 `updateMany`, and reserves the debt (`reserveOrganiserChildAppealRefund`) in
 that transaction - so a reduction, a cancel or a second approval queues behind
 it and reads the debt as owed (proven by
-`organiser-child-refund.realdb.test.ts`). The cap is zero while the group
+`organiser-child-refund.realdb.test.ts`). Once the group has been paid again, an
+earlier joiner's headroom and debt are on the payment that paid for them
+(`findEarlierCardPaymentOfChild`, ALP-1433), and so is an edit's reduction
+(`planOrganiserChildModificationRefund`): reads only, under the `lock(1)` each
+already holds, with no new key or order and no Stripe call. The cap is zero while the group
 cancel's own combined refund is unmade - a pre-#3653 plan on a settlement still
 `SUCCEEDED`, or its `group_settlement_refund_recovery_` retry not yet
 `SUCCEEDED` - because `executeGroupSettlementRefundPlan` records that refund
