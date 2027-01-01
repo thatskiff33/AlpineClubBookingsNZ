@@ -4579,9 +4579,24 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
      note's and give B back $400 where $350 is right. It never gives back more than
      came in this way, but the club loses the $50 it was entitled to keep.
    - **A has an open refund task for the price cut its note came from.** Complete or
-     dismiss it before cancelling B, or B gives back $400 as well as the $50.
-   - **A lost card dispute on A.** The app counts only what was taken off A's refund
-     by hand. If the bank took more, B can give back money that has already gone.
+     dismiss it before cancelling B, or B gives back $400 as well as the $50. If you
+     dismiss it because a lost card dispute already gave the cardholder the $50, B
+     still gives back $400, $800 in all: take it to the owner first.
+   - **A card dispute on A.** The app counts all the bank took once the dispute is
+     lost, and gives it back to A if Stripe later reports it won. The loss comes off
+     A's own $350 first and the note's $50 last, so it does not matter which booking
+     is cancelled first, bar the last case here. Four cases are left. While the
+     dispute is open nothing counts, so wait for its result before cancelling B: if B
+     was already cancelled, its $400 cannot be taken back, and a loss above $350 then pays out too much
+     ($770 if $370 was lost, $800 if all $400 was). If A had $50 paid back by hand
+     and all $400 is then lost, $800 goes out even with B at $350. If A is never
+     cancelled, a $20 loss still lets B have its full $400, so the $20 is between the
+     club and A's member. And if A paid $300 by card and $100 credit, had $50 paid
+     back by hand, lost all $300 and was cancelled at 50%, B gives back $350 until
+     A's refund by hand is closed, and $375 after: close it before cancelling B.
+   - **A is a joiner whose place a group organiser paid for by card, and the bank
+     took that payment back.** The app cannot tell whose share was lost, so none of
+     it counts on A, and B can give back money that has already gone.
    - **The club later refunded a share its policy had kept of A's price cut.** If
      another of A's notes also paid B, B can give back too little, by up to that
      share.

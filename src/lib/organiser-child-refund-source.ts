@@ -2,7 +2,8 @@
  * ALP-1424 (`INV-PAY-195`, `INV-SSOT`): WHICH CARD PAYMENT OF A GROUP A JOINER'S REFUND COMES OUT OF. The refund row
  * names it, and the settlement's own pointer cannot prove it: a group refunded in full can be paid again, and the
  * pointer then names the later payment while Stripe can still fail a refund out of the earlier one. The send, its
- * record and the "Paid another way" close all ask here, so a refund always comes out of its own payment.
+ * record and the "Paid another way" close all ask here, so a refund always comes out of its own payment. So do the
+ * appeal cap, the cancel basis and an edit's reduction, for the payment an earlier joiner was paid by (ALP-1433).
  */
 import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
@@ -12,7 +13,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementOfOrganiserWhere } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
-import { committedCents } from "@/lib/organiser-child-refund";
+import { committedCents } from "@/lib/organiser-child-refund-committed";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
@@ -41,7 +42,7 @@ async function readFromOwnRecords(db: Db, booking: JoinerBooking, paymentIntentI
   if (!settlement) return null;
   const isCurrent = settlement.source === "STRIPE" && settlement.stripePaymentIntentId === paymentIntentId;
   const capturedCents = isCurrent ? settlement.amountCents : await groupCardReceiptCents(db, settlement.id, paymentIntentId);
-  return { settlement, capturedCents };
+  return { settlement, isCurrent, capturedCents };
 }
 
 /**
@@ -81,6 +82,32 @@ export async function findGroupCardPaymentOfChild(
     return null;
   }
   return { ...payment, capturedCents: evidence.amount_received };
+}
+
+/**
+ * ALP-1433: the EARLIER card payment that paid for this joiner, once the group has been paid again; null while the
+ * settlement is still on the payment that did, or when the joiner has no refund debt to name one. A group is payable
+ * again only after every joiner on the earlier payment had their whole share back, so each of those has a debt, and
+ * their oldest names the payment. `payment` is null when the app's own rows do not prove it: nothing may then be sized
+ * from it, and Stripe is not asked, because pages read this too.
+ */
+export async function findEarlierCardPaymentOfChild(
+  db: Db,
+  booking: JoinerBooking,
+  paymentId: string,
+): Promise<{ paymentIntentId: string; payment: GroupCardPayment | null } | null> {
+  const oldest = await db.paymentRecoveryOperation.findFirst({
+    where: { paymentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { paymentIntentId: true },
+  });
+  if (!oldest) return null;
+  const own = await readFromOwnRecords(db, booking, oldest.paymentIntentId);
+  if (!own || own.isCurrent) return null;
+  return {
+    paymentIntentId: oldest.paymentIntentId,
+    payment: await findGroupCardPaymentOfChild(db, booking, oldest.paymentIntentId, null),
+  };
 }
 
 /**
