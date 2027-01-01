@@ -25,6 +25,7 @@ import { claimBilledSeasonRows, ensureMemberSeasonSubscription, isPaidOrInvoiced
 import { findOtherLiveInvoices } from "@/lib/subscription-other-live-invoice";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { confirmAgeUpAdjustments, createAgeUpPlanner } from "@/lib/subscription-age-up-billing";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -55,6 +56,7 @@ import {
 import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { persistOpenExceptions, resolveSupersededExceptions } from "@/lib/subscription-billing-exceptions";
+import { uncountedInvoiceWarnings } from "@/lib/subscription-uncounted-invoice";
 import { totalChargedCents } from "@/lib/subscription-billing-totals";
 import {
   AGE_UP_CHECK_JOINED_DATE_CODE,
@@ -65,10 +67,13 @@ import {
   closedFamilyMemberDecisionMessage,
   isChargeClosedAsAlreadyPaid,
   confirmWithholdsInvoicingWarnings,
+  countWithheldExceptions,
+  exceptionWithholds,
   invoicingWarningEntryKey,
   isClosedCoveragePaymentReversed,
   isInvoicingPreviewWarning,
   isSubscriptionSettled,
+  type UNCOUNTED_XERO_INVOICE_CODE,
   type ClosedFamilyDecisionReason,
   wasPaidAtClose,
 } from "@/lib/subscription-charge-already-paid";
@@ -96,7 +101,6 @@ export type {
   SubscriptionBillingPlanException,
   SubscriptionBillingPreview,
 } from "@/lib/membership-subscription-billing-types";
-
 
 export type SubscriptionBillingExceptionCode =
   | "MISSING_MEMBERSHIP_ASSIGNMENT"
@@ -139,7 +143,9 @@ export type SubscriptionBillingExceptionCode =
   // #5190 PR 3: a warning — an age-up this app cannot settle; settle it in Xero.
   | typeof AGE_UP_SETTLE_IN_XERO_CODE
   // #5190 PR 3: a warning — an age-up raised from a day the member may not have joined by.
-  | typeof AGE_UP_CHECK_JOINED_DATE_CODE;
+  | typeof AGE_UP_CHECK_JOINED_DATE_CODE
+  // ALP-1462: a warning that never withholds — another Xero invoice the app did not count.
+  | typeof UNCOUNTED_XERO_INVOICE_CODE;
 
 /**
  * Through the canonical `stableDigest` (`INV-SSOT-001`, #3250).
@@ -170,7 +176,6 @@ function digest(value: unknown) {
 }
 
 export { buildCategoryComponentLineDescription, buildComponentLineDescription, calculateMembershipCharge, SubscriptionBillingError };
-
 
 /** Newest charge first; the id breaks a createdAt tie, so the order is total. */
 function newestChargeFirst(left: { createdAt: Date; id: string }, right: { createdAt: Date; id: string }): number {
@@ -224,6 +229,8 @@ export async function buildSubscriptionBillingPreview(input: {
    * inside a transaction (see the guard below).
    */
   yearEndMonth?: number;
+  /** The club's currency and locale, for the amounts a warning names (ALP-1462). Resolved here, and refused inside a transaction, as `yearEndMonth` is. */
+  format?: SubscriptionBillingPreview["format"];
   /**
    * #4519 (`INV-INT-040`): the Xero module is off, so confirming this preview
    * bills in the app only. No account mapping has to be set first: a line takes
@@ -269,12 +276,12 @@ export async function buildSubscriptionBillingPreview(input: {
   // that is a provider call inside a transaction, which this repository forbids
   // outright. A transactional caller has a preview in hand and passes its frozen
   // `yearEndMonth`.
-  if (input.store && input.yearEndMonth === undefined) {
+  if (input.store && (input.yearEndMonth === undefined || !input.format)) {
     throw new SubscriptionBillingError(
-      "A preview built inside a transaction must be given its financial year-end month. " +
-        "Resolving it here would read settings — and possibly call Xero — while this " +
+      "A preview built inside a transaction must be given its financial year-end month and currency format. " +
+        "Resolving them here would read settings — and possibly call Xero — while this " +
         "transaction holds the season's advisory lock, and a confirm must replay the " +
-        "frozen preview's year-end rather than resolve a fresh one.",
+        "frozen preview's own rather than resolve fresh ones.",
     );
   }
   const decisionDate =
@@ -284,6 +291,7 @@ export async function buildSubscriptionBillingPreview(input: {
   // written into invoice-line text, and the cache is the March default on any
   // process that did not seed it (#3116).
   const yearEndMonth = input.yearEndMonth ?? (await refreshFinancialYearConfig());
+  const format = input.format ?? (await getClubFormat());
   // Validate the date against the selected membership year before querying,
   // including an otherwise-empty preview.
   const bounds = seasonBounds(input.seasonYear, yearEndMonth);
@@ -403,9 +411,10 @@ export async function buildSubscriptionBillingPreview(input: {
         joinedDate: true, // #5190 PR 3: an in-season join after the birthday is the age-up day
         createdAt: true, // #5190 PR 3: flags an age-up for a member added after it with no Joined Date
         billingFamilyGroupId: true,
+        xeroContactId: true, // ALP-1462: whose other invoices can be looked for
         // #5190 PR 3: with the assignment's `createdAt`, when the member came
         // onto this season's books (`partSeasonJoin`).
-        subscriptions: { where: { seasonYear: input.seasonYear }, take: 1, select: { createdAt: true } },
+        subscriptions: { where: { seasonYear: input.seasonYear }, take: 1, select: { createdAt: true, status: true, uncountedXeroInvoices: true } },
         seasonalMembershipAssignments: {
           where: { seasonYear: input.seasonYear },
           take: 1,
@@ -1806,6 +1815,8 @@ export async function buildSubscriptionBillingPreview(input: {
       }
     }
   }
+  const uncounted = uncountedInvoiceWarnings({ seasonYear: input.seasonYear, entries, members, format });
+  exceptions.push(...uncounted.warnings.map(exception));
   const ageUpAdjustments = await ageUp.planAdjustments({
     members, entries, membershipTypeOf: (member) => member.seasonalMembershipAssignments[0]?.membershipType
       ?? fallbackTypeByKey.get(defaultMembershipTypeKeyForRole(member.role)),
@@ -1844,7 +1855,7 @@ export async function buildSubscriptionBillingPreview(input: {
   return {
     seasonYear: input.seasonYear,
     decisionDate: decisionDateOnly,
-    yearEndMonth,
+    yearEndMonth, format,
     dueDays,
     scopeMemberIds,
     xeroInvoicingOff: Boolean(input.xeroInvoicingOff),
@@ -1863,6 +1874,7 @@ export async function buildSubscriptionBillingPreview(input: {
     totalCents: totalChargedCents(entries),
     ageUpAdjustments,
     confirmationToken: digest(tokenPayload),
+    uncheckedForOtherInvoices: input.xeroInvoicingOff ? 0 : uncounted.uncheckedCount,
     ungroupedCategoryMembers,
   };
 }
@@ -1890,6 +1902,8 @@ export async function reconcileSubscriptionBillingExceptions(input: {
    * (#3116).
    */
   yearEndMonth: number;
+  /** Resolved with it, for the same reason (ALP-1462). */
+  format: SubscriptionBillingPreview["format"];
   /** The mode the refreshed page previews in, read by that same request (#4519). */
   xeroInvoicingOff: boolean;
 }): Promise<{ resolvedCount: number }> {
@@ -1898,7 +1912,7 @@ export async function reconcileSubscriptionBillingExceptions(input: {
     const preview = await buildSubscriptionBillingPreview({
       seasonYear: input.seasonYear,
       decisionDate: input.decisionDate,
-      yearEndMonth: input.yearEndMonth,
+      yearEndMonth: input.yearEndMonth, format: input.format,
       xeroInvoicingOff: input.xeroInvoicingOff,
       store: tx,
     });
@@ -1956,7 +1970,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       // descriptions feed `confirmationToken`, so re-resolving here would turn a
       // year-end change between preview and confirm into a token mismatch that
       // reads as "someone else edited the plan" (#3116).
-      yearEndMonth: input.preview.yearEndMonth,
+      yearEndMonth: input.preview.yearEndMonth, format: input.preview.format,
       xeroInvoicingOff: appOnly,
       store: tx,
       onFamilyHoldRule: (rule) => { familyHolds.rule = rule; },
@@ -1979,17 +1993,15 @@ export async function confirmSubscriptionBillingPreview(input: {
       }
       throw previewChangedError();
     }
-    const withholdWarnings = confirmWithholdsInvoicingWarnings(input.source);
+    const withholds = (item: { code: string }) => exceptionWithholds(item.code, input.source);
     const warnings = preview.exceptions.filter((item) => isInvoicingPreviewWarning(item.code));
     // #4110 review F2: with no officer in the loop, a warned family is withheld.
-    const withheldFamilyEntryKeys = new Set(withholdWarnings ? warnings.map(invoicingWarningEntryKey) : []);
+    const withheldFamilyEntryKeys = new Set(warnings.filter(withholds).map(invoicingWarningEntryKey));
     const confirmedEntries = preview.entries.filter((entry) =>
       entry.familyGroupId === null || !withheldFamilyEntryKeys.has(invoicingWarningEntryKey(entry)));
     // An officer's confirm bills every warned family, so a warning an earlier
     // approval left OPEN is superseded: leaving its fingerprint out resolves it.
-    const currentFingerprints = preview.exceptions
-      .filter((item) => withholdWarnings || !isInvoicingPreviewWarning(item.code))
-      .map((item) => item.fingerprint);
+    const currentFingerprints = preview.exceptions.filter(withholds).map((item) => item.fingerprint);
     const scopedMemberIds = [...new Set([
       ...preview.entries.flatMap((entry) => entry.coveredMembers.map((member) => member.id)),
       ...preview.exceptions.map((item) => item.memberId).filter((id): id is string => Boolean(id)),
@@ -2194,7 +2206,7 @@ export async function confirmSubscriptionBillingPreview(input: {
           // #4110: warnings the officer confirmed through, so the audit row
           // records that a partly reversed family was knowingly re-billed. An
           // approval withholds them instead (#4110 review F2).
-          acknowledgedWarnings: withholdWarnings
+          acknowledgedWarnings: confirmWithholdsInvoicingWarnings(input.source)
             ? []
             : warnings.map((item) => ({ code: item.code, familyGroupId: item.familyGroupId, context: item.context })),
           totalCents: totalChargedCents(confirmedEntries),
@@ -2216,19 +2228,6 @@ export async function confirmSubscriptionBillingPreview(input: {
     chargeIds: [...new Set(chargeIds)],
     exceptionCount: countWithheldExceptions(input.preview.exceptions, input.source),
   };
-}
-
-/**
- * Exceptions that withheld an invoice. An invoicing warning (#4110) is not one
- * on an officer's confirm, which invoices through it; on an approval it is
- * (#4110 review F2).
- */
-function countWithheldExceptions(
-  exceptions: readonly SubscriptionBillingPlanException[],
-  source: MembershipSubscriptionChargeSource,
-): number {
-  const withholdWarnings = confirmWithholdsInvoicingWarnings(source);
-  return exceptions.filter((item) => withholdWarnings || !isInvoicingPreviewWarning(item.code)).length;
 }
 
 export async function queueApprovedMembershipSubscriptionCharges(input: {

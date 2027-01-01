@@ -681,6 +681,97 @@ const { balance, live, collected } = fixture;
     });
   });
 
+  // ALP-1462 (`INV-MONEY-064`): found by the money review of ALP-1445, on PostgreSQL.
+  describe("an invoice the app did not count, where the fee has its own code and Item code matching is left off", () => {
+    const feeCodes = (codes: { xeroAccountCode: string | null; xeroItemCode: string | null }) => db.membershipAnnualFeeComponent.updateMany({ where: { membershipAnnualFeeId: FEE }, data: codes });
+    beforeEach(() => feeCodes({ xeroAccountCode: "205", xeroItemCode: "FULL" }));
+    afterEach(() => feeCodes({ xeroAccountCode: null, xeroItemCode: null }));
+
+    const previewOf = (...members: Member[]) => billing.buildSubscriptionBillingPreview({ seasonYear: SEASON, decisionDate: DECISION, memberIds: members.map(({ id }) => id), yearEndMonth: 3, xeroInvoicingOff: false });
+    const listOf = async (sam: Member) => (await db.memberSubscription.findUniqueOrThrow({ where: { memberId_seasonYear: { memberId: sam.id, seasonYear: SEASON } }, select: { uncountedXeroInvoices: true } })).uncountedXeroInvoices;
+    /** Raised by hand with only the fee's own account and code, and paid. */
+    async function paidThird(sam: Member) {
+      const id = await byHand(sam.contact, 115, { reference: "Adult 2026", accountCode: "205", itemCode: "FULL" });
+      fake.payInvoice(`pays:${id}`, id, 11_500);
+      const number = fake.snapshot().invoices.find(({ invoiceID }) => invoiceID === id)!.invoiceNumber;
+      return { id, number, stored: [{ id, number, totalCents: 11_500, paid: true }] };
+    }
+    /** His $115 from the app voided, a $115 on the usual account credited in full, and a third one paid, all found by one check. */
+    async function paidTwice() {
+      const { sam, raise } = await billedSam();
+      const { own } = await raise();
+      creditInFull(sam, await byHand(sam.contact, 115), 11_500);
+      const third = await paidThird(sam);
+      fake.voidInvoice(own);
+      expect(await check(sam)).toEqual({ status: "NOT_INVOICED" });
+      return { sam, third };
+    }
+    async function pointsItOutAndStillBills(sam: Member, third: Awaited<ReturnType<typeof paidThird>>) {
+      expect(await listOf(sam)).toEqual(third.stored);
+      const asked = (["getInvoices", "getInvoice", "getOnlineInvoice"] as const).map((method) => vi.spyOn(transport.xero.accountingApi, method));
+      const preview = await previewOf(sam);
+      expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      expect(preview.exceptions.map(({ code, memberId }) => [code, memberId])).toEqual([["UNCOUNTED_XERO_INVOICE", sam.id]]);
+      expect(preview.exceptions[0]!.message).toContain(`did not count as a subscription: ${third.number} for $115.00, paid. Look at it in Xero before you confirm.`);
+      expect(preview.uncheckedForOtherInvoices).toBe(0);
+      const { chargeIds, exceptionCount } = await bill([sam]);
+      expect([chargeIds.length, exceptionCount]).toEqual([1, 0]);
+      expect(await live(chargeIds[0]!)).toBe(11_500);
+      expect(await db.membershipBillingException.count({ where: { memberId: sam.id } })).toBe(0);
+    }
+
+    it("a third $115 paid on the fee's own code is pointed out, and confirming still bills", async () => {
+      const { sam, third } = await paidTwice();
+      await pointsItOutAndStillBills(sam, third);
+    });
+
+    it("so is one with no voided or credited invoice beside it, for a member with no season row", async () => {
+      const sam = await payingMember();
+      const third = await paidThird(sam);
+      expect((await previewOf(sam)).uncheckedForOtherInvoices).toBe(1);
+      await check(sam);
+      await pointsItOutAndStillBills(sam, third);
+    });
+
+    it("marked paid, he is not offered, and an unmark brings the warning back", async () => {
+      const { sam } = await paidTwice();
+      const { id } = await rowOf(sam);
+      await mark(id, "paid");
+      const paid = await previewOf(sam);
+      expect([paid.entries, paid.exceptions, paid.uncheckedForOtherInvoices]).toEqual([[], [], 0]);
+      await mark(id, "unpaid");
+      expect((await previewOf(sam)).exceptions.map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
+    });
+
+    it("voided in Xero, the next check clears it", async () => {
+      const { sam, third } = await paidTwice();
+      (fake as unknown as { invoices: Map<string, { status: string }> }).invoices.get(third.id)!.status = "VOIDED";
+      await check(sam);
+      expect([await listOf(sam), (await previewOf(sam)).exceptions]).toEqual([[], []]);
+    });
+
+    it("counted, the column empties", async () => {
+      const { sam } = await paidTwice();
+      const counted = await byHand(sam.contact, 115);
+      await check(sam);
+      expect([(await rowOf(sam)).xeroInvoiceId, await listOf(sam)]).toEqual([counted, null]);
+    });
+
+    it("a mark landing mid-check is kept", async () => {
+      const { sam, third } = await paidTwice();
+      const { id } = await rowOf(sam);
+      const { getInvoices } = transport.xero.accountingApi;
+      transport.xero.accountingApi.getInvoices = (async (...args: Parameters<typeof getInvoices>) => {
+        const listed = await getInvoices(...args);
+        await mark(id, "paid");
+        return { ...listed, body: { ...listed.body, invoices: [] } };
+      }) as typeof getInvoices;
+      expect(await check(sam)).toMatchObject({ status: "PAID" });
+      expect([(await rowOf(sam)).status, await listOf(sam)]).toEqual(["PAID", third.stored]);
+    });
+  });
+
   it("2: Ann's app invoice on Sam's contact, its id lost with Xero's reply, neither clears his $115 nor is taken for his own", async () => {
     const { sam, raise } = await billedSam();
     const { chargeId, own } = await raise();

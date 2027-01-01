@@ -39,6 +39,7 @@ import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
 import { findBesideVoid, findSeasonInvoice, type SeasonSearch } from "@/lib/subscription-season-invoice";
+import { findUncountedInvoices, isUncheckedSeasonRow, saveUncountedBesideVoid, storedUncountedInvoices, type UncountedInvoiceRow, type UncountedXeroInvoice } from "@/lib/subscription-uncounted-invoice";
 import { readRetiredOtherInvoiceIds, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import { settleVoidedChargesOfRow, settleVoidedChargesOfSeason } from "@/lib/subscription-void-cover-settle";
 import {
@@ -211,15 +212,12 @@ async function listChangedMembershipInvoices(input: {
 export function shouldBackfillMembershipStatus(input: {
   memberUpdatedAt: Date;
   subscription:
-    | {
-        status: string;
-        xeroInvoiceId: string | null;
-        updatedAt: Date;
-      }
+    | (UncountedInvoiceRow & { updatedAt: Date })
     | null
     | undefined;
 }): boolean {
-  if (!input.subscription) {
+  // No row, or one nobody has looked for other invoices for (ALP-1462).
+  if (!input.subscription || isUncheckedSeasonRow(input.subscription)) {
     return true;
   }
 
@@ -431,6 +429,8 @@ async function writeXeroDerivedSubscriptionState(input: {
   seasonYear: number;
   status: MembershipSubscriptionStatus;
   paidAt?: Date | null;
+  /** ALP-1462: the contact's other invoices this check counted none of; null where it looked at none. Replaces what the row held. */
+  uncounted: readonly UncountedXeroInvoice[] | null;
 }): Promise<{
   written: boolean;
   survivingStatus: MembershipSubscriptionStatus;
@@ -459,6 +459,7 @@ async function writeXeroDerivedSubscriptionState(input: {
       xeroInvoiceNumber: null,
       xeroOnlineInvoiceUrl: null,
       paidAt: input.paidAt ?? null,
+      uncountedXeroInvoices: storedUncountedInvoices(input.uncounted),
       manuallyMarkedPaidAt: null,
       manuallyMarkedPaidByMemberId: null,
       manualPaymentNote: null,
@@ -662,12 +663,14 @@ async function linkSeasonInvoice(
     const released = release && await releaseVoidUnderChargeRows(tx, release, goneInvoiceIds);
     const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
     await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: linked.xeroInvoiceId, number: linked.xeroInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
+    // ALP-1462: on an invoice, so there is nothing uncounted to point out.
+    const onInvoice = { ...linked, uncountedXeroInvoices: storedUncountedInvoices(null) };
     const row = await tx.memberSubscription.upsert({
       where: {
         memberId_seasonYear: { memberId, seasonYear: year },
       },
-      update: { ...linked, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
-      create: { memberId, seasonYear: year, ...linked },
+      update: { ...onInvoice, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
+      create: { memberId, seasonYear: year, ...onInvoice },
     });
     // Xero's answer replaces the mark, so the cash it recorded comes out too:
     // left in, Xero's own payment for the same money would be counted beside it.
@@ -704,6 +707,8 @@ interface VoidBeside {
   release: VoidRelease;
   /** The live invoice raised by hand beside it, which the row goes on as the void is released. */
   standing: Invoice | null;
+  /** The contact's invoices looked through for it; null for a member with no contact, whose were not. */
+  listed: Invoice[] | null;
 }
 
 /** What the operation's record says of a released void. */
@@ -737,10 +742,10 @@ async function lookBesideVoid(session: XeroSession, { voided, invoices, candidat
   const named = invoices.find(({ invoiceID }) => invoiceID === namedInvoiceId);
   const isLeft = candidates !== null && namedInvoiceId !== voided.invoiceID && (!named || isCreditedInFull(named) === true);
   const listed = candidates ?? (xeroContactId
-    ? await seasonCandidates(await fetchCandidateInvoices(session, { memberId, year, yearEndMonth, immutableChargeInvoiceId: null, xeroContactId }), existing?.id) : []);
-  const standing = await findBesideVoid(listed, voided, search);
+    ? await seasonCandidates(await fetchCandidateInvoices(session, { memberId, year, yearEndMonth, immutableChargeInvoiceId: null, xeroContactId }), existing?.id) : null);
+  const standing = await findBesideVoid(listed ?? [], voided, search);
   return {
-    voided, existing, standing: standing?.invoiceID ? standing : null,
+    voided, existing, listed, standing: standing?.invoiceID ? standing : null,
     release: { subscriptionId: existing?.id ?? null, memberId, seasonYear: year, voidedInvoiceId: voided.invoiceID ?? null, leftInvoiceId: isLeft ? namedInvoiceId : null },
   };
 }
@@ -751,7 +756,8 @@ async function releaseVoidAlone(tenantId: string, beside: VoidBeside) {
   // the void is released the season can be billed again, and a bill that
   // replaces one still holding a payment is not posted.
   await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
-  return releasedVoidPayload(beside, await releaseVoidedSubscriptionInvoice(beside.release));
+  const uncounted = beside.listed && await findUncountedInvoices(beside.listed);
+  return releasedVoidPayload(beside, await releaseVoidedSubscriptionInvoice(beside.release, uncounted));
 }
 
 /** What a check answers when a mark by hand landed first and was left alone. */
@@ -826,11 +832,7 @@ async function readMembershipStatus(
   });
 
   if (!subscriptionRequired) {
-    const write = await writeXeroDerivedSubscriptionState({
-      memberId,
-      seasonYear: year,
-      status: "NOT_REQUIRED",
-    });
+    const write = await writeXeroDerivedSubscriptionState({ memberId, seasonYear: year, status: "NOT_REQUIRED", uncounted: null });
     if (!write.written) return survivingCheck(write);
 
     return { status: "NOT_REQUIRED" };
@@ -928,6 +930,8 @@ async function readMembershipStatus(
         memberId,
         seasonYear: year,
         status: "NOT_INVOICED",
+        // A charge's own invoice that Xero did not return was asked for alone.
+        uncounted: immutableChargeInvoiceId ? null : await findUncountedInvoices(candidates),
       });
 
       await completeXeroSyncOperation(operation, {
@@ -999,6 +1003,7 @@ async function readMembershipStatus(
         seasonYear: year,
         status: status.status,
         paidAt: status.paidAt ?? null,
+        uncounted: null,
       });
       if (!write.written) {
         await completeXeroSyncOperation(operation, {
@@ -1087,8 +1092,12 @@ async function readMembershipStatus(
  * invoice now reads as NOT_INVOICED (not locked out) rather than the pre-#2147
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
  * docs/guides/subscription-lockout.md. Exported for a realdb proof (#4110 F8).
+ *
+ * ALP-1462: `uncounted` is the contact's other invoices the check counted none of, or
+ * null where it looked at none. It is saved here because the season is free to bill
+ * from this commit on, so the preview must be able to point them out from then.
  */
-export async function releaseVoidedSubscriptionInvoice(input: VoidRelease): Promise<VoidReleaseOutcome> {
+export async function releaseVoidedSubscriptionInvoice(input: VoidRelease, uncounted: readonly UncountedXeroInvoice[] | null = null): Promise<VoidReleaseOutcome> {
   // #3123 / INV-LOCK-004 — the club's day, resolved before the transaction
   // opens. The hosting fan-out inside takes a `Member` row lock and bounds its
   // candidate set on `checkOut >= today`; resolving the club's persisted
@@ -1110,6 +1119,7 @@ export async function releaseVoidedSubscriptionInvoice(input: VoidRelease): Prom
       await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
       await enqueueHostingCoverageReevaluationForMember(input.memberId, tx, clubTodayForFanout, { cause: "SYSTEM_CHANGE" });
     }
+    await saveUncountedBesideVoid(tx, input, uncounted);
     return released;
   });
   if (rowCleared) await settleHostingCoverageAfterCommit({ limit: 50 });
@@ -1345,7 +1355,7 @@ export async function refreshAllMembershipStatuses(
             where: { seasonYear: year },
             select: {
               status: true,
-              xeroInvoiceId: true,
+              uncountedXeroInvoices: true,
               updatedAt: true,
             },
             orderBy: { updatedAt: "desc" },
