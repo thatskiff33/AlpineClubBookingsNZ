@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { invoiceUsedElsewhereMessage } from "@/lib/xero-resolve-invoice-copy";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
+import { XeroValidationError } from "@/test/providers/xero-fake";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 /** A retry that started beside the officer's mark, which only a race can make. */
@@ -370,6 +371,29 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(h.paymentCents()).toEqual([10_000, 10_000]);
       expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
       await h.nothingWaiting();
+    });
+
+    it.each(["a second transfer arrives", "the transfer is deleted and entered again"])("MUTATION: ALP-1312: the same booking where %s before the Retry: the row closes on it, no card payment is sent, and finance is asked about that 100 dollars", async (what) => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      const invoiceId = h.fake.snapshot().invoices[0]!.invoiceID;
+      const { paymentID } = h.fake.payInvoice("bank transfer", invoiceId, 10_000);
+      vi.spyOn(h.fake, "payInvoice").mockImplementationOnce(() => { throw new XeroValidationError("Payment refused"); });
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(await row(unanswered.id)).toMatchObject({ status: "PARTIAL" });
+      if (what.includes("deleted")) h.fake.deletePayment(paymentID);
+      await h.memberPays(invoiceId, 10_000);
+      const arrived = h.fake.snapshot().payments.at(-1)!.paymentID;
+      expect(arrived).not.toBe(paymentID);
+
+      h.xero.forget();
+      await h.retry(unanswered.id);
+      expect(h.xero.sent).not.toContain("createPayments");
+      expect(h.paymentCents()).toEqual(what.includes("deleted") ? [10_000] : [10_000, 10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      // Its own task, though the one about the first transfer is there already.
+      const tasks = (await reviewTasks()).filter((task) => task.lastErrorCode === "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT");
+      expect(tasks).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorMessage: expect.stringMatching(/^Please check .*card payment of \$100\.00 had not been recorded/), requestPayload: expect.objectContaining({ gapCents: 10_000, xeroPaymentId: arrived }) }]);
     });
 
     it("the same booking where that card payment arrived and only its answer was lost: the Retry finds it and records no third", async () => {
