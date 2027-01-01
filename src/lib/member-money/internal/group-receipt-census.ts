@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
 import { groupOrganiserHandBackTasksWhere, readGroupOrganiserHandBackShares } from "../../group-organiser-hand-back-rules";
+import { JOINER_REFUND_DEBT_SELECT, paidByEarlierGroupPayment } from "../../group-joiner-payment";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "../../payment-recovery-keys";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
@@ -72,16 +73,15 @@ const creditsOn = (receipt: Receipt, bookingId: string) =>
 
 /**
  * The uncovered shares an EARLIER payment than the settlement's own paid for, on what the record names, never amount or
- * date: a card refund of the joiner's share out of another payment, or bank cash on a card settlement and the reverse. A
- * share with neither stays with the current payment, whose cash is its settlement's total either way.
+ * date: the one rule on the joiner's refund debts (`paidByEarlierGroupPayment`), or bank cash on a card settlement and
+ * the reverse. A share with neither stays with the current payment, whose cash is its settlement's total either way.
  */
 async function paidByAnEarlierPayment(tx: Db, settlement: Settlement, uncovered: readonly Share[]): Promise<ReadonlySet<string>> {
-  const refunds = uncovered.length === 0 ? [] : await tx.paymentRefund.findMany({
-    where: { paymentTransactionId: null, stripePaymentIntentId: { not: null }, payment: { bookingId: { in: uncovered.map((share) => share.bookingId) } } },
-    select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
-  const elsewhere = new Set(refunds.filter((row) => row.stripePaymentIntentId !== settlement.stripePaymentIntentId).map((row) => row.payment.bookingId));
+  const debts = uncovered.length === 0 ? [] : await tx.paymentRecoveryOperation.findMany({
+    where: { bookingId: { in: uncovered.map((share) => share.bookingId) }, ...ORGANISER_CHILD_REFUND_KEY_WHERE }, select: { ...JOINER_REFUND_DEBT_SELECT, bookingId: true } });
+  const earlier = (share: Share) => paidByEarlierGroupPayment(settlement, debts.filter((debt) => debt.bookingId === share.bookingId));
   const otherKind: CaptureKind = settlement.source === "STRIPE" ? "BANK_RECEIPT" : "CARD_CAPTURE";
-  return new Set(uncovered.filter((share) => elsewhere.has(share.bookingId) || share.kind === otherKind).map((share) => share.id));
+  return new Set(uncovered.filter((share) => earlier(share) || share.kind === otherKind).map((share) => share.id));
 }
 
 /**

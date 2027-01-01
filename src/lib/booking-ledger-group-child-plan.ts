@@ -61,6 +61,7 @@ import {
   mirrorPlanRefundedCents,
   type OrganiserChildRefundEvidence,
 } from "@/lib/group-settlement-refund-plan";
+import { paidByEarlierGroupPayment, type JoinerRefundDebt } from "@/lib/group-joiner-payment";
 import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { isOrganiserChildAppealRefundKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
@@ -82,6 +83,8 @@ export type GroupChildSibling = {
   id: string;
   lodgeId: string;
   payment: { amountCents: number; status: string; source: PaymentSource } | null;
+  /** Its refund debts, which say whether an earlier payment of the group paid for it (`paidByEarlierGroupPayment`). */
+  paymentRecoveryOperations: readonly JoinerRefundDebt[];
 };
 
 type ChildPayment = { status: string; source: PaymentSource; amountCents: number; refundedAmountCents: number };
@@ -284,8 +287,11 @@ export type GroupChildPlan =
   | { kind: "refuse"; reason: BackPostRefusal; detail: string };
 
 /**
- * The group lines history owes one child, or null where no group settlement
- * paid it (the back-post then treats it as any other booking).
+ * The group lines history owes one child, or null where the settlement's current
+ * payment did not pay it (the back-post then treats it as any other booking). A
+ * joiner an EARLIER payment of the group paid for (`paidByEarlierGroupPayment`)
+ * is in no share of the current one: what that payment took is no longer on the
+ * settlement, so only its own receipt can say it (#4521).
  * `perChildCommittedRefundCents` is `organiserChildCommittedRefundCents` for the
  * child's payment, needed only for a child cancelled without a snapshot under a
  * per-child plan (`needsPerChildCommittedRefund`).
@@ -303,8 +309,10 @@ export function planGroupChildLines(input: {
   appealRefunds: OrganiserCardAppealRefunds;
 }): GroupChildPlan | null {
   const { child, payment, settlement } = input;
-  if (!isPaidBySettlement(payment, settlement)) return null;
-  const paid: GroupSettlementChildShare[] = input.siblings.flatMap((sibling) =>
+  const current = input.siblings.filter((sibling) => !paidByEarlierGroupPayment(settlement, sibling.paymentRecoveryOperations));
+  const earlier = input.siblings.some((sibling) => sibling.id === child.id) && !current.some((sibling) => sibling.id === child.id);
+  if (!isPaidBySettlement(payment, settlement) || earlier) return null;
+  const paid: GroupSettlementChildShare[] = current.flatMap((sibling) =>
       isPaidBySettlement(sibling.payment, settlement)
       ? [{ bookingId: sibling.id, lodgeId: sibling.lodgeId, shareCents: sibling.payment.amountCents }]
       : [],

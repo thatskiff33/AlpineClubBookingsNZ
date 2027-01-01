@@ -1,0 +1,53 @@
+/**
+ * WHICH PAYMENT OF A GROUP PAID FOR A JOINER (#4521, `INV-PAY-195`, `INV-SSOT`). A group refunded in full can be paid
+ * again, and its one settlement row then points at the later payment. Only a card payment can be followed by another: a
+ * hand-back leaves a bank-paid settlement `SUCCEEDED`, so the organiser is told it is already settled.
+ *
+ * So an EARLIER payment is always a card payment, and it was given back whole, joiner by joiner. Every joiner it paid
+ * for has a refund debt naming it, and their oldest names the payment that paid for them: a later debt can only be out
+ * of the same one, because a joiner given back whole is never paid for again.
+ *
+ * EXAMPLE. $90.00 by card paid for Ana and Ben, and $45.00 went back for each. Cy joined and the organiser paid $45.00
+ * more. Ana's debt names the first payment and the settlement names the second, so the first paid for Ana. Cy has no
+ * debt, so the current payment did.
+ *
+ * Pure. That a named payment did settle the group is another question, and `findGroupCardPaymentOfChild`'s
+ * (`organiser-child-refund-source.ts`): it needs the journal's receipts.
+ */
+import type { PaymentSource, Prisma } from "@prisma/client";
+
+import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
+
+/** What the rule reads of a joiner's refund debts; any other recovery row may be among them. */
+export type JoinerRefundDebt = { id: string; paymentIntentId: string; idempotencyKey: string; createdAt: Date };
+export const JOINER_REFUND_DEBT_SELECT = { id: true, paymentIntentId: true, idempotencyKey: true, createdAt: true } as const satisfies Prisma.PaymentRecoveryOperationSelect;
+
+/** A joiner the organiser settled, as the group planner and the trial run read one. */
+export const GROUP_CHILD_SIBLING_SELECT = {
+  id: true,
+  lodgeId: true,
+  payment: { select: { amountCents: true, status: true, source: true } },
+  paymentRecoveryOperations: { orderBy: { id: "asc" }, select: JOINER_REFUND_DEBT_SELECT },
+} as const satisfies Prisma.BookingSelect;
+
+type SettlementPayment = { source: PaymentSource; stripePaymentIntentId: string | null };
+
+/** The card payment the joiner's oldest debt to the organiser's card names; null where they have none. */
+export function cardPaymentNamedByDebts(debts: readonly JoinerRefundDebt[]): string | null {
+  const own = debts.filter((debt) => isOrganiserChildRefundKey(debt.idempotencyKey));
+  if (own.length === 0) return null;
+  return own.reduce((oldest, debt) => {
+    const later = debt.createdAt.getTime() - oldest.createdAt.getTime();
+    return later < 0 || (later === 0 && debt.id < oldest.id) ? debt : oldest;
+  }).paymentIntentId;
+}
+
+/** Whether the settlement is on this card payment now. */
+export const isCurrentGroupCardPayment = (settlement: SettlementPayment, paymentIntentId: string): boolean =>
+  settlement.source === "STRIPE" && settlement.stripePaymentIntentId === paymentIntentId;
+
+/** Whether a payment the settlement has since moved on from paid for the joiner. */
+export function paidByEarlierGroupPayment(settlement: SettlementPayment, debts: readonly JoinerRefundDebt[]): boolean {
+  const named = cardPaymentNamedByDebts(debts);
+  return named !== null && !isCurrentGroupCardPayment(settlement, named);
+}

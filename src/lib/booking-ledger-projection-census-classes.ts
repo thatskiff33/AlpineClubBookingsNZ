@@ -36,7 +36,7 @@ import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
-import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey } from "@/lib/payment-recovery-keys";
+import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
 import {
   LEGACY_BACKFILL_REASONS,
   isCapturedTransactionStatus,
@@ -599,10 +599,11 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     )
     // #4117: less the slices its plan marks made - those are on the ledger already.
     .reduce((sum, operation) => sum + cardRefundOperationUnmadeCents(operation), 0);
-  // V5: the card refund plan - a member cancel's row, or a capacity race's per intent (#4147) - paid less than the
+  // V5: the card refund plan - a member cancel's row, a group joiner's debt to the organiser's card (#4521), or a
+  // capacity race's per intent (#4147) - paid less than the
   // refund due: the snapshot's, or all a capacity race did not retain that the ledger captured (its settled is the plan's, #4125).
   const plannedCents = row.recoveryOperations
-    .filter((operation) => isBookingCancelCardRefundRecoveryKey(row.booking.id, operation.idempotencyKey))
+    .filter(({ idempotencyKey }) => isBookingCancelCardRefundRecoveryKey(row.booking.id, idempotencyKey) || organiserChildRefundOwedBy(idempotencyKey)?.door === "cancellation")
     .reduce((sum, operation) => sum + operation.amountCents, 0);
   const card = row.cancellation?.refundMethod === "card" ? row.cancellation : null;
   const race = card?.capacityRace;

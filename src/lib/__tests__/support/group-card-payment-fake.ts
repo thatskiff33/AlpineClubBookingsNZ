@@ -23,19 +23,6 @@ export const groupPaidAgainRows = (): GroupCardPaymentRows => ({
   debts: [],
 });
 
-export function firstGroupDebt(debts: GroupCardPaymentRows["debts"], { where, orderBy }: {
-  where: WhereInput;
-  orderBy: { createdAt?: "asc" | "desc"; id?: "asc" | "desc" }[];
-}) {
-  return debts.filter((row) => matchesWhere(row, where)).sort((left, right) => {
-    for (const { createdAt, id } of orderBy) {
-      const difference = createdAt ? left.createdAt.getTime() - right.createdAt.getTime() : left.id.localeCompare(right.id);
-      if (difference) return (createdAt ?? id) === "desc" ? -difference : difference;
-    }
-    return 0;
-  })[0] ?? null;
-}
-
 /** The transaction a joiner's card payment is read from, its rows filtered and ordered as each query asks. */
 export const groupCardPaymentFake = (rows: GroupCardPaymentRows) => ({
   groupBookingSettlement: {
@@ -59,7 +46,6 @@ export const groupCardPaymentFake = (rows: GroupCardPaymentRows) => ({
   },
   paymentRecoveryOperation: {
     findUnique: async ({ where }: { where: WhereInput }) => rows.debts.find((row) => matchesWhere(row, where)) ?? null,
-    findFirst: async (query: Parameters<typeof firstGroupDebt>[1]) => firstGroupDebt(rows.debts, query),
     findMany: async ({ where }: { where: WhereInput }) => rows.debts.filter((row) => matchesWhere(row, where)),
   },
 });

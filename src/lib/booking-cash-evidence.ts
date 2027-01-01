@@ -53,6 +53,7 @@ import {
 } from "@/lib/booking-ledger-group-child-plan";
 import { bookingAmountOwedCents, isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { isRealStayBookingStatus } from "@/lib/booking-status";
+import { GROUP_CHILD_SIBLING_SELECT } from "@/lib/group-joiner-payment";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { organiserPaysForNewJoiner } from "@/lib/group-late-joiner";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -454,7 +455,7 @@ async function readGroupChildEvidence(
     ? await tx.booking.findMany({
         where: { parentBookingId: parent.id, organiserSettled: true },
         orderBy: { id: "asc" },
-        select: { id: true, lodgeId: true, payment: { select: { amountCents: true, status: true, source: true } } },
+        select: GROUP_CHILD_SIBLING_SELECT,
       })
     : [];
   const operations =
