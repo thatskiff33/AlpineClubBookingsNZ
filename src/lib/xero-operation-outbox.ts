@@ -200,6 +200,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
   if (fee.kind === "not-configured") {
     return { queueOperationId: null, message: "No joining fee is configured for this membership type." };
   }
+  if (fee.kind === "refused") return { queueOperationId: null, message: fee.message };
   const { feeAmountCents } = fee;
   const description = options?.description?.trim() || null;
 

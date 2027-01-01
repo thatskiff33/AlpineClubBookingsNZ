@@ -1,0 +1,151 @@
+import type { Prisma } from "@prisma/client";
+import logger from "@/lib/logger";
+import { readPostedJoiningFees } from "@/lib/member-money";
+import { isBookingJournalInactive, lockJoiningFeeCharges, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { prisma } from "@/lib/prisma";
+import { applyChargeInvoicePayments, isVoidedXeroInvoice, readChargeInvoicePayments, type ChargeInvoiceRead } from "@/lib/subscription-xero-receipts";
+import { JOINING_FEE_INVOICE_ROLE } from "@/lib/xero-inbound/object-links";
+import { asRecord } from "@/lib/xero-json";
+import { upsertXeroObjectLink } from "@/lib/xero-sync";
+
+/**
+ * A JOINING FEE'S ROW AND ITS ONE LIVE XERO INVOICE (ALP-1394, `INV-MONEY-063`).
+ * The row names the invoice; two links repeat it, one on the row for its payments
+ * and one on the member, which the app has always kept. Whoever changes any of the
+ * three holds the row (`lockJoiningFeeCharges`), after every subscription charge and
+ * before any credit, `MemberSubscription` or `Member` row (`INV-LOCK-002`), and no
+ * advisory key: no revenue moves (`INV-LOCK-001`).
+ */
+type Db = Prisma.TransactionClient;
+
+const FEE_MODEL = "MemberJoiningFeeCharge";
+/** The link an invoice has always left on the member it bills. */
+const MEMBER_INVOICE_ROLE = "ENTRANCE_FEE_INVOICE";
+const INVOICE_LINKS = { xeroObjectType: "INVOICE", OR: [{ localModel: "Member", role: MEMBER_INVOICE_ROLE }, { localModel: FEE_MODEL, role: JOINING_FEE_INVOICE_ROLE }] } satisfies Prisma.XeroObjectLinkWhereInput;
+const VOIDED = { path: ["status"], equals: "VOIDED" };
+
+export const memberInvoiceLinkWhere = (memberId: string) => ({ localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", role: MEMBER_INVOICE_ROLE, active: true });
+
+/** A merge can leave a member with two fees, and nobody can say which one to invoice. */
+export const TWO_JOINING_FEES_MESSAGE = "This member was merged and has two joining fees recorded, so no joining fee invoice was queued.";
+
+const INVOICE_OF_LINK = { xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true } as const;
+
+export interface JoiningFeeToInvoice {
+  id: string;
+  /** Null: the member was exempt. */
+  chargedCents: number | null;
+  twoFees: boolean;
+  /** Its invoice already made: the live one, or one this same operation made that was voided before the operation finished. */
+  invoice: { xeroObjectId: string; xeroObjectNumber: string | null; xeroObjectUrl: string | null } | null;
+  /** In id order: what a new invoice must not be mistaken for. */
+  voidedInvoiceIds: string[];
+}
+
+/** The fee the sender invoices for this member; null where no row exists, for a fee from before the ledger. */
+export async function joiningFeeToInvoice(memberId: string, operationId: string | null): Promise<JoiningFeeToInvoice | null> {
+  await prisma.$transaction((tx) => ensureJoiningFeeCharge(tx, memberId));
+  const rows = await prisma.memberJoiningFeeCharge.findMany({ where: { memberId }, orderBy: { id: "asc" }, select: { id: true, chargedCents: true, xeroInvoiceId: true } });
+  const charged = rows.filter((row) => row.chargedCents !== null);
+  const fee = charged.find((row) => row.xeroInvoiceId !== null) ?? charged[0] ?? rows[0];
+  if (!fee) return null;
+  const links = await prisma.xeroObjectLink.findMany({ where: { localModel: FEE_MODEL, localId: fee.id, role: JOINING_FEE_INVOICE_ROLE }, orderBy: { xeroObjectId: "asc" }, select: { ...INVOICE_OF_LINK, metadata: true } });
+  const voided = links.filter((link) => asRecord(link.metadata)?.status === "VOIDED");
+  const made = fee.xeroInvoiceId !== null
+    ? links.find((link) => link.xeroObjectId === fee.xeroInvoiceId) ?? { xeroObjectId: fee.xeroInvoiceId, xeroObjectNumber: null, xeroObjectUrl: null }
+    : voided.find((link) => operationId !== null && asRecord(link.metadata)?.operationId === operationId);
+  return {
+    id: fee.id, chargedCents: fee.chargedCents, twoFees: fee.xeroInvoiceId === null && charged.length > 1, voidedInvoiceIds: voided.map((link) => link.xeroObjectId),
+    invoice: made ? { xeroObjectId: made.xeroObjectId, xeroObjectNumber: made.xeroObjectNumber, xeroObjectUrl: made.xeroObjectUrl } : null,
+  };
+}
+
+export interface JoiningFeeInvoice { id: string; number: string | null; url: string | null; metadata: Prisma.JsonObject }
+
+/**
+ * Name this invoice as the fee's live one, with both links, and turn off any older
+ * link. `void`: the app already recorded it as voided, which no later event undoes.
+ * `other`: the fee, or another fee, already names a different one; nothing changes.
+ */
+export async function stampJoiningFeeInvoice(tx: Db, feeId: string, invoice: JoiningFeeInvoice): Promise<"stamped" | "void" | "other"> {
+  await lockJoiningFeeCharges(tx, [feeId]);
+  const fee = await tx.memberJoiningFeeCharge.findUniqueOrThrow({ where: { id: feeId } });
+  if (await tx.xeroObjectLink.findFirst({ where: { ...INVOICE_LINKS, xeroObjectId: invoice.id, metadata: VOIDED }, select: { id: true } })) return "void";
+  const holder = await tx.memberJoiningFeeCharge.findUnique({ where: { xeroInvoiceId: invoice.id }, select: { id: true } });
+  if ((fee.xeroInvoiceId !== null && fee.xeroInvoiceId !== invoice.id) || (holder !== null && holder.id !== feeId)) return "other";
+  if (fee.xeroInvoiceId === null) await tx.memberJoiningFeeCharge.update({ where: { id: feeId }, data: { xeroInvoiceId: invoice.id, invoiceReadAt: null } });
+  // A member a merge left with two fees keeps the other one's links.
+  const others = await tx.memberJoiningFeeCharge.findMany({ where: { memberId: fee.memberId, id: { not: feeId }, xeroInvoiceId: { not: null } }, select: { xeroInvoiceId: true } });
+  await tx.xeroObjectLink.updateMany({
+    where: { ...INVOICE_LINKS, localId: { in: [feeId, fee.memberId] }, active: true, xeroObjectId: { notIn: [invoice.id, ...others.map((other) => other.xeroInvoiceId!)] } }, data: { active: false },
+  });
+  const link = { xeroObjectType: "INVOICE", xeroObjectId: invoice.id, xeroObjectNumber: invoice.number, xeroObjectUrl: invoice.url, metadata: invoice.metadata };
+  await upsertXeroObjectLink({ ...link, localModel: FEE_MODEL, localId: feeId, role: JOINING_FEE_INVOICE_ROLE }, { store: tx });
+  await upsertXeroObjectLink({ ...link, localModel: "Member", localId: fee.memberId, role: MEMBER_INVOICE_ROLE }, { store: tx });
+  return "stamped";
+}
+
+/**
+ * Put right what an earlier release left for this member: a fee in the journal with
+ * no row, and an invoice linked to the member that no row names. Every door calls it
+ * before it reads the fee, so one charged then is never charged again. A fee the
+ * journal does not hold is not guessed at.
+ */
+export async function ensureJoiningFeeCharge(tx: Db, memberId: string): Promise<void> {
+  if (!await tx.memberJoiningFeeCharge.findUnique({ where: { id: memberId }, select: { id: true } })) {
+    const [posted] = await readPostedJoiningFees(tx, [memberId]);
+    if (posted) {
+      await tx.memberJoiningFeeCharge.createMany({ skipDuplicates: true, data: [{ id: memberId, memberId, chargedCents: posted.chargedCents, chargedAt: posted.chargedAt, source: "LEDGER" }] });
+    }
+  }
+  const unnamed = await tx.memberJoiningFeeCharge.findMany({ where: { memberId, chargedCents: { not: null }, xeroInvoiceId: null }, select: { id: true } });
+  if (unnamed.length !== 1) return;
+  const links = await tx.xeroObjectLink.findMany({ where: memberInvoiceLinkWhere(memberId), orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+  for (const link of links) {
+    const invoice = { id: link.xeroObjectId, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: (asRecord(link.metadata) ?? {}) as Prisma.JsonObject };
+    if (await stampJoiningFeeInvoice(tx, unnamed[0]!.id, invoice) === "stamped") return;
+  }
+}
+
+/** The same, from an invoice Xero named: before its links are read. True when the invoice is a joining fee's. */
+export async function repairJoiningFeeOfInvoice(invoiceId: string): Promise<boolean> {
+  const named = () => prisma.memberJoiningFeeCharge.findUnique({ where: { xeroInvoiceId: invoiceId }, select: { id: true } });
+  if (await named()) return true;
+  const link = await prisma.xeroObjectLink.findFirst({ where: { ...INVOICE_LINKS, localModel: "Member", xeroObjectId: invoiceId, active: true }, select: { localId: true } });
+  if (!link) return false;
+  await prisma.$transaction((tx) => ensureJoiningFeeCharge(tx, link.localId));
+  return (await named()) !== null;
+}
+
+/**
+ * What one whole read of a joining fee's invoice says, in one short transaction
+ * after the provider call. The fee is found by the invoice and checked again under
+ * its row, so an event about an invoice it no longer names changes nothing.
+ *
+ * A void leaves the fee owed once: the payments recorded on THAT invoice are
+ * reversed, R19 is not touched, the row stops naming it and both links are turned
+ * off, saying why, so the fee can be invoiced again. While the journal posts nothing
+ * (`journal-activity.ts`) nothing is recorded, and the sweep reads it again later.
+ */
+export async function recordJoiningFeeInvoice(input: ChargeInvoiceRead): Promise<void> {
+  const invoiceId = input.invoice.invoiceID;
+  if (!invoiceId) return;
+  const fee = await prisma.memberJoiningFeeCharge.findUnique({ where: { xeroInvoiceId: invoiceId }, select: { id: true } });
+  if (!fee) return;
+  const journal = await resolveSubscriptionMoneyPostingContext();
+  if (isBookingJournalInactive(journal)) return;
+  await prisma.$transaction(async (tx) => {
+    await lockJoiningFeeCharges(tx, [fee.id]);
+    const held = await tx.memberJoiningFeeCharge.findUnique({ where: { id: fee.id }, select: { xeroInvoiceId: true } });
+    if (held?.xeroInvoiceId !== invoiceId) return;
+    const read = await readChargeInvoicePayments(tx, "joining-fee", fee.id, input);
+    if (read) await applyChargeInvoicePayments(tx, journal, read);
+    const voided = isVoidedXeroInvoice(input.invoice);
+    await tx.memberJoiningFeeCharge.update({ where: { id: fee.id }, data: voided ? { xeroInvoiceId: null, invoiceReadAt: null } : { invoiceReadAt: new Date() } });
+    if (!voided) return;
+    for (const link of await tx.xeroObjectLink.findMany({ where: { ...INVOICE_LINKS, xeroObjectId: invoiceId }, select: { id: true, metadata: true } })) {
+      await tx.xeroObjectLink.update({ where: { id: link.id }, data: { active: false, metadata: { ...(asRecord(link.metadata) ?? {}), status: "VOIDED" } as Prisma.JsonObject } });
+    }
+    logger.info({ feeId: fee.id, invoiceId }, "A joining fee's invoice was voided in Xero: the fee is owed and can be invoiced again (ALP-1394)");
+  });
+}

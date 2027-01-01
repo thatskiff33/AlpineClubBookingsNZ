@@ -190,13 +190,16 @@ export const memberMoneyEventKeys = {
   subscriptionCharge: (chargeId: string) => key(`subscription-charge:${part(chargeId, "subscription charge id")}`),
   /** A member the billing run exempts for a season: one ZERO, named by the season row the run gave them. */
   subscriptionExemption: (subscriptionId: string) => key(`subscription-exemption:${part(subscriptionId, "subscription id")}`),
-  /** R19: once per member, as the member-unique `ENTRANCE_FEE_INVOICE` link allows one joining fee. */
+  /** R19: once per member, named by the fee's row (`MemberJoiningFeeCharge`), whose id is the member first charged. */
   joiningFee: (memberId: string) => key(`joining-fee:${part(memberId, "member id")}`),
   /** R08: the base of one charge's hand-recorded receipts. Unmarked and marked again is a new receipt, named by `memberMoneyChainKey`. */
   subscriptionManualReceipt: (chargeId: string) => key(`subscription-receipt:${part(chargeId, "subscription charge id")}`),
   /** R07: one Xero payment, named by its organisation and its own id. */
   subscriptionXeroReceipt: (tenantId: string, paymentId: string) =>
     key(`subscription-xero-receipt:${part(tenantId, "Xero tenant id")}:${part(paymentId, "Xero payment id")}`),
+  /** The same for a joining fee (ALP-1394): the payment names it, so no second invoice can post it again. */
+  joiningFeeXeroReceipt: (tenantId: string, paymentId: string) =>
+    key(`joining-fee-xero-receipt:${part(tenantId, "Xero tenant id")}:${part(paymentId, "Xero payment id")}`),
   /** R20: what one participant's approved cancellation let off. */
   subscriptionCancellation: (participantId: string) => key(`subscription-cancellation:${part(participantId, "cancellation participant id")}`),
   /** What an age-up credit took off its season invoice (`INV-MONEY-053`). */

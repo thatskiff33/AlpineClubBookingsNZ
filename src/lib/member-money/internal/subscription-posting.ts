@@ -1,17 +1,21 @@
 import type { Prisma } from "@prisma/client";
-import { clubCalendarDateOf, requireInstant, startOfClubDay, type CalendarDate } from "../../club-time";
+import { clubCalendarDateOf, requireInstant, type CalendarDate } from "../../club-time";
 import logger from "../../logger";
 import { receiptFactContext } from "./booking-receipts";
 import { eventPosted } from "./booking-journal-read";
 import {
   applyHeldReceipts,
+  joiningFeeSubject,
   nextFreeKey,
   openBooks,
   postReceipt,
+  postXeroReceipt,
+  reverseDeletedPayment,
   reverseForCharge,
+  reversePaymentsOfVoid,
   reverseReceipt,
-  reverseXeroReceipts,
   standingOf,
+  subscriptionSubject,
   uncollect,
   type ChargeBooks,
 } from "./charge-posting";
@@ -60,6 +64,7 @@ import { receiptsOfCharges } from "./subscription-receipt-read";
 
 type Db = Prisma.TransactionClient;
 type Actor = { actorMemberId?: string | null };
+type XeroPaymentOnCharge = { chargeId: string; tenantId: string; paymentId: string; invoiceId: string; amountCents: number; currency: string; paidOn: CalendarDate | null };
 
 /**
  * Take the charges' rows, in id order: every event after R18 is written holding
@@ -93,7 +98,7 @@ export async function lockSubscriptionChargesOfMembers(tx: Db, memberIds: readon
  */
 async function withdrawCharge(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks, input: Actor & { reason: string }): Promise<void> {
   if (books.untouched) {
-    await reverseForCharge(tx, context, books.chargeId, books.journalId, { ...input, origin: "APP" });
+    await reverseForCharge(tx, context, books.subject, books.journalId, { ...input, origin: "APP" });
     return;
   }
   if (books.liveCents === 0) return;
@@ -121,7 +126,7 @@ export async function postSubscriptionCharge(tx: Db, context: BookingJournalCont
   await lockSubscriptionCharges(tx, voided);
   const books: ChargeBooks[] = [];
   for (const id of voided) {
-    const open = await openBooks(tx, id);
+    const open = await openBooks(tx, subscriptionSubject(id));
     if (open) books.push(open);
   }
   const paid = books.filter((open) => open.collectedCents > 0);
@@ -142,14 +147,22 @@ export async function postSubscriptionExemption(tx: Db, context: BookingJournalC
   await postMemberMoneyEvent(tx, context, planSubscriptionExemption(input));
 }
 
+/** Hold the joining fees' rows, in id order, as `lockSubscriptionCharges` holds a charge's and after it. */
+export async function lockJoiningFeeCharges(tx: Db, feeIds: readonly string[]): Promise<void> {
+  for (const feeId of [...new Set(feeIds)].sort()) {
+    await tx.$executeRaw`SELECT 1 FROM "MemberJoiningFeeCharge" WHERE "id" = ${feeId} FOR NO KEY UPDATE`;
+  }
+}
+
 /**
  * R19, once per member and never again: a repeat, a later officer push or a
- * changed fee schedule finds the first one. `feeAmountCents` null is an exempt
- * member; the caller posts nothing where no fee is configured.
+ * changed fee schedule finds the first one. Dated by the fee's own row, as R18 is by
+ * its charge's. `feeAmountCents` null is an exempt member.
  */
-export async function postJoiningFee(tx: Db, context: BookingJournalContext, input: Actor & { memberId: string; feeAmountCents: number | null }): Promise<boolean> {
+export async function postJoiningFee(tx: Db, context: BookingJournalContext, input: Actor & { memberId: string; feeAmountCents: number | null; chargedAt: Date }): Promise<boolean> {
   if (isBookingJournalInactive(context) || await eventPosted(tx, memberMoneyEventKeys.joiningFee(input.memberId))) return false;
-  await postMemberMoneyEvent(tx, context, planJoiningFee({ ...input, taxAnchorDate: context.effectiveDate }));
+  const at = requireInstant(input.chargedAt);
+  await postMemberMoneyEvent(tx, receiptFactContext(context, at), planJoiningFee({ ...input, taxAnchorDate: clubCalendarDateOf(at, context.zone) }));
   return true;
 }
 
@@ -172,7 +185,7 @@ const manualReceiptOf = (input: ManualReceipt, eventKey: MemberMoneyEventKey) =>
  */
 export async function postSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: ManualReceipt): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
-  const books = await openBooks(tx, input.chargeId);
+  const books = await openBooks(tx, subscriptionSubject(input.chargeId));
   const owedCents = books ? books.liveCents - books.collectedCents : 0;
   if (!books || owedCents <= 0) return false;
   const eventKey = await manualReceiptTip(tx, input.chargeId);
@@ -217,7 +230,7 @@ async function closedCents(tx: Db, chargeId: string): Promise<number> {
  */
 export async function topUpSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
-  const books = await openBooks(tx, input.chargeId);
+  const books = await openBooks(tx, subscriptionSubject(input.chargeId));
   const standing = books?.receipts.find((receipt) => receipt.kind === "manual");
   if (!books || !standing) return false;
   const owedCents = books.liveCents - books.collectedCents;
@@ -235,43 +248,28 @@ export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJ
   if (isBookingJournalInactive(context)) return false;
   const receipts = (await receiptsOfCharges(tx, [input.chargeId])).filter((row) => row.kind === "manual");
   const why = { origin: input.actorMemberId ? "OFFICER" as const : "XERO" as const, reason: input.reason ?? (input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand"), actorMemberId: input.actorMemberId };
-  for (const receipt of receipts) await reverseReceipt(tx, context, input.chargeId, receipt, why);
-  if (receipts.length > 0) await applyHeldReceipts(tx, context, input.chargeId);
+  for (const receipt of receipts) await reverseReceipt(tx, context, subscriptionSubject(input.chargeId), receipt, why);
+  if (receipts.length > 0) await applyHeldReceipts(tx, context, subscriptionSubject(input.chargeId));
   return receipts.length > 0;
 }
 
 export interface SubscriptionXeroPayment { tenantId: string; paymentId: string; invoiceId: string }
 
-/** R07: one Xero payment the app holds, whole, on the day Xero says it was made. Caller holds the charge row. */
-export async function postSubscriptionXeroReceipt(tx: Db, context: BookingJournalContext,
-  input: SubscriptionXeroPayment & { chargeId: string; amountCents: number; currency: string; paidOn: CalendarDate | null }): Promise<boolean> {
-  if (isBookingJournalInactive(context)) return false;
-  const eventKey = memberMoneyEventKeys.subscriptionXeroReceipt(input.tenantId, input.paymentId);
-  if (await eventPosted(tx, eventKey)) return false;
-  const books = await openBooks(tx, input.chargeId);
-  if (!books) return false;
-  if (input.currency !== context.currency) {
-    logger.warn({ chargeId: input.chargeId, paymentId: input.paymentId, currency: input.currency }, "A Xero subscription payment in another currency was not posted to the journal (#4519)");
-    return false;
-  }
-  const at = input.paidOn ? new Date(startOfClubDay(input.paidOn, context.zone)) : context.effectiveAt;
-  await postReceipt(tx, receiptFactContext(context, at), books, {
-    eventKey, account: "BANK", origin: "XERO", source: { kind: "PROVIDER_FACT", id: input.paymentId, version: eventKey }, amountCents: input.amountCents,
-    reason: "Subscription payment recorded in Xero", evidence: { xeroInvoiceId: input.invoiceId, xeroPaymentId: input.paymentId },
-  });
-  return true;
-}
+/** R07 on a subscription charge: a Xero payment, one deleted, and every one of a voided invoice. Caller holds the charge row. */
+export const postSubscriptionXeroReceipt = (tx: Db, context: BookingJournalContext, { chargeId, tenantId, ...payment }: XeroPaymentOnCharge) =>
+  postXeroReceipt(tx, context, subscriptionSubject(chargeId), { ...payment, eventKey: memberMoneyEventKeys.subscriptionXeroReceipt(tenantId, payment.paymentId) });
+export const reverseSubscriptionXeroReceipt = (tx: Db, context: BookingJournalContext, input: { tenantId: string; paymentId: string; chargeId: string }) =>
+  reverseDeletedPayment(tx, context, subscriptionSubject(input.chargeId), memberMoneyEventKeys.subscriptionXeroReceipt(input.tenantId, input.paymentId));
+export const reverseSubscriptionXeroReceiptsOfVoid = (tx: Db, context: BookingJournalContext, input: { chargeId: string; invoiceId: string }) =>
+  reversePaymentsOfVoid(tx, context, subscriptionSubject(input.chargeId), input.invoiceId);
 
-/** Xero says a payment was deleted: its receipt is reversed, once, and any cash the charge holds takes its place. Caller holds the charge row. */
-export async function reverseSubscriptionXeroReceipt(tx: Db, context: BookingJournalContext, input: { tenantId: string; paymentId: string; chargeId: string }): Promise<boolean> {
-  const eventKey = memberMoneyEventKeys.subscriptionXeroReceipt(input.tenantId, input.paymentId);
-  return reverseXeroReceipts(tx, context, input.chargeId, "The payment was deleted in Xero", (receipt) => receipt.eventKey === eventKey);
-}
-
-/** Xero voided the invoice, which it refuses while a payment stands on it: every payment recorded on it has been deleted. Caller holds the charge row. */
-export async function reverseSubscriptionXeroReceiptsOfVoid(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<boolean> {
-  return reverseXeroReceipts(tx, context, input.chargeId, "The payment was deleted in Xero before its invoice was voided", (receipt) => receipt.kind === "xero");
-}
+/** The same three on a joining fee (ALP-1394): `chargeId` is its row's id. Caller holds that row. */
+export const postJoiningFeeXeroReceipt = (tx: Db, context: BookingJournalContext, { chargeId, tenantId, ...payment }: XeroPaymentOnCharge) =>
+  postXeroReceipt(tx, context, joiningFeeSubject(chargeId), { ...payment, eventKey: memberMoneyEventKeys.joiningFeeXeroReceipt(tenantId, payment.paymentId) });
+export const reverseJoiningFeeXeroReceipt = (tx: Db, context: BookingJournalContext, input: { tenantId: string; paymentId: string; chargeId: string }) =>
+  reverseDeletedPayment(tx, context, joiningFeeSubject(input.chargeId), memberMoneyEventKeys.joiningFeeXeroReceipt(input.tenantId, input.paymentId));
+export const reverseJoiningFeeXeroReceiptsOfVoid = (tx: Db, context: BookingJournalContext, input: { chargeId: string; invoiceId: string }) =>
+  reversePaymentsOfVoid(tx, context, joiningFeeSubject(input.chargeId), input.invoiceId);
 
 /**
  * A charge closed as already paid owes nothing: whatever its receipts paid is
@@ -281,9 +279,9 @@ export async function reverseSubscriptionXeroReceiptsOfVoid(tx: Db, context: Boo
  */
 export async function closeSubscriptionCharge(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string }): Promise<{ heldCents: number }> {
   if (isBookingJournalInactive(context)) return { heldCents: 0 };
-  const books = await openBooks(tx, input.chargeId);
+  const books = await openBooks(tx, subscriptionSubject(input.chargeId));
   if (!books) return { heldCents: 0 };
-  for (const receipt of books.receipts) await uncollect(tx, context, input.chargeId, receipt, { origin: "APP", reason: "Charge closed as already paid", actorMemberId: input.actorMemberId });
+  for (const receipt of books.receipts) await uncollect(tx, context, books.subject, receipt, { origin: "APP", reason: "Charge closed as already paid", actorMemberId: input.actorMemberId });
   await withdrawCharge(tx, context, { ...books, collectedCents: 0 }, { reason: "Charge closed as already paid", actorMemberId: input.actorMemberId });
   return { heldCents: books.receipts.reduce((sum, receipt) => sum + receipt.amountCents, 0) };
 }
@@ -297,7 +295,7 @@ export async function closeSubscriptionCharge(tx: Db, context: BookingJournalCon
  */
 export async function clearCoveredVoidedCharge(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
-  const books = await openBooks(tx, input.chargeId);
+  const books = await openBooks(tx, subscriptionSubject(input.chargeId));
   if (!books || books.liveCents === 0 || books.receipts.length > 0) return 0;
   await withdrawCharge(tx, context, books, { reason: "Another invoice covers everyone this voided bill was for" });
   return books.liveCents;
@@ -313,8 +311,8 @@ export async function restoreClearedVoidedCharge(tx: Db, context: BookingJournal
   if (isBookingJournalInactive(context)) return 0;
   const standing = await standingOf(tx, input.chargeId);
   if (!standing?.takenOutBy) return 0;
-  await reverseForCharge(tx, context, input.chargeId, standing.takenOutBy, { origin: "APP", reason: "No other invoice covers this voided bill any more" });
-  return (await openBooks(tx, input.chargeId))?.liveCents ?? 0;
+  await reverseForCharge(tx, context, subscriptionSubject(input.chargeId), standing.takenOutBy, { origin: "APP", reason: "No other invoice covers this voided bill any more" });
+  return (await openBooks(tx, subscriptionSubject(input.chargeId)))?.liveCents ?? 0;
 }
 
 /** Why part of a charge is let off, and the one row that names it. */
@@ -339,7 +337,7 @@ export async function waiveSubscriptionCharge(tx: Db, context: BookingJournalCon
   const { eventKey, reason } = WAIVERS[input.waiver.kind](input.waiver.kind === "cancellation" ? input.waiver.participantId : input.waiver.adjustmentId);
   await lockSubscriptionCharges(tx, [input.chargeId]);
   if (await eventPosted(tx, eventKey)) return 0;
-  const books = await openBooks(tx, input.chargeId);
+  const books = await openBooks(tx, subscriptionSubject(input.chargeId));
   if (!books) return 0;
   const unpaidCents = books.liveCents - books.collectedCents;
   const reduceCents = input.cents === "unpaid" ? unpaidCents : Math.min(input.cents, unpaidCents);

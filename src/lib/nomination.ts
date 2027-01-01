@@ -1872,7 +1872,9 @@ export async function approveMemberApplication(
       joiningFee = await resolveJoiningFeeCharge(applicantMember.id, {
         store: tx, amountCents: requestedEntranceFeeDecision.amountCents || null, seasonYear, asOf: joiningFeeAsOf,
       });
-      await postJoiningFeeCharge(tx, joiningFeeJournal, { memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId });
+      joiningFee = await postJoiningFeeCharge(tx, joiningFeeJournal, {
+        memberId: applicantMember.id, fee: joiningFee, actorMemberId: adminMemberId, source: "APPROVAL", seasonYear, asOf: joiningFeeAsOf,
+      });
     }
     if (entranceFeeDecision.action === "CREATE") {
       try {
@@ -1936,6 +1938,7 @@ export async function approveMemberApplication(
       applicantKeptAuth,
       entranceFeeQueue,
       entranceFeeQueueFailed,
+      joiningFeeRefusal: joiningFee?.kind === "refused" ? joiningFee.message : null,
     };
   }).catch((error) => {
     if (isMemberParentPartnerExclusionViolation(error)) {
@@ -1997,6 +2000,7 @@ export async function approveMemberApplication(
     warnings.push("Membership subscription billing could not be queued automatically");
   }
 
+  if (approved.joiningFeeRefusal) warnings.push(approved.joiningFeeRefusal);
   // The entrance-fee outbox row is enqueued INSIDE the approval transaction
   // above (#1886, F22). Post-commit, this block only surfaces the enqueue
   // warning and kicks the outbox worker — the live Xero call — which must

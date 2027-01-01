@@ -412,6 +412,12 @@ const MEMBER_DELETE_BLOCKER_SPECS: readonly BlockerSpec[] = [
       }),
   },
   {
+    // ALP-1394: MemberJoiningFeeCharge.memberId is a RESTRICT FK too.
+    code: "joining_fee_charge",
+    label: "A joining fee is recorded for this member.",
+    query: (db, memberId) => db.memberJoiningFeeCharge.count({ where: { memberId } }),
+  },
+  {
     code: "promo_redemptions",
     label: "Promo redemptions exist.",
     query: (db, memberId) => {

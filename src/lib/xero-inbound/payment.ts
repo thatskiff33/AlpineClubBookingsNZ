@@ -1,4 +1,5 @@
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
+import { recordJoiningFeeInvoice, repairJoiningFeeOfInvoice } from "@/lib/joining-fee-invoice";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { syncAgeUpTopUpInvoiceById } from "@/lib/subscription-age-up-sync";
@@ -132,6 +133,8 @@ export async function reconcileXeroPayment(paymentId: string, resolvedYearEndMon
 
   const invoiceId = payment.invoice?.invoiceID ?? null;
   const creditNoteId = payment.creditNote?.creditNoteID ?? null;
+  // ALP-1394: before the links are read, so the payment is linked to the fee.
+  const ofJoiningFee = invoiceId !== null && await repairJoiningFeeOfInvoice(invoiceId);
   const [existingPaymentLinks, invoiceLinks, creditNoteLinks] = await Promise.all([
     findActiveXeroObjectLinks("PAYMENT", payment.paymentID),
     invoiceId
@@ -195,14 +198,22 @@ export async function reconcileXeroPayment(paymentId: string, resolvedYearEndMon
   // now. The payment carries no invoice status, so the invoice is read, and
   // only when it is a pending top-up's.
   if (invoiceId) {
-    await syncAgeUpTopUpInvoiceById(invoiceId, async () => {
+    const readInvoice = async (kind: string) => {
       const invoiceResponse = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
         operation: "getInvoice",
         resourceType: "INVOICE",
         workflow: "reconcileXeroPayment",
-        context: `reconcileXeroPayment(${paymentId}) top-up invoice ${invoiceId}`,
+        context: `reconcileXeroPayment(${paymentId}) ${kind} invoice ${invoiceId}`,
       });
-      const topUpInvoice = invoiceResponse.body.invoices?.[0];
+      return invoiceResponse.body.invoices?.[0];
+    };
+    // ALP-1394: a joining fee's payment, from a whole read of its invoice; one deleted is out of that read.
+    if (ofJoiningFee) {
+      const feeInvoice = await readInvoice("joining fee");
+      if (feeInvoice) await recordJoiningFeeInvoice({ tenantId, invoice: feeInvoice, deletedPaymentIds: isDeletedXeroPaymentStatus(payment.status) ? [paymentId] : [] });
+    }
+    await syncAgeUpTopUpInvoiceById(invoiceId, async () => {
+      const topUpInvoice = await readInvoice("top-up");
       // R07 (#4519) for a top-up, from this full read; a season charge's posts in the refresh above.
       if (topUpInvoice) await recordSubscriptionInvoicePayments({ tenantId, invoice: topUpInvoice });
       return topUpInvoice;

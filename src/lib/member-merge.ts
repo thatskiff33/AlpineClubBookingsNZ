@@ -20,7 +20,8 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
-import { isBookingJournalInactive, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { ensureJoiningFeeCharge } from "@/lib/joining-fee-invoice";
+import { isBookingJournalInactive, lockJoiningFeeCharges, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
@@ -1036,6 +1037,10 @@ export async function buildMemberMergePreview(params: {
         : "The loser's joining-fee (entrance fee) invoice link will be re-pointed to the master to preserve paid-fee evidence.",
     );
   }
+  const charged = await db.memberJoiningFeeCharge.findMany({ where: { memberId: { in: [masterId, loserId] }, chargedCents: { not: null } }, select: { memberId: true } });
+  if (new Set(charged.map((fee) => fee.memberId)).size > 1) {
+    warnings.push("Both members have a joining fee recorded; the master will have both, and neither can be invoiced again from the app.");
+  }
   warnings.push("The loser will be signed out on their next request.");
 
   const core: MemberMergePreviewCore = {
@@ -1682,6 +1687,9 @@ export async function executeMemberMerge(params: {
     // merge re-points charges after it holds those rows, so without this the two
     // would wait for each other.
     await lockSubscriptionChargesOfMembers(tx, [masterId, loserId]);
+    // ALP-1394: the joining fees' rows next, held as the charges are, before any `Member` row.
+    const joiningFees = await tx.memberJoiningFeeCharge.findMany({ where: { memberId: { in: [masterId, loserId] } }, select: { id: true } });
+    await lockJoiningFeeCharges(tx, joiningFees.map((fee) => fee.id));
 
     const [masterFull, loserFull] = await Promise.all([
       tx.member.findUnique({ where: { id: masterId } }),
@@ -1760,6 +1768,11 @@ export async function executeMemberMerge(params: {
         "preview_drift",
       );
     }
+
+    // ALP-1394 (`INV-MONEY-063`): a fee an earlier release left without its row, or its invoice off the row, is put
+    // right while each still names its own member: the moves below carry the row, and the teardown can turn the link off.
+    await ensureJoiningFeeCharge(tx, masterId);
+    await ensureJoiningFeeCharge(tx, loserId);
 
     // Collect a bounded moved-id sample BEFORE mutating.
     const movedIdSample = await collectMovedIdSample(tx, masterId, loserId);
