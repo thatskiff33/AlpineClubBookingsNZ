@@ -54,6 +54,11 @@ vi.mock("next/link", () => ({
   }) => <a href={href}>{children}</a>,
 }));
 
+// The real list, in a module a test can watch.
+vi.mock("@/app/(authenticated)/bookings/_components/my-bookings-list", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/app/(authenticated)/bookings/_components/my-bookings-list")),
+}));
+
 // Stub the Radix Select so no pointer/portal machinery runs under static render.
 vi.mock("@/components/ui/select", () => ({
   Select: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -63,6 +68,7 @@ vi.mock("@/components/ui/select", () => ({
   SelectValue: () => <span />,
 }));
 
+import * as myBookingsList from "@/app/(authenticated)/bookings/_components/my-bookings-list";
 import MyBookingsPage from "@/app/(authenticated)/bookings/page";
 import { reconcileStoredBookingMoney } from "@/lib/booking-money-reconciliation-store";
 import { prisma } from "@/lib/prisma";
@@ -186,6 +192,38 @@ describe("MyBookingsPage split-child nesting discriminator (#1975/#796)", () => 
     const html = await renderPage();
     expect(html).not.toContain('role="group"');
     expect(html).toContain("Provisional non-member guests");
+  });
+
+  // ALP-1372: an organiser who is a guest on a joiner's booking can see it here.
+  // It links to theirs, but it is not their own non-member guests.
+  it("does not tell an organiser their booking includes a joiner's guests (ALP-1372)", async () => {
+    vi.mocked(prisma.booking.findMany).mockResolvedValue([
+      booking({ id: "O" }),
+      booking({ id: "J", memberId: "joiner-X", parentBookingId: "O", hasNonMembers: true, groupBookingJoin: { id: "gj-1" }, status: "PENDING" }),
+    ] as never);
+
+    const html = await renderPage();
+    expect(html).toContain("You are listed as a guest on this booking");
+    expect(html).not.toContain("Includes linked provisional non-member guests");
+  });
+
+  // ALP-1372: both labels show when only one half is in view, so the page's answer
+  // is read straight from the list it hands over.
+  it.each([
+    ["PENDING", "linked-parent", "provisional-child"],
+    ["PAID", null, "split-child"],
+    ["CANCELLED", null, "split-child"],
+  ])("labels the halves of a split whose guests are %s (ALP-1372)", async (status, parentLabel, childLabel) => {
+    vi.mocked(prisma.booking.findMany).mockResolvedValue([
+      booking({ id: "P" }),
+      booking({ id: "C", parentBookingId: "P", hasNonMembers: true, status }),
+    ] as never);
+
+    const list = vi.spyOn(myBookingsList, "MyBookingsList");
+    const html = await renderPage();
+    expect(list.mock.calls[0]![0].bookings.map((item) => item.linkLabel)).toEqual([parentLabel, childLabel]);
+    // Whatever its status, the guests' half stays nested in its member booking.
+    expect(html).toContain('role="group"');
   });
 
   // #2002: the guest-linked label (viewer is a guest on someone else's booking)

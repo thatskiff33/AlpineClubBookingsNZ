@@ -626,7 +626,8 @@ cent: `NOTHING_CAPTURED` (a booking not paid whose payment is not captured);
 `CREDIT_MIRROR_XERO_CAP`; the refunded residual's `REFUND_MIRROR_HAND_BACK`,
 `_CREDIT_ALLOCATION`, `_FAILED_REFUND` (only where the refund's own line was
 posted and reversed) and `_LEGACY_SEED` (only what no credit or hand-back
-row explains: an allocation onto a backfilled transaction is counted once),
+row explains, a V3 hand-back included: an allocation onto a backfilled
+transaction is counted once),
 and `V3_LEGACY_HAND_BACK` (a completed late-capture hand-back on a deleted
 booking's card payment, `isLateCaptureHandBackTask`: the typed kind, or a row
 from before `kind` existed whose stored reason is one of the four frozen

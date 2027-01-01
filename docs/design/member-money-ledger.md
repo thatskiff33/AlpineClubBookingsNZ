@@ -1619,18 +1619,30 @@ payment. A payment the group's receipt already names is not recorded this way
 either, even after it was refunded in full and the settlement moved to another card
 payment.
 
-**A settlement paid more than once (ALP-1367).** When every joiner's money has gone
-back, the group stays open, so a new joiner can be paid for by a second card payment
-on the same settlement. Each payment has its own receipt, once. The first keeps
-`group-receipt:<settlement>`; a later card payment posts
-`group-receipt:<settlement>:stripe:<intent>`. No stored key changes. A payment counts
-as recorded when any of the settlement's receipts names it, reversed or not. A later
-payment posts only when every earlier receipt proves it was for another one. Refunds,
-hand-backs, fees and the group census all use the receipt of the payment that paid
-for that joiner. A bank payment after a card one has no key of its own yet, so it posts
-no receipt and the group census lists it (ALP-1418). A second bank payment after a first
-would post none either, but no way to reach one was found: after both hand-backs the app
-answers `already_settled`.
+**A settlement paid more than once (ALP-1367, ALP-1418).** When a card payment has gone
+back to every joiner, the group stays open, so a new joiner can be paid for by a second
+payment on the same settlement, by card or by bank transfer. Each payment has its own
+receipt, once:
+
+- the first, whatever paid it, keeps `group-receipt:<settlement>`;
+- a later card payment posts `group-receipt:<settlement>:stripe:<intent>`;
+- a later bank payment posts `group-receipt:<settlement>:xero:<invoice>`, named by the
+  Xero invoice it paid.
+
+No stored key changes. A payment counts as recorded when any of the settlement's receipts
+names it, reversed or not. What a receipt is of comes from its own cash line: the Stripe
+intent, or the Xero invoice. A later payment posts only when every earlier receipt proves
+it was for another one. Bank cash that names no invoice proves it was no card payment, but
+may be any bank payment. Refunds, hand-backs, fees and the group census all use the receipt
+of the payment that paid for that joiner. A payment the provider gives no date for is dated
+when it settles, whichever key it takes, never by the settlement's paid date, which is then
+empty or an earlier payment's.
+
+An invoice voided and raised again has no receipt until one is paid, and then only for the
+one paid. Nothing follows a bank payment today: a hand-back leaves the settlement paid, so
+the app answers `already_settled` to a card or a second bank transfer. The rule covers both
+orders all the same. A later bank payment settled before ALP-1418 has no receipt; the group
+census lists it and M9 posts it under these keys.
 
 Until Stripe answers, and again if the refund later fails, report v3 rightly lists
 the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
@@ -1841,12 +1853,17 @@ Owner decisions on #4519: a new bill for a season whose unpaid invoice was voide
 replaces the old debt (10 Nov 2026); M7 ships whole (18 Nov 2026); and, on
 31 Dec 2026, subscriptions bill in the app only while Xero is off, cash on a
 charge closed as already paid stays held for the member, and a part reduction is
-split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
+split in proportion; and a voided bill's debt clears while another live or paid
+invoice covers everyone on it (ALP-1396). The rules are `INV-MONEY-060`,
+`INV-MONEY-061` and `INV-MONEY-062`.
 
 - **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
   id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live
   hand payment, plus its top-up where a payment beside it was deleted. R20 is named by the cancellation participant or the age-up
   adjustment.
+- **Clear and return.** A covered voided bill's R18 is reversed exactly, and a return
+  reverses that reversal, so the number of journals in the chain says whether the
+  charge stands. A bill partly let off is withdrawn instead, under a chained key.
 - **Receipt and collection are separate events.** A close can then let go of the
   cash without reversing it, and an unmark can still reverse it later.
 - **Reductions.** R20 takes whole components out and charges what is left back

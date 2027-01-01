@@ -568,7 +568,8 @@ const censusOf = async (chargeIds: string[]) => {
     if (action === "void") {
       await sync.releaseVoidedSubscriptionInvoice({ memberId: b, subscriptionId: bRow, seasonYear: SEASON, voidedInvoiceId: invoiceId });
     } else {
-      const { excludeOtherSubscriptionInvoice, OTHER_SUBSCRIPTION_INVOICE_ROLE } = await import("@/lib/subscription-other-live-invoice");
+      const { excludeOtherSubscriptionInvoice } = await import("@/lib/subscription-other-live-invoice");
+      const { OTHER_SUBSCRIPTION_INVOICE_ROLE } = await import("@/lib/subscription-cover-facts");
       const link = await db.xeroObjectLink.create({ data: { localId: bRow, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: OTHER_SUBSCRIPTION_INVOICE_ROLE } });
       try {
         expect(await excludeOtherSubscriptionInvoice({ memberId: b, seasonYear: SEASON, invoiceId }, officer)).toBe(true);

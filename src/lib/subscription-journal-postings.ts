@@ -9,6 +9,7 @@ import {
 } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { isChargeClosedAsAlreadyPaid } from "@/lib/subscription-charge-already-paid";
+import { closePartCoveredTasks } from "@/lib/subscription-part-covered-task";
 
 /*
  * #4519 (Ledger M7; `INV-MONEY-060`, `INV-MONEY-061`): what each subscription
@@ -66,6 +67,8 @@ export async function postConfirmedSubscriptionCharge(tx: Tx, journal: BookingJo
     facts: { ...frozen, chargeId: id, coveredSubscriptionIds: input.coveredSubscriptionIds },
     createdAt, voidedChargeIds: voided.map((charge) => charge.id), actorMemberId: input.actorMemberId,
   });
+  // ALP-1396: an officer asked to bill the rest of a family has.
+  await closePartCoveredTasks(tx, voided.map((charge) => charge.id), "a new bill replaced this one.");
 }
 
 /**

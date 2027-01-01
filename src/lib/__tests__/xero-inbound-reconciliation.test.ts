@@ -110,6 +110,7 @@ const mocks = vi.hoisted(() => ({
   // #2109 FIX-3: the inbound reconciler now gates the "looks like a
   // subscription" decision on a STRONG match via hasStrongSubscriptionInvoiceMatch.
   hasStrongSubscriptionInvoiceMatch: vi.fn(),
+  settleVoidedBills: vi.fn(async (_invoiceId: string) => undefined),
   buildSubscriptionInvoiceMatchOptions: vi.fn(),
   getAccountMapping: vi.fn(),
   lodgeFindFirst: vi.fn(),
@@ -499,6 +500,17 @@ vi.mock("@/lib/xero-membership-sync", async (importOriginal) => {
     ...actual,
     checkMembershipStatus: mocks.checkMembershipStatus,
     refreshAllMembershipStatuses: mocks.refreshAllMembershipStatuses,
+  };
+});
+
+// ALP-1396: what it decides is proved in its own suite; here, that it is asked, and when.
+vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOnInvoice: mocks.settleVoidedBills }));
+
+vi.mock("@/lib/xero-subscription-invoice-match", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/xero-subscription-invoice-match");
+
+  return {
+    ...actual,
     // #2109 FIX-3: the inbound reconciler resolves match options then gates on a
     // STRONG match. Both are mocked; the default (set in beforeEach) mirrors the
     // legacy account-203 / text detection, and the FIX-3 tests swap in the REAL
@@ -1192,6 +1204,11 @@ describe("processStoredXeroInboundEvents", () => {
         xeroInvoiceNumber: "INV-001",
       },
     });
+    // ALP-1396: last, so it reads the links and season rows this event left.
+    expect(mocks.settleVoidedBills).toHaveBeenCalledExactlyOnceWith("inv_1");
+    for (const earlier of [mocks.checkMembershipStatus, mocks.upsertXeroObjectLink]) {
+      expect(mocks.settleVoidedBills.mock.invocationCallOrder[0]).toBeGreaterThan(earlier.mock.invocationCallOrder.at(-1)!);
+    }
     expect(mocks.checkMembershipStatus).toHaveBeenCalledWith("mem_1", 2026, { yearEndMonth: 3 });
     expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1337,7 +1354,7 @@ describe("processStoredXeroInboundEvents", () => {
   // audit rows and triggers no per-member checkMembershipStatus refresh. Uses
   // the REAL hasStrongSubscriptionInvoiceMatch with union options.
   it("does not treat a union-only inbound invoice as a subscription (no audit rows, no member refresh)", async () => {
-    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-membership-sync")) as typeof import("@/lib/xero-membership-sync");
+    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-subscription-invoice-match")) as typeof import("@/lib/xero-subscription-invoice-match");
     mocks.hasStrongSubscriptionInvoiceMatch.mockImplementation(
       hasStrongSubscriptionInvoiceMatch,
     );
@@ -1406,7 +1423,7 @@ describe("processStoredXeroInboundEvents", () => {
   // #2109 FIX-3: an account-203 invoice IS a strong match, so it still writes the
   // SUBSCRIPTION_INVOICE audit link and refreshes the member as before.
   it("still treats an account-203 inbound invoice as a subscription (links + member refresh)", async () => {
-    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-membership-sync")) as typeof import("@/lib/xero-membership-sync");
+    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-subscription-invoice-match")) as typeof import("@/lib/xero-subscription-invoice-match");
     mocks.hasStrongSubscriptionInvoiceMatch.mockImplementation(
       hasStrongSubscriptionInvoiceMatch,
     );

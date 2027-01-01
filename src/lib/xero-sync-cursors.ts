@@ -9,8 +9,12 @@
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { asRecord } from "./xero-json";
 
 export const DEFAULT_XERO_SYNC_SCOPE = "default";
+
+/** A season's voided bills still to ask Xero about today, by charge id: how often each has been looked at, and which invoices went unanswered (ALP-1396). */
+export type VoidedBillsToAskAgain = Readonly<Record<string, { asked: number; invoiceIds: readonly string[] }>>;
 
 export interface XeroSyncCursorMetadata {
   retryMemberIds?: string[];
@@ -22,6 +26,10 @@ export interface XeroSyncCursorMetadata {
   membershipCount?: number;
   windowStart?: string;
   windowEnd?: string;
+  /** The last club day a membership refresh looked at every voided bill of the season (ALP-1396). */
+  voidedBillsSettledOn?: string;
+  /** Those of that day's bills Xero did not answer for, which the day's next refresh asks about again. */
+  voidedBillsToAskAgain?: VoidedBillsToAskAgain;
 }
 
 export function toPrismaJson(
@@ -120,7 +128,18 @@ export function getXeroSyncCursorMetadata(
       typeof value.windowStart === "string" ? value.windowStart : undefined,
     windowEnd:
       typeof value.windowEnd === "string" ? value.windowEnd : undefined,
+    voidedBillsSettledOn:
+      typeof value.voidedBillsSettledOn === "string" ? value.voidedBillsSettledOn : undefined,
+    voidedBillsToAskAgain: readVoidedBillsToAskAgain(value.voidedBillsToAskAgain),
   };
+}
+
+function readVoidedBillsToAskAgain(value: unknown): VoidedBillsToAskAgain {
+  const bills = Object.entries(asRecord(value) ?? {}).flatMap(([chargeId, bill]) => {
+    const { asked, invoiceIds } = asRecord(bill) ?? {};
+    return typeof asked === "number" && Array.isArray(invoiceIds) ? [[chargeId, { asked, invoiceIds: invoiceIds.filter((id): id is string => typeof id === "string") }] as const] : [];
+  });
+  return Object.fromEntries(bills);
 }
 
 /**

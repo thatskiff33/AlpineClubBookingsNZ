@@ -3656,9 +3656,20 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
   (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
     -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
     -> own invoice voided -> active other link still stops a replacement bill for the member
+       (before it releases a void, the check looks once for a live invoice raised by hand on the member's contact, then releases and puts the row on it in one transaction; a listing or a link that fails releases nothing)
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a VOIDED charge, all claims released, no payment, not replaced -> every member it covered read in Xero as holding
+  another live or paid season invoice -> its debt leaves the money journal; the charge stays VOIDED (INV-MONEY-062)
+    -> one of them no longer covered (that invoice voided, credited in full or excluded), or marked paid by hand -> the
+       debt returns, once; Xero unreadable -> no change
+    -> only some of a family covered, and one still a member is not -> still owed; the season's daily look writes one REVIEW
+       operation VOIDED_FAMILY_BILL_PART_COVERED per charge, ever
+      -> debt cleared, or any of them billed again -> closed by the app; opened again if the debt returns part covered
+      -> the one left out marked paid by hand or gone, or nobody covered any more -> closed by the season's look; opened again the same way
+      -> officer resolves it -> terminal, never opened or closed by the app
+    -> billed again -> replaced (INV-MONEY-060); never cleared or returned after that
   a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
   an invoice recorded for another purpose, such as a joining fee -> no other link or task
   a membership check that began before that save and links the other invoice after it -> the next check follows the
@@ -7232,6 +7243,23 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        nothing is raised. While the row still waits for another
                        answer, the row itself owes that difference and its
                        words say so; INV-PAY-190)
+(none) -> DEAD        (ALP-1286, a hand-made refund a "Paid another way" close
+                       had counted on (countedAtClose, or by its amount where
+                       the close named none) failing later: what the bank left
+                       to it is owed again once, on the same
+                       card_refund_failed_later_<refund>, born dead, whether or
+                       not an officer has said what it was for. With it goes
+                       what an officer's answer names, each debt once. Off it
+                       comes what pays that part now: a refund an officer named
+                       the row for, or the app's own recorded since the close.
+                       No row at $0.00. Where the app's own is first recorded
+                       after this row is raised, the row stays, for a check, and
+                       that one failing too raises no second. How much: the
+                       closed row's cents less the bank's, the refunds that
+                       still pay it and the rows raised for it
+                       (shortSinceBankClose), as two equal parts cannot be told
+                       apart. The app's own late refund failing owes by that
+                       sum too (shortOnceFailed); INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after
@@ -7400,7 +7428,8 @@ that debt to was: the close's bank transfer may
 already have paid it, so an officer checks it. A refund naming no booking of
 the payment (made in the Stripe dashboard, or a legacy group refund) is taken
 out of the refunded total, alerted with its Stripe id and audited, never
-re-sent. Two ways
+re-sent, unless an answer or a bank close had counted on it (`INV-PAY-190`): that
+is owed on a dead row of its own. Two ways
 in: the `refund.failed` webhook (and `refund.updated` / `charge.refund.updated`
 where subscribed), and the payments cron, which reads each card refund still
 recorded `pending` back from Stripe, least recently read first. The officers

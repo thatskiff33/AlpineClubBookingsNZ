@@ -31,7 +31,7 @@ import {
   getNonSubscriptionFeeItemCodes,
   getSubscriptionItemCodes,
 } from "@/lib/xero-mappings";
-import { buildSubscriptionInvoiceMatchOptions } from "@/lib/xero-membership-sync";
+import { buildSubscriptionInvoiceMatchOptions } from "@/lib/xero-subscription-invoice-match";
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -31,6 +31,7 @@ function child(overrides: Partial<NonMemberGuestChild> = {}): NonMemberGuestChil
   return {
     id: "child-1",
     status: "PENDING" as BookingStatus,
+    isProvisional: (overrides.status ?? "PENDING") === "PENDING",
     guestCount: 2,
     finalPriceCents: 9000,
     moneyReconciliation: {
@@ -248,6 +249,26 @@ describe("NonMemberGuestsSection (#1975 parent detail section)", () => {
     expect(
       screen.queryByText(/no longer active/),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the only guests are paid for", ["PAID"], false],
+    ["an officer views them", ["PAID"], true],
+    ["some are paid for and some are waiting", ["PENDING", "PAID"], false],
+  ])("does not say no beds are reserved when %s (ALP-1372)", (_, statuses, nonOwnerAdminViewer) => {
+    render(
+      <NonMemberGuestsSection
+        money={money}
+        guests={statuses.map((status) => child({ id: status, status: status as BookingStatus }))}
+        nonOwnerAdminViewer={nonOwnerAdminViewer}
+      />,
+    );
+    expect(screen.queryByText(/No beds are reserved/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/held in a linked provisional booking/)).not.toBeInTheDocument();
+    expect(screen.getByText(/in a linked booking of its own/)).toBeInTheDocument();
+    expect(screen.getByText("View guest booking")).toBeInTheDocument();
+    // A guest who is still waiting keeps the word on their own row.
+    expect(screen.queryAllByText("View provisional guest booking")).toHaveLength(statuses.includes("PENDING") ? 1 : 0);
   });
 
   it("uses the singular noun for a single guest", () => {

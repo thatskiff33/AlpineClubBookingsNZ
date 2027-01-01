@@ -202,6 +202,11 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
       expect(answer([S, R2], [X70], "R2", { bankCloses })).toEqual(refused); // the row keeps no plan
     });
 
+    it("MUTATION: though the app's own refund of that part has landed since the close, which the refund had paid by then (ALP-1286)", () => {
+      const late = refund("re_l", 7_000, 30);
+      for (const over of [{ countedAtClose: "re_x", madeRefundId: "re_l" }, { countedAtClose: "re_x" }]) expect(answer([closed(over), other], [X70, late], "R2", { bankCloses })).toEqual(refused);
+    });
+
     it("MUTATION: whatever an Undo left: the question on the refund does not free it", () => {
       const undone = { ...asked("re_x"), source: "undo" } as Answer;
       expect(answer([closed({ countedAtClose: "re_x" }), other], [X70], "R2", { bankCloses, answers: [undone] })).toEqual(refused);

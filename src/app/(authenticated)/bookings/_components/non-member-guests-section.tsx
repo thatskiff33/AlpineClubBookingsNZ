@@ -15,6 +15,8 @@ import { formatStayDate } from "@/lib/club-time";
 export interface NonMemberGuestChild {
   id: string;
   status: BookingStatus;
+  /** Still unpaid, so it holds no beds (`isSplitGuestChild`, ALP-1372). */
+  isProvisional: boolean;
   guestCount: number;
   finalPriceCents: number;
   /**
@@ -49,10 +51,13 @@ export function NonMemberGuestsSection({
   // #1975: the intro must stay truthful per state. When every child is
   // CANCELLED/BUMPED the provisional booking is no longer holding anything, so
   // the "held ... until confirmed and paid" copy would actively misinform. Any
-  // child that is not cancelled/bumped counts as live and keeps the held copy.
-  const anyLive = guests.some(
+  // child that is not cancelled/bumped counts as live. ALP-1372: the held copy
+  // also needs every live child to be provisional; once one is paid for, the page's
+  // "held provisionally" banner counts any that are still waiting.
+  const live = guests.filter(
     (child) => child.status !== "CANCELLED" && child.status !== "BUMPED",
   );
+  const party = nonOwnerAdminViewer ? "this party" : "your party";
 
   return (
     <Card className="border-info-6">
@@ -65,10 +70,10 @@ export function NonMemberGuestsSection({
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-info-11">
-          {anyLive
-            ? nonOwnerAdminViewer
-              ? "The non-member portion of this party is held in a linked provisional booking. No beds are reserved for these guests until they are confirmed and paid for closer to the stay."
-              : "The non-member portion of your party is held in a linked provisional booking. No beds are reserved for these guests until they are confirmed and paid for closer to your stay."
+          {live.length > 0
+            ? live.every((child) => child.isProvisional)
+              ? `The non-member portion of ${party} is held in a linked provisional booking. No beds are reserved for these guests until they are confirmed and paid for closer to ${nonOwnerAdminViewer ? "the" : "your"} stay.`
+              : `The non-member portion of ${party} is in a linked booking of its own. Its status is shown below.`
             : nonOwnerAdminViewer
               ? "The linked provisional booking for the member's non-member guests is no longer active."
               : "The linked provisional booking for your non-member guests is no longer active."}
@@ -103,7 +108,7 @@ export function NonMemberGuestsSection({
                       </p>
                     ) : null}
                     <p className="text-xs font-medium text-info-11 underline">
-                      View provisional guest booking
+                      {child.isProvisional ? "View provisional guest booking" : "View guest booking"}
                     </p>
                   </div>
                   <Badge

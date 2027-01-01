@@ -55,9 +55,11 @@ export interface MyBookingItem {
    */
   moneyReconciliation: BookingMoneyReconciliationView;
   status: BookingStatus;
-  // Split-booking (#738) labelling, pre-computed on the server.
-  linkLabel: "linked-parent" | "provisional-child" | "guest-linked" | null;
-  // #1975: the provisional child's parent booking id, so the list can nest the
+  // Split-booking (#738) labelling, pre-computed on the server. A
+  // "provisional-child" is unpaid; once paid for, confirmed or cancelled it is a
+  // "split-child" (ALP-1372).
+  linkLabel: "linked-parent" | "provisional-child" | "split-child" | "guest-linked" | null;
+  // #1975: the split child's parent booking id, so the list can nest the
   // child as a sub-row inside the parent's card. Null for parents/standalone.
   parentBookingId: string | null;
 }
@@ -75,7 +77,7 @@ function formatDate(value: string, format: ClubDateFormat) {
   return formatClubWeekdayDate(calendarDateOfSerialisedDbDate(value), format);
 }
 
-// #1975: the pre-#1975 inline link labels. When a provisional child is nested
+// #1975: the pre-#1975 inline link labels. When a split child is nested
 // inside its parent's card the "· linked to your member booking" child label
 // and the parent's "Includes linked provisional non-member guests" label are
 // both redundant (the visual nesting says it), so they are suppressed there and
@@ -86,6 +88,13 @@ function LinkLabelText({ linkLabel }: { linkLabel: MyBookingItem["linkLabel"] })
     return (
       <p className="text-xs text-info-11">
         Provisional non-member guests · linked to your member booking
+      </p>
+    );
+  }
+  if (linkLabel === "split-child") {
+    return (
+      <p className="text-xs text-info-11">
+        Non-member guests · linked to your member booking
       </p>
     );
   }
@@ -195,14 +204,14 @@ export function MyBookingsList({ bookings }: { bookings: MyBookingItem[] }) {
     });
   }, [bookings, statusFilter, sortDir]);
 
-  // #1975: nest each provisional child under its parent's card. A child nests
+  // #1975: nest each split child, whatever its status, under its parent's card. A child nests
   // only when its parent survives the current filter/sort and is visible; if
   // the parent is filtered or paged out of the visible set, the child falls
   // back to its own top-level row so it never disappears.
   const { topLevel, childrenByParent } = useMemo(() => {
     const visibleIds = new Set(visibleBookings.map((b) => b.id));
     const isNestedChild = (b: MyBookingItem) =>
-      b.linkLabel === "provisional-child" &&
+      (b.linkLabel === "provisional-child" || b.linkLabel === "split-child") &&
       b.parentBookingId !== null &&
       visibleIds.has(b.parentBookingId);
 
