@@ -66,11 +66,13 @@ describe("the dismiss dialog (manual-refund-task-dismiss-reasons)", () => {
   // #5740: an approved appeal's declined refund is cancelled, so its choice and button never say the club keeps it.
   // MUTATION: wording either by its reason alone fails the appeal row.
   it.each([
-    [true, "The member declined it", "Record as declined", "It is not recorded as booking income."],
-    [false, "The member declined it, so the club keeps it", "The club keeps it", "the club keeps the money as booking income."],
-  ] as const)("words the declined choice for an appeal's refund (%s) and any other", async (refundRequestHandBack, label, confirm, says) => {
+    [{ refundRequestHandBack: true }, "The member declined it", "Record as declined", "It is not recorded as booking income."],
+    // ALP-1230: one the app held, which the club owed.
+    [{ refundRequestHandBack: true, heldRefundHandBack: true }, "The member declined it, so the club keeps it", "The club keeps it", "the club keeps the money as booking income."],
+    [{ refundRequestHandBack: false }, "The member declined it, so the club keeps it", "The club keeps it", "the club keeps the money as booking income."],
+  ] as const)("words the declined choice for an appeal's refund (%s) and any other", async (kind, label, confirm, says) => {
     const fetchMock = stubWrite(() => Response.json({ message: "ok" }));
-    render(<ManualRefundTaskDismissReasons task={{ ...MEMBER, dismissReasons: ["club-keeps", "not-now"], refundRequestHandBack }} canEdit onDone={vi.fn()} />);
+    render(<ManualRefundTaskDismissReasons task={{ ...MEMBER, dismissReasons: ["club-keeps", "not-now"], ...kind }} canEdit onDone={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(await screen.findByText(label)).toBeInTheDocument();
     expect(screen.getByText((text) => text.includes(says))).toBeInTheDocument();

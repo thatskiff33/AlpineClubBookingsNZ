@@ -1,3 +1,4 @@
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
@@ -1057,6 +1058,9 @@ async function runConsentAfterCommitSteps(
       logger.error({ err, bookingId, guestId }, "Failed to queue Xero settlement for a member-guest consent removal");
     }
   }
+
+  // ALP-1230: after the Xero step, and not awaited, for the same reason. Never throws.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) void tellOfficersOfHeldEditRefund(outcome.removal, format);
 
   await notifyMemberGuestConsentOutcome({
     format,

@@ -101,6 +101,8 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { LINKED_MOVE_CHANGE_FEE_WAIVED_REASON } from "@/lib/linked-move-change-fee-waived-reason";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
 import { prisma } from "@/lib/prisma";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET, type PrismaTransactionClient, withOptionalTransaction } from "@/lib/db-transaction";
@@ -172,22 +174,6 @@ import {
 } from "@/lib/booking-finished-stay-correction";
 import { batchModificationResultFacts, unpaidAskResultFacts, type BatchModificationSettlementFacts, type BatchModificationTransactionResult, type ModifiedBooking } from "@/lib/booking-batch-modification-transaction-result";
 
-/**
- * WHY a change fee on this booking was waived, as it is stored (#3232 D2).
- *
- * ONE HOME, because it is written twice — onto the `BookingModification` row and
- * onto the audit row — and read by a treasurer reconciling change-fee income
- * against the club's setting. Two string literals that must agree is exactly the
- * shape `INV-SSOT-001` is about: the pair that drifted would be the pair a query
- * for waived fees silently under-counts.
- *
- * There is only ever one reason today, and the constant is named for the value
- * rather than for "the reason" so a second one can be added beside it rather than
- * by changing what this one means.
- */
-export const LINKED_MOVE_CHANGE_FEE_WAIVED_REASON =
-  "LINKED_MOVE_SUPERVISION_RULE" as const;
-
 export type BatchModificationResponse = BatchModificationSettlementFacts & {
   booking: ModifiedBooking;
   quotedFigures: EditQuotedFigures;
@@ -203,6 +189,7 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
   accountCreditAmountCents: number;
   /** #3809: applied credit the reduction gave back, as account credit. */
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; // ALP-1230
   /** F20 (#1887): an UNPAID booking's applied credit above its new worth, returned to the balance. */
   refundedExcessCreditCents: number;
   additionalAmountCents: number;
@@ -2020,6 +2007,7 @@ export async function modifyBookingBatch({
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
       xeroRefundAmountCents: payments.xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents, refundCheckRaised: payments.refundCheck !== null,
       ownCardRefund,
       refundedExcessCreditCents: lifecycle.refundedExcessCreditCents,
       organiserChildRefund: payments.organiserChildRefund,
@@ -2346,6 +2334,8 @@ async function dispatchBatchPostTransactionSideEffects({
   // it, best-effort — an email failure must never affect the completed edit.
   alertBlockedForReview(bookingId, result);
 
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
+
   // #2266: a credit-election-only edit changes nothing about the stay, so no
   // change-notification email — same silence as an identity-only name fix.
   if (result.identityOnlyModification || result.creditElectionOnlyModification) {
@@ -2388,6 +2378,7 @@ async function dispatchBatchPostTransactionSideEffects({
     refundAmountCents: result.refundAmountCents,
     accountCreditAmountCents: result.accountCreditAmountCents,
     appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+    heldForCheckCents: result.heldForCheckCents,
     // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
     ...additionalAskEmailTerms(result, additionalMint),
     billedToOrganiserCents: result.billedToOrganiserCents, // #4299

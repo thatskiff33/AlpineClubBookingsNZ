@@ -23,6 +23,8 @@ export interface CancelBookingResult {
   /** #4084: a refund to the member's own card, made or not yet (`refundMethod` stays "card"), for the confirmation screen.
    * #4097: `amountCents` is what the card refund carries; of the rest, `byHandCents` the club refunds by bank transfer and `toCheckCents` it checks first. */
   ownCardRefund?: { method: OwnCardRefundMethod; amountCents: number; byHandCents?: number; toCheckCents?: number };
+  /** ALP-1230 (`INV-PAY-196`): the part on hold while the club checks whether it has already been refunded (`heldRefundSentence`). */
+  heldForCheckCents?: number;
   message: string;
 }
 

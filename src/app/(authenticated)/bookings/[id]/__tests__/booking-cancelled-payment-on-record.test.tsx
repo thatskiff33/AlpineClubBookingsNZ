@@ -28,6 +28,7 @@ vi.mock("@/lib/prisma", async () => ({
     auditLog: { findMany: mocks.auditLogs },
     bookingEvent: { findMany: mocks.bookingEvents },
     memberCredit: { aggregate: mocks.creditAggregate },
+    refundRequest: { findFirst: vi.fn().mockResolvedValue(null) },
     manualRefundTask: {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),

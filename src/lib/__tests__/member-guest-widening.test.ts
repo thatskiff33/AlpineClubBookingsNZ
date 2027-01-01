@@ -1030,6 +1030,8 @@ describe("consent columns have exactly one writer", () => {
       "reads each waiting guest's consent for the notes on a waiting booking, and answers none of it",
     "src/lib/waitlist-offer-blocked.ts":
       "the notes on a waiting booking hand each guest's stored consent to the rule the offer pass asks",
+    "src/lib/waitlist-refusal-notices.ts":
+      "the waiting member's email hands each guest's stored consent to the same rule, and writes none of it",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
     "src/app/api/promo-codes/validate/route.ts":

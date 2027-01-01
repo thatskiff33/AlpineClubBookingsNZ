@@ -45,16 +45,19 @@ by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 
 ### Bank transfer alerts not delivered
 
-This critical Finance item means one of two emails about a bank transfer failed
-three times: *Bank transfer amount needs checking*, or *Money on a cancelled
-booking's invoice* (ALP-1131). The existing Xero inbound job retries unsent
+This critical Finance item means one of three emails about a bank transfer failed
+three times: *Bank transfer amount needs checking*, *Money on a cancelled
+booking's invoice* (ALP-1131), or *Bank transfer refund to check* (ALP-1230). The existing Xero inbound job retries unsent
 markers older than ten minutes, using the same claim as invoice deliveries. After
 three failed sends it stops emailing; the item remains visible in Stuck States.
 Each row under the signal names the booking and its owner (#4959): open the
 booking, check the amount against Xero, and read its staff timeline for the
 marker. The timeline gives the amount to check and the invoice, not everything the
 email said, so for a cancelled booking check everything its invoice shows in Xero
-and return by hand what arrived after the cancellation. **Open** goes to Payments. No payment amount
+and return by hand what arrived after the cancellation. **Open** goes to Payments. A refund
+on hold is not there: answer it on
+[Refunds & Credits](refund-requests.md#answer-a-refund-on-hold). One whose refund
+task says **CHECK FIRST** is on Payments. No payment amount
 or booking status is changed by the retry (#4446).
 
 ### Close a card refund Stripe gave up on

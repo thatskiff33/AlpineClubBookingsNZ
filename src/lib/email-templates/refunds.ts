@@ -116,6 +116,29 @@ export function refundRequestDeclinedTemplate(data: {
 }
 
 /**
+ * ALP-1230 (`INV-PAY-196`): an officer has answered a refund the app put on hold.
+ * One template for both answers, unlike the appeal's two: its whole sentence is
+ * composed (`heldRefundAnsweredSentence`), so no body can say the other one. It
+ * is never called an appeal: the member asked for nothing.
+ */
+export function heldRefundAnsweredTemplate(data: {
+  firstName: string;
+  answerSentence: string;
+  stillOwed: boolean;
+  adminNotes: string | null;
+  checkIn: Date;
+  checkOut: Date;
+}): string {
+  return refundRequestOutcomeLayout({
+    firstName: data.firstName,
+    headingText: "Your Refund on Hold",
+    outcomeSentence: "Part of the refund for your booking (" + emailCalendarDay(data.checkIn) + " - " + emailCalendarDay(data.checkOut) + ") was on hold. " + data.answerSentence,
+    outcomeTone: data.stillOwed ? "success" : "warning",
+    adminNotes: data.adminNotes,
+  });
+}
+
+/**
  * #3340 — a payment the member made against a charge a later booking edit had
  * already replaced was captured and has been refunded in full.
  *

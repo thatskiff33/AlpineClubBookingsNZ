@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   cardDebtPaymentFindUnique: vi.fn(),
 }));
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+const uncountedNotes = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => ({ ...(await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds(), readUncountedNoteRefundCents: uncountedNotes }));
 vi.mock("@/lib/auth", () => ({
   auth: mocks.auth,
 }));
@@ -37,6 +40,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     refundRequest: {
       findFirst: (...args: unknown[]) => mocks.refundRequestFindFirst(...args),
+      // ALP-1230: no refund is on hold.
+      aggregate: async () => ({ _sum: { requestedAmountCents: null } }),
       create: (...args: unknown[]) => mocks.refundRequestCreate(...args),
     },
     manualRefundTask: {
@@ -268,6 +273,18 @@ describe("POST /api/bookings/[id]/refund-request", () => {
       error:
         "Everything still refundable on this booking is already being returned to you, to your card, by bank transfer or as account credit, so there is nothing further to appeal for.",
     });
+    expect(mocks.refundRequestCreate).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: ALP-1230 - never says money is on its way where a credit note shows it has already gone back", async () => {
+    cancelledAfterEdit();
+    mocks.manualRefundTaskAggregate.mockResolvedValue({ _sum: { amountCents: null } });
+    uncountedNotes.mockResolvedValueOnce(1_000_000);
+
+    const response = await appealFor(100);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: expect.stringContaining("has already been refunded, so there is nothing further to appeal for") });
     expect(mocks.refundRequestCreate).not.toHaveBeenCalled();
   });
 

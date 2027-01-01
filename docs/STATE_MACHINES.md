@@ -3923,6 +3923,10 @@ Known refund request statuses: `PENDING`, `APPROVED`, `REJECTED`.
 ```text
 refund requested -> approved/rejected -> Stripe refund or Xero credit/member credit
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
+bank transfer refund a credit note may repeat -> held as one PENDING request the app files (ALP-1230, INV-PAY-196); a later cancel or edit adds to it
+held request approved (the same refund; the held amount only) -> OPEN officer refund task, as above
+held request declined (a second refund) -> the note's cents counted on the payment, in the same transaction
+officer refund task that carries the check: COMPLETED (the same refund); DISMISSED as raised in error (a second refund) -> the note's cents counted, any rest a new OPEN task; DISMISSED otherwise -> the note stays unanswered
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
@@ -4007,6 +4011,7 @@ A lodge's minimum stay and paid-up-adult rules decide before and after an offer
 ```text
 WAITLISTED, a rule refuses the stay, beds free or not -> unchanged, next candidate tried
 WAITLIST_OFFERED, rule changed since the offer, accept -> WAITLISTED, place kept, no new pass
+either, first time for this lodge and rule -> one email to the member owed (`INV-CAP-047`)
 ```
 
 An entry may legitimately sit over nights a whole-lodge hold covers (#2930).
@@ -5198,8 +5203,9 @@ arrived (ALP-1141). A bounce report that names the row's own message clears it
 (`markEmailBounced`). A row cut off mid-send normally stored no message id, so a report
 about that first copy matches no row and the mark stays.
 
-Three templates are asked whether they are still wanted before this job sends them
-(`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`
+Five templates are asked whether they are still wanted before this job sends them
+(`email/retry-still-wanted.ts`): `waitlist-offer`, `waitlist-offer-blocked`
+(`INV-CAP-047`), `booking-lodge-full-cancelled` (ALP-1376), `admin-email-complaint`
 (#5568), and `booking-change-payment-request`, the payment request of a booking
 edit the member was not emailed about (`INV-LOCKOUT-073`). The edit sends that
 request itself, straight after its commit, so the check applies only to one whose
@@ -5640,6 +5646,30 @@ was never told. The sweep then alerts the officers once instead of clearing
 the notice silently, and a lapse of that offer counts as never told. A replay
 still pending when the offer ends is retired, not sent, unless the retry job
 had already claimed it (Waitlist Lifecycle).
+
+A lodge whose rules stop an offer adds one more (ALP-1447, `INV-CAP-047`,
+`waitlist-refusal-notices.ts`): the member's `waitlist-offer-blocked`, recorded by
+the offer pass or a refused accept's return beside a new `WaitlistRefusalReceipt`.
+Its event key is `<bookingId>:<receiptId>`, so one receipt has one email.
+
+```text
+no receipt -> skipped for a rule, or put back by a refused accept -> receipt + notice owed
+receipt exists -> skipped or put back again -> nothing
+notice owed -> still WAITLISTED, rule still refuses there -> sent, cleared
+notice owed -> moved on, lodge closed or dropped, reason cleared -> cleared with its receipt, unsent
+notice owed -> the unpaid-subscription setting or the age tiers cannot be read -> kept
+notice owed -> seven days old -> cleared with an error log, officers not alerted
+email FAILED -> retry job: same question, and the copy still says what is true -> replayed
+email FAILED -> retry job: no longer true -> retired with its receipt (kept if an earlier copy may have arrived)
+email FAILED -> retry job: every try used, or a blocked address -> receipt kept, never told again
+email withheld by "No emails" -> next refusal once it is off -> receipt replaced, notice owed
+```
+
+A receipt that goes lets the next pass that skips the member tell them once.
+
+One pass sends up to `WAITLIST_REFUSAL_NOTICES_SENT_AT_ONCE` itself and leaves the
+rest to the sweep, which takes at most 50 of a kind in a run, because the waitlist job waits for
+its passes.
 
 A card payment's confirmation (#5433 PR 3, owner decisions D1, D7 and D8) is
 the kind `booking-confirmed`. Every card door that confirms a booking by itself

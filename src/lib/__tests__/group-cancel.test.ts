@@ -83,6 +83,9 @@ const heldBack = vi.hoisted(() => ({
   })),
   readRefundedAfterCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<number | null>>(async () => null),
 }));
+// ALP-1230: no credit note to check unless a test says so; `bank-refund-beside-its-note.realdb.test.ts` proves the reading.
+const noteHeld = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => ({ ...((await importOriginal()) as object), readHeldBankRefund: noteHeld }));
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-plan-held-back")),
   ...heldBack,
@@ -852,6 +855,45 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
     });
     const [, , opts] = mocks.enqueueXeroRefund.mock.calls[0];
     expect(opts.store).toBe(txClient);
+  });
+
+  it("MUTATION: ALP-1230 - leaves alone what an unanswered credit note on a bank-paid place may have given back", async () => {
+    mocks.groupBookingFindUnique.mockResolvedValue({
+      id: GROUP_ID,
+      paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
+      settlement: {
+        id: "settle-1",
+        status: PaymentStatus.SUCCEEDED,
+        amountCents: 4500,
+        // An Internet Banking settlement: no card intent, so the club pays the
+        // refund by hand and this loop writes the mirror and the note (#3653).
+        stripePaymentIntentId: null,
+        source: PaymentSource.INTERNET_BANKING,
+      },
+    });
+    mocks.bookingFindMany.mockResolvedValue([
+      child({
+        id: "ib-child",
+        status: BookingStatus.PAID,
+        finalPriceCents: 4500,
+        payment: {
+          id: "pay-ib",
+          amountCents: 4500,
+          refundedAmountCents: 0,
+          status: PaymentStatus.SUCCEEDED,
+          changeFeeCents: 0,
+          source: PaymentSource.INTERNET_BANKING,
+        },
+      }),
+    ]);
+
+    noteHeld.mockResolvedValueOnce({ paymentId: "pay-ib", uncountedCents: 0, leftAloneIfSecondCents: 1500, asRead: { storedCents: 0, rowsCents: 0 } });
+
+    await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
+
+    expect(mocks.enqueueXeroRefund).toHaveBeenCalledWith("pay-ib", 3000, { createdByMemberId: ORGANISER, store: txClient });
+    // Before the total is read again, so a recount landing between the two is in one of them.
+    expect(noteHeld.mock.invocationCallOrder.at(-1)!).toBeLessThan(heldBack.readRefundedAfterCardPlanHeldBack.mock.invocationCallOrder.at(-1)!);
   });
 
   it("does not act on a settlement created after cancellation observed null under the fence", async () => {

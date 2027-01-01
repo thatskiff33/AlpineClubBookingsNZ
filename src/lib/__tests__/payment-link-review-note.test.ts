@@ -17,6 +17,8 @@ vi.mock("@/lib/prisma", async () => ({
     manualRefundTask: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findFirst: vi.fn().mockResolvedValue(null) },
     paymentRecoveryOperation: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
     payment: { findMany: vi.fn().mockResolvedValue([]) },
+    // ALP-1230: no refund on hold.
+    refundRequest: { findFirst: vi.fn().mockResolvedValue(null) },
   }),
 }));
 vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({

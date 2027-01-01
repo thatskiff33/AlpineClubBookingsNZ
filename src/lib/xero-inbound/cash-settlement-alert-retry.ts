@@ -4,6 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import {
   asIbSettlementFigureCheckSnapshot,
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  BANK_REFUND_HELD_EVENT_KIND,
   IB_LATE_CASH_UNPROVED_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
@@ -15,6 +16,7 @@ import {
 } from "./settle-from-cash-notice";
 import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
 import { sendOwedLateCashNotices } from "./late-cash-notice";
+import { sendOwedBankRefundHeldAlerts } from "./unproved-note-refund";
 import { sendNeverArrivedRereadAlerts } from "./never-arrived-reread-alert";
 
 const pendingMarkerWhere = {
@@ -26,14 +28,14 @@ const pendingMarkerWhere = {
 } satisfies Prisma.BookingEventWhereInput;
 
 /**
- * A settlement-figure marker (#4446) or late-cash notice (ALP-1131) whose alert
+ * A settlement-figure marker (#4446), late-cash notice (ALP-1131) or held refund's notice (ALP-1230) whose alert
  * email ran out of retries. The count and the stuck-states rows both read it
  * (#4959, `INV-SSOT`).
  */
 const exhaustedMarkerWhere = {
   type: pendingMarkerWhere.type,
   reason: pendingMarkerWhere.reason,
-  OR: [{ snapshot: pendingMarkerWhere.snapshot }, { snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } }],
+  OR: [{ snapshot: pendingMarkerWhere.snapshot }, { snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } }, { snapshot: { path: ["kind"], equals: BANK_REFUND_HELD_EVENT_KIND } }],
   AND: [
     ...pendingMarkerWhere.AND,
     { snapshot: { path: ["alertUndeliveredCount"], gte: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED } },
@@ -89,6 +91,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   const keptFloorAlertsSent = await sendOwedKeptFloorAlerts({ writtenBefore }, format);
   // ALP-1131: the late-cash notice, by the same sender and on the same terms.
   const lateCashNoticesSent = await sendOwedLateCashNotices({ writtenBefore }, format);
+  // ALP-1230: a held refund's notice, likewise.
+  const heldRefundNoticesSent = await sendOwedBankRefundHeldAlerts({ writtenBefore }, format);
   const rows = await prisma.bookingEvent.findMany({
     where: {
       ...pendingMarkerWhere,
@@ -124,5 +128,5 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   // ALP-1223: an invoice a later run read only in part, on its own once-ever claim. The ten minutes are the door's.
   // Last, and it logs its own failures, so it can cost neither the alerts above nor this run's inbound cycle.
   const partReadAlertsSent = await sendNeverArrivedRereadAlerts({ finishedBefore: writtenBefore });
-  return candidates + keptFloorAlertsSent + lateCashNoticesSent + partReadAlertsSent;
+  return candidates + keptFloorAlertsSent + lateCashNoticesSent + heldRefundNoticesSent + partReadAlertsSent;
 }
