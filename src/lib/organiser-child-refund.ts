@@ -117,11 +117,18 @@ const settlementOnPayment = (payment: GroupCardPayment): CombinedCardSettlement 
   amountCents: payment.capturedCents,
 });
 
-/** The combined card settlement, only while it still holds the organiser's money; the refusal test the plan below throws on. */
+/**
+ * The card payment an edit's reduction can come out of; null, the refusal the plan below throws on, when there is none.
+ * ALP-1433 (`INV-PAY-195`): an earlier joiner's is the payment that paid for them, never the later one, and none when
+ * the app's own rows do not prove it. Otherwise the combined settlement, only while it still holds the organiser's money.
+ */
 async function findRefundableCombinedCardSettlement(
   db: Db,
   booking: { organiserSettled: boolean; parentBookingId: string | null },
-) {
+  paymentId: string,
+): Promise<CombinedCardSettlement | null> {
+  const earlier = await findEarlierCardPaymentOfChild(db, booking, paymentId);
+  if (earlier) return earlier.payment && settlementOnPayment(earlier.payment);
   const settlement = await findCombinedCardSettlementForChild(db, booking);
   return settlement && organiserHasPaidSettlement(settlement) ? settlement : null;
 }
@@ -146,12 +153,12 @@ export async function planOrganiserChildModificationRefund(
   booking: {
     organiserSettled: boolean;
     parentBookingId: string | null;
-    payment: { source: string } | null;
+    payment: { id: string; source: string } | null;
   },
   pendingRefundAmountCents: number,
 ): Promise<{ settlement: CombinedCardSettlement; amountCents: number } | null> {
-  if (!paidByOrganiserCard(booking) || pendingRefundAmountCents <= 0) return null;
-  const settlement = await findRefundableCombinedCardSettlement(db, booking);
+  if (!booking.payment || !paidByOrganiserCard(booking) || pendingRefundAmountCents <= 0) return null;
+  const settlement = await findRefundableCombinedCardSettlement(db, booking, booking.payment.id);
   if (!settlement) {
     throw new OrganiserChildRefundRefusedError(
       "This booking was paid for by the group organiser, and the organiser's card payment can no longer be refunded, so this reduction cannot be saved. Contact the club to change it.",
@@ -339,7 +346,7 @@ export async function organiserCardCanReturnInFull(
   amountCents: number,
 ): Promise<boolean> {
   if (!paidByOrganiserCard(booking) || amountCents <= 0) return true;
-  const settlement = await findRefundableCombinedCardSettlement(db, booking);
+  const settlement = await findRefundableCombinedCardSettlement(db, booking, childPayment.id);
   if (!settlement) return false;
   return amountCents <= (await organiserChildRefundHeadroomCents(db, settlement, childPayment));
 }

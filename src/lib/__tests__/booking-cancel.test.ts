@@ -2575,6 +2575,20 @@ describe("cancelBooking credit refunds", () => {
       });
     });
 
+    it("MUTATION: ALP-1433: refunds nothing, and never out of the later payment, when the app's rows do not prove the earlier one", async () => {
+      mocks.txRecoveryOperationFindFirst.mockResolvedValue({ paymentIntentId: "pi_earlier" });
+      mocks.txMemberMoneyEventFindMany.mockResolvedValue([]);
+
+      const result = await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+
+      expect(result.status).toBe(200);
+      expect(mocks.txRecoveryOperationCreate).not.toHaveBeenCalled();
+      expect(mocks.runPaymentRecoveryOperationNow).not.toHaveBeenCalled();
+      expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+      expect(mocks.createCancellationCredit).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ data: { refundAmountCents: 0 } });
+    });
+
     it("refunds nothing when the organiser's payment no longer holds money", async () => {
       mocks.txSettlementFindFirst.mockResolvedValue({
         id: "settlement_1",
