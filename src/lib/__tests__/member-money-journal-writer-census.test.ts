@@ -167,8 +167,8 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
   },
   "src/lib/member-money-back-post.ts": {
     reason: "#4521 (M9): the trial run's loop: the journal's context, and which groups an organiser paid for (read-only)",
-      importOnly: false,
-    },
+    importOnly: false,
+  },
   // ALP-1394: a joining fee's row, and what an earlier release charged without one.
   "src/lib/joining-fee-invoice.ts": {
     reason: "a fee with no row gets its amount and day from its R19 (`readPostedJoiningFees`, read-only); it locks the row and resolves the context through the doors, and payments post through subscription-xero-receipts.ts",
