@@ -18,6 +18,8 @@
  * Each dispatcher is loaded lazily, and only once somebody is owed a notice: it
  * pulls in the whole email/template graph.
  */
+import type { BookingGuest } from "@prisma/client";
+
 import logger from "@/lib/logger";
 import {
   matchMemberGuestNotificationRows,
@@ -120,6 +122,32 @@ export async function noticeMemberGuestsWithdrawn({
     );
     await sendMemberGuestWithdrawnNotifications({ bookingId, targetMemberIds, context });
   });
+}
+
+/**
+ * MG4 (#2309): the cross-family member guests an edit took OFF the booking, for the
+ * dispatch after its commit.
+ *
+ * A NON-NULL `consentStatus` IS THE WHOLE TEST, and it is the right one: it means a
+ * consent record exists for this row, so the member was told something, either asked
+ * (PENDING) or told they were on it (CONFIRMED), and being removed silently would leave
+ * a false belief standing. A family-scope row (NULL) was never the subject of any
+ * message, so removing it owes nobody an email.
+ *
+ * The ACTOR is excluded: a member using #2250 self-removal does not need an email
+ * telling them what they just did.
+ */
+export function memberGuestsTakenOff(
+  removed: ReadonlyArray<Pick<BookingGuest, "memberId" | "consentStatus">>,
+  actorMemberId: string,
+): Array<{ targetMemberId: string; context: "REQUEST_CANCELLED" | "TAKEN_OFF" }> {
+  return removed.flatMap(({ memberId, consentStatus }) =>
+    memberId == null || consentStatus == null || memberId === actorMemberId
+      ? []
+      // A request nobody has answered yet is "called off"; a settled place is "taken
+      // off". The composed sentence tells them apart.
+      : [{ targetMemberId: memberId, context: consentStatus === "PENDING" ? "REQUEST_CANCELLED" : "TAKEN_OFF" }],
+  );
 }
 
 /**

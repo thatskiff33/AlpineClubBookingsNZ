@@ -4,8 +4,10 @@
 // replayed after a member became an organisation.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => {
+  const { noJoiningFeeRecorded } = await import("./support/no-joining-fee-recorded");
+  const prisma = {
+    ...noJoiningFeeRecorded((): unknown => prisma),
     joiningFee: { findFirst: vi.fn().mockResolvedValue(null) },
     member: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     seasonalMembershipAssignment: { findMany: vi.fn().mockResolvedValue([]) },
@@ -13,10 +15,11 @@ vi.mock("@/lib/prisma", () => ({
     familyGroupMember: { findMany: vi.fn().mockResolvedValue([]) },
     xeroItemCodeMapping: { findFirst: vi.fn() },
     xeroAccountMapping: { findUnique: vi.fn() },
-    xeroObjectLink: { findFirst: vi.fn() },
+    xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     xeroSyncOperation: { findFirst: vi.fn() },
-  },
-}));
+  };
+  return { prisma };
+});
 
 const mockCompleteXeroSyncOperation = vi.fn();
 vi.mock("@/lib/xero-sync", async (importOriginal) => {

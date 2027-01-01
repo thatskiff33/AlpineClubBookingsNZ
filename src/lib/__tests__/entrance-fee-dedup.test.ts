@@ -8,17 +8,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => {
+  const { noJoiningFeeRecorded } = await import("./support/no-joining-fee-recorded");
+  const prisma = {
+    ...noJoiningFeeRecorded((): unknown => prisma),
     entranceFee: { findFirst: vi.fn().mockResolvedValue(null) },
     member: { findUnique: vi.fn() },
     familyGroupMember: { findMany: vi.fn().mockResolvedValue([]) },
     xeroItemCodeMapping: { findFirst: vi.fn() },
     xeroAccountMapping: { findUnique: vi.fn() },
-    xeroObjectLink: { findFirst: vi.fn() },
+    xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     xeroSyncOperation: { findFirst: vi.fn(), update: vi.fn() },
-  },
-}));
+  };
+  return { prisma };
+});
 
 const mockCompleteXeroSyncOperation = vi.fn();
 const mockStartXeroSyncOperation = vi.fn();
@@ -80,6 +83,13 @@ vi.mock("@/lib/xero-error-alert", () => ({
   notifyXeroSyncError: (...args: unknown[]) => mockNotifyXeroSyncError(...args),
 }));
 
+// ALP-1394: the fee's row as the sender finds it, and what recording its invoice answers. No row unless a case says.
+const mockFeeToInvoice = vi.hoisted(() => vi.fn());
+const mockStamp = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/joining-fee-invoice", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/joining-fee-invoice")), joiningFeeToInvoice: mockFeeToInvoice, stampJoiningFeeInvoice: mockStamp,
+}));
+
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { createXeroEntranceFeeInvoice } from "@/lib/xero-entrance-fee-invoices";
@@ -107,6 +117,7 @@ function providerInvoice(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFeeToInvoice.mockResolvedValue(null);
   vi.mocked(prisma.familyGroupMember.findMany).mockResolvedValue([] as never);
   vi.mocked(prisma.member.findUnique).mockResolvedValue({
     ageTier: "ADULT",
@@ -135,7 +146,7 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     await expect(createXeroEntranceFeeInvoice(memberId, {
       syncOperation: xeroClaim("op-unsafe-reference"),
       precomputedEntranceFee: ADULT_FEE,
-    })).rejects.toThrow("A Xero reference cannot be searched for exactly:");
+    })).rejects.toThrow(/A Xero reference cannot be searched for exactly:|must be a non-empty identity/);
 
     expect(getInvoices).not.toHaveBeenCalled();
     expect(createInvoices).not.toHaveBeenCalled();
@@ -152,11 +163,12 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     // First mint already wrote the ENTRANCE_FEE_INVOICE link. A second worker
     // run (e.g. an amount-override re-enqueue with a fresh correlation key)
     // must adopt it, not mint again.
-    vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue({
+    vi.mocked(prisma.xeroObjectLink.findMany).mockResolvedValueOnce([{
       xeroObjectId: "inv-existing",
       xeroObjectNumber: "INV-001",
       xeroObjectUrl: "https://xero/inv-existing",
-    } as never);
+      metadata: null,
+    }] as never);
 
     const result = await createXeroEntranceFeeInvoice("member-1", {
       syncOperation: xeroClaim("op-second"),
@@ -674,5 +686,55 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
 
     const expectedKey = buildEntranceFeeInvoiceMintIdempotencyKey("member-1");
     expect(capturedKeys).toEqual([expectedKey, expectedKey]);
+  });
+});
+
+describe("the sender and a joining fee's own row (ALP-1394, INV-MONEY-063)", () => {
+  const FEE = { id: "fee-1", chargedCents: 10_000, twoFees: false, invoice: null, voidedInvoiceIds: [] };
+  const send = () => createXeroEntranceFeeInvoice("member-1", { syncOperation: xeroClaim("op-1"), precomputedEntranceFee: ADULT_FEE });
+  const answered = () => mockCompleteXeroSyncOperation.mock.calls[0]![1].responsePayload;
+  const xeroHolds = () => {
+    mockFindOrCreateXeroContact.mockResolvedValue("contact-1");
+    mockGetAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { getInvoices: vi.fn().mockResolvedValue({ body: { invoices: [providerInvoice()] } }) } }, tenantId: "tenant-1" });
+  };
+
+  it.each([
+    ["a member recorded as exempt", { ...FEE, chargedCents: null }, "recorded as exempt"],
+    ["a member a merge left with two fees", { ...FEE, twoFees: true }, "two joining fees"],
+  ])("raises nothing for %s, whatever was queued, and says why", async (_label, fee, reason) => {
+    mockFeeToInvoice.mockResolvedValue(fee);
+    expect(await send()).toBeNull();
+    expect(answered()).toMatchObject({ skipped: true, reason: expect.stringContaining(reason) });
+    expect(mockGetAuthenticatedXeroClient).not.toHaveBeenCalled();
+  });
+
+  it("answers with the invoice the row already names", async () => {
+    mockFeeToInvoice.mockResolvedValue({ ...FEE, invoice: { xeroObjectId: "inv-row", xeroObjectNumber: null, xeroObjectUrl: null } });
+    expect(await send()).toBe("inv-row");
+    expect(mockGetAuthenticatedXeroClient).not.toHaveBeenCalled();
+  });
+
+  it("records the invoice on the row, and leaves the links to that transaction", async () => {
+    mockFeeToInvoice.mockResolvedValue(FEE);
+    mockStamp.mockResolvedValue("stamped");
+    xeroHolds();
+    expect(await send()).toBe("inv-xero");
+    expect(mockStamp).toHaveBeenCalledExactlyOnceWith(expect.anything(), "fee-1", expect.objectContaining({ id: "inv-xero", metadata: expect.objectContaining({ operationId: "op-1" }) }));
+    expect(mockCompleteXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op-1" }), expect.objectContaining({ extraLinks: [] }));
+  });
+
+  it("fails, to be tried again later, when Xero answers with an invoice recorded as void", async () => {
+    mockFeeToInvoice.mockResolvedValue(FEE);
+    mockStamp.mockResolvedValue("void");
+    xeroHolds();
+    await expect(send()).rejects.toThrow("which was voided");
+  });
+
+  it("tells an officer when the fee names another invoice by then", async () => {
+    mockFeeToInvoice.mockResolvedValue(FEE);
+    mockStamp.mockResolvedValue("other");
+    xeroHolds();
+    await send();
+    expect(mockNotifyXeroSyncError).toHaveBeenCalledWith(expect.objectContaining({ errorType: "joining-fee-second-invoice" }));
   });
 });

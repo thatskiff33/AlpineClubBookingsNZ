@@ -56,8 +56,8 @@ vi.mock("@/lib/email-theme", async (importOriginal) => ({
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
+import { BUMP_NOTICE_SWEEP_AFTER_MS } from "@/lib/booking-bump-notice-common";
 import {
-  BUMP_NOTICE_SWEEP_AFTER_MS,
   bumpNoticeId,
   deliverBumpNotice,
 } from "@/lib/booking-bump-notice-owed";

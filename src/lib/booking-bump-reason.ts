@@ -1,4 +1,11 @@
 /**
+ * ALP-1431: why the hold job cancelled a free booking of the member's own that had
+ * waited on hold with no beds. The BUMPED event and the officers' alert both read it.
+ */
+export const FREE_HOLD_LODGE_FULL_REASON =
+  "This booking had nothing to pay but was still waiting to be confirmed, and the lodge no longer has room for everyone on it. Nothing was charged.";
+
+/**
  * Why the confirm-pending cron bumped a pending booking at its hold deadline,
  * in one plain sentence (#5403). The booking's BUMPED event, the officers'
  * `admin-booking-bumped` alert and that alert's editor preview all read it from

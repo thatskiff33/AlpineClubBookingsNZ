@@ -268,8 +268,11 @@ non-member guests. A lodge may override one and inherit the others.
    If the last non-member is taken off a booking on hold, it is no longer charged later.
    The member pays for it on their booking page, and is shown the nights there first.
    **Confirm pending guests now** does not apply to it, so approve it in **Approvals**
-   and the member then pays. If such a booking has nothing to pay, nobody can confirm it
-   yet and it keeps no beds: cancel it and make the booking again.
+   and the member then pays. If nothing is left to pay, the booking is confirmed with its
+   beds as soon as the last non-member comes off, and the member is emailed. If the lodge
+   has no room for the rest of the party, the change is refused. Someone who takes
+   themselves off is never refused. The booking then waits for the next hold run, which
+   confirms it, or cancels it if the lodge is full and emails the member and officers.
 
    Only a Full Admin can confirm another member's free draft, and they are asked for
    a reason too. No screen confirms a priced draft for a member: they send it to you

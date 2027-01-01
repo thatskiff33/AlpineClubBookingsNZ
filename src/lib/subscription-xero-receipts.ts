@@ -1,75 +1,119 @@
+import type { Prisma } from "@prisma/client";
 import { Invoice } from "xero-node";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   isBookingJournalInactive,
   lockSubscriptionCharges,
+  postJoiningFeeXeroReceipt,
   postSubscriptionXeroReceipt,
   resolveSubscriptionMoneyPostingContext,
+  reverseJoiningFeeXeroReceipt,
+  reverseJoiningFeeXeroReceiptsOfVoid,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
   topUpSubscriptionManualReceipt,
+  type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
-import { SUBSCRIPTION_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
+import { JOINING_FEE_PAYMENT_ROLE, SUBSCRIPTION_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { isDeletedXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { upsertXeroObjectLink } from "@/lib/xero-sync";
+
+type ChargeKind = "subscription" | "joining-fee";
+/** The record each kind of charge keeps its payment links on, and their role. */
+const PAYMENT_LINKS = {
+  subscription: { localModel: "MembershipSubscriptionCharge", role: SUBSCRIPTION_PAYMENT_ROLE },
+  "joining-fee": { localModel: "MemberJoiningFeeCharge", role: JOINING_FEE_PAYMENT_ROLE },
+} as const;
+/** The doors a payment on each kind's own invoice reaches: nothing else here differs. Only a subscription is marked paid by hand. */
+const doorsOf = (kind: ChargeKind) => kind === "subscription"
+  ? { post: postSubscriptionXeroReceipt, reverse: reverseSubscriptionXeroReceipt, reverseVoid: reverseSubscriptionXeroReceiptsOfVoid, topUp: topUpSubscriptionManualReceipt }
+  : { post: postJoiningFeeXeroReceipt, reverse: reverseJoiningFeeXeroReceipt, reverseVoid: reverseJoiningFeeXeroReceiptsOfVoid, topUp: null };
+
+export type ChargeInvoiceRead = {
+  tenantId: string;
+  invoice: Pick<Invoice, "invoiceID" | "invoiceNumber" | "payments" | "status"> & { currencyCode?: unknown };
+  deletedPaymentIds?: readonly string[];
+};
+type ChargeInvoicePayments = {
+  kind: ChargeKind; chargeId: string; tenantId: string; invoiceId: string; invoiceNumber: string | null; currency: string; voided: boolean;
+  deleted: string[]; received: { paymentId: string; amountCents: number; paidOn: CalendarDate | null }[];
+};
 
 /**
- * R07: the payments on a subscription charge's invoice, from a full read of that
- * one invoice. Only a payment object the app holds, with its own id, an exact
- * whole-cent amount and the invoice's currency, is cash received: an invoice
- * reading PAID, a credit note or a balance of zero never is. A payment Xero
- * reports deleted, in the read or by the deleted-payment check
- * (`deletedPaymentIds`, or a payment link it has retired), is reversed once. So is
- * every payment recorded on an invoice that now reads VOIDED or DELETED: Xero
- * refuses to void an invoice that still has a payment on it.
- *
- * Cash the charge already holds, such as the same payment entered again and read
- * first, takes a deleted one's place; then a payment marked by hand is topped up
- * to the whole bill it says was paid.
- *
- * Its own short transaction after the provider call, holding the charge row and
- * no advisory key: it moves no revenue (`INV-LOCK-001`).
+ * What one read of a charge's invoice says about its payments; null when it says
+ * nothing. Only a payment object the app holds, with its own id and an exact
+ * whole-cent amount, is cash received: an invoice reading PAID, a credit note or a
+ * balance of zero never is.
  */
-export async function recordSubscriptionInvoicePayments(input: {
-  tenantId: string;
-  invoice: Pick<Invoice, "invoiceID" | "payments" | "status"> & { currencyCode?: unknown };
-  deletedPaymentIds?: readonly string[];
-}): Promise<void> {
-  const { tenantId, invoice } = input;
+export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, kind: ChargeKind, chargeId: string, read: ChargeInvoiceRead): Promise<ChargeInvoicePayments | null> {
+  const { tenantId, invoice } = read;
   const listed = (invoice.payments ?? []).flatMap((payment) => (payment.paymentID ? [{ ...payment, paymentID: payment.paymentID }] : []));
-  const deleted = new Set([...(input.deletedPaymentIds ?? []), ...listed.filter((payment) => isDeletedXeroPaymentStatus(payment.status)).map((payment) => payment.paymentID)]);
-  if (!invoice.invoiceID) return;
-  const invoiceId = invoice.invoiceID;
-  const charge = await prisma.membershipSubscriptionCharge.findUnique({ where: { xeroInvoiceId: invoiceId }, select: { id: true } });
-  if (!charge) return;
+  const deleted = new Set([...(read.deletedPaymentIds ?? []), ...listed.filter((payment) => isDeletedXeroPaymentStatus(payment.status)).map((payment) => payment.paymentID)]);
   // One the deleted-payment re-check confirmed since the last read: its link is retired, and Xero no longer lists it.
-  const retired = await prisma.xeroObjectLink.findMany({
-    where: { localModel: "MembershipSubscriptionCharge", localId: charge.id, xeroObjectType: "PAYMENT", role: SUBSCRIPTION_PAYMENT_ROLE, active: false,
+  const retired = await db.xeroObjectLink.findMany({
+    where: { ...PAYMENT_LINKS[kind], localId: chargeId, xeroObjectType: "PAYMENT", active: false,
       xeroObjectId: { notIn: listed.map((payment) => payment.paymentID) } },
     select: { xeroObjectId: true },
   });
   for (const link of retired) deleted.add(link.xeroObjectId);
   const voided = isVoidedXeroInvoice(invoice);
-  if (listed.length === 0 && deleted.size === 0 && !voided) return;
+  if (listed.length === 0 && deleted.size === 0 && !voided) return null;
   const received = listed.flatMap((payment) => {
     const amountCents = providerAmountToCents(payment.amount);
     // Exact cents only: an amount that had to be rounded is not a figure to post.
-    if (deleted.has(payment.paymentID) || amountCents === null || amountCents <= 0 || amountCents / 100 !== payment.amount) return [];
-    const paidOn: CalendarDate | null = xeroCalendarDate(payment.date);
-    return [{ paymentId: payment.paymentID, amountCents, paidOn }];
+    if (voided || deleted.has(payment.paymentID) || amountCents === null || amountCents <= 0 || amountCents / 100 !== payment.amount) return [];
+    return [{ paymentId: payment.paymentID, amountCents, paidOn: xeroCalendarDate(payment.date) }];
   });
+  return { kind, chargeId, tenantId, invoiceId: invoice.invoiceID!, invoiceNumber: invoice.invoiceNumber ?? null, currency: String(invoice.currencyCode ?? ""), voided, deleted: [...deleted].sort(), received };
+}
+
+/**
+ * R07 for either kind of charge, in the caller's transaction, which holds the
+ * charge's row: payments gone from Xero first, each reversed once, and on a voided
+ * invoice every payment recorded on it, because Xero refuses to void one that still
+ * has a payment. Cash the charge already holds, such as the same payment entered
+ * again and read first, takes a deleted one's place. Then the payments received;
+ * then a payment marked by hand is topped up to the whole bill it says was paid.
+ *
+ * A joining fee's payment leaves its link here, with its receipt (ALP-1394): a
+ * payment deleted in Xero drops out of the next read, and only its link then says
+ * that it was ever there (`retireDeletedPaymentLinksAbsentFromPayload`, which finds
+ * it by the invoice its metadata names).
+ */
+export async function applyChargeInvoicePayments(tx: Prisma.TransactionClient, journal: BookingJournalContext, read: ChargeInvoicePayments): Promise<void> {
+  const { chargeId, tenantId, invoiceId, currency } = read;
+  const doors = doorsOf(read.kind);
+  for (const paymentId of read.deleted) await doors.reverse(tx, journal, { tenantId, paymentId, chargeId });
+  if (read.voided) await doors.reverseVoid(tx, journal, { chargeId, invoiceId });
+  for (const payment of read.received) {
+    await doors.post(tx, journal, { ...payment, tenantId, invoiceId, chargeId, currency });
+    if (read.kind === "joining-fee") {
+      await upsertXeroObjectLink({ ...PAYMENT_LINKS[read.kind], localId: chargeId, xeroObjectType: "PAYMENT", xeroObjectId: payment.paymentId,
+        xeroObjectNumber: read.invoiceNumber, metadata: { invoiceId }, mergeMetadata: true }, { store: tx });
+    }
+  }
+  await doors.topUp?.(tx, journal, { chargeId });
+}
+
+/**
+ * The payments on a subscription charge's invoice, from a full read of that one
+ * invoice. Its own short transaction after the provider call, holding the charge
+ * row and no advisory key: it moves no revenue (`INV-LOCK-001`).
+ */
+export async function recordSubscriptionInvoicePayments(input: ChargeInvoiceRead): Promise<void> {
+  if (!input.invoice.invoiceID) return;
+  const charge = await prisma.membershipSubscriptionCharge.findUnique({ where: { xeroInvoiceId: input.invoice.invoiceID }, select: { id: true } });
+  if (!charge) return;
+  const read = await readChargeInvoicePayments(prisma, "subscription", charge.id, input);
+  if (!read) return;
   const journal = await resolveSubscriptionMoneyPostingContext();
   if (isBookingJournalInactive(journal)) return;
   await prisma.$transaction(async (tx) => {
     await lockSubscriptionCharges(tx, [charge.id]);
-    for (const paymentId of [...deleted].sort()) await reverseSubscriptionXeroReceipt(tx, journal, { tenantId, paymentId, chargeId: charge.id });
-    if (voided) await reverseSubscriptionXeroReceiptsOfVoid(tx, journal, { chargeId: charge.id });
-    for (const payment of voided ? [] : received) {
-      await postSubscriptionXeroReceipt(tx, journal, { ...payment, tenantId, invoiceId, chargeId: charge.id, currency: String(invoice.currencyCode ?? "") });
-    }
-    await topUpSubscriptionManualReceipt(tx, journal, { chargeId: charge.id });
+    await applyChargeInvoicePayments(tx, journal, read);
   });
 }
 

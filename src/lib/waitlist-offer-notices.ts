@@ -89,7 +89,7 @@ import {
 import type { OwedNoticeKind } from "@/lib/owed-notice/kinds";
 import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
-import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
+import { owedNoticeId, owedNoticeMarker, owedNoticePayloadNumber, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
 import { loadAdultSupervisionMode, SUPERVISION_GUEST_SELECT } from "@/lib/adult-supervision-party";
 import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
@@ -344,7 +344,7 @@ async function sendOfferEmail(
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
       notice.requestedCheckIn,
-      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, membersAskedAgain: notice.membersAskedAgain, removedGuestCount: payloadNumber(marker, "removedGuestCount") ?? 0 },
+      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, membersAskedAgain: notice.membersAskedAgain, removedGuestCount: owedNoticePayloadNumber(marker, "removedGuestCount") ?? 0 },
     );
   } catch (err) {
     logger.error({ err, bookingId: notice.bookingId, job }, "Failed to send waitlist offer email");
@@ -482,13 +482,6 @@ async function sendOfferEmailFromSweep(
   }
 }
 
-function payloadNumber(marker: OwedNoticeMarker, key: "position" | "removedGuestCount"): number | null {
-  const payload = marker.payload;
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const value = payload[key];
-  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
-}
-
 /** Whether the offer email's own owed notice still stands. */
 async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
   const id = waitlistOfferMemberMarker(marker.subjectId, marker.eventAt).id;
@@ -509,7 +502,7 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
  * nothing replays it. Never throws.
  */
 async function alertOfficersOfOffer(notice: WaitlistOfferNotice, marker: OwedNoticeMarker, { job }: OwedNoticeRun): Promise<OwedNoticeOutcome> {
-  const position = payloadNumber(marker, "position");
+  const position = owedNoticePayloadNumber(marker, "position");
   if (position === null) {
     logger.error({ key: marker.id, job }, "A waitlist offer's officer alert has no readable queue position; cleared without sending it");
     return "settled";

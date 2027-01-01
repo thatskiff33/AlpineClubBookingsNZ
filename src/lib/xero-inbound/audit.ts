@@ -139,6 +139,12 @@ async function resolveXeroAuditSubjects(links: XeroAuditLocalLink[]) {
     }
   }
 
+  const feeIds = Array.from(idsByModel.get("MemberJoiningFeeCharge") ?? []);
+  if (feeIds.length > 0) {
+    const fees = await prisma.memberJoiningFeeCharge.findMany({ where: { id: { in: feeIds } }, select: { id: true, memberId: true } });
+    for (const fee of fees) subjects.set(`MemberJoiningFeeCharge:${fee.id}`, { subjectMemberId: fee.memberId });
+  }
+
   return subjects;
 }
 

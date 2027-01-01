@@ -102,15 +102,19 @@ export { resolveStripeProviderFactClock } from "./internal/door-context";
 export {
   clearCoveredVoidedCharge,
   closeSubscriptionCharge,
+  lockJoiningFeeCharges,
   lockSubscriptionCharges,
   lockSubscriptionChargesOfMembers,
   postHeldSubscriptionManualReceipt,
   postJoiningFee,
+  postJoiningFeeXeroReceipt,
   postSubscriptionCharge,
   postSubscriptionExemption,
   postSubscriptionManualReceipt,
   postSubscriptionXeroReceipt,
   restoreClearedVoidedCharge,
+  reverseJoiningFeeXeroReceipt,
+  reverseJoiningFeeXeroReceiptsOfVoid,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
@@ -118,4 +122,4 @@ export {
   waiveSubscriptionCharge,
 } from "./internal/subscription-posting";
 // ALP-1396: whether a voided charge is owed or was taken out, and whether a payment stands on it. A read.
-export { voidedChargeBooks, type VoidedChargeBooks } from "./internal/subscription-charge-standing";
+export { voidedChargeBooks, type VoidedChargeBooks } from "./internal/charge-standing";
