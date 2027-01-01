@@ -5,7 +5,7 @@ import { subscriptionComponentPrefix } from "./subscription-charges";
 import { receiptsOfCharges } from "./subscription-receipt-read";
 
 /**
- * WHETHER A SUBSCRIPTION CHARGE IS IN THE BOOKS (ALP-1396). A read only. One
+ * WHETHER A SUBSCRIPTION CHARGE OR A JOINING FEE IS IN THE BOOKS (ALP-1396, ALP-1394). A read only. One
  * definition for the doors, the census and the cover check on a voided charge
  * (`INV-SSOT`). A voided charge can be cleared, brought back and cleared again, so
  * "R18 is reversed" is not the answer: its reversal may itself be reversed.
@@ -23,12 +23,12 @@ type Db = Pick<Prisma.TransactionClient, "memberMoneyEvent" | "memberMoneyJourna
 
 const WITHDRAWN_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.subscriptionWithdrawn);
 
-/** By charge id. A charge whose R18 is not posted, or was ZERO, has no entry. */
+/** By charge id, a joining fee's being its row's. A charge whose R18 (R19 for a joining fee) is not posted, or was ZERO, has no entry. */
 export async function journalStandingOfCharges(db: Db, chargeIds: readonly string[]): Promise<Map<string, ChargeStanding>> {
   const standing = new Map<string, ChargeStanding>();
   if (chargeIds.length === 0) return standing;
   const events = await db.memberMoneyEvent.findMany({
-    where: { eventKey: { in: chargeIds.map((id) => memberMoneyEventKeys.subscriptionCharge(id)) }, kind: "CHARGE" },
+    where: { eventKey: { in: chargeIds.flatMap((id) => [memberMoneyEventKeys.subscriptionCharge(id), memberMoneyEventKeys.joiningFee(id)]) }, kind: "CHARGE" },
     select: { sourceIdentity: true, journal: { select: { id: true } } },
   });
   for (const event of events) if (event.journal) standing.set(event.sourceIdentity, { chain: [event.journal.id], stands: true, takenOutBy: null });

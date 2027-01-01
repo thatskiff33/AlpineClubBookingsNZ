@@ -750,6 +750,8 @@ model Member {
   memberSubscriptionsManuallyPaid            MemberSubscription[]                    @relation("MemberSubscriptionManualPaidBy")
   membershipChargesReceived                  MembershipSubscriptionCharge[]          @relation("MembershipChargeRecipient")
   membershipChargesConfirmed                 MembershipSubscriptionCharge[]          @relation("MembershipChargeConfirmer")
+  joiningFeeCharges                          MemberJoiningFeeCharge[]                @relation("JoiningFeeChargeMember")
+  joiningFeeChargesCreated                   MemberJoiningFeeCharge[]                @relation("JoiningFeeChargeCreator")
   familyInvoiceMarkersMarked                 FamilyGroupSeasonInvoiceMarker[]        @relation("FamilyInvoiceMarkerMarkedBy")
   familyInvoiceMarkersReleased               FamilyGroupSeasonInvoiceMarker[]        @relation("FamilyInvoiceMarkerReleasedBy")
   membershipBillingExceptions                MembershipBillingException[]            @relation("MembershipBillingExceptionMember")
@@ -1733,6 +1735,44 @@ model JoiningFee {
 
   @@unique([membershipTypeId, ageTier, effectiveFrom])
   @@index([membershipTypeId, ageTier, effectiveFrom, effectiveTo], map: "JoiningFee_effective_lookup_idx")
+}
+
+enum MemberJoiningFeeChargeSource {
+  APPROVAL
+  // An officer invoiced it after the approval.
+  LATER_INVOICE
+  // Rebuilt from a journal event an earlier release posted without a row.
+  LEDGER
+  // Copied in from before the ledger (ALP-1421).
+  HISTORY
+}
+
+// ALP-1394 (INV-MONEY-063): one member's joining fee, charged once and never
+// repriced. The row is what a writer locks, what a merge moves, and what names
+// the fee's one live Xero invoice.
+model MemberJoiningFeeCharge {
+  // The member it was first charged to, so R19 keeps its key
+  // (`joining-fee:<id>`). Not a relation: a merge deletes that member.
+  id                String                       @id
+  memberId          String
+  // Null: the member was exempt. Raw-SQL CHECK JoiningFeeCharge_amount_positive.
+  chargedCents      Int?
+  source            MemberJoiningFeeChargeSource
+  chargedAt         DateTime
+  createdByMemberId String?
+  // The live invoice. Cleared when Xero voids it, so the fee can be invoiced
+  // again. Raw-SQL CHECK JoiningFeeCharge_exempt_has_no_invoice.
+  xeroInvoiceId     String?                      @unique
+  // When that invoice was last read whole.
+  invoiceReadAt     DateTime?
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+
+  member    Member  @relation("JoiningFeeChargeMember", fields: [memberId], references: [id], onDelete: Restrict)
+  createdBy Member? @relation("JoiningFeeChargeCreator", fields: [createdByMemberId], references: [id], onDelete: SetNull)
+
+  @@index([memberId])
+  @@index([createdByMemberId])
 }
 
 model MembershipTypeAgeTier {

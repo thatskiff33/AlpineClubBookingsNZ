@@ -6,11 +6,14 @@ import {
   lockSubscriptionChargesOfMembers,
   postHeldSubscriptionManualReceipt,
   postJoiningFee,
+  postJoiningFeeXeroReceipt,
   postSubscriptionCharge,
   postSubscriptionExemption,
   postSubscriptionManualReceipt,
   postSubscriptionXeroReceipt,
   restoreClearedVoidedCharge,
+  reverseJoiningFeeXeroReceipt,
+  reverseJoiningFeeXeroReceiptsOfVoid,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
@@ -99,14 +102,14 @@ describe("what posts nothing (#4519)", () => {
     expect(await postSubscriptionCharge(db.tx, INACTIVE, { facts: charge, createdAt: CREATED })).toBe("journal-inactive");
     await postSubscriptionExemption(db.tx, INACTIVE, { subscriptionId: "s" });
     expect([
-      await postJoiningFee(db.tx, INACTIVE, { memberId: SAM, feeAmountCents: 2_300 }),
+      await postJoiningFee(db.tx, INACTIVE, { memberId: SAM, feeAmountCents: 2_300, chargedAt: CREATED }),
       await postSubscriptionManualReceipt(db.tx, INACTIVE, { ...at, paidAt: PAID_AT }),
       await postHeldSubscriptionManualReceipt(db.tx, INACTIVE, { ...at, paidAt: PAID_AT }),
       await topUpSubscriptionManualReceipt(db.tx, INACTIVE, at),
       await reverseSubscriptionManualReceipt(db.tx, INACTIVE, at),
       await postSubscriptionXeroReceipt(db.tx, INACTIVE, { ...at, tenantId: "t", paymentId: "p", invoiceId: "i", amountCents: 100, currency: "NZD", paidOn: null }),
       await reverseSubscriptionXeroReceipt(db.tx, INACTIVE, { ...at, tenantId: "t", paymentId: "p" }),
-      await reverseSubscriptionXeroReceiptsOfVoid(db.tx, INACTIVE, at),
+      await reverseSubscriptionXeroReceiptsOfVoid(db.tx, INACTIVE, { ...at, invoiceId: "inv" }),
     ]).toEqual([false, false, false, false, false, false, false, false]);
     expect(await closeSubscriptionCharge(db.tx, INACTIVE, at)).toEqual({ heldCents: 0 });
     expect([await clearCoveredVoidedCharge(db.tx, INACTIVE, at), await restoreClearedVoidedCharge(db.tx, INACTIVE, at)]).toEqual([0, 0]);
@@ -163,7 +166,7 @@ describe("a bill, once (#4519)", () => {
     await postSubscriptionExemption(db.tx, context, { subscriptionId: "s" });
     await postSubscriptionExemption(db.tx, context, { subscriptionId: "s" });
     expect(postingOf(keys.subscriptionExemption("s"))).toEqual([]);
-    expect([await postJoiningFee(db.tx, context, { memberId: SAM, feeAmountCents: 2_300 }), await postJoiningFee(db.tx, context, { memberId: SAM, feeAmountCents: 9_900 })]).toEqual([true, false]);
+    expect([await postJoiningFee(db.tx, context, { memberId: SAM, feeAmountCents: 2_300, chargedAt: CREATED }), await postJoiningFee(db.tx, context, { memberId: SAM, feeAmountCents: 9_900, chargedAt: CREATED })]).toEqual([true, false]);
     expect(postingOf(keys.joiningFee(SAM))).toEqual([["MEMBER_RECEIVABLE", "DEBIT", 2_300, SAM], ["JOINING_FEE_REVENUE", "CREDIT", 2_000, null], ["GST_PAYABLE", "CREDIT", 300, null]]);
     expect(events()).toBe(2);
   });
@@ -266,8 +269,29 @@ describe("payments, and what they pay (#4519)", () => {
     await xero("c", "b", 2_000);
     await xero("other", "o", 9_200);
     await mark("c");
-    expect([await reverseSubscriptionXeroReceiptsOfVoid(db.tx, context, { chargeId: "c" }), await reverseSubscriptionXeroReceiptsOfVoid(db.tx, context, { chargeId: "c" })]).toEqual([true, false]);
+    expect([await reverseSubscriptionXeroReceiptsOfVoid(db.tx, context, { chargeId: "c", invoiceId: "inv" }), await reverseSubscriptionXeroReceiptsOfVoid(db.tx, context, { chargeId: "c", invoiceId: "inv" })]).toEqual([true, false]);
     expect([live("c"), collected("c"), cash("CASH"), cash("BANK"), collected("other")]).toEqual([11_500, 6_500, 6_500, 9_200, 9_200]);
+  });
+
+  it("a void takes out only the payments of its own invoice", async () => {
+    await bill("c", [11_500]);
+    await xero("c", "a", 3_000);
+    expect([await reverseSubscriptionXeroReceiptsOfVoid(db.tx, context, { chargeId: "c", invoiceId: "an-earlier-one" }), collected("c")]).toEqual([false, 3_000]);
+  });
+
+  // ALP-1394: the same engine on a joining fee, whose one row says who owes it now.
+  it("a joining fee takes part payments, holds what is over, and gives back only a voided invoice's own", async () => {
+    db.seed("memberJoiningFeeCharge", { id: SAM, memberId: SAM });
+    await postJoiningFee(db.tx, context, { memberId: SAM, feeAmountCents: 7_500, chargedAt: CREATED });
+    const paid = (paymentId: string, amountCents: number, invoiceId = "first") => postJoiningFeeXeroReceipt(db.tx, context,
+      { chargeId: SAM, tenantId: "t", paymentId, invoiceId, amountCents, currency: "NZD", paidOn: requireCalendarDate("2026-06-20") });
+    expect([await paid("a", 3_000), await paid("a", 3_000), balance()]).toEqual([true, false, 4_500]);
+    await paid("b", 6_000);
+    expect([balance(), [...await readSubscriptionHeldCents(db.tx, [SAM])]]).toEqual([-1_500, [[SAM, 1_500]]]);
+    // The held $15.00 takes part of the deleted $30.00's place.
+    expect([await reverseJoiningFeeXeroReceipt(db.tx, context, { chargeId: SAM, tenantId: "t", paymentId: "a" }), balance()]).toEqual([true, 1_500]);
+    await paid("c", 1_500, "second");
+    expect([await reverseJoiningFeeXeroReceiptsOfVoid(db.tx, context, { chargeId: SAM, invoiceId: "first" }), balance()]).toEqual([true, 6_000]);
   });
 
   it("one bill's held cash never pays another of the same member", async () => {

@@ -507,8 +507,9 @@ nobody has decided about.
 ## Entrance-fee invoices
 
 `ENTRANCE_FEE_INVOICE` is a one-off per-member charge (#1886, F21). Before
-minting, `createXeroEntranceFeeInvoice` re-checks the durable
-`ENTRANCE_FEE_INVOICE` link and then adopts by reference: it searches Xero by
+minting, `createXeroEntranceFeeInvoice` re-checks the invoice named on the fee's own
+row (`INV-MONEY-063`), or, for a fee with none, the durable
+`ENTRANCE_FEE_INVOICE` link, and then adopts by reference: it searches Xero by
 the member-unique reference (`Entrance fee (<Tier>) - <full member id>`) and
 adopts only THIS member's own `AUTHORISED` invoice for the expected amount.
 Voided/deleted/draft invoices are ignored (so a re-issue is never suppressed), a

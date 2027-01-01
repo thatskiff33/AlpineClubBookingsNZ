@@ -281,7 +281,8 @@ than with a screenshot:
    **Merge**. The master record survives and keeps its login, security, and Xero
    identity; the duplicate's history moves onto the master and the duplicate is
    deleted. You **Preview merge**, then type the exact server-issued confirmation
-   phrase to execute — it cannot be undone.
+   phrase to execute — it cannot be undone. If a joining fee is charged to either
+   member after the preview, so that both have one, the merge is refused: preview again.
 
 ### Subject access report
 
