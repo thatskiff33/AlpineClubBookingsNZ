@@ -58,7 +58,8 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
-import { assertXeroWhereValue, xeroWhereEquals } from "@/lib/xero-where";
+import { findXeroInvoicesByReference } from "@/lib/xero-invoices-by-reference";
+import { assertXeroWhereValue } from "@/lib/xero-where";
 
 export interface CreateXeroEntranceFeeInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -67,37 +68,9 @@ export interface CreateXeroEntranceFeeInvoiceOptions
 }
 
 // F21 (#1886): look an entrance-fee invoice up in Xero by its stable reference
-// so a replay can adopt a prior mint instead of creating a duplicate. Mirrors
-// `findExistingByReference` in the subscription-invoice path.
-async function findEntranceFeeInvoicesByReference(
-  xero: XeroClient,
-  tenantId: string,
-  reference: string,
-) {
-  const where = xeroWhereEquals("Reference", reference);
-  const response = await callXeroApi(
-    () =>
-      xero.accountingApi.getInvoices(
-        tenantId,
-        undefined,
-        where,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        1,
-        false,
-      ),
-    {
-      operation: "getInvoices",
-      resourceType: "INVOICE",
-      workflow: "createXeroEntranceFeeInvoice",
-      context: `find entrance fee invoice ${reference}`,
-    },
-  );
-  return response.body.invoices ?? [];
-}
+// so a replay can adopt a prior mint instead of creating a duplicate.
+const findEntranceFeeInvoicesByReference = (xero: XeroClient, tenantId: string, reference: string) =>
+  findXeroInvoicesByReference({ xero, tenantId }, reference, { workflow: "createXeroEntranceFeeInvoice", context: `find entrance fee invoice ${reference}` });
 
 // #1931 (E5) adopt-time dual-read: the joining-fee re-key deliberately flips
 // the display category for two cohorts (composition-family adults FAMILY ->

@@ -31,12 +31,14 @@ const mocks = vi.hoisted(() => ({
   requiresPaidSubscriptionForMemberForBooking: vi.fn(),
   findUnpaidMemberGuests: vi.fn(),
   createConfirmedBooking: vi.fn(),
+  hostingPolicies: vi.fn(),
   evaluateProposedAdultMemberHosting: vi.fn(),
   loadInternetBankingPaymentSettings: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    adultMemberHostingPolicy: { findMany: mocks.hostingPolicies },
     groupBooking: { findUnique: mocks.groupFindUnique },
     groupDiscountSetting: { findUnique: vi.fn().mockResolvedValue(null) },
     groupBookingJoin: {
@@ -184,20 +186,22 @@ function created(organiserSettled: boolean) {
   };
 }
 
-function join(paymentMethod?: "stripe" | "internet_banking") {
+function join(
+  paymentMethod?: "stripe" | "internet_banking",
+  { tiers = ["ADULT"], adultSupervisionReason }: { tiers?: Array<"ADULT" | "CHILD">; adultSupervisionReason?: string } = {},
+) {
   return joinGroupBookingAsMember(
     {
       code: "ABCD2345",
-      guests: [
-        {
-          firstName: "Jo",
-          lastName: "Member",
-          ageTier: "ADULT",
-          memberId: "joiner-1",
-          isMember: true,
-        },
-      ],
+      guests: tiers.map((ageTier) => ({
+        firstName: "Jo",
+        lastName: "Member",
+        ageTier,
+        memberId: "joiner-1",
+        isMember: true,
+      })),
       paymentMethod,
+      adultSupervisionReason,
     },
     "joiner-1",
     "MEMBER"
@@ -239,6 +243,40 @@ describe("joinGroupBookingAsMember after the organiser has paid (#3672)", () => 
       })
     );
     expect(result).toMatchObject({ requiresPayment: true, organiserSettled: false });
+  });
+
+  // `INV-HOST-060`: asked last, and before anything is written.
+  describe("a child with a night and no adult", () => {
+    const alone = { tiers: ["CHILD"] as Array<"CHILD"> };
+    beforeEach(() => {
+      mocks.groupFindUnique.mockResolvedValue(group(GroupBookingPaymentMode.EACH_PAYS_OWN, null));
+      mocks.createConfirmedBooking.mockResolvedValue(created(false));
+      mocks.hostingPolicies.mockResolvedValue([{ scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", supervisionMode: "ADMIN_REVIEW_REQUIRED" }]);
+    });
+
+    it("is asked about with nothing booked, then sent on with the reason", async () => {
+      await expect(join("stripe", alone)).rejects.toMatchObject({ status: 409, question: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", adultSupervision: { children: [{ name: "Jo Member" }] } } });
+      expect(mocks.createConfirmedBooking).not.toHaveBeenCalled();
+      await join("stripe", { ...alone, adultSupervisionReason: "Their aunt is there." });
+      expect(mocks.createConfirmedBooking).toHaveBeenCalledWith(expect.objectContaining({ memberReviewJustification: "Their aunt is there." }));
+    });
+
+    it("joins as before where the lodge allows it", async () => {
+      mocks.hostingPolicies.mockResolvedValue([{ scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", supervisionMode: "DISABLED" }]);
+      await expect(join("stripe", alone)).resolves.toMatchObject({ requiresPayment: true });
+    });
+
+    it("books nothing when a reason comes with every night covered", async () => {
+      await expect(join("stripe", { tiers: ["ADULT", "CHILD"], adultSupervisionReason: "Aunt." })).rejects.toMatchObject({ status: 409, code: "ADULT_SUPERVISION_NIGHTS_COVERED" });
+      expect(mocks.createConfirmedBooking).not.toHaveBeenCalled();
+    });
+
+    it("is asked the same when the lodge's choice changes between the question and the create", async () => {
+      mocks.hostingPolicies.mockResolvedValueOnce([{ scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", supervisionMode: "DISABLED" }]);
+      const { BookingReviewJustificationRequiredError } = await import("@/lib/booking-create");
+      mocks.createConfirmedBooking.mockRejectedValue(new BookingReviewJustificationRequiredError());
+      await expect(join("stripe", alone)).rejects.toMatchObject({ status: 409, question: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" } });
+    });
   });
 
   it("lets a joiner after payment choose Internet Banking like any member-pays joiner", async () => {

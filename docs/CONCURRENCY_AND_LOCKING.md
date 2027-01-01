@@ -885,10 +885,14 @@ after the completion's
 (`lockPaymentForRefundedTotal`), with no provider call. Proven against real
 PostgreSQL by `edit-financial-review-cancelled-refund-xero.realdb.test.ts`.
 
-A note whose request the app ended at its time limit stops being in flight with
-no answer (ALP-1198, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
+A note whose request ended with no clear answer (the app's time limit, a dropped
+connection, a 5xx, or a dead worker reset as stale) stops being in flight and may
+still be in Xero (ALP-1198, ALP-1270, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
 same way until an officer settles it, and is asked straight after the in-flight
-check, so a note that fails between the two is seen by the second. The outbox
+check, so a note that fails between the two is seen by the second. An officer's
+Retry goes on only of the last send of the note (`otherSendRetryRefusal`, asked
+as it is queued and again as it runs, ALP-1270), and not while another send of it
+is stuck RUNNING: that worker may have made the note before it died. The outbox
 asks the same thing at its claim (`findUnansweredCreateHolding`), before its
 resolved-sibling read, so a copy whose row is resolved between the two reads
 still closes. A group's replacement invoice waits at the same claim for an
@@ -5917,6 +5921,17 @@ no saved card (`moveHoldToPaymentOwed`) now holds both keys too, because the par
 judges can change, and its bed reconcile commits with the move. An invited adult's yes
 (`INV-HOST-059`) settles the review under the locks its answer already holds. No key or
 order is new (`INV-LOCK-001` to `INV-LOCK-003`).
+
+Joining a group asks it too (`INV-HOST-060`). `verifyAndCreateNonMemberJoin` keeps its
+one lodge key: it judges and parks the booking it has just written, inside that
+transaction. Placing the beds needs the global key, so it follows the commit in its own
+transaction (`placeWaitingJoin`); the parked status already holds them. A payment link
+used by a joiner nobody has judged opens the review in a short transaction of its own,
+global then lodge, as the hold job does (`openJoinerReviewAtLink`), re-reads everything
+under them, and makes no provider call. An organiser cancelling before paying also
+claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
+resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
+fails the officer's locked re-read (`INV-MOD-057`).
 
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the

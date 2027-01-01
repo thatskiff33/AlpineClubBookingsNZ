@@ -6,7 +6,7 @@ vi.mock("@/lib/email/booking-review-waiting", () => ({ sendAdminBookingReviewWai
 
 import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
 import { REVIEW_WAITING_NOTICE_DELIVERERS } from "@/lib/booking-review-waiting-notice";
-import { reviewWaitingCopy } from "@/lib/email-message-review-waiting";
+import { reviewWaitingCauseOf, reviewWaitingCopy } from "@/lib/email-message-review-waiting";
 
 /** `INV-HOST-058`: the officers' email says "not confirmed, nothing charged", so it goes only while both are true. */
 const [notice] = REVIEW_WAITING_NOTICE_DELIVERERS;
@@ -25,12 +25,27 @@ describe("the officers' email about a waiting booking", () => {
     expect(await owed({ status: "PENDING", deletedAt: new Date("2026-07-01") })).toBe("the booking was deleted");
   });
 
-  it.each(["hold-stopped", "member-sent"] as const)("says a parked booking keeps its beds, however it came to wait (%s)", (cause) => {
+  it.each(["hold-stopped", "member-sent", "group-join", "group-join-link"] as const)("says a parked booking keeps its beds, however it came to wait (%s)", (cause) => {
     expect(reviewWaitingCopy(cause, "AWAITING_REVIEW").waitingBedsNote).toBe("It keeps its beds while it waits.");
     expect(reviewWaitingCopy(cause, "PENDING").waitingBedsNote).toMatch(/usually keeps no beds/);
   });
 
   it("quotes how long a draft is kept", () => {
     expect(reviewWaitingCopy("member-sent", "DRAFT").waitingBedsNote).toContain(`removed ${DRAFT_LIFETIME_HOURS} hours after`);
+  });
+});
+
+describe("what is said of a group join that waits (`INV-HOST-060`)", () => {
+  it("carries its own cause through the owed email, and an unknown one still reads as the hold job's", () => {
+    expect(["group-join", "group-join-link", "something-new", undefined].map((cause) => reviewWaitingCauseOf({ cause }))).toEqual(["group-join", "group-join-link", "hold-stopped", "hold-stopped"]);
+    expect(reviewWaitingCauseOf(null)).toBe("hold-stopped");
+  });
+
+  it("says a member sent nothing and no hold fell due", () => {
+    for (const cause of ["group-join", "group-join-link"] as const) {
+      const { waitingNote, waitingBedsNote } = reviewWaitingCopy(cause, "PENDING");
+      expect(`${waitingNote} ${waitingBedsNote}`).not.toMatch(/A member sent|was due to be confirmed|Confirm pending guests/);
+    }
+    expect(reviewWaitingCopy("group-join-link", "PENDING").waitingBedsNote).toMatch(/a new payment link is emailed to them/);
   });
 });

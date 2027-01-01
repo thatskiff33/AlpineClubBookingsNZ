@@ -35,6 +35,11 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     const row = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: queueOperationId! } });
     await harness.runWorkers();
     expect(harness.xero.allLost()).toBe(true);
+    // ALP-1270: a payment that got no answer starts the app's pause, so the step after it is refused before it goes out.
+    if (ends.payment !== "refused") {
+      expect(allocation).not.toHaveBeenCalled();
+      allocation.mockReset(); // The refusal it was to meet is not the Retry's.
+    }
     if (ends.payment === ends.allocation && ends.payment === "refused") expect(payment).toHaveBeenCalledBefore(allocation);
     return { row, payment, allocation, first: await row() };
   }

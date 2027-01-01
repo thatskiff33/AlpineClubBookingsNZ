@@ -28,6 +28,7 @@ import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-ro
 import { asRecord } from "@/lib/xero-json";
 import { isStandingRetirement, readRetiredNotFoundInXero, readRetirementUndone, RETIRED_NOT_FOUND_IN_XERO_KEY, RETIREMENT_UNDONE_KEY } from "@/lib/xero-missing-refund-note";
 import { XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
   isRefundCreditNoteLinkCancelledInXero,
@@ -218,10 +219,10 @@ async function bookingChangeNoteReplacement(db: Db, link: StoredRefundNoteLink, 
       direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel, localId,
       AND: [rerunnableOperationWhere(), { OR: [{ xeroObjectId: null }, { xeroObjectId: { not: xeroObjectId } }] }],
     },
-    select: { queueType: true, requestPayload: true },
+    select: { queueType: true, requestPayload: true, correlationKey: true },
   });
   // The change's account-credit note shares the anchor and records no refund.
-  return creates.some((row) => row.queueType !== XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE && queuedReviewTaskId(row) === scope) ? "waiting" : null;
+  return creates.some((row) => getOperationQueueTypeHint(row) !== XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE && queuedReviewTaskId(row) === scope) ? "waiting" : null;
 }
 
 /**

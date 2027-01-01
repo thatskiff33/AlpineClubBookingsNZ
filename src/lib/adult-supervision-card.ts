@@ -37,8 +37,13 @@ export interface SupervisionReviewCard {
   uncoveredNights: NamedNights[];
   /** Each non-member guest's nights with no adult member, when that review is open too. */
   hostingNights: NamedNights[];
-  /** The hosting review is open too, so approving decides both and needs a written reason. */
+  /** The hosting review is open too, so approving decides both. */
   hostingPending: boolean;
+  /**
+   * Approving needs the officer's own written reason: the hosting review is open, or
+   * a group join has nights listed (`INV-HOST-060`). A joiner's words never stand in.
+   */
+  reasonRequired: boolean;
 }
 
 const CARD_SELECT = {
@@ -89,6 +94,7 @@ function buildCard(booking: CardBooking, otherHalves: readonly CardBooking[]) {
     uncoveredNights: uncovered.map(({ guestId, nights }) => ({ name: names.get(guestId) ?? "", nights })),
     hostingNights: [...hostingNights.values()].map((guest) => ({ ...guest, nights: [...guest.nights].sort() })),
     hostingPending,
+    reasonRequired: hostingPending || (booking.groupBookingJoin !== null && uncovered.length > 0),
   };
   return { card, uncovered };
 }

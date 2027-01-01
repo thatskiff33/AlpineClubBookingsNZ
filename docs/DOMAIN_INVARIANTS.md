@@ -629,6 +629,7 @@ Prefix `INV-HOST`.
 | `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
 | `INV-HOST-058` | Children's rule asked again before a booking is confirmed or charged |
 | `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
+| `INV-HOST-060` | Joining a group with a child's night and no adult |
 
 ### Booking requests
 

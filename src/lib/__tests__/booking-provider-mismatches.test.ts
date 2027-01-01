@@ -574,11 +574,11 @@ describe("the screen never contradicts the guidance printed beside it (#3001)", 
     expect(mismatch.linkLabel).toBe("Resolve from Xero activity");
   });
 
-  it("ALP-1198: says what to do for either answer when Xero never answered the invoice", async () => {
+  it.each(["XERO_WRITE_UNANSWERED", "ORPHANED_STALE_RUNNING"])("ALP-1198, ALP-1270: says what to do for either answer when Xero never answered the invoice (%s)", async (reasonCode) => {
     const mismatch = await renderFault(
       syncFault({
         kind: "INVOICE_STATE_UNKNOWN",
-        reasonCode: "XERO_WRITE_UNANSWERED",
+        reasonCode,
         action: { type: "RESOLVE", engineReason: null },
       }),
     );

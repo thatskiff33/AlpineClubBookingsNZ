@@ -51,6 +51,7 @@ import {
   type BookingEditGuestRangePlan,
   type InProgressGuestRangePlanResult,
 } from "@/lib/booking-edit-guest-ranges";
+import type { EditBedCheck, SkippedBedCheck } from "@/lib/booking-capacity-override";
 import {
   cleanupChoreAssignmentsForDateChange,
   cleanupChoreAssignmentsForGuestStayRanges,
@@ -1280,10 +1281,9 @@ export async function loadActiveSeasonRates(
 /** A modification that priced: what every edit is (#4317, epic #4302). */
 export type PricedModification = {
   inProgressPlan: BookingEditGuestRangePlan | null;
-  // Admin override (issue #1668): true when the target nights were over lodge
-  // capacity and the admin confirmed the overbooking. Always false on the
-  // normal (hard-blocked) path.
-  capacityOverridden: boolean;
+  // What this edit's bed check answered, or why it did not ask. "overbooked"
+  // (issue #1668) only when an admin confirmed it, never on the normal path.
+  bedCheck: EditBedCheck;
   newTotalPriceCents: number;
   priceBreakdown: {
     totalPriceCents: number;
@@ -1498,7 +1498,7 @@ export async function calculateModifiedPricing(
     removeGuestIds,
     guestsForPricing,
     subscriptionLockoutMode, yearEndMonth,
-    skipBookingLifecycleRules,
+    skippedBedCheck,
     seasonRateData,
     adminOverride = false,
     confirmOverCapacity = false,
@@ -1529,11 +1529,11 @@ export async function calculateModifiedPricing(
       /** #4317 (D11): see `ProposedGuestPricingInput.unattachedCents`. */
       unattachedCents?: number;
     }>;
-    skipBookingLifecycleRules: boolean;
+    skippedBedCheck: SkippedBedCheck | null;
     seasonRateData: SeasonRateData[];
     // Admin override (issue #1668): under adminOverride, an over-capacity target
     // warns instead of hard-blocking — the write proceeds only when
-    // confirmOverCapacity is set, and capacityOverridden is reported back.
+    // confirmOverCapacity is set, and bedCheck reports it back.
     adminOverride?: boolean;
     confirmOverCapacity?: boolean;
     // Partner-shared admission (#1746, admin-only — routes must gate it):
@@ -1659,8 +1659,8 @@ export async function calculateModifiedPricing(
 
   const pricingLodgeId = booking.lodgeId ?? (await getDefaultLodgeId(tx));
   let capacity: Awaited<ReturnType<typeof checkCapacityForGuestRanges>>;
-  let capacityOverridden = false;
-  if (skipBookingLifecycleRules) {
+  let bedCheck: EditBedCheck = skippedBedCheck ?? "fits";
+  if (skippedBedCheck) {
     capacity = { available: true, minAvailable: Number.POSITIVE_INFINITY, nightDetails: [] };
   } else if (partnerSharedGuests.length > 0) {
     // Partner-shared admission (#1746): fail-loud on any rejection — the
@@ -1734,14 +1734,14 @@ export async function calculateModifiedPricing(
       }
       // Admin explicitly confirmed the overbooking. An exclusive hold is NOT
       // bypassable by the override (ADR-001 decision 5, issue #118) — refuse
-      // before reporting capacityOverridden so no guest is admitted onto a held
+      // before reporting "overbooked" so no guest is admitted onto a held
       // night.
       const blocked = wholeLodgeBlockedNights(capacity);
       if (blocked.length > 0) {
         throw new WholeLodgeHoldBlockedError(blocked);
       }
-      // proceed and report it so the caller can audit capacityOverridden.
-      capacityOverridden = true;
+      // proceed and report it so the caller can stamp and audit it.
+      bedCheck = "overbooked";
     }
   }
 
@@ -1826,7 +1826,7 @@ export async function calculateModifiedPricing(
   return {
     kind: "priced",
     inProgressPlan,
-    capacityOverridden,
+    bedCheck,
     newTotalPriceCents,
     priceBreakdown,
     guestNightRates,

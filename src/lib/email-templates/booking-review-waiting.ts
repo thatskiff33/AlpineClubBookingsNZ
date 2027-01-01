@@ -18,7 +18,7 @@ export function adminBookingReviewWaitingTemplate(data: {
   guestCount: number;
   /** The nights, as the review records them. */
   reviewReason: string;
-  /** The member's own words; null when the hold job stopped the booking. */
+  /** The member's own words; null when nobody wrote a reason. */
   memberReason: string | null;
   reviewUrl: string;
 }): string {
