@@ -197,6 +197,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "openJoinerReviewAtLink#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1405: a group joiner's payment link judges the children's rule on a PENDING booking and may open its review in place of a payment, so it excludes the hold job, an edit, an officer's review and a cancel of the same booking; then the lodge key, in the hold job's order.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "POST /api/admin/bookings/[id]/exclusive-hold#1",
     tier: "GLOBAL",
     reason:
@@ -891,6 +898,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "#3653: recording an organiser child's Stripe refund against the combined payment - the refund row, the child's mirror, its Xero note, the settlement status and the debt's close - commits as one unit on the settlement cohort's key, so a concurrent edit or cancel reading the combined headroom sees the debt either owed or recorded, never neither or both. Then the Payment row (`lockPaymentForRefundedTotal`), the order every refunded-total writer takes. The Stripe call has already returned.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "assertGroupCardPaymentCoversDebts#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1424: the cap before an organiser child's refund is sent out of the group card payment its debt names, which a later payment may have replaced on the settlement. Refunds made, debts still owed and bank closes on that payment are written under this key by the recorders, the debt's writers and the close, so the three are read as one. It writes nothing, takes no row lock, and commits before the reservation and the Stripe call.",
     invariant: "INV-LOCK-001",
   },
   {

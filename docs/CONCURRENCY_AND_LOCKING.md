@@ -324,7 +324,10 @@ pay is settled here as well: capacity check under the lodge key, a second
 `updateMany` guarded on the released status, then the ledger lines and the hosting
 check. Every refusal THROWS, so the review claim rolls back with everything else.
 The invoice request, the superseded card attempts and the email run after the
-commit.
+commit. A waitlist stay whose review opened without parking it, because a guest
+left a full lodge, takes the same path (ALP-1362). It holds no beds, so the
+capacity check is what stops it being booked into a full lodge; its guarded claims
+name the status it kept.
 
 **The approval of any other parked booking that owes nothing** and has no payment
 row settles in the same place (`INV-MOD-065`), through the same
@@ -885,10 +888,14 @@ after the completion's
 (`lockPaymentForRefundedTotal`), with no provider call. Proven against real
 PostgreSQL by `edit-financial-review-cancelled-refund-xero.realdb.test.ts`.
 
-A note whose request the app ended at its time limit stops being in flight with
-no answer (ALP-1198, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
+A note whose request ended with no clear answer (the app's time limit, a dropped
+connection, a 5xx, or a dead worker reset as stale) stops being in flight and may
+still be in Xero (ALP-1198, ALP-1270, `INV-INT-058`). `assertNoUnansweredRefundNote` refuses the
 same way until an officer settles it, and is asked straight after the in-flight
-check, so a note that fails between the two is seen by the second. The outbox
+check, so a note that fails between the two is seen by the second. An officer's
+Retry goes on only of the last send of the note (`otherSendRetryRefusal`, asked
+as it is queued and again as it runs, ALP-1270), and not while another send of it
+is stuck RUNNING: that worker may have made the note before it died. The outbox
 asks the same thing at its claim (`findUnansweredCreateHolding`), before its
 resolved-sibling read, so a copy whose row is resolved between the two reads
 still closes. A group's replacement invoice waits at the same claim for an
@@ -5915,6 +5922,17 @@ judges can change, and its bed reconcile commits with the move. An invited adult
 (`INV-HOST-059`) settles the review under the locks its answer already holds. No key or
 order is new (`INV-LOCK-001` to `INV-LOCK-003`).
 
+Joining a group asks it too (`INV-HOST-060`). `verifyAndCreateNonMemberJoin` keeps its
+one lodge key: it judges and parks the booking it has just written, inside that
+transaction. Placing the beds needs the global key, so it follows the commit in its own
+transaction (`placeWaitingJoin`); the parked status already holds them. A payment link
+used by a joiner nobody has judged opens the review in a short transaction of its own,
+global then lodge, as the hold job does (`openJoinerReviewAtLink`), re-reads everything
+under them, and makes no provider call. An organiser cancelling before paying also
+claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
+resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
+fails the officer's locked re-read (`INV-MOD-057`).
+
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the
 per-lodge lock, then re-reads status, hold state and dates. Both set-time
@@ -6219,6 +6237,21 @@ transaction open, then takes `lock(1)` and the child's `Payment` row
 mirror, Xero note, settlement status and the debt's close together, so a
 concurrent headroom read sees the debt either owed or recorded. The status-
 guarded recovery claim is the guarded claim before the provider effect.
+
+Before it reserves and sends, the recorder checks the payment the debt names
+(ALP-1424, `assertGroupCardPaymentCoversDebts`): a `lock(1)` transaction of its
+own, no row lock and no new key, that writes nothing and commits before Stripe is
+asked. Refunds made, debts still owed (this one among them) and "Paid another
+way" bank closes on that payment must not exceed what it took; each of their
+writers holds `lock(1)`. It re-reads this debt's status there too, and refuses one
+closed since the sender claimed it. That payment may no longer be the settlement's, since a
+group refunded in full can be paid again. What proves it settled the group
+(`findGroupCardPaymentOfChild`) is read first with no transaction open, from
+Stripe only when the app's own rows do not say, and is repeated on the same
+evidence under `lock(1)` here, in the record and in the bank close
+(`lockDeadCardRefundRow`). The record moves the settlement's status only while
+the settlement is still on that payment. The two joiners of an earlier payment,
+one after the other, are proven in `member-money-group-refunds.realdb.test.ts`.
 
 A refusal the webhook reports before that record has written the refund's row
 (`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and

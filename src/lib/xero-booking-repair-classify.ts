@@ -58,8 +58,8 @@ import {
   buildRetryAction,
   recoverStoredXeroAmountCents,
 } from "./xero-booking-repair-findings";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 import {
-  getOperationQueueTypeHint,
   isSuccessfulXeroOperation,
   readJsonRecord,
   toIsoDate,

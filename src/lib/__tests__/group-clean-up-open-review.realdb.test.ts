@@ -406,7 +406,7 @@ const neverAnswers: Door = async (booking) => {
     });
   });
 
-  it("someone who joined by the group's own page is kept the same way, and a party with no adult cannot join", async () => {
+  it("someone who joined by the group's own page is kept the same way, and a party with no adult is asked about before anything is booked", async () => {
     await group();
     const [ownerId, childId] = [await addMember(), await addMember("YOUTH")];
     await prisma.familyGroup.create({ data: { name: PREFIX, memberships: { create: [{ memberId: ownerId }, { memberId: childId }] } } });
@@ -415,7 +415,9 @@ const neverAnswers: Door = async (booking) => {
     const child = { firstName: "Joining", lastName: "Young", ageTier: "YOUTH", isMember: true, memberId: childId };
     const join = async (guests: unknown[]) => answer(await joinRoute.POST(send("POST", { guests }), { params: Promise.resolve({ code }) }));
 
-    expect(await join([child])).toMatchObject({ http: 400, body: { code: "REVIEW_JUSTIFICATION_REQUIRED" } });
+    // `INV-HOST-060`: the nights and a reason first; this suite's joiner adds the adult instead.
+    expect(await join([child])).toMatchObject({ http: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" } });
+    expect(await prisma.booking.count({ where: { parentBookingId: organiser.id } })).toBe(0);
     const joined = await join([adult, child]);
     expect(joined.http, JSON.stringify(joined.body)).toBe(201);
 

@@ -5,8 +5,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { XeroClient } from "xero-node";
 
-import { createLeftNothingInXero, markXeroErrorAfterUnansweredTry, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened } from "@/lib/xero-json";
-import { withXeroRetry } from "@/lib/xero-api-client";
+import { createLeftNothingInXero, markXeroErrorAfterUnansweredTry, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened, xeroWriteWentUnanswered } from "@/lib/xero-json";
+import { resetXeroRateLimitStateForTests, withXeroRetry } from "@/lib/xero-api-client";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { installXeroRequestTimeLimit, withXeroRequestTimeLimit, XeroRequestTimedOutError, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
 import { namedXeroErrorCode } from "@/lib/xero-sync-error-text";
@@ -106,7 +106,8 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
     ["the name lookup failed for now", "getaddrinfo EAI_AGAIN api.xero.com", true],
     ["the connection was reset", "read ECONNRESET", false],
     ["the connection closed with no answer", "socket hang up", false],
-    ["the connection timed out as it opened", "connect ETIMEDOUT 203.0.113.1:443", false],
+    ["the connection timed out as it opened", "connect ETIMEDOUT 203.0.113.1:443", true],
+    ["an open connection timed out", "read ETIMEDOUT", false],
     ["several addresses each refused it", "", false],
   ])("MUTATION: with no status, only a connection that never opened shows nothing was sent: %s (item 9)", (_which, body, nothingSent) => {
     const thrown = JSON.stringify({ response: { statusCode: 0, body }, body });
@@ -167,6 +168,79 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
       expect(failed).toBeInstanceOf(XeroRequestTimedOutError);
       expect((failed as XeroRequestTimedOutError).code).toBeUndefined();
       expect(heard).toEqual([]);
+    });
+
+    describe("an answer that leaves a write in doubt (ALP-1270)", () => {
+      const status = (code: number) => (_request: http.IncomingMessage, response: http.ServerResponse) => {
+        response.writeHead(code, { "content-type": "application/json", "retry-after": "0" });
+        response.end(JSON.stringify({ Title: `answer ${code}` }));
+      };
+      const cut = (request: http.IncomingMessage) => { request.socket.destroy(); };
+      const read = (xero: XeroClient) => xero.accountingApi.getInvoices("tenant");
+      const write = (xero: XeroClient) => create(xero, "one");
+      const failure = async (send: (xero: XeroClient) => Promise<unknown>, behaviour: typeof answer) => {
+        answer = behaviour;
+        const xero = await client();
+        resetXeroRateLimitStateForTests();
+        return withXeroRetry(() => send(xero), { maxWaitSec: 0 }).catch((error: unknown) => error);
+      };
+      afterEach(() => { resetXeroRateLimitStateForTests(); });
+
+      it.each([
+        ["a write whose connection dropped", write, cut, 1, true],
+        ["a write Xero answered 503, both times", write, status(503), 2, true],
+        ["a write Xero refused with a 400", write, status(400), 1, false],
+        ["a read whose connection dropped", read, cut, 1, false],
+        ["a read Xero answered 503, both times", read, status(503), 2, false],
+      ])("MUTATION: %s", async (_which, send, behaviour, tries, inDoubt) => {
+        const failed = await failure(send, behaviour);
+        expect(heard).toHaveLength(tries);
+        expect(namedXeroErrorCode(failed) === XERO_WRITE_UNANSWERED_ERROR_CODE).toBe(inDoubt);
+        // As the outbox fails the row again: the text wrapped in an Error; and as stored.
+        const { sanitizeForJson } = await import("@/lib/xero-sync");
+        const wrapped = new Error(String(failed));
+        expect(namedXeroErrorCode(wrapped) === XERO_WRITE_UNANSWERED_ERROR_CODE).toBe(inDoubt);
+        expect(xeroWriteWentUnanswered(sanitizeForJson(wrapped))).toBe(inDoubt);
+      });
+
+      it.each([["a write whose connection dropped", write, cut, true], ["a read whose connection dropped", read, cut, false], ["a write Xero refused", write, status(400), false]])("MUTATION: %s: starts the pause a 5xx starts: %s", async (_which, send, behaviour, pauses) => {
+        await failure(send, behaviour);
+        const next = await withXeroRetry(async () => "sent").catch((error: Error) => error.name);
+        expect(next).toBe(pauses ? "XeroTransientOutageError" : "sent");
+      });
+
+      it("a caller that asked for no pause starts none", async () => {
+        answer = cut;
+        const xero = await client();
+        await withXeroRetry(() => write(xero), { armTransientBreaker: false }).catch(() => undefined);
+        await expect(withXeroRetry(async () => "sent")).resolves.toBe("sent");
+      });
+
+      it("MUTATION: a refusal that names the invoice it was for is still a refusal", async () => {
+        const failed = await failure(write, (_request, response) => {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(JSON.stringify({ Elements: [{ Invoice: { InvoiceID: "5b1c1f6e-0000-4000-8000-000000000001" }, ValidationErrors: [{ Message: "Payment amount exceeds the amount outstanding" }] }] }));
+        });
+        expect(namedXeroErrorCode(failed)).toBeNull();
+        expect(responseProvesXeroRefusedCreate(failed), "a create's own proof still asks for an answer that names none").toBe(false);
+      });
+
+      it("MUTATION: a write whose connection never opened is not in doubt", async () => {
+        answer = () => undefined;
+        const xero = await client();
+        server.closeAllConnections();
+        await new Promise((resolve) => { server.close(resolve); });
+        const failed = await withXeroRetry(() => write(xero)).catch((error: unknown) => error);
+        expect(xeroConnectionNeverOpened(failed)).toBe(true);
+        expect(namedXeroErrorCode(failed)).toBeNull();
+      });
+
+      it.each([["refused with a 400", 400], ["told to slow down", 429]])("MUTATION: a 503 and then a repeat %s: the first try may still have been made", async (_which, second) => {
+        const failed = await failure(write, (request, response) => status(heard.length === 1 ? 503 : second)(request, response));
+        expect(heard.length).toBeGreaterThan(1);
+        expect(namedXeroErrorCode(failed)).toBe(XERO_WRITE_UNANSWERED_ERROR_CODE);
+        expect(createLeftNothingInXero(failed)).toBe(false);
+      });
     });
 
     it("MUTATION: the failed operation keeps the write's code, and a read's has none", () => {

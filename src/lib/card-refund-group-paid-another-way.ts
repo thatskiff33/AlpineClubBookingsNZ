@@ -51,6 +51,7 @@ import {
   applyLegacyGroupChildRefundMirror,
   recordLegacyGroupChildRefundRecovered,
 } from "@/lib/group-cancel";
+import { groupSettlementOfOrganiserWhere } from "@/lib/group-organiser-paid";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { applyGroupSettlementMirrorRefund, GROUP_CANCEL_IN_PROGRESS_MESSAGE } from "@/lib/group-settlement-mirror-hand-back";
 import {
@@ -61,7 +62,11 @@ import {
 import logger from "@/lib/logger";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
-import { findCombinedCardSettlementForChild } from "@/lib/organiser-child-refund";
+import {
+  findGroupCardPaymentOfChild,
+  readGroupCardPaymentEvidence,
+  type GroupCardPaymentEvidence,
+} from "@/lib/organiser-child-refund-source";
 import {
   finishRecordedOrganiserChildRefund,
   recordOrganiserChildRefundInTransaction,
@@ -81,7 +86,7 @@ import {
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
-import { listRefundsForPaymentIntent } from "@/lib/stripe";
+import { getPaymentIntent, listRefundsForPaymentIntent } from "@/lib/stripe";
 import { formatCents } from "@/lib/utils";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
@@ -164,13 +169,16 @@ interface Snap {
   paymentIntentId: string;
   settlement: SettlementSnap | null;
   refunds: Stripe.Refund[];
+  /** A per-joiner row's: Stripe's copy of its payment, when the app's own rows do not prove it paid this group. */
+  evidence: GroupCardPaymentEvidence | null;
 }
 
-async function readRefunds(paymentIntentId: string): Promise<Stripe.Refund[]> {
+/** One read of Stripe before the transaction; unreadable, the close is refused and nothing is written. */
+async function readStripe<T>(paymentIntentId: string, read: () => Promise<T>): Promise<T> {
   try {
-    return await listRefundsForPaymentIntent(paymentIntentId);
+    return await read();
   } catch (error) {
-    logger.warn({ err: error, paymentIntentId }, "Group card refund close refused: Stripe's refunds could not be read (#4851)");
+    logger.warn({ err: error, paymentIntentId }, "Group card refund close refused: Stripe could not be read (#4851)");
     throw new DeadCardRefundActionError(GROUP_CARD_REFUND_STRIPE_UNREADABLE, 409);
   }
 }
@@ -236,14 +244,18 @@ export async function closeGroupCardRefundPaidAnotherWay(
   }
   if (!preview.paymentIntentId) throw new DeadCardRefundActionError(GROUP_CARD_REFUND_STRIPE_UNREADABLE, 409);
 
-  const settlement = childKey
-    ? await perJoinerSettlement(preview.paymentId, preview.bookingId)
-    : await prisma.groupBookingSettlement.findUnique({
-        where: { id: groupSettlementIdForRefundRecoveryKey(preview.idempotencyKey) },
-        select: SETTLEMENT_SNAP_SELECT,
-      });
-  const refunds = await readRefunds(preview.paymentIntentId);
-  const snap: Snap = { paymentIntentId: preview.paymentIntentId, settlement, refunds };
+  const { paymentIntentId } = preview;
+  const { settlement, evidence } = childKey
+    ? await readPerJoinerPayment(preview.paymentId, preview.bookingId, paymentIntentId)
+    : {
+        settlement: await prisma.groupBookingSettlement.findUnique({
+          where: { id: groupSettlementIdForRefundRecoveryKey(preview.idempotencyKey) },
+          select: SETTLEMENT_SNAP_SELECT,
+        }),
+        evidence: null,
+      };
+  const refunds = await readStripe(paymentIntentId, () => listRefundsForPaymentIntent(paymentIntentId));
+  const snap: Snap = { paymentIntentId, settlement, refunds, evidence };
   const format = await getClubFormat();
   // `INV-LOCK-004`: the club's zone, for the Xero notes' date, is read before the transaction.
   const clubZone = await readClubTimeZoneOutsideRequest();
@@ -311,18 +323,24 @@ export async function closeGroupCardRefundPaidAnotherWay(
   };
 }
 
-async function perJoinerSettlement(paymentId: string, bookingId: string): Promise<SettlementSnap | null> {
+/** The joiner's group settlement, whatever payment it is on now. */
+async function perJoinerSettlement(db: Prisma.TransactionClient, booking: { parentBookingId: string | null }): Promise<SettlementSnap | null> {
+  if (!booking.parentBookingId) return null;
+  return db.groupBookingSettlement.findFirst({ where: groupSettlementOfOrganiserWhere(booking.parentBookingId), select: SETTLEMENT_SNAP_SELECT });
+}
+
+/** What a per-joiner close reads before its transaction: the settlement, and Stripe's proof of the row's payment when it is needed. */
+async function readPerJoinerPayment(paymentId: string, bookingId: string, paymentIntentId: string): Promise<Pick<Snap, "settlement" | "evidence">> {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
     select: { booking: { select: { id: true, organiserSettled: true, parentBookingId: true } } },
   });
-  if (!payment || payment.booking.id !== bookingId) return null;
-  const found = await findCombinedCardSettlementForChild(prisma, payment.booking);
-  if (!found) return null;
-  return prisma.groupBookingSettlement.findUnique({
-    where: { id: found.id },
-    select: SETTLEMENT_SNAP_SELECT,
-  });
+  if (!payment || payment.booking.id !== bookingId) return { settlement: null, evidence: null };
+  const { booking } = payment;
+  return {
+    settlement: await perJoinerSettlement(prisma, booking),
+    evidence: await readGroupCardPaymentEvidence(booking, paymentIntentId, (id) => readStripe(id, () => getPaymentIntent(id))),
+  };
 }
 
 type Locked = Awaited<ReturnType<typeof lockDeadCardRefundRow>>;
@@ -392,17 +410,10 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     select: { id: true, status: true, organiserSettled: true, parentBookingId: true, memberId: true, lodgeId: true },
   });
   if (!child?.organiserSettled) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);
-  const settlement = await findCombinedCardSettlementForChild(tx, child);
-  const read = snap.settlement;
-  if (
-    !settlement ||
-    !read ||
-    settlement.stripePaymentIntentId !== operation.paymentIntentId ||
-    settlement.id !== read.id ||
-    settlement.status !== read.status
-  ) {
-    throw new DeadCardRefundActionError(CHANGED, 409);
-  }
+  if (!sameSettlement(await perJoinerSettlement(tx, child), snap.settlement)) throw new DeadCardRefundActionError(CHANGED, 409);
+  // ALP-1424: the row's own payment, which a later one may have replaced on the settlement. The rule again, under the lock.
+  const settlement = await findGroupCardPaymentOfChild(tx, child, snap.paymentIntentId, snap.evidence);
+  if (!settlement) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);
 
   const kind = classifyOrganiserChildIntentRefunds(snap.refunds, operation.idempotencyKey, operation.amountCents);
   if (kind === "unkeyed-same-amount") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT, 409);
@@ -429,7 +440,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
       finish: {
         operation,
         payment: { id: payment.id, booking: { memberId: bookingOwner(child).memberId } },
-        settlementId: settlement.id,
+        settlementId: settlement.settlementId,
         refund,
         recorded,
         format,
@@ -493,7 +504,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     rest: null,
     attemptKeys: [operation.idempotencyKey],
     transactionIds: [],
-    groupSettlementId: settlement.id,
+    groupSettlementId: settlement.settlementId,
     closedAt: close.closedAt,
     actorMemberId: input.actingMemberId,
   });

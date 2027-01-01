@@ -3,7 +3,6 @@ import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses
 import type { Prisma } from "@prisma/client";
 import {
   Invoice,
-  type XeroClient,
 } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +10,7 @@ import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
 import { takeUpPaymentsOnAdopted } from "@/lib/xero-take-up-payments";
-import { xeroWhereEquals } from "@/lib/xero-where";
+import { findXeroInvoicesByReference } from "@/lib/xero-invoices-by-reference";
 import {
   addDaysDateOnly,
   formatDateOnly,
@@ -250,35 +249,6 @@ export async function enqueueMembershipSubscriptionChargeOperation(
   return { queueOperationId: operation.id, message: "Subscription invoice queued." };
 }
 
-async function findExistingByReference(
-  xero: XeroClient,
-  tenantId: string,
-  reference: string,
-) {
-  const where = xeroWhereEquals("Reference", reference);
-  const response = await callXeroApi(
-    () => xero.accountingApi.getInvoices(
-      tenantId,
-      undefined,
-      where,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      1,
-      false,
-    ),
-    {
-      operation: "getInvoices",
-      resourceType: "INVOICE",
-      workflow: "createXeroMembershipSubscriptionInvoice",
-      context: `find subscription invoice ${reference}`,
-    },
-  );
-  return response.body.invoices ?? [];
-}
-
 export async function createXeroMembershipSubscriptionInvoice(input: {
   chargeId: string;
   syncOperation: XeroOperationClaim;
@@ -395,7 +365,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   let adopted = charge.xeroInvoiceAdopted;
   let providerInvoice: Invoice | null = null;
   if (!invoiceId) {
-    const existing = await findExistingByReference(xero, tenantId, charge.invoiceReference);
+    const existing = await findXeroInvoicesByReference({ xero, tenantId }, charge.invoiceReference, { workflow: "createXeroMembershipSubscriptionInvoice", context: `find subscription invoice ${charge.invoiceReference}` });
     if (existing.length > 1) {
       await prisma.membershipSubscriptionCharge.updateMany({
         where: liveChargeWhere(charge.id),

@@ -144,6 +144,8 @@ export type GroupPaymentIdentity = { kind: "CARD"; intent: string } | { kind: "B
 /** One receipt a group's settlement posted, reversed or not, and the payment its own cash leg proves it is of. */
 export interface SettlementGroupReceipt {
   eventKey: string;
+  /** What the payment took, off the same cash leg. */
+  cashCents: number;
   /**
    * The payment, or `UNPROVEN`: evidence that names none, or not its key's. Bank cash under the settlement's own key that
    * names no invoice is `BANK` with a null one: no card payment's, but it may be any bank payment's.
@@ -166,8 +168,11 @@ function provenPayment(eventKey: string, settlementId: string, cash: readonly { 
 /** Every receipt the journal holds of one settlement, its first payment's first. Never read off the settlement's own pointer, which moves. */
 export async function readSettlementGroupReceipts(db: Pick<Prisma.TransactionClient, "memberMoneyEvent">, settlementId: string): Promise<SettlementGroupReceipt[]> {
   const events = await db.memberMoneyEvent.findMany({ where: settlementReceiptKeysWhere(settlementId), orderBy: { eventKey: "asc" },
-    select: { eventKey: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, evidence: true } } } } } });
-  return events.map(({ eventKey, journal }) => ({ eventKey, payment: provenPayment(eventKey, settlementId, journal?.lines ?? []) }));
+    select: { eventKey: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, amountCents: true, evidence: true } } } } } });
+  return events.map(({ eventKey, journal }) => {
+    const cash = journal?.lines ?? [];
+    return { eventKey, cashCents: cash.reduce((sum, line) => sum + line.amountCents, 0), payment: provenPayment(eventKey, settlementId, cash) };
+  });
 }
 
 /** The intent a cash leg's evidence names, in SQL: `evidenceIntent` under the receipt's own evidence key. */

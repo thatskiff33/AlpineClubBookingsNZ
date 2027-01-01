@@ -3,6 +3,7 @@ import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
+import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 import { nameField, noCrlf } from "@/lib/zod-helpers";
 import {
   createNonMemberJoinRequest,
@@ -40,6 +41,8 @@ const joinRequestSchema = z
       )
       .min(1)
       .max(50),
+    // The dates with no adult the joiner was shown, sent back to go on (`INV-HOST-060`).
+    adultSupervisionNights: z.array(dateOnlyStringSchema).max(400).optional(),
   })
   .strict();
 
@@ -75,6 +78,7 @@ export async function POST(
       contactEmail: parsed.data.contactEmail,
       contactPhone: parsed.data.contactPhone,
       guests: parsed.data.guests,
+      adultSupervisionNights: parsed.data.adultSupervisionNights,
     });
     // Always return a neutral success so the endpoint cannot be used to probe
     // which emails or codes exist.
@@ -87,7 +91,7 @@ export async function POST(
         });
       }
       return NextResponse.json(
-        { error: err.message, code: err.code },
+        { error: err.message, code: err.code, adultSupervision: err.adultSupervision },
         { status: err.status }
       );
     }
