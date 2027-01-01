@@ -854,7 +854,7 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     const source = readRepoFile("src/lib/subscription-lockout-enforcement.ts");
     expect(source).toContain("const repricedMemberIds = partyMemberIds");
     expect(source).toContain("memberIds: settlementMemberIds,");
-    expect(source).toContain("where: { id: { in: partyMemberIds } }");
+    expect(readRepoFile("src/lib/party-subscription-facts.ts")).toContain("where: { id: { in: partyMemberIds } }");
     // And the notice follows the reprice, not the requirement, now that the two
     // are different questions.
     expect(source).toContain("repricedMemberIds.length > 0\n        ? formatUnpaidSubscriptionRateReason(");
