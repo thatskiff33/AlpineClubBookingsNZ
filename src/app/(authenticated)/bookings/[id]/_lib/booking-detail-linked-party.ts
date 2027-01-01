@@ -71,6 +71,7 @@ export function resolveBookingDetailLinkedParty({
       return {
         id: linked.id,
         status: linked.status,
+        isProvisional: isSplitGuestChild(linked),
         guestCount: linked.guests.length,
         finalPriceCents: linked.finalPriceCents,
         // #3278: a split child is ANOTHER BOOKING, and this section renders to

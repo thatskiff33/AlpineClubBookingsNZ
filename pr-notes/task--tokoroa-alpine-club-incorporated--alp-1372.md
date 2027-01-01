@@ -25,3 +25,8 @@ Mutation evidence. Each line was changed alone, seen red, then put back, over th
 - My Bookings label from any linked booking: 3 red; the guests' half always provisional: 2 red; a settled half not nested: 3 red.
 - "Payment on hold" hidden from every linked booking: 1 red; shown to a split half beside its banner: 1 red.
 - Board badge ignoring whether the beds are held: 2 red.
+
+Added in review: the member booking's "Your non-member guests" card also said no beds are reserved for guests already paid for. Each line changed alone, over three suites (33 tests):
+
+- The card's "no beds" wording for any live guest: 3 red; for a party part paid and part waiting: 1 red.
+- The card's link always "provisional": 3 red; the page calling every guest half provisional: 1 red.

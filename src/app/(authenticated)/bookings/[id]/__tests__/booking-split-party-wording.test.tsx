@@ -98,7 +98,10 @@ describe("the member half's own notices", () => {
         linked({ id: "joiner", groupBookingJoin: { id: "join-1" }, guests: [{ id: "g3", nights: [] }] }),
       ],
     });
-    expect(party.nonMemberGuestChildren.map((child) => child.id)).toEqual(["pending-half", "paid-half"]);
+    expect(party.nonMemberGuestChildren.map((child) => [child.id, child.isProvisional])).toEqual([
+      ["pending-half", true],
+      ["paid-half", false],
+    ]);
     expect(party.provisionalChildGuestCount).toBe(1);
   });
 });
