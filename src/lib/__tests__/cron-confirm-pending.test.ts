@@ -1521,8 +1521,8 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockEnqueueXeroBookingInvoiceOperation).not.toHaveBeenCalled();
     expect(mockSendBumpedEmail).toHaveBeenCalled();
     // #2430: a club member's own bumped booking keeps the members-only
-    // booking flow (the last argument is the owner's canLogin).
-    expect(mockSendBumpedEmail.mock.calls[0].at(-1)).toBe(true);
+    // booking flow (the eighth argument is the owner's canLogin).
+    expect(mockSendBumpedEmail.mock.calls[0].at(7)).toBe(true);
     // #3611: the cancel posts its ledger reversals in its own claim, keeping nothing.
     expect(cancellationLedger.postCancellationLedgerLines).toHaveBeenCalledWith(
       expect.objectContaining({ bookingId: "b1", keptCents: 0, site: "confirm-pending:capacity-bump" }),
@@ -1550,7 +1550,7 @@ describe("Cron: Confirm Pending Bookings", () => {
 
     expect(result.bumpedBookingIds).toEqual(["b1"]);
     expect(mockSendBumpedEmail).toHaveBeenCalledTimes(1);
-    expect(mockSendBumpedEmail.mock.calls[0].at(-1)).toBe(false);
+    expect(mockSendBumpedEmail.mock.calls[0].at(7)).toBe(false);
   });
 
   // #1771 — a hold-eligible PENDING booking deliberately admitted over the
