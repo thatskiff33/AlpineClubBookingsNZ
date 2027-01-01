@@ -10748,16 +10748,17 @@ makes every check it makes for any row. No new advisory key, tier or order
   officer named a debt for. Each reads the rows raised before it and what the closed
   row is short of (`card-refund-short-since-close.ts`), so a debt is raised once
   (`card-refund-failed-after-bank-close.realdb.test.ts`). Two alike in that are decided
-  by refund id. ALP-1347 adds one more reading after each hand-made refund's decision, under
-  the same Payment row (`withClosedRowsShort`): the payment is read before the decision and
-  again after it, and what closed rows are still short of goes on the refund's own row. Where the
-  decision has just raised that row, it is a compare-and-set on status, attempts and plan;
-  a lost one rolls the whole delivery back.
+  by refund id. ALP-1347 adds one more step under the same Payment row
+  (`decideWithClosedRowsShort`): the payment is read before and after each hand-made refund's
+  decision, and once all are decided, what closed rows are still short of goes on each refund's
+  own row. Where its decision has just raised that row, it is a compare-and-set on status,
+  attempts and plan; a lost one rolls the whole delivery back.
 - **What a bank payment leaves to a warned refund** (ALP-1347, `leaveToWarnedRefunds`): on
   "The club keeps the rest" the close, under the `lock(1)` and Payment row it already holds,
   first marks the row as paid by the refunds it warned of, by the answer's own compare-and-set,
-  and posts the journal. It then reads the row again and claims it on that plan. Either
-  write losing commits nothing. An answer, its Undo and a send each wait on, or lose to, the same locks.
+  and posts the journal. It then reads the row again, refuses (409) if its words have changed
+  (`INV-PAY-186`) or another refund now reads as paying what the bank pays, and claims it on
+  that plan. Either write losing commits nothing. An answer, its Undo and a send each wait on, or lose to, the same locks.
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A

@@ -856,7 +856,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
   });
 
   // ALP-1286: a bank payment closed F without the $70.00 it had counted a hand-made refund as paying, and that failed.
-  it("MUTATION: but not beside one whose every slice names a debt of another card refund, which a bank close left out, before or after it is paid", () => {
+  it("MUTATION: but not beside one whose every slice names a debt of another card refund, closed and short of it, before or after it is paid", () => {
     const f = { id: "op-f", idempotencyKey: "booking_modification_refund_m2", status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000, countedAtClose: "re_x" }] };
     const says = { paymentTransactionId: "txn-1", amountCents: 7_000, madeByOperationId: "op-f", carriedDebt: "first" };
     const both = (slices: object[], status: string, maker: object = f) => {
@@ -870,8 +870,9 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       expect(both([{ ...says, madeByOperationId: own.id }], status)).toEqual(refused); // it is this one's
       expect(both([{ ...says, madeByOperationId: null }], status)).toEqual(refused);
       expect(both([], status)).toEqual(refused);
-      // The card closed that one, not a bank payment that counted a refund.
-      expect(both([says], status, { ...f, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })).toEqual(refused);
+      // ALP-1347: however that one closed. While it is open it owes the money itself.
+      expect(both([says], status, { ...f, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })).toEqual([null, null]);
+      expect(both([says], status, { ...f, status: "FAILED" })).toEqual(refused);
     }
   });
 

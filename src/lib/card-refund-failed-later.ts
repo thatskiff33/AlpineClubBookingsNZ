@@ -116,7 +116,7 @@ import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidB
 import { handMarksToOthersNamed, inDecisionOrder, isAppsOwnRefund, owedAgainByDebt, readFailedAfterAnswer, readShortOnceFailed, slicesMarkedWith, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { handMarksToSpare } from "@/lib/card-refund-failed-spare";
 import { auditFailedLaterNotResent, raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
-import { withClosedRowsShort } from "@/lib/card-refund-failed-later-short";
+import { decideWithClosedRowsShort } from "@/lib/card-refund-failed-later-short";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
@@ -670,11 +670,10 @@ export async function keepFailedLaterCardRefundsOwed(
   const alsoOwing: FailedLaterCardRefundDebt[] = [];
   const failures: FailureDecided[] = [];
   const before = await paymentBeforeFailures(tx, paymentId, seen.filter(({ kind }) => kind === "transition").map(({ refund }) => refund.id));
-  for (const { refund, kind } of await inDecisionOrder(tx, paymentId, seen)) {
-    const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
-    const seenFailed = { paymentId, paymentTransactionId, refund, kind, paymentIntentId };
-    const decided = await withClosedRowsShort(tx, seenFailed, () => keepFailedLaterCardRefundOwed(tx, { ...seenFailed, cutoffSeconds, alsoFailing: failing, before: before?.payment }));
-    if (decided === "lost") throw new FailedLaterRefundHeldError(refund.id, refund.id);
+  const inOrder = (await inDecisionOrder(tx, paymentId, seen)).map(({ refund, kind }) => ({ paymentId, paymentTransactionId, refund, kind, paymentIntentId: stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null }));
+  const all = await decideWithClosedRowsShort(tx, inOrder, (each) => keepFailedLaterCardRefundOwed(tx, { ...each, cutoffSeconds, alsoFailing: failing, before: before?.payment }));
+  if ("lost" in all) throw new FailedLaterRefundHeldError(all.lost, "");
+  for (const { seen: { refund, kind }, decided } of all.decisions) {
     if (decided.debt) (decided.debt.outcome === "owed-where-counted" ? alsoOwing : decisions.debts).push(decided.debt);
     if (decided.beside) decisions.debts.push(decided.beside);
     if (decided.alsoOwing) alsoOwing.push(decided.alsoOwing);

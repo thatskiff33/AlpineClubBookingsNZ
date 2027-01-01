@@ -274,14 +274,15 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
 
 /**
  * ALP-1286: whether a row raised for a refund that failed later may be the same money as this one. Not where every slice of it names the
- * debt it owes (`carriedDebt`) and the row that debt was first owed on, which is another card refund whose bank close left that much out
- * (`countedAtClose`). A row with a slice that does not say so was told by an amount, or may owe what this row's own refund did.
+ * debt it owes (`carriedDebt`) and the row that debt was first owed on, which is another card refund that has closed: only what such a one
+ * is short of, in cents, is named so (`shortSinceBankClose`, `shortOfClosedRows`). A row with a slice that does not say so was told by an
+ * amount, or may owe what this row's own refund did.
  */
-function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unknown }, rows: ReadonlyArray<{ id: string; allocationPlan?: unknown }>): boolean {
+function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unknown }, rows: ReadonlyArray<{ id: string; status: string }>): boolean {
   if (cardRefundFailedLaterRefundId(raised.idempotencyKey) === null) return false;
-  const closeCounted = (rowId: string) => rows.some((row) => row.id === rowId && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose));
+  const hasClosed = (rowId: string) => rows.some((row) => row.id === rowId && !isOpenCardRefundOperationStatus(row.status));
   const slices = parseRefundAllocationPlan(raised.allocationPlan) ?? [];
-  return slices.length === 0 || !slices.every(({ carriedDebt, madeByOperationId: makerId }) => carriedDebt !== undefined && !!makerId && closeCounted(makerId));
+  return slices.length === 0 || !slices.every(({ carriedDebt, madeByOperationId: makerId }) => carriedDebt !== undefined && !!makerId && hasClosed(makerId));
 }
 
 /**
@@ -335,7 +336,7 @@ function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unkno
  * send a row raised for a failed refund, or one beside such a row. The runner had both in view and was about to send.
  */
 export function tryCardAgainRefusal(
-  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: CardRefundAttributionRow["refunds"] },
+  payment: { recoveryOperations: ReadonlyArray<{ id: string; status: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: CardRefundAttributionRow["refunds"] },
   operation: ReArmedRow & { id: string; status: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,

@@ -47,34 +47,51 @@ describe("the plan they leave", () => {
     expect(pieces(planLeftToRefunds(whole, [paying("re_a", 5_000), paying("re_b", 3_000, "charge-2")]))).toEqual([[5_000, "charge-1", "re_a", undefined], [3_000, "charge-2", "re_b", undefined]]);
   });
 
-  it("is none where the row keeps no plan", () => {
-    expect(planLeftToRefunds(operation({ allocationPlan: null }), [paying("re_a", 5_000)])).toBeNull();
+  it("MUTATION: a row that keeps no plan takes one, or what the refund paid would be waived with the rest", () => {
+    expect(pieces(planLeftToRefunds(operation({ allocationPlan: null }), [paying("re_b", 5_000, "charge-2")]))).toEqual([[3_000, "charge-2", undefined, undefined], [5_000, "charge-2", "re_b", undefined]]);
   });
 });
 
 describe("the write", () => {
-  const leave = (count: number, over: object = {}) => {
-    const updateMany = vi.fn(async () => ({ count }));
-    const input = { operation: operation(), payment, spare: spare({ re_a: 5_000 }), ownCents: OWED, bankCents: 3_000, ...over };
+  const created = new Date(Date.UTC(2026, 5, 20));
+  const refund = (stripeRefundId: string, amountCents: number) => ({ stripeRefundId, paymentTransactionId: "charge-1", amountCents, status: "succeeded", createdAt: created, stripeCreatedAt: created });
+  /** The payment with the row on this plan, holding all but what those refunds gave back. */
+  const standing = (allocationPlan: unknown, refunds: object[], over: object = {}) => {
+    const row = operation({ allocationPlan, createdAt: created, succeededAt: null, lastError: "declined", ...over });
+    return { operation: row, booking: {}, payment: { id: "pay", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 5_000, additionalAmountCents: 0, additionalPaymentStatus: null, source: "STRIPE", transactions: [], _count: { transactions: 1 }, booking: { deletedAt: null, status: "CANCELLED", creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [], organiserSettled: false, parentBookingId: null }, recoveryOperations: [row], refunds, dashboardRefundAnswers: [] } } as never;
+  };
+  const leave = ({ count = 1, over = {}, others = [], since = {} }: { count?: number; over?: object; others?: object[]; since?: object } = {}) => {
+    const updateMany = vi.fn<(args: { where: object; data: { allocationPlan: unknown } }) => Promise<{ count: number }>>(async () => ({ count }));
+    const refunds = [refund("re_a", 5_000), ...others];
+    const readLocked = async () => standing(updateMany.mock.calls[0]![0].data.allocationPlan, refunds, since);
+    const input = { locked: standing(operation().allocationPlan, refunds), spare: spare({ re_a: 5_000 }), ownCents: OWED, bankCents: 3_000, readLocked, ...over };
     return { updateMany, done: leaveToWarnedRefunds({ paymentRecoveryOperation: { updateMany } } as never, {} as never, input) };
   };
 
-  it("MUTATION: is on the row as it was read, and the journal follows it", async () => {
-    const { updateMany, done } = leave(1);
-    expect(await done).toBe(true);
+  it("MUTATION: is on the row as it was read, the journal follows it, and the row is read again", async () => {
+    const { updateMany, done } = leave();
+    expect(await done).toMatchObject({ markedCents: 5_000, owed: { ownCents: 3_000, owedCents: 3_000 }, locked: { operation: { allocationPlan: [{ amountCents: 3_000 }, { amountCents: 5_000, madeRefundId: "re_a" }] } } });
     expect(updateMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "op", status: "FAILED", attempts: 5, allocationPlan: { equals: [{ paymentTransactionId: "charge-1", amountCents: OWED }] } }), data: { allocationPlan: [expect.objectContaining({ amountCents: 3_000 }), expect.objectContaining({ amountCents: 5_000, madeRefundId: "re_a" })] } });
     expect(follow).toHaveBeenCalledWith(expect.anything(), expect.anything(), { paymentId: "pay" });
   });
 
   it("MUTATION: refuses the close where the row was written meanwhile, and the journal posts nothing", async () => {
-    await expect(leave(0).done).rejects.toMatchObject({ status: 409 });
+    await expect(leave({ count: 0 }).done).rejects.toMatchObject({ status: 409 });
     expect(follow).not.toHaveBeenCalled();
   });
 
-  it("is none where no warned refund pays any of it, or the row keeps no plan", async () => {
-    for (const over of [{ spare: spare({}) }, { bankCents: OWED }, { operation: operation({ allocationPlan: null }) }]) {
-      const { updateMany, done } = leave(1, over);
-      expect(await done).toBe(false);
+  it("MUTATION: and where only its words were: a refund it names may have failed since (INV-PAY-186)", async () => {
+    await expect(leave({ since: { lastError: "Stripe has since reported re_q failed" } }).done).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed while you were settling it") });
+  });
+
+  it("MUTATION: and where another refund, of just what the bank pays, would then read as paying that too", async () => {
+    await expect(leave({ others: [refund("re_y", 3_000)] }).done).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Another Stripe refund on this booking may also have paid part of this card refund") });
+  });
+
+  it("is none where no warned refund pays any of it", async () => {
+    for (const over of [{ spare: spare({}) }, { bankCents: OWED }]) {
+      const { updateMany, done } = leave({ over });
+      expect(await done).toBeNull();
       expect(updateMany).not.toHaveBeenCalled();
     }
     expect(follow).not.toHaveBeenCalled();

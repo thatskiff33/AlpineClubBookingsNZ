@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { failedAfterAnswer, handMarksToOthersNamed, inDecisionOrder, readFailedAfterAnswer, shortOfClosedRows } from "@/lib/card-refund-failed-after-answer";
+import { centsOnNoOpenRow, failedAfterAnswer, handMarksToOthersNamed, inDecisionOrder, readFailedAfterAnswer, shortOfClosedRows } from "@/lib/card-refund-failed-after-answer";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -415,20 +415,21 @@ describe("what a hand-made refund's failure leaves each closed card refund short
       cardRefundDashboardAnswer: { findMany: async () => [] },
     };
     const stood = { id: "pay-1", status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: before, refunds: [made(X, cents, "failed"), ...others], dashboardRefundAnswers: answers };
-    return (await shortOfClosedRows(tx as never, stood as never, failed(cents))).map(({ amountCents, madeByOperationId, paymentTransactionId, carriedDebt }) => [amountCents, madeByOperationId, paymentTransactionId, carriedDebt !== undefined]);
+    const mostCents = await centsOnNoOpenRow(tx as never, stood as never, failed(cents));
+    return (await shortOfClosedRows(tx as never, { paymentId: "pay-1", answers, refund: failed(cents), mostCents })).map(({ amountCents, madeByOperationId, paymentTransactionId, carriedDebt }) => [amountCents, madeByOperationId, paymentTransactionId, carriedDebt !== undefined]);
   };
 
   it("MUTATION: a bank close that was for less than the card refund owed, and named no refund: what nothing pays now, and no more than the refund was", async () => {
     const before = [debtRow("B", [part(8_000)])];
-    expect(await short({ before, bank: { B: 7_000 }, cents: 4_000 })).toEqual([[1_000, "B", "charge-1", false]]);
-    expect(await short({ before, bank: { B: 3_000 }, cents: 4_000 })).toEqual([[4_000, "B", "charge-1", false]]);
+    expect(await short({ before, bank: { B: 7_000 }, cents: 4_000 })).toEqual([[1_000, "B", "charge-1", true]]);
+    expect(await short({ before, bank: { B: 3_000 }, cents: 4_000 })).toEqual([[4_000, "B", "charge-1", true]]);
     expect(await short({ before, bank: { B: 8_000 }, cents: 4_000 })).toEqual([]);
   });
 
   it("MUTATION: what the club kept is not owed, nor what another refund an officer named the row for still pays", async () => {
     const before = [debtRow("B", [part(8_000)])];
     expect(await short({ before, bank: { B: 3_000 }, kept: { B: 5_000 }, cents: 4_000 })).toEqual([]);
-    expect(await short({ before, bank: { B: 3_000 }, cents: 4_000, others: [made("re_Y", 3_500)], answers: [named("re_Y", "B")] })).toEqual([[1_500, "B", "charge-1", false]]);
+    expect(await short({ before, bank: { B: 3_000 }, cents: 4_000, others: [made("re_Y", 3_500)], answers: [named("re_Y", "B")] })).toEqual([[1_500, "B", "charge-1", true]]);
   });
 
   it("MUTATION: a close that named the refund it counted says the debt", async () => {
@@ -440,15 +441,15 @@ describe("what a hand-made refund's failure leaves each closed card refund short
 
   it("MUTATION: each closed card refund once, oldest first, and together never more than the refund was", async () => {
     const before = [debtRow("B", [part(8_000)]), debtRow("C", [part(8_000)], { createdAt: at(1) })];
-    expect(await short({ before, bank: { B: 7_000, C: 5_000 }, cents: 5_000 })).toEqual([[1_000, "B", "charge-1", false], [3_000, "C", "charge-1", false]]);
-    expect(await short({ before, bank: { B: 7_000, C: 5_000 }, cents: 2_000 })).toEqual([[1_000, "B", "charge-1", false], [1_000, "C", "charge-1", false]]);
+    expect(await short({ before, bank: { B: 7_000, C: 5_000 }, cents: 5_000 })).toEqual([[1_000, "B", "charge-1", true], [3_000, "C", "charge-1", true]]);
+    expect(await short({ before, bank: { B: 7_000, C: 5_000 }, cents: 2_000 })).toEqual([[1_000, "B", "charge-1", true], [1_000, "C", "charge-1", true]]);
   });
 
   it("MUTATION: less what the open rows owe more of since, and what the refund's own row owes already", async () => {
     const closed = debtRow("B", [part(8_000)]);
     const beside = (now: ReturnType<typeof debtRow>[], before = [closed]) => short({ before, now: [closed, ...now], bank: { B: 3_000 }, cents: 5_000 });
     // Another debt's slice was marked with the refund, and is not any more.
-    expect(await beside([openRow("O", [part(4_000)])], [closed, openRow("O", [part(4_000, { madeRefundId: X })])])).toEqual([[1_000, "B", "charge-1", false]]);
+    expect(await beside([openRow("O", [part(4_000)])], [closed, openRow("O", [part(4_000, { madeRefundId: X })])])).toEqual([[1_000, "B", "charge-1", true]]);
     const raised = { ...openRow("raised", [part(5_000, { madeByOperationId: "B" })]), idempotencyKey: buildCardRefundFailedLaterRecoveryKey(X) };
     expect(await beside([raised])).toEqual([]);
   });
@@ -462,8 +463,18 @@ describe("what a hand-made refund's failure leaves each closed card refund short
     expect(await short({ before: [{ ...S, createdAt: at(15) }], cents: 5_000 })).toEqual([]);
   });
 
-  it("MUTATION: one with a plan that no bank payment closed is left to its marks", async () => {
+  // "Nothing left owed" leaves no mark on a slice that re-sends a failed refund (#4312).
+  it("MUTATION: one with a plan that no bank payment closed: what the refund had paid by its amount, and not what its own row owes for its mark", async () => {
+    expect(await short({ before: [debtRow("B", [part(8_000)])], cents: 8_000 })).toEqual([[8_000, "B", "charge-1", true]]);
     expect(await short({ before: [debtRow("B", [part(8_000)])], cents: 4_000 })).toEqual([]);
+    expect(await short({ before: [debtRow("B", [part(8_000, { madeRefundId: X })])], cents: 8_000 })).toEqual([]);
+    // Another refund takes its place by its amount.
+    expect(await short({ before: [debtRow("B", [part(8_000)])], cents: 8_000, others: [made("re_Y", 8_000)] })).toEqual([]);
+  });
+
+  it("MUTATION: where the close named no refund, the debts it can be are the last of the row, which a bank payment reaches last", async () => {
+    const tx = await short({ before: [debtRow("B", [part(3_000), part(5_000)])], bank: { B: 2_000 }, cents: 6_000 });
+    expect(tx).toEqual([[5_000, "B", "charge-1", true], [1_000, "B", "charge-1", true]]);
   });
 
   it("is nothing where every card refund is still open", async () => {

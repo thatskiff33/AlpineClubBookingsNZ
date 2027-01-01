@@ -7,18 +7,22 @@
  * journal posts their cash. If one fails later, its mark says what is owed again. Only what no warned refund has the cents for is a
  * waiver. Where the app warned of nothing, this is never asked.
  *
+ * A row that keeps no plan is one sum. It takes one here, as nothing can be marked otherwise: the officer is paying the rest by bank now, so
+ * nothing is ever sent from it.
+ *
  * A piece cut from a slice that re-sends a failed refund is not that re-send, so it does not name the failure: the failure's credit note
  * would else cover this refund's money too (#4312).
  */
 import type { Prisma } from "@prisma/client";
 
 import { followDashboardAnswersInJournal } from "@/lib/card-refund-dashboard-answer-store";
-import { claimed, type DeadCardRefundOperation, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { claimed, DeadCardRefundActionError, deadCardRefundStillOwed, type DeadCardRefundOperation, type DeadCardRefundPayment, type DeadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
+import type { LockedDeadCardRefundRow } from "@/lib/card-refund-dead-row-lock";
 import { planPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import type { SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /** The warned refunds' cents that pay the row, oldest recorded first: at most `mostCents`, and each at most what it has to spare. */
 export function warnedRefundsPaying(payment: Pick<DeadCardRefundPayment, "refunds">, spare: Pick<SpareOnDebt, "centsByRefund">, mostCents: number): RepaidCents[] {
@@ -32,10 +36,13 @@ export function warnedRefundsPaying(payment: Pick<DeadCardRefundPayment, "refund
   });
 }
 
-/** The row's plan with those cents paid, no piece of it naming a failure; null where the row keeps no plan. */
+/** The row's plan with those cents paid, no piece of it naming a failure; null where no refund pays any. */
 export function planLeftToRefunds(operation: DeadCardRefundOperation, paying: readonly RepaidCents[]): RefundAllocationSlice[] | null {
+  const [first] = paying;
+  if (!first) return null;
+  const allocationPlan = parseRefundAllocationPlan(operation.allocationPlan) ?? [{ paymentTransactionId: first.paymentTransactionId, amountCents: operation.amountCents }];
   const isTheirs = new Set(paying.map(({ stripeRefundId }) => stripeRefundId));
-  return planPaidBy(operation, paying)?.map((slice) => {
+  return planPaidBy({ ...operation, allocationPlan }, paying)?.map((slice) => {
     if (!slice.madeRefundId || !isTheirs.has(slice.madeRefundId)) return slice;
     const piece = { ...slice };
     delete piece.failedRefundIds;
@@ -43,19 +50,28 @@ export function planLeftToRefunds(operation: DeadCardRefundOperation, paying: re
   }) ?? null;
 }
 
+const ANOTHER_REFUND_PAYS_TOO =
+  "Another Stripe refund on this booking may also have paid part of this card refund, so the app cannot record what you paid. Say what each Stripe refund was for first, then close this card refund again. If nothing here asks about one, tell whoever looks after the site.";
+
 /**
- * Marks the row as paid by them for what the bank payment (`bankCents`) leaves of it. True where it wrote: the caller, which holds
- * `lock(1)` and the Payment row, then reads the row again and closes what is left. Refused where the row was written meanwhile.
+ * Marks the row as paid by them for what the bank payment (`bankCents`) leaves of it, and reads it again under the locks the caller holds
+ * (`lock(1)` and the Payment row). Null where they pay none of it. Refused where the row was written meanwhile, its words too
+ * (`INV-PAY-186`), or where what is left is not what those cents leave: a refund of just the amount left would read as paying it as well.
  */
 export async function leaveToWarnedRefunds(
   tx: Prisma.TransactionClient,
   journal: BookingJournalContext,
-  { operation, payment, spare, ownCents, bankCents }: { operation: DeadCardRefundOperation; payment: DeadCardRefundPayment; spare: SpareOnDebt; ownCents: number; bankCents: number },
-): Promise<boolean> {
+  { locked: { operation, payment }, spare, ownCents, bankCents, readLocked }: { locked: LockedDeadCardRefundRow; spare: SpareOnDebt; ownCents: number; bankCents: number; readLocked: () => Promise<LockedDeadCardRefundRow> },
+): Promise<{ locked: LockedDeadCardRefundRow; owed: DeadCardRefundStillOwed; markedCents: number } | null> {
   const paying = warnedRefundsPaying(payment, spare, ownCents - bankCents);
-  const plan = paying.length > 0 ? planLeftToRefunds(operation, paying) : null;
-  if (!plan) return false;
+  const plan = planLeftToRefunds(operation, paying);
+  if (!plan) return null;
   claimed(await writeAnsweredPlan(tx, operation, plan));
   await followDashboardAnswersInJournal(tx, journal, { paymentId: payment.id });
-  return true;
+  const locked = await readLocked();
+  claimed(locked.operation.lastError === operation.lastError);
+  const owed = deadCardRefundStillOwed(locked.payment, operation.id);
+  const markedCents = paying.reduce((cents, each) => cents + each.cents, 0);
+  if (owed.ownCents !== ownCents - markedCents || owed.owedCents < bankCents) throw new DeadCardRefundActionError(ANOTHER_REFUND_PAYS_TOO, 409);
+  return { locked, owed, markedCents };
 }

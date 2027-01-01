@@ -847,7 +847,8 @@ Sometimes no answer can settle it. **Paid another way** is then offered, and the
 warns how much may already be paid. For example: "may already have paid $60.00 of
 this". Check that refund in Stripe before you pay. If it did pay that much of an
 $80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
-rest. The app records the $60.00 as paid by that Stripe refund. If the refund later
+rest. The app records the $60.00 as paid by that Stripe refund. If it says another Stripe
+refund may have paid part too, say what that one was for first, then close this again. If the refund later
 fails, the $60.00 is listed here again for you to pay. If the refund paid all of it, don't pay the member
 again: tell whoever looks after the site.
 

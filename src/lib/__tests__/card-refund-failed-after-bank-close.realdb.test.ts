@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -736,6 +736,28 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       await expectSum(paid, provider, { owed: 16_000, stripe: 13_000, bank: 3_000, listed: 0 });
     });
 
+    it("MUTATION: the same on a card refund that keeps no plan of what it would send", async () => {
+      const { paid, provider, d0, h } = await warnedOnD0();
+      await db.paymentRecoveryOperation.update({ where: { id: d0.id }, data: { allocationPlan: Prisma.DbNull } });
+      expect(await warnedOf(d0)).toBe(5_000);
+      await paidByBank(paid, d0, 3_000, "club-keeps");
+      await expectSum(paid, provider, { owed: 16_000, stripe: 13_000, bank: 3_000, listed: 0 });
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 8_000, bank: 3_000, listed: 5_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [5_000, "D0"]]]);
+    });
+
+    it("MUTATION: refused, with nothing written, where another refund of just the $30.00 would then read as paying that too", async () => {
+      const { paid, provider, d0 } = await warnedOnD0();
+      const y = await madeByHand(paid, provider, "Y", 21, 3_000);
+      const before = await rowOf(d0.id);
+      await expect(paidByBank(paid, d0, 3_000, "club-keeps")).rejects.toThrow("Another Stripe refund on this booking may also have paid part of this card refund");
+      expect([await rowOf(d0.id), await db.manualRefundTask.count({ where: { paymentId: paid.paymentId } })]).toEqual([{ ...before, lastError: expect.anything() }, 0]);
+      await answer(paid, d0, y, null);
+      await paidByBank(paid, d0, 3_000, "club-keeps");
+      expect(await keptByClub(paid)).toBe(0);
+    });
+
     it("MUTATION: $50.00 the club keeps with no warning stays waived, whatever refund fails later", async () => {
       const { paid, provider } = await paidByCard();
       const d1 = await owes(paid, "D1", 0, [8_000]);
@@ -765,6 +787,39 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       await fail(paid, provider, [h]);
       await expectSum(paid, provider, { owed: 58_000, stripe: 50_000, bank: 7_000, listed: 1_000 });
       expect(await raisedOwes(paid)).toEqual([["H", [1_000, "B"]]]);
+      // Another declined card refund on the payment is other money, and keeps both its buttons.
+      const c = await owes(paid, "C", 3, [500]);
+      await db.paymentRecoveryOperation.update({ where: { id: c.id }, data: { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError: "Your card was declined." } });
+      const listed = (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === c.id)!;
+      expect([listed.tryCardAgainRefusal, listed.paidAnotherWayRefusal]).toEqual([null, null]);
+    });
+
+    it("MUTATION: a card refund that re-sends a failed one, covered by a hand-made refund and closed with Nothing left owed, which leaves no mark", async () => {
+      const actions = await import("@/lib/card-refund-dead-row-actions");
+      const { paid, provider } = await paidByCard();
+      const d = await owes(paid, "D", 0, [8_000]);
+      await db.paymentRecoveryOperation.update({ where: { id: d.id }, data: { allocationPlan: [{ paymentTransactionId: paid.charge.id, amountCents: 8_000, failedRefundIds: ["re_old"], stripeKeySuffix: "refused1" }] } });
+      await stops(d);
+      const h = await madeByHand(paid, provider, "H", 3, 8_000);
+      clock(20);
+      await actions.closeCardRefundNothingLeftOwed({ operationId: d.id, expectedStripeRefundIds: [h.id], actingMemberId: names.officerId });
+      expect((await planOf(d.id)).map(({ madeRefundId }) => madeRefundId)).toEqual([undefined]);
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 8_000, stripe: 0, bank: 0, listed: 8_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [8_000, "D"]]]);
+    });
+
+    it("MUTATION: two fail together, one a close counted and one nobody did: the debt is on the first one's row, whichever id comes first", async () => {
+      const { paid, provider } = await paidByCard();
+      const f = await owes(paid, "F", 0, [3_000, 2_000]);
+      await stops(f);
+      const r = await madeByHand(paid, provider, "R", 2, 3_000);
+      const g = await madeByHand(paid, provider, "G", 4, 3_000);
+      clock(10);
+      await paidByBank(paid, f, 2_000);
+      await fail(paid, provider, [g, r]);
+      await expectSum(paid, provider, { owed: 5_000, stripe: 0, bank: 2_000, listed: 3_000 });
+      expect(await raisedOwes(paid)).toEqual([["R", [3_000, "F"]]]);
     });
 
     it.each([["H2 first", [["H2"], ["H0"]]], ["H0 first", [["H0"], ["H2"]]], ["both in one delivery", [["H0", "H2"]]], ["both in one delivery, the other way round", [["H2", "H0"]]]] as const)("MUTATION: a close counted H0 in place of H2, and each was recorded for a third card refund: both failures are listed once (%s)", async (_order, deliveries) => {
@@ -857,10 +912,11 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       await expectSum(paid, provider, { owed: 19_000, stripe: 3_000, bank: 5_000, listed: 11_000 });
       clock(30);
       await answer(paid, d4, r, d4);
-      await expectSum(paid, provider, { owed: 19_000, stripe: 3_000, bank: 5_000, listed: 11_000 });
+      // R no longer reads as D3's, so the app sends D3's own $30.00.
+      await expectSum(paid, provider, { owed: 19_000, stripe: 6_000, bank: 5_000, listed: 8_000 });
       expect(await raisedOwes(paid)).toEqual([["Q", [3_000, "D1"]]]);
       await fail(paid, provider, [r], { minute: 40 });
-      await expectSum(paid, provider, { owed: 19_000, stripe: 0, bank: 5_000, listed: 14_000 });
+      await expectSum(paid, provider, { owed: 19_000, stripe: 3_000, bank: 5_000, listed: 11_000 });
     });
 
     // Three chains a random run found, each ending short before this rule. The app has paid back most of the payment, as BIG.

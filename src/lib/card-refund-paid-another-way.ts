@@ -477,8 +477,8 @@ export async function closeCardRefundPaidAnotherWay(
       notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
       otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
     });
-    let { operation, payment, booking } = await readLocked();
-    let owed = deadCardRefundStillOwed(payment, operation.id);
+    let locked = await readLocked();
+    let owed = deadCardRefundStillOwed(locked.payment, locked.operation.id);
     // C7: the figure the treasurer chose against, read under the payment row.
     if (owed.owedCents !== input.expectedOwedCents) {
       throw new CardRefundPaidAnotherWayError(
@@ -487,12 +487,12 @@ export async function closeCardRefundPaidAnotherWay(
       );
     }
     const charges = await tx.paymentTransaction.findMany({
-      where: { paymentId: payment.id },
+      where: { paymentId: locked.payment.id },
       select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
-    const spare = await readSpareOnDebt(tx, payment, operation);
-    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges, spare);
+    const spare = await readSpareOnDebt(tx, locked.payment, locked.operation);
+    const refusal = paidAnotherWayRefusal(locked.payment, locked.operation, owed, charges, spare);
     if (refusal) throw new CardRefundPaidAnotherWayError(refusal, 409);
     const warnedCents = mayHavePaidCents(owed, spare);
     if (warnedCents !== (input.expectedMayHavePaidCents ?? 0)) {
@@ -509,7 +509,7 @@ export async function closeCardRefundPaidAnotherWay(
     }
     const choiceRefusal = paidBackChoiceRefusal(input.paidBack, input.amountCents, owed.owedCents); // the full-or-part rule (8 Oct 2026)
     if (choiceRefusal) throw new CardRefundPaidAnotherWayError(choiceRefusal, 400);
-    if (operation.type === "REFUND_SUPERSEDED_PAYMENT") {
+    if (locked.operation.type === "REFUND_SUPERSEDED_PAYMENT") {
       if (input.paidBack !== "full") {
         throw new CardRefundPaidAnotherWayError(
           "A superseded payment's refund closes only for the whole of what it still owes.",
@@ -518,17 +518,15 @@ export async function closeCardRefundPaidAnotherWay(
       }
       // F3: never capped below its own unsent amount, and never for nothing -
       // either would read the transaction refunded when it is not.
-      await assertSupersededCloseFillsItsTransaction(tx, operation, owed);
+      await assertSupersededCloseFillsItsTransaction(tx, locked.operation, owed);
     }
     // ALP-1347: what the officer left out as warned, those refunds paid: marked first, then the row closes for what is left of it.
-    const isLeftToRefunds = rest === "club-keeps" && spare !== null && warnedCents > 0 &&
-      (await leaveToWarnedRefunds(tx, journal, { operation, payment, spare, ownCents: owed.ownCents, bankCents: input.amountCents }));
-    if (isLeftToRefunds) {
-      ({ operation, payment, booking } = await readLocked());
-      owed = deadCardRefundStillOwed(payment, operation.id);
-    }
+    const leftToRefunds = rest === "club-keeps" && spare !== null && warnedCents > 0
+      ? await leaveToWarnedRefunds(tx, journal, { locked, spare, ownCents: owed.ownCents, bankCents: input.amountCents, readLocked }) : null;
+    if (leftToRefunds) ({ locked, owed } = leftToRefunds);
+    const { operation, payment, booking } = locked;
     const { owedCents, unsentTransactionIds, unsent } = owed;
-    const closes = isLeftToRefunds && owedCents === input.amountCents ? { paidBack: "full" as const, rest: null } : { paidBack: input.paidBack, rest };
+    const closes = leftToRefunds && owedCents === input.amountCents ? { paidBack: "full" as const, rest: null } : { paidBack: input.paidBack, rest };
     // F4 / round 6: decided before the record, whose key carries the answer;
     // a late capture's approval task row is taken before its receipt is read.
     const xeroPlan: PaidAnotherWayXeroPlan = await paidAnotherWayXeroPlan(tx, operation, payment, {
@@ -548,7 +546,7 @@ export async function closeCardRefundPaidAnotherWay(
         nextRetryAt: null,
         processingStartedAt: null,
         // `INV-PAY-190`: what this close leaves out, those refunds paid, so the same money is not counted on another debt too.
-        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, refundsBesideBankClose(payment, operation, isLeftToRefunds ? null : spare)),
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, refundsBesideBankClose(payment, operation, leftToRefunds ? null : spare)),
         allocationPlan: planAtBankClose(payment, operation),
       },
     });
@@ -668,7 +666,7 @@ export async function closeCardRefundPaidAnotherWay(
           amountCents: input.amountCents,
           owedCents,
           noLongerOwedCents: closes.rest === "still-owed" ? 0 : restCents, stillOwedCents: closes.rest === "still-owed" ? restCents : 0,
-          paidByStripeRefundsCents: input.expectedOwedCents - owedCents,
+          paidByStripeRefundsCents: leftToRefunds?.markedCents ?? 0,
           manualRefundTaskId: record.id,
           xeroQueued,
         },
