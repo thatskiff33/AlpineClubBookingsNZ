@@ -1586,7 +1586,8 @@ one, check the other.
     else one row per Stripe refund owes it. A retry failing too, a refund no
     open row owes that Stripe created before the cutoff migration, or one whose
     row closed "Paid another way" (`INV-PAY-142`) is raised dead; one naming no
-    booking only alerts and is audited. Refunded twice: `INV-PAY-185`.
+    booking only alerts and is audited. Exceptions: `INV-PAY-185`,
+    `INV-PAY-190`.
   - **Paid another way** queues a Stripe reversal for the cents a card note
     still covers, and a bank note for the whole close (`INV-PAY-151`).
   - **Inbound recount**: `INV-PAY-155`.
@@ -5701,8 +5702,8 @@ Officers are told of automatic answers, can undo them (#5535).
 **Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
 
 - **An officer's answer about a hand-made Stripe refund settles every card refund
-  held on it** (owner, 27-28 Dec 2026): the named debt with its
-  balance, then others once, oldest first (`planAnswer`).
+  held on it** (owner, 27-28 Dec 2026): the named debt, then others once, oldest
+  first (`planAnswer`).
 - **None fall (goodwill):** sent whole, old key, even beside a failed refund if
   `stoppedOnlyToAsk`. **All:** closed. **Part:** the slice is cut (`cutFrom`),
   the rest sent, keyed by its cents.
@@ -5710,29 +5711,30 @@ Officers are told of automatic answers, can undo them (#5535).
   answering pays more; else it warns once per cent, and omitted cents
   use it.
 - **A bank close** names the refund counted on each unmarked slice
-  (`countedAtClose`): the bank never paid it. Others fill by amount only
-  what the row's known refunds leave unpaid (`slicesClosedToOthers`).
+  (`countedAtClose`). Others fill only what its known refunds leave
+  unpaid (`slicesClosedToOthers`).
 - **A debt raised after the refund** is named only while held on it, or after
   an Undo.
 - **A refund closed debts used up** can't be named for one still owing.
 - **One refund of all a raised row owes** pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** 30 minutes from the runner's last try; none if the whole went.
-- **Stripe is read first.** Unreadable, no sending answer is recorded.
-  A row that can't be retried stays held; none closes with its rest unsent.
+- **A rest waits** 30 minutes from the last try; none if the whole went.
+- **Stripe is read first.** Unreadable, no sending answer.
+  A row past retrying stays held; none closes with its rest unsent.
 - **The rest** is in totals, history, email, Xero.
-- **Undo** puts the slice back whole unless its rest may have gone
-  (`restNotUndoable`).
-- **Failing later:** goodwill owes nothing; a counted one is owed again once, by
-  debt on one row, less other answered refunds' spare.
+- **Undo** puts the slice back whole unless its rest may have gone.
+- **Failing later:** a counted one is owed again once, by debt on one row, less
+  other answered refunds' spare. So is what a bank close left to it, less what
+  pays that now, by cents (`shortSinceBankClose`).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - A whole refund reported late is told, not stopped.
+  - A late whole refund is told, not stopped.
   - Not for organisers' cards.
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
+  `card-refund-failed-after-bank-close.realdb.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
 
 ## INV-PAY-192

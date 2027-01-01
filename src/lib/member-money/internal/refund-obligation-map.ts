@@ -143,14 +143,15 @@ export async function resolveCardRefundObligation(db: Db, row: CardRefundRecover
 /**
  * ALP-1262 (`INV-PAY-190`): THE DEBT EACH SLICE OF A ROW PAYS, in plan order; the row's own alone where it has no plan. A row raised for a failed refund that had repaid several
  * debts owes them all, a slice each, and so does what a part close or an Undo carried off one: each slice's debt is that of the row it was
- * first owed on (`makersOfSlice`). A slice that names no such row, and any other row's, is the row's own debt (`resolveCardRefundObligation`);
- * so where the failed refund was never answered to a debt, none is named, as for a row of one debt.
+ * first owed on (`makersOfSlice`). A slice that names no such row, and any other row's, is the row's own debt (`resolveCardRefundObligation`).
+ * A failed refund nobody answered for has no debt of its own, yet a slice of its row can still name the card refund a bank close left short
+ * of it (ALP-1286): that one's debt is what a payment of the row settles. A slice that names none then has no debt.
  */
 export async function resolveCardRefundSliceObligations(db: Db, row: CardRefundRecoveryRow & { id: string; paymentId: string; allocationPlan: Prisma.JsonValue }): Promise<(CardRefundObligationRef | null)[]> {
   const own = await resolveCardRefundObligation(db, row);
   const plan = parseRefundAllocationPlan(row.allocationPlan);
   if (plan === null) return [own];
-  if (own === null || cardRefundObligationOfRecoveryKey(row)?.kind === "door") return plan.map(() => own);
+  if (own !== null && cardRefundObligationOfRecoveryKey(row)?.kind === "door") return plan.map(() => own);
   const rows = await db.paymentRecoveryOperation.findMany({ where: { paymentId: row.paymentId }, orderBy: { id: "asc" },
     select: { id: true, type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, allocationPlan: true, succeededAt: true } });
   const links = { rows, payment: undefined, carriedFrom: await readCardRefundCarriedFrom(db, rows.map((each) => each.idempotencyKey)) };

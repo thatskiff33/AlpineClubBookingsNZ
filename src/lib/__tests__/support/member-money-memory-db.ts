@@ -38,7 +38,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
   paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripeChargeId", "stripePaymentIntentId", "amountCents", "currency", "status", "reason", "stripeCreatedAt", "createdAt", "updatedAt"],
-  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan"],
+  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan", "succeededAt"],
   // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
     "answeredByMemberId", "undoneAt", "createdAt"],

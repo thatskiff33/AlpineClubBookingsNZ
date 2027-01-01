@@ -855,6 +855,26 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     expect(tryCardAgainRefusal(others({ id: "op-2", idempotencyKey: "booking_modification_refund_m2", status: "FAILED" }), own, owed)).toBeNull();
   });
 
+  // ALP-1286: a bank payment closed F without the $70.00 it had counted a hand-made refund as paying, and that failed.
+  it("MUTATION: but not beside one whose every slice names a debt of another card refund, which a bank close left out, before or after it is paid", () => {
+    const f = { id: "op-f", idempotencyKey: "booking_modification_refund_m2", status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000, countedAtClose: "re_x" }] };
+    const says = { paymentTransactionId: "txn-1", amountCents: 7_000, madeByOperationId: "op-f", carriedDebt: "first" };
+    const both = (slices: object[], status: string, maker: object = f) => {
+      const payment = others(maker as typeof f, { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status, allocationPlan: slices });
+      return [tryCardAgainRefusal(payment, own, owed), failedLaterRefusal(payment as never, own as never, { ...owed, unsent: [] } as never, [])];
+    };
+    const refused = [expect.stringMatching(/failed later is on this payment/), expect.stringMatching(/failed later is on this payment/)];
+    for (const status of ["PENDING", "SUCCEEDED"]) {
+      expect(both([says], status)).toEqual([null, null]);
+      expect(both([says, { ...says, carriedDebt: undefined }], status)).toEqual(refused); // one slice does not say so
+      expect(both([{ ...says, madeByOperationId: own.id }], status)).toEqual(refused); // it is this one's
+      expect(both([{ ...says, madeByOperationId: null }], status)).toEqual(refused);
+      expect(both([], status)).toEqual(refused);
+      // The card closed that one, not a bank payment that counted a refund.
+      expect(both([says], status, { ...f, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })).toEqual(refused);
+    }
+  });
+
   it("MUTATION: allows one the runner stopped only to ask what a hand-made refund was for, raised for a failed refund or beside one: it was about to send it (ALP-1242)", () => {
     const failedLater = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
     const asks = { ...own, lastError: `${refundsToCheckSentence(["re_hand"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` };

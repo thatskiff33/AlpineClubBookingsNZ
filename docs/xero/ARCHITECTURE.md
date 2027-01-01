@@ -1112,6 +1112,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-contact-status` | `INV-SSOT`: which `contactStatus` values count as a live contact, including Xero's `GDPRREQUEST`. One classifier for the census, the group import and the erasure review. |
 | `xero-duplicate-contacts`, `xero-contact-link-mismatches`, `xero-contact-sync` | Admin diagnostics: duplicate detection, link-mismatch snapshots, contact update payload builders. |
 | `xero-membership-sync` | Subscription status per season derived from Xero invoices; incremental `refreshAllMembershipStatuses` driver. |
+| `xero-subscription-invoice-match` | Which Xero invoice is a membership subscription for a season, and how strong the match is. |
 
 ### Repair, hardening, admin
 

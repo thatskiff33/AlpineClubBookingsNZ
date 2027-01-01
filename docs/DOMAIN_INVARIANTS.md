@@ -151,6 +151,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 | `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
 | `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
+| `INV-MONEY-062` | A voided bill's debt clears while another invoice covers everyone on it |
 
 ## Booking Dates And Capacity
 

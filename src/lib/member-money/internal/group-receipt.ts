@@ -4,44 +4,56 @@ import type { GroupSettlementForPosting } from "../../booking-ledger-group-settl
 import type { BookingLedgerPosting } from "../../booking-ledger-write";
 import { startOfClubDay, type CalendarDate } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
-import { CAPTURE_EVIDENCE_KEYS } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, GROUP_RECEIPT_INVOICE_EVIDENCE_KEY } from "./application-read";
 import { bookingOwnerDebtor } from "./booking-journal-read";
 import { collectReceiptCredit, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { postMemberMoneyEvent } from "./post";
 import { linkLegacyLinesToPostedBatch } from "./store";
-import { readSettlementGroupReceipts } from "./stripe-clearing-read";
+import { readSettlementGroupReceipts, type GroupPaymentIdentity, type SettlementGroupReceipt } from "./stripe-clearing-read";
 import { unwindSupersededGroupCapture } from "./superseded-group-capture";
 
+/** Whether a posted receipt may be this payment's: it names it, or does not say enough to rule it out. */
+function mayBeReceiptOf(posted: SettlementGroupReceipt["payment"], payment: GroupPaymentIdentity): boolean {
+  if (posted.kind === "UNPROVEN") return true;
+  if (posted.kind === "CARD") return payment.kind === "CARD" && posted.intent === payment.intent;
+  return payment.kind === "BANK" && (posted.invoice === null || posted.invoice === payment.invoice);
+}
+
 /**
- * The key this payment's receipt posts under, or null when it must not post (ALP-1367). A settlement refunded in full
- * can be paid again by card, and each payment has its own receipt, once: the first keeps the settlement's own key, and
- * a later card payment takes its intent's. One already recorded, under either key and even if since reversed, is never
- * recorded again. A later payment is taken as different only on the evidence of every receipt already posted; where one
- * does not say which payment it was, nothing posts and the group census lists the gap.
+ * The key this payment's receipt posts under, or null when it must not post (ALP-1367, ALP-1418). A settlement refunded
+ * in full can be paid again, and each payment has its own receipt, once: the first keeps the settlement's own key, and a
+ * later one takes its card intent's or its Xero invoice's. One already recorded, under any key and even if since
+ * reversed, is never recorded again. A later payment is taken as different only on the evidence of every receipt already
+ * posted; where one does not say which payment it was, nothing posts and the group census lists the gap.
  */
-async function nextReceiptKey(tx: Prisma.TransactionClient, settlement: GroupSettlementForPosting, paymentIntentId: string | null): Promise<MemberMoneyEventKey | null> {
-  const posted = await readSettlementGroupReceipts(tx, settlement.id);
-  if (posted.length === 0) return memberMoneyEventKeys.groupReceipt(settlement.id);
-  if (settlement.source !== "STRIPE" || !paymentIntentId) return null;
-  if (posted.some(({ payment }) => payment.kind === "UNPROVEN" || (payment.kind === "CARD" && payment.intent === paymentIntentId))) return null;
-  return memberMoneyEventKeys.groupCardReceipt(settlement.id, paymentIntentId);
+async function nextReceiptKey(tx: Prisma.TransactionClient, settlementId: string, payment: GroupPaymentIdentity | null): Promise<MemberMoneyEventKey | null> {
+  const posted = await readSettlementGroupReceipts(tx, settlementId);
+  if (posted.length === 0) return memberMoneyEventKeys.groupReceipt(settlementId);
+  if (!payment || posted.some((receipt) => mayBeReceiptOf(receipt.payment, payment))) return null;
+  return payment.kind === "CARD" ? memberMoneyEventKeys.groupCardReceipt(settlementId, payment.intent) : memberMoneyEventKeys.groupBankReceipt(settlementId, payment.invoice);
+}
+
+/** Which payment the settlement is on now, by what paid it; null when it names none. */
+function currentPayment(source: GroupSettlementForPosting["source"], fact: { stripePaymentIntentId: string | null; xeroInvoiceId: string | null }): GroupPaymentIdentity | null {
+  if (source === "STRIPE") return fact.stripePaymentIntentId ? { kind: "CARD", intent: fact.stripePaymentIntentId } : null;
+  return fact.xeroInvoiceId ? { kind: "BANK", invoice: fact.xeroInvoiceId } : null;
 }
 
 export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext,
   settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null): Promise<void> {
   if (isBookingJournalInactive(context)) return;
   await assertGlobalLockHeld(tx, "Post group settlement receipt");
-  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { paidAt: true,
-    stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
+  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { stripePaymentIntentId: true,
+    xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
   // M6b: an earlier delivery may have recorded this same payment as settling nothing. It is owed back to nobody now, even
   // when the checks below leave the group without a receipt.
   if (fact.stripePaymentIntentId) {
     await unwindSupersededGroupCapture(tx, context, { bookingId: fact.groupBooking.organiserBookingId, paymentIntentId: fact.stripePaymentIntentId });
   }
   if (!shares.length) return;
-  const eventKey = await nextReceiptKey(tx, settlement, fact.stripePaymentIntentId);
+  const eventKey = await nextReceiptKey(tx, settlement.id, currentPayment(settlement.source, fact));
   if (!eventKey) return;
   const lines = await tx.bookingLedgerLine.findMany({ where: { postingKey: { in: shares.map((share) => share.postingKey) } },
     include: { booking: { select: { memberId: true, organisationId: true } } }, orderBy: { bookingId: "asc" } });
@@ -53,9 +65,10 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   const charges = await tx.memberMoneyEvent.count({ where: { eventKey: { in: lines.map((line) => memberMoneyEventKeys.bookingCharge(line.bookingId)) } } });
   if (charges !== lines.length) return;
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
-    [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
-  // The live settle writes paidAt after this door; Xero's civil payment date travels with the call.
-  const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? fact.paidAt;
+    [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, [GROUP_RECEIPT_INVOICE_EVIDENCE_KEY]: fact.xeroInvoiceId };
+  // The provider's payment date travels with the call. Without one the receipt takes the settle's own time, never the
+  // settlement's paidAt: the live settle, the one caller, writes that after this door, so here it is an earlier payment's.
+  const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? null;
   const clock = at ? receiptFactContext(context, at) : context;
   const source = { kind: "PROVIDER_FACT" as const, id: settlement.id, version: eventKey };
   const instrument = CAPTURE_KIND_RECEIPTS[kind];

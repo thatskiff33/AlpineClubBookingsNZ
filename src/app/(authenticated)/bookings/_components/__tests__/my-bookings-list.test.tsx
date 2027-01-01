@@ -177,6 +177,17 @@ describe("MyBookingsList nested split presentation (#1975)", () => {
     );
   });
 
+  it("nests settled guests, and does not call them provisional when they stand alone (ALP-1372)", () => {
+    const { parent, child } = parentWithChild("PAID", "PAID");
+    const settled = { ...child, linkLabel: "split-child" as const };
+    const { rerender } = render(<MyBookingsList bookings={[parent, settled]} />);
+    expect(screen.getByRole("group", { name: nonMemberGroupName })).toBeInTheDocument();
+
+    rerender(<MyBookingsList bookings={[settled]} />);
+    expect(screen.getByText("Non-member guests · linked to your member booking")).toBeInTheDocument();
+    expect(screen.queryByText(/provisional/i)).not.toBeInTheDocument();
+  });
+
   it("keeps the parent's inline label when its child is absent from the list", () => {
     const { parent } = parentWithChild("PAID", "PENDING");
     render(<MyBookingsList bookings={[parent]} />);

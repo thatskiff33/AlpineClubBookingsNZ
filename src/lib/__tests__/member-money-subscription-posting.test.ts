@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import logger from "@/lib/logger";
 import {
+  clearCoveredVoidedCharge,
   closeSubscriptionCharge,
   lockSubscriptionChargesOfMembers,
   postHeldSubscriptionManualReceipt,
@@ -9,10 +10,12 @@ import {
   postSubscriptionExemption,
   postSubscriptionManualReceipt,
   postSubscriptionXeroReceipt,
+  restoreClearedVoidedCharge,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
   topUpSubscriptionManualReceipt,
+  voidedChargeBooks,
   waiveSubscriptionCharge,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
@@ -60,6 +63,9 @@ const xeroGone = (chargeId: string, paymentId: string) => reverseSubscriptionXer
 const mark = (chargeId: string) => postSubscriptionManualReceipt(db.tx, context, { chargeId, paidAt: PAID_AT, actorMemberId: "officer" });
 const unmark = (chargeId: string) => reverseSubscriptionManualReceipt(db.tx, context, { chargeId, actorMemberId: "officer" });
 const topUp = (chargeId: string) => topUpSubscriptionManualReceipt(db.tx, context, { chargeId });
+const clear = (chargeId: string) => clearCoveredVoidedCharge(db.tx, context, { chargeId });
+const restore = (chargeId: string) => restoreClearedVoidedCharge(db.tx, context, { chargeId });
+const booksOf = async (chargeId: string) => (await voidedChargeBooks(db.tx, [chargeId])).get(chargeId);
 const waive = (chargeId: string, participantId: string, cents: number | "unpaid") => waiveSubscriptionCharge(db.tx, context, { chargeId, waiver: { kind: "cancellation", participantId }, cents });
 
 /** The one event's legs, in the order posted, each as account, side, cents and member; undefined when it was never posted. */
@@ -103,6 +109,7 @@ describe("what posts nothing (#4519)", () => {
       await reverseSubscriptionXeroReceiptsOfVoid(db.tx, INACTIVE, at),
     ]).toEqual([false, false, false, false, false, false, false, false]);
     expect(await closeSubscriptionCharge(db.tx, INACTIVE, at)).toEqual({ heldCents: 0 });
+    expect([await clearCoveredVoidedCharge(db.tx, INACTIVE, at), await restoreClearedVoidedCharge(db.tx, INACTIVE, at)]).toEqual([0, 0]);
     expect(await waiveSubscriptionCharge(db.tx, INACTIVE, { ...at, waiver: { kind: "cancellation", participantId: "p" }, cents: "unpaid" })).toBe(0);
     expect(events()).toBe(0);
   });
@@ -116,6 +123,7 @@ describe("what posts nothing (#4519)", () => {
         .toEqual([false, false, false, false, false, false]);
       expect(await waive(chargeId, chargeId, "unpaid")).toBe(0);
       expect(await closeSubscriptionCharge(db.tx, context, { chargeId })).toEqual({ heldCents: 0 });
+      expect([await clear(chargeId), await restore(chargeId), await booksOf(chargeId)]).toEqual([0, 0, undefined]);
     }
     expect(events()).toBe(before);
   });
@@ -334,6 +342,94 @@ describe("what is let off (#4519)", () => {
     expect(await waive("c", "p", "unpaid")).toBe(7_500);
     expect(postingOf(keys.subscriptionAgeUpCredit("adj"))).toContainEqual(["MEMBER_RECEIVABLE", "CREDIT", 2_500, SAM]);
     expect([live("c"), balance()]).toEqual([0, 0]);
+  });
+});
+
+describe("a voided bill another invoice covers (ALP-1396)", () => {
+  it("is taken out exactly and brought back exactly, each once however often it is asked", async () => {
+    await bill("c", [6_900, 4_600]);
+    expect([await restore("c"), await booksOf("c")]).toEqual([0, { state: "owed", holdsPayment: false }]);
+    expect([await clear("c"), live("c"), balance(), await booksOf("c")]).toEqual([11_500, 0, 0, { state: "cleared", holdsPayment: false }]);
+    const before = events();
+    expect([await clear("c"), events()]).toEqual([0, before]);
+    expect([await restore("c"), live("c"), balance(), await booksOf("c")]).toEqual([11_500, 11_500, 11_500, { state: "owed", holdsPayment: false }]);
+    const back = events();
+    expect([await restore("c"), events()]).toEqual([0, back]);
+    expect([await clear("c"), balance(), await restore("c"), balance()]).toEqual([11_500, 0, 11_500, 11_500]);
+    // An untouched bill only ever goes by exact reversal, never by a correction.
+    expect(postingOf(keys.subscriptionWithdrawn("c"))).toBeUndefined();
+  });
+
+  it("while it is cleared nothing pays it; once back it is paid, unpaid, let off and billed again as any other", async () => {
+    await bill("c", [11_500]);
+    await clear("c");
+    expect([await mark("c"), await xero("c", "p", 11_500), await waive("c", "p1", "unpaid")]).toEqual([false, false, 0]);
+    await restore("c");
+    expect([await mark("c"), collected("c"), balance()]).toEqual([true, 11_500, 0]);
+    // It holds a payment: never cleared.
+    expect([await clear("c"), await booksOf("c")]).toEqual([0, { state: "owed", holdsPayment: true }]);
+    await unmark("c");
+    expect([collected("c"), await clear("c"), await restore("c"), balance()]).toEqual([0, 11_500, 11_500, 11_500]);
+    expect(await confirm(row("new", [9_200]), ["c"])).toBe("posted");
+    expect([live("c"), live("new"), balance()]).toEqual([0, 9_200, 9_200]);
+  });
+
+  it("a cleared bill billed again is owed once, on the new bill", async () => {
+    await bill("c", [11_500]);
+    await clear("c");
+    expect(await confirm(row("new", [9_200]), ["c"])).toBe("posted");
+    expect([live("c"), balance()]).toEqual([0, 9_200]);
+  });
+
+  it("money held on it, paying nothing, keeps it too", async () => {
+    await bill("c", [11_500]);
+    await xero("c", "a", 11_500);
+    await xero("c", "again", 11_500);
+    await waive("c", "p", "unpaid");
+    expect([await held("c"), await clear("c")]).toEqual([11_500, 0]);
+  });
+
+  it("partly let off, what was left goes and comes back, however often, and what was let off stays off", async () => {
+    await bill("c", [6_900, 4_600]);
+    await waive("c", "p", 2_500);
+    for (const _round of [1, 2, 3]) {
+      expect([await clear("c"), live("c"), balance()]).toEqual([9_000, 0, 0]);
+      expect([await clear("c"), (await booksOf("c"))?.state]).toEqual([0, "cleared"]);
+      expect([await restore("c"), live("c"), balance()]).toEqual([9_000, 9_000, 9_000]);
+      const back = events();
+      expect([(await booksOf("c"))?.state, await restore("c"), events()]).toEqual(["owed", 0, back]);
+    }
+    // Let off after it came back, it is no longer untouched, and still goes whole.
+    await waive("c", "p2", 1_000);
+    expect([await clear("c"), balance()]).toEqual([8_000, 0]);
+  });
+
+  it("let off whole, it was never cleared: nothing to take out and nothing to bring back", async () => {
+    await bill("c", [11_500]);
+    await waive("c", "p", "unpaid");
+    expect([await clear("c"), await restore("c"), await booksOf("c"), balance()]).toEqual([0, 0, undefined, 0]);
+  });
+
+  it("follows a merge made while it was owed, and one made while it was cleared", async () => {
+    await bill("c", [11_500]);
+    await merged("c", SAM, "kept");
+    await clear("c");
+    expect([balance(), balance("kept")]).toEqual([0, 0]);
+    await merged("c", "kept", "third");
+    await restore("c");
+    expect([balance(), balance("kept"), balance("third")]).toEqual([0, 0, 11_500]);
+    await mark("c");
+    expect([balance("third"), collected("c")]).toEqual([0, 11_500]);
+  });
+
+  it("neither moves revenue without the global lock", async () => {
+    await bill("c", [11_500]);
+    db.globalLockHeld = false;
+    await expect(clear("c")).rejects.toThrow(/global advisory key 1/);
+    db.globalLockHeld = true;
+    await clear("c");
+    db.globalLockHeld = false;
+    await expect(restore("c")).rejects.toThrow(/global advisory key 1/);
   });
 });
 

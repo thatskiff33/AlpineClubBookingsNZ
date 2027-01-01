@@ -102,7 +102,7 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  * the order is half of what makes the site correct.
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
-  // #4519 (Ledger M7): the five writers that take subscription revenue back out of the journal. Each reads what the charge's
+  // #4519 (Ledger M7): the writers that take subscription revenue back out of the journal. Each reads what the charge's
   // components still carry and writes on that read, so the store refuses it without this key.
   {
     site: "confirmSubscriptionBillingPreview#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -111,6 +111,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
     site: "closeAlreadyPaidSubscriptionCharge#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
     reason: "#4519: the close reverses the charge in the journal exactly and lets go of the cash applied to it, excluding a cancellation credit or an age-up credit letting off part of the same charge. Taken first, then the charge row by its guarded claim. No provider call inside.",
+  },
+  {
+    site: "applyChange#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "ALP-1396: takes a voided charge out of the journal because another invoice covers everyone on it, or puts it back once that cover goes, excluding a re-bill, a cancellation credit or an age-up credit of the same charge. A short transaction after the Xero reads: this key, then the charge row, then every local fact again. Not taken for the officer's task, which moves no money.",
   },
   {
     site: "reviewMembershipCancellationParticipant#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
