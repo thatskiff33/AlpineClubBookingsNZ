@@ -110,6 +110,8 @@ const mocks = vi.hoisted(() => {
   sendAdminManualRefundTaskAlert: vi.fn(),
   // #3653: a joiner's own cancel of a booking the organiser paid for by card.
   txSettlementFindFirst: vi.fn(),
+  txRecoveryOperationFindFirst: vi.fn(),
+  txMemberMoneyEventFindMany: vi.fn(),
   txPaymentRefundAggregate: vi.fn(),
   txRecoveryOperationFindUnique: vi.fn(),
   txRecoveryOperationFindMany: vi.fn(),
@@ -474,10 +476,12 @@ describe("cancelBooking credit refunds", () => {
               findUnique: mocks.txManualRefundTaskFindUnique,
             },
             groupBookingSettlement: { findFirst: mocks.txSettlementFindFirst },
+            memberMoneyEvent: { findMany: mocks.txMemberMoneyEventFindMany },
             paymentRefund: { aggregate: mocks.txPaymentRefundAggregate },
             paymentRecoveryOperation: {
               findUnique: mocks.txRecoveryOperationFindUnique,
               findMany: mocks.txRecoveryOperationFindMany,
+              findFirst: mocks.txRecoveryOperationFindFirst,
               create: mocks.txRecoveryOperationCreate,
             },
           };
@@ -2407,6 +2411,8 @@ describe("cancelBooking credit refunds", () => {
       // 4000 already refunded to the organiser for this child...
       mocks.txPaymentRefundAggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
       mocks.txRecoveryOperationFindUnique.mockResolvedValue(null);
+      // No debt names an earlier payment (ALP-1433)...
+      mocks.txRecoveryOperationFindFirst.mockResolvedValue(null);
       // ...and 1000 more still owed by an edit's debt.
       mocks.txRecoveryOperationFindMany.mockResolvedValue([{ paymentId: "payment_1", amountCents: 1000 }]);
       mocks.txRecoveryOperationCreate.mockImplementation(async ({ data }: { data: { amountCents: number } }) => ({
@@ -2548,6 +2554,25 @@ describe("cancelBooking credit refunds", () => {
         data: expect.objectContaining({ amountCents: 1000 }),
       });
       expect(result).toMatchObject({ data: { refundAmountCents: 1000 } });
+    });
+
+    it("MUTATION: ALP-1433: once the group has been paid again, tiers off and refunds from the earlier payment that paid for the joiner", async () => {
+      mocks.txRecoveryOperationFindFirst.mockResolvedValue({ paymentIntentId: "pi_earlier" });
+      mocks.txMemberMoneyEventFindMany.mockResolvedValue([
+        { eventKey: "group-receipt:settlement_1", journal: { lines: [{ account: "STRIPE_CLEARING", amountCents: 9000, evidence: { stripePaymentIntentId: "pi_earlier" } }] } },
+      ]);
+      // 1000 is owed on the earlier payment; the later one owes nobody.
+      mocks.txRecoveryOperationFindMany.mockImplementation(async ({ where }: { where: { paymentIntentId: string } }) =>
+        where.paymentIntentId === "pi_earlier" ? [{ paymentId: "payment_1", amountCents: 1000 }] : []);
+
+      const result = await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+
+      expect(result.status).toBe(200);
+      // 10000 paid, 4000 refunded, 1000 still owed: 5000 is tiered, not 6000.
+      expect(mocks.calculateRefundAmount).toHaveBeenCalledWith(5000, 30, expect.anything(), "card");
+      expect(mocks.txRecoveryOperationCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ paymentIntentId: "pi_earlier", amountCents: 2500 }),
+      });
     });
 
     it("refunds nothing when the organiser's payment no longer holds money", async () => {

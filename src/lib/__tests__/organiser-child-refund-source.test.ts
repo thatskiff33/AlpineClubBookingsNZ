@@ -20,7 +20,7 @@ const GROUP = "group-1";
 const BOOKING = { organiserSettled: true, parentBookingId: "organiser-booking" };
 
 interface Receipt { eventKey: string; account: string; amountCents: number; evidence: Record<string, unknown> }
-interface Debt { id: string; paymentId: string; paymentIntentId: string; idempotencyKey: string; amountCents: number; status: string }
+interface Debt { id: string; paymentId: string; paymentIntentId: string; idempotencyKey: string; amountCents: number; status: string; createdAt: Date }
 
 const rows = vi.hoisted(() => ({
   settlement: null as Record<string, unknown> | null,
@@ -59,6 +59,12 @@ vi.mock("@/lib/prisma", () => {
         if (!row) throw new Error(`no debt ${where.id}`);
         return row;
       },
+      findFirst: async ({ where, orderBy }: { where: { paymentId: string; OR: { idempotencyKey: { startsWith: string } }[] }; orderBy: { createdAt?: "asc" | "desc" }[] }) => {
+        const found = rows.debts
+          .filter((row) => row.paymentId === where.paymentId && where.OR.some(({ idempotencyKey }) => row.idempotencyKey.startsWith(idempotencyKey.startsWith)))
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+        return (orderBy[0]?.createdAt === "desc" ? found.at(-1) : found[0]) ?? null;
+      },
       findMany: async ({ where }: { where: { paymentIntentId: string; status: string | { not: string }; OR: { idempotencyKey: { startsWith: string } }[] } }) =>
         rows.debts.filter((row) => row.paymentIntentId === where.paymentIntentId
           && (typeof where.status === "string" ? row.status === where.status : row.status !== where.status.not)
@@ -77,6 +83,7 @@ vi.mock("@/lib/prisma", () => {
 import { prisma } from "@/lib/prisma";
 import {
   assertGroupCardPaymentCoversDebts,
+  findEarlierCardPaymentOfChild,
   findGroupCardPaymentOfChild,
   readGroupCardPaymentEvidence,
   type GroupCardPaymentEvidence,
@@ -88,7 +95,7 @@ const laterReceipt = (intent: string, cents: number) => receipt(intent, cents, `
 const intentOf = (overrides: Partial<Record<keyof GroupCardPaymentEvidence, unknown>> = {}) =>
   ({ id: A, status: "succeeded", amount_received: 9_000, metadata: { type: "group_settlement", groupBookingId: GROUP }, ...overrides }) as GroupCardPaymentEvidence;
 const debt = (id: string, overrides: Partial<Debt> = {}): Debt =>
-  ({ id, paymentId: `pay-${id}`, paymentIntentId: A, idempotencyKey: `${ORGANISER_CHILD_REFUND_KEY_PREFIX}cancel_${id}`, amountCents: 4_500, status: "PROCESSING", ...overrides });
+  ({ id, paymentId: `pay-${id}`, paymentIntentId: A, idempotencyKey: `${ORGANISER_CHILD_REFUND_KEY_PREFIX}cancel_${id}`, amountCents: 4_500, status: "PROCESSING", createdAt: new Date("2026-06-01T00:00:00.000Z"), ...overrides });
 const proven = (evidence: GroupCardPaymentEvidence | null = null, intent = A) => findGroupCardPaymentOfChild(prisma as never, BOOKING, intent, evidence);
 
 beforeEach(() => {
@@ -147,6 +154,50 @@ describe("which card payment settled a joiner's group", () => {
     expect(await findGroupCardPaymentOfChild(prisma as never, { ...BOOKING, organiserSettled: false }, A, intentOf())).toBeNull();
     rows.settlement = null;
     expect(await proven(intentOf())).toBeNull();
+  });
+});
+
+describe("the earlier payment that paid for a joiner, once the group has been paid again (ALP-1433)", () => {
+  const JOINER_PAYMENT = "pay-joiner";
+  const earlier = (booking = BOOKING) => findEarlierCardPaymentOfChild(prisma as never, booking, JOINER_PAYMENT);
+  const owed = (id: string, intent: string, day: string, overrides: Partial<Debt> = {}) =>
+    debt(id, { paymentId: JOINER_PAYMENT, paymentIntentId: intent, createdAt: new Date(`${day}T00:00:00.000Z`), ...overrides });
+
+  it("is none for a joiner with no refund debt of their own", async () => {
+    rows.debts = [debt("another-joiner"), owed("not-a-joiner-refund", A, "2026-06-01", { idempotencyKey: "booking_cancel_refund_recovery_b" })];
+    expect(await earlier()).toBeNull();
+  });
+
+  it("MUTATION: is none while the settlement is still on the payment the debt names", async () => {
+    rows.debts = [owed("mine", B, "2026-06-10")];
+    expect(await earlier()).toBeNull();
+  });
+
+  it.each([
+    ["by card", {}],
+    ["by bank transfer", { source: "INTERNET_BANKING", stripePaymentIntentId: null }],
+  ])("is the payment the debt names, for what its own receipt took, when the group was paid again %s", async (_name, now) => {
+    rows.settlement = { ...rows.settlement, ...now };
+    for (const status of ["SUCCEEDED", "PENDING"]) {
+      rows.debts = [owed("mine", A, "2026-06-01", { status })];
+      expect(await earlier()).toEqual({ paymentIntentId: A, payment: { settlementId: SETTLEMENT, paymentIntentId: A, capturedCents: 9_000 } });
+    }
+  });
+
+  it("is unproven when no receipt names it, and never sized from the later payment", async () => {
+    rows.receipts = [receipt(B, 4_500)];
+    rows.debts = [owed("mine", A, "2026-06-01")];
+    expect(await earlier()).toEqual({ paymentIntentId: A, payment: null });
+  });
+
+  it("MUTATION: is the one the oldest debt names, when a later debt names another", async () => {
+    rows.debts = [owed("wrong", B, "2026-06-20"), owed("first", A, "2026-06-01")];
+    expect(await earlier()).toMatchObject({ paymentIntentId: A, payment: { capturedCents: 9_000 } });
+  });
+
+  it("is none for a booking the organiser did not settle", async () => {
+    rows.debts = [owed("mine", A, "2026-06-01")];
+    expect(await earlier({ ...BOOKING, organiserSettled: false })).toBeNull();
   });
 });
 
