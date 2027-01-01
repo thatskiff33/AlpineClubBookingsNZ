@@ -960,7 +960,7 @@ export async function POST(
       // approved. A member's add that newly trips the rule was refused above, and
       // the edit door refuses AWAITING_REVIEW, so the only release from review is
       // the officer review route (#3500, `INV-MOD-013`).
-
+      const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit("fits", session.user.id);
       const updatedBooking = await tx.booking.update({
         where: { id: bookingId },
         data: {
@@ -970,9 +970,9 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
+          capacityOverriddenAt, capacityOverriddenByMemberId, // refused above unless the bigger party fits (ALP-1384)
           ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
-          ...capacityOverrideAfterEdit("fits", session.user.id), // refused above unless the bigger party fits (ALP-1384)
         },
         include: { guests: true, payment: true },
       });

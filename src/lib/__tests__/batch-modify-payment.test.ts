@@ -1062,16 +1062,16 @@ describe("PUT /api/bookings/[id]/modify", () => {
       ["a saved credit choice", { applyCreditCents: 0 }],
     ])("is left alone by %s, which checks no beds", async (_what, input) => {
       const data = await written(input);
-      expect(data).not.toHaveProperty("capacityOverriddenAt");
-      expect(data).not.toHaveProperty("capacityOverriddenByMemberId");
+      expect(data.capacityOverriddenAt).toBeUndefined();
+      expect(data.capacityOverriddenByMemberId).toBeUndefined();
     });
 
     // ALP-1384: it holds its beds, so no guest, night or bed was looked at.
     it("is left alone by an officer's work-party correction of a booking that holds its beds", async () => {
       const data = await written({ promoCodes: [] }, {}, { workPartyEventId: "wp1", promoCodeId: "wp-promo", direction: "remove" });
       expect(mockCheckCapacity).not.toHaveBeenCalled();
-      expect(data).not.toHaveProperty("capacityOverriddenAt");
-      expect(data).not.toHaveProperty("capacityOverriddenByMemberId");
+      expect(data.capacityOverriddenAt).toBeUndefined();
+      expect(data.capacityOverriddenByMemberId).toBeUndefined();
     });
 
     // Set up by hand; what the officer date shift writes too. Nobody checked the new nights.

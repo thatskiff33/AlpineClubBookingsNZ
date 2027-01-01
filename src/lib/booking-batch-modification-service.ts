@@ -1567,6 +1567,9 @@ export async function modifyBookingBatch({
 
     // The added guests' rows are written by now, so the evidence names them by id.
     const reviewColumns = await settledSupervisionReviewData(tx, { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, guestPlan.reviewUpdate, booking.guests);
+    // Persisted capacity override (#1771): what the bed check answered, or why
+    // there was none, decides whether an earlier approval still stands.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(pricingResult.bedCheck, actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1584,9 +1587,7 @@ export async function modifyBookingBatch({
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
         ...reviewColumns,
-        // Persisted capacity override (#1771): what the bed check answered, or
-        // why there was none, decides whether an earlier approval still stands.
-        ...capacityOverrideAfterEdit(pricingResult.bedCheck, actor.id),
+        capacityOverriddenAt, capacityOverriddenByMemberId,
         // #2266: the stored credit election (#2265). A conditional spread so
         // an edit that carried no credit input leaves the column untouched.
         ...(creditElectionCentsUpdate !== undefined

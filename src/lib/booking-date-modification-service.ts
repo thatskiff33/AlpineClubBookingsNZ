@@ -1015,6 +1015,10 @@ export async function modifyBookingDates({
       ...rangeCleanup.choreWarnings,
     ];
 
+    // Persisted capacity override (#1771): this date change checked the
+    // *new* nights, so an approval of the old ones is renewed or cleared —
+    // a stale one would suppress a legitimate cancel when they later fill.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1027,10 +1031,7 @@ export async function modifyBookingDates({
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
         ...supervisionReviewData(reviewUpdate),
-        // Persisted capacity override (#1771): this date change checked the
-        // *new* nights, so an approval of the old ones is renewed or cleared —
-        // a stale one would suppress a legitimate cancel when they later fill.
-        ...capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id),
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });
@@ -1868,8 +1869,7 @@ export async function adminShiftBookingDates({
       capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
       actor.id,
     );
-    // Update the booking envelope ONLY — every price field is left as booked,
-    // and every field is named here so the money writer census can see that.
+    // Update the booking envelope ONLY — every price field is left as booked.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
