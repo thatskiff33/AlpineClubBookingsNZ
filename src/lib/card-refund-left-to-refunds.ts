@@ -57,13 +57,25 @@ export function planLeftToRefunds(payment: DeadCardRefundPayment, operation: Dea
 }
 
 const ANOTHER_REFUND_PAYS_TOO =
-  "Another Stripe refund on this booking may also have paid part of this card refund, so the app cannot record what you paid. Say what each Stripe refund was for first, then close this card refund again. If nothing here asks about one, tell whoever looks after the site.";
+  "Another Stripe refund on this booking may also have paid part of this card refund, so the app cannot record what you paid. Say what each Stripe refund was for first, then close this card refund again.";
+
+/**
+ * The payment once the marks are written, less the refunds that only now read as paying what is left, by their amount alone. The officer is
+ * paying that by bank, having seen it owed, so the close counts none of them. Refused (null) where an officer is asked about one: its answer
+ * may say it did pay this. Nobody is asked about one the app made itself, so a refusal for it could never be lifted.
+ */
+function withoutNewlyCounted(before: DeadCardRefundPayment, payment: DeadCardRefundPayment, operation: DeadCardRefundOperation, countedBefore: ReadonlyMap<number, string>): DeadCardRefundPayment | null {
+  const known = new Set(countedBefore.values());
+  const newly = new Set([...refundsCountedUnmarked(payment, operation).values()].filter((id) => !known.has(id)));
+  if (before.dashboardRefundAnswers.some(({ stripeRefundId }) => newly.has(stripeRefundId))) return null;
+  return newly.size === 0 ? payment : { ...payment, refunds: payment.refunds.filter(({ stripeRefundId }) => !newly.has(stripeRefundId)) };
+}
 
 /**
  * Marks the row as paid by them for what the bank payment (`bankCents`) leaves of it, and reads it again under the locks the caller holds
  * (`lock(1)` and the Payment row). Null where they pay none of it. Refused where the row was written meanwhile, its words too
- * (`INV-PAY-186`), or where what is left is not what those cents leave: a refund of just the amount left would read as paying it as well. `planBefore`: what Xero is asked by, as a slice one
- * paid whole no longer names the failed refund whose card note is still there.
+ * (`INV-PAY-186`), or where a refund an officer is still asked about would then read as paying what is left (`withoutNewlyCounted`).
+ * `planBefore`: what Xero is asked by, as a slice one paid whole no longer names the failed refund whose card note is still there.
  */
 export async function leaveToWarnedRefunds(
   tx: Prisma.TransactionClient,
@@ -75,10 +87,12 @@ export async function leaveToWarnedRefunds(
   if (!plan) return null;
   claimed(await writeAnsweredPlan(tx, operation, plan));
   await followDashboardAnswersInJournal(tx, journal, { paymentId: payment.id });
-  const locked = await readLocked();
-  claimed(locked.operation.lastError === operation.lastError);
+  const read = await readLocked();
+  claimed(read.operation.lastError === operation.lastError);
+  const now = withoutNewlyCounted(payment, read.payment, read.operation, refundsCountedUnmarked(payment, operation));
+  const locked = { ...read, payment: now ?? read.payment };
   const owed = deadCardRefundStillOwed(locked.payment, operation.id);
   const markedCents = paying.reduce((cents, each) => cents + each.cents, 0);
-  if (owed.ownCents !== ownCents - markedCents || owed.owedCents < bankCents) throw new DeadCardRefundActionError(ANOTHER_REFUND_PAYS_TOO, 409);
+  if (!now || owed.ownCents !== ownCents - markedCents || owed.owedCents < bankCents) throw new DeadCardRefundActionError(ANOTHER_REFUND_PAYS_TOO, 409);
   return { locked, owed, markedCents, planBefore: operation.allocationPlan };
 }

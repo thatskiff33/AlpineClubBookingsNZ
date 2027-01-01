@@ -1479,6 +1479,14 @@ describe("the list on the stuck-states page", () => {
     expect(rows).toEqual([expect.objectContaining({ operationId: "op-1", xeroRefundNote: "none" })]);
   });
 
+  it("MUTATION (ALP-1347): says what it is short of beyond what the payment still holds, and how many Stripe refunds it warns of", async () => {
+    // $150.00 owed, and the payment holds $140.00. Two refunds have $50.00 to spare.
+    const own = deadOperation();
+    warned.spare.mockResolvedValueOnce({ cents: 5_000, centsByRefund: new Map([["re_a", 3_000], ["re_b", 2_000]]), paidByAnAnswer: false });
+    mocks.listOperations.mockResolvedValue([{ ...own, payment: payment(own, { refundedAmountCents: 6_000 }) }]);
+    expect(await listDeadCardRefunds()).toEqual([expect.objectContaining({ owedCents: 14_000, owedBeyondPaymentCents: 1_000, refundsMayHavePaidCents: 4_000, refundsMayHavePaidCount: 2 })]);
+  });
+
   it("names the Stripe refunds a hold stopped the row on, and none for any other failure (#5535)", async () => {
     const listedWith = async (lastError: string | null) => {
       const own = deadOperation({ lastError });

@@ -410,6 +410,19 @@ describe("the Paid another way dialog", () => {
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/^Closed\. \$90\.00 recorded as paid back; \$50\.00 is recorded as paid by a Stripe refund, and \$10\.00 is kept by the club and no longer owed\. /)));
   });
 
+  it("MUTATION (ALP-1347): names both where the row warns of two", async () => {
+    openDialog(row({ refundsMayHavePaidCents: 5_000, refundsMayHavePaidCount: 2 }));
+    expect(screen.getAllByText(/^Stripe refunds matched to other card refunds came to more than those needed, and may already have paid \$50\.00 of this\. .*If they did, pay the member only the other \$100\.00, .* as paid by the Stripe refunds\.$/).length).toBeGreaterThan(0);
+    fireEvent.click(partChoice());
+    fireEvent.click(keepsChoice());
+    fireEvent.change(amountBox(), { target: { value: "100.00" } });
+    expect(screen.getByText("$50.00 will be recorded as paid by the Stripe refunds this row warns of. If one of them fails, what it paid is owed again on this list.")).toBeInTheDocument();
+    fireEvent.change(noteBox(), { target: { value: "Bank transfer" } });
+    respond(200, { success: true, xeroQueued: "nothing" });
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/\$50\.00 is recorded as paid by Stripe refunds\./)));
+  });
+
   it("MUTATION (ALP-1347): counts what the payment no longer holds as paid by that refund too, and none of it as kept", async () => {
     openDialog(row({ refundsMayHavePaidCents: 4_000, owedBeyondPaymentCents: 1_000 }));
     fireEvent.click(partChoice());

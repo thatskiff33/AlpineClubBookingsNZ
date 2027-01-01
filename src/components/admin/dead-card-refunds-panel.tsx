@@ -91,6 +91,8 @@ export interface DeadCardRefundPanelRow {
   refundsMayHavePaidCents?: number;
   /** ALP-1347: what it is short of beyond `owedCents`, which stops at what the payment still holds; absent or 0 for none. */
   owedBeyondPaymentCents?: number;
+  /** How many Stripe refunds `refundsMayHavePaidCents` is from; absent where it is from one or none. */
+  refundsMayHavePaidCount?: number;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
   /** Every card refund on the payment, for the answer dialog to name; absent where nothing is asked. */
@@ -391,7 +393,7 @@ export function DeadCardRefundsPanel({
     target !== null && paidBack === "partial" && partialCents !== null && amountProblem === null
       ? target.owedCents - partialCents
       : null;
-  const warned = { mayBePaidCents: seenMayBePaidCents, beyondPaymentCents: target?.owedBeyondPaymentCents ?? 0 };
+  const warned = { mayBePaidCents: seenMayBePaidCents, beyondPaymentCents: target?.owedBeyondPaymentCents ?? 0, refundCount: target?.refundsMayHavePaidCount ?? 1 };
   const noLongerOwedCents = rest === "club-keeps" ? restCents : null;
 
   function fail(message: string) {

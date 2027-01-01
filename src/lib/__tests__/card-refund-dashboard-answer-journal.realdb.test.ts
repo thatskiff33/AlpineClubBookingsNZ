@@ -1980,6 +1980,25 @@ const unanswered = async (debt: Debt) => {
         expect(await paidOff(debt, 1)).toEqual({ listed: [["H", listed]], before: [listed, listed] });
       });
 
+      it("MUTATION: an answer undone after another card refund closed counting $50.00 of the same refund: that one keeps its mark, and its cash in the journal", async () => {
+        const { debt, rows, made } = await owing(["B"]);
+        const b = rows[1]!;
+        for (const { operationId } of rows) await stops(operationId);
+        const h = made("H", 13_000);
+        await handMade(debt, h);
+        await recordedFor(debt, h, debt.operationId);
+        const warned = (await paidAnotherWay.listDeadCardRefunds()).find((each) => each.operationId === b.operationId)!.refundsMayHavePaidCents;
+        await paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId: b.operationId, amountCents: 3_000, paidBack: "partial", rest: "club-keeps", expectedOwedCents: OWED, expectedMayHavePaidCents: warned, note: "bank", actingMemberId: names.officerId });
+        expect([warned, (await journalOwes(debt)).payable, await census(debt)]).toEqual([HAND, 0, []]);
+        await undo({ ...debt, refundId: h.id });
+        expect([(await journalOwes(debt)).payable, await appOwes(debt), await census(debt)]).toEqual([OWED, OWED, []]);
+        // The other $80.00 of the refund may have paid it, and the list says so.
+        await paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId: debt.operationId, amountCents: OWED, paidBack: "full", expectedOwedCents: OWED, expectedMayHavePaidCents: OWED, note: "bank", actingMemberId: names.officerId });
+        expect([(await journalOwes(debt)).payable, await appOwes(debt), await census(debt)]).toEqual([0, 0, []]);
+        await fails(debt, h);
+        expect(await paidOff(debt, 1)).toEqual({ listed: [["H", HAND]], before: [HAND, HAND] });
+      });
+
       it("MUTATION: the payment held $70.00 of the $80.00 and the bank paid that: the other $10.00", async () => {
         const { debt, made } = await owing([], 11_000);
         await stops(debt.operationId);

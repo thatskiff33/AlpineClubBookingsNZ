@@ -732,8 +732,43 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       const { paid, provider, d0, h } = await warnedOnD0();
       await paidByBank(paid, d0, 3_000, "club-keeps");
       const { id: answerId, paymentRecoveryOperationId } = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: h.id, undoneAt: null } });
-      await expect(officer.undoDashboardRefundAnswer({ operationId: paymentRecoveryOperationId!, stripeRefundId: h.id, answerId, actingMemberId: names.officerId })).rejects.toThrow("An officer has closed the rest of this card refund");
+      await expect(officer.undoDashboardRefundAnswer({ operationId: paymentRecoveryOperationId!, stripeRefundId: h.id, answerId, actingMemberId: names.officerId })).rejects.toThrow("An officer has closed another card refund on this booking");
       await expectSum(paid, provider, { owed: 16_000, stripe: 13_000, bank: 3_000, listed: 0 });
+    });
+
+    it.each([["still stopped", false], ["closed by that answer", true]] as const)("MUTATION: an answer on A, %s, is undone after B was closed counting $50.00 of the same refund: A is owed again and B keeps its mark", async (_how, hasClosed) => {
+      const { paid, provider } = await paidByCard();
+      const a = await owes(paid, "A", 0, [8_000]);
+      const b = await owes(paid, "B", 1, [8_000]);
+      for (const row of [a, b]) await stops(row);
+      const h = await madeByHand(paid, provider, "H", 3, 13_000);
+      if (hasClosed) await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { lastError: refundsToCheckSentence([h.id]) } });
+      clock(10);
+      await answer(paid, a, h, a);
+      expect((await rowOf(a.id)).status).toBe(hasClosed ? "SUCCEEDED" : "FAILED");
+      clock(12);
+      expect(await warnedOf(b)).toBe(5_000);
+      await paidByBank(paid, b, 3_000, "club-keeps");
+      const planOfB = await planOf(b.id);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 13_000, bank: 3_000, listed: 0 });
+      const undo = async (on: Row) => {
+        const { id: answerId } = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: h.id, undoneAt: null, answered: true } });
+        await officer.undoDashboardRefundAnswer({ operationId: on.id, stripeRefundId: h.id, answerId, actingMemberId: names.officerId });
+      };
+      // From B's side it stays refused, in words that are true of B.
+      await expect(undo(b)).rejects.toThrow("An officer has closed the rest of this card refund");
+      await undo(a);
+      expect(await planOf(b.id)).toEqual(planOfB);
+      await expectSum(paid, provider, { owed: 16_000, over: 8_000, stripe: 13_000, bank: 3_000, listed: 8_000 });
+      const open = (await db.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId: paid.paymentId, status: { not: "SUCCEEDED" } } }));
+      // The other $80.00 of the refund may have paid it, and the officer is told so. They can pay it by bank all the same.
+      expect(await warnedOf(open)).toBe(8_000);
+      await expect(undo(a)).rejects.toThrow();
+      await paidByBank(paid, open, 8_000);
+      await expectSum(paid, provider, { owed: 16_000, over: 8_000, stripe: 13_000, bank: 11_000, listed: 0 });
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 0, bank: 11_000, listed: 5_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [5_000, "B"]]]);
     });
 
     it("MUTATION: the same on a card refund that keeps no plan of what it would send", async () => {
@@ -756,6 +791,18 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       await answer(paid, d0, y, null);
       await paidByBank(paid, d0, 3_000, "club-keeps");
       expect(await keptByClub(paid)).toBe(0);
+    });
+
+    it("MUTATION: a refund of just the $30.00 that the app made, which no card refund records and nobody is asked about, does not stop the close", async () => {
+      const { paid, provider, d0, h } = await warnedOnD0();
+      const l = provider.app("L", 21, 3_000, "a-key-no-card-refund-has");
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: paid.paymentId, paymentTransactionId: paid.charge.id, refunds: [l] });
+      await paidByBank(paid, d0, 3_000, "club-keeps");
+      expect((await planOf(d0.id)).map(({ amountCents, madeRefundId, countedAtClose }) => [amountCents, madeRefundId, countedAtClose])).toEqual([[3_000, undefined, undefined], [5_000, h.id, undefined]]);
+      expect(await keptByClub(paid)).toBe(0);
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 16_000, over: 3_000, stripe: 11_000, bank: 3_000, listed: 5_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [5_000, "D0"]]]);
     });
 
     it("MUTATION: $50.00 the club keeps with no warning stays waived, whatever refund fails later", async () => {
@@ -806,6 +853,107 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       expect((await planOf(d.id)).map(({ madeRefundId }) => madeRefundId)).toEqual([undefined]);
       await fail(paid, provider, [h]);
       await expectSum(paid, provider, { owed: 8_000, stripe: 0, bank: 0, listed: 8_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [8_000, "D"]]]);
+    });
+
+    describe("two refunds of $80.00 by hand, one counted on D, closed with Nothing left owed, and one on R, still open", () => {
+      const ORDERS = [["H1 first", [["H1"], ["H2"]]], ["H2 first", [["H2"], ["H1"]]], ["together", [["H1", "H2"]]], ["together, the other way round", [["H2", "H1"]]]] as const;
+      const SHAPES = [["D re-sends a failed refund", false], ["D keeps no plan", true]] as const;
+      it.each(SHAPES.flatMap(([shape, isReplaced]) => ORDERS.map(([order, deliveries]) => [shape, order, isReplaced, deliveries] as const)))("MUTATION: %s, both fail, %s: all $160.00 is listed, and each email says what to pay", async (_shape, _order, isReplaced, deliveries) => {
+        const actions = await import("@/lib/card-refund-dead-row-actions");
+        const { paid, provider } = await paidByCard(16_000);
+        const charge = isReplaced ? paid.other : paid.charge;
+        const d = isReplaced ? await replaced(paid, 8_000) : await owes(paid, "D", 0, [8_000]);
+        if (!isReplaced) await db.paymentRecoveryOperation.update({ where: { id: d.id }, data: { allocationPlan: [{ paymentTransactionId: charge.id, amountCents: 8_000, failedRefundIds: ["re_old"], stripeKeySuffix: "refused1" }] } });
+        const r = await owes(paid, "R", 1, [{ amountCents: 8_000, charge }]);
+        for (const row of [d, r]) await stops(row);
+        const made = { H1: await madeByHand(paid, provider, "H1", 3, 8_000, charge), H2: await madeByHand(paid, provider, "H2", 5, 8_000, charge) };
+        clock(20);
+        const { laterStripeRefunds } = (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === d.id)!;
+        await actions.closeCardRefundNothingLeftOwed({ operationId: d.id, expectedStripeRefundIds: laterStripeRefunds.map(({ stripeRefundId }) => stripeRefundId), actingMemberId: names.officerId });
+        await expectSum(paid, provider, { owed: 16_000, stripe: 16_000, bank: 0, listed: 0 });
+        const alerts = vi.spyOn(recoveryAlert, "alertPaymentRecoveryOfficers").mockResolvedValue(undefined as never);
+        for (const [index, delivery] of deliveries.entries()) await fail(paid, provider, delivery.map((name) => made[name]), { charge, minute: 90 + index });
+        await expectSum(paid, provider, { owed: 16_000, stripe: 0, bank: 0, listed: 16_000 });
+
+        const ofD = (await raised(paid)).filter(({ owes: [, ...owing] }) => owing.length === 1 && (owing[0] as [number, string])[1] === (isReplaced ? "S" : "D"));
+        expect(ofD.map(({ row }) => row.amountCents)).toEqual([8_000]);
+        // D's $80.00 is one to pay, in so many words. Only the other refund may be the same money as R's.
+        await vi.waitFor(() => expect(alerts.mock.calls.length).toBeGreaterThanOrEqual(2));
+        const told = alerts.mock.calls.map(([args]) => args as { operationId: string; amountCents: number; errorMessage: string });
+        const toldOfD = told.filter(({ operationId }) => operationId === ofD[0]!.row.id);
+        expect(toldOfD.map(({ amountCents, errorMessage }) => [amountCents, errorMessage.includes("If not, pay it by bank transfer"), errorMessage.includes("do not pay for both")])).toEqual([[8_000, true, false]]);
+        const mayBeSame = told.filter(({ errorMessage }) => errorMessage.includes("do not pay for both"));
+        expect(mayBeSame.map(({ operationId }) => operationId)).toEqual(isReplaced ? [] : [r.id]);
+      });
+    });
+
+    it("MUTATION: an open card refund owes the failed refund's $40.00 again, and a closed one is $10.00 short: officers are told of both rows", async () => {
+      const { paid, provider } = await paidByCard(1_000);
+      const big = await owes(paid, "BIG", 0, [47_000]);
+      clock(1);
+      expect(await run(big)).toBe("succeeded");
+      const n = await owes(paid, "N", 1, [4_000]);
+      const b = await owes(paid, "B", 2, [8_000]);
+      for (const row of [n, b]) await stops(row);
+      const h = await madeByHand(paid, provider, "H", 3, 7_000);
+      clock(10);
+      await answer(paid, n, h, n);
+      clock(11);
+      expect(await stillOwed(paid, b.id)).toBe(7_000);
+      await paidByBank(paid, b, 7_000);
+      await expectSum(paid, provider, { owed: 59_000, over: 2_000, stripe: 54_000, bank: 7_000, listed: 0 });
+      const alerts = vi.spyOn(recoveryAlert, "alertPaymentRecoveryOfficers").mockResolvedValue(undefined as never);
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 59_000, stripe: 47_000, bank: 7_000, listed: 5_000 });
+      expect(await raisedOwes(paid)).toEqual([["H", [1_000, "B"]]]);
+      const own = await raisedFor(h);
+      await vi.waitFor(() => expect(alerts.mock.calls.map(([args]) => (args as { operationId?: string }).operationId).sort()).toEqual([n.id, own.id].sort()));
+    });
+
+    it("MUTATION: a goodwill refund fails, and what a refund named for another closed card refund has over still pays the one that is short: nothing is listed", async () => {
+      const { paid, provider } = await paidByCard();
+      const d0 = await owes(paid, "D0", 0, [5_000]);
+      const d2 = await owes(paid, "D2", 1, [3_000, 3_000]);
+      const k = await owes(paid, "K", 2, [1_000]);
+      for (const row of [d0, d2, k]) await stops(row);
+      const x = await madeByHand(paid, provider, "X", 3, 3_000);
+      clock(10);
+      await paidByBank(paid, d0, 5_000);
+      clock(11);
+      await paidByBank(paid, d2, 3_000);
+      clock(12);
+      await answer(paid, k, x, d0);
+      clock(13);
+      await paidByBank(paid, k, 1_000);
+      await expectSum(paid, provider, { owed: 12_000, stripe: 3_000, bank: 9_000, listed: 0 });
+      const g = await madeByHand(paid, provider, "G", 20, 4_000);
+      await fail(paid, provider, [g]);
+      await expectSum(paid, provider, { owed: 12_000, stripe: 3_000, bank: 9_000, listed: 0 });
+      expect(await raisedOwes(paid)).toEqual([]);
+      await fail(paid, provider, [x], { minute: 95 });
+      await expectSum(paid, provider, { owed: 12_000, stripe: 0, bank: 9_000, listed: 3_000 });
+      expect(await raisedOwes(paid)).toEqual([["X", [3_000, "D2"]]]);
+    });
+
+    it.each([["it paid none of them", false], ["it paid another card refund, which needed none of it", true]] as const)("MUTATION: closed with Nothing left owed on a refund an officer then said was for something else (%s): its failure is listed all the same", async (_what, isNamed) => {
+      const actions = await import("@/lib/card-refund-dead-row-actions");
+      const { paid, provider } = await paidByCard();
+      const a = await owes(paid, "A", 0, [6_000]);
+      clock(1);
+      expect(await run(a)).toBe("succeeded");
+      const d = await owes(paid, "D", 2, [8_000]);
+      await db.paymentRecoveryOperation.update({ where: { id: d.id }, data: { allocationPlan: [{ paymentTransactionId: paid.charge.id, amountCents: 8_000, failedRefundIds: ["re_old"], stripeKeySuffix: "refused1" }] } });
+      const k = await owes(paid, "K", 2, [1_000]);
+      for (const row of [d, k]) await stops(row);
+      const h = await madeByHand(paid, provider, "H", 3, 8_000);
+      clock(10);
+      await actions.closeCardRefundNothingLeftOwed({ operationId: d.id, expectedStripeRefundIds: [h.id], actingMemberId: names.officerId });
+      clock(12);
+      await answer(paid, k, h, isNamed ? a : null);
+      await expectSum(paid, provider, { owed: 15_000, stripe: 14_000, bank: 0, listed: 1_000 });
+      await fail(paid, provider, [h]);
+      await expectSum(paid, provider, { owed: 15_000, stripe: 6_000, bank: 0, listed: 9_000 });
       expect(await raisedOwes(paid)).toEqual([["H", [8_000, "D"]]]);
     });
 
@@ -894,6 +1042,29 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       expect(await db.cardRefundDashboardAnswer.findMany({ where: { paymentId: paid.paymentId }, select: { stripeRefundId: true, answered: true } })).toEqual([{ stripeRefundId: x.id, answered: false }]);
       expect(await run(e)).toBe("failed");
       await expectSum(paid, provider, { owed: 11_000, stripe: 3_000, bank: 5_000, listed: 3_000 });
+    });
+
+    it("MUTATION: a refund a close counted on A cannot be recorded for C, closed in part with its rest still owed; recorded for A, nothing is lost", async () => {
+      const { paid, provider } = await paidByCard();
+      const c = await owes(paid, "C", 0, [5_000, 3_000]);
+      const a = await owes(paid, "A", 1, [5_000, 3_000]);
+      for (const row of [a, c]) await stops(row);
+      // It fits a part of each, so the app asks. Until then its amount counts on A, the newer.
+      const x = await madeByHand(paid, provider, "X", 3, 5_000);
+      clock(10);
+      await paidByBank(paid, a, 3_000);
+      clock(11);
+      await paidByBank(paid, c, 3_000);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 5_000, bank: 6_000, listed: 5_000 });
+      const rest = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId: paid.paymentId, status: { not: "SUCCEEDED" } } });
+      clock(12);
+      await expect(answer(paid, rest, x, c)).rejects.toThrow("already paid another card refund on this payment");
+      await expectSum(paid, provider, { owed: 16_000, stripe: 5_000, bank: 6_000, listed: 5_000 });
+      await answer(paid, rest, x, a);
+      await paidByBank(paid, rest, 5_000);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 5_000, bank: 11_000, listed: 0 });
+      await fail(paid, provider, [x]);
+      await expectSum(paid, provider, { owed: 16_000, stripe: 0, bank: 11_000, listed: 5_000 });
     });
 
     it("MUTATION: an earlier release closed it, and the refund left is then named for another card refund: what the failed one had paid is listed when it fails", async () => {

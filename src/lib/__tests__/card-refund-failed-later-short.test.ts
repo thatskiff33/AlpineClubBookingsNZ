@@ -4,12 +4,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const asked = vi.hoisted(() => ({ order: [] as string[], short: vi.fn(), left: vi.fn(), owe: vi.fn(), audit: vi.fn(async () => undefined) }));
+const asked = vi.hoisted(() => ({ order: [] as string[], short: vi.fn(), rises: vi.fn(), spare: vi.fn(), owe: vi.fn(), audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: asked.audit }));
-vi.mock("@/lib/card-refund-dashboard-answer-release", () => ({ liveDashboardAnswersOf: async () => ["an answer"] }));
-vi.mock("@/lib/card-refund-failed-after-answer", () => ({
+vi.mock("@/lib/card-refund-dashboard-answer-release", () => ({ liveDashboardAnswersOf: async () => [{ stripeRefundId: "an answer" }] }));
+vi.mock("@/lib/card-refund-debts-read", () => ({ readDebtsTakenTogether: async () => "the debts" }));
+vi.mock("@/lib/card-refund-failed-spare", () => ({ spareForFailedRefund: asked.spare }));
+vi.mock("@/lib/card-refund-failed-after-answer", async (importOriginal) => ({
+  centsOnNoOpenRow: (await importOriginal<typeof import("@/lib/card-refund-failed-after-answer")>()).centsOnNoOpenRow,
   isAppsOwnRefund: (refund: { metadata?: { bookingId?: string } }, bookingId: string) => refund.metadata?.bookingId === bookingId,
-  paymentAsItStands: async () => "as it stood", centsOnNoOpenRow: asked.left, shortOfClosedRows: asked.short,
+  paymentAsItStands: async () => "as it stood", openRowsOwingMoreOnceFailed: asked.rises, shortOfClosedRows: asked.short,
 }));
 vi.mock("@/lib/card-refund-failed-later-row", () => ({ oweOnFailedLaterRow: asked.owe }));
 
@@ -29,7 +32,8 @@ const after = async (decided: object, over: Parameters<typeof failure>[1] = {}) 
 beforeEach(() => {
   vi.clearAllMocks();
   asked.order.length = 0;
-  asked.left.mockResolvedValue(3_000);
+  // An open row owes $10.00 of the $40.00 again.
+  asked.rises.mockReturnValue([{ operationId: "open", cents: 1_000 }]);
   asked.short.mockResolvedValue(slices);
   asked.owe.mockResolvedValue(raised);
 });
@@ -38,8 +42,8 @@ describe("a failure its own decision left part of on no list", () => {
   it("MUTATION: owes what no open row owes of it, read against the payment as it stood before that decision", async () => {
     expect(await after({})).toEqual({ debt: raised });
     const refund = { stripeRefundId: "re_x", paymentTransactionId: "charge-1", amountCents: 4_000 };
-    expect(asked.left).toHaveBeenCalledWith(tx, "as it stood", refund);
-    expect(asked.short).toHaveBeenCalledWith(tx, { paymentId: "pay-1", answers: ["an answer"], refund, mostCents: 3_000 });
+    expect(asked.rises).toHaveBeenCalledWith("as it stood", "as it stood", ["re_x"]);
+    expect(asked.short).toHaveBeenCalledWith(tx, { paymentId: "pay-1", answers: [{ stripeRefundId: "an answer" }], refund, mostCents: 3_000, failedIds: ["re_x"], spareFor: expect.any(Function) });
     expect(asked.owe).toHaveBeenCalledWith(tx, expect.objectContaining({ slices, decided: undefined, failure: expect.objectContaining({ bookingId: "b-1", stripeRefundId: "re_x", amountCents: 4_000 }) }));
   });
 
@@ -49,9 +53,34 @@ describe("a failure its own decision left part of on no list", () => {
   });
 
   it("MUTATION: every refund of the delivery is decided first, so each one's own debt is on its own row", async () => {
-    asked.short.mockImplementation(async (_tx, { refund }: { refund: { stripeRefundId: string } }) => { asked.order.push(`short ${refund.stripeRefundId}`); return []; });
+    asked.short.mockImplementation(async (_tx, { refund, failedIds }: { refund: { stripeRefundId: string }; failedIds: string[] }) => { asked.order.push(`short ${refund.stripeRefundId} of ${failedIds}`); return []; });
     await decideWithClosedRowsShort(tx, [failure("re_g"), failure("re_r")], async ({ refund }) => { asked.order.push(`decide ${refund.id}`); return {}; });
-    expect(asked.order).toEqual(["decide re_g", "decide re_r", "short re_g", "short re_r"]);
+    // What its own failure took first, then what the two took between them.
+    expect(asked.order).toEqual(["decide re_g", "decide re_r", "short re_g of re_g", "short re_r of re_r", "short re_g of re_g,re_r", "short re_r of re_g,re_r"]);
+  });
+
+  it("MUTATION: what an open row owes more of comes off once between two that fail together", async () => {
+    asked.rises.mockReturnValue([{ operationId: "open", cents: 4_000 }]);
+    asked.short.mockResolvedValue([]);
+    await decideWithClosedRowsShort(tx, [failure("re_g"), failure("re_r")], async () => ({}));
+    expect(asked.short.mock.calls.map(([, { refund, mostCents }]) => [refund.stripeRefundId, mostCents])).toEqual([["re_r", 4_000], ["re_r", 4_000]]);
+  });
+
+  it("MUTATION: asked twice, it is owed on one row, and never more than the refund was", async () => {
+    await decideWithClosedRowsShort(tx, [failure("re_g"), failure("re_r")], async () => ({}));
+    expect(asked.short.mock.calls.filter(([, { refund }]) => refund.stripeRefundId === "re_r").map(([, { mostCents }]) => mostCents)).toEqual([4_000, 3_000]);
+    expect(asked.owe.mock.calls.filter(([, { failure: { stripeRefundId } }]) => stripeRefundId === "re_r").map(([, { decided }]) => decided)).toEqual([undefined, raised]);
+  });
+
+  it("MUTATION: what refunds named for other card refunds have over is read as it is before a failed refund's marks are handed on", async () => {
+    asked.spare.mockReturnValue([{ stripeRefundId: "re_s", cents: 500 }]);
+    await after({});
+    expect(await asked.short.mock.calls[0]![1].spareFor(slices)).toEqual(new Map([["re_s", 500]]));
+    expect(asked.spare).toHaveBeenCalledWith("the debts", "re_x", slices);
+  });
+
+  it("is nothing for no refund", async () => {
+    expect(await decideWithClosedRowsShort(tx, [], async () => ({}))).toEqual({ decisions: [] });
   });
 
   it("MUTATION: tells nobody it is not owed once it is", async () => {
@@ -83,6 +112,6 @@ describe("a failure its own decision left part of on no list", () => {
     const decided = {};
     expect(await after(decided, { metadata: { bookingId: "b-1" } })).toBe(decided);
     expect(await after(decided, { kind: "replayed" })).toBe(decided);
-    expect([asked.left.mock.calls.length, asked.short.mock.calls.length]).toEqual([0, 0]);
+    expect(asked.short).not.toHaveBeenCalled();
   });
 });

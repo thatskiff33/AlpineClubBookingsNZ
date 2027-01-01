@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
-import { restNotUndoable } from "@/lib/card-refund-answer-undo";
+import { keepsItsMark, ONLY_A_CLOSED_ONE_KEEPS_IT, restNotUndoable } from "@/lib/card-refund-answer-undo";
 import { ANSWER_STRIPE_UNREADABLE, answerCannotStand, answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
@@ -317,25 +317,29 @@ export async function undoDashboardRefundAnswer(input: {
     if (!prior || prior.id !== input.answerId) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     await lockPaymentForRefundedTotal(tx, prior.paymentId);
     const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: prior.paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: UNDONE_ROW_SELECT, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
-    const paid = rows.filter((row) => slicesPaidBy(row.allocationPlan, prior.stripeRefundId).length > 0);
+    const madeByHand = await refundsMadeByHand(tx, [prior.paymentId]);
+    const marked = rows.filter((row) => slicesPaidBy(row.allocationPlan, prior.stripeRefundId).length > 0);
+    // One an officer has closed since, counting this refund, keeps its mark. Asked about that one itself, the Undo is refused below.
+    const keeps = marked.filter((row) => row.id !== input.operationId && keepsItsMark(row, prior.stripeRefundId, { madeByHand, format }));
+    const paid = marked.filter((row) => !keeps.includes(row));
     // The URL's debt is one the refund paid, one its answer put back in the
     // queue, or the one the answer names. An answer recorded on no slice paid
     // none: the URL's debt must still be one this charge can show.
     const operation = rows.find((row) => row.id === input.operationId);
     const letGo = await releasedByAnswerAbout(tx, rows.map((row) => row.id), prior.stripeRefundId);
     const isAbout = (row: { id: string }) => prior.paymentRecoveryOperationId === row.id || letGo.has(row.id);
-    if (!operation || ((paid.length > 0 || prior.sliceIndex !== null) && !paid.includes(operation) && !isAbout(operation))) {
+    if (!operation || ((marked.length > 0 || prior.sliceIndex !== null) && !paid.includes(operation) && !isAbout(operation))) {
       throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     }
     const saidItPaidNoDebt = prior.paymentRecoveryOperationId !== null || (await saidToPayADebtBefore(tx, prior.stripeRefundId));
-    const released = rows.filter((row) => !paid.includes(row) && isAbout(row));
+    const released = rows.filter((row) => !marked.includes(row) && isAbout(row));
+    if (keeps.length > 0 && paid.length === 0 && !released.some((row) => isOpenCardRefundOperationStatus(row.status))) throw new DeadCardRefundActionError(ONLY_A_CLOSED_ONE_KEEPS_IT, 409);
     if ([...paid, ...released].some((row) => row.status === "PROCESSING")) throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     // An answer that paid no debt has none to owe again, and the URL's row must be one its charge can still show.
     if (paid.length === 0 && operation.status === "SUCCEEDED") {
       const advice = prior.sliceIndex === null ? "" : ` ${dashboardRefundRefusedAdvice(prior.stripeRefundId)}`;
       throw new DeadCardRefundActionError(`${CLOSED_MATCH_NOT_UNDOABLE}${advice}`, 409);
     }
-    const madeByHand = await refundsMadeByHand(tx, [prior.paymentId]);
     for (const row of paid) {
       // Written since, by a whole try maybe: Stripe was asked too early to say whether that sent the rest.
       if (otherPiecesOfCut(row.allocationPlan, prior.stripeRefundId).length > 0) claimed(cutThen.get(row.id) === row.updatedAt.getTime());
@@ -368,14 +372,18 @@ export async function undoDashboardRefundAnswer(input: {
     // `refundsPlacedByMarkOnly`). An undone "paid none" says no such thing: the
     // refund goes back to where the figures had it (`automatic`), or a debt it
     // did pay would read as owed, with no way to close it but paying again.
+    // Where a closed card refund keeps its mark, the refund is recorded for that one instead: what it has over is then warned of on the
+    // debts still owed, as any answered refund's is, and its failure owes again what it paid there.
+    const [kept] = keeps;
     await table.create({
       data: {
         paymentId: prior.paymentId,
         paymentTransactionId: prior.paymentTransactionId,
         stripeRefundId: prior.stripeRefundId,
         amountCents: prior.amountCents,
-        answered: false,
-        source: saidItPaidNoDebt ? "undo" : "automatic",
+        ...(kept
+          ? { answered: true, source: "officer" as const, paymentRecoveryOperationId: kept.id, sliceIndex: slicesPaidBy(kept.allocationPlan, prior.stripeRefundId)[0]!.sliceIndex, answeredByMemberId: input.actingMemberId }
+          : { answered: false, source: saidItPaidNoDebt ? ("undo" as const) : ("automatic" as const) }),
       },
     });
     await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, undone: { stripeRefundId: prior.stripeRefundId, memberId: input.actingMemberId } });
@@ -393,7 +401,7 @@ export async function undoDashboardRefundAnswer(input: {
         severity: "important",
         outcome: "success",
         summary: `The record that Stripe refund ${prior.stripeRefundId} paid a card refund was undone`,
-        metadata: { stripeRefundId: prior.stripeRefundId, paymentId: prior.paymentId, operationId: prior.paymentRecoveryOperationId, ...(raised.length > 0 ? { owedAgainOperationId: raised.join(", ") } : {}) },
+        metadata: { stripeRefundId: prior.stripeRefundId, paymentId: prior.paymentId, operationId: prior.paymentRecoveryOperationId, ...(kept ? { nowRecordedForOperationId: kept.id } : {}), ...(raised.length > 0 ? { owedAgainOperationId: raised.join(", ") } : {}) },
       },
       tx,
     );

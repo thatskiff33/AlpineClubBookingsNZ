@@ -62,11 +62,13 @@ describe("the write", () => {
     const row = operation({ createdAt: created, succeededAt: null, lastError: "declined", ...over, allocationPlan });
     return { operation: row, booking: {}, payment: { id: "pay", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 5_000, additionalAmountCents: 0, additionalPaymentStatus: null, source: "STRIPE", transactions: [], _count: { transactions: 1 }, booking: { deletedAt: null, status: "CANCELLED", creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [], organiserSettled: false, parentBookingId: null }, recoveryOperations: [row], refunds, dashboardRefundAnswers: [] } } as never;
   };
-  const leave = ({ count = 1, over = {}, others = [], since = {}, row = {}, warnedCents = 5_000 }: { count?: number; over?: object; others?: object[]; since?: object; row?: object; warnedCents?: number } = {}) => {
+  const withAnswers = <T extends { payment: object }>(locked: T, dashboardRefundAnswers: object[]): T => ({ ...locked, payment: { ...locked.payment, dashboardRefundAnswers } });
+  const leave = ({ count = 1, over = {}, others = [], asked = [], since = {}, row = {}, warnedCents = 5_000 }: { count?: number; over?: object; others?: object[]; asked?: string[]; since?: object; row?: object; warnedCents?: number } = {}) => {
     const updateMany = vi.fn<(args: { where: object; data: { allocationPlan: unknown } }) => Promise<{ count: number }>>(async () => ({ count }));
     const refunds = [refund("re_a", warnedCents), ...others];
     const readLocked = async () => standingOn(updateMany.mock.calls[0]![0].data.allocationPlan, refunds, { ...row, ...since });
-    const input = { locked: standingOn(operation(row).allocationPlan, refunds, row), spare: spare({ re_a: warnedCents }), ownCents: OWED, bankCents: 3_000, readLocked, ...over };
+    const answers = asked.map((stripeRefundId) => ({ stripeRefundId, answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }));
+    const input = { locked: withAnswers(standingOn(operation(row).allocationPlan, refunds, row), answers), spare: spare({ re_a: warnedCents }), ownCents: OWED, bankCents: 3_000, readLocked, ...over };
     return { updateMany, done: leaveToWarnedRefunds({ paymentRecoveryOperation: { updateMany } } as never, {} as never, input) };
   };
 
@@ -86,8 +88,14 @@ describe("the write", () => {
     await expect(leave({ since: { lastError: "Stripe has since reported re_q failed" } }).done).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed while you were settling it") });
   });
 
-  it("MUTATION: and where another refund, of just what the bank pays, would then read as paying that too", async () => {
-    await expect(leave({ others: [refund("re_y", 3_000)] }).done).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Another Stripe refund on this booking may also have paid part of this card refund") });
+  it("MUTATION: and where another refund an officer is asked about, of just what the bank pays, would then read as paying that too", async () => {
+    await expect(leave({ others: [refund("re_y", 3_000)], asked: ["re_y"] }).done).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Another Stripe refund on this booking may also have paid part of this card refund") });
+  });
+
+  it("MUTATION: but not for one nobody is asked about, as the app's own is not: the bank pays that part, and the close counts no refund on it", async () => {
+    const done = await leave({ others: [refund("re_app", 3_000)] }).done;
+    expect(done).toMatchObject({ markedCents: 5_000, owed: { ownCents: 3_000, owedCents: 3_000 } });
+    expect(done!.locked.payment.refunds.map(({ stripeRefundId }) => stripeRefundId)).toEqual(["re_a"]);
   });
 
   it("MUTATION: and passes by a slice a recorded refund already pays by its amount, which would be owed again once cut", async () => {

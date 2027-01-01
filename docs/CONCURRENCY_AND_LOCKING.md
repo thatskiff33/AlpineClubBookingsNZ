@@ -10808,15 +10808,19 @@ makes every check it makes for any row. No new advisory key, tier or order
   by refund id. ALP-1347 adds one more step under the same Payment row
   (`decideWithClosedRowsShort`): the payment is read before and after each hand-made refund's
   decision, and once all are decided, what closed rows are still short of goes on each refund's
-  own row. Where its decision has just raised that row, it is a compare-and-set on status,
+  own row. What an open row owes again comes off once between refunds that fail together,
+  and what an answered refund has over is read by `readDebtsTakenTogether`, as for any
+  answer. Where a refund's decision has just raised its row, it is a compare-and-set on status,
   attempts and plan; a lost one rolls the whole delivery back.
 - **What a bank payment leaves to a warned refund** (ALP-1347, `leaveToWarnedRefunds`): on
   "The club keeps the rest" the close, under the `lock(1)` and Payment row it already holds,
   first marks the row as paid by the refunds it warned of, by the answer's own compare-and-set,
   and posts the journal. It then reads the row again, refuses (409) if its words have changed
-  (`INV-PAY-186`) or another refund now reads as paying what the bank pays, and claims it on
+  (`INV-PAY-186`) or a refund an officer is still asked about now reads as paying what the bank pays, and claims it on
   that plan. Either write losing commits nothing. An answer, its Undo and a send each wait on, or lose to, the same locks.
-- **The Undo** puts every slice the answer cut back whole. It is refused once the rest
+- **The Undo** puts every slice the answer cut back whole. A row an officer has since closed by
+  bank, counting the same refund, keeps its mark (`keepsItsMark`, ALP-1347): in the same
+  transaction the refund is recorded for that row instead. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
   row written since that list was read refuses the Undo (409): a whole try may have

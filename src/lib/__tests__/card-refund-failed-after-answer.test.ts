@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { centsOnNoOpenRow, failedAfterAnswer, handMarksToOthersNamed, inDecisionOrder, readFailedAfterAnswer, shortOfClosedRows } from "@/lib/card-refund-failed-after-answer";
+import { centsOnNoOpenRow, failedAfterAnswer, handMarksToOthersNamed, inDecisionOrder, openRowsOwingMoreOnceFailed, readFailedAfterAnswer, shortOfClosedRows } from "@/lib/card-refund-failed-after-answer";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -405,8 +405,8 @@ describe("what a hand-made refund's failure leaves each closed card refund short
   const openRow = (id: string, parts: object[], over: object = {}) => debtRow(id, parts, { status: "FAILED", succeededAt: null, ...over });
   const made = (stripeRefundId: string, amountCents: number, status = "succeeded", minute = 10) => ({ stripeRefundId, paymentTransactionId: "charge-1", amountCents, status, createdAt: at(minute), stripeCreatedAt: at(minute) });
   const named = (stripeRefundId: string, debtId: string | null) => ({ stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: debtId, sliceIndex: null });
-  type Case = { before: ReturnType<typeof debtRow>[]; now?: ReturnType<typeof debtRow>[]; cents: number; bank?: Record<string, number>; kept?: Record<string, number>; others?: ReturnType<typeof made>[]; answers?: ReturnType<typeof named>[] };
-  const short = async ({ before, now = before, cents, bank = {}, kept = {}, others = [], answers = [] }: Case) => {
+  type Case = { before: ReturnType<typeof debtRow>[]; now?: ReturnType<typeof debtRow>[]; cents: number; bank?: Record<string, number>; kept?: Record<string, number>; others?: ReturnType<typeof made>[]; answers?: ReturnType<typeof named>[]; together?: string[]; spare?: Record<string, number> };
+  const short = async ({ before, now = before, cents, bank = {}, kept = {}, others = [], answers = [], together = [X], spare = {} }: Case) => {
     const tx = {
       payment: { findUniqueOrThrow: async () => ({ id: "pay-1", status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0 }) },
       paymentRecoveryOperation: { findMany: async () => now },
@@ -415,8 +415,9 @@ describe("what a hand-made refund's failure leaves each closed card refund short
       cardRefundDashboardAnswer: { findMany: async () => [] },
     };
     const stood = { id: "pay-1", status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: before, refunds: [made(X, cents, "failed"), ...others], dashboardRefundAnswers: answers };
-    const mostCents = await centsOnNoOpenRow(tx as never, stood as never, failed(cents));
-    return (await shortOfClosedRows(tx as never, { paymentId: "pay-1", answers, refund: failed(cents), mostCents })).map(({ amountCents, madeByOperationId, paymentTransactionId, carriedDebt }) => [amountCents, madeByOperationId, paymentTransactionId, carriedDebt !== undefined]);
+    const owingMore = openRowsOwingMoreOnceFailed(stood as never, { ...stood, recoveryOperations: now } as never, [X]);
+    const mostCents = centsOnNoOpenRow(failed(cents), owingMore, new Map());
+    return (await shortOfClosedRows(tx as never, { paymentId: "pay-1", answers, refund: failed(cents), mostCents, failedIds: together, spareFor: async () => new Map(Object.entries(spare)) })).map(({ amountCents, madeByOperationId, paymentTransactionId, carriedDebt }) => [amountCents, madeByOperationId, paymentTransactionId, carriedDebt !== undefined]);
   };
 
   it("MUTATION: a bank close that was for less than the card refund owed, and named no refund: what nothing pays now, and no more than the refund was", async () => {
@@ -475,6 +476,33 @@ describe("what a hand-made refund's failure leaves each closed card refund short
   it("MUTATION: where the close named no refund, the debts it can be are the last of the row, which a bank payment reaches last", async () => {
     const tx = await short({ before: [debtRow("B", [part(3_000), part(5_000)])], bank: { B: 2_000 }, cents: 6_000 });
     expect(tx).toEqual([[5_000, "B", "charge-1", true], [1_000, "B", "charge-1", true]]);
+  });
+
+  it("MUTATION: what a refund named for another card refund has over pays it first, the row whose close counted that refund before an older one", async () => {
+    const before = [debtRow("B", [part(8_000)]), debtRow("C", [part(3_000, { countedAtClose: "re_Y" }), part(3_000)], { createdAt: at(1) })];
+    const gone = { before, bank: { B: 6_000, C: 3_000 }, cents: 6_000, others: [made("re_Y", 3_000)], answers: [named("re_Y", "D")] };
+    expect(await short(gone)).toEqual([[2_000, "B", "charge-1", true], [3_000, "C", "charge-1", true]]);
+    expect(await short({ ...gone, spare: { re_Y: 3_000 } })).toEqual([[2_000, "B", "charge-1", true]]);
+    expect(await short({ ...gone, spare: { re_Y: 4_000 } })).toEqual([[1_000, "B", "charge-1", true]]);
+    expect(await short({ ...gone, spare: { re_Y: 9_000 } })).toEqual([]);
+  });
+
+  it("MUTATION: of a row no bank payment closed, what two that fail together took, though neither did alone", async () => {
+    const S = debtRow("S", null, { amountCents: 8_000 });
+    const both = { before: [S], cents: 8_000, others: [made("re_Y", 8_000, "failed")] };
+    expect(await short({ ...both, together: [X, "re_Y"] })).toEqual([[8_000, "S", "charge-1", false]]);
+    // The other failed before: its own row owes it, so this one took nothing.
+    const raised = { ...openRow("raised", [part(8_000, { madeByOperationId: "S" })]), idempotencyKey: buildCardRefundFailedLaterRecoveryKey("re_Y") };
+    expect(await short({ ...both, before: [S, raised] })).toEqual([]);
+    expect(await short({ ...both, before: [S, raised], together: [X, "re_Y"] })).toEqual([]);
+  });
+
+  it("MUTATION: an open row's cents come off once between the refunds that fail together", () => {
+    const ofDelivery = new Map([["O", 5_000]]);
+    const owes = [{ operationId: "O", cents: 5_000 }, { operationId: "raised", cents: 1_000 }];
+    expect(centsOnNoOpenRow({ amountCents: 8_000 }, owes, ofDelivery)).toBe(2_000);
+    expect(centsOnNoOpenRow({ amountCents: 8_000 }, owes, ofDelivery)).toBe(7_000);
+    expect(centsOnNoOpenRow({ amountCents: 3_000 }, owes, new Map([["O", 5_000]]))).toBe(0);
   });
 
   it("is nothing where every card refund is still open", async () => {

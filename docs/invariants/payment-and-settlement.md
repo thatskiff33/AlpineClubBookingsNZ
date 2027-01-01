@@ -5727,11 +5727,11 @@ Officers see, and can undo, automatic answers (#5535).
 - **Stripe is read first.** Unreadable, no sending answer.
   A row past retrying stays held; none closes with its rest unsent.
 - **The rest** is in totals, history, email, Xero.
-- **Undo** restores the slice unless its rest may have gone.
+- **Undo** restores the slice unless its rest may have gone. A bank-closed row
+  keeps its mark.
 - **Failing later:** a counted one is owed again once, by debt on one row, less
-  other answered refunds' spare. So is what a bank close left to it
-  (`shortSinceBankClose`), and what closed rows lack of a hand-made one
-  (`shortOfClosedRows`).
+  other answered refunds' spare. So is what closed rows then lack
+  (`shortSinceBankClose`, `shortOfClosedRows`).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:** a late whole refund is told, not stopped; not organisers' cards.

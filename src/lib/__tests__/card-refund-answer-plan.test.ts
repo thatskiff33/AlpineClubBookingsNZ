@@ -212,6 +212,17 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
       expect(answer([closed({ countedAtClose: "re_x" }), other], [X70], "R2", { bankCloses, answers: [undone] })).toEqual(refused);
     });
 
+    it("MUTATION (ALP-1347): one that closed with its rest owed on another row: refused, said for the first time or given again", () => {
+      const C = row("C", 2, { status: "SUCCEEDED", allocationPlan: plan(slice(OWED, { owedAgain: true })) });
+      const rest = row("B", 3, { idempotencyKey: buildCardRefundOwedAfterUndoRecoveryKey("undone") });
+      const carriedTo = new Map([["C", [rest]]]);
+      for (const answers of [undefined, [said("re_x", "C")]]) {
+        expect(answer([closed({ countedAtClose: "re_x" }), C, rest], [X70], "C", { bankCloses, carriedTo, ...(answers ? { answers } : {}) })).toEqual(refused);
+        // No closed one had counted it.
+        expect(answer([closed({ countedAtClose: "re_other" }), C, rest], [X70, refund("re_other", 7_000)], "C", { bankCloses, carriedTo, ...(answers ? { answers } : {}) })).toMatchObject({ rows: [{ operationId: "B", kind: "marked" }] });
+      }
+    });
+
     it("MUTATION: one already paid is let stand, and the closed one still takes the refund first", () => {
       expect(answer([closed({ countedAtClose: "re_x" }), row("Q", 0, { status: "SUCCEEDED" }), other], [X70], "Q", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2", kind: "release", sendCents: 7_000 }] });
     });

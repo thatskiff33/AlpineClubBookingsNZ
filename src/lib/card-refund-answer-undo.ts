@@ -20,6 +20,8 @@ import { formatCents } from "@/lib/utils";
 
 const alreadyGone = (cents: number, format: ClubFormat) => `${formatCents(cents, format)} has already gone back to the card, so this answer cannot be undone.`;
 const CLOSED_ANOTHER_WAY = "An officer has closed the rest of this card refund, so this answer cannot be undone.";
+/** The answer paid nothing that can be given back: all it still stands for is on a card refund an officer has closed. */
+export const ONLY_A_CLOSED_ONE_KEEPS_IT = "An officer has closed another card refund on this booking, and this Stripe refund is recorded as paying part of that one. Nothing else is recorded as paid by it, so there is nothing to undo here. If that record is wrong, tell whoever looks after the site.";
 const RESULT_UNKNOWN = "The app has asked Stripe to send the rest of this card refund and does not yet know whether it did, so this answer cannot be undone now. Wait for the next try, then refresh the list.";
 const REST_UNREADABLE = "Stripe's refunds on this card could not be read just now, so the app cannot check that the rest of this card refund was not sent. Try again in a few minutes.";
 
@@ -42,6 +44,13 @@ export function restByItsRow(row: AnsweredRow, stripeRefundId: string, { madeByH
   // Stopped, so no try is coming: an earlier one may have asked, its reply lost.
   return { refusal: null, askStripe: rest };
 }
+
+/**
+ * ALP-1347: whether an officer has closed the rest of this row by bank since, counting the refund as paying its part (`leaveToWarnedRefunds`).
+ * Its mark stays, or the member would be owed what that close says they have had; what the answer paid elsewhere can still be undone.
+ */
+export const keepsItsMark = (row: AnsweredRow, stripeRefundId: string, options: { madeByHand: ReadonlySet<string>; format: ClubFormat }): boolean =>
+  restByItsRow(row, stripeRefundId, options).refusal === CLOSED_ANOTHER_WAY;
 
 /** Why this row's part of the answer cannot be undone, or null. */
 export function restNotUndoable(

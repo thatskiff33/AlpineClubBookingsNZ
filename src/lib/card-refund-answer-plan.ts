@@ -127,6 +127,8 @@ export const answersOnceGiven = <T extends { stripeRefundId: string }>(answers: 
   { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
 ];
 
+const centsPaidBy = (allocationPlan: unknown, stripeRefundId: string) => refundSliceCents(slicesPaidBy(allocationPlan, stripeRefundId).map(({ slice }) => slice));
+
 /** What the answer does, over the payment's debts as they stand. `listed` is every refund Stripe lists on the payment's charges. */
 export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed: readonly ListedRefund[]): AnswerPlan | { refusal: AnswerRefusal } {
   const rows = debts.payment.recoveryOperations;
@@ -245,6 +247,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     add({ operationId: row.id, kind: "marked", plan, sendCents: 0 });
   }
 
+  // ALP-1347: a debt that closed can still owe on another row, as the rest of a part close does. Said of that one, the refund would pay it with
+  // cents another closed card refund counted, and leave that one short, with nobody told. Asked as though the answer had not been given.
+  const paysMoreThanBefore = outcomes.some(({ operationId, plan }) => plan && centsPaidBy(plan, given.stripeRefundId) > centsPaidBy(rows.find((row) => row.id === operationId)?.allocationPlan, given.stripeRefundId));
+  const unsaid = { ...debts, payment: { ...debts.payment, dashboardRefundAnswers: debts.payment.dashboardRefundAnswers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId) } };
+  if (named && !isOpenCardRefundOperationStatus(named.status) && paysMoreThanBefore && paidClosedDebts(unsaid, given)) return { refusal: "paid-another-debt" };
   return { rows: outcomes };
 }
 

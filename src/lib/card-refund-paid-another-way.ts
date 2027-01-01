@@ -238,6 +238,8 @@ export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFai
   refundsMayHavePaidCents: number;
   /** ALP-1347: how much more the card refund is short of than `owedCents`, which stops at what the payment still holds. A warned refund pays that too (`leaveToWarnedRefunds`). */
   owedBeyondPaymentCents: number;
+  /** How many Stripe refunds `refundsMayHavePaidCents` is from. */
+  refundsMayHavePaidCount: number;
 }
 
 /**
@@ -342,6 +344,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           paidAnotherWayRefusal: null,
           refundsMayHavePaidCents: 0,
           owedBeyondPaymentCents: 0,
+          refundsMayHavePaidCount: 0,
         };
       }
       const xeroPlan = owedCents > 0
@@ -367,6 +370,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         paidAnotherWayRefusal: bankCloseRefusal,
         refundsMayHavePaidCents: bankCloseRefusal === null ? mayHavePaidCents(owed, spare) : 0,
         owedBeyondPaymentCents: Math.max(0, owed.ownCents - owed.owedCents),
+        refundsMayHavePaidCount: spare?.centsByRefund.size ?? 0,
       };
     }),
   )));

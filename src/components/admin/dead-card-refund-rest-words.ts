@@ -11,9 +11,14 @@ import { formatCents } from "@/lib/utils";
 export interface WarnedRest {
   mayBePaidCents: number;
   beyondPaymentCents: number;
+  /** How many Stripe refunds the row warns of. */
+  refundCount: number;
 }
 
-export function keptRest(restCents: number, { mayBePaidCents, beyondPaymentCents }: WarnedRest) {
+/** How each sentence names them. */
+export const warnedRefunds = (refundCount: number) => (refundCount > 1 ? "the Stripe refunds" : "the Stripe refund");
+
+export function keptRest(restCents: number, { mayBePaidCents, beyondPaymentCents }: Pick<WarnedRest, "mayBePaidCents" | "beyondPaymentCents">) {
   const ofRestCents = Math.min(restCents, mayBePaidCents);
   return { byRefundCents: ofRestCents > 0 ? ofRestCents + beyondPaymentCents : 0, keptCents: restCents - ofRestCents };
 }
@@ -24,7 +29,7 @@ export function restOutcome(rest: PaidBackRestChoice | null, restCents: number |
   if (rest === "still-owed") return `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`;
   const { byRefundCents, keptCents } = keptRest(restCents, warned);
   return [
-    byRefundCents > 0 ? `${formatCents(byRefundCents, format)} will be recorded as paid by the Stripe refund this row warns of. If that refund fails, it is owed again on this list.` : "",
+    byRefundCents > 0 ? `${formatCents(byRefundCents, format)} will be recorded as paid by ${warnedRefunds(warned.refundCount)} this row warns of. ${warned.refundCount > 1 ? "If one of them fails, what it paid" : "If that refund fails, it"} is owed again on this list.` : "",
     keptCents > 0 ? `${formatCents(keptCents, format)} will no longer be owed to the member: the club keeps it, as this close records.` : "",
   ].filter(Boolean).join(" ");
 }
@@ -35,5 +40,5 @@ export function restSettled(rest: PaidBackRestChoice | null, restCents: number, 
   const { byRefundCents, keptCents } = keptRest(restCents, warned);
   const kept = `${formatCents(keptCents, format)} is kept by the club and no longer owed.`;
   if (byRefundCents === 0) return `the other ${kept}`;
-  return `${formatCents(byRefundCents, format)} is recorded as paid by a Stripe refund${keptCents > 0 ? `, and ${kept}` : "."}`;
+  return `${formatCents(byRefundCents, format)} is recorded as paid by ${warned.refundCount > 1 ? "Stripe refunds" : "a Stripe refund"}${keptCents > 0 ? `, and ${kept}` : "."}`;
 }

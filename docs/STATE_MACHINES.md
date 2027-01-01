@@ -7321,7 +7321,11 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        raised, by a guarded write, or on a new one in place of
                        not-resent. A row the app would have sent becomes dead.
                        A bank-closed card refund is asked what it is short of
-                       now; any other, only what this failure took from it.
+                       now, less what a refund an officer named for another one
+                       has over; any other, only what this failure took from
+                       it. Of refunds that fail in one delivery each is asked
+                       alone first, then what they took between them, and what
+                       an open row owes again comes off once.
                        Audited as failed-later-owed; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
