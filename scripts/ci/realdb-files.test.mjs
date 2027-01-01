@@ -140,7 +140,7 @@ describe("the recorder of the files' times (ALP-1461)", () => {
     expect(meanRealdbSeconds(runs, ["a", "b", "kept", "new", "quick"], { a: 99, kept: 12 })).toEqual({ seconds: { a: 16, b: 7, kept: 12, quick: 1 }, kept: ["kept"], untimed: ["new"] });
   });
 
-  it("writes the committed file, so a hand edit to a figure's line shows", () => {
+  it("holds the committed file to the recorder's own layout and name order, so a hand-added entry goes where a refresh puts it", () => {
     const committed = readFileSync(path.join(import.meta.dirname, "realdb-file-seconds.mjs"), "utf8");
     const source = /^\/\/ Source: (.*)\.$/m.exec(committed)?.[1];
     expect(committed).toBe(renderRealdbSecondsModule(REALDB_FILE_SECONDS, source));

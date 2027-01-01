@@ -2398,8 +2398,9 @@ the list dealt longest first, each file to the shard with the least time so far,
 so every file on it runs in exactly one shard. `scripts/ci/realdb-file-seconds.mjs`
 holds each file's measured time (ALP-1321). Add a realdb file and it joins a shard
 at once, dealt as a slow one (`UNMEASURED_FILE_SECONDS`), and the census below
-fails until you add its time there: run it on its own and enter the seconds Vitest
-prints for the file (ALP-1461). Rename or delete a file and change its entry to match.
+fails until you add its time there, in name order: run it on its own and enter the
+seconds Vitest prints for the file, as a whole number (ALP-1461). Rename or delete a
+file and change its entry to match.
 When the shards drift apart or near their limit, refresh the times from several
 recent runs, `main`'s included, because one runner can be much slower than another:
 
