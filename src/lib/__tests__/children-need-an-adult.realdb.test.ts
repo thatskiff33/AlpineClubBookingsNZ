@@ -111,6 +111,13 @@ async function clean(): Promise<void> {
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
+async function youngMember(): Promise<string> {
+  const { id } = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
+  } });
+  return id;
+}
+
 async function newMember(): Promise<string> {
   const { id } = await prisma.member.create({ data: {
     email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Pat", lastName: "Owner",
@@ -723,10 +730,7 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         const teen = await seed([["YOUTH", [FRI, SAT]]], { ownerId: a.ownerId, order: first === "teenager" ? "1" : "2", ...teenSeed });
         const visitor = await seed([["ADULT", visits], ...alsoVisiting], { ownerId: a.ownerId, parentId: teen.id, order: first === "teenager" ? "2" : "1" });
         if (teenagerIsMember) {
-          const { id } = await prisma.member.create({ data: {
-            email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
-          } });
-          await isMember(teen.people[0]!, id);
+          await isMember(teen.people[0]!, await youngMember());
         }
         return { a, teen, visitor };
       }
@@ -828,28 +832,16 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       expect(await review(b)).toMatchObject({ adminReviewStatus: "APPROVED" });
     });
 
-    it("the booking asked to move still needs its own typed reason, and keeps it through the offer and the move", async () => {
-      // Booked as a youth and an adult member since: they host for the teenager, and their own nights are a child's.
+    it.each(DOORS)("%s: a host booked as a youth and an adult member since is the adult on their own nights, so nobody is asked for a reason", async (door) => {
       const a = await seed([["YOUTH", [FRI, SAT]]], { review: { status: "APPROVED", reason: "Old." } });
       await isMember(a.people[0]!, a.ownerId);
       const b = await teenager(a.ownerId);
 
-      expect(await save(a, MOVED)).toMatchObject({ http: 400, body: { code: "REVIEW_JUSTIFICATION_REQUIRED" } });
-      const typed = { ...MOVED, memberReviewJustification: "Their uncle has the next room." };
-      const offer = await save(a, typed);
+      const offer = await save(a, MOVED, "MEMBER", door);
       expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id, reviewNights: [later(FRI), later(SAT)] }] } });
-
-      // The older date change has nowhere to type it: refused at both steps, pointed at Edit Booking.
-      for (const extra of [{}, accepting(offer.body)]) {
-        const refused = await save(a, { ...MOVED, ...extra }, "MEMBER", "modify-dates");
-        expect(refused).toMatchObject({ http: 400, body: { error: expect.stringMatching(/Open Edit Booking/) } });
-      }
-      expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 400, body: { code: "REVIEW_JUSTIFICATION_REQUIRED" } });
-      expect(await checkIns(a, b)).toEqual([FRI, FRI]);
-
-      const moved = await save(a, { ...typed, ...accepting(offer.body) });
+      const moved = await save(a, { ...MOVED, ...accepting(offer.body) }, "MEMBER", door);
       expect(moved, JSON.stringify(moved.body)).toMatchObject({ http: 200 });
-      expect(await review(a)).toMatchObject({ adminReviewStatus: "PENDING", memberReviewJustification: "Their uncle has the next room.", adultSupervisionEvidence: { uncovered: [{ guestId: a.people[0]!.id, nights: [later(FRI), later(SAT)] }] } });
+      expect(await review(a)).toMatchObject({ requiresAdminReview: false, adminReviewStatus: null });
       expect(await review(b)).toMatchObject({ adminReviewStatus: "PENDING", memberReviewJustification: expect.stringMatching(/^Automatic: /) });
     });
 
