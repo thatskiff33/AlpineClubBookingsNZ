@@ -55,7 +55,7 @@ import {
   refundCloseOutRecordOfIdentity,
 } from "@/lib/member-money";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
+import { isAppealHandBackTask, isCardRefundPaidAnotherWayTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import type { BookingLedgerEvaluation, BookingLedgerIdentityResult, BookingLedgerIntegrityFinding } from "@/lib/booking-ledger-projection-census";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
@@ -163,7 +163,7 @@ export function journalChargeComparison(row: BookingLedgerCensusRow): {
  * declined appeal's (#5740), which is withdrawn, disagrees if its money was ever closed out to revenue.
  */
 function keptByCloseOutRecord(task: BookingLedgerCensusRow["tasks"][number]): number {
-  if (isRefundRequestHandBackTask(task)) return 0;
+  if (isAppealHandBackTask(task)) return 0;
   if (isDeclinedHandBackTask(task)) return task.amountCents ?? 0;
   if (!isCardRefundPaidAnotherWayTask(task)) return 0;
   return paidAnotherWayUnpaidCents({ amountCents: task.amountCents, raisedAmountCents: task.raisedAmountCents ?? null });

@@ -7,8 +7,9 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import {
-  disputeLossAvailableToTask, journalHandBackDismissal, type HandBackDisputeContext, type PaymentHandBackTask,
+  disputeLossAvailableToTask, handBackDismissReasons, journalHandBackDismissal, withDismissReason, type HandBackDisputeContext, type PaymentHandBackTask,
 } from "@/lib/manual-refund-task-hand-back-journal";
 import {
   DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING,
@@ -105,5 +106,27 @@ describe("#5355: a four-way dismissal applied no lost cents", () => {
       expect(journalHandBackDismissal(owed, context([duplicate, owed]))).toMatchObject({ withdraws: true, disputeLost: true });
       expect(lateWinOwedAgain("payment-1", [duplicate, { ...owed, status: "DISMISSED" }], [lost(10_000, "dp_1", "WON")]).reopen.map((r) => r.taskId)).toEqual(["owed"]);
     }
+  });
+});
+
+describe("ALP-1230 (`INV-PAY-196`): a task that asks which refund a credit note was for, on a disputed payment", () => {
+  const checked = (facts: Partial<PaymentHandBackTask> = {}) => task("cancel", { reason: reasonWithHeldCheck("Booking b cancelled", { notes: [{ creditNoteNumber: "CN-1" }] }, 500), amountCents: 30_000, raisedAmountCents: 30_000, ...facts });
+  const answer = (one: PaymentHandBackTask, ctx: HandBackDisputeContext, reason: Parameters<typeof withDismissReason>[3]) =>
+    withDismissReason({ ...one, booking: { status: "CANCELLED" } }, journalHandBackDismissal(one, ctx), "dismissed", reason);
+
+  it.each(["OPEN", "WON"])("MUTATION: can still say it was a second refund, and nothing else, while the dispute is %s", (status) => {
+    const ctx = context([checked()], [lost(10_000, "dp_1", status)]);
+    expect(handBackDismissReasons(checked(), ctx, true)).toEqual(["raised-in-error"]);
+    expect(answer(checked(), ctx, "raised-in-error")).toMatchObject({ refusal: null, withdraws: true, answersHeldCheck: true, outcome: "RAISED_IN_ERROR" });
+    expect(answer(checked(), ctx, "club-keeps").refusal).not.toBeNull();
+    expect(answer(checked(), ctx, null).refusal).not.toBeNull();
+  });
+
+  it("MUTATION: takes the lost cents off first, and is no answer for a task with no check", () => {
+    const partly = context([checked()], [lost(10_000)]);
+    expect(handBackDismissReasons(checked(), partly, true)).toEqual([]);
+    expect(journalHandBackDismissal(checked(), partly)).toMatchObject({ reduction: { cents: 10_000 } });
+    const plain = task("cancel", {});
+    expect(handBackDismissReasons(plain, context([plain], [lost(10_000, "dp_1", "OPEN")]), true)).toEqual([]);
   });
 });

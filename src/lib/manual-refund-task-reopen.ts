@@ -38,6 +38,9 @@ import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
+import { ReopenCountedByCancellationError } from "@/lib/reopen-counted-by-cancellation-error";
+import { setNotesAgainstReopenedHandBack } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { recountUnprovenPayments } from "@/lib/xero-payment-first-completion";
 import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
@@ -208,17 +211,6 @@ export const REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE =
 /** #5197: how long a late win's reopen waits for a lock before it gives up and the alert names the task instead. */
 export const LATE_WIN_REOPEN_LOCK_TIMEOUT_MS = 5_000;
 
-/**
- * #3827 (`INV-PAY-117`): the after-cancel reopen refusal, its own class so a late win (#5197) can tell the alert that
- * the cancellation counted the money, rather than that an officer should reopen it.
- */
-export class ReopenCountedByCancellationError extends ManualBookingPaymentError {
-  constructor(message: string) {
-    super(message, 409);
-    this.name = "ReopenCountedByCancellationError";
-  }
-}
-
 /** Who is reopening: an officer, with their reason, or the app for a lost dispute Stripe now reports won (#5197). */
 type ReopenBy =
   | { by: "officer"; actingMemberId: string; note: string }
@@ -283,12 +275,12 @@ export async function reopenManualRefundTask({
   }
   // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
-  const { paymentId, ...result } = await prisma.$transaction(async (tx) => {
+  const { paymentId, leftUnproven, ...result } = await prisma.$transaction(async (tx) => {
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
     if (reopened === "already-open") throw new ManualBookingPaymentError(REOPEN_ALREADY_OPEN_MESSAGE, 409);
-    const { task, forLess } = reopened;
+    const { task, forLess, leftUnproven } = reopened;
     return {
-      paymentId: task.paymentId,
+      paymentId: task.paymentId, leftUnproven,
       taskId: task.id,
       bookingId: task.bookingId,
       kind: task.kind,
@@ -298,6 +290,7 @@ export async function reopenManualRefundTask({
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   if (paymentId) await recountAfterCardReturn(paymentId, "hand-back-reopened"); // #5466: owed again
+  if (paymentId && leftUnproven) await recountUnprovenPayments([paymentId]); // ALP-1230
   return result;
 }
 
@@ -365,6 +358,7 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<NeverArrivedReread | null> {
   const { journal } = await resolveBookingDoorClock();
+  let unprovenPaymentId: string | null = null;
   const reclosed = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { bookingId: true } });
@@ -381,6 +375,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     if (claimed.count === 0) return null;
     await putNeverArrivedReceiptBack(tx, journal, task);
     await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
+    if (task.paymentId !== null && (await setNotesAgainstReopenedHandBack(tx, { bookingId: task.bookingId, paymentId: task.paymentId }))) unprovenPaymentId = task.paymentId; // ALP-1230
     await recordManualRefundTaskReopenAudit({
       task,
       subjectMemberId: bookingOwner(task.booking).memberId,
@@ -392,6 +387,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     });
     return null;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (unprovenPaymentId) await recountUnprovenPayments([unprovenPaymentId]);
   return reclosed ? rereadInvoiceOfNeverArrivedTask(reclosed) : null;
 }
 
@@ -412,7 +408,7 @@ async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: Bo
     data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date(), completedByMemberId: null, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
   });
   if (claimed.count === 0) return null;
-  await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, declinedAppeal: false, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
+  await recordHandBackDismissal(tx, journal, { task, resolution: "dismissed", dismissal: { withdraws: true, declinedAppeal: false, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
   await recordManualRefundTaskClosureAudit({
     task, resolution: "dismissed", actingMemberId, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "never-arrived", store: tx,
     note: "Closed again by the app: an older server put this refund back on the queue during an upgrade, but a newer refund task may be for the same money.",
@@ -433,7 +429,7 @@ async function reopenInTransaction(
   journal: BookingJournalContext,
   taskId: string,
   reopenBy: ReopenBy,
-): Promise<{ task: ReopenTask; forLess: ReopenedForLess | null } | "already-open"> {
+): Promise<{ task: ReopenTask; forLess: ReopenedForLess | null; leftUnproven: boolean } | "already-open"> {
   /*
     `INV-LOCK-001`/`INV-LOCK-002`: the global settlement cohort, taken FIRST and
     before the read, because `DISMISSED -> OPEN` puts settlement money back in
@@ -543,6 +539,8 @@ async function reopenInTransaction(
     actorMemberId: reopenBy.by === "officer" ? reopenBy.actingMemberId : null,
     reopenedForLess: forLess && reopenBy.by === "officer" ? { amountCents: forLess.reopenedCents, actorMemberId: reopenBy.actingMemberId } : null,
   });
+  // ALP-1230 (`INV-PAY-196`): a credit note the dismissal counted may be this refund's paperwork again.
+  const leftUnproven = task.paymentId !== null && (await setNotesAgainstReopenedHandBack(tx, { bookingId: task.bookingId, paymentId: task.paymentId }));
 
   await recordManualRefundTaskReopenAudit({
     // The amounts the reopened task carries; one that went back for less also records what it was dismissed at.
@@ -568,7 +566,7 @@ async function reopenInTransaction(
         }),
     store: tx,
   });
-  return { task, forLess };
+  return { task, forLess, leftUnproven };
 }
 
 /** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */

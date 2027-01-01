@@ -49,6 +49,9 @@ import {
 } from "@/lib/organiser-child-appeal-refund";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { APPEAL_CEILING_NOTE_REASON, HELD_REFUND_WAITS_FOR_STRIPE, heldRefundAmountMovedMessage, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { refuseHeldApproval } from "@/lib/held-refund-approval";
+import { declineHeldRefund, emailHeldRefundAnswer } from "@/lib/held-refund-review";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
@@ -104,14 +107,16 @@ export async function PUT(
     return NextResponse.json({ error: "Validation failed", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { status, adminNotes, approvedAmountCents, notifyMember } = parsed.data;
+  const { status, adminNotes, approvedAmountCents, heldAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
+  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-196`): the app's own request, never the member's appeal
 
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
   if (status === "APPROVED") {
-    if (!approvedAmountCents || approvedAmountCents <= 0) {
+    // ALP-1230: a held request closes as the same refund at $0 too, where nothing is left of it (`refuseHeldApproval`).
+    if (approvedAmountCents === undefined || (approvedAmountCents <= 0 && !held)) {
       return NextResponse.json(
         { error: "Approved amount is required for approval" },
         { status: 400 }
@@ -139,7 +144,8 @@ export async function PUT(
     // money the treasurer already decided on. Kept for the owner to revisit.
     // An appeal exists only on a cancelled booking, so the message must not
     // tell the officer to cancel it.
-    if (payment.manuallyMarkedPaidAt) {
+    // ALP-1230: a held request is not an appeal. Its money was never put on a task, so approving it re-promises nothing.
+    if (payment.manuallyMarkedPaidAt && !held) {
       return NextResponse.json(
         {
           error:
@@ -178,8 +184,8 @@ export async function PUT(
         entityId: id,
         category: "payment",
         outcome: "success",
-        summary: "Refund appeal approved",
-        details: `Approved refund appeal for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
+        summary: held ? "Held refund approved" : "Refund appeal approved",
+        details: `Approved ${held ? "held refund" : "refund appeal"} for ${money.cents(approvedAmountCents)} on booking ${booking.id}`,
         metadata: { bookingId: booking.id, approvedAmountCents, ...metadata, ...notifyAuditFields },
         ipAddress: getClientIp(req),
       }, tx);
@@ -194,7 +200,7 @@ export async function PUT(
       // one waited for the lock is "already reviewed", never a cap refusal read
       // from money that approval has since spoken for. The claim below stays the
       // authority; this re-read only puts the answer before the cap.
-      const current = await tx.refundRequest.findUnique({ where: { id }, select: { status: true } });
+      const current = await tx.refundRequest.findUnique({ where: { id }, select: { status: true, requestedAmountCents: true } });
       if (current?.status !== "PENDING") return { kind: "lost" as const };
       // #4124 F2 (`INV-LOCK-002`): the Payment row, BEFORE every read below, so no
       // writer holding it without `lock(1)` (a hand-back's completion, a refund's
@@ -205,7 +211,11 @@ export async function PUT(
         ceilingCents: maxRefundable,
         handedBack,
         payment: lockedPayment,
-      } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
+        uncountedNoteCents,
+      } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id }, { answeringRequestId: id });
+      // ALP-1230: paid for exactly what is on hold and can still be refunded, or not at all: both can move after the page was read.
+      const notPayable = held ? await refuseHeldApproval(tx, { paymentId: payment.id, heldCents: current.requestedAmountCents ?? 0, ceilingCents: maxRefundable, approvedCents: approvedAmountCents }) : null;
+      if (notPayable) return notPayable;
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
       // by card has no transaction of its own to plan a refund from - the money
       // sits in the organiser's combined payment, so its appeal is refunded out
@@ -221,7 +231,7 @@ export async function PUT(
           return { kind: "organiserCardShort" as const, maxRefundable: organiserCard.maxRefundableCents };
         }
       } else if (approvedAmountCents > maxRefundable) {
-        return { kind: "exceeds" as const, maxRefundable };
+        return { kind: "exceeds" as const, maxRefundable, noteCents: uncountedNoteCents };
       }
       // Claim the request before moving any money. Winning the PENDING ->
       // APPROVED transition is what authorises the refund, so two admins
@@ -274,7 +284,8 @@ export async function PUT(
       // original refunds (the PaymentRefund ledger dedupes on refund id). This
       // also makes the inline path deterministic. Planned here, under the lock,
       // because the part it cannot carry decides the task below.
-      const plan = await planStripeRefundAllocation({
+      // ALP-1230: a held refund is the bank transfer's own money and its member is told so, so none of it goes to a card.
+      const plan = held ? { slices: [], plannedAmountCents: 0 } : await planStripeRefundAllocation({
         paymentId: payment.id,
         amountCents: approvedAmountCents,
         store: tx,
@@ -365,10 +376,14 @@ export async function PUT(
 
     if (capped.kind === "contended") return capped.response;
 
+    if (capped.kind === "heldAmountMoved") {
+      return NextResponse.json({ error: capped.waitsForStripe ? HELD_REFUND_WAITS_FOR_STRIPE : heldRefundAmountMovedMessage(money.cents(capped.payableCents)) }, { status: 409 });
+    }
+
     if (capped.kind === "exceeds") {
       return NextResponse.json(
         {
-          error: `Amount exceeds maximum refundable of ${money.cents(capped.maxRefundable)}`,
+          error: `Amount exceeds maximum refundable of ${money.cents(capped.maxRefundable)}${capped.noteCents > 0 ? APPEAL_CEILING_NOTE_REASON : ""}`,
         },
         { status: 400 }
       );
@@ -545,7 +560,9 @@ export async function PUT(
       : organiserCardRefundMade ? "organiser_card" : "organiser_card_pending";
 
     // Email the member unless the admin chose not to notify (#1792).
-    if (memberEmail && notifyMember !== false) {
+    if (held) {
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: approvedAmountCents || (refundRequest.requestedAmountCents ?? 0), answer: approvedAmountCents > 0 ? "still_owed" : "nothing_left", adminNotes: adminNotes ?? null }, money.format);
+    } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,
         subject: `Refund Appeal Approved — ${CLUB_BOOKINGS_NAME}`,
@@ -611,7 +628,7 @@ export async function PUT(
     }
   } else {
     // REJECTED
-    const rejected = await prisma.refundRequest.updateMany({
+    const declineClaim = (db: Prisma.TransactionClient) => db.refundRequest.updateMany({
       where: { id, status: "PENDING" },
       data: {
         status: "REJECTED",
@@ -621,6 +638,12 @@ export async function PUT(
         reviewedAt: new Date(),
       },
     });
+    // ALP-1230 (`INV-PAY-196`): declining a held request says its credit note was a second refund, which goes onto the payment.
+    const rejected = held && payment
+      ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id, answeredCents: heldAmountCents }, declineClaim)
+      : { ...(await declineClaim(prisma)), declinedCents: 0 };
+    if ("contended" in rejected) return rejected.contended;
+    if ("movedToCents" in rejected) return NextResponse.json({ error: heldRefundAmountMovedMessage(money.cents(rejected.movedToCents)) }, { status: 409 });
 
     if (rejected.count !== 1) {
       return NextResponse.json(
@@ -653,8 +676,8 @@ export async function PUT(
       entityId: id,
       category: "payment",
       outcome: "success",
-      summary: "Refund appeal rejected",
-      details: `Rejected refund appeal for booking ${booking.id}`,
+      summary: held ? "Held refund closed as a second refund" : "Refund appeal rejected",
+      details: held ? `Closed the held refund on booking ${booking.id}: its credit note was a second refund` : `Rejected refund appeal for booking ${booking.id}`,
       metadata: {
         bookingId: booking.id,
         adminNotes: adminNotes ?? null,
@@ -664,7 +687,9 @@ export async function PUT(
     });
 
     // Email the member unless the admin chose not to notify (#1792).
-    if (memberEmail && notifyMember !== false) {
+    if (held) {
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: rejected.declinedCents, answer: "already_refunded", adminNotes: adminNotes ?? null }, money.format);
+    } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,
         subject: `Refund Appeal Update — ${CLUB_BOOKINGS_NAME}`,

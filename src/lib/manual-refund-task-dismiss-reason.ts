@@ -6,6 +6,8 @@ import { completionMessage } from "@/lib/manual-refund-task-copy";
 import {
   HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, memberDeclinedWords, type HandBackDismissReason, withNeverArrivedReread,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { secondRefundCountedMessage } from "@/lib/bank-refund-held-note";
+import { formatCents } from "@/lib/utils";
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
@@ -59,7 +61,9 @@ export async function dismissHandBackWithReason(request: HandBackDismissRequest,
     default: {
       const task = await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format);
       const message = request.reason === "club-keeps" ? memberDeclinedWords(task.refundRequestHandBack).message : HAND_BACK_DISMISS_REASON_MESSAGE[request.reason];
-      return { task, message: withNeverArrivedReread(message, task.invoiceReread) };
+      const second = task.secondRefund;
+      const counted = second ? ` ${secondRefundCountedMessage(second.stillOwedCents > 0 ? formatCents(second.stillOwedCents, format) : null)}` : ""; // ALP-1230
+      return { task, message: withNeverArrivedReread(message, task.invoiceReread) + counted };
     }
   }
 }

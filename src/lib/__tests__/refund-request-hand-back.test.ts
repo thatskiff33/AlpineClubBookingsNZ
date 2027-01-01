@@ -9,12 +9,12 @@ import { describe, expect, it, vi } from "vitest";
 import { honourSelect } from "@/lib/__tests__/helpers/prisma-mocks";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
-  openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
   refundAppealApprovalCeiling,
   refundAppealHandedBackParts,
   totalRefundAppealHandedBackCents,
 } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import {
   isInternetBankingLateCashCredit,
   sumInternetBankingLateCashCreditCents,
@@ -23,6 +23,7 @@ import {
   isEditRefundHandBackTask,
   isNonCancellationHandBackCompletedEvent,
   isNonCancellationHandBackTask,
+  isAppealHandBackTask,
   isRefundRequestHandBackTask,
   NON_CANCELLATION_HAND_BACK_WHERE,
   nonCancellationHandBackCompletedSnapshot,
@@ -126,6 +127,10 @@ describe("telling an appeal's hand-back apart (INV-PAY-118)", () => {
     expect(isRefundRequestHandBackTask(edit)).toBe(false);
     expect(isRefundRequestHandBackTask(cancellation)).toBe(false);
     expect(isRefundRequestHandBackTask({ kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: APPEAL_KEY })).toBe(false);
+    // ALP-1230 MUTATION: an approved refund the app had held is a refund request's, and no appeal's.
+    const held = { ...appeal, occurrenceKey: refundRequestHandBackOccurrenceKey("held_booking-1_1") };
+    expect(isRefundRequestHandBackTask(held)).toBe(true);
+    expect([appeal, held, edit, cancellation].map(isAppealHandBackTask)).toEqual([true, false, false, false]);
   });
 
   it("counts as a non-cancellation hand-back, but not as an edit's", () => {
@@ -240,6 +245,10 @@ describe("the queue payload marks an appeal's hand-back for the card", () => {
     const appealPayload = toOpenManualRefundTaskPayload(row, null);
     expect(appealPayload.refundRequestHandBack).toBe(true);
     expect(appealPayload.editRefundHandBack).toBe(false);
+    expect(appealPayload.heldRefundHandBack).toBe(false);
+    // ALP-1230 MUTATION: one the app held is marked, so a decline of it reads as money the club keeps.
+    const heldKey = refundRequestHandBackOccurrenceKey("held_booking-1_1");
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: heldKey }, null)).toMatchObject({ refundRequestHandBack: true, heldRefundHandBack: true });
     const editPayload = toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "edit-refund-hand-back:m" }, null);
     expect(editPayload.refundRequestHandBack).toBe(false);
     expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null }, null).refundRequestHandBack).toBe(false);
@@ -259,6 +268,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   function capStore(openCents: number | null, creditCents: number | null, fresh: object | null = payment) {
     return {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: openCents } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: creditCents } })) },
       // #4124: the card-debt read and the payment read; no open card-refund debt.
@@ -344,6 +354,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("#4124 server: an open card-refund debt comes off the appeal ceiling, read before the payment", async () => {
     const store = {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
       payment: { findUnique: vi.fn(async () => ({ ...payment, dashboardRefundAnswers: [], recoveryOperations: [owingOperation], refunds: [] })) },
@@ -362,6 +373,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
 
   it("#4124 review F1: the parts keep the card debt apart, and the total sums all three", async () => {
     const store = {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 1000 } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
       payment: { findUnique: vi.fn(async () => ({ ...payment, dashboardRefundAnswers: [], recoveryOperations: [owingOperation], refunds: [] })) },
@@ -383,6 +395,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
       { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 10000, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [], ...payOne },
     ];
     return {
+      refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
       manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 2000 } })) },
       memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
       // ALP-1054: no card refund is reserved and unrecorded on these charges.
@@ -396,6 +409,15 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
   it("server: the ceiling is this payment's refundable cash, after what it already refunded, less what is handed back", async () => {
     // $100 captured, $10 refunded: $90 refundable, less $20 open and $5 late-cash credit.
     await expect(approvalCeilingCents(selectingStore({ refundedAmountCents: 1000 }) as never, payment)).resolves.toBe(6500);
+  });
+
+  it("MUTATION: counts a second refund before the $180 card debt, but reserves the debt for new payments", async () => {
+    const debt = { ...owingOperation, amountCents: 18_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 18_000 }] };
+    const store = selectingStore({ amountCents: 40_000, refundedAmountCents: 20_000, recoveryOperations: [debt] });
+    store.manualRefundTask.aggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+    store.memberCredit.aggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+    await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(2_000);
+    await expect(approvalCeilingCents(store as never, payment, { countingNotes: true })).resolves.toBe(20_000);
   });
 
   it("#4124 server: the card debt is this payment's, capped at what it can still refund", async () => {

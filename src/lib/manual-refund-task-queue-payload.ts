@@ -1,9 +1,11 @@
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
   cancelCardShortfallPart,
   isEditRefundHandBackTask,
   isPartPaymentReviewTask,
+  isAppealHandBackTask,
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
@@ -154,6 +156,8 @@ export type AutoRefundedManualRefundTaskRow = {
 };
 
 export type OpenManualRefundTaskPayload = {
+  /** ALP-1230 (`INV-PAY-196`): set where a credit note has to be checked before this refund is paid. */
+  refundsOnRecord: RefundOnRecord[] | null;
   id: string;
   bookingId: string;
   amountCents: number | null;
@@ -184,6 +188,8 @@ export type OpenManualRefundTaskPayload = {
    * appeal's, so neither the cancellation nor the edit sentence fits it.
    */
   refundRequestHandBack: boolean;
+  /** ALP-1230 (`INV-PAY-196`): of those, one the app had on hold: the club owed it, so a member who declines it leaves the club the money. */
+  heldRefundHandBack: boolean;
   /**
    * #3949 (`INV-PAY-137`): either of those two, or the joiner's own cancellation's
    * hand-back (`isGroupSettlementMirrorHandBackKind`), on a joiner's booking the
@@ -282,8 +288,10 @@ export function toOpenManualRefundTaskPayloads(
   tasks: readonly OpenManualRefundTaskRow[],
   viewerMemberId: string | null | undefined,
   disputes: ReadonlyMap<string, HandBackDisputeContext>,
+  /** ALP-1230: by task, the refunds on record its payer compares with the bank first (`readCheckedTasksOnRecord`). */
+  onRecord: ReadonlyMap<string, RefundOnRecord[]> = new Map(),
 ): OpenManualRefundTaskPayload[] {
-  return tasks.map((task) => toOpenManualRefundTaskPayload(task, viewerMemberId, disputes.get(task.bookingId) ?? NO_HAND_BACK_DISPUTES));
+  return tasks.map((task) => ({ ...toOpenManualRefundTaskPayload(task, viewerMemberId, disputes.get(task.bookingId) ?? NO_HAND_BACK_DISPUTES), refundsOnRecord: onRecord.get(task.id) ?? null }));
 }
 
 export function toOpenManualRefundTaskPayload(
@@ -299,6 +307,7 @@ export function toOpenManualRefundTaskPayload(
   const followUp = isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
 
   return {
+    refundsOnRecord: null,
     id: task.id,
     bookingId: task.bookingId,
     amountCents: task.amountCents,
@@ -308,6 +317,7 @@ export function toOpenManualRefundTaskPayload(
     partPaymentReview: isPartPaymentReviewTask(task),
     editRefundHandBack: isEditRefundHandBackTask(task),
     refundRequestHandBack: isRefundRequestHandBackTask(task),
+    heldRefundHandBack: isRefundRequestHandBackTask(task) && !isAppealHandBackTask(task),
     paidToGroupOrganiser:
       isGroupSettlementMirrorHandBackKind(task) && paidByOrganiserInternetBanking(task.booking),
     groupOrganiserHandBack: groupHandBack,
@@ -383,7 +393,7 @@ export type DismissedManualRefundTaskPayload = {
   dismissalOutcome: HandBackDismissalOutcome | null;
   /** ALP-1136: a late bank transfer's refund closed as money that never arrived. */
   neverArrived: boolean;
-  /** #5740: an approved appeal's bank part, whose declined refund was cancelled rather than kept. */
+  /** #5740: an approved appeal's bank part, whose declined refund was cancelled rather than kept. Never a refund the app held. */
   refundRequestHandBack: boolean;
   bookingDeleted: boolean;
   memberName: string;
@@ -404,7 +414,7 @@ export function toDismissedManualRefundTaskPayload(
     dismissedAt: task.completedAt ? task.completedAt.toISOString() : null,
     dismissalOutcome: task.dismissalOutcome,
     neverArrived: isClosedAsNeverArrived({ ...task, status: "DISMISSED" }),
-    refundRequestHandBack: isRefundRequestHandBackTask(task),
+    refundRequestHandBack: isAppealHandBackTask(task),
     bookingDeleted: task.booking.deletedAt !== null,
     memberName: memberName(task.booking),
     checkIn: task.booking.checkIn.toISOString(),

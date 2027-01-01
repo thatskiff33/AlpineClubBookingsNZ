@@ -653,7 +653,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/bookings/[id]/arrival-time/route.ts::bookingOwner(booking).memberId !== user.id &&#1",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#0",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#1",
-  "src/app/api/bookings/[id]/cancel-preview/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !officerReach) {#0",
+  "src/app/api/bookings/[id]/cancel-preview/route.ts::const ownBooking = bookingOwner(booking).memberId === session.user.id;#0",
   "src/app/api/bookings/[id]/change-requests/quote/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#1",

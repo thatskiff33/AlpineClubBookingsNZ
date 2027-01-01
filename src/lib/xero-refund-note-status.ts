@@ -498,22 +498,22 @@ async function recordedRefundNoteFigure(
 }
 
 /**
- * THE ROW THAT RAISED A NOTE: the oldest credit-note create on the payment
- * naming it. A later row closed as covered by it (`coveredByExistingNote`)
- * names it too, with its own enqueue figures, so oldest is the rule. One home
- * (#4162, `INV-SSOT-001`): the recorded figure above, and the voided
- * bank-transfer note scan's read of which hand-back a note recorded.
+ * THE ROW THAT RAISED A NOTE: the oldest credit-note create on the payment naming it. A row closed as covered by it
+ * (`coveredByExistingNote`) names it too, with its own enqueue figures, so it answers only where no other row does.
+ * One home (#4162, `INV-SSOT-001`), for the recorded figure above and every reader of what a note was raised for.
  */
 export async function readRefundNoteRaisingRow(
   paymentId: string,
   creditNoteId: string,
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
 ) {
-  return db.xeroSyncOperation.findFirst({
+  const query = {
     where: { entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, xeroObjectId: creditNoteId },
     orderBy: { createdAt: "asc" },
-    select: { id: true, requestPayload: true, correlationKey: true },
-  });
+    select: { id: true, requestPayload: true, correlationKey: true, responsePayload: true },
+  } as const;
+  const first = await db.xeroSyncOperation.findFirst(query);
+  return !first || !isCoveredByExistingNoteRow(first) ? first : ((await db.xeroSyncOperation.findMany(query)).find((row) => !isCoveredByExistingNoteRow(row)) ?? first);
 }
 
 /**

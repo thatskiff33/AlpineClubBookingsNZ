@@ -1,3 +1,5 @@
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
+import { readCheckedTasksOnRecord } from "@/lib/xero-inbound/unproved-note-refund";
 import "server-only";
 
 import { ManualRefundTaskKind, Prisma } from "@prisma/client";
@@ -122,12 +124,12 @@ export async function withRetirementsStillStanding<T extends Parameters<typeof f
   });
 }
 
-/** What the queue shows of its open tasks as things stand now: #5678's note wording, and the disputes on their bookings (#4516). */
-export async function readOpenTasksAsTheyStand<T extends Parameters<typeof withRetirementsStillStanding>[1][number] & { bookingId: string }>(
+/** What the queue shows of its open tasks as things stand now: #5678's note wording, the disputes on their bookings (#4516), and the refunds a task that carries a check lists (ALP-1230). */
+export async function readOpenTasksAsTheyStand<T extends Parameters<typeof withRetirementsStillStanding>[1][number] & { bookingId: string; reason: string | null }>(
   db: Parameters<typeof readOpenTaskDisputes>[0] & Parameters<typeof withRetirementsStillStanding>[0], tasks: T[],
-): Promise<{ shown: T[]; disputes: Map<string, HandBackDisputeContext> }> {
+): Promise<{ shown: T[]; disputes: Map<string, HandBackDisputeContext>; onRecord: Map<string, RefundOnRecord[]> }> {
   const disputes = await readOpenTaskDisputes(db, tasks);
-  return { shown: await withRetirementsStillStanding(db, tasks), disputes };
+  return { shown: await withRetirementsStillStanding(db, tasks), disputes, onRecord: await readCheckedTasksOnRecord(db as Prisma.TransactionClient, tasks) };
 }
 
 /**

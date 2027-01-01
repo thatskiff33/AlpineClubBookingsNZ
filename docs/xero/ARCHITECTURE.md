@@ -2281,6 +2281,34 @@ Otherwise the alert is a real shortfall in Xero: usually a refund whose note
 was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
+**A refund only its note records, beside one on the rows (ALP-1230,
+`INV-PAY-196`).** Every writer of a bank transfer's refunded total adds the two
+(`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
+and an edit's $40 paid back are $400, whether or not the edit's own note is in
+Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
+recorded after a refund on the rows, or one still on the refund list, may be that refund's paperwork, so its cents
+come off what the links count until an officer answers the held refund request.
+A card refund Stripe failed later leaves its note in Xero, and one that names no
+refund reads as a bank refund. It is matched to a note the app raised for exactly
+its cents since it was made, and that note is neither counted nor asked about
+(`readFailedCardRefundNotes`). A note typed into Xero never matches: it may be the
+same cents sent by bank instead. Where more notes of those cents stand, each
+failure still takes one, and every other it could have had is held, whenever it was
+recorded, because nothing says what it is. Where no note matches, or a voided one
+may have been its own, that much of a later note is held like any other doubt. The
+total is counted again once the failure itself is on record, or a cancel straight
+after would still take the refund's own note for money that went back.
+The officer answering a held refund compares the bank and the cash records with every
+refund the app has on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
+not at the bank, and a note may be the paperwork for either of two that are. The
+note asked about is in the list in no form, even once another question's answer
+has counted it as a second refund.
+The payment's own live refund note now opens the recount and the audit
+(`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
+while a held refund waits, while an edit's own note can still be raised
+(`editNoteMayStillBeRaised`), or where the note left out is itself that refund's
+paperwork.
+
 **A refund request's own note, voided (#4195).** The same void rule holds for
 a refund request's own note (`REFUND_REQUEST_CREDIT_NOTE`, `INV-PAY-118`). The
 inbound sync writes its voided mirror inactive; it never names the pointer, so
@@ -3201,11 +3229,10 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 - **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
   paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
   lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
-  $25 of the loss, so B may give back $375. But A's cancellation recounts nothing,
-  so B gives back $350 until A's refund by hand is closed, or if B went first: $725
-  out of $750, $25 short for B's member. Cancelled before the loss is recorded, or
-  closed first, B gives back the $375. It never pays out more than came in.
-  Before cancelling B, close A's refund by hand.
+  $25 of the loss, so B gives back $375 once A is cancelled, as B's own
+  cancellation recounts first (ALP-1230). If B went first it gives back $350: $725
+  out of $750, $25 short for B's member. It never pays out more than came in.
+  Cancel A before B.
 - **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
   full $400. A's member has had the $20 from the bank and still has the booking,
   so the $20 is between the club and A's member. The app does not ask for it.

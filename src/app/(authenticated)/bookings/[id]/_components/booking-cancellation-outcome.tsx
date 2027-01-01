@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
+import { heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { refundMethodWording } from "@/lib/payment-status-display";
 import { memberAppealLines } from "@/lib/refund-request-card-refund-copy";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
@@ -57,6 +58,8 @@ export function BookingCancellationOutcome({
     restoredAppliedCreditCents,
     keptAppliedCreditCents,
     retainedAfterCancellationCents,
+    refundOnHoldCents,
+    refundOnHoldTo,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
     showCancellationCreditLines,
@@ -88,6 +91,11 @@ export function BookingCancellationOutcome({
               </p>
             </div>
 
+            {/* ALP-1230: said to the owner, or to an officer about them; a linked guest reads the amount alone, below. */}
+            {refundOnHoldCents > 0 && showCancellationCreditLines && (
+              <p className="text-sm text-info-11">{heldRefundSentence(money.cents(refundOnHoldCents), refundOnHoldTo)}</p>
+            )}
+
             <div className="grid gap-3 text-sm sm:grid-cols-2">
               <div>
                 <span className="text-muted-foreground">Original payment:</span>{" "}
@@ -113,6 +121,13 @@ export function BookingCancellationOutcome({
                     <div>
                       <span className="text-muted-foreground">Held as account credit:</span>{" "}
                       {money.cents(cancellationSettlement.accountCreditCents)}
+                    </div>
+                  )}
+
+                  {refundOnHoldCents > 0 && (
+                    <div>
+                      <span className="text-muted-foreground">On hold while the club checks:</span>{" "}
+                      {money.cents(refundOnHoldCents)}
                     </div>
                   )}
 

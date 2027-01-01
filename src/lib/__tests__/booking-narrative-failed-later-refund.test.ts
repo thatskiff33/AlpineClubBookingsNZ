@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BookingEventType } from "@prisma/client";
 
 import { resolveBookingNarrative, type NarrativeBooking, type NarrativeEvent } from "@/lib/booking-narrative";
-import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { CAPACITY_RACE_REFUND_EVENT_REASON } from "@/lib/booking-events";
 import type { FailedLaterCardRefund, PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
 import { cancelCardRefundEventReason, MADE_BEFORE_PAID_ANOTHER_WAY_SNAPSHOT } from "@/lib/cancel-card-refund-event-reason";

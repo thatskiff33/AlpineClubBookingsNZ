@@ -11,7 +11,7 @@ import {
   editRefundRouteOf,
   type EditRefundRoute,
 } from "@/lib/edit-refund-route";
-import { disputedRefundSentence, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
+import { disputedRefundSentence, heldRefundEditNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { heldForDisputeSettlementCents } from "@/lib/edit-dispute-held-settlement";
 import type { PromoAction } from "@/components/edit-booking/hooks/use-promo-selection";
 import type { PromoInfo, QuoteResult, SettlementOptions } from "@/components/edit-booking/types";
@@ -77,6 +77,7 @@ export function PriceSummaryCard({
   linkedMoveRefundRoute?: EditRefundRoute | null;
 }) {
   const format = useClubFormat();
+  const heldCents = quote?.heldRefundCents?.[quote.settlementOptions?.requiresSettlementMethod && settlementMethod ? settlementMethod : "card"] ?? 0;
   return (
     <Card>
       <CardHeader>
@@ -462,6 +463,10 @@ export function PriceSummaryCard({
                 Returned as account credit:{" "}
                 <span className="font-medium">{formatCents(quote.appliedCreditGiveBackCents ?? 0, format)}</span>
               </p>
+            )}
+
+            {heldCents > 0 && (
+              <p className="rounded-md border p-3 text-sm" data-testid="held-refund-note">{heldRefundEditNote(formatCents(heldCents, format), actingAsAdmin ? "the member" : "you")}</p>
             )}
 
             {!quote.promoStillValid && promoAction.type === "keep" && promo && (
