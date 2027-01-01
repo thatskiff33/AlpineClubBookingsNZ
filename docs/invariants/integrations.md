@@ -1614,8 +1614,8 @@ Xero forgets a key in 6 minutes. One maybe landed is never resent.
 - **Finance's task commits with the link** (`INV-PAY-194`).
 - **A repeated allocation looks first.**
 - **Card payments.** The credit-release sweep repeats none. A booking invoice's
-  Retry looks first, by reference; an amount-only match closes it with a
-  finance task. Payments link once read back live.
+  Retry looks first, by reference; closes on an amount-only match, asking
+  finance; links its payment once read back live.
 - **Not held:** updates, voids, removals; creates that look first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
 - **Limits.** A worker dead before sending, or a failed contact, holds too.

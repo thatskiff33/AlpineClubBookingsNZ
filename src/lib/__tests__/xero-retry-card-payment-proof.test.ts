@@ -35,9 +35,10 @@ vi.mock("@/lib/xero-mappings", () => ({ getAccountMapping: async () => "606", ge
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: mocks.raiseTask }));
 
-import { cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
+import { cardPaymentGone, cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
+import { markXeroWriteUnanswered } from "@/lib/xero-json";
 import { unfinishedStepsMessage } from "@/lib/xero-sync-error-text";
 import { confirmRepairPayment, findRepairPayment, closingOnRepairPayment, repairFailureFields } from "@/lib/xero-unfinished-card-invoice";
 
@@ -122,8 +123,19 @@ describe("a row whose payment could not be looked for", () => {
     expect(explainXeroFailure({ entityType: "INVOICE", code: next.lastErrorCode, message: next.lastErrorMessage, documentInXero: true })).toMatchObject({ kind: "CARD_PAYMENT_NOT_CHECKED", nextStep: expect.stringMatching(/^Press Retry/) });
     // The same where the invoice checks that run first are what stopped it.
     expect(unfinishedStepsMessage("Not finished.", { unansweredStep: cardPaymentNotChecked(undefined) })).toMatch(/^Not finished\. Xero accepted the card payment/);
+    // Nor does an earlier try's stored error, which the payload still holds, take its place (ALP-1270 marks it).
+    const earlierTry = markXeroWriteUnanswered(JSON.stringify({ response: { statusCode: 503 } }));
+    expect(unfinishedStepsMessage("Not finished.", { paymentError: earlierTry, unansweredStep: cardPaymentNotChecked(undefined) })).toMatch(/^Not finished\. Xero accepted the card payment/);
     // A row with no such message is one Xero never answered, as before.
     expect(repairFailureFields(new Error("Service Unavailable"), true, "Refused").lastErrorMessage).toContain("timed out");
+  });
+});
+
+describe("the payment's own row, which can outlast the invoice's", () => {
+  it.each([cardPaymentGone(), cardPaymentNotChecked(undefined)])("MUTATION: says how to close it once the invoice's operation has closed ($code)", ({ code, message }) => {
+    const nextStep = (entityType: string) => explainXeroFailure({ entityType, code, message }).nextStep;
+    expect(nextStep("PAYMENT")).toContain("If that operation has closed, use “Resolve (fixed in Xero)” on this one.");
+    expect(nextStep("INVOICE")).not.toContain("Resolve");
   });
 });
 

@@ -61,8 +61,11 @@ export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<
 }
 
 const EMAIL_STEP: StoredXeroInvoiceSendKey = "invoiceSendError";
-const unansweredStepError = (responsePayload: unknown): unknown =>
-  Object.entries(responsePayload ?? {}).find(([step, error]) => step !== EMAIL_STEP && namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE)?.[1];
+function unansweredStepError(responsePayload: unknown): unknown {
+  const unanswered = Object.entries(responsePayload ?? {}).filter(([step, error]) => step !== EMAIL_STEP && namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE).map(([, error]) => error);
+  // ALP-1312: a payment Xero has since accepted says more than an earlier try's error the payload still holds.
+  return unanswered.find((error) => error instanceof CardPaymentNotConfirmedError) ?? unanswered[0];
+}
 
 /**
  * ALP-1300: what a PARTIAL row says when a card payment was not recorded and a

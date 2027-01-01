@@ -468,13 +468,14 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         ),
       );
     }
-    // ALP-1312: likewise, and the row can be retried.
+    // ALP-1312: likewise, and the row can be retried. The payment's own row can outlast the invoice's.
+    const ifInvoiceClosed = input.entityType === "PAYMENT" ? " If that operation has closed, use “Resolve (fixed in Xero)” on this one." : "";
     if (code === XERO_CARD_PAYMENT_GONE_CODE) {
-      return done(known("CARD_PAYMENT_GONE", "Xero answered with a card payment that is no longer on the invoice.", ownMessage(message), "Wait ten minutes, then press Retry in background on the invoice's own operation."));
+      return done(known("CARD_PAYMENT_GONE", "Xero answered with a card payment that is no longer on the invoice.", ownMessage(message), `Wait ten minutes, then press Retry in background on the invoice's own operation.${ifInvoiceClosed}`));
     }
     // Not through `done`: its steps for an unanswered write send the officer to Xero before a Retry, which looks there itself.
     if (message.includes(CARD_PAYMENT_NOT_CHECKED_MESSAGE)) {
-      return { ...known("CARD_PAYMENT_NOT_CHECKED", "Xero accepted the card payment, but the app could not check it is on the invoice.", ownMessage(message), "Press Retry in background on the invoice's own operation. Do not record the payment in Xero by hand first."), technicalDetail };
+      return { ...known("CARD_PAYMENT_NOT_CHECKED", "Xero accepted the card payment, but the app could not check it is on the invoice.", ownMessage(message), `Press Retry in background on the invoice's own operation. Do not record the payment in Xero by hand first.${ifInvoiceClosed}`), technicalDetail };
     }
     // ALP-1343: likewise.
     if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {
