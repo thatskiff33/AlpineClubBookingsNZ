@@ -43,6 +43,7 @@ const mockPrisma = vi.hoisted(() => {
     refundRequest: countDelegate(),
     memberSubscription: countDelegate(),
     membershipSubscriptionCharge: countDelegate(),
+    memberJoiningFeeCharge: countDelegate(),
     promoRedemption: countDelegate(),
     promoRedemptionAllocation: countDelegate(),
     promoCodeAssignment: countDelegate(),
@@ -367,6 +368,7 @@ const countDelegates = [
   mockPrisma.refundRequest,
   mockPrisma.memberSubscription,
   mockPrisma.membershipSubscriptionCharge,
+  mockPrisma.memberJoiningFeeCharge,
   mockPrisma.promoRedemptionAllocation,
   mockPrisma.promoCodeAssignment,
   mockPrisma.nominationToken,
@@ -646,6 +648,12 @@ describe("member delete lifecycle actions", () => {
     );
     expect(mockPrisma.memberMoneyLine.count).toHaveBeenCalledWith({ where: { memberId: "member-1" } });
     expect(mockPrisma.memberMoneyObligation.count).toHaveBeenCalledWith({ where: { memberId: "member-1" } });
+  });
+
+  it("blocks delete eligibility when a joining fee is recorded for the member (ALP-1394)", async () => {
+    mockPrisma.memberJoiningFeeCharge.count.mockResolvedValue(1);
+    const eligibility = await getMemberDeleteEligibility({ memberId: "member-1", currentAdminMemberId: "admin-2" });
+    expect(eligibility.blockers.map((blocker) => blocker.code)).toContain("joining_fee_charge");
   });
 
   it("blocks delete eligibility when subscription charges name the member as invoice recipient (#1886 F34)", async () => {

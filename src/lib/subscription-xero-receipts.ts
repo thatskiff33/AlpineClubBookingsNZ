@@ -20,13 +20,16 @@ import { JOINING_FEE_PAYMENT_ROLE, SUBSCRIPTION_PAYMENT_ROLE } from "@/lib/xero-
 import { isDeletedXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 
-/** What a payment on a charge's own invoice reaches, for each kind of charge: nothing else here differs. */
-const CHARGE_KINDS = {
-  subscription: { model: "MembershipSubscriptionCharge", paymentRole: SUBSCRIPTION_PAYMENT_ROLE, post: postSubscriptionXeroReceipt,
-    reverse: reverseSubscriptionXeroReceipt, reverseVoid: reverseSubscriptionXeroReceiptsOfVoid, topUp: topUpSubscriptionManualReceipt },
-  "joining-fee": { model: "MemberJoiningFeeCharge", paymentRole: JOINING_FEE_PAYMENT_ROLE, post: postJoiningFeeXeroReceipt,
-    reverse: reverseJoiningFeeXeroReceipt, reverseVoid: reverseJoiningFeeXeroReceiptsOfVoid, topUp: null },
+type ChargeKind = "subscription" | "joining-fee";
+/** The record each kind of charge keeps its payment links on, and their role. */
+const PAYMENT_LINKS = {
+  subscription: { localModel: "MembershipSubscriptionCharge", role: SUBSCRIPTION_PAYMENT_ROLE },
+  "joining-fee": { localModel: "MemberJoiningFeeCharge", role: JOINING_FEE_PAYMENT_ROLE },
 } as const;
+/** The doors a payment on each kind's own invoice reaches: nothing else here differs. Only a subscription is marked paid by hand. */
+const doorsOf = (kind: ChargeKind) => kind === "subscription"
+  ? { post: postSubscriptionXeroReceipt, reverse: reverseSubscriptionXeroReceipt, reverseVoid: reverseSubscriptionXeroReceiptsOfVoid, topUp: topUpSubscriptionManualReceipt }
+  : { post: postJoiningFeeXeroReceipt, reverse: reverseJoiningFeeXeroReceipt, reverseVoid: reverseJoiningFeeXeroReceiptsOfVoid, topUp: null };
 
 export type ChargeInvoiceRead = {
   tenantId: string;
@@ -34,7 +37,7 @@ export type ChargeInvoiceRead = {
   deletedPaymentIds?: readonly string[];
 };
 type ChargeInvoicePayments = {
-  kind: keyof typeof CHARGE_KINDS; chargeId: string; tenantId: string; invoiceId: string; currency: string; voided: boolean;
+  kind: ChargeKind; chargeId: string; tenantId: string; invoiceId: string; currency: string; voided: boolean;
   deleted: string[]; received: { paymentId: string; amountCents: number; paidOn: CalendarDate | null }[];
 };
 
@@ -44,13 +47,13 @@ type ChargeInvoicePayments = {
  * whole-cent amount, is cash received: an invoice reading PAID, a credit note or a
  * balance of zero never is.
  */
-export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, kind: keyof typeof CHARGE_KINDS, chargeId: string, read: ChargeInvoiceRead): Promise<ChargeInvoicePayments | null> {
+export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, kind: ChargeKind, chargeId: string, read: ChargeInvoiceRead): Promise<ChargeInvoicePayments | null> {
   const { tenantId, invoice } = read;
   const listed = (invoice.payments ?? []).flatMap((payment) => (payment.paymentID ? [{ ...payment, paymentID: payment.paymentID }] : []));
   const deleted = new Set([...(read.deletedPaymentIds ?? []), ...listed.filter((payment) => isDeletedXeroPaymentStatus(payment.status)).map((payment) => payment.paymentID)]);
   // One the deleted-payment re-check confirmed since the last read: its link is retired, and Xero no longer lists it.
   const retired = await db.xeroObjectLink.findMany({
-    where: { localModel: CHARGE_KINDS[kind].model, localId: chargeId, xeroObjectType: "PAYMENT", role: CHARGE_KINDS[kind].paymentRole, active: false,
+    where: { ...PAYMENT_LINKS[kind], localId: chargeId, xeroObjectType: "PAYMENT", active: false,
       xeroObjectId: { notIn: listed.map((payment) => payment.paymentID) } },
     select: { xeroObjectId: true },
   });
@@ -76,7 +79,7 @@ export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClien
  */
 export async function applyChargeInvoicePayments(tx: Prisma.TransactionClient, journal: BookingJournalContext, read: ChargeInvoicePayments): Promise<void> {
   const { chargeId, tenantId, invoiceId, currency } = read;
-  const doors = CHARGE_KINDS[read.kind];
+  const doors = doorsOf(read.kind);
   for (const paymentId of read.deleted) await doors.reverse(tx, journal, { tenantId, paymentId, chargeId });
   if (read.voided) await doors.reverseVoid(tx, journal, { chargeId, invoiceId });
   for (const payment of read.received) await doors.post(tx, journal, { ...payment, tenantId, invoiceId, chargeId, currency });
