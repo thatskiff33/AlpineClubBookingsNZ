@@ -456,6 +456,7 @@ function removalResult(overrides: Record<string, unknown> = {}) {
     appliedCreditGivenBackCents: 0,
     xeroAdditionalAmountCents: 0,
     zeroDollarAutoPaid: false,
+    freeHold: { outcome: "not-free" },
     retiredAdditionalAsks: [],
     otherHalvesBlocked: [],
     // #3954: and asks for nothing smaller in its place.

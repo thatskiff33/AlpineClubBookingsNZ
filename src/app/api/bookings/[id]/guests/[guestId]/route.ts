@@ -4,6 +4,7 @@ import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
+import { finishFreeHold } from "@/lib/free-hold-settle";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -171,6 +172,7 @@ export async function DELETE(
         settlementMethod,
         subscriptionLockoutMode,
         hostingCoverageOverride,
+        notifyMember,
         today: clubTodayDateOnly,
       }), LOCK1_HOLDER_TRANSACTION_BUDGET
     );
@@ -235,6 +237,8 @@ export async function DELETE(
       bookingId,
       supersededPrimaryPaymentIntents: result.supersededPrimaryPaymentIntents,
     });
+
+    await finishFreeHold(bookingId, result.freeHold, { format, job: "guestRemoval", actorMemberId: session.user.id });
 
     // Process the Stripe refund outside the transaction (avoids holding the
     // advisory lock during the Stripe API call). Only the Stripe-refundable

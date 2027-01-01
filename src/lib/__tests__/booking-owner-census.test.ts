@@ -981,7 +981,7 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // `Prisma.validator<Prisma.BookingSelect>()`, read back through
   // `Prisma.BookingGetPayload<{ select: typeof … }>`, and passed as `select` to
   // `booking.findUnique`; Booking declares `organisation`.
-  "src/lib/booking-bump-notice-owed.ts::organisation: { select: { name: true, email: true } },#0",
+  "src/lib/booking-bump-notice-common.ts::organisation: { select: { name: true, email: true } },#0",
   // #3750: the change-request decision route's `includeRequestDetail`, moved
   // out of the route file to keep it in budget. Verified by hand: it is passed
   // as `include` to `bookingChangeRequest.findUnique`, and `organisation` sits

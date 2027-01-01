@@ -73,12 +73,12 @@ const EXPECTED_DOORS = [
   "src/lib/booking-guest-removal-service.ts",
 ];
 /**
- * ALP-1269: the officer's approval of a waitlist stay. It is no edit door: the
- * review route loads the booking for it, and EVERY $0 settle there confirms the
- * stay, whole-lodge or not, so it posts under `zeroDollarAutoPaid` alone. Its own
- * test below holds both halves.
+ * ALP-1269, ALP-1431: the $0 settle of a stay an officer approved, or of a hold with
+ * nothing left to pay. It is no edit door: the review route and `settleFreeHold` load
+ * the booking for it, and EVERY $0 settle there confirms the stay, whole-lodge or not,
+ * so it posts under `zeroDollarAutoPaid` alone. Its own test below holds both halves.
  */
-const WAITLIST_APPROVAL = "src/lib/waitlist-review-approval.ts";
+const RELEASED_STAY_SETTLE = "src/lib/released-stay-settle.ts";
 const SHARED_INCLUDE = "EDIT_DOOR_BOOKING_INCLUDE";
 const CONFIRMATION_POSTER = "postStoredBookingConfirmationLedgerLines";
 /** The unpaid whole-lodge answer, called or stored in a local. */
@@ -195,14 +195,15 @@ describe("INV-PAY-143: whole-lodge unpaid readers load the shared include and po
     expect(
       [...doors.keys()].sort(),
       "INV-PAY-143: a new caller of applyLifecycleTransitions / isUnpaidConfirmedWholeLodge must load EDIT_DOOR_BOOKING_INCLUDE and post confirmation lines; add it here once it does",
-    ).toEqual([...EXPECTED_DOORS, WAITLIST_APPROVAL]);
+    ).toEqual([...EXPECTED_DOORS, RELEASED_STAY_SETTLE]);
   });
 
-  it("the waitlist approval is handed the shared include, and posts after every settle at zero dollars", () => {
+  it("the released-stay settle is handed the shared include, and posts after every settle at zero dollars", () => {
     const read = (file: string) => stripComments(readFileSync(file, "utf8"));
     const route = read("src/app/api/admin/bookings/[id]/review/route.ts");
     expect(route).toMatch(/tx\.booking\.findUnique\(\{\s*where: \{ id: bookingId \},\s*include: WAITLIST_APPROVAL_INCLUDE,\s*\}\)/);
     expect(route).toMatch(/const current = await loadPendingReviewUnderEligibilityLocks\([\s\S]*approveParkedStay\(tx, current,/);
+    expect(read("src/lib/free-hold-settle.ts")).toMatch(/const current = await tx\.booking\.findUnique\(\{ where: \{ id: bookingId \}, include: WAITLIST_APPROVAL_INCLUDE \}\)/);
     expect(read("src/lib/waitlist-accepted-price.ts")).toMatch(
       new RegExp(`WAITLIST_APPROVAL_INCLUDE = \\{\\s*\\.\\.\\.${SHARED_INCLUDE},\\s*promoRedemptions: `),
     );
@@ -210,7 +211,7 @@ describe("INV-PAY-143: whole-lodge unpaid readers load the shared include and po
     for (const part of ["promoRedemptions.include", "guests.include.nights", "guests.include.nights.select"]) {
       expect(read("src/lib/waitlist-accepted-price.ts")).toContain(`...${SHARED_INCLUDE}.${part},`);
     }
-    expect(read(WAITLIST_APPROVAL)).toMatch(
+    expect(read(RELEASED_STAY_SETTLE)).toMatch(
       new RegExp(`\\n {2}if \\(lifecycle\\.zeroDollarAutoPaid\\) \\{\\n(?: {4}.*\\n)*? {4}await ${CONFIRMATION_POSTER}\\(`),
     );
   });

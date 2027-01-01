@@ -3108,7 +3108,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     };
     for (const [file, start, end, roster] of [
       ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
-      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "async function removeGuestChoreAssignments(", "await removeGuestChoreAssignments("],
       ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
     ] as const) {
       const door = between(source(file), start, end);

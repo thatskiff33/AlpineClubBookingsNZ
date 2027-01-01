@@ -213,6 +213,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "booking-bumped": "bookingBumpedTemplate",
   "booking-cancelled": "bookingCancelledTemplate",
   "booking-lodge-full-cancelled": "bookingLodgeFullCancelledTemplate",
+  "booking-free-hold-lodge-full": "bookingFreeHoldLodgeFullTemplate",
   "booking-confirmed": "bookingConfirmedTemplate",
   "booking-guests-cancelled": "bookingGuestsCancelledTemplate",
   "booking-modified": "bookingModifiedTemplate",
