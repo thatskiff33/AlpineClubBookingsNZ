@@ -930,6 +930,7 @@ describe("an organiser-paid child's reduction goes back to the organiser's card,
       paymentRecoveryOperation: {
         findMany: vi.fn(async () => []),
         findUnique: vi.fn(async () => null),
+        findFirst: vi.fn(async () => null), // ALP-1433: no refund debt names an earlier payment
         create: vi.fn(async (args: { data: Record<string, unknown> }) => ({ id: "debt-1", ...args.data })),
       },
     };

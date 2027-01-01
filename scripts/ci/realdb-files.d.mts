@@ -3,6 +3,7 @@ export declare function findRealdbFiles(repoRoot?: string): string[];
 export declare function readQuarantine(repoRoot?: string): string[];
 export declare function realdbFilesToRun(repoRoot?: string): string[];
 export declare function parseRealdbShard(value: string | undefined): { index: number; total: number };
+export declare const UNMEASURED_FILE_SECONDS: number;
 export declare function dealRealdbShards(
   files: readonly string[],
   total: number,

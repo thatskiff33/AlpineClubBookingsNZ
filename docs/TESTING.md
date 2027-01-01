@@ -2384,8 +2384,8 @@ on. Expect a batch of realdb files to
 take as long as running them one after another. Inside one file the old rules
 still apply: a suite owns its own fixtures and queued work.
 
-CI runs these files in the `realdb-all` job (#4458), split into four shards,
-`Real-PostgreSQL suites (1/4)` to `(4/4)` (#5670). Each shard runs one
+CI runs these files in the `realdb-all` job (#4458), split into five shards,
+`Real-PostgreSQL suites (1/5)` to `(5/5)` (#5670, ALP-1461). Each shard runs one
 `vitest run` with isolated file workers, its own PostgreSQL service and
 `RUN_CONCURRENCY_RACE_TESTS=1`. The shards block a merge through the required
 `verify` check, whose same-attempt poll fails unless every shard succeeded
@@ -2396,9 +2396,21 @@ under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
 cannot run there, with its issue or PR. `--shard <i>/<n>` prints one share:
 the list dealt longest first, each file to the shard with the least time so far,
 so every file on it runs in exactly one shard. `scripts/ci/realdb-file-seconds.mjs`
-times the slow files; every other file counts as one small equal figure
-(ALP-1321). Add a realdb file and it joins a shard with no edit; give it an entry
-there only if it averages 30 seconds or more. The shards check out
+holds each file's measured time (ALP-1321). Add a realdb file and it joins a shard
+at once, dealt as a slow one (`UNMEASURED_FILE_SECONDS`), and the census below
+fails until you add its time there, in name order: run it on its own and enter the
+seconds Vitest prints for the file, as a whole number (ALP-1461). Rename or delete a
+file and change its entry to match.
+When the shards drift apart or near their limit, refresh the times from several
+recent runs, `main`'s included, because one runner can be much slower than another:
+
+```bash
+gh run view <run-id> --repo thatskiff33/AlpineClubBookingsNZ --log > run-1.log
+gh run view <run-id> --repo thatskiff33/AlpineClubBookingsNZ --log > run-2.log
+node scripts/ci/record-realdb-file-seconds.mjs "CI runs <run-ids>, <date>" run-1.log run-2.log
+```
+
+The shards check out
 one commit, so a realdb suite may not read this repository's git history: the
 census below fails when one calls git (ALP-1232).
 `race-protocol-ci-job.test.ts` pins the former named and imported files to the

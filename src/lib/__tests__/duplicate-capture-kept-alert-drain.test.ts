@@ -59,7 +59,7 @@ const mocks = vi.hoisted(() => ({
   /** A card refund shortfall's hand-back tasks (`cancel-card-shortfall:`). */
   shortfallTasks: [] as Array<{ kind: string; occurrenceKey: string; status: string; dismissalOutcome?: string | null }>,
   /** The group's combined card settlement, for an organiser-settled child. */
-  settlement: null as { id: string; stripePaymentIntentId: string; amountCents: number; status: string; refundPlan: null } | null,
+  settlement: null as { id: string; source?: string; stripePaymentIntentId: string | null; amountCents: number; status: string; refundPlan: null } | null,
   /** The card refunds recorded against the capture (`PaymentRefund`), summed. */
   cardRefundedCents: 0,
   cardRefundWhere: vi.fn(),
@@ -142,7 +142,7 @@ vi.mock("@/lib/prisma", () => {
   // Every read the drain makes runs on the snapshot's transaction: the app's client offers it nothing else.
   const client = {
     $executeRaw: (...args: unknown[]) => mocks.executeRaw(...args),
-    booking: { findUnique: (...args: unknown[]) => mocks.bookingFindUnique(...args) },
+    booking: { findUnique: (...args: unknown[]) => mocks.bookingFindUnique(...args), findUniqueOrThrow: (...args: unknown[]) => mocks.bookingFindUnique(...args) },
     bookingEvent: { findMany: async () => mocks.bookingEvents },
     paymentRefund: {
       aggregate: async ({ where }: { where: unknown }) => {
@@ -192,7 +192,11 @@ vi.mock("@/lib/prisma", () => {
             ),
     },
     payment: { findMany: async () => [] },
-    groupBookingSettlement: { findFirst: async () => mocks.settlement },
+    groupBookingSettlement: {
+      // As the query asks: one that wants a card settlement finds none once the group is paid by bank transfer.
+      findFirst: async ({ where }: { where: { source?: string } }) =>
+        mocks.settlement && where.source && (mocks.settlement.source ?? "STRIPE") !== where.source ? null : mocks.settlement,
+    },
   };
   // #5240: the flag store, as the flag step and its promotion read and write it.
   const alertCooldown = {
@@ -624,6 +628,19 @@ describe("the owed new-capture alert's drain (#4285 review)", () => {
     expect(mocks.recoveryReads).toHaveBeenCalledWith({ idempotencyKey: ORGANISER_KEY });
     // Never the member's own card refund reading.
     expect(mocks.recoveryReads).not.toHaveBeenCalledWith(expect.objectContaining({ OR: expect.anything() }));
+  });
+
+  it("MUTATION: ALP-1433: a joiner's made refund still reads as sent once the group has been paid again by bank transfer", async () => {
+    prime({ status: "CANCELLED", organiserChild: true });
+    mocks.settlement = { id: "settlement-1", source: "INTERNET_BANKING", stripePaymentIntentId: null, amountCents: 4500, status: "SUCCEEDED", refundPlan: null };
+    mocks.recoveryRows = [recoveryRow({ id: "op-debt", idempotencyKey: ORGANISER_KEY, amountCents: 8000 })];
+    mocks.bookingEvents = [CARD_DECISION];
+
+    await drainOwedNewCaptureAlerts(NOW);
+
+    expect(mocks.alert).toHaveBeenCalledWith(
+      expect.objectContaining({ cancellationRefund: cardNote({ amount: money(8000), standing: "sent", organiserCard: true }) }),
+    );
   });
 
   it("#4285 review 8 F2: a joiner cancelling behind the group's cancellation (its own refund $0) names the group's debt to the organiser's card", async () => {
