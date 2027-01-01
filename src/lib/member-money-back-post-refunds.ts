@@ -42,6 +42,7 @@ import {
   type CardRefundObligationRef,
 } from "@/lib/member-money/doors";
 import { CARD_REFUND_OPERATION_WHERE, cardRefundOperationUnmadeCents, isOpenCardRefundOperationStatus, stripeMadeAt } from "@/lib/open-card-refund-owed";
+import { HistoryDateUnknown } from "@/lib/member-money-back-post-dates";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 
@@ -88,9 +89,6 @@ export function accountedDebtCents(row: HistoryRefundRow, facts: {
   const carriedCents = carried && accountedDebtCents(carried, facts) === carried.amountCents ? carried.amountCents : 0;
   return made + (close.amountCents ?? 0) + paidAnotherWayUnpaidCents(close) + carriedCents;
 }
-
-/** Why a booking's money given back cannot be dated, so the booking is left out. */
-export class HistoryDateUnknown extends Error {}
 
 const completedAt = (task: HistoryTask, what: string): Date => {
   if (!task.completedAt) throw new HistoryDateUnknown(`nothing stored says when ${what} ${task.id} was completed`);

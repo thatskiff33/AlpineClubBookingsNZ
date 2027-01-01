@@ -1,0 +1,396 @@
+/**
+ * The member-money trial run's decisions (#4521, Ledger M9 part 2a), against the
+ * in-memory client: the live receipt, refund, hand-back and close doors run
+ * unmocked, and the assertions read the journal rows they wrote.
+ * `member-money-back-post.realdb.test.ts` proves the whole of it, with its locks,
+ * its deferred checks and its rollback, on PostgreSQL. The old ledger's own
+ * back-post and census are stubbed here: they have suites of their own.
+ */
+import type { Prisma } from "@prisma/client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const legacy = vi.hoisted(() => ({
+  backPostBooking: vi.fn(),
+  lockBookingForBackPost: vi.fn(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return true; }),
+  evaluateWithJournal: vi.fn(),
+  classifyVoidedBankRefundNote: vi.fn(),
+  resolveContext: vi.fn(),
+  groupIds: vi.fn(async (): Promise<string[]> => []),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost }));
+vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async () => ({}) }));
+vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote }));
+vi.mock("@/lib/club-format-settings", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/club-format-settings")>()), getClubFormat: async () => ({ currencyCode: "NZD" }) }));
+vi.mock("@/lib/member-money", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money")>()), groupSettlementPopulationIds: legacy.groupIds }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money/doors")>()), resolveBookingMoneyPostingContext: legacy.resolveContext }));
+
+import { BackPostRollback, cannotPost, withFigure } from "@/lib/booking-ledger-back-post-outcome";
+import { NO_BACK_POST_EXTRAS } from "@/lib/booking-ledger-back-post-report";
+import { handBackKey } from "@/lib/booking-ledger-posting-keys";
+import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
+import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { MemberMoneyPlanError, memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
+import { postBookingHistory, runMemberMoneyTrial, type TrialContext } from "@/lib/member-money-back-post";
+import { accountedDebtCents, type HistoryRefundRow } from "@/lib/member-money-back-post-refunds";
+import type { TrialOutcome } from "@/lib/member-money-back-post-report";
+import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/member-money-fixtures";
+import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
+
+const ID = "booking";
+const PAYMENT = "pay";
+const OFFICER = "officer";
+const MARCH = new Date("2026-03-10T00:00:00.000Z");
+const APRIL = new Date("2026-04-15T00:00:00.000Z");
+const MAY = new Date("2026-05-20T00:00:00.000Z");
+const context: TrialContext = { journal: memberMoneyTestContext(), currency: "NZD", acknowledgements: [], wholeHistory: true };
+const CLEAN = { bookingId: ID, lineCount: 1, coverage: [], bookingClass: null, bookingInstances: [], integrity: [], identities: [], info: {} };
+
+/** An old booking worth `chargeCents`, its charge history posted by the (stubbed) back-post, and a payment. */
+function oldBooking(chargeCents: number) {
+  const db = new MemberMoneyMemoryDb();
+  db.globalLockHeld = true;
+  const owner: MemberMoneyDebtor = { kind: "MEMBER", memberId: "member" };
+  const at = { bookingId: ID, lodgeId: "lodge" };
+  db.seed("booking", { id: ID, lodgeId: "lodge", memberId: "member", createdAt: MARCH, finalPriceCents: chargeCents });
+  db.seed("payment", { id: PAYMENT, bookingId: ID, amountCents: 0, refundedAmountCents: 0 });
+  legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+    await postMemberMoneyEvent(tx, memberMoneyTestContext({ effectiveAt: MARCH.toISOString() }), { kind: "CHARGE", eventKey: keys.bookingCharge(ID), origin: "APP", source: { kind: "BOOKING", id: ID, version: "1" }, reason: "R01",
+      obligations: [{ key: keys.bookingCharge(ID), kind: "CHARGE", debtor: owner, faceCents: chargeCents, evidence: {} }],
+      legs: [
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: chargeCents, booking: at, debtor: owner, obligationKey: keys.bookingCharge(ID), evidence: {} },
+        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: chargeCents, booking: at, chargeIdentity: `booking:${ID}:nights`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+      ] });
+    return { ...NO_BACK_POST_EXTRAS, bookingId: ID, kind: "POSTED", lines: 1, lineIds: [], journalBatches: 1, steps: [], classes: [] };
+  });
+  const line = (kind: string, anchorId: string, amountCents: number, extra: Record<string, unknown> = {}) =>
+    db.seed("bookingLedgerLine", { id: `line-${kind}-${anchorId}`, bookingId: ID, lodgeId: "lodge", side: "SETTLEMENT", kind, anchorKind: "PAYMENT_TRANSACTION", anchorId, amountCents, postedAt: new Date("2026-06-30T00:00:00.000Z"), postingKey: `key-${kind}-${anchorId}`, ...extra });
+  let sequence = 0;
+  return {
+    db,
+    /** Money taken: its row, and the line the old ledger's back-post writes for it, dated the day that ran. */
+    paid: (id: string, cents: number, createdAt: Date, extra: { kind?: string; intent?: string | null; refunded?: number } = {}) => {
+      db.seed("paymentTransaction", { id, paymentId: PAYMENT, source: "STRIPE", kind: "PRIMARY", status: "SUCCEEDED", amountCents: cents, refundedAmountCents: extra.refunded ?? 0,
+        stripePaymentIntentId: extra.intent === undefined ? `pi_${id}` : extra.intent, createdAt, insertionSeq: ++sequence });
+      line(extra.kind ?? "CARD_CAPTURE", id, cents);
+    },
+    refunded: (id: string, cents: number, at: Date, charge: string, status = "succeeded") => {
+      db.seed("paymentRefund", { id, paymentId: PAYMENT, paymentTransactionId: charge, stripeRefundId: id, stripePaymentIntentId: `pi_${charge}`, amountCents: cents, status, stripeCreatedAt: at, createdAt: at, updatedAt: at });
+      if (status === "succeeded") line("CARD_REFUND", id, -cents, { anchorKind: "PAYMENT_REFUND" });
+    },
+    row: (id: string, idempotencyKey: string, cents: number, extra: Record<string, unknown> = {}) =>
+      db.seed("paymentRecoveryOperation", { id, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey, bookingId: ID, paymentId: PAYMENT, paymentIntentId: "pi_card", amountCents: cents, stripeKeyPrefix: "sender", createdAt: APRIL, ...extra }),
+    task: (id: string, fields: Record<string, unknown>) =>
+      db.seed("manualRefundTask", { id, bookingId: ID, paymentId: PAYMENT, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", reason: "Hand back", createdAt: APRIL, completedAt: MAY, completedByMemberId: OFFICER, ...fields }),
+    handedBack: (taskId: string, cents: number) => line("BANK_REFUND", taskId, -cents, { anchorKind: "REVIEW_TASK", postingKey: handBackKey(taskId) }),
+    line,
+    run: () => postBookingHistory(db.tx, ID, context),
+    /** Each event of the booking's history: its key and the day it is dated. */
+    days: () => Object.fromEntries(db.rows("memberMoneyEvent").map((event) => [event.eventKey, (event.effectiveAt as Date).toISOString().slice(0, 10)])),
+    applied: (eventKey: string) => db.rows("memberMoneyApplication", { journal: { is: { event: { is: { eventKey } } } } }).reduce((sum, row) => sum + Number(row.amountCents), 0),
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  legacy.lockBookingForBackPost.mockImplementation(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return true; });
+  legacy.evaluateWithJournal.mockReturnValue(CLEAN);
+  legacy.classifyVoidedBankRefundNote.mockResolvedValue(null);
+  legacy.resolveContext.mockResolvedValue(context.journal);
+  legacy.groupIds.mockResolvedValue([]);
+});
+
+const REFUND_KEY = "payment_recovery_modification_refund_edit-1";
+
+describe("one booking's whole history", () => {
+  it("$300.00 paid, cut by $60.00 and refunded: charge $240.00, left owing nothing, the refund paying the debt its row names", async () => {
+    const t = oldBooking(24_000);
+    t.paid("card", 30_000, MARCH);
+    t.refunded("re_1", 6_000, MAY, "card");
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ paymentTransactionId: "card", amountCents: 6_000, madeRefundId: "re_1" }] });
+    expect(await t.run()).toEqual({ kind: "READY", bookingId: ID, notes: [], acknowledgementsGone: [],
+      money: { chargeCents: 24_000, receiptCents: 30_000, cardRefundCents: 6_000, handBackCents: 0, leftOwingCents: 0 } });
+    expect(t.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-03-10", [keys.refundObligation("modification", "edit-1")]: "2026-04-15", [keys.refund("re_1")]: "2026-05-20" });
+    expect(t.applied(keys.refund("re_1"))).toBe(6_000);
+    expect(Object.values(t.days())).not.toContain("2026-07-01"); // the day of the run
+    expect(Object.values(t.days())).not.toContain("2026-06-30"); // the day the old lines were back-posted
+  });
+
+  it("a second run posts nothing more and says so", async () => {
+    const t = oldBooking(20_000);
+    t.paid("card", 20_000, MARCH);
+    expect(await t.run()).toMatchObject({ kind: "READY" });
+    const events = t.db.rows("memberMoneyEvent").length;
+    legacy.backPostBooking.mockResolvedValue({ ...NO_BACK_POST_EXTRAS, bookingId: ID, kind: "NOTHING_TO_POST", classes: [] });
+    expect(await t.run()).toMatchObject({ kind: "ALREADY_POSTED" });
+    expect(t.db.rows("memberMoneyEvent")).toHaveLength(events);
+  });
+
+  it("two payments each take their own day, and Stripe's stored record beats the row's", async () => {
+    const t = oldBooking(25_000);
+    t.paid("later", 5_000, MAY);
+    t.paid("card", 20_000, APRIL);
+    t.db.seed("stripeBalanceTransactionEvidence", { id: "txn", type: "charge", amountCents: 20_000, currency: "nzd", paymentIntentId: "pi_card", stripeCreatedAt: MARCH });
+    expect(await t.run()).toMatchObject({ kind: "READY", money: { receiptCents: 25_000, leftOwingCents: 0 } });
+    expect(t.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-03-10", [keys.capture("pi_later")]: "2026-05-20" });
+  });
+
+  it("with account credit still to post, the cash waits uncollected so the credit can go first", async () => {
+    const t = oldBooking(20_000);
+    t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -5_000, appliedToBookingId: ID });
+    t.paid("card", 15_000, MARCH);
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "CREDIT_TO_COME", cents: 5_000 }], money: { leftOwingCents: 0 } });
+    expect(t.applied(keys.collect(keys.capture("pi_card")))).toBe(0);
+    // With no credit the same payment is collected at once.
+    const plain = oldBooking(15_000);
+    plain.paid("card", 15_000, MARCH);
+    await plain.run();
+    expect(plain.applied(keys.collect(keys.capture("pi_card")))).toBe(15_000);
+  });
+
+  it("a receipt the M4b catch-up posted unapplied is collected; one its writer chose to hold is not", async () => {
+    const t = oldBooking(20_000);
+    t.paid("card", 20_000, MARCH);
+    const { postBookingReceipts } = await import("@/lib/member-money/doors");
+    const charge = legacy.backPostBooking.getMockImplementation()!;
+    const withReceipt = (decision?: { transactionIds: string[]; collect: boolean }) => legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+      const outcome = await charge(tx);
+      await postBookingReceipts(tx, context.journal, { paymentId: PAYMENT, decision });
+      return outcome;
+    });
+    withReceipt();
+    expect(await t.run()).toMatchObject({ kind: "READY", money: { leftOwingCents: 0 } });
+    expect(t.applied(keys.collect(keys.capture("pi_card")))).toBe(20_000);
+    const held = oldBooking(20_000);
+    held.paid("card", 20_000, MARCH);
+    const heldCharge = legacy.backPostBooking.getMockImplementation()!;
+    legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+      const outcome = await heldCharge(tx);
+      await postBookingReceipts(tx, context.journal, { paymentId: PAYMENT, decision: { transactionIds: ["card"], collect: false } });
+      return outcome;
+    });
+    expect(await held.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ columnCents: 20_000 }] });
+  });
+
+  it("a payment an officer took back is reversed on the day of the event that says so, and left out where none does", async () => {
+    const reversed = (withEvent: boolean) => {
+      const t = oldBooking(20_000);
+      t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });
+      t.db.rows("paymentTransaction")[0]!.status = "FAILED";
+      t.line("CASH_RECORDED", "cash", -20_000, { id: "line-back", reversesLineId: "line-CASH_RECORDED-cash", postingKey: "key-back" });
+      if (withEvent) t.db.seed("bookingEvent", { id: "event", bookingId: ID, type: "CANCELLED", occurredAt: MAY, reason: "Manually recorded payment reversed — the booking is unpaid again and was not cancelled." });
+      return t;
+    };
+    const dated = reversed(true);
+    expect(await dated.run()).toMatchObject({ kind: "READY", notes: [{ kind: "STILL_OWED", cents: 20_000 }] });
+    expect(Object.entries(dated.days()).filter(([key]) => key.startsWith("reversal:")).map(([, day]) => day)).toEqual(["2026-05-20"]);
+    expect(await reversed(false).run()).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", detail: "nothing stored says when the payment on row cash was taken back", figures: { priceCents: 20_000 } });
+  });
+
+  it("a hand-back is owed the day it was raised and paid the day it was completed, funded only by a payment that says some went back", async () => {
+    const t = oldBooking(10_000);
+    t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 10_000 });
+    t.task("task", { amountCents: 10_000 });
+    t.handedBack("task", 10_000);
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [], money: { handBackCents: 10_000, leftOwingCents: 0 } });
+    expect(t.days()).toMatchObject({ [keys.refundObligation("hand-back", "task")]: "2026-04-15", [keys.handBackPaid("task")]: "2026-05-20" });
+    expect(t.applied(keys.handBackPaid("task"))).toBe(10_000);
+    expect(t.applied(keys.refundFunding(`${keys.handBackPaid("task")}:bank`))).toBe(10_000);
+    const unfunded = oldBooking(10_000);
+    unfunded.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+    unfunded.task("task", { amountCents: 10_000 });
+    unfunded.handedBack("task", 10_000);
+    expect(await unfunded.run()).toMatchObject({ kind: "READY" });
+    expect(unfunded.db.rows("memberMoneyEvent").some((event) => String(event.eventKey).startsWith("refund-funding"))).toBe(false);
+  });
+
+  it("an open hand-back is still owed, a dismissed one is not, and one the member declined is the club's", async () => {
+    const withTask = async (fields: Record<string, unknown>) => {
+      const t = oldBooking(10_000);
+      t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+      t.task("task", { amountCents: 10_000, ...fields });
+      return { t, outcome: await t.run() };
+    };
+    expect((await withTask({ status: "OPEN", completedAt: null, completedByMemberId: null })).outcome).toMatchObject({ kind: "READY", notes: [{ kind: "REFUND_STILL_OWED", cents: 10_000 }] });
+    expect((await withTask({ status: "DISMISSED" })).outcome).toMatchObject({ kind: "READY", notes: [{ kind: "PAID_MORE", cents: 10_000 }] });
+    expect((await withTask({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" })).outcome).toMatchObject({ kind: "READY", notes: [], money: { chargeCents: 20_000, leftOwingCents: 0 } });
+    // Completed with nothing in the old ledger to say cash went back by hand: no payment is made up.
+    const { t } = await withTask({ status: "COMPLETED" });
+    expect(t.db.rows("memberMoneyEvent", { eventKey: keys.handBackPaid("task") })).toEqual([]);
+    expect((await withTask({ status: "DISMISSED", completedAt: null })).outcome).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", detail: "nothing stored says when hand-back task was completed" });
+  });
+
+  it("a card refund the treasurer paid by bank pays the closed row's debt", async () => {
+    const t = oldBooking(14_000);
+    t.paid("card", 20_000, MARCH);
+    t.row("op", REFUND_KEY, 6_000, { allocationPlan: [{ paymentTransactionId: "card", amountCents: 6_000 }] });
+    t.task("close", { amountCents: 6_000, raisedAmountCents: 6_000, occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op", { xeroRefundNote: "now" }) });
+    t.handedBack("close", 6_000);
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [], money: { handBackCents: 6_000, leftOwingCents: 0 } });
+    expect(t.days()).toMatchObject({ [keys.paidAnotherWay("close")]: "2026-05-20" });
+    expect(t.applied(keys.paidAnotherWay("close"))).toBe(6_000);
+  });
+});
+
+describe("what leaves a booking out", () => {
+  it.each([
+    ["the back-post's refusal, with the gap its words name", withFigure(cannotPost(ID, "CONFIRMATION_DOES_NOT_RECONCILE", "18000, 20000"), "Final price", 20_000, 18_000), [{ columnCents: 20_000, ledgerCents: 18_000, deltaCents: 2_000 }]],
+  ])("%s", async (_name, refused, gaps) => {
+    const t = oldBooking(20_000);
+    legacy.backPostBooking.mockRejectedValue(new BackPostRollback(refused.outcome, refused.figure));
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "CONFIRMATION_DOES_NOT_RECONCILE", gaps, figures: { priceCents: 20_000 } });
+  });
+
+  it("names a line this run wrote by its key, never by an id that changes each run", async () => {
+    const t = oldBooking(20_000);
+    t.paid("card", 20_000, MARCH);
+    legacy.backPostBooking.mockRejectedValue(new BackPostRollback({ ...cannotPost(ID, "CENSUS_WOULD_NOT_PASS", "the census would report an integrity finding"), integrity: ["SOURCE_DRIFT on line line-CARD_CAPTURE-card: drift"] }));
+    expect(await t.run()).toMatchObject({ detail: "the census would report an integrity finding; SOURCE_DRIFT on line key-CARD_CAPTURE-card: drift" });
+  });
+
+  it.each([
+    ["undo", { kind: "undo", amountCents: 6_000 }, 6_000],
+    ["unmatched", { kind: "unmatched", remainingCents: 4_000 }, 4_000],
+    ["deferred", { kind: "deferred" }, null],
+    ["awaiting-heal", { kind: "awaiting-heal" }, null],
+  ])("a voided bank refund note left %s is the officer's question", async (_kind, classification, cents) => {
+    const t = oldBooking(20_000);
+    t.db.seed("xeroObjectLink", { id: "link", localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", xeroObjectId: "note" });
+    legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification });
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "HAND_BACK_QUESTION", gaps: cents === null ? [] : [{ columnCents: cents }] });
+  });
+
+  it.each(["handled", "spare", "not-in-scope"])("one that is %s is not", async (kind) => {
+    const t = oldBooking(20_000);
+    t.db.seed("xeroObjectLink", { id: "link", localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", xeroObjectId: "note" });
+    legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification: { kind } });
+    expect(await t.run()).toMatchObject({ kind: "READY" });
+  });
+
+  it("the old ledger holding card money the journal does not: both figures and the gap", async () => {
+    const t = oldBooking(30_000);
+    t.paid("card", 30_000, MARCH);
+    t.line("CARD_CAPTURE", "gone", 1_000);
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("Card money"), columnCents: 31_000, ledgerCents: 30_000, deltaCents: 1_000 }] });
+  });
+
+  it("the old ledger holding bank money the journal does not, the same", async () => {
+    const t = oldBooking(30_000);
+    t.line("BANK_REFUND", "nobody", -2_000);
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("Bank and cash"), columnCents: -2_000, ledgerCents: 0 }] });
+  });
+
+  it("a disagreement the census finds once the money is in", async () => {
+    const t = oldBooking(20_000);
+    legacy.evaluateWithJournal.mockReturnValue({ ...CLEAN, identities: [{ identity: "JOURNAL_REFUND_PAYABLE", status: "DISAGREE", columnCents: 6_000, ledgerCents: 0, deltaCents: 6_000, explainedBy: [] }] });
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: "JOURNAL_REFUND_PAYABLE", deltaCents: 6_000 }] });
+  });
+
+  it("a booking never confirmed is no sale, and any money that moved on it is said", async () => {
+    const t = oldBooking(20_000);
+    legacy.backPostBooking.mockResolvedValue({ ...NO_BACK_POST_EXTRAS, bookingId: ID, kind: "NOTHING_TO_POST", classes: [] });
+    t.paid("card", 2_000, MARCH);
+    expect(await t.run()).toEqual({ kind: "NOT_A_SALE", bookingId: ID, movedCents: 2_000, acknowledgementsGone: [] });
+  });
+});
+
+describe("how much of a card refund row's debt its own records account for", () => {
+  const row = (extra: Partial<HistoryRefundRow>): HistoryRefundRow => ({ id: "op", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: REFUND_KEY, bookingId: ID, paymentId: PAYMENT, paymentIntentId: "pi_card",
+    amountCents: 6_000, stripeKeyPrefix: "sender", allocationPlan: null, createdAt: APRIL, ...extra });
+  const slice = (amountCents: number, madeRefundId?: string) => ({ paymentTransactionId: "card", amountCents, ...(madeRefundId ? { madeRefundId } : {}) });
+  const close = (id: string, op: string, amountCents: number, raisedAmountCents: number) => ({ id, amountCents, raisedAmountCents, occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(op, { xeroRefundNote: "now" }) });
+  const accounted = (subject: HistoryRefundRow, facts: { rows?: HistoryRefundRow[]; closes?: ReturnType<typeof close>[]; recorded?: string[] } = {}) =>
+    accountedDebtCents(subject, { rows: facts.rows ?? [], closes: facts.closes ?? [], recordedRefundIds: new Set(facts.recorded ?? ["re_1"]) });
+
+  it("counts a refund Stripe made of it, and not one that failed or that no slice marks", () => {
+    expect(accounted(row({ allocationPlan: [slice(6_000, "re_1")] }))).toBe(6_000);
+    expect(accounted(row({ allocationPlan: [slice(6_000, "re_failed")] }))).toBe(0);
+    expect(accounted(row({ allocationPlan: [slice(6_000)] }))).toBe(0);
+    expect(accounted(row({}))).toBe(0);
+  });
+
+  it("counts what an open row still has to send, and not on a closed one", () => {
+    expect(accounted(row({ status: "PENDING", allocationPlan: [slice(2_000, "re_1"), slice(4_000)] }))).toBe(6_000);
+    expect(accounted(row({ allocationPlan: [slice(2_000, "re_1"), slice(4_000)] }))).toBe(2_000);
+  });
+
+  it("counts what a close paid, kept, or carried to a row that accounts for itself", () => {
+    const made = [slice(2_000, "re_1"), slice(4_000)];
+    expect(accounted(row({ allocationPlan: made }), { closes: [close("c", "op", 4_000, 4_000)] })).toBe(6_000);
+    expect(accounted(row({ allocationPlan: made }), { closes: [close("c", "op", 1_000, 4_000)] })).toBe(6_000);
+    const carried = row({ id: "rest", idempotencyKey: buildCardRefundStillOwedRecoveryKey("c"), amountCents: 3_000, status: "PENDING", allocationPlan: [slice(3_000)] });
+    expect(accounted(row({ allocationPlan: made }), { rows: [carried], closes: [close("c", "op", 1_000, 1_000)] })).toBe(6_000);
+    expect(accounted(row({ allocationPlan: made }), { rows: [{ ...carried, status: "SUCCEEDED" }], closes: [close("c", "op", 1_000, 1_000)] })).toBe(3_000);
+  });
+});
+
+describe("the run", () => {
+  type Booking = { id: string; organiserSettled?: boolean; parentBookingId?: string };
+  /** A client whose transactions say whether any was allowed to finish, which would have saved it. */
+  function client(bookings: Booking[], transaction?: (id: number) => unknown) {
+    const saved: unknown[] = [];
+    let opened = 0;
+    const rows = bookings.map((booking) => ({ organiserSettled: false, parentBookingId: null, ...booking }));
+    return { saved, client: {
+      booking: {
+        findMany: async ({ where, take }: { where: { id?: { gt: string } }; take: number }) => rows.filter((row) => !where.id || row.id > where.id.gt).slice(0, take),
+        findUnique: async ({ where }: { where: { id: string } }) => rows.find((row) => row.id === where.id) ?? null,
+        count: async ({ where }: { where: { parentBookingId: string } }) => rows.filter((row) => row.parentBookingId === where.parentBookingId).length,
+      },
+      groupBookingSettlement: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, groupBooking: { organiserBookingId: `${id}-organiser` } })) },
+      $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
+        const failure = transaction?.(++opened);
+        if (failure) throw failure;
+        saved.push(await work({}));
+      },
+    } as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"] };
+  }
+  const lost = () => legacy.lockBookingForBackPost.mockImplementation(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return false; });
+
+  it("rolls every booking back, whatever became of it", async () => {
+    lost();
+    const t = client([{ id: "a" }, { id: "b" }]);
+    const result = await runMemberMoneyTrial({ client: t.client, pauseMs: 0 });
+    expect(result.outcomes.map((outcome) => outcome.kind)).toEqual(["NOT_A_SALE", "NOT_A_SALE"]);
+    expect(result.locks.map((lock) => lock.bookingId)).toEqual(["a", "b"]);
+    expect(t.saved).toEqual([]);
+  });
+
+  it("lists a paid group once, in place of its places, and one with no places left at the end", async () => {
+    lost();
+    legacy.groupIds.mockResolvedValue(["g1", "g2"]);
+    const place = { organiserSettled: true, parentBookingId: "g1-organiser" };
+    const bookings = [{ id: "a", ...place }, { id: "b", ...place }, { id: "c", organiserSettled: true, parentBookingId: "unpaid-organiser" }, { id: "g1-organiser" }];
+    const kinds = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => (outcome.kind === "GROUP_WAITS" ? `${outcome.settlementId}:${outcome.paidCents}:${outcome.places}` : outcome.bookingId));
+    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2", "c", "g1-organiser", "g2:9000:0"]);
+    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, bookingIds: ["b", "a"], pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2"]);
+    expect(kinds((await runMemberMoneyTrial({ client: client(bookings).client, limit: 1, pauseMs: 0 })).outcomes)).toEqual(["g1:9000:2", "c"]);
+  });
+
+  it.each([
+    [Object.assign(new Error("Transaction already closed"), { code: "P2028" }), "TOOK_TOO_LONG"],
+    [Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }), "LOCK_TIMEOUT"],
+    [new Error("record cmr1b88yo001avxo5og6kd53z of a"), "UNEXPECTED_ERROR"],
+  ])("%s ends only its own booking, as %s", async (failure, reason) => {
+    lost();
+    const t = client([{ id: "a" }, { id: "b" }], (nth) => (nth === 1 ? failure : null));
+    const { outcomes } = await runMemberMoneyTrial({ client: t.client, pauseMs: 0 });
+    expect(outcomes).toMatchObject([{ kind: "LEFT_OUT", bookingId: "a", reason }, { kind: "NOT_A_SALE", bookingId: "b" }]);
+    if (reason === "UNEXPECTED_ERROR") expect(outcomes[0]).toMatchObject({ detail: "record <record> of a" });
+  });
+
+  it("the journal's own refusal of a posting is said as one", async () => {
+    const t = oldBooking(20_000);
+    legacy.backPostBooking.mockRejectedValue(new MemberMoneyPlanError(["C1_source_cap: broken"]));
+    expect(await t.run()).toMatchObject({ reason: "JOURNAL_REFUSED", detail: expect.stringContaining("C1_source_cap"), figures: { priceCents: 20_000 } });
+  });
+
+  it("a sign-off for a booking a whole run did not meet is said, and a club whose journal is off has nothing to try", async () => {
+    lost();
+    const signed = [{ bookingId: "gone", identity: "CAPTURED" as const, cents: 100, reference: "signed" }];
+    expect((await runMemberMoneyTrial({ client: client([{ id: "a" }]).client, acknowledgements: signed, pauseMs: 0 })).acknowledgementsNotFound).toEqual(signed);
+    expect((await runMemberMoneyTrial({ client: client([{ id: "a" }]).client, acknowledgements: signed, limit: 1, pauseMs: 0 })).acknowledgementsNotFound).toEqual([]);
+    legacy.resolveContext.mockResolvedValue({ inactive: "unusable-currency", detail: "no card can be charged in it" });
+    await expect(runMemberMoneyTrial({ client: client([]).client })).rejects.toThrow("no card can be charged in it");
+  });
+});

@@ -26,7 +26,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4521: and the figures a pre-ledger payment's missing rows are seeded from.
   payment: ["id", "bookingId", "manuallyMarkedPaidAt", "source", "status", "amountCents", "refundedAmountCents", "stripePaymentIntentId", "stripePaymentMethodId",
     "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "createdAt"],
-  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled"],
+  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled", "finalPriceCents"],
   paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "refundedAmountCents", "paymentMethodId", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
   stripeBalanceTransactionEvidence: ["id", "type", "amountCents", "currency", "paymentIntentId", "stripeRefundId", "stripeCreatedAt"],
   bookingLedgerLine: ["id", "bookingId", "lodgeId", "side", "kind", "anchorKind", "anchorId", "reversesLineId", "amountCents", "postedAt", "postingKey"],
@@ -38,7 +38,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
   paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripeChargeId", "stripePaymentIntentId", "amountCents", "currency", "status", "reason", "stripeCreatedAt", "createdAt", "updatedAt"],
-  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan"],
+  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan", "createdAt", "succeededAt"],
   // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
     "answeredByMemberId", "undoneAt", "createdAt"],
@@ -47,7 +47,12 @@ const COLUMNS: Record<string, readonly string[]> = {
   membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
-    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],
+    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext", "dismissalOutcome", "completedByMemberId"],
+  // #4521 (M9): the events, edits and credit rows an old booking's history is dated and judged by.
+  bookingEvent: ["id", "bookingId", "type", "occurredAt", "reason", "snapshot"],
+  bookingModification: ["id", "bookingId", "createdAt"],
+  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId"],
+  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "role"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */
@@ -74,7 +79,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
-  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" } },
+  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" },
+    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId") },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
@@ -114,6 +120,8 @@ export class MemberMoneyMemoryDb {
         const text = sql.join("?");
         // #5438: the owner-run repair takes `lock(1)` itself; held, `assertGlobalLockHeld` reads it.
         if (text.includes("pg_advisory_xact_lock(1)")) { this.globalLockHeld = true; return 1; }
+        // #4521: the deferred checks are PostgreSQL's; the realdb suite proves what they refuse.
+        if (text === "SET CONSTRAINTS ALL IMMEDIATE") return 0;
         const savepoint = /^(ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT|SAVEPOINT) (\w+)$/.exec(text);
         if (savepoint) { this.savepoint(savepoint[1]!, savepoint[2]!); return 0; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.

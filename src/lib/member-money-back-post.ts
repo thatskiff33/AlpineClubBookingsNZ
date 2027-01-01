@@ -56,8 +56,8 @@ import {
   runDeferredJournalChecks,
   type BookingJournalPosition,
 } from "@/lib/member-money/doors";
-import { readReceiptDates } from "@/lib/member-money-back-post-dates";
-import { HistoryDateUnknown, postMoneyBackHistory } from "@/lib/member-money-back-post-refunds";
+import { HistoryDateUnknown, readReceiptDates } from "@/lib/member-money-back-post-dates";
+import { postMoneyBackHistory } from "@/lib/member-money-back-post-refunds";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
 type Tx = Prisma.TransactionClient;
@@ -92,7 +92,8 @@ const gap = (identity: string, columnCents: number, ledgerCents: number): BackPo
  */
 export async function postReceiptHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<void> {
   const creditFirst = (await readBookingUnpostedCredit(tx, input.bookingId)).rows > 0;
-  for (const { transactionId, receivedAt, reversedAt } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
+  for (const { transactionId, receivedAt, reversed, reversedAt } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
+    if (reversed && !reversedAt) throw new HistoryDateUnknown(`nothing stored says when the payment on row ${transactionId} was taken back`);
     await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
       transactionIds: [transactionId], effectiveAt: receivedAt, history: { reversedAt },
       ...(creditFirst ? { collect: false, deferred: true } : { collect: true }),
@@ -218,6 +219,7 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
     if (charged.kind === "CANNOT_POST") return leftOut(bookingId, charged.reason, charged.detail, figures, charged.disagreements);
     gone = charged.acknowledgementsGone;
   } catch (error) {
+    if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
     if (!(error instanceof BackPostRollback) || error.outcome.kind !== "CANNOT_POST") throw error;
     const { reason, detail, integrity, coverage, disagreements, staleAcknowledgements } = error.outcome;
     const found = await namingLinesByKey(tx, bookingId, integrity);
@@ -230,6 +232,7 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
       await postReceiptHistory(tx, context, { bookingId, paymentId });
       await postMoneyBackHistory(tx, context.journal, { bookingId, paymentId });
     } catch (error) {
+      if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
       if (!(error instanceof HistoryDateUnknown)) throw error;
       return leftOut(bookingId, "DATE_UNKNOWN", error.message, figures);
     }
@@ -269,12 +272,11 @@ function plainMessage(error: unknown, bookingId: string): string {
   return errorMessage(error).replace(/\s+/g, " ").trim().replace(/\bc[a-z0-9]{24}\b/g, (id) => (id === bookingId ? id : "<record>"));
 }
 
-/** What a transaction that failed says of its booking. */
+/** What a transaction that failed says of its booking; a refusal of the journal's own is caught where the booking's dollars are known. */
 function outcomeOfFailure(bookingId: string, error: unknown): TrialOutcome {
   const message = plainMessage(error, bookingId);
   if (isLockTimeout(error)) return leftOut(bookingId, "LOCK_TIMEOUT", `another writer held this booking's records too long (${message})`, null);
   if (isTimeLimit(error)) return leftOut(bookingId, "TOOK_TOO_LONG", `it ran past ${LOCK1_HOLDER_TRANSACTION_BUDGET.timeout / 1000} seconds`, null);
-  if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", message, null);
   return leftOut(bookingId, "UNEXPECTED_ERROR", message, null);
 }
 

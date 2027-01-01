@@ -59,9 +59,14 @@ export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise
 export interface ReceiptDate {
   transactionId: string;
   receivedAt: Date;
+  /** Whether the old ledger reversed it. */
+  reversed: boolean;
   /** When an officer took back a payment recorded by hand; null where no event says one was. */
   reversedAt: Date | null;
 }
+
+/** Nothing stored says when part of a booking's money moved, so the booking is left out rather than dated by guess. */
+export class HistoryDateUnknown extends Error {}
 
 /** Each row of money the payment took, oldest first, a tie broken by the order the rows were written. */
 export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: string): Promise<ReceiptDate[]> {
@@ -81,7 +86,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
   return rows.filter((row) => isCapturedTransactionStatus(row.status) || reversedLines.has(row.id))
     .map((row) => {
       const receivedAt = evidence.find((entry) => entry.paymentIntentId !== null && entry.paymentIntentId === row.stripePaymentIntentId)?.stripeCreatedAt ?? row.createdAt;
-      return { transactionId: row.id, receivedAt, reversedAt: reversals.find((event) => event.occurredAt >= receivedAt)?.occurredAt ?? null };
+      return { transactionId: row.id, receivedAt, reversed: reversedLines.has(row.id), reversedAt: reversals.find((event) => event.occurredAt >= receivedAt)?.occurredAt ?? null };
     })
     .sort((left, right) => left.receivedAt.getTime() - right.receivedAt.getTime());
 }

@@ -327,15 +327,20 @@ export type HistoryName = (typeof HISTORIES)[number];
  * Build every history under `prefix`, each with its lines stripped as the
  * history says. Returns the booking id of each. The un-postable booking is not
  * here: the CI seed run must reach the gate, and the proof builds it itself.
+ * `keepLines` leaves each history as the live app holds it, journal and all, for a
+ * proof that strips one itself and compares (#4521); a legacy refund's is stripped
+ * either way, because no live writer leaves one.
  */
-export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: string): Promise<Record<HistoryName, string>> {
+export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: string, options: { keepLines?: true } = {}): Promise<Record<HistoryName, string>> {
+  const keep = async () => undefined;
+  const strip = options.keepLines ? { all: keep, edit: keep } : { all: stripAllLines, edit: stripModificationLines };
   const names = historyNames(prefix);
   const id = (name: HistoryName) => `${prefix}${name}`;
 
   // Confirmed and captured by card through the real settle; exact night prices.
   await createBooking(prisma, names, id("card-exact"), { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${id("card-exact")}` } });
   await settleByCard(id("card-exact"), 20_000);
-  await stripAllLines(prisma, id("card-exact"));
+  await strip.all(prisma, id("card-exact"));
 
   // One strand evenly split (inexact, `INV-MOD-028`), one re-derived from the
   // rate table (#3531 3b): both post night by night (decision A).
@@ -347,7 +352,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
     ],
   });
   await settleByCard(id("inexact"), 20_000);
-  await stripAllLines(prisma, id("inexact"));
+  await strip.all(prisma, id("inexact"));
 
   // Account credit applied by the real writer, the rest received by internet
   // banking through the real Xero paid-invoice path.
@@ -370,7 +375,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
     [`${ibCredit}-payment`],
     CLUB_FORMAT_TEST,
   );
-  await stripAllLines(prisma, ibCredit);
+  await strip.all(prisma, ibCredit);
 
   // Cash marked paid, cancelled at the lodge's 50% tier by the real cancel, and
   // the hand-back completed by the real resolver.
@@ -387,7 +392,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
     { taskId: handBack.id, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
     CLUB_FORMAT_TEST,
   );
-  await stripAllLines(prisma, cash);
+  await strip.all(prisma, cash);
 
   // Confirmed by card (C1), a guest removed before #3582 (its lines stripped), a
   // date shift after it (its lines kept), and a card refund.
@@ -395,7 +400,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
   await createBooking(prisma, names, edits, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${edits}` } });
   await settleByCard(edits, 20_000);
   await postedEdit(prisma, names, edits, `${edits}-removal`, { removeGuestId: `${edits}-g2`, changeFeeCents: 0 });
-  await stripModificationLines(prisma, edits, `${edits}-removal`);
+  await strip.edit(prisma, edits, `${edits}-removal`);
   tick();
   const { adminShiftBookingDates } = await import("@/lib/booking-date-modification-service");
   await adminShiftBookingDates({
@@ -430,7 +435,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
     CLUB_FORMAT_TEST,
   );
   const rebase = await prisma.bookingModification.findFirstOrThrow({ where: { bookingId: review, modificationType: "PRICE_REBASE" }, select: { id: true } });
-  await stripModificationLines(prisma, review, rebase.id);
+  await strip.edit(prisma, review, rebase.id);
 
   // A change fee charged by an edit before the booking was confirmed on the
   // ledger (#3611 V4), then a second, after it, before #3582.
@@ -438,7 +443,7 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
   await createBooking(prisma, names, fee, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${fee}` } });
   await settleByCard(fee, 20_000);
   await postedEdit(prisma, names, fee, `${fee}-fee`, { changeFeeCents: 1_500 });
-  await stripAllLines(prisma, fee);
+  await strip.all(prisma, fee);
 
   // Confirmed by card (C1), then two edits before #3582: a guest removed (no
   // fee), then a night re-priced up $10 with a $5 fee. The back-post anchors
@@ -449,8 +454,8 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
   await settleByCard(two, 20_000);
   await postedEdit(prisma, names, two, `${two}-e1`, { removeGuestId: `${two}-g2`, changeFeeCents: 0 });
   await postedEdit(prisma, names, two, `${two}-e2`, { reprice: { guestId: `${two}-g1`, stayDate: D2, priceCents: 6_000 }, changeFeeCents: 500 });
-  await stripModificationLines(prisma, two, `${two}-e2`);
-  await stripModificationLines(prisma, two, `${two}-e1`);
+  await strip.edit(prisma, two, `${two}-e2`);
+  await strip.edit(prisma, two, `${two}-e1`);
 
   // #4521: a cancellation whose two card refunds have no rows, both held in Stripe's stored records.
   const legacy = id("legacy-card-refunds");
