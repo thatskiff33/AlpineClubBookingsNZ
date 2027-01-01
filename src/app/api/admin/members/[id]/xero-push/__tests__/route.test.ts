@@ -82,8 +82,8 @@ vi.mock("@/lib/xero-api-errors", () => ({
     status: 502,
   }),
 }));
+vi.mock("@/lib/joining-fee-later-charge", () => ({ chargeJoiningFeeLater: vi.fn() }));
 vi.mock("@/lib/xero-operation-outbox", () => ({
-  enqueueXeroEntranceFeeInvoiceOperation: vi.fn(),
   processQueuedXeroOutboxOperations: vi.fn(),
 }));
 

@@ -45,7 +45,7 @@ function store() {
   const data: Record<string, Row[]> = {
     privacyRetentionSettings: [{ id: "default", ...DEFAULT_PRIVACY_RETENTION_SETTINGS, pruneStartedAt: null, anonymiseStartedAt: null, bookingDietaryClearStartedAt: null }],
     member: [], emailLog: [], memberApplication: [], familyGroupMember: [], booking: [], memberSubscription: [],
-    membershipSubscriptionCharge: [], refundRequest: [], xeroObjectLink: [], bookingGuest: [], xeroContactCache: [],
+    membershipSubscriptionCharge: [], memberJoiningFeeCharge: [], refundRequest: [], xeroObjectLink: [], bookingGuest: [], xeroContactCache: [],
     magicLinkToken: [], passwordResetToken: [], emailVerificationToken: [], emailChangeToken: [],
     twoFactorEmailCode: [], twoFactorRecoveryCode: [], twoFactorSessionChallenge: [], sessionReauthChallenge: [],
     webAuthnCredential: [], webAuthnChallenge: [], webAuthnSignInTicket: [], mcpGrant: [],

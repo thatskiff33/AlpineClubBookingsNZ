@@ -79,7 +79,7 @@ const mockCreateXeroContactForMember = vi.fn();
 const mockFindPotentialXeroContactsForMember = vi.fn();
 const mockSyncContactsFromXero = vi.fn();
 const mockFindDuplicateContacts = vi.fn();
-const mockEnqueueXeroEntranceFeeInvoiceOperation = vi.fn();
+const mockChargeJoiningFeeLater = vi.fn();
 const mockProcessQueuedXeroOutboxOperations = vi.fn();
 class MockXeroContactValidationError extends Error {
   missingFields: string[];
@@ -133,9 +133,10 @@ vi.mock("@/lib/xero-bulk-contact-sync", () => ({
   syncContactsFromXero: () => mockSyncContactsFromXero(),
 }));
 
+vi.mock("@/lib/joining-fee-later-charge", () => ({
+  chargeJoiningFeeLater: (...args: unknown[]) => mockChargeJoiningFeeLater(...args),
+}));
 vi.mock("@/lib/xero-operation-outbox", () => ({
-  enqueueXeroEntranceFeeInvoiceOperation: (...args: unknown[]) =>
-    mockEnqueueXeroEntranceFeeInvoiceOperation(...args),
   processQueuedXeroOutboxOperations: (...args: unknown[]) =>
     mockProcessQueuedXeroOutboxOperations(...args),
 }));
@@ -632,7 +633,7 @@ describe("#28: Xero Push API", () => {
       errors: [],
     });
     mockFindPotentialXeroContactsForMember.mockResolvedValue([]);
-    mockEnqueueXeroEntranceFeeInvoiceOperation.mockResolvedValue({
+    mockChargeJoiningFeeLater.mockResolvedValue({
       queueOperationId: null,
       message: "not queued",
     });
@@ -744,7 +745,7 @@ describe("#28: Xero Push API", () => {
     const data = await res.json();
     expect(data.suggestedContacts).toHaveLength(1);
     expect(mockCreateXeroContactForMember).not.toHaveBeenCalled();
-    expect(mockEnqueueXeroEntranceFeeInvoiceOperation).not.toHaveBeenCalled();
+    expect(mockChargeJoiningFeeLater).not.toHaveBeenCalled();
   });
 
   it("can force-create a new contact and queue the entrance invoice explicitly", async () => {
@@ -754,7 +755,7 @@ describe("#28: Xero Push API", () => {
     });
     mockCreateXeroContactForMember.mockResolvedValue("xc-new-123");
     mockLogAudit.mockResolvedValue(undefined);
-    mockEnqueueXeroEntranceFeeInvoiceOperation.mockResolvedValue({
+    mockChargeJoiningFeeLater.mockResolvedValue({
       queueOperationId: "op-1",
       message: "queued",
     });
@@ -772,12 +773,9 @@ describe("#28: Xero Push API", () => {
     expect(data.entranceFeeInvoiceQueued).toBe(true);
     expect(data.entranceFeeInvoiceMessage).toBe("queued");
     expect(mockFindPotentialXeroContactsForMember).not.toHaveBeenCalled();
-    // The route passes the club's season explicitly rather than letting the
-    // enqueue resolve the zone a second time (#2870): it already holds the zone,
-    // React-cached for this render pass. 2026 is the frozen clock's club season.
-    expect(mockEnqueueXeroEntranceFeeInvoiceOperation).toHaveBeenCalledWith("m1", {
+    // ALP-1394: the door that records the debt with the invoice; it reads the club's season itself.
+    expect(mockChargeJoiningFeeLater).toHaveBeenCalledWith("m1", {
       createdByMemberId: "a1",
-      seasonYear: 2026,
     });
   });
 });

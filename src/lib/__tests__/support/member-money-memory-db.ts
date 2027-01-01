@@ -45,6 +45,8 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4519 (M7): the subscription charge a door reads its recipient and components from.
   membershipSubscriptionCharge: ["id", "recipientMemberId"],
   membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
+  // ALP-1394: the joining fee a door reads who owes it from.
+  memberJoiningFeeCharge: ["id", "memberId"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],

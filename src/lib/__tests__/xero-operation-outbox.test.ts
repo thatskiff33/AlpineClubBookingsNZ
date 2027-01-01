@@ -166,6 +166,9 @@ vi.mock("@/lib/prisma", () => {
       findUnique: async (...a: unknown[]) =>
         (await mocks.findUniqueManualRefundTask(...a)) ?? null,
     },
+    // ALP-1394: no joining fee on record unless a suite of its own says so.
+    memberJoiningFeeCharge: { findUnique: async () => null, findMany: async () => [] },
+    memberMoneyEvent: { findMany: async () => [] },
     xeroObjectLink: {
       findFirst: mocks.findFirstLink,
       findMany: mocks.findManyLinks,

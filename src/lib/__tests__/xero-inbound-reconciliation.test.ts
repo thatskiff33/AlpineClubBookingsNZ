@@ -172,6 +172,10 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 // #4519: what a subscription invoice's payments post runs on PostgreSQL (`subscription-journal-writers.realdb.test.ts`).
 const subscriptionReceipts = vi.hoisted(() => ({ recordSubscriptionInvoicePayments: vi.fn(async () => {}) }));
 vi.mock("@/lib/subscription-xero-receipts", () => subscriptionReceipts);
+// ALP-1394: no invoice here is a joining fee's; `joining-fee-ledger.realdb.test.ts` runs those.
+const joiningFeeSweep = vi.hoisted(() => vi.fn(async () => ({ repaired: 0, read: 0, failed: 0 })));
+vi.mock("@/lib/joining-fee-invoice", () => ({ repairJoiningFeeOfInvoice: async () => false, recordJoiningFeeInvoice: async () => {} }));
+vi.mock("@/lib/xero-inbound/joining-fee-sweep", () => ({ sweepJoiningFeeInvoices: joiningFeeSweep }));
 // #4370: the failed-later recount reads in one read-only snapshot; here it
 // runs on the mocked client, and against a real database in
 // xero-recount-failed-later-refund.realdb.test.ts.
@@ -8759,6 +8763,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      joiningFeeSweep: { repaired: 0, read: 0, failed: 0 },
       partReadInvoiceNumbers: [],
       inbound: {
         batches: 2,
@@ -8852,6 +8857,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      joiningFeeSweep: { repaired: 0, read: 0, failed: 0 },
       partReadInvoiceNumbers: [],
       inbound: {
         batches: 1,
@@ -8970,6 +8976,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      joiningFeeSweep: { repaired: 0, read: 0, failed: 0 },
       partReadInvoiceNumbers: [],
       inbound: {
         batches: 1,

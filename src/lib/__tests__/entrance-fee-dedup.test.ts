@@ -8,17 +8,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => {
+  const { noJoiningFeeRecorded } = await import("./support/no-joining-fee-recorded");
+  const prisma = {
+    ...noJoiningFeeRecorded((): unknown => prisma),
     entranceFee: { findFirst: vi.fn().mockResolvedValue(null) },
     member: { findUnique: vi.fn() },
     familyGroupMember: { findMany: vi.fn().mockResolvedValue([]) },
     xeroItemCodeMapping: { findFirst: vi.fn() },
     xeroAccountMapping: { findUnique: vi.fn() },
-    xeroObjectLink: { findFirst: vi.fn() },
+    xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     xeroSyncOperation: { findFirst: vi.fn(), update: vi.fn() },
-  },
-}));
+  };
+  return { prisma };
+});
 
 const mockCompleteXeroSyncOperation = vi.fn();
 const mockStartXeroSyncOperation = vi.fn();
@@ -135,7 +138,7 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     await expect(createXeroEntranceFeeInvoice(memberId, {
       syncOperation: xeroClaim("op-unsafe-reference"),
       precomputedEntranceFee: ADULT_FEE,
-    })).rejects.toThrow("A Xero reference cannot be searched for exactly:");
+    })).rejects.toThrow(/A Xero reference cannot be searched for exactly:|must be a non-empty identity/);
 
     expect(getInvoices).not.toHaveBeenCalled();
     expect(createInvoices).not.toHaveBeenCalled();

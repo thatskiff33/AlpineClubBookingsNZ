@@ -199,6 +199,8 @@ files=(
   # ALP-1253: a family join against a removal, and a billing confirm against the Xero-link flush, each forced in both orders. ALP-1263: a season row a Xero check adds under that confirm. ALP-1303: a relative invoiced, or the family marked, under it.
   src/lib/__tests__/family-membership-removal-races.realdb.test.ts
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
+  # ALP-1394: a joining fee's Xero payments, its void and a later invoice in the money journal, and what an older release left.
+  src/lib/__tests__/joining-fee-ledger.realdb.test.ts
   # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
   # ALP-1276: an edit that needs an officer keeps the booking parked with its beds, no new payment starts meanwhile, and a card payment already taken is recorded; raced both ways.
