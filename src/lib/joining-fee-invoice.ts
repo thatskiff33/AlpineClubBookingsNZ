@@ -36,6 +36,9 @@ export async function linkedMemberInvoice(db: Pick<Db, "xeroObjectLink">, member
   return links.find((link) => !isVoidedLink(link)) ?? null;
 }
 
+/** What the sender answers, and records as its operation's `reason`, where it found an invoice linked and made none. */
+export const INVOICE_ALREADY_LINKED_REASON = "Joining fee invoice already linked for this member.";
+
 /** A merge can leave a member with two fees, and nobody can say which one to invoice. */
 export const TWO_JOINING_FEES_MESSAGE = "This member was merged and has two joining fees recorded, so no joining fee invoice was queued.";
 
@@ -113,9 +116,11 @@ export async function ensureJoiningFeeCharge(tx: Db, memberId: string): Promise<
   if (unnamed.length === 0) return;
   const [link] = (await tx.xeroObjectLink.findMany({ where: memberInvoiceLinkWhere(memberId) })).filter((one) => !isVoidedLink(one));
   if (!link) return;
-  const sent = await tx.xeroSyncOperation.findFirst({
-    where: { localModel: "Member", localId: { in: unnamed.map((fee) => fee.id) }, xeroObjectType: "INVOICE", xeroObjectId: link.xeroObjectId }, select: { localId: true },
+  const operations = await tx.xeroSyncOperation.findMany({
+    where: { localModel: "Member", localId: { in: unnamed.map((fee) => fee.id) }, xeroObjectType: "INVOICE", xeroObjectId: link.xeroObjectId }, select: { localId: true, responsePayload: true },
   });
+  // One that only found the invoice linked names it too, and did not make it: after a merge it can be another member's.
+  const sent = operations.find((operation) => asRecord(operation.responsePayload)?.reason !== INVOICE_ALREADY_LINKED_REASON);
   if (sent) await stampJoiningFeeInvoice(tx, sent.localId!, { id: link.xeroObjectId, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: (asRecord(link.metadata) ?? {}) as Prisma.JsonObject });
 }
 

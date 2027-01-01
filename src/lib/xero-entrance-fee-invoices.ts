@@ -13,7 +13,7 @@ import {
   type XeroClient,
 } from "xero-node";
 import type { Prisma } from "@prisma/client";
-import { joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { INVOICE_ALREADY_LINKED_REASON, joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
 import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
@@ -317,7 +317,7 @@ export async function createXeroEntranceFeeInvoice(
       await completeXeroSyncOperation(queuedOperation, {
         responsePayload: {
           adopted: true,
-          reason: "Joining fee invoice already linked for this member.",
+          reason: INVOICE_ALREADY_LINKED_REASON,
           category,
         },
         xeroObjectType: "INVOICE",

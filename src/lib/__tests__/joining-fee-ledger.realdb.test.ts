@@ -432,6 +432,20 @@ const { balance } = fixture;
     expect((await invoiceLater(kept)).message).toContain("already linked");
   });
 
+  it("nor when an operation already queued for the kept member's own fee finds that old invoice and raises none", async () => {
+    const [kept, duplicate] = [await joiner(), await joiner()];
+    const before = fake.createInvoice(randomUUID(), (await db.member.findUniqueOrThrow({ where: { id: duplicate } })).xeroContactId!, 5_000).invoiceID;
+    await db.xeroObjectLink.create({ data: { localModel: "Member", localId: duplicate, xeroObjectType: "INVOICE", xeroObjectId: before, role: "ENTRANCE_FEE_INVOICE", metadata: { feeAmountCents: 5_000 } } });
+    pay(before, 5_000);
+    await approve(kept);
+    await (await mergeInto(kept, duplicate)).run();
+    await runWorker();
+    expect(await db.xeroSyncOperation.findFirstOrThrow({ where: { localId: kept } })).toMatchObject({ status: "SUCCEEDED", xeroObjectId: before });
+    await webhook(before);
+    await sweep();
+    expect([await balance(kept), (await feeOf(kept)).xeroInvoiceId]).toEqual([7_500, null]);
+  });
+
   it("an invoice raised while its member was merged into one who has their own is still recorded", async () => {
     const [{ sam: kept }, duplicate] = [await invoiced(), await joiner()];
     await approve(duplicate);
