@@ -801,4 +801,139 @@ const { balance, live, collected } = fixture;
     await webhook(hand);
     expect([await balance(sam.id), await censusOf([chargeId]), (await rowOf(sam)).xeroInvoiceId]).toEqual([11_500, stands(11_500), null]);
   });
+
+  // Its third review, by its own numbers.
+  describe("third review 1: the release and the link are one step, so Sam is never free to bill beside the live $300", () => {
+    /** The $115 is the row's, the $300 raised by hand is unseen, and Xero has the $115 voided. */
+    async function voidedUnseen() {
+      const { sam, raise } = await billedSam();
+      const { chargeId, own } = await raise();
+      await check(sam);
+      const hand = await byHand(sam.contact, 300);
+      fake.voidInvoice(own);
+      return { sam, chargeId, own, hand };
+    }
+    /** Whatever was queued is sent. Then: what he owes, his invoices still live in Xero, his charges, and the census. */
+    async function ends({ sam, chargeId }: { sam: Member; chargeId: string }) {
+      await runWorker();
+      const charges = await db.membershipSubscriptionCharge.findMany({ where: { recipientMemberId: sam.id }, select: { id: true, status: true } });
+      return {
+        owed: await balance(sam.id), charges, census: await censusOf([chargeId]), row: (await rowOf(sam)).xeroInvoiceId,
+        live: fake.snapshot().invoices.filter(({ contactID, status }) => contactID === sam.contact && status !== "VOIDED").map(({ invoiceID }) => invoiceID),
+      };
+    }
+    const oneLiveBill = ({ chargeId, hand }: { chargeId: string; hand: string }) => ({ owed: 0, charges: [{ id: chargeId, status: "VOIDED" }], census: QUIET, row: hand, live: [hand] });
+    /** Runs once, while the check asks Xero for the $300's public link. */
+    const whileXeroIsAsked = (run: () => Promise<void>) => {
+      const asked = vi.fn(async () => ({ body: { onlineInvoices: [] } })).mockImplementationOnce(async () => { await run(); return { body: { onlineInvoices: [] } }; });
+      transport.xero.accountingApi.getOnlineInvoice = asked as never;
+      return asked;
+    };
+
+    it("an officer who previews and confirms while the check is still asking Xero bills nobody", async () => {
+      const sams = await voidedUnseen();
+      let confirmed: string[] | undefined;
+      const asked = whileXeroIsAsked(async () => { confirmed = (await bill([sams.sam])).chargeIds; });
+      await webhook(sams.own);
+      expect(asked).toHaveBeenCalled();
+      expect(confirmed).toEqual([]);
+      expect(await ends(sams)).toEqual(oneLiveBill(sams));
+    });
+
+    it("when the link cannot be saved the void still holds the season, and the retry settles it", async () => {
+      const sams = await voidedUnseen();
+      // The link's own write fails, inside whichever transaction makes it. Everything else is PostgreSQL's.
+      const begin = db.$transaction.bind(db) as (run: (tx: object) => Promise<unknown>, options?: object) => Promise<unknown>;
+      const linkFails = vi.spyOn(db, "$transaction").mockImplementation(((run: (tx: object) => Promise<unknown>, options?: object) => begin((tx) => run(new Proxy(tx, {
+        get: (target, name) => {
+          const own = Reflect.get(target, name);
+          return name === "memberSubscription" ? new Proxy(own, { get: (rows, method) => (method === "upsert" ? async () => { throw new Error("the link failed"); } : Reflect.get(rows, method)) }) : own;
+        },
+      })), options)) as never);
+      await expect(webhook(sams.own)).rejects.toThrow("the link failed");
+      linkFails.mockRestore();
+      expect((await rowOf(sams.sam)).xeroInvoiceId).toBe(sams.own);
+      expect(await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: sams.chargeId }, select: { status: true, coverage: { select: { releasedAt: true } } } }))
+        .toEqual({ status: "INVOICE_CREATED", coverage: [{ releasedAt: null }] });
+      expect([(await bill([sams.sam])).chargeIds, await balance(sams.sam.id)]).toEqual([[], 11_500]);
+      await webhook(sams.own);
+      expect(await ends(sams)).toEqual(oneLiveBill(sams));
+    });
+
+    it("a confirm that runs while the check's transaction is open bills nobody", async () => {
+      const sams = await voidedUnseen();
+      const { id } = await rowOf(sams.sam);
+      let checking: Promise<unknown> | undefined;
+      await db.$transaction(async (tx) => {
+        // The last thing the release writes: it waits here with the season freed and nothing committed.
+        const held = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "XeroObjectLink" WHERE "localId" = ${id} AND "xeroObjectId" = ${sams.own} FOR UPDATE`;
+        expect(held.length).toBeGreaterThan(0);
+        checking = webhook(sams.own);
+        await untilBlockedBy(db, [await backendPid(tx)]);
+        expect((await bill([sams.sam])).chargeIds).toEqual([]);
+      }, { timeout: 20_000 });
+      await checking;
+      expect((await bill([sams.sam])).chargeIds).toEqual([]);
+      expect(await ends(sams)).toEqual(oneLiveBill(sams));
+    });
+
+    it("a confirm already under way when the check lands bills the other member, and not him", async () => {
+      const sams = await voidedUnseen();
+      const bob = await payingMember();
+      let confirming: ReturnType<typeof bill> | undefined;
+      await db.$transaction(async (tx) => {
+        // Bob's season row, unsaved: the confirm has rebuilt its preview and waits here to bill him.
+        await tx.memberSubscription.create({ data: { memberId: bob.id, seasonYear: SEASON, status: "NOT_INVOICED" } });
+        confirming = bill([sams.sam, bob]);
+        await untilBlockedBy(db, [await backendPid(tx)]);
+        await webhook(sams.own);
+        expect((await rowOf(sams.sam)).xeroInvoiceId).toBe(sams.hand);
+      }, { timeout: 20_000 });
+      const { chargeIds } = await confirming!;
+      expect(chargeIds).toEqual([await newestCharge(bob)]);
+      expect([await ends(sams), await balance(bob.id)]).toEqual([oneLiveBill(sams), 11_500]);
+    });
+  });
+
+  it("third review 2: an open task says how many are left once one of them is covered, and is not raised again", async () => {
+    const [sam, ann, bob] = [await payingMember(), await payingMember(), await payingMember()];
+    const { chargeId } = await voidedFamilyBill([sam, ann, bob]);
+    await webhook(await byHand(sam.contact, 100));
+    await seasonLook();
+    const raised = await db.xeroSyncOperation.findFirstOrThrow({ where: { localId: chargeId, entityType: "REVIEW" } });
+    expect(raised.lastErrorMessage).toContain("found none for 2 members who are");
+    await webhook(await byHand(ann.contact, 100));
+    await seasonLook();
+    expect(await db.xeroSyncOperation.findMany({ where: { localId: chargeId, entityType: "REVIEW" } }))
+      .toEqual([{ ...raised, updatedAt: expect.any(Date), lastErrorMessage: expect.stringContaining("found none for 1 member who is") }]);
+    expect(await live(chargeId)).toBe(30_000);
+  });
+
+  it.each([["the row names it", false], ["it is also held as a second invoice", true]] as const)(
+    "third review 3: for a past season, replaying a stored event of the moved invoice frees the row, where %s", async (_name, both) => {
+      const past = SEASON - 1;
+      const [sam, ann] = [await payingMember(), await payingMember()];
+      const hand = await byHand(sam.contact, 300);
+      const stored = (fake as unknown as { invoices: Map<string, { contactID: string; date: string }> }).invoices.get(hand)!;
+      stored.date = "2025-06-20";
+      const { id } = await db.memberSubscription.create({ data: { memberId: sam.id, seasonYear: past, status: "UNPAID", xeroInvoiceId: hand } });
+      if (both) await db.xeroObjectLink.create({ data: { localId: id, localModel: "MemberSubscription", xeroObjectId: hand, xeroObjectType: "SUBSCRIPTION", role: "OTHER_SUBSCRIPTION_INVOICE" } });
+      const rowNow = () => db.memberSubscription.findUniqueOrThrow({ where: { id }, select: { status: true, xeroInvoiceId: true } });
+      stored.contactID = ann.contact;
+      // The force sync looks at the current season only.
+      await sync.checkMembershipStatus(sam.id, undefined, { forceRefreshOnlineInvoiceUrl: true });
+      expect(await rowNow()).toEqual({ status: "UNPAID", xeroInvoiceId: hand });
+      const key = `${PREFIX}event-${randomUUID()}`;
+      const event = await db.xeroInboundEvent.create({ data: { correlationKey: key, eventCategory: "INVOICE", eventType: "CREATE", resourceId: hand, status: "PROCESSED", processedAt: new Date(), source: "webhook", payload: {} } });
+      try {
+        const { replayStoredXeroInboundEvent } = await import("@/lib/xero-inbound/event-processing");
+        await replayStoredXeroInboundEvent(event.id);
+        expect(await rowNow()).toEqual({ status: "NOT_INVOICED", xeroInvoiceId: null });
+        expect(await other.excludeOtherSubscriptionInvoice({ memberId: sam.id, seasonYear: past, invoiceId: hand }, officer)).toBe(both);
+        expect((await other.findOtherLiveInvoices(db, id)).size).toBe(0);
+      } finally {
+        await db.processedWebhookEvent.deleteMany({ where: { eventId: { contains: key } } });
+        await db.xeroInboundEvent.deleteMany({ where: { id: event.id } });
+      }
+    });
 });

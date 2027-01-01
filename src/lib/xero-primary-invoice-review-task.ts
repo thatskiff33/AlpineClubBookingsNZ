@@ -64,7 +64,8 @@ export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP"
  * An officer's task about something that stands in Xero, not a send that failed:
  * a FAILED, non-replayable `REVIEW` operation in one insert, for the reasons
  * above. One for its key, ever: an officer who resolved it has answered. One the
- * app closed (`closeStandingReviewTasks`) opens again. The caller holds the row the
+ * app closed (`closeStandingReviewTasks`) opens again. One still open has its words
+ * brought up to date, and nobody is told twice. The caller holds the row the
  * key names, so two writers cannot both find none. Returns whether an officer is
  * told now.
  */
@@ -72,20 +73,25 @@ export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, inpu
   code: string; correlationKey: string; localModel: string; localId: string; message: string; payload: Record<string, unknown>;
 }): Promise<boolean> {
   const task = { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: input.code, correlationKey: input.correlationKey };
-  const told = await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true, manuallyResolvedAt: true } });
+  const told = await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true, manuallyResolvedAt: true, lastErrorMessage: true } });
+  const lastErrorMessage = redactSensitiveText(input.message);
   const now = new Date();
   if (told) {
-    if (!told.manuallyResolvedAt) return false;
+    if (!told.manuallyResolvedAt) {
+      // Only its words: when it was raised, and where it sits in the list, stay as they were.
+      if (told.lastErrorMessage !== lastErrorMessage) await tx.xeroSyncOperation.updateMany({ where: { id: told.id, manuallyResolvedAt: null }, data: { lastErrorMessage } });
+      return false;
+    }
     const { count } = await tx.xeroSyncOperation.updateMany({
       where: { id: told.id, manuallyResolvedById: null, manuallyResolvedReason: { startsWith: APP_CLOSED_TASK_REASON_PREFIX } },
-      data: { manuallyResolvedAt: null, manuallyResolvedReason: null, lastErrorMessage: redactSensitiveText(input.message), completedAt: now },
+      data: { manuallyResolvedAt: null, manuallyResolvedReason: null, lastErrorMessage, completedAt: now },
     });
     return count > 0;
   }
   await tx.xeroSyncOperation.create({
     data: {
       ...task, direction: "OUTBOUND", localModel: input.localModel, localId: input.localId, status: "FAILED", replayable: false,
-      lastErrorCode: input.code, lastErrorMessage: redactSensitiveText(input.message), requestPayload: sanitizeForJson(input.payload),
+      lastErrorCode: input.code, lastErrorMessage, requestPayload: sanitizeForJson(input.payload),
       startedAt: now, completedAt: now,
     },
     select: { id: true },

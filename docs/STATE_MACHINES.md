@@ -3656,7 +3656,7 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
   (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
     -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
     -> own invoice voided -> active other link still stops a replacement bill for the member
-       (before it releases a void, the check looks once for a live invoice raised by hand on the member's contact, then releases and puts the row on it; a listing that fails releases nothing)
+       (before it releases a void, the check looks once for a live invoice raised by hand on the member's contact, then releases and puts the row on it in one transaction; a listing or a link that fails releases nothing)
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded

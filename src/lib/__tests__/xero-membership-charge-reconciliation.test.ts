@@ -617,6 +617,36 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
       expect(receiptMocks.record).toHaveBeenCalledOnce();
     });
 
+    it("asks Xero for everything, then releases the void and links the live one in one transaction, so nobody is billed between the two", async () => {
+      const seen: string[] = [];
+      let open = 0;
+      const inTransaction = mocks.transaction.getMockImplementation()!;
+      mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => {
+        open += 1;
+        seen.push("begin");
+        try { return await inTransaction(callback); } finally { open -= 1; seen.push("end"); }
+      });
+      mocks.getOnlineInvoice.mockImplementation(async () => { seen.push(`xero, ${open} open`); return { body: { onlineInvoices: [] } }; });
+      mocks.coverageFindFirst.mockResolvedValue({ id: "claim", chargeId: "charge-1" });
+      mocks.coverageUpdateMany.mockImplementation(async () => { seen.push("released"); return { count: 1 }; });
+      mocks.subscriptionUpsert.mockImplementation(async ({ update }: { update: object }) => { seen.push("linked"); return { id: "row", ...update }; });
+      receiptMocks.record.mockImplementationOnce(async () => { seen.push("payments out"); });
+      await checked(listed("own", VOIDED), listed("family"));
+      expect(seen).toEqual(["xero, 0 open", "payments out", "begin", "released", "linked", "end"]);
+      // One review of who may host whom, for where the row ended.
+      expect(mocks.enqueueHostingCoverage).toHaveBeenCalledOnce();
+      expect(mocks.completeOperation).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ responsePayload: expect.objectContaining({
+        released: expect.objectContaining({ matchedInvoiceId: "own", voided: true, coverageReleased: true, chargeVoidedId: "charge-1" }), matchedInvoiceId: "family" }) }));
+    });
+
+    it("fails the check when the link cannot be saved, in the release's own transaction", async () => {
+      mocks.subscriptionUpsert.mockRejectedValueOnce(new Error("the link failed"));
+      await expect(checked(listed("own", VOIDED), listed("family"))).rejects.toThrow("the link failed");
+      // The one transaction that rejected holds the release too, so both go back.
+      expect(mocks.transaction).toHaveBeenCalledOnce();
+      await expect(mocks.transaction.mock.results[0]!.value).rejects.toThrow("the link failed");
+    });
+
     it("links nothing where there is only somebody else's app invoice, one credited in full, or none", async () => {
       ownCharges = ["own", "anns"];
       for (const beside of [[listed("anns")], [listed("family", CREDITED)], []]) {

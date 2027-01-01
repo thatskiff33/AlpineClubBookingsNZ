@@ -14217,8 +14217,16 @@ invoice event, an officer's exclusion, a hand mark or unmark and the day's first
 refresh each finish their own transaction first. Xero is read with no transaction
 open. Under the locks every local fact is read again and judged against those
 readings; an invoice linked since is not among them, so it reads as not known and
-nothing changes. The check that releases a void lists the member's other invoices before
-it releases anything, so a listing that fails leaves the season held.
+nothing changes.
+
+**The release and the link are one transaction.** The check that releases a void asks
+Xero for everything first: the member's other invoices, then the public link of the one
+it found. `linkSeasonInvoice` then takes the covering charges, as the release alone does,
+releases the void (`releaseVoidUnderChargeRows`) and puts the row on that invoice. No key
+is added (`INV-LOCK-001`, `INV-LOCK-002`). So no billing confirm finds the season free
+beside a live invoice, whichever starts first, and a listing or a link that fails leaves
+the void holding the season. With no other invoice, `releaseVoidedSubscriptionInvoice`
+releases on its own, as before.
 
 Counterparts. A re-bill, a cancellation credit and an age-up credit of the same charge
 hold `lock(1)`, so one waits for the other: a clear that waited behind a re-bill finds
@@ -14231,4 +14239,5 @@ that second look, the season's look asks again: at the next refresh where that l
 the clear, else (a member's check, an event, an officer's action) at the next daily look.
 
 `subscription-void-cover.realdb.test.ts` races three looks at once, a credit landing
-behind a held `lock(1)`, a re-bill, and a hand mark, on real PostgreSQL.
+behind a held `lock(1)`, a re-bill, a hand mark, and a billing confirm against the
+release in both orders, on real PostgreSQL.

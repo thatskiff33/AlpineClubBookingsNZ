@@ -35,6 +35,24 @@ describe("the task about a family bill covered only in part", () => {
     expect(rows).toEqual([expect.objectContaining({ entityType: "REVIEW", status: "FAILED", replayable: false, localId: "c", lastErrorCode: "VOIDED_FAMILY_BILL_PART_COVERED", correlationKey: "voided-family-bill-part-covered:c" })]);
   });
 
+  it("says how many are left while it is open, and is neither raised again nor moved in the list", async () => {
+    await raisePartCoveredTask(tx, { ...bill, missing: 2 });
+    const raised = { ...rows[0]! };
+    expect(raised.lastErrorMessage).toContain("found none for 2 members who are");
+    vi.useFakeTimers({ now: new Date("2026-07-05T00:00:00.000Z"), toFake: ["Date"] });
+    try {
+      expect(await raisePartCoveredTask(tx, bill)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(rows).toEqual([{ ...raised, lastErrorMessage: expect.stringContaining("found none for 1 member who is still") }]);
+    // Nothing new to say, nothing written.
+    const updateMany = vi.spyOn(tx.xeroSyncOperation, "updateMany");
+    expect(await raisePartCoveredTask(tx, bill)).toBe(false);
+    expect(updateMany).not.toHaveBeenCalled();
+    updateMany.mockRestore();
+  });
+
   it("is closed by the app, only this bill's, says so, and opens again if the debt returns", async () => {
     await raisePartCoveredTask(tx, bill);
     await raisePartCoveredTask(tx, { ...bill, chargeId: "d" });
@@ -52,7 +70,9 @@ describe("the task about a family bill covered only in part", () => {
     const answer = { manuallyResolvedAt: new Date(0), manuallyResolvedById: "officer", manuallyResolvedReason: "Left as it is" };
     Object.assign(rows[0]!, answer);
     await closePartCoveredTasks(tx, ["c"], "it is no longer owed.");
-    expect(await raisePartCoveredTask(tx, bill)).toBe(false);
+    // Nor are its words changed, once it is answered.
+    expect(await raisePartCoveredTask(tx, { ...bill, missing: 2 })).toBe(false);
+    expect(rows[0]!.lastErrorMessage).toContain("found none for 1 member who is");
     // Even one who typed the app's own words.
     Object.assign(rows[0]!, { manuallyResolvedReason: "The app closed this task itself, I think" });
     expect(await raisePartCoveredTask(tx, bill)).toBe(false);

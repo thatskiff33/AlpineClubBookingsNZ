@@ -306,6 +306,9 @@ The $115 comes back at the next daily check, but Sam's row stays on the other in
 
 1. Go to **Admin → Finance → Xero Sync**, open **Contact Sync**, and under **Targeted
    force sync** choose **Membership status** and Sam. This works for the current season.
+   For a past season, open **Inbound Events** there instead, set **Category** to
+   **INVOICE** and press **Replay** on any event for that invoice (if none is listed,
+   change the invoice's reference in Xero, and the event Xero then sends does the same).
 2. Press **Refresh preview** here. If Sam is still under **Already invoiced** with that
    invoice, choose **Not a subscription for this season** beside it.
 

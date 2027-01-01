@@ -7,6 +7,7 @@
  * walks the incremental membership-invoice cursor.
  */
 
+import type { Prisma } from "@prisma/client";
 import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
@@ -676,24 +677,31 @@ async function readOnlineInvoiceUrl(
   }
 }
 
-/** Puts the season row on the invoice Xero shows, which outranks a mark by hand, and settles the journal with it. Returns the row's id. */
+/**
+ * Puts the season row on the invoice Xero shows, which outranks a mark by hand, and settles the journal with it.
+ * ALP-1396: where that invoice stands beside a void, `release` frees the season in the SAME transaction,
+ * so no billing confirm can find the season free with the invoice not yet on it.
+ */
 async function linkSeasonInvoice(
   { xero, tenantId }: XeroSession,
-  { memberId, year, rowId, onOwnCharge, clubDay, linked }: {
+  { memberId, year, rowId, onOwnCharge, clubDay, release, linked }: {
     memberId: string; year: number; rowId: string | null; clubDay: CalendarDate;
+    release: VoidRelease | null;
     /** The invoice is the row's own live charge's, so any other live one it was on is kept (`INV-MONEY-059`). */
     onOwnCharge: boolean;
     linked: { status: MembershipSubscriptionStatus; paidAt?: Date; xeroInvoiceId: string; xeroInvoiceNumber: string | null; xeroOnlineInvoiceUrl: string | null };
   },
-): Promise<string> {
+): Promise<{ rowId: string; released: VoidReleaseOutcome | null }> {
   const rowIds = rowId && onOwnCharge ? [rowId] : [];
   const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: linked.xeroInvoiceId });
   // #4519: resolved before the transaction (`INV-LOCK-004`).
   const journal = await resolveSubscriptionMoneyPostingContext();
-  const subscriptionRecord = await prisma.$transaction(async (tx) => {
+  const goneInvoiceIds = release ? await readGoneInvoiceIds(release) : [];
+  const saved = await prisma.$transaction(async (tx) => {
     // The charges before the row, as a mark by hand takes them, so whether a
     // hand-recorded payment stands here cannot change before it is cleared.
     const chargeIds = rowId ? await lockChargesCovering(tx, rowId) : [];
+    const released = release && await releaseVoidUnderChargeRows(tx, release, goneInvoiceIds);
     const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
     await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: linked.xeroInvoiceId, number: linked.xeroInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
     const row = await tx.memberSubscription.upsert({
@@ -717,10 +725,10 @@ async function linkSeasonInvoice(
       dateOnlyInstantOf(clubDay),
       { cause: "SYSTEM_CHANGE" },
     );
-    return row;
+    return { rowId: row.id, released };
   });
   await settleHostingCoverageAfterCommit({ limit: 50 });
-  return subscriptionRecord.id;
+  return saved;
 }
 
 /**
@@ -733,45 +741,38 @@ async function linkSeasonInvoice(
  * status, (b) mark the covering charge VOIDED, and (c) release its coverage claim
  * (bumping voidGeneration) so a fresh preview re-bills with a new idempotency key.
  */
-async function releaseMatchedVoid({ tenantId, invoice, memberId, year, existing, leftInvoiceId }: {
-  tenantId: string; invoice: Invoice; memberId: string; year: number; existing: { id: string; status: string } | null; leftInvoiceId: string | null;
-}) {
-  const matchedInvoiceId = invoice.invoiceID ?? null;
-  // #4519: the invoice's deleted payments come out of the journal first. Once
-  // the void is released the season can be billed again, and a bill that
-  // replaces one still holding a payment is not posted.
-  await recordSubscriptionInvoicePayments({ tenantId, invoice });
-  const release = await releaseVoidedSubscriptionInvoice({
-    subscriptionId: existing?.id ?? null,
-    memberId,
-    seasonYear: year,
-    voidedInvoiceId: matchedInvoiceId,
-    leftInvoiceId,
-  });
-  return {
-    matchedInvoiceId,
-    matchedInvoiceNumber: invoice.invoiceNumber ?? null,
-    previousStatus: existing?.status ?? null,
-    nextStatus: "NOT_INVOICED",
-    voided: true,
-    coverageReleased: release.coverageReleased,
-    chargeVoidedId: release.chargeVoidedId,
-  };
+interface VoidBeside {
+  voided: Invoice; existing: { id: string; status: string; xeroInvoiceId: string | null } | null;
+  release: VoidRelease;
+  /** The live invoice raised by hand beside it, which the row goes on as the void is released. */
+  standing: Invoice | null;
 }
 
+/** What the operation's record says of a released void. */
+const releasedVoidPayload = ({ voided, existing }: VoidBeside, { coverageReleased, chargeVoidedId }: VoidReleaseOutcome) => ({
+  matchedInvoiceId: voided.invoiceID ?? null,
+  matchedInvoiceNumber: voided.invoiceNumber ?? null,
+  previousStatus: existing?.status ?? null,
+  nextStatus: "NOT_INVOICED",
+  voided: true,
+  coverageReleased,
+  chargeVoidedId,
+});
+
 /**
- * Looks once for the live invoice raised by hand beside a matched void, then releases the void.
+ * Looks once for the live invoice raised by hand beside a matched void. Changes nothing.
  * ALP-1396: one raised before the void is on no later list of changes, so no refresh
  * would come back for it. A charge's own void was read alone (`candidates` null), so the
  * contact's invoices are listed for it: one more call to Xero, and none without a contact,
- * whose list would be the whole club's. It is listed BEFORE anything is released. If that
+ * whose list would be the whole club's. Everything is asked of Xero BEFORE the void is
+ * released, and the release saves with the invoice found (`linkSeasonInvoice`). If either
  * fails the check fails with the void still holding the season, so nobody can be billed
- * beside an invoice the app has not seen, and the refresh tries this member again.
+ * beside the other invoice, and the refresh tries this member again.
  */
-async function releaseVoidAndLookBeside(session: XeroSession, { voided, invoices, candidates, memberId, yearEndMonth, xeroContactId, existing, search }: {
+async function lookBesideVoid(session: XeroSession, { voided, invoices, candidates, memberId, yearEndMonth, xeroContactId, existing, search }: {
   voided: Invoice; invoices: Invoice[]; candidates: Invoice[] | null; memberId: string; yearEndMonth: number; xeroContactId: string | null;
-  existing: { id: string; status: string; xeroInvoiceId: string | null } | null; search: SeasonSearch;
-}) {
+  existing: VoidBeside["existing"]; search: SeasonSearch;
+}): Promise<VoidBeside> {
   const { year } = search;
   // Searched for and not found, or credited in full: the row leaves the invoice it names, as it does when nothing at all is found.
   const namedInvoiceId = existing?.xeroInvoiceId ?? null;
@@ -780,8 +781,10 @@ async function releaseVoidAndLookBeside(session: XeroSession, { voided, invoices
   const listed = candidates ?? (xeroContactId
     ? await seasonCandidates(await fetchCandidateInvoices(session, { memberId, year, yearEndMonth, immutableChargeInvoiceId: null, xeroContactId }), existing?.id) : []);
   const standing = await findHandMadeInvoice(withoutCreditedInFull(listed), voided, search);
-  const released = await releaseMatchedVoid({ tenantId: session.tenantId, invoice: voided, memberId, year, existing, leftInvoiceId: isLeft ? namedInvoiceId : null });
-  return { released, standing };
+  return {
+    voided, existing, standing: standing?.invoiceID ? standing : null,
+    release: { subscriptionId: existing?.id ?? null, memberId, seasonYear: year, voidedInvoiceId: voided.invoiceID ?? null, leftInvoiceId: isLeft ? namedInvoiceId : null },
+  };
 }
 
 /** What a check answers when a mark by hand landed first and was left alone. */
@@ -975,18 +978,21 @@ async function readMembershipStatus(
       return { status: "NOT_INVOICED" };
     }
 
-    let released: Awaited<ReturnType<typeof releaseMatchedVoid>> | null = null;
+    let beside: VoidBeside | null = null;
     if (isVoidedXeroInvoice(subscriptionInvoice)) {
-      const found = await releaseVoidAndLookBeside({ xero, tenantId }, {
+      beside = await lookBesideVoid({ xero, tenantId }, {
         voided: subscriptionInvoice, invoices, candidates: immutableChargeInvoiceId ? null : candidates, memberId, yearEndMonth, xeroContactId: member.xeroContactId, existing: existingSubscription, search,
       });
-      released = found.released;
-      const { standing } = found;
-      if (!standing) {
-        await completeXeroSyncOperation(operation, { responsePayload: { fetchedInvoices: invoices.length, ...released } });
+      if (!beside.standing) {
+        // #4519: the invoice's deleted payments come out of the journal first. Once
+        // the void is released the season can be billed again, and a bill that
+        // replaces one still holding a payment is not posted.
+        await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
+        const released = await releaseVoidedSubscriptionInvoice(beside.release);
+        await completeXeroSyncOperation(operation, { responsePayload: { fetchedInvoices: invoices.length, ...releasedVoidPayload(beside, released) } });
         return { status: "NOT_INVOICED" };
       }
-      subscriptionInvoice = standing;
+      subscriptionInvoice = beside.standing;
     }
     const matchedInvoiceId = subscriptionInvoice.invoiceID ?? null;
     const matchedInvoiceNumber = subscriptionInvoice.invoiceNumber ?? null;
@@ -1012,16 +1018,19 @@ async function readMembershipStatus(
     // identifier, nothing links, so the manual-payment write fence applies as
     // for the other non-linking writes.
     let subscriptionRecordId: string | null = null;
+    let released: VoidReleaseOutcome | null = null;
     if (matchedInvoiceId) {
+      // The voided invoice's deleted payments first, as above.
+      if (beside) await recordSubscriptionInvoicePayments({ tenantId, invoice: beside.voided });
       // ALP-1343 (`INV-MONEY-059`): a check that began before the invoice worker can save another invoice over the charge's own.
-      const onOwnCharge = Boolean((immutableChargeInvoiceId && !released) || (ownReference && ownReference === subscriptionInvoice.reference));
-      subscriptionRecordId = await linkSeasonInvoice({ xero, tenantId }, {
-        memberId, year, rowId: existingSubscription?.id ?? null, onOwnCharge, clubDay: clubTodayCalendarDate,
+      const onOwnCharge = Boolean((immutableChargeInvoiceId && !beside) || (ownReference && ownReference === subscriptionInvoice.reference));
+      ({ rowId: subscriptionRecordId, released } = await linkSeasonInvoice({ xero, tenantId }, {
+        memberId, year, rowId: existingSubscription?.id ?? null, onOwnCharge, clubDay: clubTodayCalendarDate, release: beside?.release ?? null,
         linked: {
           status: status.status, paidAt: status.paidAt,
           xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
         },
-      });
+      }));
     } else {
       const write = await writeXeroDerivedSubscriptionState({
         memberId,
@@ -1046,12 +1055,12 @@ async function readMembershipStatus(
 
     // R07 (#4519, `INV-MONEY-061`): the payments on the charge's own invoice, from
     // the full read above, never from the discovery list, whose rows can be partial.
-    if (immutableChargeInvoiceId && !released) await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
+    if (immutableChargeInvoiceId && !beside) await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
 
     await completeXeroSyncOperation(operation, {
       responsePayload: {
         fetchedInvoices: invoices.length,
-        ...(released ? { released } : {}),
+        ...(beside && released ? { released: releasedVoidPayload(beside, released) } : {}),
         matchedInvoiceId,
         matchedInvoiceNumber,
         previousStatus: existingSubscription?.status ?? null,
@@ -1117,14 +1126,7 @@ async function readMembershipStatus(
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
  * docs/guides/subscription-lockout.md. Exported for a realdb proof (#4110 F8).
  */
-export async function releaseVoidedSubscriptionInvoice(input: {
-  subscriptionId: string | null;
-  memberId: string;
-  seasonYear: number;
-  voidedInvoiceId: string | null;
-  /** ALP-1396: an invoice the row may still name that is no longer the member's: credited in full, or gone from their contact. The row leaves it; its link stays, as Xero can undo either. */
-  leftInvoiceId?: string | null;
-}): Promise<{ coverageReleased: boolean; chargeVoidedId: string | null }> {
+export async function releaseVoidedSubscriptionInvoice(input: VoidRelease): Promise<VoidReleaseOutcome> {
   // #3123 / INV-LOCK-004 — the club's day, resolved before the transaction
   // opens. The hosting fan-out inside takes a `Member` row lock and bounds its
   // candidate set on `checkOut >= today`; resolving the club's persisted
@@ -1135,89 +1137,100 @@ export async function releaseVoidedSubscriptionInvoice(input: {
   const clubTodayForFanout = dateOnlyInstantOf(
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
-  const now = new Date();
-  // Read before the transaction opens: a retired invoice never comes back.
-  const goneInvoiceIds = input.voidedInvoiceId
-    ? [input.voidedInvoiceId, ...await readRetiredOtherInvoiceIds(input.subscriptionId)]
-    : [];
+  const goneInvoiceIds = await readGoneInvoiceIds(input);
   const journal = await resolveSubscriptionMoneyPostingContext();
-  const outcome = await prisma.$transaction(async (tx) => {
+  const { rowCleared, ...outcome } = await prisma.$transaction(async (tx) => {
     // The charges first, as every other writer takes them: a family's marked cash
     // may have posted because this invoice was paid.
     const chargeIds = input.subscriptionId ? await lockChargesCovering(tx, input.subscriptionId) : [];
-    let coverageReleased = false;
-    let chargeVoidedId: string | null = null;
-    let qualificationChanged = false;
-
-    if (input.subscriptionId && input.voidedInvoiceId) {
-      const activeCoverage = await tx.membershipSubscriptionChargeCoverage.findFirst({
-        where: {
-          subscriptionId: input.subscriptionId,
-          releasedAt: null,
-          charge: { xeroInvoiceId: input.voidedInvoiceId },
-        },
-        select: { id: true, chargeId: true },
-      });
-      if (activeCoverage) {
-        const released = await tx.membershipSubscriptionChargeCoverage.updateMany({
-          where: { id: activeCoverage.id, releasedAt: null },
-          data: { releasedAt: now },
-        });
-        if (released.count > 0) {
-          coverageReleased = true;
-          chargeVoidedId = activeCoverage.chargeId;
-          await tx.membershipSubscriptionCharge.updateMany({
-            where: { id: activeCoverage.chargeId, status: { not: "VOIDED" } },
-            data: { status: "VOIDED", lastErrorCode: null, lastErrorMessage: null },
-          });
-          await tx.memberSubscription.update({
-            where: { id: input.subscriptionId },
-            data: { voidGeneration: { increment: 1 } },
-          });
-        }
-      }
+    const released = await releaseVoidUnderChargeRows(tx, input, goneInvoiceIds);
+    if (released.rowCleared) {
+      await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
+      await enqueueHostingCoverageReevaluationForMember(input.memberId, tx, clubTodayForFanout, { cause: "SYSTEM_CHANGE" });
     }
-
-    if (input.voidedInvoiceId) {
-      const subscriptionUpdate = await tx.memberSubscription.updateMany({
-        where: {
-          memberId: input.memberId,
-          seasonYear: input.seasonYear,
-          xeroInvoiceId: { in: [...goneInvoiceIds, ...(input.leftInvoiceId ? [input.leftInvoiceId] : [])] },
-        },
-        data: UNINVOICED_SEASON_ROW,
-      });
-      qualificationChanged = subscriptionUpdate.count > 0;
-      if (qualificationChanged) {
-        await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
-        await enqueueHostingCoverageReevaluationForMember(
-          input.memberId,
-          tx,
-          clubTodayForFanout,
-          { cause: "SYSTEM_CHANGE" },
-        );
-      }
-      await tx.xeroObjectLink.updateMany({
-        where: {
-          localModel: "MemberSubscription",
-          xeroObjectId: { in: goneInvoiceIds },
-          role: { in: ["SUBSCRIPTION_INVOICE", OTHER_SUBSCRIPTION_INVOICE_ROLE] },
-          active: true,
-          ...(input.subscriptionId ? { localId: input.subscriptionId } : {}),
-        },
-        data: { active: false },
-      });
-    }
-
-    return { coverageReleased, chargeVoidedId, qualificationChanged };
+    return released;
   });
-  if (outcome.qualificationChanged) {
-    await settleHostingCoverageAfterCommit({ limit: 50 });
+  if (rowCleared) await settleHostingCoverageAfterCommit({ limit: 50 });
+  return outcome;
+}
+
+interface VoidRelease {
+  subscriptionId: string | null;
+  memberId: string;
+  seasonYear: number;
+  voidedInvoiceId: string | null;
+  /** ALP-1396: an invoice the row may still name that is no longer the member's: credited in full, or gone from their contact. The row leaves it; its link stays, as Xero can undo either. */
+  leftInvoiceId?: string | null;
+}
+
+interface VoidReleaseOutcome { coverageReleased: boolean; chargeVoidedId: string | null }
+
+/** The invoices a release takes a row off. Read before its transaction opens: a retired invoice never comes back. */
+const readGoneInvoiceIds = async ({ voidedInvoiceId, subscriptionId }: VoidRelease): Promise<string[]> =>
+  (voidedInvoiceId ? [voidedInvoiceId, ...await readRetiredOtherInvoiceIds(subscriptionId)] : []);
+
+/**
+ * The release itself, in its caller's transaction. The caller holds the charges covering
+ * the row, and afterwards settles hand-recorded cash and queues the hosting review once,
+ * for the state the row ends in.
+ */
+async function releaseVoidUnderChargeRows(tx: Prisma.TransactionClient, input: VoidRelease, goneInvoiceIds: readonly string[]): Promise<VoidReleaseOutcome & { rowCleared: boolean }> {
+  let coverageReleased = false;
+  let chargeVoidedId: string | null = null;
+  let rowCleared = false;
+
+  if (input.subscriptionId && input.voidedInvoiceId) {
+    const activeCoverage = await tx.membershipSubscriptionChargeCoverage.findFirst({
+      where: {
+        subscriptionId: input.subscriptionId,
+        releasedAt: null,
+        charge: { xeroInvoiceId: input.voidedInvoiceId },
+      },
+      select: { id: true, chargeId: true },
+    });
+    if (activeCoverage) {
+      const released = await tx.membershipSubscriptionChargeCoverage.updateMany({
+        where: { id: activeCoverage.id, releasedAt: null },
+        data: { releasedAt: new Date() },
+      });
+      if (released.count > 0) {
+        coverageReleased = true;
+        chargeVoidedId = activeCoverage.chargeId;
+        await tx.membershipSubscriptionCharge.updateMany({
+          where: { id: activeCoverage.chargeId, status: { not: "VOIDED" } },
+          data: { status: "VOIDED", lastErrorCode: null, lastErrorMessage: null },
+        });
+        await tx.memberSubscription.update({
+          where: { id: input.subscriptionId },
+          data: { voidGeneration: { increment: 1 } },
+        });
+      }
+    }
   }
-  return {
-    coverageReleased: outcome.coverageReleased,
-    chargeVoidedId: outcome.chargeVoidedId,
-  };
+
+  if (input.voidedInvoiceId) {
+    const subscriptionUpdate = await tx.memberSubscription.updateMany({
+      where: {
+        memberId: input.memberId,
+        seasonYear: input.seasonYear,
+        xeroInvoiceId: { in: [...goneInvoiceIds, ...(input.leftInvoiceId ? [input.leftInvoiceId] : [])] },
+      },
+      data: UNINVOICED_SEASON_ROW,
+    });
+    rowCleared = subscriptionUpdate.count > 0;
+    await tx.xeroObjectLink.updateMany({
+      where: {
+        localModel: "MemberSubscription",
+        xeroObjectId: { in: goneInvoiceIds },
+        role: { in: ["SUBSCRIPTION_INVOICE", OTHER_SUBSCRIPTION_INVOICE_ROLE] },
+        active: true,
+        ...(input.subscriptionId ? { localId: input.subscriptionId } : {}),
+      },
+      data: { active: false },
+    });
+  }
+
+  return { coverageReleased, chargeVoidedId, rowCleared };
 }
 
 /**
