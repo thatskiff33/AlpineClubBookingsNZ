@@ -149,12 +149,13 @@ describe("what a Retry closes on", () => {
   });
 
   it("MUTATION: a payment of the same cents alone is unproven, and finance is asked", async () => {
-    mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank" })));
+    // Xero types this field as text and sends it as a Date (`xero-provider-dates.ts`).
+    mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank", date: new Date("2026-06-29T00:00:00.000Z") })));
     const found = await findRepairPayment(operation, repair);
-    expect(found).toMatchObject({ paymentId: "xpay_bank", amountCents: CENTS, unproven: true, extraLinks: [{ xeroObjectId: "xpay_bank", createOnly: true }] });
+    expect(found).toMatchObject({ paymentId: "xpay_bank", amountCents: CENTS, unproven: true, date: "2026-06-29", extraLinks: [{ xeroObjectId: "xpay_bank", createOnly: true }] });
     expect(found).not.toHaveProperty("reference");
     await closingOnRepairPayment("pay_1", "inv_1", found!, "officer");
-    expect(mocks.raiseTask).toHaveBeenCalledExactlyOnceWith({ kind: "UNPROVEN_CARD_PAYMENT", bookingId: "book_1", xeroInvoiceId: "inv_1", gapCents: CENTS, xeroPaymentId: "xpay_bank", figures: { xeroPaymentId: "xpay_bank" }, createdByMemberId: "officer" });
+    expect(mocks.raiseTask).toHaveBeenCalledExactlyOnceWith({ kind: "UNPROVEN_CARD_PAYMENT", bookingId: "book_1", xeroInvoiceId: "inv_1", gapCents: CENTS, xeroPaymentId: "xpay_bank", xeroPaymentDate: "2026-06-29", figures: { xeroPaymentId: "xpay_bank" }, createdByMemberId: "officer" });
   });
 
   it.each([

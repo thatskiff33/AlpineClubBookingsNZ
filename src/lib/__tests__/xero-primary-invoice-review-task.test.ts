@@ -15,6 +15,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { getClubFormat } from "@/lib/club-format-settings";
+import { parseCalendarDate } from "@/lib/club-time";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
@@ -264,6 +265,14 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       expect(say(over)).not.toContain("The app cannot send");
     }
     for (const over of [{}, { anotherInvoiceForChange: true }, { keptInvoiceBillsChange: true }]) expect(say(over)).toContain(first);
+  });
+
+  it("MUTATION ALP-1312: names the date of the payment a Retry closed on, so two of one amount are told apart, and the redactor leaves it", () => {
+    const task = { kind: "UNPROVEN_CARD_PAYMENT" as const, bookingId: "abcdefgh-1", gapCents: 10_000 };
+    const dated = primaryInvoiceReviewMessage({ ...task, xeroPaymentDate: parseCalendarDate("2026-06-29") }, CLUB_FORMAT_TEST);
+    expect(dated).toContain("already held a payment of $100.00 dated 29 Jun 2026, and the app cannot prove");
+    expect(redactSensitiveText(dated)).toBe(dated);
+    expect(primaryInvoiceReviewMessage(task, CLUB_FORMAT_TEST)).toContain("already held a payment of $100.00, and the app cannot prove");
   });
 
   it.each([

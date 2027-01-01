@@ -50,6 +50,7 @@
 import { PaymentSource, Prisma } from "@prisma/client";
 
 import type { ClubFormat } from "@/lib/club-format";
+import { formatClubDate, type CalendarDate } from "@/lib/club-time";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
@@ -166,6 +167,8 @@ interface PrimaryInvoiceReviewWording {
   cardPaymentWrite?: CardPaymentWrite;
   /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
   notCountedAsCardMoney?: boolean;
+  /** An UNPROVEN_CARD_PAYMENT task's (ALP-1312): that payment's date in Xero, which tells it from another of the same amount. Left out where Xero gave none. */
+  xeroPaymentDate?: CalendarDate;
 }
 
 /**
@@ -200,7 +203,7 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. The ${amount} may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "UNPROVEN_CARD_PAYMENT") {
-    return `Please check a payment on the primary Xero invoice of ${reference}. The booking's card payment of ${amount} had not been recorded there. When an officer pressed Retry, the invoice already held a payment of ${amount}, and the app cannot prove that it is this card payment. The app took it as the card payment, closed the invoice's own operation and recorded no other. It may be the card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer or another card payment, this card payment is missing from Xero: record ${amount} from the Stripe account on the invoice by hand. If the invoice has no room for it, the member has paid too much: refund the extra or keep it as the member's credit. Then choose Resolve (fixed in Xero).`;
+    return `Please check a payment on the primary Xero invoice of ${reference}. The booking's card payment of ${amount} had not been recorded there. When an officer pressed Retry, the invoice already held a payment of ${amount}${input.xeroPaymentDate ? ` dated ${formatClubDate(input.xeroPaymentDate, format)}` : ""}, and the app cannot prove that it is this card payment. The app took it as the card payment, closed the invoice's own operation and recorded no other. It may be the card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer or another card payment, this card payment is missing from Xero: record ${amount} from the Stripe account on the invoice by hand. If the invoice has no room for it, the member has paid too much: refund the extra or keep it as the member's credit. Then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "REFUND_NOTE_REFUSED") {
     return `The booking of ${reference} was cancelled, and its primary Xero invoice carries the whole card payment, ${amount} of which was refunded. The app did not queue that refund's credit note: a refund note on this payment was settled by hand, and the app cannot tell what it covers. Check in Xero whether a credit note for the ${amount} is there. If not, raise it against the invoice and record its refund from the Stripe account. Then choose Resolve (fixed in Xero).`;

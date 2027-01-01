@@ -25,6 +25,8 @@ import { readXeroInvoice } from "@/lib/xero-invoice-balance";
 import { CARD_PAYMENT_NOT_CHECKED_MESSAGE, CardPaymentNotConfirmedError, cardPaymentGone, cardPaymentNotChecked } from "@/lib/xero-card-payment-not-confirmed";
 import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
+import type { CalendarDate } from "@/lib/club-time";
+import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
 import { CREDIT_RELEASE_PAYMENT_LOCAL_MODEL, CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
@@ -82,8 +84,8 @@ export function repairFailureFields(error: unknown, mayBeInXero: boolean, stored
 
 const stoppedRetry = (failure: { lastErrorMessage: string }) => ` The last Retry stopped here: ${failure.lastErrorMessage}`;
 
-/** `unproven`: of the card payment's cents, and nothing shows the app sent it as that ({@link closingOnRepairPayment}). */
-type RepairPayment = { paymentId: string; amountCents: number; reference?: string; unproven?: boolean; extraLinks?: LinkedInvoice["extraLinks"] };
+/** `unproven`: of the card payment's cents, and nothing shows the app sent it as that ({@link closingOnRepairPayment}); `date` is then its date in Xero. */
+type RepairPayment = { paymentId: string; amountCents: number; reference?: string; unproven?: boolean; date?: CalendarDate; extraLinks?: LinkedInvoice["extraLinks"] };
 type LiveXeroPayment = XeroPayment & { paymentID: string };
 
 /** The payments that count on an invoice, read from Xero now: one call, outside any transaction. */
@@ -151,7 +153,7 @@ export function confirmRepairPayment(localModel: string | null, repair: { invoic
 
 /** What a Retry that closed on an unproven payment says. */
 export const UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE =
-  "The invoice in Xero already holds a payment of this amount, so the app recorded no other and closed the operation. It could not prove that it is this card payment: a review operation in Xero Operations asks someone to check.";
+  "The invoice in Xero already holds a payment of this amount, so the app recorded no other and closed the operation. It could not prove that it is this card payment: the review operation for it in Xero Operations says what to check.";
 
 /**
  * ALP-1312: before a Retry closes on a payment already in Xero, asks finance to
@@ -162,7 +164,7 @@ export const UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE =
 export async function closingOnRepairPayment(localPaymentId: string, xeroInvoiceId: string, recorded: RepairPayment, createdByMemberId?: string): Promise<string> {
   if (!recorded.unproven) return "The payment was already recorded in Xero; closed the operation without paying again.";
   const { bookingId } = await prisma.payment.findUniqueOrThrow({ where: { id: localPaymentId }, select: { bookingId: true } });
-  await raisePrimaryInvoiceReviewTask({ kind: "UNPROVEN_CARD_PAYMENT", bookingId, xeroInvoiceId, gapCents: recorded.amountCents, xeroPaymentId: recorded.paymentId, figures: { xeroPaymentId: recorded.paymentId }, createdByMemberId });
+  await raisePrimaryInvoiceReviewTask({ kind: "UNPROVEN_CARD_PAYMENT", bookingId, xeroInvoiceId, gapCents: recorded.amountCents, xeroPaymentId: recorded.paymentId, xeroPaymentDate: recorded.date, figures: { xeroPaymentId: recorded.paymentId }, createdByMemberId });
   return UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE;
 }
 
@@ -228,7 +230,7 @@ async function findCardPaymentInXero(
   const extraLinks = recoveredPrimaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match);
   const proven = ours && (sentByRepair.includes(ours.paymentID) || !(await mayBeAnotherWriters(captures.map(({ id }) => id), invoiceId, ours, amountCents)));
   // An unproven one names no reference: no receipt is kept of it as this card payment's.
-  return { paymentId: match.paymentID, amountCents, extraLinks, ...(proven ? { reference: match.reference ?? repair.reference } : { unproven: true }) };
+  return { paymentId: match.paymentID, amountCents, extraLinks, ...(proven ? { reference: match.reference ?? repair.reference } : { unproven: true, date: xeroCalendarDate(match.date) ?? undefined }) };
 }
 
 /**
