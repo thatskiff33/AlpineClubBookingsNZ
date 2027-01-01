@@ -580,9 +580,8 @@ const withoutCreditedInFull = (invoices: Invoice[]) => invoices.filter((invoice)
 /**
  * The season invoice among a contact's invoices, for a row no live charge bills. ALP-1396:
  * a voided one, or one the app raised for somebody else, must not hide the live one raised
- * by hand beside it. One credited in full is never preferred: Xero shows it PAID and nobody
- * paid it. Beside a voided bill, listed or (ALP-1445) known only to the app, it is not
- * considered at all. With nothing to prefer, the pick is as it always was.
+ * by hand beside it. One credited in full, PAID in Xero though nobody paid it, is never
+ * preferred, and beside a voided bill, listed or (ALP-1445) known only to the app, never picked.
  */
 async function findSeasonInvoice(candidates: Invoice[], row: { id: string; xeroInvoiceId: string | null } | null, search: SeasonSearch): Promise<Invoice | null> {
   const uncredited = withoutCreditedInFull(candidates);
