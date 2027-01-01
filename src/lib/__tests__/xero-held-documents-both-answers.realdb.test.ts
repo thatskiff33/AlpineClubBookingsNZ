@@ -1,7 +1,7 @@
 /**
  * Real-PostgreSQL proof of `INV-INT-058` over EVERY held kind (ALP-1198): a
- * create Xero never answered, followed to its end for both answers an officer
- * can give. Each row of the table proves, whichever it was:
+ * create that got no clear answer, whichever way it ended (`UNCLEAR_ENDINGS`,
+ * ALP-1270), followed to its end for both answers an officer can give. Each row of the table proves, whichever it was:
  *
  * - nothing the app queues by itself sends the document again while it is held;
  * - the words on the failed row name an exit the app then allows;
@@ -16,8 +16,8 @@
  * then takes the one that is there.
  *
  * REAL: the enqueues, both workers, the officer's Retry and the Resolve route.
- * FAKED: Xero itself (`XeroFake`), whose answer to one write is lost at the app's
- * time limit, and which then forgets its idempotency keys.
+ * FAKED: Xero itself (`XeroFake`), whose answer to one write is lost, and which
+ * then forgets its idempotency keys.
  *
  * Ordinary Vitest runs skip the whole file. It owns its `race-1198k-` rows.
  */
@@ -25,8 +25,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { XeroSyncOperation } from "@prisma/client";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
-import type { LostAnswer } from "./support/unanswered-xero-session";
+import { UNCLEAR_ENDINGS, type LostAnswer } from "./support/unanswered-xero-session";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
+import { memberBilling } from "./support/unanswered-member-billing";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
@@ -59,6 +60,8 @@ interface HeldKind {
   inXero?(): void;
   /** Its Retry is refused, so when it is not there they raise it in Xero by hand, then resolve with its number. */
   missing?(): void;
+  /** What differs where the worker died instead: its row can be left saying more, or less, than one that failed. */
+  workerDied?: Partial<Pick<HeldKind, "says" | "found">>;
   /** Resolve would strand it, so it is refused and leaves no mark. */
   resolveRefused?: RegExp;
   /** The app's own record once it is settled. */
@@ -68,22 +71,7 @@ interface HeldKind {
 }
 
 const DAY = new Date("2026-06-01T00:00:00.000Z");
-const YEAR_END = new Date("2027-03-31T00:00:00.000Z");
-
-/** The member's contact in Xero, linked, as it is once any invoice of theirs is raised. */
-async function linkedContact(): Promise<string> {
-  const contact = h.fake.createContact("contact", "Una Swered").contactID;
-  await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
-  return contact;
-}
-
-/** An issued subscription invoice the member owes. */
-async function subscriptionInvoice(cents: number): Promise<{ subscriptionId: string; invoiceId: string }> {
-  const invoiceId = h.fake.createInvoice("subscription", await linkedContact(), cents).invoiceID;
-  const subscriptionId = `${P}-subscription`;
-  await h.prisma.memberSubscription.create({ data: { id: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, status: "UNPAID", xeroInvoiceId: invoiceId, xeroInvoiceNumber: `INV-${P}` } });
-  return { subscriptionId, invoiceId };
-}
+const { linkedContact, subscriptionInvoice, confirmedCharge, queueSubscriptionInvoice, ageUpCredit, queueAgeUpCredit, ageUpCreditOnInvoice } = memberBilling(P, () => h);
 
 /** A paid booking whose 200 dollar invoice is in Xero. */
 async function invoicedBooking(source: "STRIPE" | "INTERNET_BANKING" = "INTERNET_BANKING") {
@@ -103,60 +91,9 @@ const credit = (cents: number, data: { type: "CANCELLATION_REFUND" | "BOOKING_MO
 const creditIsBackedByItsNote = async () =>
   expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes.at(-1)!.creditNoteID);
 
-async function ageUpCredit() {
-  const { subscriptionId, invoiceId } = await subscriptionInvoice(12_000);
-  const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
-  await h.prisma.membershipSubscriptionCharge.create({
-    data: {
-      id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "EMAILED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
-      annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END,
-      recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30, invoiceReference: `${P}-charge`, xeroInvoiceId: invoiceId,
-    },
-  });
-  await h.prisma.memberSubscriptionAgeUpAdjustment.create({
-    data: {
-      id: `${P}-adjustment`, memberSubscriptionId: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, ageUpDate: DAY, kind: "CREDIT", fromAgeTier: "YOUTH", toAgeTier: "ADULT",
-      coveredMonths: 10, fromAnnualCents: 9_000, toAnnualCents: 6_000, amountCents: 2_500, description: "Moved to a cheaper age group", seasonChargeId: `${P}-charge`,
-    },
-  });
-}
-const adjustmentId = `${P}-adjustment`;
-/** As the billing confirm queues it. */
-async function queueAgeUpCredit() {
-  const { startXeroSyncOperation } = await import("@/lib/xero-sync");
-  const { buildAgeUpCreditPayload } = await import("@/lib/age-up-credit-payload");
-  const { ageUpCreditIdempotencyKey } = await import("@/lib/subscription-age-up-billing");
-  const key = ageUpCreditIdempotencyKey(adjustmentId);
-  return startXeroSyncOperation({
-    direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "MemberSubscriptionAgeUpAdjustment", localId: adjustmentId, status: "PENDING",
-    idempotencyKey: key, correlationKey: key, requestPayload: buildAgeUpCreditPayload(adjustmentId),
-  });
-}
-/** The season invoice is reduced once, and the credit is finished. */
-const ageUpCreditOnInvoice = async () => {
-  expect([h.noteCents(), h.allocationCents()]).toEqual([[2_500], [2_500]]);
-  expect(await h.prisma.memberSubscriptionAgeUpAdjustment.findUniqueOrThrow({ where: { id: adjustmentId } })).toMatchObject({ status: "CREDITED_ON_INVOICE", xeroCreditNoteId: h.fake.snapshot().creditNotes[0]!.creditNoteID });
-};
-
 async function cancellationRequest() {
   await h.prisma.membershipCancellationRequest.create({ data: { id: `${P}-request`, requestedByMemberId: h.MEMBER, participants: { create: { id: `${P}-participant`, memberId: h.MEMBER } } } });
 }
-/** The season's 120 dollar charge, confirmed and not invoiced yet. */
-async function confirmedCharge() {
-  await linkedContact();
-  const subscriptionId = `${P}-subscription`;
-  await h.prisma.memberSubscription.create({ data: { id: subscriptionId, memberId: h.MEMBER, seasonYear: 2026, status: "NOT_INVOICED" } });
-  const type = await h.prisma.membershipType.findFirstOrThrow({ where: { key: "FULL" } });
-  await h.prisma.membershipSubscriptionCharge.create({
-    data: {
-      id: `${P}-charge`, idempotencyKey: `${P}-charge`, seasonYear: 2026, source: "ANNUAL_BATCH", status: "QUEUED", membershipTypeId: type.id, membershipTypeKey: type.key, membershipTypeName: type.name, billingBasis: "PER_MEMBER", prorationRule: "NONE",
-      annualAmountCents: 12_000, chargedAmountCents: 12_000, coveredMonths: 12, decisionDate: DAY, coverageStart: DAY, coverageEnd: YEAR_END, recipientMemberId: h.MEMBER, recipientName: "Una Swered", recipientEmail: `${h.MEMBER}@example.invalid`, dueDays: 30,
-      invoiceReference: `${P}-charge`, xeroAccountCode: "203", coverage: { create: { subscriptionId, memberId: h.MEMBER, memberName: "Una Swered" } },
-    },
-  });
-}
-const queueSubscriptionInvoice = async () => (await import("@/lib/xero-subscription-invoices")).enqueueMembershipSubscriptionChargeOperation(`${P}-charge`);
-
 const queueMembershipCancellation = () =>
   h.outbox.enqueueXeroMembershipCancellationCreditNoteOperation({ subscriptionId: `${P}-subscription`, requestId: `${P}-request`, participantId: `${P}-participant` });
 
@@ -306,6 +243,8 @@ const HELD: HeldKind[] = [
     },
     queue: () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null }),
     lost: "createPayment", documents: () => h.paymentCents(), cents: 20_000, says: /already in Xero.*Check the invoice.*Resolve.*Retry/, found: "resolve",
+    // The invoice's id was already on the row: whatever run comes next links it, and looks on it for the payment.
+    workerDied: { says: /^The app already has the number of this booking's invoice.*Press Retry in background/, found: "retry" },
     recorded: async () => { expect(h.invoiceCents()).toEqual([20_000]); await bookingInvoiceOnRecord(); }, after: priceRises,
   },
   {
@@ -450,6 +389,8 @@ const HELD: HeldKind[] = [
     seed: async () => { await subscriptionInvoice(12_000); await cancellationRequest(); },
     queue: queueMembershipCancellation,
     lost: "createCreditNoteAllocation", documents: () => h.allocationCents(), cents: 12_000, says: /The app looks in Xero first/, found: "retry",
+    // The job's own row failed with it, and speaks of the credit note, which is there either way.
+    workerDied: { says: CHECK_THEN_RESOLVE, found: "resolve" },
   },
   {
     name: "an age-group change's credit note",
@@ -481,17 +422,18 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
 (RUN ? describe : describe.skip)("every held document, settled for both answers - real PostgreSQL (ALP-1198)", { timeout: 90_000 }, () => {
   h = unansweredCreatesHarness(P, RACE_DB_URL);
 
-  const cases = HELD.flatMap((kind) => (["made", "never-arrived"] as const).map((answer) => ({ kind, name: kind.name, answer })));
-  it.each(cases)("$name, $answer: one document, the right amount, nothing waiting", async ({ kind, answer }) => {
+  const cases = HELD.flatMap((kind) => UNCLEAR_ENDINGS.flatMap((ending) => (["made", "never-arrived"] as const).map((answer) => ({ kind, name: kind.name, ending, answer }))));
+  it.each(cases)("$name, $ending, $answer: one document, the right amount, nothing waiting", async ({ kind: anyEnding, ending, answer }) => {
+    const kind = ending === "dead worker" ? { ...anyEnding, ...anyEnding.workerDied } : anyEnding;
     await kind.seed();
-    h.xero.loseNext(kind.lost, answer);
+    h.xero.loseNext(kind.lost, answer, 0, ending);
     await kind.queue();
-    await h.runWorkers();
-    expect(h.xero.allLost(), "the cut never ran").toBe(true);
+    await h.runInto(ending);
     const held = answer === "made" ? [kind.cents] : [];
     expect(kind.documents()).toEqual(held);
     const row = await h.unansweredRow();
-    expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(1);
+    // Nobody is told of a dead worker's: the officer who reset it is looking at it.
+    expect(await h.toldOf(), "the officers are told once, the first time").toHaveLength(ending === "dead worker" ? 0 : 1);
 
     // A kind that looks in Xero first is found by any copy of it, so what the member did there comes before that.
     if (answer === "made" && kind.found === "retry") kind.inXero?.();
@@ -518,6 +460,10 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     } else if (["FAILED", "PARTIAL"].includes((await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id } })).status)) {
       await h.retry(row.id);
     }
+    const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
+    // A dead worker leaves the job's row and its step's failed both, so the officer retries the step too: it looks in Xero first.
+    const step = ending === "dead worker" ? await firstUnsettledUnansweredCreate(h.ours(), h.prisma) : null;
+    if (step) await h.retry(step.id);
     expect(kind.documents()).toEqual([kind.cents]);
     await kind.recorded?.(answer);
 
@@ -529,7 +475,6 @@ async function nextStep(row: XeroSyncOperation): Promise<string> {
     expect(kind.documents()).toEqual([kind.cents]);
     await kind.recorded?.(answer);
     await h.nothingWaiting();
-    const { firstUnsettledUnansweredCreate } = await import("@/lib/xero-unanswered-write");
     expect(await firstUnsettledUnansweredCreate(h.ours(), h.prisma)).toBeNull();
 
     await kind.after?.(answer);

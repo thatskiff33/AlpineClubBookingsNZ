@@ -75,8 +75,8 @@ export async function alertUnansweredXeroWrite(operation: XeroSyncOperation): Pr
       errorType: XERO_WRITE_UNANSWERED_ERROR_CODE,
       operation: `${document.operationType} ${document.entityType} for ${document.localModel ?? "record"} ${document.localId ?? "unknown"} (outbox operation ${document.id})`,
       errorMessage: madeFirst
-        ? `Xero made ${noun} ${document.xeroObjectNumber ?? document.xeroObjectId ?? ""} but did not answer the payment or allocation the app sent after it, so that may already be there too. Check it in Xero before anything is sent again: find this operation on the Xero operations screen and follow the steps on it.`
-        : `Xero did not answer in time when the app sent this ${noun}, so it may or may not be there. Check it in Xero before anything is sent again: find this operation on the Xero operations screen and follow the steps on it.`,
+        ? `Xero made ${noun} ${document.xeroObjectNumber ?? document.xeroObjectId ?? ""} but gave no clear answer to the payment or allocation the app sent after it, so that may already be there too. Check it in Xero before anything is sent again: find this operation on the Xero operations screen and follow the steps on it.`
+        : `Xero gave no clear answer when the app sent this ${noun}, so it may or may not be there. Check it in Xero before anything is sent again: find this operation on the Xero operations screen and follow the steps on it.`,
       timestamp: new Date().toISOString(),
     },
   });

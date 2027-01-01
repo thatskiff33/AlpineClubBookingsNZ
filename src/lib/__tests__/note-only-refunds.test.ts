@@ -15,7 +15,7 @@ import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-li
 import { namesNoHandBack, readNoteOnlyRefunds } from "@/lib/xero-inbound/note-only-refunds";
 
 type Link = { xeroObjectId: string; metadata: Record<string, unknown>; active: boolean; createdAt: Date };
-type Row = { id: string; xeroObjectId: string | null; requestPayload: Record<string, unknown>; responsePayload: unknown; correlationKey: string | null; idempotencyKey: string | null; manuallyResolvedAt: Date | null; xeroObjectNumber: string | null; localModel: string; localId: string; queueType: string; status: string };
+type Row = { id: string; createdAt: Date; xeroObjectId: string | null; requestPayload: Record<string, unknown>; responsePayload: unknown; correlationKey: string | null; idempotencyKey: string | null; manuallyResolvedAt: Date | null; xeroObjectNumber: string | null; localModel: string; localId: string; queueType: string; status: string };
 
 let links: Link[];
 let editLinks: Link[];
@@ -27,7 +27,7 @@ let cardRefunds: number;
 const NOTED_AT = new Date("2026-05-01T00:00:00.000Z");
 const link = (id: string, metadata: Record<string, unknown> = {}, active = true): Link => ({ xeroObjectId: id, metadata: { amountCents: 12_000, status: "AUTHORISED", ...metadata }, active, createdAt: NOTED_AT });
 const row = (id: string, noteId: string | null, requestPayload: Record<string, unknown> = {}, rest: Partial<Row> = {}): Row => ({
-  id, xeroObjectId: noteId, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", refundAmountCents: 12_000, ...requestPayload }, responsePayload: null, correlationKey: null, idempotencyKey: null,
+  id, createdAt: new Date("2026-04-01T00:00:00.000Z"), xeroObjectId: noteId, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", refundAmountCents: 12_000, ...requestPayload }, responsePayload: null, correlationKey: null, idempotencyKey: null,
   manuallyResolvedAt: null, xeroObjectNumber: null, localModel: "Payment", localId: "payment-1", queueType: "REFUND_CREDIT_NOTE", status: "SUCCEEDED", ...rest,
 });
 const handBack = (id: string, status = "COMPLETED", createdAt = new Date("2026-04-01T00:00:00.000Z")) => ({ id, kind: "CANCELLED_BOOKING_HAND_BACK", status, occurrenceKey: null as string | null, amountCents: 8_000, createdAt });

@@ -81,6 +81,14 @@ reject, request decline, hold release), never a member self-cancel: the
 member-facing cancel doors read `MEMBER_CANCELLABLE_BOOKING_STATUSES`, which
 excludes it (`INV-MOD-057`, #3497).
 
+### Joining a group with a child's night and no adult (`INV-HOST-060`)
+
+A join whose own party leaves a child a night with no adult is created
+`AWAITING_REVIEW`, whether the joiner signed in or confirmed from an emailed link, in
+place of `PAYMENT_PENDING` or `PENDING`. It holds its beds, has no payment link and is on
+no organiser bill. An officer's approval, always with a written reason while nights are
+listed, moves it to `PAYMENT_PENDING` (a free one is booked); a rejection cancels it.
+
 ### Minimum-stay exception foundation (#2363)
 
 A minimum-stay violation causes **no booking-state transition** in this release.
@@ -380,7 +388,8 @@ no saved card: its beds are already held, and the override would release them
 (ALP-1255). Before the hold deadline's charge, free confirm, payment link or longer hold, the
 job asks whether each child's night has an adult (`INV-HOST-058`). If not, it opens a
 review and the booking stays `PENDING` with its deadline as it was; once an officer
-approves, the next run carries on. A gap never ends the hold, but an ordinary one
+approves, the next run carries on. A group joiner's own payment link asks it as well, and
+opens the same review in place of a payment (`INV-HOST-060`). A gap never ends the hold, but an ordinary one
 keeps no beds while it waits, so a full lodge still can. The override asks the
 officer for a reason instead, on all three of its branches, each under both locks.
 Otherwise the override
@@ -633,7 +642,9 @@ persists `GroupBooking.CANCELLED` first under the settlement lock as its durable
 settlement fence, then performs provider work outside the transaction; a third
 reaper phase therefore re-drives any ORGANISER_PAYS group under a `CANCELLED`
 organiser booking that still has active organiser-settled children after the
-short grace (regardless of the already-fenced group status). The re-drive is
+short grace (regardless of the already-fenced group status). This includes
+`AWAITING_REVIEW`: cancellation releases the beds, ends the wait without an
+officer decision (`INV-MOD-057`) and emails the joiner. The re-drive is
 idempotent because the first run persists the per-child refund plan
 (`{childId: cents}`) on the settlement **before** the Stripe refund and
 **before** the settlement flips to `REFUNDED`/`PARTIALLY_REFUNDED`: a re-drive
@@ -1482,8 +1493,10 @@ that the move fulfils (date-only request whose named dates equal the applied
 values).
 
 **Persisted capacity override (#1771).** Every over-capacity admission stamps
-`Booking.capacityOverriddenAt` + `capacityOverriddenByMemberId` (immutable, set
-only when the override fires, never cleared on cancel). The payment-time and
+`Booking.capacityOverriddenAt` + `capacityOverriddenByMemberId`. A later edit
+keeps, renews or clears it by
+[what it did about the beds](CAPACITY_MODEL.md#persisted-capacity-override-1771);
+a cancel never clears it. The payment-time and
 settlement capacity re-checks — `markBookingPaymentSucceeded`, payment links,
 `cron-confirm-pending`, `charge-saved-method`, `switch-to-internet-banking`, the
 Internet Banking invoice-paid reconcile, and group settlement — ask
@@ -4014,6 +4027,7 @@ WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole onc
 AWAITING_REVIEW from a live waitlist stay, approve -> PAYMENT_PENDING for the nights left, at the price accepted for them
 AWAITING_REVIEW from a live waitlist stay, approve, nothing left to pay -> PAID, or unchanged and refused (409) when there is no bed
 AWAITING_REVIEW from a live waitlist stay, finished, or already invoiced or paid when its price would fall -> unchanged, approval refused (409)
+PENDING or PAYMENT_PENDING from a live waitlist stay, its review opened without parking it, approve -> the same three answers, but it keeps its status while something is left to pay or its non-member hold is still running
 AWAITING_REVIEW already finished at hand confirmation -> approve whole: PAID when it owes nothing, otherwise PAYMENT_PENDING
 ```
 
@@ -5884,7 +5898,8 @@ An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds 
 (ALP-1385, `booking-review-waiting-notice.ts`): `booking-review-waiting-officers`
 (`admin-booking-review-waiting`, on the "Booking review required" preference). The
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
-records it as its last write; the payload says which, for the wording. Cleared when the
+records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
+payment link that opened a review (`INV-HOST-060`). The payload says which, for the wording. Cleared when the
 booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.
@@ -6264,20 +6279,35 @@ RUNNING payment refund-note create -> Xero returns its note -> the record
   kept out, or already records, closes it CANCELLED (`resolved-in-xero-after-run`);
   never SUCCEEDED. A record that committed but answered P2028 finishes as
   recorded
-CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
-  XERO_WRITE_UNANSWERED (ALP-1198, `INV-INT-058`). Until a later run or an
+CREATE or ALLOCATE RUNNING -> request ended at its time limit, its connection
+  dropped, or a 5xx on any try -> FAILED, XERO_WRITE_UNANSWERED (ALP-1198,
+  ALP-1270, `INV-INT-058`). A dead worker's, reset as stale
+  (ORPHANED_STALE_RUNNING), is held the same way. A refusal, or a connection that
+  never opened -> FAILED under its status or no code, and holds nothing. A
+  stalled run that comes back after the reset and records PARTIAL clears that
+  code, unless a step of its own went unanswered. A credit note's Retry sends on
+  a row of its own: while that one is unanswered, Retry on any other row of the
+  note is refused (409), and settling it settles them, whatever code it carries
+  (`readNoteSettlement`; a note sized from the payment only where that send went
+  unanswered). So does a send that made the note, SUCCEEDED or PARTIAL; for a note
+  sized from the payment, only where it finished after the other was made. A
+  change's account credit note is one note under both its keys
+  (`documentKeys`). A retry belongs to the row it names, never to another refund's that
+  shares its key (`refundNoteRetryGroups`). Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
   (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
   invoice -> back to PENDING (GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT) while an
   earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses
-  it; Retry on the row itself runs it, and a group's invoice only 10 minutes
+  it, and a credit note any send of which failed so before the ending had a code
+  and is not settled; Retry on the row itself runs it, and a group's invoice only 10 minutes
   after it failed. A copy queued after an officer resolved the row -> CANCELLED
   too, so a credit note's or an invoice's second copy never goes out
 the same row -> resolved: a note that backs a member's credit takes its number,
   and a booking change's extra invoice its number or "billed another way". A
   group's, an entrance fee's and a subscription's invoice, and an age-group
-  change's credit, refuse Resolve
+  change's credit, refuse Resolve, also where the row failed so before the
+  ending had a code (`endedInDoubtBeforeCodes`)
 a booking's own invoice, unanswered -> an officer gives its number -> stays
   FAILED, the invoice named on the row, and its own Retry is queued -> RUNNING
   -> SUCCEEDED: the worker links the invoice it was given and sends none, then
@@ -6294,7 +6324,10 @@ a booking's own invoice, the booking cancelled before it was sent and nothing
   captured settled by the cancel (`INV-PAY-194`) -> CANCELLED
   (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry; paid wholly
   with account credit, all of it given back -> CANCELLED
-  (`cancelled-booking-credit-given-back`)
+  (`cancelled-booking-credit-given-back`). An earlier send of the row went
+  unanswered (ALP-1270) -> Retry looks in Xero by the booking's reference first:
+  none there -> CANCELLED as above; one there, or Xero not readable -> FAILED,
+  XERO_WRITE_UNANSWERED, asking for its number
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
   allocation makes the note once on its next run

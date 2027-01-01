@@ -131,7 +131,7 @@ describe("XeroRecordActivityPanel", () => {
     ["a booking's own invoice", { localModel: "Payment", localId: "pay_1" }, /press Retry in background/, /mark every failed operation/],
   ])("ALP-1125: %s the app lost track of gets its own next step", (_label, anchor, shown, absent) => {
     const data = makeActivityData();
-    data.operations = [{ ...failedOperation, ...anchor, lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "Stuck running." }];
+    data.operations = [{ ...failedOperation, ...anchor, replayable: true, lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "Stuck running." }];
 
     render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
 
@@ -181,7 +181,7 @@ describe("XeroRecordActivityPanel", () => {
     ["FAILED", /Check Xero for the invoice first/],
   ])("MUTATION ALP-1198: a %s booking invoice Xero did not answer in time says what to look for there", (status, shown) => {
     const data = makeActivityData();
-    data.operations = [{ ...failedOperation, status, lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: "The request to Xero timed out: no answer within 60 seconds, so it was ended." }];
+    data.operations = [{ ...failedOperation, status, replayable: true, lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: "The request to Xero timed out: no answer within 60 seconds, so it was ended." }];
 
     render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
 

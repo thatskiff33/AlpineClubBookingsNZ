@@ -65,6 +65,18 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
     legs: [{ ...leg, account: CAPTURE_KIND_RECEIPTS.CARD_CAPTURE.cash, side: "DEBIT" }, { ...leg, account: "MEMBER_RECEIVABLE", side: "CREDIT", debtor: owner }] });
 }
 
+/** Whether the journal still holds this payment as one that settled nothing: its R06 is posted and not reversed. */
+export async function supersededGroupCaptureStands(tx: Pick<Db, "memberMoneyEvent">, paymentIntentId: string): Promise<boolean> {
+  const posted = await journalOf(tx, memberMoneyEventKeys.capture(paymentIntentId));
+  return posted !== null && !posted.reversedBy;
+}
+
+/** What the card payment took, off this settlement's receipt whose own cash leg names it; null when none does. */
+export async function groupCardReceiptCents(tx: Pick<Db, "memberMoneyEvent">, settlementId: string, paymentIntentId: string): Promise<number | null> {
+  const receipts = await readSettlementGroupReceipts(tx, settlementId);
+  return receipts.find(({ payment }) => payment.kind === "CARD" && payment.intent === paymentIntentId)?.cashCents ?? null;
+}
+
 /**
  * Whether one of this group's posted receipts names the payment as one that paid it. It did even when the settlement has
  * moved on since: one refunded in full can be paid again by another card payment, each with its own receipt (ALP-1367),
@@ -73,7 +85,7 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
 export async function groupReceiptNamesPayment(tx: Pick<Db, "groupBookingSettlement" | "memberMoneyEvent">, groupBookingId: string, paymentIntentId: string): Promise<boolean> {
   const settlement = await tx.groupBookingSettlement.findUnique({ where: { groupBookingId }, select: { id: true } });
   if (!settlement) return false;
-  return (await readSettlementGroupReceipts(tx, settlement.id)).some(({ payment }) => payment.kind === "CARD" && payment.intent === paymentIntentId);
+  return (await groupCardReceiptCents(tx, settlement.id, paymentIntentId)) !== null;
 }
 
 /**

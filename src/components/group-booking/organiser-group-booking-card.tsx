@@ -53,6 +53,7 @@ import {
   InvoiceBlockedNotice,
   PaidGroupSummary,
   PendingGroupInvoice,
+  WaitingJoinersNotice,
 } from "@/components/group-booking/pending-group-invoice";
 
 type PaymentMode = "EACH_PAYS_OWN" | "ORGANISER_PAYS";
@@ -409,7 +410,9 @@ export function OrganiserGroupBookingCard({
   // #3672: joiners on the organiser's bill. One who joined after it was paid
   // pays for themselves and is never counted as owed by the organiser.
   const organiserPaidJoiners = activeJoiners.filter((j) => !j.paysOwn);
-  const paysOwnJoiners = activeJoiners.filter((j) => j.paysOwn);
+  // `INV-HOST-060`: a joiner an officer has yet to approve is in no payment yet.
+  const waitingJoiners = activeJoiners.filter((j) => j.status === "AWAITING_REVIEW");
+  const paysOwnJoiners = activeJoiners.filter((j) => j.paysOwn && j.status !== "AWAITING_REVIEW");
   // #3642: joiners the organiser has not paid for — while an invoice is
   // outstanding, the ones not on it (PAYMENT_PENDING). Never hidden behind
   // "everyone is confirmed".
@@ -564,12 +567,14 @@ export function OrganiserGroupBookingCard({
         {isOrganiserPays && !isCancelled /* nothing to settle once cancelled */ ? (
           <div className="space-y-3 rounded-md border border-border p-3">
             <p className="text-sm font-medium text-foreground">Settle the group</p>
+            <WaitingJoinersNotice names={waitingJoiners.map((j) => j.name)} organiserHasPaid={settledAlready} />
             {settledAlready ? (
               <PaidGroupSummary
                 amountCents={settlementCents}
                 settleComplete={settleComplete}
                 notPaidFor={unsettledJoiners.map((j) => j.name)}
                 paysOwn={paysOwnJoiners.map((j) => j.name)}
+                someoneWaits={waitingJoiners.length > 0}
               />
             ) : pendingReference ? (
               <PendingGroupInvoice
@@ -600,7 +605,7 @@ export function OrganiserGroupBookingCard({
                   <div className="flex items-start gap-2 text-success-11">
                     <Check className="h-5 w-5 shrink-0" />
                     <p className="text-sm font-medium">
-                      Payment complete — your group is confirmed.
+                      Payment complete. Everyone you paid for is confirmed.
                     </p>
                   </div>
                 ) : (
@@ -616,13 +621,15 @@ export function OrganiserGroupBookingCard({
               </div>
             ) : checkingPayment || settleProcessing ? (
               <SettlementPaymentStatus processingMessage={checkingPayment ? "" : settleProcessing} />
-            ) : (
+            ) : waitingJoiners.length > 0 && unsettledJoiners.length === 0 ? null : (
               <>
                 {redirectFailed ? <RedirectFailedNotice /> : null}
                 {group.settlement?.invoiceBlocked ? <InvoiceBlockedNotice /> : null}
                 <p className="text-sm text-muted-foreground">
-                  Pay for every joiner&apos;s beds in one combined payment. Their spots are
-                  confirmed and held while you settle.
+                  {waitingJoiners.length > 0
+                    ? "Pay for everyone else's beds in one combined payment."
+                    : "Pay for every joiner's beds in one combined payment."}{" "}
+                  Their spots are confirmed and held while you settle.
                   {outstandingCents > 0
                     ? ` Estimated total: ${formatCents(outstandingCents, format)}.`
                     : ""}

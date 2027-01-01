@@ -68,6 +68,8 @@ import {
   sendWaitlistConfirmationEmail,
 } from "@/lib/email";
 import { alertAdminsOfNewBooking, noticeMemberAfterCommit } from "@/lib/booking-create-notices";
+import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
+import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary";
 import {
   enqueueXeroAppliedCreditAllocationOperation,
@@ -797,6 +799,8 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
   // Captured inside the transaction so the split child's CREATED event can be
   // written once, after commit (issue #740).
   let splitChild: { id: string; finalPriceCents: number } | null = null;
+  // The officers' email about a group join that waits for them (`INV-HOST-060`).
+  let joinReviewOwed: OwedNoticeMarker | null = null;
 
   let booking: BookingWithGuests;
   try {
@@ -1422,6 +1426,9 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
         tx,
         adultMemberHostingDecision, input.yearEndMonth,
       );
+      if (groupJoin && review.blockForReview) {
+        joinReviewOwed = await recordReviewWaitingOwed(tx, { bookingId: newBooking.id, cause: "group-join" });
+      }
 
       return newBooking;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -1677,6 +1684,8 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       }
     }
 
+    // One email about a join that waits: this one, owed until sent, in place of "new booking".
+    if (joinReviewOwed) return void deliverReviewWaitingNotice(joinReviewOwed);
     const bookingMember = await noticeMemberAfterCommit(effectiveMemberId, booking.id);
     if (bookingMember) alertAdminsOfNewBooking(bookingMember, booking, input.format);
   };

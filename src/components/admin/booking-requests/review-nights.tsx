@@ -3,9 +3,9 @@
 import { UncoveredNightsList } from "@/components/uncovered-nights-list";
 import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
 
-/** What the notes box says of itself: a hosting approval is always given a reason (`INV-HOST-006`). */
+/** What the notes box says of itself: some approvals are always given a reason (`INV-HOST-006`, `INV-HOST-060`). */
 export function adminNotesLabel(card: SupervisionReviewCard | null): string {
-  return card?.hostingPending
+  return card?.reasonRequired
     ? "Admin notes (required)"
     : "Admin notes (required to reject; optional for approval)";
 }
@@ -16,9 +16,10 @@ export function missingNotesRefusal(
   card: SupervisionReviewCard | null | undefined,
 ): string | null {
   if (decision === "REJECTED") return "Please add admin notes before rejecting so the member gets a reason.";
-  return card?.hostingPending
-    ? "Please add admin notes: approving also accepts guests with no adult member hosting them."
-    : null;
+  if (card?.hostingPending) {
+    return "Please add admin notes: approving also accepts guests with no adult member hosting them.";
+  }
+  return card?.reasonRequired ? "Please add admin notes saying why a child may stay with no adult on the nights listed." : null;
 }
 
 /**
@@ -50,7 +51,7 @@ export function ReviewNights({ card }: { card: SupervisionReviewCard }) {
         {card.hostingPending
           ? "Approving decides both rules for the nights shown, and needs a reason."
           : card.uncoveredNights.length > 0
-            ? "Approving covers the nights shown."
+            ? `Approving covers the nights shown${card.reasonRequired ? ", and needs a reason" : ""}.`
             : "Approving closes the review."}
       </p>
     </div>
