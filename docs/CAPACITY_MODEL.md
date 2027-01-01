@@ -975,8 +975,8 @@ club something:
   have taken them, overbooking the lodge with no officer having agreed to it.
 
 A guest removal checks no beds and leaves the stamp alone. An edit refused for
-beds writes nothing. The marker is **not** cleared on cancel — a cancelled booking never re-enters a re-check, so
-the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
+beds writes nothing. The marker is **not** cleared on cancel — a cancelled
+booking never re-enters a re-check, so the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
 the provisional non-member child booking (#738) inherits the same override as
 its member parent — otherwise the parent would survive payment while the
 hold cron silently bumped the unstamped child, a partial-drop against an
