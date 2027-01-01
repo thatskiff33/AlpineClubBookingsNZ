@@ -21,9 +21,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost }));
 vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async (tx: Prisma.TransactionClient, id: string) => ({ handBacks: (await readBookingHandBackJournal(tx, [id])).get(id) }) }));
 vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote, isCardMoneyVoidReason: (reason: string) => reason === "card-refund" }));
-vi.mock("@/lib/club-format-settings", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/club-format-settings")>()), getClubFormat: async () => ({ currencyCode: "NZD" }) }));
-vi.mock("@/lib/member-money", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money")>()), groupSettlementPopulationIds: legacy.groupIds }));
-vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/member-money/doors")>()), resolveBookingMoneyPostingContext: legacy.resolveContext }));
+vi.mock("@/lib/club-format-settings", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/club-format-settings")), getClubFormat: async () => ({ currencyCode: "NZD" }) }));
+vi.mock("@/lib/member-money", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money")), groupSettlementPopulationIds: legacy.groupIds }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money/doors")), resolveBookingMoneyPostingContext: legacy.resolveContext }));
 
 import { BackPostRollback, cannotPost, withFigure } from "@/lib/booking-ledger-back-post-outcome";
 import { NO_BACK_POST_EXTRAS } from "@/lib/booking-ledger-back-post-report";

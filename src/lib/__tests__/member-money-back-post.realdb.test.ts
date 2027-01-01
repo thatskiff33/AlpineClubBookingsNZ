@@ -147,7 +147,7 @@ async function cancelledAndRefunded(name: string): Promise<string> {
 
       const row = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: id } });
       const [slice] = row.allocationPlan as Array<Record<string, unknown>>;
-      const { madeRefundId: _made, ...unmarked } = slice!;
+      const unmarked = { ...slice!, madeRefundId: undefined };
       await prisma.paymentRecoveryOperation.update({ where: { id: row.id }, data: { allocationPlan: [unmarked] as Prisma.InputJsonValue } });
       const guessless = await look(id);
       expect(guessless.outcome).toMatchObject({ kind: "READY", notes: [{ kind: "UNAPPLIED_REFUND", cents: 10_000 }], money: { leftOwingCents: 0 } });

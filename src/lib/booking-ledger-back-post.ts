@@ -78,14 +78,15 @@ import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-l
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
 import { journalOnDay, postBookingLedgerJournal, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
-import { readBookingChargeDates, type BookingChargeDates } from "@/lib/member-money-back-post-dates";
+import { postHistoricCharges, postKeptCancellation } from "@/lib/booking-ledger-back-post-history";
+import { changeFeeOnlyPlan, editMovementCents } from "@/lib/booking-ledger-back-post-edits";
+import { readBookingChargeDates } from "@/lib/member-money-back-post-dates";
 import { planConfirmationChargeLines } from "@/lib/booking-ledger-confirmation-posting";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import {
   liveLines,
   planModificationChargeLines,
   pricingSideFromLiveLedger,
-  type ModificationPostingPlan,
 } from "@/lib/booking-ledger-modification-posting";
 import { handBackKey, modificationChangeFeeKey } from "@/lib/booking-ledger-posting-keys";
 import { postConfirmationEditsWithoutLines } from "@/lib/booking-ledger-projection-census";
@@ -104,21 +105,16 @@ import {
 import { modificationPromoDeltaCents } from "@/lib/booking-modification-promo-delta";
 import {
   diffGuestNights,
-  parseModificationLines,
   pricingSideFromWrittenGuests,
-  sumModificationLines,
-  type ModificationPricingSide,
 } from "@/lib/booking-modification-lines";
 import {
   backPostTotals,
   NO_BACK_POST_EXTRAS,
   type BackPostExtras,
   type BackPostLegacyRefund,
-  type BackPostRefusal,
   type BookingBackPostOutcome,
   type BookingLedgerBackPostRun,
 } from "@/lib/booking-ledger-back-post-report";
-import { compareOrdinal } from "@/lib/ordinal-order";
 import { bookingOwner } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { handsBackByHand, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
@@ -272,50 +268,6 @@ async function cancellationKept(
 // ---------------------------------------------------------------------------
 // The charge side
 // ---------------------------------------------------------------------------
-
-const EMPTY_SIDE: ModificationPricingSide = { guests: [], promoAdjustmentCents: 0 };
-
-/**
- * One edit's change fee alone, through the edit planner itself: with no nights
- * on either side it plans exactly the `CHANGE_FEE` line a live edit posts,
- * under the same key and anchor.
- */
-function changeFeeOnlyPlan(bookingId: string, lodgeId: string, modificationId: string, changeFeeCents: number): ModificationPostingPlan {
-  return planModificationChargeLines({
-    bookingId,
-    lodgeId,
-    bookingModificationId: modificationId,
-    before: EMPTY_SIDE,
-    after: EMPTY_SIDE,
-    changeFeeCents,
-    expectedCents: changeFeeCents,
-    postedLines: [],
-  });
-}
-
-/** The figure an unposted edit moved the price by, checked against its own stored lines. */
-function editMovementCents(
-  modification: BackPostBooking["modifications"][number],
-  census: BookingLedgerCensusRow,
-): { cents: number } | { refusal: BackPostRefusal; detail: string; lineCents?: number } {
-  if (modification.modificationType === "PRICE_REBASE") {
-    const rebase = census.modifications.find((row) => row.id === modification.id)?.reviewRebase ?? null;
-    if (!rebase) return { refusal: "REBASE_MOVEMENT_UNREADABLE", detail: `re-price ${modification.id} records no readable movement` };
-    return { cents: rebase.movementCents };
-  }
-  if (modification.priceLines !== null) {
-    const lines = parseModificationLines(modification.priceLines);
-    const total = lines === null ? null : sumModificationLines(lines);
-    if (total !== modification.priceDiffCents) {
-      return {
-        refusal: "PRICE_LINES_DISAGREE",
-        detail: `edit ${modification.id}: stored lines come to ${total ?? "unreadable"}, its price difference is ${modification.priceDiffCents}`,
-        ...(total === null ? {} : { lineCents: total }),
-      };
-    }
-  }
-  return { cents: modification.priceDiffCents };
-}
 
 type ChargePlan = { postings: BookingLedgerPosting[]; steps: string[] };
 
@@ -489,51 +441,6 @@ async function planHistoricChargeLines(
 }
 
 // ---------------------------------------------------------------------------
-// The whole charge history, for the member-money trial (#4521, Ledger M9)
-// ---------------------------------------------------------------------------
-
-/**
- * Post every charge line the booking holds but its cancellation's into the
- * journal: the confirmation (R01), then an R26 for each edit and each review
- * closure, oldest first, each with its own lines on its own day. The lines are
- * the stored ones, just written or long there, so a booking whose old lines
- * were kept posts exactly as one whose lines this run made. Returns why it
- * cannot: an event with no day of its own.
- */
-async function postHistoricCharges(
-  tx: Tx,
-  journal: BookingJournalContext,
-  booking: Pick<BackPostBooking, "id" | "lodgeId">,
-  dates: BookingChargeDates,
-): Promise<string | null> {
-  const lines = await tx.bookingLedgerLine.findMany({
-    where: { bookingId: booking.id, side: { not: "SETTLEMENT" }, anchorKind: { not: "CANCELLATION" } },
-    orderBy: { id: "asc" },
-    select: { anchorKind: true, anchorId: true, postingKey: true },
-  });
-  const keysOf = (rows: typeof lines) => rows.flatMap((line) => (line.postingKey ? [line.postingKey] : []));
-  const confirmation = keysOf(lines.filter((line) => line.anchorKind === "CONFIRMATION"));
-  if (confirmation.length === 0) return null; // never confirmed: no sale to post
-  await postBookingLedgerJournal(tx, journalOnDay(journal, dates.charge), {
-    bookingId: booking.id, lodgeId: booking.lodgeId, event: { kind: "confirmation" }, postingKeys: confirmation, leaveOtherLines: true,
-  });
-  const events = new Map<string, { at: Date | null; name: string; keys: string[] }>();
-  for (const line of lines.filter((candidate) => candidate.anchorKind !== "CONFIRMATION")) {
-    const name = `${line.anchorKind} ${line.anchorId}`;
-    const at = (line.anchorKind === "MODIFICATION" ? dates.edits : dates.reviews).get(line.anchorId) ?? null;
-    events.set(name, { at, name, keys: [...(events.get(name)?.keys ?? []), ...keysOf([line])] });
-  }
-  const undated = [...events.values()].find((event) => event.at === null);
-  if (undated) return `nothing stored says when ${undated.name} happened`;
-  for (const event of [...events.values()].sort((left, right) => left.at!.getTime() - right.at!.getTime() || compareOrdinal(left.name, right.name))) {
-    await postBookingLedgerJournal(tx, journalOnDay(journal, event.at!), {
-      bookingId: booking.id, lodgeId: booking.lodgeId, event: { kind: "back-post" }, postingKeys: event.keys, leaveOtherLines: true,
-    });
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
 // One booking
 // ---------------------------------------------------------------------------
 
@@ -649,11 +556,7 @@ export async function backPostBooking(tx: Tx, bookingId: string, { journal, curr
     throw refuse(cannotPost(bookingId, "DATE_UNKNOWN", "no event says when the booking was cancelled"));
   }
   const cancellationJournal = dates?.cancellation ? journalOnDay(journal, dates.cancellation) : journal;
-  if (dates && cancellationPosted) {
-    const kept = await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorKind: "CANCELLATION", side: { not: "SETTLEMENT" } }, orderBy: { id: "asc" }, select: { postingKey: true } });
-    await postBookingLedgerJournal(tx, cancellationJournal, { bookingId, lodgeId: booking.lodgeId, event: { kind: "cancellation" },
-      postingKeys: kept.flatMap((line) => (line.postingKey ? [line.postingKey] : [])), leaveOtherLines: true });
-  }
+  if (dates && cancellationPosted) await postKeptCancellation(tx, cancellationJournal, booking);
   if (cancels && !cancellationPosted) {
     const kept = group?.cancellationKeptCents != null ? { keptCents: group.cancellationKeptCents } : await cancellationKept(tx, booking);
     if (kept === null) {

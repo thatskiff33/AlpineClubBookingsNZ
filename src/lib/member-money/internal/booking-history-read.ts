@@ -1,4 +1,5 @@
 import type { MemberMoneyAccount, Prisma } from "@prisma/client";
+import { formatCentsPlain } from "../../utils";
 import { bookingsCreditRowsWhere } from "../../member-credit-booking-rows";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
@@ -53,7 +54,7 @@ export async function readBookingJournalPosition(tx: Db, bookingId: string): Pro
     capProblems: memberMoneyConservationProblems(state).map(({ identity, problem }) => {
       // C1 names a line by its id, which a rolled-back run mints afresh each time; its account and amount do not move.
       const line = state.sources.find((source) => source.id === identity);
-      return `${problem}: ${line ? `a ${line.account} line of ${line.amountCents} cents` : identity}`;
+      return `${problem}: ${line ? `a ${line.account} line of ${formatCentsPlain(line.amountCents)}` : identity}`;
     }),
   };
 }

@@ -225,7 +225,8 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-modification-sync.ts": "R02/R03 an edit's lines; R21 a review closure's",
   "src/lib/booking-ledger-cancellation-sync.ts": "R04: a cancellation's lines",
   "src/lib/member-merge.ts": "D4: the merged-away member's receivable balances, transferred; #4517 (M5c) its credit lots, transferred under both credit keys",
-  "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal; #4521 (M9): a whole booking's charge history, for the trial run",
+  "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal",
+  "src/lib/booking-ledger-back-post-history.ts": "#4521 (M9): a whole booking's charge history, for the trial run",
   // #4521 (M9 part 2a): history through the live doors, in a transaction that always throws its rollback.
   "src/lib/member-money-back-post.ts": "R06 to R08 of an old booking, in the trial run that never saves",
   "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
