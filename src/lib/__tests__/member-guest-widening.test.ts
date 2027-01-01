@@ -915,6 +915,10 @@ describe("consent columns have exactly one writer", () => {
     // Reads the status of a guest the edit REMOVED, to decide whether the
     // member was ever told about this booking and which sentence they are
     // owed. A null status means no message was ever sent about that row.
+    // ALP-1431: the removal's promo re-price, moved out of its service. It
+    // types each guest's stored status for the shared re-price, and writes none.
+    "src/lib/booking-guest-reprice.ts":
+      "the shared promo re-price takes each guest's stored consent status, so a guest yet to agree takes no code",
     "src/lib/booking-guest-notices.ts":
       "the batch edit's notices read a removed guest's consent state to decide who is owed a withdrawal notice",
     // #5149: the identity-only pricing echo, moved verbatim out of the batch

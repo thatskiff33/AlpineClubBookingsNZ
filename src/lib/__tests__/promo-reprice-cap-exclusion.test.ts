@@ -585,7 +585,7 @@ function callsOf(source: string, name: string): Array<{ at: number; text: string
 const REPRICE_CALL_SITES: Array<[string, string]> = [
   ["adding guests", "src/app/api/bookings/[id]/guests/route.ts"],
   ["changing dates", "src/lib/booking-date-modification-service.ts"],
-  ["removing guests", "src/lib/booking-guest-removal-service.ts"],
+  ["removing guests", "src/lib/booking-guest-reprice.ts"],
   ["batch modification", "src/lib/booking-modify-plan.ts"],
 ];
 const SHARED_REPRICE = "src/lib/booking-promotions.ts";
