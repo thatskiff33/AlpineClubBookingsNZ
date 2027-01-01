@@ -31,12 +31,14 @@ import {
   buildBookingLedgerHistories,
   cleanHistories,
   createHistoryBooking,
+  createLegacyRefundedCancellation,
   historyNames,
   historyPromoCodePrefix,
   parkHistoryStrand,
   postHistoryEdit,
   seedHistoryFixtures,
   settleHistoryByCard,
+  storeRefundEvidence,
   stripAllLines,
   type HistoryName,
 } from "@/lib/__tests__/support/booking-ledger-history";
@@ -57,6 +59,7 @@ import {
   type GroupHistoryName,
 } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { moneyOutsideLedgerSnapshot } from "@/lib/__tests__/support/money-outside-ledger-snapshot";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
@@ -424,6 +427,349 @@ async function lines(bookingId: string) {
     });
     expect(await lines(id)).toEqual([]);
   }, 120_000);
+
+  describe("rows a pre-ledger payment never had, and the owner's acknowledgements (#4521)", () => {
+    const paymentOf = (id: string) =>
+      prisma.payment.findUniqueOrThrow({ where: { bookingId: id }, include: { transactions: true, refunds: { orderBy: { stripeRefundId: "asc" } } } });
+
+    /** A confirmed card booking from before payments had rows of their own. */
+    async function legacyPaid(name: string): Promise<string> {
+      const id = `${PREFIX}${name}`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${id}` } });
+      await settleHistoryByCard(id, 20_000);
+      await stripAllLines(prisma, id);
+      await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: id } } });
+      return id;
+    }
+
+    it("a cancelled booking's two refunds are recorded under their Stripe ids, the total untouched, and a late webhook adds nothing", async () => {
+      const id = built["legacy-card-refunds"];
+      const payment = await paymentOf(id);
+      expect(payment).toMatchObject({ amountCents: 20_000, refundedAmountCents: 10_000, transactions: [expect.objectContaining({ reason: "legacy_primary_backfill", refundedAmountCents: 10_000 })] });
+      expect(payment.refunds.map((refund) => [refund.stripeRefundId, refund.amountCents, refund.paymentTransactionId])).toEqual([
+        [`re_${id}-1`, 6_000, payment.transactions[0]!.id],
+        [`re_${id}-2`, 4_000, payment.transactions[0]!.id],
+      ]);
+      expect((await lines(id)).filter((line) => line.kind === "CARD_REFUND").map((line) => line.amountCents).sort()).toEqual([-4_000, -6_000]);
+
+      const { recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions");
+      const late = await recordStripeRefundsAgainstTransaction({
+        paymentId: payment.id,
+        paymentTransactionId: payment.transactions[0]!.id,
+        refunds: payment.refunds.map((refund) => ({ id: refund.stripeRefundId, amount: refund.amountCents, currency: "nzd", status: "succeeded", created: null })),
+        store: prisma,
+      });
+      expect(late).toMatchObject({ appliedCents: 0, createdRefundsCount: 0 });
+      expect((await paymentOf(id)).refundedAmountCents).toBe(10_000);
+      expect(about(await census(), id)).toEqual(NOTHING);
+    }, 120_000);
+
+    it("a dry run reports the rows and refunds --apply commits, and commits none", async () => {
+      const id = `${PREFIX}legacy-dry`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [6_000, 4_000]);
+      const dry = await runOne(id, false);
+      expect(await lines(id)).toEqual([]);
+      expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+      const applied = await runOne(id, true);
+      expect(applied).toMatchObject({
+        kind: "POSTED",
+        seededRows: [{ kind: "PRIMARY", amountCents: 20_000, refundedAmountCents: 10_000 }],
+        recordedRefunds: [{ stripeRefundId: `re_${id}-1`, amountCents: 6_000 }, { stripeRefundId: `re_${id}-2`, amountCents: 4_000 }],
+      });
+      expect({ ...applied, lineIds: [] }).toEqual(dry);
+      expect(await runOne(id, true)).toMatchObject({ kind: "NOTHING_TO_POST", seededRows: [], recordedRefunds: [] });
+    }, 120_000);
+
+    it.each([["no stored record", []], ["one cent short", [6_000, 3_999]]])("refunds that cannot be proved (%s) refuse the booking whole, with both figures", async (name, cents) => {
+      const id = `${PREFIX}legacy-unproven-${name.replaceAll(" ", "-")}`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, cents);
+      const provenCents = cents.reduce((sum, refund) => sum + refund, 0);
+      expect(await runOne(id, true)).toMatchObject({
+        kind: "CANNOT_POST",
+        reason: "LEGACY_REFUND_UNPROVEN",
+        detail: expect.stringContaining("member-money:stripe-evidence --since"),
+        disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: provenCents, deltaCents: 10_000 - provenCents })],
+      });
+      expect(await lines(id)).toEqual([]);
+      expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+    }, 120_000);
+
+    // MUTATION (ALP-1426): leave the V3 hand-back out of `legacySeedCents` and the back-post asks Stripe for a card refund nobody made.
+    it("a late payment handed back by bank on a deleted booking is never asked of Stripe as a card refund", async () => {
+      const id = `${PREFIX}legacy-deleted-hand-back`;
+      const paymentIntentId = `pi_${id}`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE" } });
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(id, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      const { deleteBooking } = await import("@/lib/booking-delete");
+      expect((await deleteBooking({ bookingId: id, actor: { memberId: NAMES.officerId, role: "ADMIN" }, reason: "Entered twice" })).status).toBe(200);
+      // Only now does the card payment land.
+      await prisma.payment.update({ where: { bookingId: id }, data: { status: "SUCCEEDED", stripePaymentIntentId: paymentIntentId } });
+      // The late capture's webhook looks its charge up, which fills in the row the old payment never had.
+      const { findPaymentTransactionByIntentId } = await import("@/lib/payment-transactions");
+      await findPaymentTransactionByIntentId({ paymentIntentId });
+      const { deletedBookingModificationRefundReason } = await import("@/lib/late-capture-reason-sentences");
+      const task = await prisma.manualRefundTask.create({
+        data: { bookingId: id, paymentId: `${id}-payment`, kind: "DELETED_BOOKING_LATE_CAPTURE", amountCents: 20_000, reason: deletedBookingModificationRefundReason(paymentIntentId) },
+      });
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      await resolveManualRefundTask(
+        { taskId: task.id, resolution: "completed", note: null, actingMemberId: NAMES.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
+        CLUB_FORMAT_TEST,
+      );
+      expect(await paymentOf(id)).toMatchObject({ refundedAmountCents: 20_000, refunds: [], transactions: [expect.objectContaining({ reason: "legacy_primary_backfill", refundedAmountCents: 20_000 })] });
+      await stripAllLines(prisma, id);
+      // No line records the hand-back, so the booking still reads as holding the $200.00: a difference the owner can sign off.
+      for (const apply of [false, true]) {
+        expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+          kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS", coverage: [], disagreements: [{ identity: "PRICE", columnCents: 0, ledgerCents: -20_000, deltaCents: 20_000 }],
+        });
+      }
+      expect(await lines(id)).toEqual([]);
+      const signedOff = { bookingId: id, identity: "PRICE" as const, cents: 20_000, reference: "handed back by bank" };
+      const run = await backPost.runBookingLedgerBackPost({ client: prisma, apply: true, bookingIds: [id], acknowledgements: [signedOff] });
+      expect(run.outcomes[0]).toMatchObject({ kind: "POSTED", recordedRefunds: [], acknowledged: [signedOff], classes: ["V3_LEGACY_HAND_BACK"] });
+      expect((await lines(id)).map((line) => [line.kind, line.amountCents])).toEqual([["CARD_CAPTURE", 20_000]]);
+      // The refunded total is named once, for the hand-back alone.
+      expect(about(await census(), id)).toEqual({
+        ...NOTHING, disagreements: [expect.objectContaining({ identity: "PRICE", deltaCents: 20_000 })], classes: ["V3_LEGACY_HAND_BACK:REFUNDED"],
+      });
+    }, 120_000);
+
+    /** Applied credit restored before 8 Jul 2026, so with no marker: the legacy rule takes it off the refunded cash (#3879). */
+    const restoreWithoutMarker = (id: string, cents: number) =>
+      prisma.memberCredit.createMany({
+        data: [
+          { memberId: NAMES.memberId, amountCents: -cents, type: "BOOKING_APPLIED", appliedToBookingId: id, description: "Applied" },
+          { memberId: NAMES.memberId, amountCents: cents, type: "CANCELLATION_REFUND", sourceBookingId: id, description: `${RESTORED_CREDIT_PREFIX} ${id}` },
+        ],
+      });
+
+    it("a proven refund whose record would have the nightly job ask Xero for a note is listed, and commits nothing", async () => {
+      const id = `${PREFIX}legacy-note`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [6_000, 4_000]);
+      await restoreWithoutMarker(id, 3_000);
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      // As the nightly job lists it: a Stripe payment with a Xero invoice.
+      await prisma.payment.update({ where: { bookingId: id }, data: { xeroInvoiceId: `${id}-invoice` } });
+      const asked = async () => (await readRefundCreditNoteGap({ id: `${id}-payment`, bookingId: id, refundedAmountCents: 10_000 })).cardNoteRaisableCents;
+      expect(await asked()).toBe(7_000);
+      for (const apply of [false, true]) {
+        expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+          kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining("refund note"),
+          disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 7_000 }), expect.objectContaining({ columnCents: 3_000, ledgerCents: 0 })],
+        });
+      }
+      expect(await asked()).toBe(7_000);
+      expect(await lines(id)).toEqual([]);
+      expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+    }, 120_000);
+
+    it("nor is one recorded where a voided note would then wait on an officer, though the nightly job would ask for nothing", async () => {
+      const id = `${PREFIX}legacy-voided-note`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [10_000]);
+      await restoreWithoutMarker(id, 10_000);
+      const link = await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "Payment", localId: `${id}-payment`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${id}-note`, xeroObjectNumber: `CN-${id}`,
+          role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 10_000, status: "VOIDED" },
+        },
+      });
+      try {
+        expect(await runOne(id, true)).toMatchObject({
+          kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 }), expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 })],
+        });
+        expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+      } finally {
+        await prisma.xeroObjectLink.delete({ where: { id: link.id } });
+      }
+    }, 120_000);
+
+    it("nor where its note is already in Xero but the refunded total would then read as short", async () => {
+      const id = `${PREFIX}legacy-short`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [6_000, 4_000]);
+      await restoreWithoutMarker(id, 3_000);
+      const { auditRefundedTotalShortfalls } = await import("@/lib/refunded-total-shortfall-audit");
+      const short = async () => (await auditRefundedTotalShortfalls({ db: prisma })).findings.filter((finding) => finding.bookingId === id).map((finding) => finding.shortfallCents);
+      const link = await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "Payment", localId: `${id}-payment`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${id}-note`, xeroObjectNumber: `CN-${id}`,
+          role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 10_000, status: "AUTHORISED" },
+        },
+      });
+      try {
+        expect(await short()).toEqual([]);
+        for (const apply of [false, true]) {
+          expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+            kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining("refunded total would then read as short"),
+            disagreements: [expect.objectContaining({ columnCents: 3_000, ledgerCents: 0 })],
+          });
+        }
+        expect(await short()).toEqual([]);
+        expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+      } finally {
+        await prisma.xeroObjectLink.delete({ where: { id: link.id } });
+      }
+    }, 120_000);
+
+    it("a proven refund of a charge captured after the cancellation is listed, and commits nothing", async () => {
+      const id = `${PREFIX}legacy-late-capture`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [10_000]);
+      await prisma.paymentRecoveryOperation.create({
+        data: { type: "CANCEL_PAYMENT_INTENT", status: "SUCCEEDED", bookingId: id, paymentId: `${id}-payment`, paymentIntentId: `pi_${id}`, amountCents: 20_000, idempotencyKey: `cancel_${id}` },
+      });
+      expect(await runOne(id, true)).toMatchObject({ kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining(`pi_${id} was captured after`), disagreements: [] });
+      expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+    }, 120_000);
+
+    /** `legacyPaid`, with $50.00 of extras the payment calls collected; `cents` is what Stripe's records say each charge took. */
+    async function legacyPaidWithExtra(name: string, cents: { primary: number; extra: number }): Promise<string> {
+      const id = await legacyPaid(name);
+      await prisma.payment.update({ where: { bookingId: id }, data: { additionalPaymentIntentId: `pi_${id}-extra`, additionalAmountCents: 5_000, additionalPaymentStatus: "SUCCEEDED" } });
+      await prisma.stripeBalanceTransactionEvidence.createMany({
+        data: [["", cents.primary], ["-extra", cents.extra]].map(([suffix, taken]) => ({
+          id: `txn_${id}${suffix}-charge`, type: "charge", reportingCategory: "charge", amountCents: Number(taken), feeCents: 0, netCents: Number(taken), currency: "nzd",
+          feeDetails: [], sourceId: `ch_${id}${suffix}`, paymentIntentId: `pi_${id}${suffix}`, stripeCreatedAt: new Date("2026-05-01T00:00:00.000Z"),
+        })),
+      });
+      return id;
+    }
+    /** The Net Collected warning: a collected extra with no captured row behind it. */
+    async function ledgerGapCents(id: string): Promise<number> {
+      const { summarizeAdditionalLedgerGap } = await import("@/lib/additional-ledger-gap");
+      return summarizeAdditionalLedgerGap([{ id, payment: await paymentOf(id) }]).additionalLedgerGapCents;
+    }
+
+    it("a collected extra that never reached the payment's total is listed, and its warning stays", async () => {
+      const id = await legacyPaidWithExtra("extra-outside-total", { primary: 20_000, extra: 5_000 });
+      expect(await ledgerGapCents(id)).toBe(5_000);
+      for (const apply of [false, true]) {
+        expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+          kind: "CANNOT_POST", reason: "LEGACY_CAPTURE_UNPROVEN", disagreements: [expect.objectContaining({ columnCents: 15_000, ledgerCents: 20_000 })],
+        });
+      }
+      expect(await ledgerGapCents(id)).toBe(5_000);
+      expect(await lines(id)).toEqual([]);
+      expect(await paymentOf(id)).toMatchObject({ transactions: [] });
+    }, 120_000);
+
+    it("one inside the total, as Stripe's records show, is seeded and posted, each row dated with its payment", async () => {
+      const id = await legacyPaidWithExtra("extra-inside-total", { primary: 15_000, extra: 5_000 });
+      const { createdAt } = await paymentOf(id);
+      expect(await runOne(id, true)).toMatchObject({ kind: "POSTED", seededRows: [{ kind: "PRIMARY", amountCents: 15_000 }, { kind: "ADDITIONAL", amountCents: 5_000 }] });
+      expect((await paymentOf(id)).transactions.map((row) => row.createdAt)).toEqual([createdAt, createdAt]);
+      expect(about(await census(), id)).toEqual(NOTHING);
+    }, 120_000);
+
+    it("an unpaid payment's missing row is seeded and said, with no line to post, and once", async () => {
+      const id = `${PREFIX}legacy-unpaid`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${id}` } });
+      expect(await runOne(id, true)).toMatchObject({ kind: "PAYMENT_ROWS_ONLY", seededRows: [{ kind: "PRIMARY", amountCents: 20_000, refundedAmountCents: 0 }] });
+      expect(await runOne(id, true)).toMatchObject({ kind: "NOTHING_TO_POST", seededRows: [] });
+    }, 120_000);
+
+    /** The back-post's client with one step of its seeding insert held for the test. */
+    function heldAtSeed(step: { before?: () => Promise<unknown>; after?: () => Promise<unknown> }): Pick<PrismaClient, "$transaction" | "booking"> {
+      const holding = <T extends object>(target: T, key: string, value: unknown) =>
+        new Proxy(target, { get: (inner, name) => (name === key ? value : Reflect.get(inner, name)) });
+      return {
+        booking: prisma.booking,
+        $transaction: ((run: (tx: unknown) => Promise<unknown>, options: object) =>
+          prisma.$transaction(async (tx) => {
+            const createMany = async (args: Parameters<typeof tx.paymentTransaction.createMany>[0]) => {
+              await step.before?.();
+              const inserted = await tx.paymentTransaction.createMany(args);
+              await step.after?.();
+              return inserted;
+            };
+            return run(holding(tx, "paymentTransaction", holding(tx.paymentTransaction, "createMany", createMany)));
+          }, options)) as never,
+      };
+    }
+    const heldRun = async (id: string, apply: boolean, step: Parameters<typeof heldAtSeed>[0]) =>
+      (await backPost.runBookingLedgerBackPost({ client: heldAtSeed(step), apply, bookingIds: [id] })).outcomes[0]!;
+    /** The webhook's own lookup, which seeds a pre-ledger payment and takes no Payment row lock. */
+    const liveDoor = async (id: string) => (await import("@/lib/payment-transactions")).findPaymentTransactionByIntentId({ paymentIntentId: `pi_${id}` });
+
+    it("a live door that seeds just before the back-post's insert: one row, no error in either", async () => {
+      const id = await legacyPaid("seed-race-before");
+      let live: Awaited<ReturnType<typeof liveDoor>> = null;
+      const outcome = await heldRun(id, true, { before: async () => (live = await liveDoor(id)) });
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "POSTED" });
+      expect((await paymentOf(id)).transactions.map((row) => row.id)).toEqual([live!.id]);
+      expect(about(await census(), id)).toEqual(NOTHING);
+    }, 120_000);
+
+    it.each([true, false])("a live door that seeds just after it (apply %s) waits, then holds the one row", async (apply) => {
+      const id = await legacyPaid(`seed-race-after-${apply}`);
+      let live: ReturnType<typeof liveDoor> | undefined;
+      let finished = false;
+      const outcome = await heldRun(id, apply, {
+        after: async () => {
+          live = liveDoor(id).then((row) => ((finished = true), row));
+          await vi.waitFor(async () => {
+            const [{ waiting }] = await prisma.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO "public"."PaymentTransaction"%'`;
+            expect(Number(waiting)).toBe(1);
+          }, 10_000);
+          expect(finished).toBe(false);
+        },
+      });
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "POSTED", seededRows: [expect.objectContaining({ kind: "PRIMARY" })] });
+      const row = await live!;
+      expect((await paymentOf(id)).transactions.map((transaction) => transaction.id)).toEqual([row!.id]);
+      expect(await lines(id)).toHaveLength(apply ? 5 : 0);
+    }, 120_000);
+
+    it("acknowledged to the cent it posts; moved, it is refused; gone, or for no such booking, the run says so", async () => {
+      const id = `${PREFIX}acknowledged`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${id}` } });
+      await settleHistoryByCard(id, 20_000);
+      await stripAllLines(prisma, id);
+      await prisma.payment.update({ where: { id: `${id}-payment` }, data: { amountCents: 25_000 } });
+      const signed = (identity: "CAPTURED" | "OWED" | "REFUNDED", cents: number) => ({ bookingId: id, identity, cents, reference: "signed off" });
+      const run = (acknowledgements: ReturnType<typeof signed>[]) => backPost.runBookingLedgerBackPost({ client: prisma, apply: true, bookingIds: [id], acknowledgements });
+
+      const stale = await run([signed("CAPTURED", 4_999), signed("OWED", -5_000)]);
+      expect(stale.outcomes[0]).toMatchObject({ kind: "CANNOT_POST", reason: "ACKNOWLEDGEMENT_STALE", staleAcknowledgements: [expect.objectContaining({ cents: 4_999, foundCents: [5_000] })] });
+      expect((await run([signed("CAPTURED", 5_000)])).outcomes[0]).toMatchObject({ kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS" });
+      expect(await lines(id)).toEqual([]);
+
+      const exact = [signed("CAPTURED", 5_000), signed("OWED", -5_000)];
+      // A booking outside the run is not judged: only a whole-history run can say it is missing.
+      const posted = await run([...exact, { ...signed("CAPTURED", 1), bookingId: "no-such-booking" }]);
+      expect(posted.outcomes[0]).toMatchObject({ kind: "POSTED", acknowledged: exact, acknowledgementsGone: [] });
+      expect(posted.acknowledgementsNotFound).toEqual([]);
+      const { backPostNeedsAttention } = await import("@/lib/booking-ledger-back-post-report");
+      expect(backPostNeedsAttention(posted)).toBe(false);
+
+      const gone = await run([...exact, signed("REFUNDED", 100)]);
+      expect(gone.outcomes[0]).toMatchObject({ kind: "NOTHING_TO_POST", acknowledged: exact, acknowledgementsGone: [signed("REFUNDED", 100)] });
+      expect(backPostNeedsAttention(gone)).toBe(true);
+    }, 120_000);
+
+    it("a completed review that never re-priced is named in the refusal, and nothing is posted or re-priced", async () => {
+      const id = `${PREFIX}review-not-repriced`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${id}` } });
+      await settleHistoryByCard(id, 20_000);
+      const taskId = await parkHistoryStrand(prisma, NAMES, id, `${id}-g2`);
+      await stripAllLines(prisma, id);
+      await prisma.manualRefundTask.update({ where: { id: taskId }, data: { status: "COMPLETED", completedAt: new Date(), completedByMemberId: NAMES.officerId, amountCents: 0, settlementDirection: "REFUND_TO_MEMBER" } });
+      // The later night-price backfill's figures, which the closure never re-priced from.
+      await prisma.bookingGuestNight.updateMany({ where: { bookingGuestId: `${id}-g2` }, data: { priceCents: 4_000, priceSource: "RATE_DERIVED" } });
+      const before = await prisma.booking.findUniqueOrThrow({ where: { id }, select: { finalPriceCents: true } });
+      expect(await runOne(id, true)).toMatchObject({
+        kind: "CANNOT_POST", reason: "CONFIRMATION_DOES_NOT_RECONCILE", detail: expect.stringContaining(`completed review(s) ${taskId} have no re-price on record`),
+      });
+      expect(await lines(id)).toEqual([]);
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id }, select: { finalPriceCents: true } })).toEqual(before);
+    }, 120_000);
+  });
 
   it("one booking's unexpected error is listed against it, and the run goes on to the next (review M2)", async () => {
     const bad = `${PREFIX}negative-night`;

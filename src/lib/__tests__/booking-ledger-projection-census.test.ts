@@ -23,13 +23,13 @@ import { planAgreedAdjustmentLine, planModificationChargeLines } from "@/lib/boo
 import { agreedGiveBackKey } from "@/lib/booking-ledger-posting-keys";
 import { evaluateBookingLedgerIdentities, postConfirmationEditsWithoutLines, type BookingLedgerIdentity } from "@/lib/booking-ledger-projection-census";
 import {
-  BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE,
+  parseBookingLedgerAcknowledgements,
   draftBookingLedgerAcknowledgements,
   summarizeBookingLedgerCensus,
 } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateBookingLedgerPages } from "@/lib/booking-ledger-projection-census-store";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
-import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
+import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents, liveOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { planSettlementLines, type PostedSettlementLine } from "@/lib/booking-ledger-settlement-posting";
 import { buildBookingLedgerRows, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
@@ -46,6 +46,7 @@ import {
   buildCardRefundFailedLaterRecoveryKey,
   isBookingCancelCardRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
+import { LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
 const B = "bk-3583";
@@ -1601,6 +1602,36 @@ describe("every named class lands in its class; a cent either way, or its eviden
     expect(handBack.explainedBy).toEqual([]);
   });
 
+  // MUTATION (ALP-1426): leave the V3 hand-back out of `legacySeedCents` and each case counts its $190.00 twice, $380.00 in all.
+  describe.each(LEGACY_BACKFILL_REASONS)("a V3 hand-back on a payment row filled in later (%s)", (reason) => {
+    /** $190.00 went back in all; the officer's hand-back is `handBackCents` of it. */
+    const onFilledInRow = (handBackCents = 19_000): BookingLedgerCensusRow => {
+      const subject = v3({ amountCents: handBackCents });
+      return { ...subject, transactions: subject.transactions.map((transaction) => ({ ...transaction, reason })) };
+    };
+    const refunded = (subject: BookingLedgerCensusRow) => identity(subject, "REFUNDED");
+
+    it("is explained once, by the hand-back; in owed terms it is still money no line records, once", () => {
+      expect(refunded(onFilledInRow())).toMatchObject({ status: "CLASSIFIED", deltaCents: 19_000, explainedBy: [{ name: "V3_LEGACY_HAND_BACK", cents: 19_000 }] });
+      expect(liveOwedComponents(onFilledInRow(), { priceCents: 0, withCarriedCents: 0, changeFeeCents: 0 })[0]).toContainEqual({ name: "UNPOSTED_LEGACY_REFUND", cents: 19_000 });
+    });
+
+    it("leaves the legacy seed only what the hand-back does not explain", () => {
+      expect(refunded(onFilledInRow(17_000))).toMatchObject({
+        status: "CLASSIFIED",
+        deltaCents: 19_000,
+        explainedBy: [
+          { name: "V3_LEGACY_HAND_BACK", cents: 17_000 },
+          { name: "REFUND_MIRROR_LEGACY_SEED", cents: 2_000 },
+        ],
+      });
+    });
+
+    it("a cent either way on the column is still a disagreement", () => {
+      for (const by of [1, -1] as const) expect(refunded(bumpPayment(onFilledInRow(), "refundedAmountCents", by)).status).toBe("DISAGREE");
+    });
+  });
+
   it("an in-flight card refund planned short is both classes at once, summing exactly", () => {
     const result = identity(cardCancelled(9_000, false), "PRICE");
     expect(result.status).toBe("CLASSIFIED");
@@ -1917,14 +1948,15 @@ describe("the owner's acknowledgements", () => {
     expect(summary.verdict).toBe("GATE_OPEN");
   });
 
-  it("a mismatched amount is stale and still holds the gate; an entry matching nothing is reported", () => {
+  it("a mismatched amount is stale and still holds the gate; an entry matching nothing holds it too (#4521)", () => {
     const stale = report([defect3791()], [{ bookingId: B, class: "KNOWN_DEFECT_HISTORY", cents: -4_999, reference: "x" }]);
     expect(stale.acknowledged.stale).toEqual([expect.objectContaining({ cents: -4_999, foundCents: [-5_000] })]);
     expect(stale.verdict).toBe("GATE_CLOSED");
     expect(stale.gateClosedBecause).toContain("1 stale acknowledgement(s): the figure moved since it was signed off");
     const nothing = report([cardPaid()], [{ bookingId: "no-such-booking", identity: "CAPTURED", cents: 1, reference: "x" }]);
     expect(nothing.acknowledged.unmatched).toHaveLength(1);
-    expect(nothing.verdict).toBe("GATE_OPEN");
+    expect(nothing.gateClosedBecause).toEqual(["1 acknowledgement(s) that match no finding"]);
+    expect(nothing.verdict).toBe("GATE_CLOSED");
   });
 
   it("a disagreement acknowledged to the cent leaves the disagreements, one entry per identity", () => {
@@ -2053,7 +2085,7 @@ describe("the acknowledgement draft (--write-acknowledgement-draft)", () => {
       ["unpaid", "NOTHING_CAPTURED", -19_000],
       ["in-flight", "IN_FLIGHT_HAND_BACK", 9_500],
     ]);
-    expect(BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE.parse(JSON.parse(JSON.stringify(draft.entries)))).toEqual(draft.entries);
+    expect(parseBookingLedgerAcknowledgements(JSON.stringify(draft.entries))).toEqual(draft.entries);
     expect(draft.entries.every((entry) => entry.reference.startsWith("DRAFT"))).toBe(true);
   });
 

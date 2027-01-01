@@ -2531,6 +2531,8 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
   the group (the class above then lists that part). Look the payment up in Stripe: if
   the listed cents were not refunded, the group rightly has them and only the journal
   is wrong. Do not collect them again; give it to a developer.
+  It is also listed when two of a group's receipts name one payment, by card or by
+  bank transfer: give that to a developer too.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
@@ -2575,7 +2577,10 @@ currency is told so.
 - `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
   The new bill is not in the journal. Decide which one the member owes.
 - `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
-  the bill that replaced it.
+  the bill that replaced it. One known cause: while a release carrying ALP-1396 went
+  out, the old version billed again a voided charge whose debt had been cleared and had
+  come back. Collect only the newer bill, and give the charge to a developer: nothing
+  takes the old one out by itself.
 - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
   paid by hand, and the rest were then billed again without them. The new bill took
   what was left of the old one out of the journal, so nothing records what that member paid. The cents
@@ -2585,6 +2590,10 @@ currency is told so.
   sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
   payment against that invoice in Xero instead.
   If they paid for the whole family, ask a developer.
+- `CLEARED_WITHOUT_COVER`: a voided charge stopped being owed because another invoice
+  covered its members, and the app now knows of none for one of them. Run
+  **Incremental Sync**; the next check of that member, or the day's first refresh,
+  brings the debt back. If it stays, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
@@ -2598,7 +2607,10 @@ currency is told so.
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it
   covers has left.
-- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again, and that the
+  app has not seen another invoice cover. If a hand-made invoice on somebody else's
+  Xero contact covers the member, the amount is not to be collected
+  ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
 
 Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
 
@@ -3048,8 +3060,9 @@ anyone typing it:
    contains them — it says how many it left out and why — because owner
    decision 1 requires each to be corrected by an officer or written off
    deliberately; a write-off is an entry you add by hand. Nor does it ever
-   contain a disagreement, a coverage gap or an integrity finding: those hold
-   the gate until fixed.
+   contain a disagreement, which holds the gate until it is fixed or signed off
+   by an entry you add, or a coverage gap or an integrity finding, which hold it
+   until fixed.
 5. Re-run with `--acknowledged <the reviewed file>`. A figure that moved since
    the draft is reported stale and holds the gate again.
 
@@ -3072,7 +3085,11 @@ can carry one finding on two identities (a #1641 double pay shows on
 booking and identity or class match but whose cents do not is **stale**: the
 figure moved after it was signed off, so it is listed, the finding still holds,
 and the gate stays closed until somebody looks again. An entry matching nothing
-is listed as unmatched. If the database predates the ledger table, the command
+is listed as unmatched and holds the gate too (#4521): what was signed off is no
+longer there, so take that line out of the file — unless the booking is in any
+coverage list. The census has not judged all of such a booking, so the entry may
+be one the back-post needs: keep it, and run the back-post first with the same
+file. The census prints which of the two to do. If the database predates the ledger table, the command
 says so and stops.
 
 **Before the back-post (#3583's second pull request) expect `GATE_CLOSED` on
@@ -3225,6 +3242,17 @@ a line: it only appends, through the one write door.
   for a disagreement, the identity with the column figure, the ledger figure and
   the delta. A named class (an in-flight hand-back, `KNOWN_DEFECT_HISTORY`, …)
   is not a refusal: the booking posts and the census lists the class.
+- **Old card payments with missing rows (#4521).** A payment from before the app
+  kept a row per card charge gets its missing row first, as the live app would
+  make it. If its refunded total holds a card refund the app has no row for, the
+  refund is recorded from Stripe's stored records, or the booking is listed
+  `LEGACY_REFUND_UNPROVEN`. Example: $100.00 went back as $60.00 and $40.00, and
+  the app kept only the $100.00. With both Stripe records stored, each refund is
+  recorded. With neither, or one cent out, nothing is posted. No money moves.
+- **The owner's acknowledgement file counts here too (#4521).** Pass the file
+  the census reads with `--acknowledged`. A disagreement it signs off to the
+  cent no longer refuses its booking. It never waives a coverage gap, an
+  integrity finding, a journal disagreement or any `LEGACY_…` reason.
 - **Idempotent.** A second `--apply` posts nothing; the summary says
   `posted: 0 (0 line(s))`.
 - **Safe on a live database**, but run it off-peak: each booking takes the global
@@ -3234,7 +3262,7 @@ a line: it only appends, through the one write door.
   One booking's unexpected error rolls back only that booking and is listed
   `UNEXPECTED_ERROR` with the message; the run goes on. Each booking is printed
   as it finishes. Exit status 2 means at least one booking was listed
-  `CANNOT POST`.
+  `CANNOT POST`, or an acknowledgement matches nothing any more.
 - **It names its target.** It prints the host and database first, and `--apply`
   refuses unless `--confirm-database <name>` names the database `DATABASE_URL`
   points at.
@@ -3247,13 +3275,17 @@ DATABASE_URL=<...> pnpm run booking-ledger:back-post                  # dry run,
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --apply --confirm-database <name>   # post
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --booking <id>   # one booking; repeat for several
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --limit <n>      # the first n bookings by id
+DATABASE_URL=<...> pnpm run booking-ledger:back-post --acknowledged <owner-file.json>   # the file the census reads
 DATABASE_URL=<...> pnpm run booking-ledger:back-post --json           # the report, then the run id, window and line ids as JSON
 ```
 
-**Reading the report.** One summary line — bookings, how many it posted (or
+**Reading the report.** Two summary lines. The first: bookings, how many it posted (or
 would) and how many lines, how many were journal only and how many
 member-money journal batches it posted, how many had nothing to post, how many
-it cannot post — then one line per booking that posts or cannot:
+it cannot post. The second (#4521): payment rows seeded, bookings with nothing
+else to post, card refunds recorded, and acknowledgements used. A line follows
+for each entry naming a booking a whole run did not find. Above them, one line
+per booking that posts or cannot:
 
 - `POSTED` / `WOULD POST <id>  <n> line(s): …` names the steps: the
   confirmation (one line per guest-night, an evenly split strand included), an
@@ -3291,9 +3323,54 @@ it cannot post — then one line per booking that posts or cannot:
   — the lines it could post would leave the census disagreeing, gapped or
   finding a line wrong; the figures follow. What the back-post does not
   reconstruct, and so lists here: a review give-back or stand-in a closure made
-  before #3582, a review refund an officer handed back by hand before #3599,
-  and a legacy refund with no refund row. Each is for an officer to look at;
-  report it on #3583 with the figures printed.
+  before #3582, and a review refund an officer handed back by hand before
+  #3599. Each is for an officer to look at; report it on #3583 with the figures
+  printed. `LEGACY_CAPTURE_UNPROVEN` (#4521) — the rows an old payment
+  lacks would split its total between its charges, and Stripe's stored records
+  do not bear that split out: "column" is a charge as its row would hold it,
+  "ledger" is what Stripe took. Where the payment calls an extra collected that
+  no row records, Reports warns that Net Collected may leave it out, and the
+  rows would clear that warning. They are then made only with a stored record of
+  every charge, and a total the charges come to. With no stored record, fetch
+  Stripe's records as for `LEGACY_REFUND_UNPROVEN`, from before the first
+  charge. Where the figures differ, the extra may never have reached the total,
+  or the payment took an earlier extra it no longer names: an officer compares
+  the payment with Stripe, and the owner is asked on #4521 what to do with the
+  figures printed. No acknowledgement releases it.
+  `LEGACY_REFUND_UNPROVEN` (#4521) — a card refund has no refund row,
+  and Stripe's stored records do not prove it to the cent; both figures follow.
+  Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
+  from before the refund, and re-run; if it is still listed, an officer looks at
+  the payment in Stripe. A late payment an officer handed back by bank on a
+  deleted booking is not asked for here: no card refund was made. It is listed
+  `CENSUS_WOULD_NOT_PASS`, a `PRICE` disagreement for the amount handed back,
+  because no ledger line records that hand-back. Check it was paid, then
+  acknowledge that figure and, for the census, its `V3_LEGACY_HAND_BACK` class.
+  `LEGACY_REFUND_STARTS_WORK`
+  (#4521) — Stripe's records prove the refund, but recording it would have the
+  app raise something new: a Xero refund note paid from the Stripe account
+  (tonight, on an officer's answer about a voided note, or once the booking has a
+  Xero invoice), a late capture's record, or a refunded total that reads as
+  short because credit the booking gave back counts beside the refund. For a
+  note or a shortage, "column" is the figure with the refund recorded and
+  "ledger" is today's. Nothing is
+  posted. Whether Xero should
+  hold that note, and how old restored credit should count, are the owner's to
+  decide (#3879); do not raise a note by hand to clear the list. `ACKNOWLEDGEMENT_STALE` (#4521) — a figure the
+  acknowledgement file signed off has moved; look at it again before correcting
+  the file. Any refusal may also name completed reviews with no re-price
+  on record. Most needed none; look at them only where the price is what
+  disagrees, and take those to the owner. Nothing re-prices them.
+- `payment row seeded`, `card refund recorded` and `acknowledged` under a booking
+  (#4521) are what it did beside the lines, in dollars. `payment row(s) only`
+  means a row was seeded and there was no line to fill. A seeded row carries
+  its payment's own date, so it starts no reminder email. A seeded row for a card
+  payment never completed adds to the unpaid card payments the currency setting
+  warns about, and one for a collected extra clears the Net Collected warning for
+  it, only where Stripe's records match (`LEGACY_CAPTURE_UNPROVEN`). `ACKNOWLEDGEMENT MATCHES
+  NOTHING` is an entry whose finding, or whose booking, is no longer there:
+  remove it from the file. Only a run over every booking looks for missing
+  bookings; with `--booking` or `--limit`, only those bookings' entries count.
 
 Run the back-post only once the blue/green colour switch to the #3854 release
 is finished, and finish that switch before processing any organiser
@@ -3317,11 +3394,15 @@ rehearsal on a restored backup, then for real.
 
    pnpm run booking-ledger:census                         # expect GATE_CLOSED, on coverage
    pnpm run booking-ledger:back-post                      # dry run: read every CANNOT POST
+   #   LEGACY_REFUND_UNPROVEN or LEGACY_CAPTURE_UNPROVEN: on the live installation, run member-money:stripe-evidence --since <date>
+   #   (above), take a new backup and rehearse again; the rehearsal copy never calls Stripe
+   #   a disagreement the owner signs off: add --acknowledged <file> to every back-post command here
    pnpm run booking-ledger:back-post --apply --confirm-database postgres --json > ~/ledger-backpost-rehearsal.txt
    pnpm run booking-ledger:back-post --apply --confirm-database postgres   # must say "posted: 0 (0 line(s))"
    pnpm run booking-ledger:census
    pnpm run booking-ledger:census --write-acknowledgement-draft ~/ledger-ack-rehearsal.json
-   #   review the draft line by line (the class-list workflow above)
+   #   review the draft line by line (the class-list workflow above), then copy in every entry already signed off
+   #   that it lacks: the draft never holds a disagreement or a write-off, and the gate stays closed without them
    pnpm run booking-ledger:census --acknowledged ~/ledger-ack-rehearsal.json --fail-on-gap
    ```
 
@@ -3359,11 +3440,13 @@ rehearsal on a restored backup, then for real.
 
    DATABASE_URL="$CENSUS_URL" pnpm run booking-ledger:census
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post             # dry run; compare with the rehearsal
+   #   where the owner signed off a disagreement: --acknowledged <file> on every back-post command here
    #   take the backup now
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post --apply --confirm-database <database> --json > ~/ledger-backpost-run.txt
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post --apply --confirm-database <database>   # must post nothing
    DATABASE_URL="$CENSUS_URL" pnpm run booking-ledger:census --write-acknowledgement-draft ~/ledger-ack.json
-   #   review it as in the rehearsal; carry over the reviewed rehearsal entries that still apply
+   #   review it as in the rehearsal, then copy in every entry already signed off that it lacks and still applies:
+   #   the draft never holds a disagreement or a write-off, and the gate stays closed without them
    DATABASE_URL="$CENSUS_URL" pnpm run booking-ledger:census --acknowledged ~/ledger-ack.json --fail-on-gap
    ```
 

@@ -390,6 +390,11 @@ function throwIfXeroTransientOutageActive(): void {
   }
 }
 
+/** Whether a call made now would be refused here, before it is sent: Xero's daily limit is spent, or it is resting after an outage. */
+export function xeroCallsArePaused(): boolean {
+  return getRemainingXeroDailyLimitSeconds() > 0 || getRemainingXeroTransientOutageSeconds() > 0;
+}
+
 function rememberXeroDailyLimit(retryAfterSec: number): void {
   const clampedRetryAfterSec = Math.max(0, retryAfterSec);
   const nextLimitUntilMs = Date.now() + clampedRetryAfterSec * 1000;

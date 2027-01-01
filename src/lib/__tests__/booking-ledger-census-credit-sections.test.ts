@@ -5,6 +5,7 @@
  * proven against PostgreSQL in `member-money-credit-writers.realdb.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -87,6 +88,22 @@ describe("booking-ledger:census and its member-credit sections", () => {
 
   describe("as the operator reads it", () => {
     beforeEach(() => reads.gate.mockResolvedValue(summarizeBookingLedgerCensus([], null)));
+
+    it("keeps an acknowledgement entry the back-post still needs, and says to remove one nothing needs (#4521)", async () => {
+      const evaluation = (bookingId: string, coverage: BookingLedgerEvaluation["coverage"]): BookingLedgerEvaluation => ({
+        bookingId, lineCount: 1, identities: [], coverage, bookingClass: null, bookingInstances: [], integrity: [],
+        info: { unkeyedLines: 0, retainedCollectedCents: 0, ibUnallocatedAppliedCredit: null, groupSettlementUnpostable: null },
+      });
+      const entry = (bookingId: string) => ({ bookingId, identity: "OWED" as const, cents: -5_000, reference: "signed off" });
+      const kinds = ["NO_LINES", "NOT_CONFIRMED_ON_LEDGER", "UNPOSTED_CREDIT"] as const;
+      reads.gate.mockResolvedValue(summarizeBookingLedgerCensus(
+        [...kinds.map((kind) => evaluation(kind, [kind])), evaluation("posted", [])], null, [...kinds, "posted", "missing"].map(entry),
+      ));
+      const { text } = await print();
+      const advice = Object.fromEntries(text.split("\n").filter((line) => line.includes("UNMATCHED")).map((line) => [line.trim().split(/\s+/)[1], line.split("holds the gate; ")[1]]));
+      const keep = "keep it: the back-post has not posted all of this booking; run the back-post with this file first";
+      expect(advice).toEqual({ NO_LINES: keep, NOT_CONFIRMED_ON_LEDGER: keep, UNPOSTED_CREDIT: keep, posted: "remove it from the file", missing: "remove it from the file" });
+    });
 
     it("prints each difference with its own figures in their own places, and what is waiting with its newest row's date", async () => {
       reads.balance.mockResolvedValue({

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   exceptionUpsert: vi.fn(),
   operationCount: vi.fn(),
   operationCreate: vi.fn(),
+  operationUpdateMany: vi.fn(),
   transaction: vi.fn(),
   mapping: vi.fn(),
   fee: vi.fn(),
@@ -52,7 +53,7 @@ vi.mock("@/lib/prisma", () => {
     member: { findMany: mocks.memberFindMany },
     membershipType: { findMany: mocks.typeFindMany },
     memberSubscription: { createMany: mocks.subscriptionCreateMany, findUniqueOrThrow: mocks.subscriptionFind, findMany: mocks.subscriptionFindMany, updateMany: mocks.subscriptionUpdateMany },
-    xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate },
+    xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate, updateMany: mocks.operationUpdateMany },
   };
   mocks.client = client;
   return { prisma: client };
@@ -158,6 +159,14 @@ describe("membership subscription confirmation", () => {
       await confirmOf(await previewIn(false));
       expect(globalLockTaken()).toBe(0);
       expect(vi.mocked(postSubscriptionCharge).mock.calls[0]?.[2]).toMatchObject({ voidedChargeIds: ["charge-voided"] });
+      // ALP-1396: an officer asked to bill the rest of that family has nothing left to do.
+      expect(mocks.operationUpdateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        where: expect.objectContaining({ correlationKey: { in: ["voided-family-bill-part-covered:charge-voided"] }, manuallyResolvedAt: null }) }));
+    });
+
+    it("billing a season with nothing voided closes no task", async () => {
+      await confirmOf(await previewIn(false));
+      expect(mocks.operationUpdateMany).not.toHaveBeenCalled();
     });
 
     it("with Xero off, confirms the charge for the app only: still posted, and nothing queued for Xero", async () => {

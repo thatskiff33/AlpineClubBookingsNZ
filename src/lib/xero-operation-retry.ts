@@ -1724,9 +1724,9 @@ export async function retryXeroSyncOperation(
       // clearing account for an uncaptured (e.g. Internet-Banking)
       // supplementary invoice. Where no queued payload survives (the flag is
       // gone), derive it from capture evidence: record only when a SUCCEEDED ADDITIONAL Stripe
-      // transaction on this booking matches the modification net and
-      // postdates the modification (the additional intent is minted with the
-      // edit, so an earlier same-amount capture belongs to another edit).
+      // transaction on this booking matches the modification net and postdates it (the intent is minted with the
+      // edit, so an earlier same-amount capture belongs to another edit; a pre-ledger payment's seeded extra
+      // carries its payment's date (#4521), so it never proves which edit it paid).
       // Never record cash without evidence — a skipped payment stays
       // recoverable via the PARTIAL invoice-repair path.
       const recordPayment = source

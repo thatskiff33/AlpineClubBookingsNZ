@@ -20,7 +20,7 @@ Leave out a row that was never retried and shows `400` or `429`, or `ECONNREFUSE
 
 **Settle these by Retry, never by Resolve.** The app refuses **Resolve** on them where the technical details show one of those errors, and says what to do. Where a later error has replaced it, the app accepts **Resolve**: do not use it.
 
-- **A joining fee's or a subscription's invoice, or an age-group change's credit** (its details say `AGE_UP_CREDIT`): press **Retry in background**. The app looks in Xero first, finishes with the document that is there, and makes one only if there is none. **Resolve** would leave a member's age-group credit unfinished for good.
+- **A joining fee's or a subscription's invoice, or an age-group change's credit** (its row says `MemberSubscriptionAgeUpAdjustment`): press **Retry in background**. The app looks in Xero first, finishes with the document that is there, and makes one only if there is none. **Resolve** would leave a member's age-group credit unfinished for good.
 - **A group's combined invoice:** look in Xero. If the invoice is there, void it; if it carries a payment, move that payment first. Then press **Retry in background**, whether it was there or not. The app makes the invoice the group needs now and links it.
 
 **Settle every other one like this.** Look in Xero for the document, by the member, the amount and the booking's reference.
@@ -30,6 +30,8 @@ Leave out a row that was never retried and shows `400` or `429`, or `ECONNREFUSE
 - **It is not there:** press **Retry in background** on that row.
 
 A credit note can have several rows, because each Retry sends it on a new one. If the note is in Xero, resolve the newest row that shows one of the errors above, even where a later row shows `400` or `429`. If it is not, press **Retry in background** on the newest row. That settles the others too. For a refund of money, another row can stay listed. Leave it: the refund has its note, and a **Retry** of that row makes no second.
+
+**One case to stop at.** A credit to a member's account from a booking change, retried twice or more before the deploy: the `REQUEUE` list above shows two or more rows for it. The old version could send the later copy as a note on the booking's invoice instead, and the app does not know the two are the same credit. Press neither **Retry** nor **Resolve** on any of its rows, and do not use **Retry Active Failed** until they are settled. Ask your system administrator to look in Xero for both notes first. This is rare: it needs the booking's invoice to have been unpaid at the time.
 
 ## How to check it worked
 
