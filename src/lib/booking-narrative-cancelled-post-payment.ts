@@ -16,13 +16,14 @@
  * let the remainder be worked out by subtraction; it withholds the statement,
  * not the arithmetic.
  */
+import { heldRefundAnsweredForGuest, heldRefundAnsweredSentence, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { BookingEventType } from "@prisma/client";
 import type { BoundClubTime } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import type { BookingNarrative, NarrativeEvent } from "@/lib/booking-narrative";
 import { formatCents } from "@/lib/utils";
-import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { cardRefundClause, withClubFollowUp } from "@/lib/booking-card-refund-copy";
 import { declinedRefundKeptClause, raisedInErrorClosedClause } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CAPACITY_RACE_REFUND_EVENT_REASON, isCancelCardRefundEvent, isMadeBeforePaidAnotherWayEvent } from "@/lib/cancel-card-refund-event-reason";
@@ -300,6 +301,12 @@ export function capacityRacePaidEvent(cancelEvent: NarrativeEvent | undefined): 
   return { type: BookingEventType.MEMBER_PAID, occurredAt: cancelEvent.occurredAt, amountCents: snapshot.paidAmountCents, reason: null, snapshot: null };
 }
 
+/** ALP-1230: where the refund on hold stands, in the sentences the emails use. */
+function heldRefundNarrative(amount: string, answer: CardShortfallTaskStatuses["heldRefund"], guest: boolean): string {
+  if (answer === undefined || answer === "waiting") return heldRefundSentence(amount, guest ? "the person who booked" : "you");
+  return guest ? heldRefundAnsweredForGuest(amount) : heldRefundAnsweredSentence(amount, answer);
+}
+
 function asCancellationSnapshot(
   value: unknown
 ): CancellationEventSnapshot | null {
@@ -343,6 +350,8 @@ export function buildCancelledPostPaymentNarrative(
   const retainedAmountCents =
     snapshot?.retainedAmountCents ??
     Math.max(paidAmountCents - settledAmountCents, 0);
+  // ALP-1230 (`INV-PAY-196`): money on hold, never in what was retained.
+  const heldRefund = snapshot?.heldRefund;
 
   const paidOn = club.instantDate(paidEvent.occurredAt);
   const cancelOn = cancelEvent
@@ -450,6 +459,8 @@ export function buildCancelledPostPaymentNarrative(
     // #4125: an empty plan refunded nothing by card - never "no refund was
     // due"; the whole charge is the club's to follow up, below.
     settlementClause = "";
+  } else if (heldRefund) {
+    settlementClause = retainedAmountCents > 0 ? `${formatCents(retainedAmountCents, format)} was retained` : "";
   } else {
     settlementClause = `no refund was due and the full ${formatCents(retainedAmountCents, format)} was retained`;
   }
@@ -463,12 +474,14 @@ export function buildCancelledPostPaymentNarrative(
   if (unaccountedCents > 0 && cardShortfallStatuses.check === "DISMISSED") settlementClause = [settlementClause, checkedAndClosed(rest)].filter(Boolean).join(" and ");
   else if (unaccountedCents > 0) followUps.push(`the ${rest}`);
   settlementClause = withClubFollowUp(settlementClause, followUps);
+  const underPolicy = settlementClause || !heldRefund ? `Under the cancellation policy in effect at the time, ${settlementClause}. ` : "";
+  const heldSentence = heldRefund ? `${heldRefundNarrative(formatCents(heldRefund.cents, format), cardShortfallStatuses.heldRefund, ownerCreditHidden)} ` : "";
 
   return {
     state: "cancelled_post_payment",
     headline: "Booking cancelled",
     // #4125: no policy decided a capacity-race refund - the whole charge goes back.
-    message: `${opening} ${capacityRace ? settlementClause.charAt(0).toUpperCase() + settlementClause.slice(1) : `Under the cancellation policy in effect at the time, ${settlementClause}`}. No further payment is required.`,
+    message: `${opening} ${capacityRace ? `${settlementClause.charAt(0).toUpperCase() + settlementClause.slice(1)}. ` : underPolicy}${heldSentence}No further payment is required.`,
     nextStep: REBOOK_NEXT_STEP,
   };
 }

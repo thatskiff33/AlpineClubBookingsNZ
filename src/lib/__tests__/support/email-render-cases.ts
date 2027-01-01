@@ -99,6 +99,7 @@ import { adminLateCaptureRefundedOutsideAppTemplate } from "@/lib/email-template
 import { adminUnmatchedAppStripePaymentTemplate, adminUnrecognisedStripePaymentTemplate } from "@/lib/email-templates/admin-unrecognised-stripe-payment";
 import { adminStripeDisputeTemplate } from "@/lib/email-templates/admin-stripe-dispute";
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
+import { adminBankRefundHeldTemplate } from "@/lib/email-templates/admin-bank-refund-held";
 import { adminLateCashAfterCancelTemplate } from "@/lib/email-templates/admin-late-cash-after-cancel";
 import { adminDuplicateCaptureKeptTemplate } from "@/lib/email-templates/admin-duplicate-capture-kept";
 import { adminSupersededCaptureRefusedTemplate } from "@/lib/email-templates/admin-superseded-capture-refused";
@@ -270,6 +271,7 @@ import {
 } from "@/lib/email-templates/membership";
 import {
   refundRequestApprovedTemplate,
+  heldRefundAnsweredTemplate,
   refundRequestDeclinedTemplate,
   importedRefundCreditedTemplate,
   supersededPaymentRefundedTemplate,
@@ -900,6 +902,11 @@ const GENERATED_CASES: EmailRenderCase[] = [
     adminLateCashAfterCancelTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", invoiceCashCents: 17000, receiptCents: 10000, justRecordedCents: 3000, toldOfCents: 15000, newMoneyCents: 2000, otherInvoice: true, sharedInvoice: true, closedTask: null, xeroInvoiceNumber: "xeroInvoiceNumber-7", xeroInvoiceUrl: "xeroInvoiceUrl-8", bookingUrl: "bookingUrl-8", reviewUrl: "reviewUrl-9" }, CLUB_FORMAT_TEST) },
   { id: "adminLateCashAfterCancelTemplate:closed-task", fn: "adminLateCashAfterCancelTemplate", render: () =>
     adminLateCashAfterCancelTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", invoiceCashCents: 30000, receiptCents: 30000, justRecordedCents: 0, toldOfCents: null, newMoneyCents: 18000, otherInvoice: false, sharedInvoice: false, closedTask: { count: 1, cents: 18000, raisedCents: 0, toldPaymentGone: false }, xeroInvoiceNumber: "xeroInvoiceNumber-7", xeroInvoiceUrl: "xeroInvoiceUrl-8", bookingUrl: "bookingUrl-8", reviewUrl: "reviewUrl-9" }, CLUB_FORMAT_TEST) },
+  // ALP-1230: held on the Refund requests page, and the check an officer's own refund task carries.
+  { id: "adminBankRefundHeldTemplate:held", fn: "adminBankRefundHeldTemplate", render: () =>
+    adminBankRefundHeldTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", held: true, amount: "$200.00", notes: [{ number: "CN-5", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecordAsAt: "3 Jul 2026", onRecord: [{ how: "to-pay", phrase: "$200.00 on the refund list since 1 Jul 2026, not yet paid" }], bookingUrl: "bookingUrl-6", reviewUrl: "reviewUrl-7" }) },
+  { id: "adminBankRefundHeldTemplate:task", fn: "adminBankRefundHeldTemplate", render: () =>
+    adminBankRefundHeldTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", held: false, amount: "$200.00", notes: [{ number: null, amount: "$200.00", recordedOn: null }, { number: "CN-6", amount: "$50.00", recordedOn: null }], refundRaisedOn: null, onRecordAsAt: "3 Jul 2026", onRecord: [], bookingUrl: "bookingUrl-6", reviewUrl: "reviewUrl-7" }) },
   { id: "adminBankTransferSettlementFigureTemplate:uncounted", fn: "adminBankTransferSettlementFigureTemplate", render: () =>
     adminBankTransferSettlementFigureTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", keptReason: null, owed: null, hasSupplementaryInvoice: false, recordedCents: 105, cashCents: null, owedCents: 107, uncountedExcessCents: 108, uncountedWithEarlierAlertsCents: null, uncountedKeptAboveCents: null, xeroInvoiceNumber: null, xeroInvoiceUrl: null, bookingUrl: "bookingUrl-8", reviewUrl: "reviewUrl-9" }, CLUB_FORMAT_TEST) },
   { id: "adminBankTransferSettlementFigureTemplate:uncounted-supplementary", fn: "adminBankTransferSettlementFigureTemplate", render: () =>
@@ -1201,6 +1208,11 @@ const GENERATED_CASES: EmailRenderCase[] = [
     refundRequestApprovedTemplate({ firstName: "firstName-1", amountCents: 102, bankTransferCents: 0, organiserCardRefund: "organiser_card_pending", adminNotes: "adminNotes-3", checkIn: new Date("2026-03-05T00:00:00.000Z"), checkOut: new Date("2026-03-06T00:00:00.000Z") }, CLUB_FORMAT_TEST) },
   { id: "refundRequestDeclinedTemplate:minimal", fn: "refundRequestDeclinedTemplate", render: () =>
     refundRequestDeclinedTemplate({ firstName: "firstName-1", adminNotes: "adminNotes-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
+  // ALP-1230: both answers on a refund that was on hold.
+  { id: "heldRefundAnsweredTemplate:still-owed", fn: "heldRefundAnsweredTemplate", render: () =>
+    heldRefundAnsweredTemplate({ firstName: "firstName-1", answerSentence: "answerSentence-2", stillOwed: true, adminNotes: "adminNotes-3", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
+  { id: "heldRefundAnsweredTemplate:already-refunded", fn: "heldRefundAnsweredTemplate", render: () =>
+    heldRefundAnsweredTemplate({ firstName: "firstName-1", answerSentence: "answerSentence-2", stillOwed: false, adminNotes: null, checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "bookingRequestVerificationTemplate:minimal", fn: "bookingRequestVerificationTemplate", render: () =>
     bookingRequestVerificationTemplate({ firstName: "firstName-1", verifyUrl: "verifyUrl-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, expiresAt: new Date("2026-03-07T00:00:00.000Z") }) },
   { id: "groupSettlementReceiptTemplate:minimal", fn: "groupSettlementReceiptTemplate", render: () =>

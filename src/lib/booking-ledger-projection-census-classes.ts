@@ -33,8 +33,8 @@ import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCredit
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
+import { isAppealHandBackTask, isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
 import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
-import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
@@ -581,9 +581,9 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     nonCardPayment
       ? row.tasks
           // #4042: a group organiser's hand-back repays the joiners' refunds, not this booking's.
-          // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it, so
+          // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it (a refund the app held is: ALP-1230), so
           // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`.
-          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isRefundRequestHandBackTask(task) && counted(task))
+          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isAppealHandBackTask(task) && counted(task))
           // ALP-1136: less a receipt set to 0 because its money never arrived, which leaves nothing to explain.
           .reduce((sum, task) => sum + Math.max(0, (task.amountCents ?? 0) - (task.neverArrivedReceiptCents ?? 0)), 0)
       : 0;
@@ -618,7 +618,7 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
   const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
   return dismissedCents.map((dismissed) => [
-    { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") },
+    { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") + (row.heldRefundCents ?? 0) },
     { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
     { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
     { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },

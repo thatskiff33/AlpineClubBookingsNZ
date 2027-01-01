@@ -321,7 +321,7 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
       db: fakeDb([
         bank("pay_dropped", [receipt]),
         bank("pay_cancelled", [receipt]),
-        // Nothing counted: its total is nobody's to question here, whatever a recount would store.
+        // ALP-1230 (`INV-PAY-196`): no correction, but its recount would store more: a refund only its note records.
         bank("pay_none", [receipt]),
         // No live note link reaches it: never decided.
         bank("pay_unreached", [receipt]),
@@ -342,7 +342,7 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
       expect.objectContaining({ paymentId: "pay_above", cancelledRowsCents: 5000, expectedFloorCents: 10000, shortfallCents: 5000 }),
       expect.objectContaining({ paymentId: "pay_cancelled", recountedCents: 0, cancelledRowsCents: 5000, expectedFloorCents: 10000, attributableCents: 0, unattributedCents: 5000 }),
     ]);
-    expect(result.findings.map((finding) => finding.paymentId)).not.toContain("pay_none");
+    expect(result.findings).toContainEqual(expect.objectContaining({ paymentId: "pay_none", invoiceCorrectionCents: 0, recountedCents: 9000, shortfallCents: 4000, attributableCents: 0 }));
     expect(result.aboveRecount).toEqual([
       { paymentId: "pay_above", bookingId: "booking_pay_above", amountCents: 30000, refundedAmountCents: 15000, wouldStoreCents: 5000, invoiceCorrectionCents: 10000 },
     ]);

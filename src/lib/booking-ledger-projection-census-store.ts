@@ -28,6 +28,7 @@ import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-cens
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
+import { HELD_REFUND_REQUEST_ID_PREFIX, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { INTERNET_BANKING_SETTLEMENT_EVIDENCE_SELECT } from "@/lib/internet-banking-settlement-evidence";
 import { bookingIdOfCreditRow, bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { GROUP_CHILD_SIBLING_SELECT, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
@@ -118,11 +119,11 @@ const CENSUS_SELECT = {
       },
     },
   },
-  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains.
+  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains; ALP-1230: a refund still on hold.
   refundRequests: {
-    where: { status: "APPROVED" },
+    where: { OR: [{ status: "APPROVED" }, { status: "PENDING", id: { startsWith: HELD_REFUND_REQUEST_ID_PREFIX } }] },
     orderBy: ASC,
-    select: { id: true, status: true, approvedAmountCents: true },
+    select: { id: true, status: true, approvedAmountCents: true, requestedAmountCents: true },
   },
   // #5289 review: the cancellation itself, never a settlement marker written after it.
   events: {
@@ -266,6 +267,7 @@ export function toCensusRow(
     recoveryOperations: booking.paymentRecoveryOperations,
     cancellation: cancellationOf(booking),
     appeals: appeals.get(booking.id) ?? [],
+    heldRefundCents: booking.refundRequests.reduce((sum, request) => (request.status === "PENDING" && isHeldRefundRequestId(request.id) ? sum + (request.requestedAmountCents ?? 0) : sum), 0),
     groupSettlement: settlement
       ? {
           ...settlement,
@@ -350,7 +352,7 @@ async function approvedAppeals(
   page: readonly StoredCensusBooking[],
 ): Promise<Map<string, BookingLedgerCensusRow["appeals"]>> {
   const requests = page.flatMap((booking) =>
-    booking.refundRequests.map((request) => ({
+    booking.refundRequests.filter((request) => !isHeldRefundRequestId(request.id)).map((request) => ({
       ...request,
       bookingId: booking.id,
       booking: { payment: booking.payment ? { id: booking.payment.id } : null },

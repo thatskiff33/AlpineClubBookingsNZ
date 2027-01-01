@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
   return { order, tx, prisma };
 });
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/admin-modules", () => ({ isEffectiveModuleEnabled: vi.fn() }));

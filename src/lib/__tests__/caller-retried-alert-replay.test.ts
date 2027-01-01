@@ -95,8 +95,12 @@ function emailLogDelegate(store: Map<string, Row>) {
   };
 }
 
+// ALP-1230: the refunds the notice lists, read through the real doors in `bank-refund-beside-its-note.realdb.test.ts`.
+vi.mock("@/lib/xero-inbound/refunds-on-record", () => ({ readRefundsOnRecord: async () => [] }));
 vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
+    // ALP-1230: the held refund still waits for its answer, so its notice is still owed.
+    refundRequest: { count: async () => 1 },
     emailLog: emailLogDelegate(state.emailLogs),
     unrecognisedStripePayment: {
       findUnique: async ({ where }: { where: { stripePaymentIntentId?: string; id?: string } }) => {
@@ -332,7 +336,7 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 import { retryFailedEmails } from "@/lib/cron-email-retry";
 import { sendUnmuteableAdminAlert } from "@/lib/email/admin-alerts-shared";
 import { releaseUnreceivedAlertCopies } from "@/lib/email/caller-retried-alert";
-import { IB_LATE_CASH_UNPROVED_EVENT_KIND, IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
+import { BANK_REFUND_HELD_EVENT_KIND, IB_LATE_CASH_UNPROVED_EVENT_KIND, IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import {
   recordUnmatchedAppStripePayment,
   recordUnrecognisedStripePayment,
@@ -340,6 +344,7 @@ import {
 } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute, StripeDisputeAlertNotSentError } from "@/lib/stripe-dispute";
 import { sendOwedLateCashNotices } from "@/lib/xero-inbound/late-cash-notice";
+import { sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
 import { raiseCashSettlementAlert } from "@/lib/xero-inbound/settle-from-cash-notice";
 import { declareEnvironmentRole, undeclareEnvironmentRole } from "./helpers/environment-role";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -457,9 +462,23 @@ const lateCashOwner: Owner = {
   kept: () => typeof (state.markers.get(LATE_CASH_MARKER_ID)!.snapshot as { alertSentAt: unknown }).alertSentAt === "string",
 };
 
+/** ALP-1230: a refund on hold, by the same marker sender. */
+const HELD_REFUND_MARKER_ID = "marker_1230";
+const raiseHeldRefund = async () => {
+  await sendOwedBankRefundHeldAlerts({ paymentId: "payment_4669" }, CLUB_FORMAT_TEST);
+};
+const heldRefundOwner: Owner = {
+  name: "the notice of a bank transfer refund on hold (ALP-1230)",
+  template: "admin-bank-refund-held",
+  deliver: raiseHeldRefund,
+  retry: raiseHeldRefund,
+  kept: () => typeof (state.markers.get(HELD_REFUND_MARKER_ID)!.snapshot as { alertSentAt: unknown }).alertSentAt === "string",
+};
+
 const OWNERS: Owner[] = [
   settlementOwner,
   lateCashOwner,
+  heldRefundOwner,
   stripeOwner("the unrecognised Stripe payment alert (#4532)", "admin-unrecognised-stripe-payment", {}),
   stripeOwner("the unmatched app Stripe payment alert (#4624)", "admin-unmatched-app-stripe-payment", { bookingId: "booking-1" }),
   disputeOwner(),
@@ -499,6 +518,13 @@ describe("a caller-retried admin alert has one retry owner per lost copy (#4669)
         kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment_4669", invoiceId: "invoice_4669", invoiceNumber: "INV-4669",
         invoiceCashCents: 15000, receiptCents: 10000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, sharedInvoice: false,
         alertClaimedAt: null, alertSentAt: null,
+      },
+    });
+    state.markers.set(HELD_REFUND_MARKER_ID, {
+      id: HELD_REFUND_MARKER_ID,
+      snapshot: {
+        kind: BANK_REFUND_HELD_EVENT_KIND, paymentId: "payment_4669", refundRequestId: "held_booking-1_1", manualRefundTaskId: null, cents: 20000,
+        notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20000, recordedAt: null }], refundRaisedAt: null, alertClaimedAt: null, alertSentAt: null,
       },
     });
     state.delivered = [];

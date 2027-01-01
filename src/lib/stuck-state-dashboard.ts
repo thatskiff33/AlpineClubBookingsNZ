@@ -900,12 +900,12 @@ export async function getStuckStateDashboard(input?: {
     owner: "Finance",
     count: exhaustedSettlementAlerts,
     href: adminHref("payments"),
-    summary: `${exhaustedSettlementAlerts} bank transfer alerts exhausted their retries. Check the bank transfer amounts against Xero and the staff booking timeline; no further alert emails are attempted.`,
+    summary: `${exhaustedSettlementAlerts} bank transfer alerts exhausted their retries. Check the bank transfer amounts against Xero and each booking's staff timeline. A refund on hold is answered on Refunds & Credits, not Payments; no further alert emails are attempted.`,
     details: exhaustedSettlementAlertRows?.map((alert) =>
       bookingDetailRow(
         alert.id,
         alert.booking,
-        `${formatDateOnly(alert.booking.checkIn)} to ${formatDateOnly(alert.booking.checkOut)}; open the booking's staff timeline for the figures to check against Xero.`,
+        `${formatDateOnly(alert.booking.checkIn)} to ${formatDateOnly(alert.booking.checkOut)}; open the booking's staff timeline for what to check.`,
       ),
     ),
   });

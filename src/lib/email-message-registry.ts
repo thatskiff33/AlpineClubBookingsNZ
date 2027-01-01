@@ -42,7 +42,7 @@ import {
   requiredTokenLinkValue,
   sampleTokenLinkData,
 } from "@/lib/email-token-links";
-import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { REFUND_ANSWER_REQUIRED_TOKENS, REFUND_ANSWER_TRIGGERS, refundAnswerSampleValue } from "@/lib/email-message-refund-answers";
 import { TEMPLATE_SAMPLE_VALUE_OVERRIDES } from "@/lib/email-message-template-sample-overrides";
 
 type EmailTemplateAudience = "member" | "admin" | "system";
@@ -270,6 +270,7 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   // #3956: the parts the composed {{refundSentence}} is made of, for an override.
   "group-organiser-joiner-refund": ["amount", "joinerName"],
   "refund-request-declined": ["adminNotes"],
+  "held-refund-answered": ["adminNotes"],
   "age-up-invitation": ["resetUrl", "targetAgeTier", "targetAgeTierMinAge"],
   "age-up-parent-email-handoff": ["targetAgeTier", "targetAgeTierMinAge"],
   "booking-request-verification": ["verifyUrl"],
@@ -353,12 +354,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     // from the release-1 default is flagged stale and a re-save must put the token in.
     "askCauseSentence",
   ],
-  // #3827 (D-3813-7): an approved appeal is refunded to the card OR promised
-  // by bank transfer, and only {{refundSentence}} says which. An override
-  // saved from the old default ("processed to your original payment method"
-  // around {{amount}}) would tell an internet-banking member the wrong thing,
-  // so the editor flags it as stale and a re-save must put the token back.
-  "refund-request-approved": ["refundSentence"],
+  ...REFUND_ANSWER_REQUIRED_TOKENS,
   // #3956: the sentence that says whose card the money goes to, and for whom.
   "group-organiser-joiner-refund": ["refundSentence"],
   ...INVOICE_NOTICE_REQUIRED_TOKENS,
@@ -744,18 +740,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     triggerSummary: "Locked booking change request submitted",
     frequency: "Per member/admin request submission",
   },
-  // #2321: split from the combined refund-request-resolved template so a
-  // declined member can never receive approval wording.
-  "refund-request-approved": {
-    triggerSummary:
-      "An admin approved a member's refund appeal (and chose to notify them)",
-    frequency: "Per approved refund appeal",
-  },
-  "refund-request-declined": {
-    triggerSummary:
-      "An admin declined a member's refund appeal (and chose to notify them)",
-    frequency: "Per declined refund appeal",
-  },
+  ...REFUND_ANSWER_TRIGGERS,
   "admin-duplicate-capture-refund": {
     triggerSummary:
       "A second, distinct Stripe capture arrived on an already-settled booking, so the duplicate charge was auto-refunded (inline in full, or a durable retry queued when the inline refund could not complete)",
@@ -1380,11 +1365,8 @@ export function sampleValue(token: string): string {
   // branch of bookingBumpedRebookAction.
   if (token === "rebookLabel") return "Book Again";
   if (token === "rebookPath") return "/book";
-  // #3827 (D-3813-7): previewed as the card arm, which is what the shipped
-  // default always said; the bank-transfer arms are the sender's other branches.
-  if (token === "refundSentence") {
-    return refundRequestApprovedRefundSentence(12345, 0, () => "$123.45");
-  }
+  const refundAnswer = refundAnswerSampleValue(token);
+  if (refundAnswer !== undefined) return refundAnswer;
   if (token === "refundOutcomeNote") {
     return duplicateCaptureRefundOutcomeParagraph(false);
   }
@@ -1999,6 +1981,7 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // `refundRequestApprovedRefundSentence` - a card refund reported, a bank
   // transfer the club still has to send promised.
   "refundSentence",
+  "heldRefundAnswer", // ALP-1230
   "refundedAmount",
   "remainingAmount",
   "remainingCredit",

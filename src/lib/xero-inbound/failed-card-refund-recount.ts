@@ -121,13 +121,23 @@ async function readFailedCardRefundRecountCentsOnce<NotesCounted>(
   return { notesCounted, centsByPayment };
 }
 
-/**
- * The cents of each payment's card refunds Stripe failed after they counted,
- * each refund once however many rows or slices record it. A refund Stripe
- * refused outright never counted, took no note, and is not recorded here.
- */
+/** The cents of each payment's card refunds Stripe failed after they counted. */
 async function readFailedLaterCardRefundCentsByPayment(paymentIds: readonly string[], db: Prisma.TransactionClient): Promise<Map<string, number>> {
   const centsByPayment = new Map<string, number>();
+  for (const { paymentId, amountCents } of await readFailedLaterCardRefunds(paymentIds, db)) {
+    centsByPayment.set(paymentId, (centsByPayment.get(paymentId) ?? 0) + amountCents);
+  }
+  return centsByPayment;
+}
+
+/** One card refund Stripe failed after it counted. `madeAt` is the earlier of the two times on record for it. */
+export type FailedLaterCardRefund = { paymentId: string; stripeRefundId: string; amountCents: number; madeAt: Date };
+
+/**
+ * Those refunds, each once however many rows or slices record it. A refund
+ * Stripe refused outright never counted, took no note, and is not here.
+ */
+export async function readFailedLaterCardRefunds(paymentIds: readonly string[], db: Prisma.TransactionClient): Promise<FailedLaterCardRefund[]> {
   const operations = await db.paymentRecoveryOperation.findMany({
     where: { paymentId: { in: [...paymentIds] }, ...CARD_REFUND_OPERATION_WHERE },
     select: { paymentId: true, idempotencyKey: true, allocationPlan: true },
@@ -142,14 +152,14 @@ async function readFailedLaterCardRefundCentsByPayment(paymentIds: readonly stri
       for (const refundId of cardRefundSliceFailedRefundIds(operation, slice)) failedRefundIds.add(refundId);
     }
   }
-  if (failedRefundIds.size === 0) return centsByPayment;
+  if (failedRefundIds.size === 0) return [];
   // `stripeRefundId` is unique, so each failed refund is summed once, on its own payment.
   const refunds = await db.paymentRefund.findMany({
     where: { paymentId: { in: [...paymentIds] }, stripeRefundId: { in: [...failedRefundIds] }, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } },
-    select: { paymentId: true, amountCents: true },
+    select: { paymentId: true, stripeRefundId: true, amountCents: true, createdAt: true, stripeCreatedAt: true },
+    orderBy: { stripeRefundId: "asc" },
   });
-  for (const refund of refunds) {
-    if (refund.amountCents > 0) centsByPayment.set(refund.paymentId, (centsByPayment.get(refund.paymentId) ?? 0) + refund.amountCents);
-  }
-  return centsByPayment;
+  return refunds.flatMap(({ createdAt, stripeCreatedAt, ...refund }) =>
+    refund.amountCents > 0 ? [{ ...refund, madeAt: stripeCreatedAt !== null && stripeCreatedAt < createdAt ? stripeCreatedAt : createdAt }] : [],
+  );
 }

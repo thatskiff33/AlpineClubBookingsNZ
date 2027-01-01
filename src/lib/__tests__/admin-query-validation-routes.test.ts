@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // #4872: the superseded-capture hold-back read; none unless a test says.
+// ALP-1230: the stored total holds everything the notes show; `uncounted-note-refunds.test.ts` proves the reading.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/superseded-capture-hold-back", () => ({
   readSupersededCaptureHeldBack: (...args: unknown[]) => mocks.readSupersededCaptureHeldBack(...args),
 }));

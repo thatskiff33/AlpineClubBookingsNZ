@@ -113,12 +113,12 @@ export async function reserveOrganiserExtraCancellation(tx: Prisma.TransactionCl
 }
 
 /** Called by the hand-back writer inside the same money claim. */
-export async function bindOrganiserExtraRefundToHandBack(tx: Prisma.TransactionClient, input: { bookingId: string; handBackTaskId: string; scopeId?: string }): Promise<boolean> {
+export async function bindOrganiserExtraRefundToHandBack(tx: Prisma.TransactionClient, input: { bookingId: string; handBackTaskId: string; scopeId?: string; /** ALP-1230: the task whose place this one takes. */ fromTaskId?: string }): Promise<boolean> {
   const rows = await tx.xeroSyncOperation.findMany({ where: { queueType: XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, localId: input.bookingId, status: "WAITING_PAYMENT" }, select: { id: true, requestPayload: true } });
   let bound = false;
   for (const row of rows) {
     const payload = readOrganiserExtraAdjustmentPayload(row.requestPayload);
-    if (!payload || payload.purpose !== "refund" || payload.handBackTaskId || (input.scopeId && payload.scopeId !== input.scopeId)) continue;
+    if (!payload || payload.purpose !== "refund" || (payload.handBackTaskId ?? undefined) !== input.fromTaskId || (input.scopeId && payload.scopeId !== input.scopeId)) continue;
     await tx.xeroSyncOperation.update({ where: { id: row.id }, data: { requestPayload: { ...payload, handBackTaskId: input.handBackTaskId } } });
     bound = true;
   }

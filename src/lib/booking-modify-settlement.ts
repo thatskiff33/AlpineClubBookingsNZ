@@ -63,6 +63,8 @@ import {
 } from "@/lib/organiser-child-refund";
 import { ORGANISER_CHILD_CHARGE_REFUSAL, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-cancel-in-progress";
+import { holdEditRefund, NOTHING_HELD } from "@/lib/held-edit-refund";
+import type { HeldTaskCheck } from "@/lib/xero-inbound/unproved-note-refund";
 import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 
 export type PaymentAdjustmentResult = {
@@ -96,6 +98,10 @@ export type PaymentAdjustmentResult = {
    * takes it as an allocated note worded as account credit (`appliedCreditGiveBackCents`).
    */
   appliedCreditGivenBackCents: number;
+  /** ALP-1230 (`INV-PAY-196`): what is on hold while an officer checks a credit note, where this edit added to it; paid by nobody yet. */
+  heldForCheckCents: number;
+  /** ALP-1230: where an officer's refund task pays this edit's refund, the credit note it has to check first (`raiseEditRefundHandBackIfOwed`). */
+  refundCheck: HeldTaskCheck | null;
   /** #3809: the settlement of applied credit (null where not reached), on the edit's history row (`creditGiveBackHistory`); a later cancel caps by it (`INV-PAY-115`). */
   appliedCreditGiveBack: PaidReductionCreditGiveBack | null;
   /**
@@ -252,6 +258,11 @@ export async function applyPaymentAdjustments(
   // #3827 (`INV-PAY-117`): net of hand-backs owed and (ALP-1035) the card plan's hold-back; read for a reduction only.
   const remainingRefundableCents = netAmountCents < 0 ? await refundableCashForModification(tx, booking.payment, reduction) : 0;
 
+  // ALP-1230 (`INV-PAY-196`): the part held while an officer checks a credit note, filed as a request in this transaction.
+  const held = hasSettledPayment
+    ? await holdEditRefund(tx, { booking, reduction, settlementMethod, todayAtClub, untiered: reductionUntiered || appliedCreditReturnedByCaller })
+    : NOTHING_HELD;
+
   // INV-PAY-154: decide under the door's global/lodge locks; the quote's read only shaped the choices.
   // OPEN/LOST disputes send the whole reduction to the treasurer; options that found a hold keep it (they offered no choice).
   const refundHeldForDispute = netAmountCents < 0 && hasSucceededPayment &&
@@ -277,7 +288,8 @@ export async function applyPaymentAdjustments(
       ? await giveBackPaidReductionCredit(tx, {
           booking,
           reductionCents: -netAmountCents,
-          cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
+          // ALP-1230: held cash is the bank payment's to return, never applied credit's.
+          cardBasisCents: held.basisCents + reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
           todayAtClub,
           format, journal,
           untiered: reductionUntiered,
@@ -433,6 +445,8 @@ export async function applyPaymentAdjustments(
     policyRetainedAmountCents:
       selectedSettlement.policyRetainedAmountCents +
       (creditGiveBack ? creditGiveBack.basisCents - creditGiveBack.givenBackCents : 0),
+    heldForCheckCents: held.heldForCheckCents,
+    refundCheck: held.refundCheck,
     appliedCreditGivenBackCents: creditGiveBack?.givenBackCents ?? 0,
     appliedCreditGiveBack: creditGiveBack,
     organiserChildRefund,

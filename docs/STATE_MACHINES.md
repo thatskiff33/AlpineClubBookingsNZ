@@ -3923,6 +3923,10 @@ Known refund request statuses: `PENDING`, `APPROVED`, `REJECTED`.
 ```text
 refund requested -> approved/rejected -> Stripe refund or Xero credit/member credit
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
+bank transfer refund a credit note may repeat -> held as one PENDING request the app files (ALP-1230, INV-PAY-196); a later cancel or edit adds to it
+held request approved (the same refund; the held amount only) -> OPEN officer refund task, as above
+held request declined (a second refund) -> the note's cents counted on the payment, in the same transaction
+officer refund task that carries the check: COMPLETED (the same refund); DISMISSED as raised in error (a second refund) -> the note's cents counted, any rest a new OPEN task; DISMISSED otherwise -> the note stays unanswered
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)

@@ -97,6 +97,9 @@ const mocks = vi.hoisted(() => ({
 // #5290: whether Stripe holds a record of the payment is read from the ledger this fake store does not model;
 // every card payment here has one. The no-record route is proved on PostgreSQL (`modification-refund-prepersist`).
 // #5466: proved in `shared-note-cancellation.realdb.test.ts`; it reads the payment, which these cases answer in a set order.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountAfterCardReturn: vi.fn(async () => undefined) }));
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),

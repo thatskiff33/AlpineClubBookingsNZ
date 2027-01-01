@@ -67,6 +67,7 @@ export const BOOKING_URL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "group-join-cancelled",
   "refund-request-approved",
   "refund-request-declined",
+  "held-refund-answered",
   "member-guest-consent-request",
   "member-guest-added",
   "member-guest-consent-outcome",

@@ -30,12 +30,17 @@ import {
 import { clubFormatValues } from "@/lib/club-format-server";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { CANCEL_PREVIEW_CONNECTION_SHAPE } from "@/lib/connection-shapes";
-import { paidCancelPreviewAnswer, unpaidCancelPreviewAnswer } from "@/lib/cancel-preview-answer";
+import { paidCancelPreviewAnswer, previewWithHeldRefund, unpaidCancelPreviewAnswer } from "@/lib/cancel-preview-answer";
 import {
   PART_PAYMENT_MANUAL_MEMBER_REFUSAL,
   readPartPaymentAtCancel,
 } from "@/lib/internet-banking-part-payment-at-cancel";
 import { checkRateLimit, rateLimitedResponse, rateLimiters } from "@/lib/rate-limit";
+import { cancelledCardWhose } from "@/lib/cancel-hand-back-words";
+import { heldRefundRecipientOf, heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { formatCents } from "@/lib/utils";
+import { readOvercountedNoteCents } from "@/lib/xero-inbound/uncounted-note-cancel";
+import { readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 
 /**
@@ -81,7 +86,8 @@ export async function GET(
     // ALP-653 (INV-MCP-006): an AI app connection never carries officer reach.
     const actor = memberOnlySessionUser(request, session.user);
     const officerReach = hasAdminAccess(actor) || hasAdminAreaAccess(actor, { area: "bookings", level: "edit" });
-    if (bookingOwner(booking).memberId !== session.user.id && !officerReach) {
+    const ownBooking = bookingOwner(booking).memberId === session.user.id;
+    if (!ownBooking && !officerReach) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -169,17 +175,19 @@ export async function GET(
     const disputed = (await paymentDisputedCaptureCents(prisma, booking.payment)).cents > 0; // #4911 (`INV-PAY-154`): the cancel's own read
     // The method the cancel will use whatever is chosen, from the cancel path's own home (#3949), so the dialog offers only that.
     const ownerMemberId = bookingOwner(booking).memberId;
-    const refundMethodForced = cancelRefundDisposition({ ownerMemberId, paymentSource: booking.payment.source, organiserCard: organiserCard !== null, organiserByBank, manuallyMarkedPaid: booking.payment.manuallyMarkedPaidAt !== null, disputed, requested: "card" }).forced;
+    const disposition = cancelRefundDisposition({ ownerMemberId, paymentSource: booking.payment.source, organiserCard: organiserCard !== null, organiserByBank, manuallyMarkedPaid: booking.payment.manuallyMarkedPaidAt !== null, disputed, requested: "card" });
+    const refundMethodForced = disposition.forced;
     // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
     // The refund below is sized past it as the cancel's money is, on the larger refunded figure, and the card line is planned on it.
     const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
-    const preview = calculateCancellationPreview({
+    const overcountedCents = partPayment ? 0 : await readOvercountedNoteCents(prisma, booking.payment); // ALP-1230: the cancel recounts the total first, which can lower it
+    const previewInput = {
       // #3643: the cash the cancel will record, not the invoice's face value.
       payment: partPayment
         ? { ...booking.payment, amountCents: partPayment.paidCents, refundedAmountCents: 0 }
         : {
             ...booking.payment,
-            refundedAmountCents: Math.max(booking.payment.refundedAmountCents, cardPlan.refundedAmountCents), // ALP-1048: a refund recorded since is not missed
+            refundedAmountCents: Math.max(booking.payment.refundedAmountCents, cardPlan.refundedAmountCents) - overcountedCents, // ALP-1048: a refund recorded since is not missed
             ...(organiserByBank ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(booking.payment.changeFeeCents, await readOrganiserExtraState(prisma, booking.id)) } : {}), // #4299 N4
             ...(organiserCard
               ? { refundedAmountCents: organiserCard.settlement ? organiserCard.committedRefundCents : booking.payment.amountCents }
@@ -204,7 +212,10 @@ export async function GET(
       todayAtClub: (await clubTime()).today(),
       // #3809 (`INV-PAY-115`): capped only where the cancel caps it.
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(booking.id, prisma),
-    });
+    };
+    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition, overcountedCents }); // `INV-PAY-196`: what the cancel would hold, sized as it sizes it
+    const { preview, heldForCheckCents } = previewWithHeldRefund(held, disposition.refundMethod, (leftAloneCents) =>
+      calculateCancellationPreview({ ...previewInput, openNonCancellationHandBackCents: previewInput.openNonCancellationHandBackCents + leftAloneCents }));
     // #3653: the organiser's cancellation of the group already owes this
     // child's refund, so the joiner's cancel behind it returns nothing of its
     // own and says whose the refund is. Asked through the cancel's own lookup,
@@ -230,6 +241,7 @@ export async function GET(
       manualRefund: booking.payment.manuallyMarkedPaidAt !== null || refundMethodForced === "organisation_by_hand",
       refundDisputed: disputed && organiserCard === null && !organiserByBank, // #4911: to the treasurer on the credit tier, as a manual settlement is
       refundMethodForced,
+      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), heldRefundRecipientOf(cancelledCardWhose(bookingOwner(booking).memberId, session.user.id))) } : null,
     }), CANCEL_PREVIEW_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error }, "Error generating cancel preview");
