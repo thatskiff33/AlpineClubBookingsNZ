@@ -412,7 +412,7 @@ describe("deriveBookingCashCover: group children", () => {
   const sibling = (id: string, amountCents: number, source: "STRIPE" | "INTERNET_BANKING" = "STRIPE") => ({
     id,
     lodgeId: "lodge-1",
-    payment: { amountCents, status: "SUCCEEDED", source },
+    payment: { amountCents, status: "SUCCEEDED", source, transactions: [] },
     paymentRecoveryOperations: [] as GroupChildCashEvidence["siblings"][number]["paymentRecoveryOperations"],
   });
   const group = (over: Partial<GroupChildCashEvidence> = {}): GroupChildCashEvidence => ({

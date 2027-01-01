@@ -310,7 +310,7 @@ function offLedgerCancelledChild(refundCents: number, debt: Pick<Op, "status" | 
     recoveryOperations: debt ? [childDebt(refundCents, debt)] : [],
     groupChild: {
       pricing: PRICING,
-      siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" }, paymentRecoveryOperations: [] }],
+      siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE", transactions: [] }, paymentRecoveryOperations: [] }],
       cancelledWithoutSnapshot: true,
       snapshotKept: null,
     },
@@ -323,7 +323,7 @@ const census = (rows: BookingLedgerCensusRow[]) => summarizeBookingLedgerCensus(
 describe("F1: GROUP_SETTLEMENT_OFF_LEDGER only where the back-post's planned lines would agree (#3854)", () => {
   it("a settled child whose planned confirmation and share agree is in the class, and the gate stays open", () => {
     const { row } = settledChild("STRIPE");
-    const subject = { ...row, lines: [], groupChild: { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null } };
+    const subject = { ...row, lines: [], groupChild: { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null } };
     expect(evaluateBookingLedgerIdentities(subject)).toMatchObject({ bookingClass: "GROUP_SETTLEMENT_OFF_LEDGER", coverage: [], info: { groupSettlementUnpostable: null } });
     expect(census([subject]).verdict).toBe("GATE_OPEN");
   });
@@ -362,8 +362,8 @@ describe("F1: GROUP_SETTLEMENT_OFF_LEDGER only where the back-post's planned lin
       groupChild: {
         pricing: PRICING,
         siblings: [
-          { id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] },
-          { id: "child-2", lodgeId: "l1", payment: { amountCents: 1, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] },
+          { id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] },
+          { id: "child-2", lodgeId: "l1", payment: { amountCents: 1, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] },
         ],
         cancelledWithoutSnapshot: false,
         snapshotKept: null,
@@ -374,7 +374,7 @@ describe("F1: GROUP_SETTLEMENT_OFF_LEDGER only where the back-post's planned lin
 
   it("night rows that do not make the price, or an unreadable snapshot on a cancelled child, hold the gate", () => {
     const { row } = settledChild("STRIPE");
-    const evidence = { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null };
+    const evidence = { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null };
     const unpriced = { ...row, lines: [], groupChild: { ...evidence, pricing: { ...PRICING, guests: [{ ...PRICING.guests[0]!, nights: [{ stayDate: D1, priceCents: null }] }] } } };
     expect(evaluateBookingLedgerIdentities(unpriced)).toMatchObject({ coverage: ["GROUP_SETTLEMENT_UNPOSTABLE"], info: { groupSettlementUnpostable: "REFUSED" } });
     const unreadable = { ...offLedgerCancelledChild(0, null), groupChild: { ...evidence, cancelledWithoutSnapshot: false, snapshotKept: null } };
@@ -479,7 +479,7 @@ describe("K2: a share's evidence is that the settlement captured, a REFUNDED one
       ...row,
       lines: [],
       groupSettlement: { ...row.groupSettlement!, status: "REFUNDED" as const },
-      groupChild: { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null },
+      groupChild: { pricing: PRICING, siblings: [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] }], cancelledWithoutSnapshot: false, snapshotKept: null },
     };
     expect(evaluateBookingLedgerIdentities(subject)).toMatchObject({ bookingClass: "GROUP_SETTLEMENT_OFF_LEDGER", coverage: [] });
   });
@@ -495,7 +495,7 @@ describe("sync lens F1: a refund appeal approved after the organiser cancel leav
   // then appeals and the admin approves $10, which goes back by bank transfer.
   const settlement = { id: "gs1", source: "INTERNET_BANKING" as const, amountCents: 4_500, stripePaymentIntentId: null, refundPlan: { [B]: 2_250 }, refundPaidByBank: false };
   const child = { id: B, lodgeId: "l1", status: "CANCELLED" as const, cancelledWithoutSnapshot: true };
-  const siblings = [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING" as const }, paymentRecoveryOperations: [] }];
+  const siblings = [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "PARTIALLY_REFUNDED", source: "INTERNET_BANKING" as const, transactions: [] }, paymentRecoveryOperations: [] }];
   const task = (status: "OPEN" | "COMPLETED" | "DISMISSED", occurrenceKey: string | null, amountCents: number, kind: "CANCELLED_BOOKING_HAND_BACK" | "EDIT_FINANCIAL_REVIEW" = "CANCELLED_BOOKING_HAND_BACK") => ({
     kind,
     status,
@@ -629,7 +629,7 @@ describe("#3956: an appeal refunded to the organiser's card leaves the planned k
   // the admin approves $10, refunded out of the combined payment by its own debt.
   const settlement = { id: "gs1", source: "STRIPE" as const, amountCents: 4_500, stripePaymentIntentId: PI, refundPlan: { perChildRefunds: { [B]: 2_250 } }, refundPaidByBank: false };
   const child = { id: B, lodgeId: "l1", status: "CANCELLED" as const, cancelledWithoutSnapshot: true };
-  const siblings = [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "PARTIALLY_REFUNDED", source: "STRIPE" as const }, paymentRecoveryOperations: [] }];
+  const siblings = [{ id: B, lodgeId: "l1", payment: { amountCents: 4_500, status: "PARTIALLY_REFUNDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] }];
   const debt = (idempotencyKey: string, amountCents: number, status: string) => ({
     idempotencyKey,
     amountCents,
@@ -759,7 +759,7 @@ describe("#4521: a group paid again after its card payment went back whole", () 
   });
 
   it("MUTATION: the back-post plans no share of the later payment for an earlier joiner, and counts theirs in nobody's", () => {
-    const sibling = (id: string, debts: ReturnType<typeof childDebt>[]) => ({ id, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const }, paymentRecoveryOperations: debts });
+    const sibling = (id: string, debts: ReturnType<typeof childDebt>[]) => ({ id, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: debts });
     const plan = (id: string) => planGroupChildLines({
       child: { id, lodgeId: "l1", status: "PAID", cancelledWithoutSnapshot: false },
       payment: { status: "SUCCEEDED", source: "STRIPE", amountCents: 4_500, refundedAmountCents: 0 },

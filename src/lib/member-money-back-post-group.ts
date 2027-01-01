@@ -33,7 +33,7 @@ import { currentPaymentShares } from "@/lib/booking-ledger-group-child-plan";
 import { planGroupSettlementShareLines } from "@/lib/booking-ledger-group-settlement-posting";
 import { groupSettlementShareKey } from "@/lib/booking-ledger-posting-keys";
 import { CAPTURED_PAYMENT_STATUS_LIST, isCapturedPaymentStatus } from "@/lib/booking-payment-state";
-import { cardPaymentNamedByDebts, GROUP_CHILD_SIBLING_SELECT, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
+import { cardPaymentNamedByDebts, GROUP_CHILD_SIBLING_SELECT, joinerShareCents, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
 import { deserializeRefundPlan, isMirrorRefundPlan, legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
 import { readGroupSettlementCensus } from "@/lib/member-money";
 import { collectGroupReceipt, postGroupSettlementReceipt, readBookingJournalPosition } from "@/lib/member-money/doors";
@@ -113,7 +113,7 @@ async function readGroup(tx: Tx, settlementId: string): Promise<Group> {
   const earlier = new Map(intents.map((intent) => [intent, before.filter((joiner) => cardPaymentNamedByDebts(joiner.paymentRecoveryOperations) === intent)]));
   const isPaid = isCapturedPaymentStatus(settlement.status);
   return { settlement, joiners, earlier, isPaid, payments: [
-    ...[...earlier.values()].map((paidFor): TrialGroupPayment => ({ cents: paidFor.reduce((sum, joiner) => sum + (joiner.payment?.amountCents ?? 0), 0), by: "card", which: "earlier" })),
+    ...[...earlier.values()].map((paidFor): TrialGroupPayment => ({ cents: paidFor.reduce((sum, joiner) => sum + joinerShareCents(joiner.payment!), 0), by: "card", which: "earlier" })),
     currentPaymentOf(settlement),
   ] };
 }
@@ -167,7 +167,7 @@ async function postAndJudge(tx: Tx, context: TrialContext, group: Group, starts:
     if (step.kind !== "LEFT_OUT") return step as Exclude<Step, TrialLeftOut>;
     const { bookingId, reason, detail, gaps } = step as TrialLeftOut;
     if (reason === "GROUP_REFUND_NOT_RECORDED") throw new GroupLeftOut(reason, `joiner ${bookingId}: ${detail}`, gaps);
-    const place = group.joiners.find((joiner) => joiner.id === bookingId)?.payment?.amountCents ?? 0;
+    const place = joinerShareCents(group.joiners.find((joiner) => joiner.id === bookingId)!.payment!);
     throw new GroupLeftOut("GROUP_JOINER_LEFT_OUT", `joiner ${bookingId}'s ${say(place)} place cannot be proved, so all ${all} of the group is left out. ${reason}: ${detail}`, gaps, { bookingId, reason });
   };
 

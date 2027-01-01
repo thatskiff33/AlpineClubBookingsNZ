@@ -18,8 +18,8 @@
  * keys (`booking-ledger-group-settlement-posting.ts`):
  *
  *   share   `planGroupSettlementShareLines` over every child the settlement paid
- *           (its captured payment, of the settlement's source), each at its
- *           payment's `amountCents`. Sum or nothing: payments that do not add
+ *           (its captured payment, of the settlement's source), each at what
+ *           that payment took for it (`joinerShareCents`). Sum or nothing: payments that do not add
  *           up to what the settlement collected post nothing, and the child is
  *           refused (`GROUP_SHARES_DO_NOT_RECONCILE`), never guessed.
  *   refund  `planGroupSettlementRefundLine` for a mirror plan's frozen share,
@@ -61,7 +61,7 @@ import {
   mirrorPlanRefundedCents,
   type OrganiserChildRefundEvidence,
 } from "@/lib/group-settlement-refund-plan";
-import { paidByEarlierGroupPayment, type JoinerRefundDebt } from "@/lib/group-joiner-payment";
+import { joinerShareCents, paidByEarlierGroupPayment, type JoinerPayment, type JoinerRefundDebt } from "@/lib/group-joiner-payment";
 import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { isOrganiserChildAppealRefundKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
@@ -82,7 +82,7 @@ export type GroupChildSettlement = {
 export type GroupChildSibling = {
   id: string;
   lodgeId: string;
-  payment: { amountCents: number; status: string; source: PaymentSource } | null;
+  payment: (JoinerPayment & { status: string; source: PaymentSource }) | null;
   /** Its refund debts, which say whether an earlier payment of the group paid for it (`paidByEarlierGroupPayment`). */
   paymentRecoveryOperations: readonly JoinerRefundDebt[];
 };
@@ -90,10 +90,10 @@ export type GroupChildSibling = {
 type ChildPayment = { status: string; source: PaymentSource; amountCents: number; refundedAmountCents: number };
 
 /** Did the settlement pay this child — its captured payment, of the settlement's own source? */
-function isPaidBySettlement(
-  payment: Pick<ChildPayment, "status" | "source"> | null,
+function isPaidBySettlement<Payment extends Pick<ChildPayment, "status" | "source">>(
+  payment: Payment | null,
   settlement: Pick<GroupChildSettlement, "source">,
-): payment is NonNullable<typeof payment> {
+): payment is Payment {
   return payment !== null && isCapturedPaymentStatus(payment.status) && payment.source === settlement.source;
 }
 
@@ -286,14 +286,14 @@ export type GroupChildPlan =
     }
   | { kind: "refuse"; reason: BackPostRefusal; detail: string };
 
-/** The share of each joiner the settlement's CURRENT payment paid for, at what their payment took; never an earlier payment's joiner (#4521). */
+/** The share of each joiner the settlement's CURRENT payment paid for, at what the payment took for them (`joinerShareCents`); never an earlier payment's joiner (#4521). */
 export function currentPaymentShares(
   settlement: Pick<GroupChildSettlement, "source" | "stripePaymentIntentId">,
   siblings: readonly GroupChildSibling[],
 ): GroupSettlementChildShare[] {
   return siblings.flatMap((sibling) =>
     isPaidBySettlement(sibling.payment, settlement) && !paidByEarlierGroupPayment(settlement, sibling.paymentRecoveryOperations)
-      ? [{ bookingId: sibling.id, lodgeId: sibling.lodgeId, shareCents: sibling.payment.amountCents }]
+      ? [{ bookingId: sibling.id, lodgeId: sibling.lodgeId, shareCents: joinerShareCents(sibling.payment) }]
       : [],
   );
 }

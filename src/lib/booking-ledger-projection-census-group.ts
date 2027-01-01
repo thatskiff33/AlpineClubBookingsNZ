@@ -23,7 +23,7 @@ import {
 } from "@/lib/booking-ledger-group-child-plan";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 import { deserializeRefundPlan, organiserChildCommittedRefundFrom } from "@/lib/group-settlement-refund-plan";
-import { paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
+import { joinerShareCents, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 
 /** The share and refund keys' namespace, for the census's key-to-anchor table. */
@@ -59,8 +59,8 @@ export function groupSettlementSourceDrift(row: BookingLedgerCensusRow, line: Ce
     // holds the money: an organiser cancel at 100% leaves it REFUNDED, and the
     // share it paid stands, its refunds posted beside it (#3854 K2).
     if (!isCapturedPaymentStatus(paidBy.status)) return `settlement ${settlement.id} is ${paidBy.status}, never captured`;
-    const paid = row.payment?.amountCents ?? 0;
-    return line.amountCents === paid ? null : `the child's payment holds ${paid}, the share line ${line.amountCents}`;
+    const paid = row.payment ? joinerShareCents({ amountCents: row.payment.amountCents, transactions: row.transactions }) : 0;
+    return line.amountCents === paid ? null : `the child's payment holds ${paid} of it, the share line ${line.amountCents}`;
   }
   if (line.postingKey === groupSettlementRefundKey(settlement.id, bookingId)) {
     // A card plan closed on Stuck States as paid by bank posts a bank refund (#4851).

@@ -33,6 +33,7 @@ import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCredit
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
+import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
@@ -256,11 +257,13 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
  * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`).
+ * rule, the settlement sync posts from (`planSettlementLines`). The row that
+ * mirrors a group joiner's share, made once an extra is paid for them, is not
+ * one: the settlement's own line holds that money (`syncBookingLedgerSettlements`).
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
-  const captures = capturedTransactions(row).filter((txn) => walk(captureKey(txn.id)).live === null);
+  const captures = capturedTransactions(row).filter((txn) => txn.reason !== ORGANISER_SHARE_RECEIPT_REASON && walk(captureKey(txn.id)).live === null);
   const refunds = row.refunds.filter(
     (refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0 && walk(refundKey(refund.id)).live === null,
   );

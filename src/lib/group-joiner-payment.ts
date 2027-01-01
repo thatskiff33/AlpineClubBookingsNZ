@@ -14,9 +14,12 @@
  * Pure. That a named payment did settle the group is another question, and `findGroupCardPaymentOfChild`'s
  * (`organiser-child-refund-source.ts`): it needs the journal's receipts.
  */
-import type { PaymentSource, Prisma } from "@prisma/client";
+import type { PaymentSource, PaymentStatus, Prisma } from "@prisma/client";
 
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 
 /** What the rule reads of a joiner's refund debts; any other recovery row may be among them. */
 export type JoinerRefundDebt = { id: string; paymentIntentId: string; idempotencyKey: string; createdAt: Date };
@@ -26,9 +29,20 @@ export const JOINER_REFUND_DEBT_SELECT = { id: true, paymentIntentId: true, idem
 export const GROUP_CHILD_SIBLING_SELECT = {
   id: true,
   lodgeId: true,
-  payment: { select: { amountCents: true, status: true, source: true } },
+  payment: { select: { amountCents: true, status: true, source: true, transactions: { orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { amountCents: true, status: true, reason: true } } } },
   paymentRecoveryOperations: { orderBy: { id: "asc" }, select: JOINER_REFUND_DEBT_SELECT },
-} as const satisfies Prisma.BookingSelect;
+} satisfies Prisma.BookingSelect;
+
+/** A joiner's payment as the share rule reads it, with its own money rows: an organiser-paid joiner has none until an extra is paid. */
+export type JoinerPayment = { amountCents: number; transactions: readonly { amountCents: number; status: PaymentStatus; reason: string | null }[] };
+
+/**
+ * What the group's one payment took for a joiner: what their payment records, less each extra the organiser paid for them
+ * later on an invoice of its own, which the app adds to the same figure. $45.00 in the group's $90.00, then $10.00 for a
+ * dearer night: the payment says $55.00 and the share is $45.00.
+ */
+export const joinerShareCents = (payment: JoinerPayment): number =>
+  payment.amountCents - payment.transactions.reduce((sum, row) => sum + (row.reason === ORGANISER_EXTRA_RECEIPT_REASON && isCapturedTransactionStatus(row.status) ? row.amountCents : 0), 0);
 
 type SettlementPayment = { source: PaymentSource; stripePaymentIntentId: string | null };
 
