@@ -18,7 +18,7 @@ import {
 } from "./layout";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
-import { WAITLIST_BLOCKED_HEADING, waitlistOtherLodgesNote } from "@/lib/email-message-waitlist-blocked";
+import { WAITLIST_BLOCKED_HEADING, waitlistOneLodgeNote } from "@/lib/email-message-waitlist-blocked";
 import { WAITLIST_REFUSAL_NEXT_STEP } from "@/lib/waitlist-refusal-wording";
 
 // ---- Waitlist templates ----
@@ -148,7 +148,7 @@ export function waitlistOfferBlockedTemplate({ firstName, lodgeName, lodgeRefusa
       { label: "Check-in", value: emailCalendarDay(checkIn) },
       { label: "Check-out", value: emailCalendarDay(checkOut) },
     ])}
-    ${paragraph(escapeHtml(waitlistOtherLodgesNote(lodgeName)))}
+    ${paragraph(escapeHtml(waitlistOneLodgeNote(lodgeName)))}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);
 }

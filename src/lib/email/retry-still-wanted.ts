@@ -17,12 +17,15 @@
  * and never on the domain code that answers.
  */
 
+import type { Prisma } from "@prisma/client";
+
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "@/lib/email/complaint-alert-template";
 import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, WAITLIST_OFFER_BLOCKED_TEMPLATE } from "@/lib/email/owed-notice-templates";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import logger from "@/lib/logger";
+import { prisma } from "@/lib/prisma";
 
 /** A row the job is about to claim: its id, the booking or address block it is about, and when it was written. */
 export interface RetryCandidate {
@@ -33,8 +36,14 @@ export interface RetryCandidate {
   createdAt: Date;
 }
 
-/** `true` to send; otherwise why the email is no longer wanted. May throw; the job then leaves the row as found. */
-export type EmailStillWantedCheck = (row: RetryCandidate) => Promise<true | string>;
+/**
+ * `true` to send; otherwise why the email is no longer wanted, and, where the
+ * template needs one, a write that must commit with the row's retirement.
+ */
+export type EmailStillWantedAnswer = true | string | { why: string; retireWith: (tx: Prisma.TransactionClient) => Promise<unknown> };
+
+/** May throw; the job then leaves the row as found. */
+export type EmailStillWantedCheck = (row: RetryCandidate) => Promise<EmailStillWantedAnswer>;
 
 // A Map, not an object literal: a template name such as "constructor" must find nothing.
 const STILL_WANTED_CHECKS: ReadonlyMap<string, () => Promise<EmailStillWantedCheck>> = new Map<string, () => Promise<EmailStillWantedCheck>>([
@@ -49,7 +58,7 @@ const STILL_WANTED_CHECKS: ReadonlyMap<string, () => Promise<EmailStillWantedChe
 export const STILL_WANTED_TEMPLATE_NAMES: readonly string[] = [...STILL_WANTED_CHECKS.keys()];
 
 /** Whether the job should still replay this row: `true` for a template with no check. */
-export async function emailStillWanted(row: RetryCandidate & { templateName: string }): Promise<true | string> {
+export async function emailStillWanted(row: RetryCandidate & { templateName: string }): Promise<EmailStillWantedAnswer> {
   const load = STILL_WANTED_CHECKS.get(row.templateName);
   if (!load) return true;
   const { id, bookingId, reportedSuppressionId, reportedBlockLiftCount, createdAt } = row;
@@ -70,7 +79,7 @@ export async function replayStillWanted(row: RetryCandidate & {
   htmlBody: string | null;
   bookingRetryHtmlBody: string | null;
 }): Promise<boolean> {
-  let answer: true | string;
+  let answer: EmailStillWantedAnswer;
   try {
     answer = await emailStillWanted(row);
   } catch (err) {
@@ -78,7 +87,16 @@ export async function replayStillWanted(row: RetryCandidate & {
     return false;
   }
   if (answer === true) return true;
-  const retired = await retireReplayableEmailRow({ ...row, errorMessage: `Not retried: no longer wanted (${answer}).` }).catch((err) => {
+  const { why, retireWith } = typeof answer === "string" ? { why: answer, retireWith: null } : answer;
+  const retirement = { ...row, errorMessage: `Not retried: no longer wanted (${why}).` };
+  const retired = await (retireWith
+    ? prisma.$transaction(async (tx) => {
+      const result = await retireReplayableEmailRow(retirement, tx);
+      if (result.count === 1) await retireWith(tx);
+      return result;
+    })
+    : retireReplayableEmailRow(retirement)
+  ).catch((err) => {
     logger.error({ err, emailLogId: row.id }, "Failed to retire an email that is no longer wanted");
     return { count: 0 };
   });

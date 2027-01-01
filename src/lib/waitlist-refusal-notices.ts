@@ -9,23 +9,29 @@
  * `recordWaitlistRefusalNotices` runs in that transaction. It inserts a
  * `WaitlistRefusalReceipt` for each refusal and skips one already there, so only a
  * new receipt owes a notice (`owed-notice/`). The receipt outlives the notice and
- * the rule, so a rule lifted and brought back is not told twice.
+ * the rule, so a rule lifted and brought back is not told twice. It is recorded
+ * before any bed check, so the member is told whether or not a bed is free there.
  *
  * After the commit `deliverWaitlistRefusalNotices` sends the first few and the
  * sweep sends the rest. Every send, and the email retry job's replay of one that
  * failed, first asks the same rule again (`waitlistBlockedLodges`): a booking that
  * moved on, a lodge that closed or is no longer one of theirs, or a reason that
- * cleared sends nothing. Stated limit: the receipt stays, so that reason is not
- * emailed later either; the booking page always shows it.
+ * cleared sends nothing.
  *
- * Past its seven days an unsent notice is cleared with an error log. Officers are
+ * A receipt stands for an email sent, still owed, or failed for good. One that
+ * ended unsent because it was out of date goes with its notice, or with the failed
+ * copy the retry job retires; one that "No emails" withheld is replaced by the
+ * next refusal. So the next pass to skip the member tells them, in words true
+ * then. An email that failed for good (a dead address, every try used, seven days
+ * gone) keeps its receipt, so no pass can email in a loop. Officers are
  * not alerted: their Waitlist page shows the same reason.
  *
- * Locks (`INV-LOCK-001`): the two inserts join the caller's transaction, under the
+ * Locks (`INV-LOCK-001`): the writes of `recordWaitlistRefusalNotices` join the caller's transaction, under the
  * global and lodge keys it already holds. Everything else runs after the commit,
- * with no advisory key and no transaction.
+ * with no advisory key; dropping a receipt with its notice or its failed copy is a
+ * short transaction of its own, by primary key.
  */
-import { BookingStatus, Prisma } from "@prisma/client";
+import { EmailLogStatus, Prisma } from "@prisma/client";
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -35,6 +41,7 @@ import { sendWaitlistOfferBlockedEmail } from "@/lib/email";
 import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { WAITLIST_OFFER_BLOCKED_TEMPLATE } from "@/lib/email/owed-notice-templates";
 import { emailHtmlSays } from "@/lib/email/plain-text";
+import { firstCopyMayHaveArrived } from "@/lib/email/retry-selection";
 import type { EmailStillWantedCheck } from "@/lib/email/retry-still-wanted";
 import logger from "@/lib/logger";
 import { deliverOwedNotice, type OwedNoticeDeliverer, type OwedNoticeOutcome } from "@/lib/owed-notice/deliver";
@@ -62,13 +69,15 @@ export interface WaitlistRefusal {
  * Inside the transaction that found each refusal, for an entry that is
  * `WAITLISTED` under its locks: a receipt for each, and an owed notice for each
  * receipt that is new. Both inserts skip a row already there, so neither can
- * abort the transaction on a unique key. Returns the new notices' markers.
+ * abort the transaction on a unique key. A receipt whose email "No emails"
+ * withheld told nobody, so it is replaced. Returns the new notices' markers.
  */
 export async function recordWaitlistRefusalNotices(
-  tx: Pick<Prisma.TransactionClient, "waitlistRefusalReceipt" | "owedNotice">,
+  tx: Pick<Prisma.TransactionClient, "waitlistRefusalReceipt" | "owedNotice" | "emailLog">,
   refusals: readonly WaitlistRefusal[],
 ): Promise<OwedNoticeMarker[]> {
   if (refusals.length === 0) return [];
+  await dropWithheldReceipts(tx, refusals);
   const recorded = await tx.waitlistRefusalReceipt.createManyAndReturn({
     data: refusals.map(({ bookingId, offeredLodgeId, refusalCode }) => ({ bookingId, offeredLodgeId, refusalCode })),
     skipDuplicates: true,
@@ -80,6 +89,28 @@ export async function recordWaitlistRefusalNotices(
 
 /** One email per receipt, whenever and however often it is sent. */
 const emailKey = (bookingId: string, receiptId: string) => `${bookingId}:${receiptId}`;
+
+const emailLogId = (bookingId: string, receiptId: string) =>
+  durableEmailLogId(WAITLIST_OFFER_BLOCKED_TEMPLATE, emailKey(bookingId, receiptId));
+
+/** Two reads at most, however many refusals, and the first finds nothing for members never told. */
+async function dropWithheldReceipts(
+  tx: Pick<Prisma.TransactionClient, "waitlistRefusalReceipt" | "emailLog">,
+  refusals: readonly WaitlistRefusal[],
+): Promise<void> {
+  const told = await tx.waitlistRefusalReceipt.findMany({
+    where: { bookingId: { in: refusals.map(({ bookingId }) => bookingId) } },
+    select: { id: true, bookingId: true },
+  });
+  if (told.length === 0) return;
+  const receiptOf = new Map(told.map(({ id, bookingId }) => [emailLogId(bookingId, id), id]));
+  const withheld = await tx.emailLog.findMany({
+    where: { id: { in: [...receiptOf.keys()] }, status: EmailLogStatus.SKIPPED_NO_EMAILS },
+    select: { id: true, handoverState: true },
+  });
+  const unsent = withheld.filter((row) => !firstCopyMayHaveArrived(row)).map((row) => receiptOf.get(row.id)!);
+  if (unsent.length > 0) await tx.waitlistRefusalReceipt.deleteMany({ where: { id: { in: unsent } } });
+}
 
 const NOTICE_SELECT = Prisma.validator<Prisma.WaitlistRefusalReceiptSelect>()({
   offeredLodgeId: true,
@@ -121,10 +152,29 @@ async function loadNotice(receiptId: string) {
 }
 type Notice = NonNullable<Awaited<ReturnType<typeof loadNotice>>>;
 
-/** THE "is it still true?" rule, for the first send, the sweep and the email retry job alike. */
-function stillOwed({ booking, blocked }: Notice): true | string {
-  if (booking.status !== BookingStatus.WAITLISTED) return `the booking is ${booking.status}`;
-  return blocked ? true : "the lodge no longer refuses this stay for that reason";
+/**
+ * THE "is it still true?" rule, for the first send, the sweep and the email retry
+ * job alike. A booking that is not `WAITLISTED` has no blocked lodge.
+ */
+const stillOwed = ({ blocked }: Notice): true | string =>
+  blocked ? true : "the booking no longer waits for that lodge, or the lodge no longer refuses it for that reason";
+
+/**
+ * The sweep's answer. A notice out of date before any email was recorded takes its
+ * receipt with it. With an email recorded the receipt is that email's: sent, or the
+ * retry job's to retire.
+ */
+async function sweepStillOwed(notice: Notice, marker: OwedNoticeMarker): Promise<true | string> {
+  const owed = stillOwed(notice);
+  if (owed === true || !marker.variant) return owed;
+  const receiptId = marker.variant;
+  await prisma.$transaction(async (tx) => {
+    const email = await tx.emailLog.findUnique({ where: { id: emailLogId(marker.subjectId, receiptId) }, select: { id: true } });
+    if (email) return;
+    await tx.waitlistRefusalReceipt.deleteMany({ where: { id: receiptId } });
+    await tx.owedNotice.deleteMany({ where: { id: marker.id } });
+  });
+  return owed;
 }
 
 async function sendNotice({ booking, blocked }: Notice, idempotencyKey: string, job: string): Promise<OwedNoticeOutcome> {
@@ -159,7 +209,7 @@ const DELIVERER: OwedNoticeDeliverer<Notice> = {
   unreachedRetryAfterMs: ALERT_NOBODY_ELIGIBLE_RETRY_MS,
   maxAgeMs: WAITLIST_MEMBER_NOTICE_MAX_AGE_MS,
   load: async ({ variant }) => (variant ? loadNotice(variant) : null),
-  stillOwed: async (notice) => stillOwed(notice),
+  stillOwed: sweepStillOwed,
   sendBy: (_notice, { eventAt }) => new Date(eventAt.getTime() + WAITLIST_MEMBER_NOTICE_MAX_AGE_MS),
   idempotencyKey: ({ subjectId, variant }) => emailKey(subjectId, variant ?? ""),
   deliver: (notice, _marker, { idempotencyKey, job }) => sendNotice(notice, idempotencyKey, job),
@@ -188,18 +238,20 @@ export async function deliverWaitlistRefusalNotices(markers: readonly OwedNotice
  * (`email/retry-still-wanted.ts`): no, once the notice is no longer owed, or once
  * the copy does not say what this module would say now. The sentence is required
  * in an edited body and rendered whole, so the club's own wording is compared the
- * same way. Throws on a failed read; the job then leaves the row as found.
+ * same way. The retired copy takes its receipt with it, unless an earlier one may
+ * have arrived. Throws on a failed read; the job then leaves the row as found.
  */
 export const waitlistRefusalEmailStillWanted: EmailStillWantedCheck = async ({ id, bookingId }) => {
   if (!bookingId) return "the email names no booking";
   const receipts = await prisma.waitlistRefusalReceipt.findMany({ where: { bookingId }, select: { id: true } });
-  const receipt = receipts.find((each) => durableEmailLogId(WAITLIST_OFFER_BLOCKED_TEMPLATE, emailKey(bookingId, each.id)) === id);
+  const receipt = receipts.find((each) => emailLogId(bookingId, each.id) === id);
   const notice = receipt ? await loadNotice(receipt.id) : null;
-  if (!notice) return "the booking or its lodge no longer exists";
-  const owed = stillOwed(notice);
-  if (owed !== true || !notice.blocked) return owed;
-  const copy = await prisma.emailLog.findUnique({ where: { id }, select: { htmlBody: true, bookingRetryHtmlBody: true } });
+  if (!receipt || !notice) return "the booking or its lodge no longer exists";
+  const copy = await prisma.emailLog.findUnique({ where: { id }, select: { htmlBody: true, bookingRetryHtmlBody: true, handoverState: true } });
   const html = copy?.bookingRetryHtmlBody ?? copy?.htmlBody;
-  if (!html) return true;
-  return emailHtmlSays(html, notice.blocked.note) || "what it says of the lodge, the dates or the rule is no longer so";
+  const why = !notice.blocked ? stillOwed(notice)
+    : !html || emailHtmlSays(html, notice.blocked.note) || "what it says of the lodge, the dates or the rule is no longer so";
+  // An earlier copy may have arrived: the member counts as told.
+  if (why === true || !copy || firstCopyMayHaveArrived(copy)) return why;
+  return { why, retireWith: (tx) => tx.waitlistRefusalReceipt.deleteMany({ where: { id: receipt.id } }) };
 };

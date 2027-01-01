@@ -27,14 +27,15 @@ export const WAITLIST_REFUSAL_NEXT_STEP =
 /**
  * The email's one sentence of fact: the lodge, the dates and the rule. An edited
  * email must keep it whole, and the email retry job compares a stored copy with
- * it, so everything that can go out of date is in here.
+ * it, so everything that can go out of date is in here. The minimum is not tied to
+ * the dates shown: the rule can count a night that has passed (`INV-CAP-044`).
  */
 export function waitlistRefusalNote(
   { lodgeName, rule, checkIn, checkOut }: { lodgeName: string; rule: WaitlistRefusedRule; checkIn: Date; checkOut: Date },
   format: ClubDateFormat,
 ): string {
   const why = rule.code === "MINIMUM_STAY"
-    ? `its minimum stay for those dates is ${rule.minimumNights} nights, and yours is shorter.`
+    ? `its minimum stay is ${rule.minimumNights} nights, and yours is shorter.`
     : waitlistPaidUpAdultReason(rule);
   return `${lodgeName} cannot offer you a place for ${waitlistStayRange(checkIn, checkOut, format)}: ${why}`;
 }

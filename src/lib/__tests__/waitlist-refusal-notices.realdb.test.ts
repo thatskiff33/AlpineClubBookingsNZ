@@ -187,7 +187,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     mail.sent = [];
     for (const id of [A, B]) {
       await cap(id, 2);
-      await prisma.lodge.update({ where: { id }, data: { active: true } });
+      await prisma.lodge.update({ where: { id }, data: { active: true, name: `Lodge ${id} & Sons` } });
     }
   });
   afterAll(async () => {
@@ -213,7 +213,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     expect(mail.sent).toHaveLength(1);
     expect(mail.sent[0]).toMatchObject({ to: `${SAM}@example.org` });
     const text = mail.sent[0]!.text.replace(/\s+/g, " ");
-    expect(text).toContain(`Lodge ${A} & Sons cannot offer you a place for 1 to 3 September: its minimum stay for those dates is 3 nights, and yours is shorter.`);
+    expect(text).toContain(`Lodge ${A} & Sons cannot offer you a place for 1 to 3 September: its minimum stay is 3 nights, and yours is shorter.`);
     expect(text).toContain("You keep your place in the queue. To change your dates or your party, ask a booking officer.");
     expect(text).toContain(`This is about Lodge ${A} & Sons only.`);
     expect([await owed(), await status(sam)]).toEqual([0, "WAITLISTED"]);
@@ -228,12 +228,13 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
 
   it("tells them again for another lodge and for another reason, and never for one already told", async () => {
     await minStay(A);
-    await minStay(B);
+    await minStay(B, 5);
     await waiting({ alternates: [B] });
     await pass(A);
     expect(told().map(({ subject }) => subject)).toEqual([expect.stringContaining(`Lodge ${A}`)]);
     await pass(B);
-    expect(told()).toHaveLength(2);
+    expect(told().map(({ subject }) => subject)).toEqual([expect.stringContaining(`Lodge ${A}`), expect.stringContaining(`Lodge ${B}`)]);
+    expect(told()[1]!.text.replace(/\s+/g, " ")).toContain(`Lodge ${B} & Sons cannot offer you a place for 1 to 3 September: its minimum stay is 5 nights`);
 
     await liftMinStay(A);
     lockout.mode = "NON_MEMBER_PRICING";
@@ -256,7 +257,8 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     const sam = await waiting({ alternates: [B] });
     await pass(B);
     expect(told()).toHaveLength(1);
-    expect(told()[0]!.text.replace(/\s+/g, " ")).toContain("Any other lodge you are waiting for may still offer you a place.");
+    // It promises nothing of the other lodges: one may be blocked too, or never able to offer.
+    expect(told()[0]!.text).not.toContain("other lodge");
     await cap(A, 2);
     expect((await pass(A)).offeredBookingId).toBe(sam);
   });
@@ -428,6 +430,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     ["they no longer wait for that lodge", (id) => prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: id } })],
     ["the lodge closed", () => prisma.lodge.update({ where: { id: B }, data: { active: false } })],
     ["the rule was lifted", () => liftMinStay(B)],
+    ["the lodge refuses them for another reason instead", async () => { await liftMinStay(B); lockout.mode = "NON_MEMBER_PRICING"; }],
   ];
   it.each(STALE)("sends nothing late once %s", async (_why, change) => {
     await minStay(B);
@@ -437,7 +440,67 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     await pass(B);
     await change(sam);
     await sweep();
-    expect([await owed(), told(), await receipts()]).toEqual([0, [], [`${B} MINIMUM_STAY`]]);
+    expect([await owed(), told(), await receipts()]).toEqual([0, [], []]);
+  });
+
+  it("tells them once when a reason that cleared before the send comes back", async () => {
+    await minStay(A);
+    await waiting();
+    fault.stopBeforeSending = true;
+    await pass(A);
+    await liftMinStay(A);
+    await sweep();
+    fault.stopBeforeSending = false;
+    await minStay(A, 4);
+    await pass(A);
+    await pass(A);
+    expect(told().map(({ text }) => text.replace(/\s+/g, " "))).toEqual([expect.stringContaining("its minimum stay is 4 nights")]);
+  });
+
+  it("keeps the receipt of an email that went before its notice was cleared", async () => {
+    await minStay(A);
+    await waiting();
+    fault.stopBeforeSending = true;
+    await pass(A);
+    const notice = await prisma.owedNotice.findFirstOrThrow({ where: { kind: TEMPLATE, subjectId: { startsWith: P } } });
+    fault.stopBeforeSending = false;
+    await sweep();
+    // As a stop between the send and the clear leaves it, with the reason gone by the next sweep.
+    await prisma.owedNotice.create({ data: { ...notice, payload: undefined } });
+    await liftMinStay(A);
+    await sweep();
+    await minStay(A);
+    await pass(A);
+    expect([await owed(), told().length, await receipts()]).toEqual([0, 1, [`${A} MINIMUM_STAY`]]);
+  });
+
+  it("tells them once after No emails, on when their accept was refused, goes off", async () => {
+    const sam = await waiting();
+    await pass(A);
+    await minStay(A);
+    await prisma.booking.update({ where: { id: sam }, data: { noEmails: true } });
+    await accept(sam);
+    expect([(await logs()).map((row) => row.status), told()]).toEqual([["SKIPPED_NO_EMAILS"], []]);
+    await prisma.booking.update({ where: { id: sam }, data: { noEmails: false } });
+    await pass(A);
+    await pass(A);
+    expect([told().length, await receipts()]).toEqual([1, [`${A} MINIMUM_STAY`]]);
+  });
+
+  it("keeps the notice while the age tiers cannot be read", async () => {
+    await waiting();
+    lockout.mode = "NON_MEMBER_PRICING";
+    fault.stopBeforeSending = true;
+    await pass(A);
+    expect(await receipts()).toEqual([`${A} PAID_UP_ADULT`]);
+    (await import("@/lib/age-tier")).invalidateAgeTierCache();
+    vi.spyOn(prisma.ageTierSetting, "findMany").mockRejectedValue(new Error("s1447 down"));
+    try {
+      await sweep();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect([await owed(), mail.sent]).toEqual([1, []]);
   });
 
   describe("a send the mail server refused", () => {
@@ -469,6 +532,64 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
       });
       expect(await failedThenRetried()).toEqual([expect.objectContaining({ status: "SENT" })]);
       expect(told()[0]!.text).toContain("Kia ora");
+    });
+
+    it("replays a copy for a lodge whose name looks like markup", async () => {
+      await minStay(B);
+      await prisma.lodge.update({ where: { id: B }, data: { name: "Hut &lt;Top&gt; <b>" } });
+      expect(await failedThenRetried()).toEqual([expect.objectContaining({ status: "SENT" })]);
+    });
+
+    it.each([
+      ["the minimum changed", async () => { await liftMinStay(B); await minStay(B, 5); }, async () => undefined, "its minimum stay is 5 nights"],
+      ["another lodge offered, and that offer then ended",
+        async () => { await cap(A, 2); await pass(A); },
+        async (id: string) => {
+          expect(await status(id)).toBe("WAITLIST_OFFERED");
+          await cap(A, 1);
+          await prisma.booking.update({ where: { id }, data: { status: "WAITLISTED", waitlistOfferedAt: null, waitlistOfferExpiresAt: null } });
+        },
+        "its minimum stay is 3 nights"],
+      ["No emails was on for a while",
+        (id: string) => prisma.booking.update({ where: { id }, data: { noEmails: true } }),
+        (id: string) => prisma.booking.update({ where: { id }, data: { noEmails: false } }),
+        "its minimum stay is 3 nights"],
+    ] as [string, (id: string) => Promise<unknown>, (id: string) => Promise<unknown>, string][])(
+      "lets the next search tell them once, in words true then, after %s", async (_why, change, after, words) => {
+        await minStay(B);
+        const [failed] = await failedThenRetried(change);
+        expect(told()).toEqual([]);
+        await after(failed!.bookingId!);
+        await pass(B);
+        await pass(B);
+        expect(told().map(({ text }) => text.replace(/\s+/g, " "))).toEqual([expect.stringContaining(words)]);
+      });
+
+    it("does not email again once every try is used up", async () => {
+      await minStay(B);
+      await full(A);
+      await waiting({ alternates: [B] });
+      mail.refuse = true;
+      await pass(B);
+      for (let run = 0; run < 3; run += 1) {
+        await prisma.emailLog.updateMany({ where: { templateName: TEMPLATE }, data: { lastAttemptAt: new Date(Date.now() - 2 * HOUR) } });
+        await retry.retryFailedEmails();
+      }
+      mail.refuse = false;
+      await pass(B);
+      await pass(B);
+      expect([(await logs()).map((row) => row.status), told(), await receipts()]).toEqual([["FAILED"], [], [`${B} MINIMUM_STAY`]]);
+    });
+
+    it("keeps the receipt when an earlier copy may have arrived", async () => {
+      await minStay(B);
+      await failedThenRetried(async () => {
+        await prisma.emailLog.updateMany({ where: { templateName: TEMPLATE }, data: { handoverState: "UNCONFIRMED" } });
+        await liftMinStay(B);
+      });
+      await minStay(B);
+      await pass(B);
+      expect([told(), await receipts()]).toEqual([[], [`${B} MINIMUM_STAY`]]);
     });
 
     it.each([

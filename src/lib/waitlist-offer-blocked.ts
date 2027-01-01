@@ -33,7 +33,7 @@ export interface WaitlistBlockedLodge {
   lodgeId: string;
   lodgeName: string;
   rule: WaitlistRefusedRule;
-  /** The nights left, which the rule judged. */
+  /** The nights left. The minimum stay may have been judged on the nights asked for (`INV-CAP-044`). */
   checkIn: Date;
   checkOut: Date;
 }

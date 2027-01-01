@@ -8,14 +8,17 @@ import { WAITLIST_REFUSAL_NEXT_STEP } from "@/lib/waitlist-refusal-wording";
 
 export const WAITLIST_BLOCKED_HEADING = "You Are Still on the Waitlist";
 
-/** Said beside the one lodge's reason, so no other lodge is taken to be blocked too. */
-export const waitlistOtherLodgesNote = (lodgeName: string): string =>
-  `This is about ${lodgeName} only. Any other lodge you are waiting for may still offer you a place.`;
+/**
+ * Said beside the one lodge's reason, so no other lodge is taken to be blocked
+ * too. It promises nothing of the others: one may be blocked as well, or never
+ * able to offer (a promo code).
+ */
+export const waitlistOneLodgeNote = (lodgeName: string): string => `This is about ${lodgeName} only.`;
 
 export const WAITLIST_BLOCKED_DEFAULTS = {
   "waitlist-offer-blocked": {
     "defaultSubject": "Your waitlist place at {{lodgeName}} - {{CLUB_LODGE_NAME}}",
-    "defaultBody": `${WAITLIST_BLOCKED_HEADING}\n\nHi {{firstName}}, {{lodgeRefusalNote}}\n\n${WAITLIST_REFUSAL_NEXT_STEP}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\n${waitlistOtherLodgesNote("{{lodgeName}}")}\n\nView Booking: {{BASE_URL}}/bookings`,
+    "defaultBody": `${WAITLIST_BLOCKED_HEADING}\n\nHi {{firstName}}, {{lodgeRefusalNote}}\n\n${WAITLIST_REFUSAL_NEXT_STEP}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\n${waitlistOneLodgeNote("{{lodgeName}}")}\n\nView Booking: {{BASE_URL}}/bookings`,
   },
 } as const;
 
@@ -29,14 +32,14 @@ export const WAITLIST_BLOCKED_TRIGGERS: Partial<Record<EmailAuditTemplateName, {
     triggerSummary:
       "A search for someone to offer a place passed over a waiting member because one of their lodges has a longer minimum stay, or needs a paid-up adult member in the party; or they accepted an offer and were put back on the waitlist for one of those reasons",
     frequency:
-      "Once for each booking, lodge and reason, even if the rule is lifted and comes back. If it could not be sent, it is tried again for up to seven days while the reason still applies. Not sent to a booking with \"No emails\" on",
+      "Once for each booking, lodge and reason, even if the rule is lifted and comes back, and whether or not a bed is free. If it could not be sent, it is tried again for up to seven days while it is still true; one dropped because it no longer was, or held back by \"No emails\", can go later. Not sent to a booking with \"No emails\" on",
   },
 };
 
 export const WAITLIST_BLOCKED_SAMPLES = {
   "waitlist-offer-blocked": {
     lodgeRefusalNote:
-      "Example Mountain Club Lodge cannot offer you a place for 1 to 3 September: its minimum stay for those dates is 3 nights, and yours is shorter.",
+      "Example Mountain Club Lodge cannot offer you a place for 1 to 3 September: its minimum stay is 3 nights, and yours is shorter.",
   },
 };
 
