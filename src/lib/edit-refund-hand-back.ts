@@ -500,7 +500,8 @@ export async function refundAppealApprovalCeiling(
   payment: { id: string; bookingId: string },
   /**
    * ALP-1230 (`INV-PAY-196`): `answeringRequestId` is the held request being answered, which leaves itself out of what
-   * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free.
+   * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free,
+   * and a card refund still owed takes nothing from them: it is capped at what the payment has left, so a refund the member already has comes first.
    * `notOwedCents`: what of the open hand-backs and the waiting request the answer being recorded says nobody is owed (`notOwedIfSecondCents`).
    */
   { answeringRequestId, countingNotes = false, notOwedCents = 0 }: { answeringRequestId?: string; countingNotes?: boolean; notOwedCents?: number } = {},
@@ -521,7 +522,7 @@ export async function refundAppealApprovalCeiling(
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(handedBack) + heldCents - notOwedCents) + heldBack.totalCents),
+    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(countingNotes ? { ...handedBack, cardRefundOwedCents: 0 } : handedBack) + heldCents - notOwedCents) + heldBack.totalCents),
     handedBack,
     payment: fresh,
     uncountedNoteCents,

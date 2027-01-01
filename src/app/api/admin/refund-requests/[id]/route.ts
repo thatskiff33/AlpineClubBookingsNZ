@@ -115,7 +115,8 @@ export async function PUT(
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
   if (status === "APPROVED") {
-    if (!approvedAmountCents || approvedAmountCents <= 0) {
+    // ALP-1230: a held request closes as the same refund at $0 too, where nothing is left of it (`refuseHeldApproval`).
+    if (approvedAmountCents === undefined || (approvedAmountCents <= 0 && !held)) {
       return NextResponse.json(
         { error: "Approved amount is required for approval" },
         { status: 400 }
@@ -560,7 +561,7 @@ export async function PUT(
 
     // Email the member unless the admin chose not to notify (#1792).
     if (held) {
-      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: approvedAmountCents, answer: "still_owed", adminNotes: adminNotes ?? null }, money.format);
+      if (memberEmail && notifyMember !== false) await emailHeldRefundAnswer({ to: memberEmail, recipientMemberId, firstName: refundRequest.member.firstName, booking, cents: approvedAmountCents || (refundRequest.requestedAmountCents ?? 0), answer: approvedAmountCents > 0 ? "still_owed" : "nothing_left", adminNotes: adminNotes ?? null }, money.format);
     } else if (memberEmail && notifyMember !== false) {
       sendEmail({
         to: memberEmail,

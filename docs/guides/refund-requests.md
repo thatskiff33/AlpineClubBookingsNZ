@@ -224,9 +224,17 @@ the club will let them know. They asked for nothing, so it is not an appeal.
 Another refund can change while this one is on hold. If Stripe fails an older card
 refund, for example, that money is owed to the card again. The page then says how
 much is left, such as "Only $20.00 of the $70.00 on hold can be refunded now", and
-**Same refund** pays $20.00. If an officer has still to say
-what a refund made by hand in Stripe paid, the page offers no payment until they
-have: answer that on [Stuck States](stuck-states.md) first.
+**Same refund** pays $20.00. Where nothing is left, **Same refund: pay nothing**
+closes it, and the member is told the rest went back another way. Don't choose
+**Second refund** just to close it: that counts a refund they never had.
+
+If an officer has still to say what a refund made by hand in Stripe paid, the page
+offers only **Second refund** until they have. They say so on
+[Stuck States](stuck-states.md#say-what-a-stripe-refund-was-for), once the app
+stops retrying the card refund it may have paid, usually within six hours of that
+refund failing. Until then, leave this on hold. If Stuck States refuses the
+answer, tell whoever looks after the site, and leave this on hold until they have
+settled the card refund.
 
 If the request names several credit notes, one answer covers them all. Where one
 is only paperwork and another is a real second refund, neither button is right:

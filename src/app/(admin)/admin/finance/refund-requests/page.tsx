@@ -20,7 +20,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { RefundAppealHeaderActions } from "./_appeal-header-actions"
 import { HeldRefundCard, heldRefundConfirmation, type HeldRefundQuestion } from "./_held-refund-card"
-import { HELD_REFUND_SECOND_LABEL, heldRefundPayableCents, isHeldRefundRequestId } from "@/lib/held-refund-request"
+import { HELD_REFUND_SAME_NOTHING_LABEL, HELD_REFUND_SECOND_LABEL, heldRefundPayableCents, isHeldRefundRequestId } from "@/lib/held-refund-request"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -239,7 +239,7 @@ export default function RefundRequestsPage() {
   const rejectingAppeal = notifyChoice?.status === "REJECTED"
   // ALP-1230 (`INV-PAY-196`): a refund the app held has its own answers and words, never an appeal's.
   const heldWords = notifyChoice?.heldAmountCents !== undefined
-    ? heldRefundConfirmation(notifyChoice.status, formatCents(notifyChoice.heldAmountCents, format))
+    ? heldRefundConfirmation(notifyChoice.status, notifyChoice.heldAmountCents, format)
     : null
   const currentParams = new URLSearchParams(searchParams.toString())
   currentParams.delete("status")
@@ -375,7 +375,7 @@ export default function RefundRequestsPage() {
 
       if (status === "APPROVED") {
         const cents = parseDecimalDollarsToCents(approvedAmount)
-        if (cents === null || cents <= 0) {
+        if (cents === null || (cents <= 0 && !isHeldRefundRequestId(id))) {
           failAction("Please enter a valid refund amount")
           setProcessingRefund(false)
           return
@@ -398,7 +398,7 @@ export default function RefundRequestsPage() {
       setAdminNotes("")
       setApprovedAmount("")
       toast.success(
-        (status === "APPROVED"
+        (body.approvedAmountCents === 0 ? `Closed. ${HELD_REFUND_SAME_NOTHING_LABEL}.` : status === "APPROVED"
           ? refundAppealApprovedNotice(
               {
                 cardRefundOwedCents: data.cardRefundOwedCents ?? 0,

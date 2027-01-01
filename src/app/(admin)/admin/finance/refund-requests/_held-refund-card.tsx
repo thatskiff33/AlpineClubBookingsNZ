@@ -12,7 +12,7 @@ import { RefundsOnRecord } from "@/components/admin/refunds-on-record"
 import { heldRefundNotePhrase, heldRefundNotesSentence } from "@/lib/bank-refund-held-note"
 import type { ClubFormat } from "@/lib/club-format"
 import { formatStayDateOrNull } from "@/lib/club-time"
-import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_PAID_DETAIL, HELD_REFUND_SECOND_LABEL, HELD_REFUND_TITLE, HELD_REFUND_WAITS_FOR_STRIPE, heldRefundPayableCents, heldRefundSameLabel } from "@/lib/held-refund-request"
+import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_SAME_NOTHING_LABEL, HELD_REFUND_SECOND_LABEL, HELD_REFUND_TITLE, HELD_REFUND_WAITS_FOR_STRIPE, heldRefundApproved, heldRefundPayableCents, heldRefundSameLabel } from "@/lib/held-refund-request"
 import { type RefundOnRecord, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words"
 import { formatCents } from "@/lib/utils"
 import { RefundAppealHeaderActions, type RefundAppealHeaderInput } from "./_appeal-header-actions"
@@ -48,7 +48,8 @@ export function HeldRefundCard({ req, format, answerButton }: {
   const payableCents = heldRefundPayableCents(req.requestedAmountCents ?? 0, req.booking.appealCeilingCents)
   const payable = formatCents(payableCents, format)
   const short = payableCents < (req.requestedAmountCents ?? 0)
-  const canPay = payableCents > 0 && !(short && req.stripeRefundToAnswer)
+  const canAnswerSame = !(short && req.stripeRefundToAnswer)
+  const sameLabel = payableCents > 0 ? heldRefundSameLabel(payable) : HELD_REFUND_SAME_NOTHING_LABEL
   const wordsOf = (note: HeldRefundQuestion["notes"][number]) => ({ number: note.creditNoteNumber, amount: formatCents(note.cents, format), recordedOn: day(note.recordedAt) })
   const notes = req.heldRefund?.notes ?? []
   const gone = notes.filter((note) => !note.stillInXero)
@@ -89,16 +90,16 @@ export function HeldRefundCard({ req, format, answerButton }: {
               </p>
             )}
             <ul className="list-disc space-y-1 pl-5">
-              {canPay && <li>No: choose {heldRefundSameLabel(payable)}. It goes on the refund list to pay.</li>}
+              {canAnswerSame && <li>No: choose {sameLabel}. {payableCents > 0 ? "It goes on the refund list to pay." : "Nothing is left of it to pay, so it only closes."}</li>}
               <li>Yes: choose {HELD_REFUND_SECOND_LABEL}.</li>
             </ul>
             <div className="flex flex-wrap gap-2 pt-2">
-              {canPay && answerButton("APPROVED", heldRefundSameLabel(payable), "default")}
+              {canAnswerSame && answerButton("APPROVED", sameLabel, "default")}
               {answerButton("REJECTED", HELD_REFUND_SECOND_LABEL, "outline")}
             </div>
           </>
         ) : (
-          <p className="border-t pt-3">{req.status === "APPROVED" ? HELD_REFUND_PAID_DETAIL : HELD_REFUND_CLOSED_DETAIL}{req.adminNotes ? ` ${req.adminNotes}` : ""}</p>
+          <p className="border-t pt-3">{req.status === "APPROVED" ? heldRefundApproved(req.approvedAmountCents).detail : HELD_REFUND_CLOSED_DETAIL}{req.adminNotes ? ` ${req.adminNotes}` : ""}</p>
         )}
       </CardContent>
     </Card>
@@ -106,7 +107,11 @@ export function HeldRefundCard({ req, format, answerButton }: {
 }
 
 /** The confirmation's words for each answer: neither can be undone in the app. */
-export function heldRefundConfirmation(status: "APPROVED" | "REJECTED", amount: string): { title: string; description: string; withEmail: string; withoutEmail: string } {
+export function heldRefundConfirmation(status: "APPROVED" | "REJECTED", cents: number, format: ClubFormat): { title: string; description: string; withEmail: string; withoutEmail: string } {
+  const amount = formatCents(cents, format)
+  if (status === "APPROVED" && cents === 0) {
+    return { title: "Close this as the same refund?", description: `${SECOND_REFUND_QUESTION} You are answering no. Nothing is left of this to pay, because the rest of the payment has been refunded, or is being refunded, another way. You can't undo this in the app.`, withEmail: "Close and email member", withoutEmail: "Close without emailing" }
+  }
   return status === "APPROVED"
     ? { title: `Pay ${amount}?`, description: `${SECOND_REFUND_QUESTION} You are answering no, so ${amount} is still owed. It goes on the refund list for the club to pay by bank transfer. You can't undo this in the app: dismissing the refund later still leaves the credit note answered as the same refund.`, withEmail: "Pay and email member", withoutEmail: "Pay without emailing" }
     : { title: "Close this as a second refund?", description: `${SECOND_REFUND_QUESTION} You are answering yes, so nothing is paid, and the credit note is counted as a refund the member already has. You can't undo this in the app.`, withEmail: "Close and email member", withoutEmail: "Close without emailing" }

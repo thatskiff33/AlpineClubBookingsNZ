@@ -17,7 +17,7 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
 import { heldRefundSentence } from "@/lib/booking-modified-email-copy"
-import { HELD_REFUND_CLOSED_TITLE, HELD_REFUND_PAID_TITLE, HELD_REFUND_TITLE, isHeldRefundRequestId } from "@/lib/held-refund-request"
+import { HELD_REFUND_CLOSED_TITLE, HELD_REFUND_TITLE, heldRefundApproved, isHeldRefundRequestId } from "@/lib/held-refund-request"
 import { ORGANISER_CARD_APPEAL_CEILING_NOTE } from "@/lib/group-organiser-paid"
 import {
   appealCardRefundOwedMemberNote,
@@ -29,7 +29,8 @@ import {
 const APPEALS_NOT_LOADED = "We could not load the refund appeals already made for this booking."
 
 /** ALP-1230: how the list words a refund the app held. */
-const HELD_BADGE = { PENDING: HELD_REFUND_TITLE, APPROVED: HELD_REFUND_PAID_TITLE, REJECTED: HELD_REFUND_CLOSED_TITLE } as const
+const heldBadge = (status: "PENDING" | "APPROVED" | "REJECTED", approvedCents: number | null) =>
+  status === "APPROVED" ? heldRefundApproved(approvedCents).title : status === "PENDING" ? HELD_REFUND_TITLE : HELD_REFUND_CLOSED_TITLE
 
 /** The appeal form's card-refund line (one form per page). */
 const CARD_REFUND_NOTE_ID = "refund-appeal-card-refund-note"
@@ -247,7 +248,7 @@ export function RefundAppealButton({
                         : "destructive"
                     }
                   >
-                    {isHeldRefundRequestId(req.id) ? HELD_BADGE[req.status] : humanizeStatus(req.status)}
+                    {isHeldRefundRequestId(req.id) ? heldBadge(req.status, req.approvedAmountCents) : humanizeStatus(req.status)}
                   </Badge>
                   <span className="text-xs text-muted-foreground">
                     {formatAppealStamp(req.createdAt)}

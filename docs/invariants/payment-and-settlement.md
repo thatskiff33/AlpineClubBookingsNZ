@@ -5400,6 +5400,7 @@ Officers are told of automatic answers, can undo them (#5535).
 - `refund-answer:<id>` journals it through the slice's reservation; Undo
   reverses both once.
 - Both lock the Payment row; an officer's, `lock(1)` first.
+- A webhook that could not record either fails at its end, so Stripe re-sends it.
 - Pinned by `card-refund-dashboard-answer.test.ts` and siblings.
 
 ## INV-PAY-177
@@ -5899,7 +5900,7 @@ A booking cancelled before invoicing (ALP-1294):
   (`heldRefundSentence`), never kept or an appeal.
 - The cancel and its preview recount first, up or down, where a live note counts
   (`countNotesBeforeCancel`).
-- Approve what others have left (`heldRefundPayableCents`).
+- Approve what's left, even $0 (`heldRefundPayableCents`).
 - `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** No answer is undone; old cancellations are not re-sized. A
   cancel holding nothing, and a group cancel, ask nothing. A note set aside,

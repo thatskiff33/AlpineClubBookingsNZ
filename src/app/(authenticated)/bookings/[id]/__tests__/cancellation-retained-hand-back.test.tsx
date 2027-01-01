@@ -151,9 +151,11 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     const held = (memberId: string | null) => ({ ...cancelledMarkedPaid([]), memberId, organisation: memberId ? null : { id: "org-1", name: "Hill School", email: "hill@example.invalid" }, refundRequests: [{ id: "held_b-cancelled_1", status: "PENDING", requestedAmountCents: 3_000, approvedAmountCents: null }] }) as unknown as ReturnType<typeof cancelledMarkedPaid>;
     const render = (booking: ReturnType<typeof held>, viewer: typeof OFFICER) =>
       renderToStaticMarkup(<BookingCancellationOutcome booking={booking as unknown as BookingDetailRecord} money={money} payment={project(booking, viewer)} history={{ latestAppealOutcome: null }} />);
-    expect(render(held("member-1"), OWNER)).toContain("already been refunded to you. The club will let you know.");
-    expect(render(held("member-1"), OFFICER)).toContain("already been refunded to the member. The club will let the member know.");
-    expect(render(held(null), OFFICER)).toContain("already been refunded to the organisation.");
+    // `refundWhose` is the viewer module's one answer to whose refund this is, and the page always passes it.
+    const whose = (viewer: typeof OFFICER, refundWhose: string) => ({ ...viewer, refundWhose });
+    expect(render(held("member-1"), whose(OWNER, "your"))).toContain("already been refunded to you. The club will let you know.");
+    expect(render(held("member-1"), whose(OFFICER, "the member's"))).toContain("already been refunded to the member. The club will let the member know.");
+    expect(render(held(null), whose(OFFICER, "the organisation's"))).toContain("already been refunded to the organisation.");
   });
 
   // ALP-1239: a linked guest reads this card, so what it is handed names neither person's words.

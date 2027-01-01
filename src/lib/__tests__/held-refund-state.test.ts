@@ -9,10 +9,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { readHeldRefundState } from "@/lib/xero-inbound/held-refund-answers";
 
-const state = (request: string | null, task: { status: string; dismissalOutcome: string | null } | null = null) =>
+const state = (request: string | null, task: { status: string; dismissalOutcome: string | null } | null = null, approvedAmountCents: number | null = null) =>
   readHeldRefundState(
     {
-      refundRequest: { findFirst: async () => request && { id: "held_booking-1_1", status: request } },
+      refundRequest: { findFirst: async () => request && { id: "held_booking-1_1", status: request, approvedAmountCents } },
       manualRefundTask: { findUnique: async () => task },
     } as never,
     "booking-1",
@@ -29,4 +29,8 @@ it.each([
   ["approved, then closed for another reason", "APPROVED", { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }, "closed"],
 ])("MUTATION: %s", async (_name, request, task, said) => {
   await expect(state(request, task)).resolves.toBe(said);
+});
+
+it("MUTATION: approved at $0, nothing was left of it to pay, so no refund is promised", async () => {
+  await expect(state("APPROVED", null, 0)).resolves.toBe("nothing_left");
 });

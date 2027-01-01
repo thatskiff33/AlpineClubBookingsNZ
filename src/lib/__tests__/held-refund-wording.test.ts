@@ -70,12 +70,13 @@ describe("the booking page", () => {
     expect(told({ answer: "already_refunded" })).toContain("The club has checked, and the $200.00 that was on hold had already been refunded to you");
     expect(told({ answer: "paid" })).toContain("The club checked the $200.00 that was on hold, and it has been refunded to you.");
     expect(told({ answer: "declined" })).toContain("You declined it, so the club has kept it.");
+    expect(told({ answer: "nothing_left" })).toContain("The club has checked the $200.00 that was on hold. It is not being paid by bank transfer, because the rest of your payment has been refunded, or is being refunded, another way.");
     expect(told({ answer: "closed" })).toContain("closed it, so nothing more is being refunded.");
-    for (const answer of ["paid", "declined", "closed"] as const) expect(told({ answer })).not.toMatch(/still owed to you\. The club will/);
+    for (const answer of ["paid", "declined", "closed", "nothing_left"] as const) expect(told({ answer })).not.toMatch(/still owed to you\. The club will/);
   });
 
   it("MUTATION: a linked guest never reads what became of it", () => {
-    for (const answer of ["still_owed", "paid", "declined", "closed", "already_refunded"] as const) {
+    for (const answer of ["still_owed", "paid", "declined", "closed", "nothing_left", "already_refunded"] as const) {
       const message = told({ answer, guest: true });
       expect(message).toContain("The club has finished checking the $200.00 that was on hold.");
       expect(message).not.toMatch(/declined|owed|refunded/);

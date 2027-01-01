@@ -14,4 +14,8 @@
   refund task says what to check first.
 
   If another refund on the booking changes while one is on hold, for example because Stripe fails an older
-  card refund, the page says how much of the hold is left to refund and pays that amount.
+  card refund, the page says how much of the hold is left to refund and pays that amount, or closes the hold if
+  nothing is left.
+
+  If the app records a refund made by hand in Stripe but can't then ask what it was for, Stripe now sends the event again,
+  so the question is not lost.

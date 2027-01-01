@@ -68,7 +68,7 @@ it("MUTATION: once a failed card refund leaves only $20 of a $70 hold, says so, 
 });
 
 it.each([
-  ["a Stripe refund nobody has answered for decides how much is left", 2_000, true, /Only \$20\.00 of the \$70\.00.*Stuck States.*stops retrying.*treasurer/],
+  ["a Stripe refund nobody has answered for decides how much is left", 2_000, true, /Only \$20\.00 of the \$70\.00.*Stuck States.*stops retrying.*whoever looks after the site/],
   ["an unanswered Stripe refund leaves nothing", 0, true, /None of the \$70\.00 on hold can be refunded now/],
 ])("MUTATION: offers no payment while %s", async (_why, ceilingCents, stripeRefundToAnswer, words) => {
   rows = [{ ...held(), requestedAmountCents: 7_000, stripeRefundToAnswer } as never];

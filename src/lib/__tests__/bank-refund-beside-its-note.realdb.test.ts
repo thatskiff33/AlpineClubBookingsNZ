@@ -274,7 +274,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     expect(whole).toMatchObject({ http: 409, error: expect.stringContaining("The amount on hold is now") });
     expect(await b.answer({ status: "APPROVED", approvedAmountCents: left })).toEqual({ http: 200, error: undefined });
     expect(await b.given()).toEqual({ paid: [], toPay: left ? [left] : [], credit: [] });
-    expect(await b.story()).toBe(left ? "still_owed" : "closed");
+    expect(await b.story()).toBe(left ? "still_owed" : "nothing_left");
     expect((await b.shown()).refunded).toBe(35_000 - left);
     const { readOpenCardRefundDebt } = await import("@/lib/card-plan-held-back");
     expect(35_000 - left + (await readOpenCardRefundDebt(prisma, paymentId)).cardRefundOwedCents + left).toBe(40_000);

@@ -54,8 +54,8 @@ export const heldRefundRecipientOf = (whose: OwnCardWhose): HeldRefundRecipient 
 /** Whose refund it is, to its reader: the booker, or an officer or a linked guest reading about the booker. */
 export type HeldRefundRecipient = "you" | "the member" | "the organisation" | "the person who booked";
 
-/** What became of it once an officer answered: still owed, then paid, declined by the member or closed; or already refunded. */
-export type HeldRefundAnswered = "still_owed" | "paid" | "declined" | "closed" | "already_refunded";
+/** What became of it once an officer answered: still owed, then paid, declined by the member or closed; nothing left of it to pay; or already refunded. */
+export type HeldRefundAnswered = "still_owed" | "paid" | "declined" | "closed" | "nothing_left" | "already_refunded";
 
 /** For a linked guest, once answered: what became of the money is the owner's to read. */
 export const heldRefundAnsweredForGuest = (amount: string): string => `The club has finished checking the ${amount} that was on hold.`;
@@ -70,6 +70,8 @@ export function heldRefundAnsweredSentence(amount: string, answer: HeldRefundAns
       return `The club checked the ${amount} that was on hold, and it was still owed to you. You declined it, so the club has kept it.`;
     case "closed":
       return `The club checked the ${amount} that was on hold and closed it, so nothing more is being refunded.`;
+    case "nothing_left":
+      return `The club has checked the ${amount} that was on hold. It is not being paid by bank transfer, because the rest of your payment has been refunded, or is being refunded, another way.`;
     case "already_refunded":
       return `The club has checked, and the ${amount} that was on hold had already been refunded to you, so there is nothing more to pay.`;
   }

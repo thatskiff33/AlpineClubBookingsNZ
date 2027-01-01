@@ -25,8 +25,15 @@ export const HELD_REFUND_REQUEST_REASON = "Held by the app while the club checks
 export const HELD_REFUND_TITLE = "Refund on hold";
 export const HELD_REFUND_PAID_TITLE = "Held refund approved";
 export const HELD_REFUND_PAID_DETAIL = "The club found this money was still owed, and refunds it by bank transfer.";
+/** Approved as the same refund with nothing left of it to pay. */
+export const HELD_REFUND_NOTHING_LEFT_DETAIL =
+  "The club found this was the same refund. None of it is paid from here, because the rest of the payment has been refunded, or is being refunded, another way.";
 export const HELD_REFUND_CLOSED_TITLE = "Held refund closed";
 export const HELD_REFUND_CLOSED_DETAIL = "The club found this money had already been refunded.";
+
+/** What an approved one is called, and what it says: closed where nothing was left of it to pay. */
+export const heldRefundApproved = (approvedCents: number | null): { title: string; detail: string } =>
+  approvedCents === 0 ? { title: HELD_REFUND_CLOSED_TITLE, detail: HELD_REFUND_NOTHING_LEFT_DETAIL } : { title: HELD_REFUND_PAID_TITLE, detail: HELD_REFUND_PAID_DETAIL };
 
 /** Why a member cannot appeal while the club is still checking. */
 export const HELD_REFUND_BLOCKS_APPEAL_MESSAGE =
@@ -37,6 +44,7 @@ export const ALREADY_REFUNDED_BLOCKS_APPEAL_MESSAGE =
   "The club's records show that what was left on this booking has already been refunded, so there is nothing further to appeal for. If you have not received it, contact the club.";
 
 /** The two answers, as the officer's buttons and their confirmation say them. */
+export const HELD_REFUND_SAME_NOTHING_LABEL = "Same refund: pay nothing";
 export const heldRefundSameLabel = (amount: string): string => `Same refund: pay ${amount}`;
 export const HELD_REFUND_SECOND_LABEL = "Second refund: pay nothing";
 
@@ -64,7 +72,9 @@ export const heldRefundPayableCents = (heldCents: number, ceilingCents: number):
 
 /** Why less than the whole cannot be paid yet: the answer to that Stripe refund decides how much is left. */
 export const HELD_REFUND_WAITS_FOR_STRIPE =
-  "A refund made in Stripe on this booking may have paid part of a card refund the club still owes. Say what it paid in Stuck States first. That decides how much of this can be refunded.";
+  "A refund made in Stripe on this booking may have paid part of a card refund the club still owes. Say what it paid in Stuck States first. That decides how much of this can be refunded. " +
+  "The card refund is listed there once the app stops retrying it, usually within six hours of it failing. Until then, leave this on hold. " +
+  "If Stuck States refuses your answer, tell whoever looks after the site, and leave this on hold until they have settled the card refund.";
 
 /** Why either answer is refused once a later cancel or edit has added to the request. */
 export const heldRefundAmountMovedMessage = (amount: string): string =>

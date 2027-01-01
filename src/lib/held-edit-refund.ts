@@ -67,9 +67,9 @@ async function sizeHeldEditRefund(tx: Prisma.TransactionClient, { settlementMeth
 
 /** What saving this edit would put on hold, for each way its refund can go back, for the preview to say: never the money before the policy. */
 export async function editRefundHeldCents(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">): Promise<{ card: number; credit: number }> {
-  const cents = async (settlementMethod: BookingModificationSettlementMethod) =>
+  const editHeldCents = async (settlementMethod: BookingModificationSettlementMethod) =>
     (await sizeHeldEditRefund(db, { ...edit, settlementMethod }, { advice: true }))?.newlyHeldCents ?? 0;
-  return { card: await cents("card"), credit: await cents("credit") };
+  return { card: await editHeldCents("card"), credit: await editHeldCents("credit") };
 }
 
 export async function holdEditRefund(tx: Prisma.TransactionClient, edit: HeldEditTerms): Promise<HeldEditRefund> {

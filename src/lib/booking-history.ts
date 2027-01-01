@@ -1,4 +1,4 @@
-import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_CLOSED_TITLE, HELD_REFUND_PAID_DETAIL, HELD_REFUND_PAID_TITLE, HELD_REFUND_TITLE, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_CLOSED_TITLE, HELD_REFUND_TITLE, heldRefundApproved, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { timelineCapturedDetail, timelineFailedDetail, timelinePaidDetail, timelinePendingDetail, type AdditionalAskCause } from "@/lib/additional-ask-cause";
 import { additionalPaymentEpisodeStartedAt } from "@/lib/additional-payment-chase";
 import {
@@ -551,12 +551,12 @@ export function buildBookingHistoryItems({
         category: "Refund",
         title:
           refundRequest.status === "APPROVED"
-            ? held ? HELD_REFUND_PAID_TITLE : "Refund appeal approved"
+            ? held ? heldRefundApproved(refundRequest.approvedAmountCents).title : "Refund appeal approved"
             : held ? HELD_REFUND_CLOSED_TITLE : "Refund appeal rejected",
         detail:
           refundRequest.adminNotes ??
           (refundRequest.status === "APPROVED"
-            ? held ? HELD_REFUND_PAID_DETAIL : "An admin approved this refund appeal."
+            ? held ? heldRefundApproved(refundRequest.approvedAmountCents).detail : "An admin approved this refund appeal."
             : held ? HELD_REFUND_CLOSED_DETAIL : "An admin rejected this refund appeal."),
         amountDisplay:
           refundRequest.status === "APPROVED" &&

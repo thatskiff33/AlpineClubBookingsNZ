@@ -118,7 +118,7 @@ export async function waitingHeldRefundCents(db: Pick<Prisma.TransactionClient, 
 
 /**
  * Where the booking's latest held refund stands, for its story on the booking page and the payment link: waiting, already
- * refunded, or still owed and then what became of its refund task (paid, declined by the member, or closed).
+ * refunded, approved with nothing left to pay, or still owed and then what became of its refund task (paid, declined by the member, or closed).
  */
 export async function readHeldRefundState(
   db: Pick<Prisma.TransactionClient, "refundRequest" | "manualRefundTask">,
@@ -127,10 +127,12 @@ export async function readHeldRefundState(
   const request = await db.refundRequest.findFirst({
     where: { bookingId, id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, status: true },
+    select: { id: true, status: true, approvedAmountCents: true },
   });
   if (!request) return undefined;
   if (request.status !== "APPROVED") return request.status === "PENDING" ? "waiting" : "already_refunded";
+  // Approved at $0: no task was raised, and none will be.
+  if (request.approvedAmountCents === 0) return "nothing_left";
   const task = await db.manualRefundTask.findUnique({
     where: { occurrenceKey: refundRequestHandBackOccurrenceKey(request.id) },
     select: { status: true, dismissalOutcome: true },

@@ -649,6 +649,18 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2000, answer: "still_owed" }), expect.anything());
       });
 
+      it("MUTATION: closes at $0 as the same refund where nothing is left of it: no task, and the member is told none is paid", async () => {
+        // $0 is not the amount while any of it can still be paid, and no answer without an amount is taken.
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 0 })).status).toBe(409);
+        expect((await answer({ status: "APPROVED" })).status).toBe(400);
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+        mocks.paymentFindUnique.mockResolvedValue({ id: "payment_1", source: "INTERNET_BANKING", status: "REFUNDED", amountCents: 10000, refundedAmountCents: 10000, recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] });
+        expect((await answer({ status: "APPROVED", approvedAmountCents: 0 })).status).toBe(200);
+        expect(mocks.refundRequestUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "APPROVED", approvedAmountCents: 0 }) }));
+        expect(mocks.manualRefundTaskCreateMany).not.toHaveBeenCalled();
+        expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2500, answer: "nothing_left" }), expect.anything());
+      });
+
       it("MUTATION: declined for the amount the officer was shown, which the member is told", async () => {
         heldMocks.declineHeldRefund.mockResolvedValue({ count: 1, declinedCents: 2500 });
         expect((await answer({ status: "REJECTED", heldAmountCents: 2500 })).status).toBe(200);
