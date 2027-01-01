@@ -5919,7 +5919,10 @@ transaction. Placing the beds needs the global key, so it follows the commit in 
 transaction (`placeWaitingJoin`); the parked status already holds them. A payment link
 used by a joiner nobody has judged opens the review in a short transaction of its own,
 global then lodge, as the hold job does (`openJoinerReviewAtLink`), re-reads everything
-under them, and makes no provider call.
+under them, and makes no provider call. An organiser cancelling before paying also
+claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
+resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
+fails the officer's locked re-read (`INV-MOD-057`).
 
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the

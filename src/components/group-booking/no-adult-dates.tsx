@@ -14,6 +14,10 @@ export function NoAdultDates({ nights, children }: { nights: readonly string[]; 
     <div role="alert" className="space-y-2 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11">
       <p className="font-medium">No adult is staying with a child on {describeSupervisionNights(nights, format)}.</p>
       <p>{children}</p>
+      <p>
+        The lodge&apos;s hosting rules may still prevent you from joining. If your request goes
+        to a Booking Officer, there is nothing to pay until they approve it.
+      </p>
     </div>
   );
 }

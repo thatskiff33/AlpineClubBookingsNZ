@@ -1364,15 +1364,15 @@ compliant indefinitely.
 
 ### INV-HOST-060
 
-- **Joining a group asks the children's rule of the joiner's own party.** The
-  organiser's adults do not count. A gap never refuses the family: the join waits in
+- **Only the joiner's party counts for children**, not yet other adults on the same
+  group trip even where enabled (ALP-1386). A gap alone does not refuse the family: the join waits in
   AWAITING_REVIEW with its beds, unpaid, and officers get one email.
 - **A signed-in member** is asked after every other refusal but a full lodge, so the
   question reveals nobody: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with names and nights. Their
   reason sends the join. With every night covered by then it is 409
   `ADULT_SUPERVISION_NIGHTS_COVERED` and nothing is booked.
-- **Someone with no login** is shown dates only, never a name, at sign-up and again on the
-  confirm page while the link is live and unused. Sign-up asks before the member lookup,
+- **Someone with no login** sees only dates at sign-up and on a live, unused
+  confirmation link. Sign-up asks before the member lookup,
   so a known and an unknown address get the same answer. The same dates sent back go on.
 - **The confirm judges the saved rows**, after the join row is written, so the
   organiser's booking is never read as the other half. A gap makes no payment row or link;
@@ -1383,7 +1383,8 @@ compliant indefinitely.
   after the arms for a payment taken or going through. A gap opens the review and
   refuses the payment. A payment already made is recorded, never refunded for it.
 - **A waiting joiner is on no organiser bill**, and once the organiser has paid they pay
-  for themselves (`INV-PAY-109`).
+  for themselves (`INV-PAY-109`). If the organiser cancels first, their group cancellation
+  releases the waiting place, ends the review (`INV-MOD-057`) and emails the joiner.
 
   Homes: `src/lib/group-join-supervision.ts`, `joinGroupBookingAsMember`. Pin:
   `children-need-an-adult-joins.realdb.test.ts`.

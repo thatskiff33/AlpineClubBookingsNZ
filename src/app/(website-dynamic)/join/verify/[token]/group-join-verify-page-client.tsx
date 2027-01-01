@@ -81,7 +81,7 @@ const USED_LINK_SCREENS: Record<
   payable: {
     icon: CheckCircle2,
     tone: "text-success-11",
-    heading: "You're already confirmed for this group booking.",
+    heading: "Your place is ready to pay for. It is not confirmed until you pay.",
     detail: (clubName) => `Check your email for the payment link. If you can't find it, contact ${clubName}.`,
   },
   paid: { icon: CheckCircle2, tone: "text-success-11", heading: "You're confirmed for this group booking. There is nothing more to pay." },
@@ -216,7 +216,7 @@ export function GroupJoinVerifyPageClient({
           {outcome === "idle" || outcome === "submitting" ? (
             <>
               <p className="text-sm text-muted-foreground">
-                Confirm your email to finalise your spot at{" "}
+                {noAdultNights.length > 0 ? "Confirm your email to continue joining the group at" : "Confirm your email to finalise your spot at"}{" "}
                 {lodgeName ?? club.lodgeName}.
                 {noAdultNights.length > 0
                   ? null
@@ -224,8 +224,7 @@ export function GroupJoinVerifyPageClient({
               </p>
               {noAdultNights.length > 0 ? (
                 <NoAdultDates nights={noAdultNights}>
-                  You can still confirm. A Booking Officer will then decide, and there is nothing
-                  to pay until they approve it.
+                  You can still confirm your email.
                 </NoAdultDates>
               ) : null}
               <Button onClick={confirm} disabled={outcome === "submitting"}>

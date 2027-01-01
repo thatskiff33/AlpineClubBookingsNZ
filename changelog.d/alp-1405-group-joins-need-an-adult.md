@@ -13,6 +13,10 @@
   payment link for someone with no login; none is sent before. If the organiser pays for the group, anyone
   still waiting is left out of that payment, and the organiser's page names them.
 
-  Only the joiner's own party counts, not the organiser's adults. Joins already paid or
+  If the organiser cancels before paying for the group, waiting joiners are cancelled
+  too. Their beds are released and they get a cancellation email.
+
+  Adults in other parties do not count for children yet, even if the lodge counts
+  adults across the same group trip for hosting (ALP-1386). Joins already paid or
   approved are not asked about again, and nothing changes at a lodge set to **Allowed, no
   adult needed**.

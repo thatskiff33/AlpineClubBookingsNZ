@@ -16,6 +16,7 @@ import { Role, type AgeTier, type Prisma, type PrismaClient } from "@prisma/clie
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -566,6 +567,29 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       stripe.capture(intent!.id);
       return { amountCents: started.amountCents, apply: () => webhook.processStripeWebhookEvent(stripe.succeededEvent(intent!.id)) };
     };
+
+    it("cancelling the group releases a waiting joiner's beds, ends the review and tells them once", async () => {
+      const { settleGroupBookingOnOrganiserCancel } = await import("@/lib/group-cancel");
+      const { checkCapacityForGuestRanges } = await import("@/lib/capacity");
+      const group = await newGroup("ORGANISER_PAYS");
+      const { parentId, kid } = await family();
+      const { body: { bookingId } } = await memberJoins(group, parentId, [kid], { adultSupervisionReason: REASON });
+      const { email } = await prisma.member.findUniqueOrThrow({ where: { id: parentId } });
+      const { key } = await card(bookingId);
+      const occupied = async () => (await checkCapacityForGuestRanges(LODGE, day(FRI), day(SUN), [], undefined, prisma)).nightDetails.map(({ occupiedBeds }) => occupiedBeds);
+      await prisma.booking.update({ where: { id: group.organiserBookingId }, data: { status: "CANCELLED" } });
+      expect(await occupied()).toEqual([1, 1]);
+      const cancel = () => settleGroupBookingOnOrganiserCancel(group.organiserBookingId, group.organiserId, "127.0.0.1", CLUB_FORMAT_TEST);
+      await cancel();
+      expect(await read(bookingId)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "PENDING", payment: null });
+      expect(await occupied()).toEqual([0, 0]);
+      expect(await card(bookingId)).toBeUndefined();
+      expect((await decide(bookingId, { key })).http).toBe(409);
+      await cancel();
+      await eventually(async () => expect(await prisma.emailLog.findMany({
+        where: { bookingId, to: email, templateName: "booking-cancelled" }, select: { status: true },
+      })).toEqual([{ status: "SENT" }]));
+    });
 
     it("a joiner waiting for an officer is on no organiser bill", async () => {
       const { group, waiting, ready } = await twoJoiners();

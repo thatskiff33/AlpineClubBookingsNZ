@@ -17,6 +17,7 @@ describe("confirming a sign-up", () => {
     page({ outcome: "waiting", bookingId: "b" }, ["2026-09-05"]);
     expect(screen.getByText(/No adult is staying with a child on .*5 Sept 2026/)).toBeDefined();
     expect(screen.queryByText(/secure page to pay/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/hosting rules may still prevent you from joining/);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText(/waiting for a Booking Officer/)).toBeDefined();
     expect(screen.getByText(/There is nothing to pay yet/)).toBeDefined();
@@ -42,6 +43,12 @@ describe("confirming a sign-up", () => {
     if (standing !== "payable" && standing !== undefined) expect(screen.queryByText(/payment link/)).toBeNull();
     // It replaced the button just pressed.
     expect(document.activeElement?.textContent).toMatch(says);
+  });
+
+  it("does not claim an unpaid place is confirmed when the approval email never arrived", () => {
+    render(<GroupJoinVerifyPageClient club={club} token={"a".repeat(64)} standing="payable" />);
+    expect(screen.getByText(/not confirmed until you pay/i)).toBeDefined();
+    expect(screen.getByText(/contact Alpine Club/)).toBeDefined();
   });
 
   it("opened after the link was used, says where it stands at once and promises no payment", () => {

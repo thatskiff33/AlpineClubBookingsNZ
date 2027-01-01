@@ -355,6 +355,7 @@ export function bookingKeepsItsBeds(booking: {
  * cycle nor a test double.
  */
 export const ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES = [
+  BookingStatus.AWAITING_REVIEW,
   BookingStatus.PAYMENT_PENDING,
   BookingStatus.CONFIRMED,
   BookingStatus.PAID,

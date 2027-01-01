@@ -642,7 +642,9 @@ persists `GroupBooking.CANCELLED` first under the settlement lock as its durable
 settlement fence, then performs provider work outside the transaction; a third
 reaper phase therefore re-drives any ORGANISER_PAYS group under a `CANCELLED`
 organiser booking that still has active organiser-settled children after the
-short grace (regardless of the already-fenced group status). The re-drive is
+short grace (regardless of the already-fenced group status). This includes
+`AWAITING_REVIEW`: cancellation releases the beds, ends the wait without an
+officer decision (`INV-MOD-057`) and emails the joiner. The re-drive is
 idempotent because the first run persists the per-child refund plan
 (`{childId: cents}`) on the settlement **before** the Stripe refund and
 **before** the settlement flips to `REFUNDED`/`PARTIALLY_REFUNDED`: a re-drive

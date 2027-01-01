@@ -50,6 +50,8 @@ describe("signing up a child with no adult", () => {
     await askedAbout();
     expect(screen.getByRole("alert").textContent).toMatch(/4 Sept 2026 and .*5 Sept 2026/);
     expect(screen.getByRole("alert").textContent).not.toContain("Mia");
+    expect(screen.getByRole("alert").textContent).toContain("The lodge's hosting rules may still prevent you from joining");
+    expect(screen.getByRole("alert").textContent).not.toMatch(/will then decide/);
     expect(screen.queryByRole("textbox", { name: /reason|looked after/i })).toBeNull();
     expect(screen.queryByText(/secure link/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));

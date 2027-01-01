@@ -215,8 +215,8 @@ export function GroupJoinPageClient({
             <>
               <p className="text-sm text-muted-foreground">
                 Add yourself (and anyone coming with you) to {summary.organiserFirstName}&apos;s
-                group. We&apos;ll email you a link to confirm.
-                {noAdultNights ? null : paymentPromise(summary.paymentMode)}
+                group.
+                {noAdultNights ? null : ` We'll email you a link to confirm.${paymentPromise(summary.paymentMode)}`}
               </p>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -313,9 +313,8 @@ export function GroupJoinPageClient({
 
               {noAdultNights ? (
                 <NoAdultDates nights={noAdultNights}>
-                  You can change who is coming. Or press Send anyway, then confirm from the email
-                  we send you. A Booking Officer will then decide, and there is nothing to pay
-                  until they approve it.
+                  You can change who is coming or press Send anyway. If you receive an email,
+                  follow the link to confirm your email address.
                 </NoAdultDates>
               ) : null}
 
