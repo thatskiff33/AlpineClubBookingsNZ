@@ -28,7 +28,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { applyPromoCodeChanges } from "../booking-modify-plan";
-import { recalculateBookingPromo } from "../booking-guest-removal-service";
+import { recalculateBookingPromo } from "../booking-guest-reprice";
 import { buildBookingHistoryItems } from "../booking-history";
 import {
   bookingModificationSummaryRows,
@@ -1401,7 +1401,7 @@ const SHARED_REPRICE = "src/lib/booking-promotions.ts";
 const SHARED_REPRICE_SITES: Array<[string, string]> = [
   ["adding guests", "src/app/api/bookings/[id]/guests/route.ts"],
   ["changing dates", "src/lib/booking-date-modification-service.ts"],
-  ["removing guests", "src/lib/booking-guest-removal-service.ts"],
+  ["removing guests", "src/lib/booking-guest-reprice.ts"],
   ["batch modification", "src/lib/booking-modify-plan.ts"],
 ];
 const occurrences = (source: string, text: string) => source.split(text).length - 1;

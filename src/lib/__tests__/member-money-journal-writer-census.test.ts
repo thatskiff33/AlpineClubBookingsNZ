@@ -344,6 +344,10 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts",
   // ALP-1269: the approval of a waitlist stay resolves the context before the review route's transaction; its credit and $0 confirmation post through the existing doors.
   "src/lib/waitlist-review-approval.ts",
+  // ALP-1431: the $0 settle of an approved stay or a free hold, and the hold's step, hand the caller's context to those same doors.
+  "src/lib/released-stay-settle.ts",
+  "src/lib/free-hold-settle.ts",
+  "src/lib/hold-lodge-full-cancel.ts",
   // #4343: the edit-review clean-up resolves the clock in its script, before any transaction, and hands the context to the re-base's R21 and the review completion.
   "src/lib/edit-review-cleanup.ts",
   "src/lib/edit-review-cleanup-headline.ts",

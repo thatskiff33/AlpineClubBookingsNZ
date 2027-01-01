@@ -560,7 +560,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
 | `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
-| `INV-MOD-065` | Approving a parked booking that owes nothing books it |
+| `INV-MOD-065` | Booking a stay that owes nothing once it waits for nobody |
 
 ### Adult-member hosting
 

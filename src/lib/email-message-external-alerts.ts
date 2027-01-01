@@ -9,7 +9,9 @@
  * dashboard refund matched by itself (#5535,
  * `email-message-dashboard-refund-matched-alert.ts`) and the member's and
  * officers' notices of a booking cancelled because the lodge was full when its
- * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`). Each one's
+ * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`), and the
+ * member's notice of a free booking on hold cancelled for a full lodge
+ * (ALP-1431, `email-message-free-hold-full.ts`). Each one's
  * entries are defined once, in its own module; this one only combines them, so
  * `email-message-registry.ts` and `email-message-audit-defaults.ts`, both past
  * their size budgets, import one thing and spread each kind of entry once.
@@ -38,6 +40,11 @@ import {
   DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   dashboardRefundMatchedAlertSampleValue,
 } from "@/lib/email-message-dashboard-refund-matched-alert";
+import {
+  FREE_HOLD_FULL_DEFAULTS,
+  FREE_HOLD_FULL_REQUIRED_TOKENS,
+  FREE_HOLD_FULL_TRIGGERS,
+} from "@/lib/email-message-free-hold-full";
 import {
   LODGE_FULL_NOTICE_DEFAULTS,
   LODGE_FULL_NOTICE_REQUIRED_TOKENS,
@@ -73,6 +80,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS,
   ...LODGE_FULL_NOTICE_DEFAULTS,
   ...REVIEW_WAITING_DEFAULTS,
+  ...FREE_HOLD_FULL_DEFAULTS,
 } as const;
 
 /** Tokens an edited body must keep, for the registry's `REQUIRED_TEMPLATE_TOKENS`. */
@@ -84,6 +92,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_REQUIRED_TOKENS,
   ...LODGE_FULL_NOTICE_REQUIRED_TOKENS,
   ...REVIEW_WAITING_REQUIRED_TOKENS,
+  ...FREE_HOLD_FULL_REQUIRED_TOKENS,
 };
 
 /** When each alert goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -96,6 +105,7 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   ...LODGE_FULL_NOTICE_TRIGGERS,
   ...REVIEW_WAITING_TRIGGERS,
+  ...FREE_HOLD_FULL_TRIGGERS,
 };
 
 /** Tokens these alerts add to the registry's approved list. */
