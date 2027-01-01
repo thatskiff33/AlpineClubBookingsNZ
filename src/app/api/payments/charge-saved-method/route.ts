@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
       // #3369: the owner may be an Organisation; bookingOwner() reads both.
-      include: { payment: true, member: true, organisation: { select: { name: true, email: true } }, guests: { include: { nights: true } } }, // per-night sets (issue #713)
+      include: { payment: true, member: true, organisation: { select: { name: true, email: true } }, guests: { include: { nights: true, member: { select: { ageTier: true } } } } }, // per-night sets (issue #713)
     });
 
     if (!booking) {
@@ -208,7 +208,7 @@ export async function POST(request: NextRequest) {
         await acquireLodgeCapacityLock(tx, lodgeId);
         const locked = await tx.booking.findUnique({
           where: { id: bookingId },
-          include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
+          include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } }, payment: true, originBookingRequest: { select: { id: true } } },
         });
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };

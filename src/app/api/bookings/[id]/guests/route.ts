@@ -287,7 +287,7 @@ export async function POST(
         include: {
           guests: {
             include: {
-              nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+              nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
             },
           },
           payment: true,
@@ -597,6 +597,7 @@ export async function POST(
           ...booking.guests,
           ...normalizedNewGuests.map((guest) => ({
             ageTier: guest.ageTier,
+            member: null, // a linked guest's `ageTier` is the member's already
             consentStatus: guestConsentStatus(guest),
             // An added guest stays the whole booking.
             stayStart: null,

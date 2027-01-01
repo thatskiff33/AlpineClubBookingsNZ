@@ -15,14 +15,16 @@ type Quote = { resolve: (body: object, ok?: boolean) => Promise<void>; body: Rec
 let quotes: Quote[];
 let submitted: unknown[];
 let showPricing: boolean;
+let lodges: object[];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   quotes = [];
   submitted = [];
   showPricing = false;
+  lodges = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
-    if (url.endsWith("/settings")) return { ok: true, json: async () => ({ showPricingToNonMembers: showPricing, lodges: [], defaultLodgeCapacity: 20 }) };
+    if (url.endsWith("/settings")) return { ok: true, json: async () => ({ showPricingToNonMembers: showPricing, lodges, defaultLodgeCapacity: 20 }) };
     if (!url.endsWith("/quote")) {
       submitted.push(JSON.parse(init!.body!));
       return { ok: true, json: async () => ({}) };
@@ -94,4 +96,36 @@ it.each([["refused", false, {}], ["from a server that does not send the nights",
   await childAlone();
   await quotes.at(-1)!.resolve(body, ok);
   expect(box()).toBeNull();
+});
+
+it("drops the price with the party it was for, and says it is calculating until the new one comes", async () => {
+  showPricing = true;
+  await childAlone();
+  await quotes.at(-1)!.resolve({ indicativePriceCents: 10_000 });
+  const price = () => screen.queryByText("$100.00");
+  const calculating = () => screen.queryByText("Calculating indicative price...");
+  expect(price()).not.toBeNull();
+  expect(calculating()).toBeNull();
+  // Twice, the second while the first change's answer is still on its way.
+  for (const tier of ["ADULT", "CHILD"]) {
+    fill("guest-0-ageTier", tier);
+    fill("guest-0-lastName", `Reid ${tier}`);
+    expect(price()).toBeNull();
+    expect(calculating()).not.toBeNull();
+    await wait();
+    expect(price()).toBeNull();
+    expect(calculating()).not.toBeNull();
+  }
+  await quotes.at(-1)!.resolve({ indicativePriceCents: 20_000 });
+  expect(screen.queryByText("$200.00")).not.toBeNull();
+});
+
+it("at a club with two lodges, asks nothing until one is chosen, then asks about that one", async () => {
+  lodges = [{ id: "lodge-a", name: "Top Hut", capacity: 20 }, { id: "lodge-b", name: "Low Hut", capacity: 12 }];
+  await childAlone();
+  expect(quotes).toEqual([]);
+  fill("lodgeId", "lodge-b");
+  await wait();
+  expect(quotes).toHaveLength(1);
+  expect(quotes[0]!.body).toMatchObject({ lodgeId: "lodge-b", checkIn: "2026-09-04", checkOut: "2026-09-06" });
 });

@@ -1154,7 +1154,7 @@ export async function prepareGuestPlan(
     checkOut: newCheckOut,
     guests: guestsForPricing.map((guest) => ({
       id: guest.bookingGuestId,
-      ageTier: guest.ageTier,
+      ageTier: guest.ageTier, member: booking.guests.find((held) => held.id === guest.bookingGuestId)?.member ?? null,
       consentStatus: proposedConsentStatus(guest),
       stayStart: guest.stayStart,
       stayEnd: guest.stayEnd,

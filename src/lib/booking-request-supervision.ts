@@ -16,7 +16,6 @@ import {
   judgeAtConfirm,
   openConfirmReview,
 } from "@/lib/adult-supervision-confirm";
-import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { automaticReviewReason } from "@/lib/review-reason-label";
 
@@ -25,14 +24,11 @@ const SCHOOL_REASON = automaticReviewReason(
   "this school request was approved with no adult on it for these nights. School approvals do not ask for a reason.",
 );
 
-/**
- * The booking the approval has just written. Its guests are read in one fixed order:
- * the nights an officer sends back are compared with these, and the order counts.
- */
+/** The booking the approval has just written, with each linked guest's own member age (`INV-HOST-055`). */
 async function judgeWrittenBooking(tx: Prisma.TransactionClient, bookingId: string) {
   const booking = await tx.booking.findUniqueOrThrow({
     where: { id: bookingId },
-    include: { guests: { include: { nights: true }, orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER] } },
+    include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } } },
   });
   return { booking, gap: await judgeAtConfirm(tx, booking) };
 }

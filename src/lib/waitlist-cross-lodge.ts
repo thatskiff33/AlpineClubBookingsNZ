@@ -246,7 +246,7 @@ const OFFER_CHANGED_ERROR = "This waitlist offer changed while it was being conf
 
 type CrossLodgeOfferEntry = Prisma.BookingGetPayload<{
   include: {
-    guests: { include: { nights: true } };
+    guests: { include: { nights: true, member: { select: { ageTier: true } } } };
     promoRedemptions: { select: { id: true } };
   };
 }>;
@@ -445,7 +445,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       const entry = await tx.booking.findUnique({
         where: { id: bookingId },
         include: {
-          guests: { include: { nights: true } },
+          guests: { include: { nights: true, member: { select: { ageTier: true } } } },
           promoRedemptions: { select: { id: true } },
         },
       });

@@ -295,7 +295,7 @@ export async function POST(
       // Per-night sets (issue #713): preserve unedited guests' gaps in the quote.
       // Guest order is the document order, matching the apply path (#2266).
       guests: {
-        include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } } },
+        include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } } },
         orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       payment: true,
@@ -2226,14 +2226,14 @@ export async function POST(
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       guests: guestsForPricing.map((guest, index) => {
-        const named =
-          booking.guests.find((held) => held.id === guest.bookingGuestId) ??
-          addedNames[index - (guestsForPricing.length - addedNames.length)];
+        const stored = booking.guests.find((held) => held.id === guest.bookingGuestId);
+        const named = stored ?? addedNames[index - (guestsForPricing.length - addedNames.length)];
         return {
           id: guest.bookingGuestId,
           firstName: named?.firstName,
           lastName: named?.lastName,
           ageTier: guest.ageTier,
+          member: stored?.member ?? null,
           consentStatus: previewConsentStatus(guest),
           stayStart: guest.stayStart,
           stayEnd: guest.stayEnd,

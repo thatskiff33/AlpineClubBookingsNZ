@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { decideRequestGap, openSchoolGap } from "@/lib/booking-request-supervision";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -11,7 +10,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 
 /** `INV-HOST-061`: what an approval does with the booking it has just written. */
 const child = (id: string, firstName: string) => ({
-  id, firstName, lastName: "Reid", ageTier: "CHILD", consentStatus: null, stayStart: null, stayEnd: null,
+  id, firstName, lastName: "Reid", ageTier: "CHILD", member: null, consentStatus: null, stayStart: null, stayEnd: null,
   nights: [{ stayDate: new Date("2026-08-01T00:00:00.000Z") }],
 });
 const tx = { booking: { findUniqueOrThrow: vi.fn(), updateMany: vi.fn() } };
@@ -32,15 +31,11 @@ beforeEach(() => {
   });
 });
 
-describe("the nights are compared in the order they were shown", () => {
-  // Each approval writes its own rows, so without one fixed order the second could list
-  // the same children the other way round and ask again for ever.
-  it("reads the guests in document order", async () => {
-    await decide("Mia", "Ben");
-    expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
-      where: { id: "booking-1" },
-      include: { guests: { include: { nights: true }, orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER] } },
-    });
+describe("the nights sent back are compared with the nights there are now", () => {
+  // Each try at a request writes new guests with new ids, so the same children can come
+  // in another order. That must not ask the officer again.
+  it.each([[["Mia", "Ben"]], [["Ben", "Mia"]]])("approves the same children sent as %s", async (names) => {
+    await decide(...names);
     expect(tx.booking.updateMany).toHaveBeenCalledTimes(1);
   });
 

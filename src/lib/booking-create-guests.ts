@@ -38,12 +38,17 @@ import {
   BookingReviewJustificationRequiredError,
 } from "./booking-create-types";
 
-/** A party not saved yet, as the adult-supervision rule reads it: each row with its planned consent and nights (#3770). */
+/**
+ * A party not saved yet, as the adult-supervision rule reads it: each row with its planned
+ * consent and nights (#3770). A linked row's `ageTier` is the member's already
+ * (`normalizeBookingGuestInputs`).
+ */
 export function plannedSupervisionGuests(
   guests: ReadonlyArray<Pick<BookingGuestInput, "ageTier" | "firstName" | "lastName" | "stayStart" | "stayEnd" | "nights"> & Parameters<typeof guestConsentStatus>[0]>,
 ): SupervisionGuest[] {
   return guests.map((guest) => ({
     ageTier: guest.ageTier,
+    member: null,
     firstName: guest.firstName,
     lastName: guest.lastName,
     consentStatus: guestConsentStatus(guest),

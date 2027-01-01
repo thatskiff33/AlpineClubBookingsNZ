@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgeTier } from "@prisma/client";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -27,6 +27,29 @@ function emptyGuest(): RequestGuest {
   return { firstName: "", lastName: "", ageTier: "ADULT" };
 }
 
+type Quote = { indicativePriceCents: number | null; uncoveredNights: string[] };
+type QuoteAnswer = Quote & { requestJson: string };
+const NO_ANSWER: Quote = { indicativePriceCents: null, uncoveredNights: [] };
+
+/** One answer from the quote route. A refusal or a lost connection says nothing. */
+async function readQuote(requestJson: string): Promise<Quote> {
+  try {
+    const res = await fetch("/api/booking-requests/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: requestJson,
+    });
+    if (!res.ok) return NO_ANSWER;
+    const data = await res.json();
+    return {
+      indicativePriceCents: data.indicativePriceCents ?? null,
+      uncoveredNights: Array.isArray(data.uncoveredNights) ? data.uncoveredNights : [],
+    };
+  } catch {
+    return NO_ANSWER;
+  }
+}
+
 /**
  * What the server says of the party as it is typed: an indicative price, when the club
  * shows one, and the nights a child has no adult (`INV-HOST-061`), which are shown and
@@ -39,52 +62,34 @@ function useBookingRequestQuote({ ready, checkIn, checkOut, guests, lodgeId }: {
   guests: readonly RequestGuest[];
   lodgeId: string | undefined;
 }) {
-  const [indicativePriceCents, setIndicativePriceCents] = useState<number | null>(null);
-  const [uncoveredNights, setUncoveredNights] = useState<string[]>([]);
-  const [quoteLoading, setQuoteLoading] = useState(false);
-  // The refetch is keyed on the request as it is sent, not the array identity: the
-  // guest list is a fresh filter result every render, so using it directly would re-arm
-  // the debounce timer on unrelated re-renders.
+  // Keyed on the request as it is sent, not the array identity: the guest list is a fresh
+  // filter result every render, so using it directly would re-arm the debounce timer on
+  // unrelated re-renders.
   const requestJson = ready ? JSON.stringify({ checkIn, checkOut, guests, lodgeId }) : null;
-
-  // `isCurrent` turns false once the form has changed, so a late reply about an
-  // earlier party is dropped.
-  const fetchQuote = useCallback(async (isCurrent: () => boolean) => {
-    if (requestJson === null) {
-      setIndicativePriceCents(null);
-      return;
-    }
-    setQuoteLoading(true);
-    try {
-      const res = await fetch("/api/booking-requests/quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: requestJson,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!isCurrent()) return;
-      setIndicativePriceCents(res.ok ? (data.indicativePriceCents ?? null) : null);
-      setUncoveredNights(res.ok && Array.isArray(data.uncoveredNights) ? data.uncoveredNights : []);
-    } catch {
-      if (isCurrent()) setIndicativePriceCents(null);
-    } finally {
-      if (isCurrent()) setQuoteLoading(false);
-    }
-  }, [requestJson]);
+  // The answer is kept with the request it answers. Once the form has changed it is about
+  // an earlier party, so its price and its nights both go at once.
+  const [answer, setAnswer] = useState<QuoteAnswer | null>(null);
 
   useEffect(() => {
+    if (requestJson === null) return;
     let current = true;
-    const timer = setTimeout(() => void fetchQuote(() => current), 400);
+    const timer = setTimeout(async () => {
+      const received = await readQuote(requestJson);
+      // A late reply about an earlier party is dropped.
+      if (current) setAnswer({ requestJson, ...received });
+    }, 400);
     return () => {
       current = false;
       clearTimeout(timer);
-      // These were about the party before this change.
-      setUncoveredNights([]);
-      setQuoteLoading(false);
     };
-  }, [fetchQuote]);
+  }, [requestJson]);
 
-  return { indicativePriceCents, uncoveredNights, quoteLoading };
+  const shown = answer !== null && answer.requestJson === requestJson ? answer : NO_ANSWER;
+  return {
+    indicativePriceCents: shown.indicativePriceCents,
+    uncoveredNights: shown.uncoveredNights,
+    quoteLoading: requestJson !== null && shown === NO_ANSWER,
+  };
 }
 
 /**

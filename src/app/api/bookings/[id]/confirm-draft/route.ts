@@ -352,7 +352,7 @@ export async function POST(
     const freshBooking = await tx.booking.findUnique({
       where: { id },
       // Per-night sets (issue #713).
-      include: { guests: { include: { nights: true } }, originBookingRequest: { select: { id: true } } },
+      include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } }, originBookingRequest: { select: { id: true } } },
     });
 
     // Asked again under the lock (#2266, #4738): an edit since the outer check

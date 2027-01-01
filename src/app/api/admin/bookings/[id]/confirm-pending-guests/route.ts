@@ -122,7 +122,7 @@ export async function POST(
       organisation: { select: { name: true, email: true } },
       // Per-night sets (issue #713) so the capacity re-check counts
       // non-contiguous stays on the nights they actually occupy.
-      guests: { include: { nights: true } },
+      guests: { include: { nights: true, member: { select: { ageTier: true } } } },
       originBookingRequest: { select: { id: true } },
       payment: true,
       // #3269: a split child (#738) may be charged on its parent's saved card;
@@ -242,7 +242,7 @@ export async function POST(
         // capacity-holding status (same-booking TOCTOU).
         const locked = await tx.booking.findUnique({
           where: { id: bookingId },
-          include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
+          include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } }, payment: true, originBookingRequest: { select: { id: true } } },
         });
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
@@ -370,7 +370,7 @@ export async function POST(
       const locked = await tx.booking.findUnique({
         where: { id: bookingId },
         include: {
-          guests: { include: { nights: true } },
+          guests: { include: { nights: true, member: { select: { ageTier: true } } } },
           payment: true,
           parentBooking: { include: { payment: true } },
           originBookingRequest: { select: { id: true } },

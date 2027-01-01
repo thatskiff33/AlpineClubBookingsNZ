@@ -12,7 +12,7 @@ const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const STAY = { checkIn: day("2026-09-04"), checkOut: day("2026-09-07") };
 const [FRI, SAT, SUN] = ["2026-09-04", "2026-09-05", "2026-09-06"] as const;
 const person = (ageTier: string, over: Partial<SupervisionGuest> = {}): SupervisionGuest =>
-  ({ id: ageTier.toLowerCase(), ageTier, consentStatus: null, stayStart: null, stayEnd: null, nights: null, ...over });
+  ({ id: ageTier.toLowerCase(), ageTier, member: null, consentStatus: null, stayStart: null, stayEnd: null, nights: null, ...over });
 const uncovered = (...guests: SupervisionGuest[]) =>
   assessAdultSupervision(guests, STAY, "ADMIN_REVIEW_REQUIRED").children.map(({ guestId, nights }) => [guestId, nights]);
 
@@ -32,6 +32,16 @@ describe("assessAdultSupervision", () => {
 
   it.each(["CHILD", "YOUTH", "INFANT"])("a %s needs an adult, whatever their own consent", (tier) => {
     expect(uncovered(person(tier, { consentStatus: "PENDING" }))).toEqual([[tier.toLowerCase(), [FRI, SAT, SUN]]]);
+  });
+
+  it("goes by a linked member's own age, not the one on the row", () => {
+    const linked = (typed: string, recorded: string) => person(typed, { id: "linked", member: { ageTier: recorded } });
+    const all = [FRI, SAT, SUN];
+    expect(uncovered(linked("ADULT", "YOUTH"), person("CHILD"))).toEqual([["linked", all], ["child", all]]);
+    expect(uncovered(linked("CHILD", "ADULT"), person("CHILD"))).toEqual([]);
+    // A member marked NOT_APPLICABLE has no age recorded, so the row's stands either way.
+    expect(uncovered(linked("CHILD", "NOT_APPLICABLE"))).toEqual([["linked", all]]);
+    expect(uncovered(linked("ADULT", "NOT_APPLICABLE"), person("CHILD"))).toEqual([]);
   });
 
   it.each([

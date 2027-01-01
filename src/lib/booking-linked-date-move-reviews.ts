@@ -20,7 +20,7 @@ export async function coverMovesFirst<Row extends { bookingId: string }>(
   if (rows.length < 2) return [...rows];
   const guests = await tx.bookingGuest.findMany({
     where: { bookingId: { in: rows.map(({ bookingId }) => bookingId) } },
-    select: { bookingId: true, ageTier: true, consentStatus: true },
+    select: { bookingId: true, ageTier: true, member: { select: { ageTier: true } }, consentStatus: true },
   });
   const covers = new Set(guests.filter(isSupervisingAdult).map(({ bookingId }) => bookingId));
   return [...rows.filter((row) => covers.has(row.bookingId)), ...rows.filter((row) => !covers.has(row.bookingId))];

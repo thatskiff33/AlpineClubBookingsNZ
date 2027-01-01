@@ -32,7 +32,7 @@ import { automaticReviewReason } from "@/lib/review-reason-label";
  * their nights, and every promo code in the shape the re-price needs.
  */
 export const WAITLIST_REPRICE_INCLUDE = {
-  guests: { include: { nights: true } }, // per-night sets (issue #713)
+  guests: { include: { nights: true, member: { select: { ageTier: true } } } }, // per-night sets (issue #713)
   promoRedemptions: {
     include: {
       guestTargets: { select: { bookingGuestId: true } },
@@ -153,6 +153,7 @@ export function freedNightsLeft(range: FreedNightRange, today: Date): FreedNight
 /** What shortening an entry reads of a guest, whichever load it came from. */
 type ShorteningGuest = Pick<BookingGuest, "id" | "ageTier" | "isMember" | "consentStatus" | "stayStart" | "stayEnd"> & {
   nights: ReadonlyArray<Pick<BookingGuestNight, "stayDate" | "priceCents">>;
+  member: { ageTier: AgeTier } | null;
 };
 
 /** What shortening an entry reads and writes of its no-adult review. */

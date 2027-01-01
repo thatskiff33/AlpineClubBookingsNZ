@@ -123,8 +123,9 @@ export const memberConfirmQuestion = (gap: ConfirmGap, format: ClubDateFormat) =
 function officerApproval(gap: ConfirmGap, answer: SupervisionAnswer, format: ClubDateFormat) {
   const reason = answer.adultSupervisionReason;
   if (!reason) return { question: adultSupervisionQuestion(gap, format) };
+  // Sorted: a request's guests get new ids each time it is tried, so the order says nothing.
   const listed = (children: SupervisionAnswer["adultSupervisionShown"]) =>
-    JSON.stringify(children?.map(({ name, nights }) => [name, nights]));
+    JSON.stringify(children?.map(({ name, nights }) => JSON.stringify([name, nights])).sort());
   return listed(answer.adultSupervisionShown) === listed(gap.children)
     ? { reason }
     : { question: adultSupervisionQuestion(gap, format, OFFICER_NIGHTS_CHANGED_QUESTION) };

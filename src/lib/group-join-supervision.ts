@@ -65,7 +65,7 @@ export function memberJoinQuestion(
 }
 
 const JUDGED_BOOKING_INCLUDE = {
-  guests: { include: { nights: true } },
+  guests: { include: { nights: true, member: { select: { ageTier: true } } } },
   groupBookingJoin: { select: { id: true } },
 } as const satisfies Prisma.BookingInclude;
 

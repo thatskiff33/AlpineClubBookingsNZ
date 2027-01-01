@@ -242,7 +242,7 @@ export async function checkImportBooking(
   // Every imported guest is present: a member guest is written as an officer
   // assignment (CONFIRMED) or consent-free, never as a pending request.
   // The desk asks an officer for a reason; an import has nobody to ask.
-  const planned = booking.guests.map((guest) => ({ ...guest, consentStatus: null, nights: null }));
+  const planned = booking.guests.map((guest) => ({ ...guest, member: null, consentStatus: null, nights: null }));
   const { nights: uncovered } = await assessPlannedParty(db, context.lodge.id, planned, booking);
   if (uncovered.length > 0) {
     const when = describeSupervisionNights(uncovered, format);

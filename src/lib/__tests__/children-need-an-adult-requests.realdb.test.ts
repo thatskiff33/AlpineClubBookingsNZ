@@ -15,7 +15,9 @@ import { NextRequest } from "next/server";
 import { Role, type AgeTier, type Prisma, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { requireCalendarDate } from "@/lib/club-time";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -53,6 +55,8 @@ type Guest = { firstName: string; lastName: string; ageTier: AgeTier };
 const KID: Guest = { firstName: "Mia", lastName: "Reid", ageTier: "CHILD" };
 const SIB: Guest = { firstName: "Ben", lastName: "Reid", ageTier: "YOUTH" };
 const DAD: Guest = { firstName: "Tom", lastName: "Reid", ageTier: "ADULT" };
+/** Linked to a member whose own age is not the one typed. */
+const LIN = { firstName: "Lin", lastName: "Ked" };
 const shown = (...names: string[]) => names.map((name) => ({ name, nights: [FRI, SAT] }));
 const reasonFor = (...names: string[]) => ({ adultSupervisionReason: FINE, adultSupervisionShown: shown(...names) });
 const asks = (...names: string[]) => ({
@@ -63,6 +67,8 @@ let prisma: PrismaClient;
 let holder: PrismaClient;
 let observer: PrismaClient;
 let quotes: typeof import("@/lib/booking-request-quotes");
+let batches: typeof import("@/lib/booking-batch-modification-service");
+let cards: typeof import("@/lib/adult-supervision-card");
 let cron: typeof import("@/lib/cron-confirm-pending");
 let approveRoute: typeof import("@/app/api/admin/booking-requests/[id]/approve/route");
 let correctRoute: typeof import("@/app/api/admin/booking-requests/[id]/correct/route");
@@ -86,6 +92,7 @@ async function clean(): Promise<void> {
   await releaseBookingFinancialHistoryForTeardown(prisma, ids);
   await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId } });
+  await prisma.bookingModification.deleteMany({ where: { bookingId } });
   await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId } });
   await prisma.hostingCoverageIncident.deleteMany({ where: { bookingId } });
   await prisma.bedAllocation.deleteMany({ where: { bookingId } });
@@ -107,19 +114,28 @@ const answer = async (response: Response) => ({ http: response.status, body: (aw
 const choose = (supervisionMode: "DISABLED" | "ADMIN_REVIEW_REQUIRED") =>
   prisma.adultMemberHostingPolicy.create({ data: { scopeKey: "club-wide", mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode } });
 
+type Links = Array<{ guestIndex: number; memberId: string }>;
+/** A member of the age given, linked by the officer to the request's first guest. */
+async function linkedTo(ageTier: AgeTier): Promise<Links> {
+  const { id } = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Lin", lastName: "Ked", ageTier, role: Role.USER, canLogin: false,
+  } });
+  return [{ guestIndex: 0, memberId: id }];
+}
+
 /** A priced request for Friday and Saturday night, holding no beds. */
-async function request(guests: Guest[], over: Partial<Prisma.BookingRequestUncheckedCreateInput> = {}): Promise<string> {
+async function request(guests: Guest[], links: Links = [], over: Partial<Prisma.BookingRequestUncheckedCreateInput> = {}): Promise<string> {
   const id = `${PREFIX}${randomUUID()}`;
   await prisma.bookingRequest.create({ data: {
     id, type: "GENERAL", status: "PRICED", lodgeId: LODGE, version: 1, contactFirstName: "Request", contactLastName: "Proof",
-    contactEmail: `${id}@example.invalid`, checkIn: day(FRI), checkOut: day(SUN), priceCents: PRICE_CENTS, pricedByMemberId: OFFICER, guests, ...over,
+    contactEmail: `${id}@example.invalid`, checkIn: day(FRI), checkOut: day(SUN), priceCents: PRICE_CENTS, pricedByMemberId: OFFICER, guests, linkedGuestMembers: links, ...over,
   } });
   return id;
 }
 /** The same, quoted and accepted by the requester, which holds its beds. */
-async function heldRequest(guests: Guest[]): Promise<string> {
-  const id = await request(guests, { status: "VERIFIED", priceCents: null, pricedByMemberId: null });
-  await quotes.createBookingRequestQuote({ requestId: id, adminMemberId: OFFICER, quote: { pricingMode: "OVERALL_TOTAL", options: [{ label: "Quoted", totalCents: PRICE_CENTS }], linkedGuestMembers: [] } as never });
+async function heldRequest(guests: Guest[], links: Links = []): Promise<string> {
+  const id = await request(guests, [], { status: "VERIFIED", priceCents: null, pricedByMemberId: null });
+  await quotes.createBookingRequestQuote({ requestId: id, adminMemberId: OFFICER, quote: { pricingMode: "OVERALL_TOTAL", options: [{ label: "Quoted", totalCents: PRICE_CENTS }], linkedGuestMembers: links } as never });
   await quotes.sendBookingRequestQuote({ requestId: id, adminMemberId: OFFICER } as never);
   const token = await vi.waitFor(() => {
     const found = /\/respond\/([A-Za-z0-9_-]{20,})/.exec(JSON.stringify(sendMail.mock.calls));
@@ -186,6 +202,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     ({ prisma } = await import("@/lib/prisma"));
     quotes = await import("@/lib/booking-request-quotes");
     cron = await import("@/lib/cron-confirm-pending");
+    batches = await import("@/lib/booking-batch-modification-service");
+    cards = await import("@/lib/adult-supervision-card");
     approveRoute = await import("@/app/api/admin/booking-requests/[id]/approve/route");
     correctRoute = await import("@/app/api/admin/booking-requests/[id]/correct/route");
     payRoute = await import("@/app/api/pay/[token]/payment-intent/route");
@@ -260,6 +278,46 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     });
   });
 
+  describe.each([["a request with no beds held", request], ["a request whose quote held its beds", heldRequest]] as const)("a guest linked to a member, on %s", (_kind, make) => {
+    /** The hold job at its deadline, and an officer correcting a name: both judge the saved booking again. */
+    async function judgedAgain(bookingId: string) {
+      await prisma.booking.update({ where: { id: bookingId }, data: { nonMemberHoldUntil: day("2026-06-30") } });
+      await cron.confirmPendingBookings();
+      const kid = (await read(bookingId)).guests.find(({ firstName }) => firstName === "Mia")!;
+      await batches.modifyBookingBatch({
+        bookingId, actor: { id: OFFICER, role: Role.ADMIN }, input: { guestUpdates: [{ guestId: kid.id, firstName: "Maia", lastName: "Reid" }] },
+        ipAddress: "127.0.0.1", todayAtClub: requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+      });
+      return read(bookingId);
+    }
+
+    it("who is a young member typed as an adult is asked about, and the approval stands afterwards", async () => {
+      const id = await make([{ ...LIN, ageTier: "ADULT" }, KID], await linkedTo("YOUTH"));
+      expect(await approve(id)).toMatchObject(asks("Lin Ked", "Mia Reid"));
+      const reply = await approve(id, reasonFor("Lin Ked", "Mia Reid"));
+      expect(reply, JSON.stringify(reply.body)).toMatchObject({ http: 200, body: { priceCents: PRICE_CENTS } });
+      // The age on the row, and the price, are the request's own: only the rule reads the member's.
+      expect(await read(reply.body.bookingId)).toMatchObject({
+        ...APPROVED, finalPriceCents: PRICE_CENTS, guests: [{ firstName: "Lin", ageTier: "ADULT", priceCents: PRICE_CENTS / 2 }, { firstName: "Mia", priceCents: PRICE_CENTS / 2 }],
+      });
+      expect(await judgedAgain(reply.body.bookingId)).toMatchObject({ status: "PENDING", ...APPROVED });
+    });
+
+    it("who is an adult member typed as a child is the adult, and no review opens afterwards", async () => {
+      const reply = await approve(await make([{ ...LIN, ageTier: "CHILD" }, KID], await linkedTo("ADULT")));
+      expect(reply, JSON.stringify(reply.body)).toMatchObject({ http: 200 });
+      expect(await read(reply.body.bookingId)).toMatchObject({ ...NO_REVIEW, guests: [{ firstName: "Lin", ageTier: "CHILD" }, {}] });
+      expect(await judgedAgain(reply.body.bookingId)).toMatchObject({ status: "PENDING", ...NO_REVIEW });
+    });
+
+    it("is not asked about where the lodge allows it", async () => {
+      await choose("DISABLED");
+      const reply = await approve(await make([{ ...LIN, ageTier: "ADULT" }, KID], await linkedTo("YOUTH")));
+      expect(reply).toMatchObject({ http: 200 });
+      expect(await read(reply.body.bookingId)).toMatchObject(NO_REVIEW);
+    });
+  });
+
   it("the payment link of an approved one takes a card, and the hold job accepts the approval at its deadline", async () => {
     const { body } = await approve(await request([KID]), reasonFor("Mia Reid"));
     const token = await vi.waitFor(() => {
@@ -290,8 +348,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
   });
 
   describe("a school request", () => {
-    const school = (guests: Guest[]) =>
-      request(guests, { type: "SCHOOL", schoolName: `${PREFIX} School ${randomUUID()}`, teachers: [{ firstName: "Tess", lastName: "Teacher", email: null }] });
+    const school = (guests: Guest[], links: Links = []) =>
+      request(guests, links, { type: "SCHOOL", schoolName: `${PREFIX} School ${randomUUID()}`, teachers: [{ firstName: "Tess", lastName: "Teacher", email: null }] });
 
     it("whose saved party was edited by hand goes through, and its review opens by itself", async () => {
       // A reason sent by an AI app is not part of a school approval, and is not recorded.
@@ -304,6 +362,24 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         adultSupervisionEvidence: { uncovered: [{ guestId: booking.guests[0]!.id, nights: [FRI, SAT] }] },
       });
       expect(await approvalsLogged(booking.id)).toEqual([]);
+    });
+
+    it.each([["officer approval", false], ["allowed", true]] as const)("whose teacher is linked to a young member is judged by that member, with the lodge set to %s", async (_choice, allowed) => {
+      if (allowed) await choose("DISABLED");
+      const reply = await approve(await school([{ ...LIN, ageTier: "ADULT" }, KID], await linkedTo("YOUTH")));
+      expect(reply, JSON.stringify(reply.body)).toMatchObject({ http: 200, body: { adultSupervisionReviewNights: allowed ? [] : [FRI, SAT] } });
+      const { bookingId } = reply.body;
+      expect(await read(bookingId)).toMatchObject({ status: "CONFIRMED", ...(allowed ? NO_REVIEW : { requiresAdminReview: true, adminReviewStatus: "PENDING" }) });
+      if (allowed) return;
+      // The review's own card reads the saved booking again, and lists the same people.
+      const card = (await cards.loadSupervisionReviewCards(prisma, [bookingId])).get(bookingId)!;
+      expect(card.uncoveredNights).toEqual(shown("Lin Ked", "Mia Reid"));
+    });
+
+    it("whose only adult is typed as a child but linked to an adult member opens nothing", async () => {
+      const reply = await approve(await school([{ ...LIN, ageTier: "CHILD" }, KID], await linkedTo("ADULT")));
+      expect(reply, JSON.stringify(reply.body)).toMatchObject({ http: 200, body: { adultSupervisionReviewNights: [] } });
+      expect(await read(reply.body.bookingId)).toMatchObject({ status: "CONFIRMED", ...NO_REVIEW });
     });
 
     it("with its teacher opens nothing", async () => {

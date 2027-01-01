@@ -11,13 +11,14 @@
 type Row = Record<string, unknown>;
 type CreateCalls = { mock: { calls: unknown[][] } };
 
-const ADULT: Row = { id: "guest-1", firstName: "Grown", lastName: "Up", ageTier: "ADULT", consentStatus: null, stayStart: null, stayEnd: null, nights: [] };
+const ADULT: Row = { id: "guest-1", firstName: "Grown", lastName: "Up", ageTier: "ADULT", member: null, consentStatus: null, stayStart: null, stayEnd: null, nights: [] };
 
 export function readsWrittenBooking(create: CreateCalls, held: readonly Row[] = [ADULT]) {
   return async ({ where }: { where: { id: string } }) => {
     const written = (create.mock.calls.at(-1)?.[0] as { data: Row & { guests?: { create: Row[] } } } | undefined)?.data;
     const guests = written?.guests?.create.map((guest, index) => ({
       consentStatus: null,
+      member: null,
       ...guest,
       id: `guest-${index + 1}`,
       nights: (guest.nights as { create: Row[] } | undefined)?.create ?? [],
