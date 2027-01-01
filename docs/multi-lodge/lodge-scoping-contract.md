@@ -598,7 +598,8 @@ operational documents (which may carry door/emergency access details).
   receive offers, including as alternates. Entries at an inactive lodge keep
   their join time without a displayed position. They still count and may
   get offers at open lodges they named, unless emails are off or the entry has
-  a promo code.
+  a promo code. Offer checks and waiting-page reasons use each active target's
+  rules. An officer's minimum-stay exception stays at the original lodge.
 - **Booking admission and lodge deactivation share one lodge lock** (#2701).
   Draft, confirmed and waitlist creation take the selected lodge's immutable
   capacity key before re-reading active status, member access and requested-room

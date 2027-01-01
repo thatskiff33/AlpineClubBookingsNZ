@@ -1026,6 +1026,10 @@ describe("consent columns have exactly one writer", () => {
       "the valued strand reader (#4317) carries each guest's stored consent to the acceptance promo re-price",
     "src/lib/waitlist-accepted-price.ts":
       "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
+    "src/app/api/admin/waitlist/route.ts":
+      "reads each waiting guest's consent for the notes on a waiting booking, and answers none of it",
+    "src/lib/waitlist-offer-blocked.ts":
+      "the notes on a waiting booking hand each guest's stored consent to the rule the offer pass asks",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
     "src/app/api/promo-codes/validate/route.ts":

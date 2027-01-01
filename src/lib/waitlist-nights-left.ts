@@ -22,6 +22,7 @@ import { toGroupDiscountConfig } from "@/lib/policies/booking-route-decisions";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { carriesUnvaluedStoredNight } from "@/lib/stored-night-price-write";
+import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
 import type { FreedNightRange } from "@/lib/waitlist-queue";
 import { firstNightLeft, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
 import { automaticReviewReason } from "@/lib/review-reason-label";
@@ -314,6 +315,8 @@ export async function repriceWaitlistCandidate(
   // the offer the member is about to be sent and keeps a settings read out from
   // under the per-lodge capacity lock this transaction holds.
   subscriptionLockoutMode?: SubscriptionLockoutMode,
+  /** Age tiers the offer pass read before its transaction, for the same reason as the mode. */
+  readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<number | null> {
   const shortened = stay.requestedCheckIn !== null;
   /**
@@ -380,6 +383,7 @@ export async function repriceWaitlistCandidate(
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
       seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
       subscriptionLockoutMode,
+      readAgeTierSettings,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
       // refusal FOR, and the operator reading the failure needs the name.

@@ -23,6 +23,7 @@ import {
 import { memberUnpaidSubscriptionForcesNonMemberRate } from "@/lib/policies/subscription-lockout-pricing";
 import {
   loadMemberSubscriptionSettlements,
+  type AgeTierSettingsReader,
   type SubscriptionSettlementDb,
 } from "@/lib/subscription-lockout-facts";
 import {
@@ -711,6 +712,7 @@ async function resolveUnpaidSubscriptionRepricedMemberIds(
     policies: ReadonlyMap<string, ResolvedMembershipTypePolicy>;
     /** The mode this request already resolved, when the caller holds one. */
     subscriptionLockoutMode?: SubscriptionLockoutMode;
+    readAgeTierSettings?: AgeTierSettingsReader;
   },
 ): Promise<ReadonlySet<string>> {
   const empty: ReadonlySet<string> = new Set<string>();
@@ -740,6 +742,7 @@ async function resolveUnpaidSubscriptionRepricedMemberIds(
     candidateIds,
     seasonYear: params.seasonYear, yearEndMonth: params.yearEndMonth,
     policies: params.policies,
+    readAgeTierSettings: params.readAgeTierSettings,
   });
 }
 
@@ -769,6 +772,7 @@ async function readMemberIdsOwingSubscription(
     seasonYear: number; yearEndMonth: number;
     candidateIds: ReadonlyArray<string>;
     policies: ReadonlyMap<string, ResolvedMembershipTypePolicy>;
+    readAgeTierSettings?: AgeTierSettingsReader;
   },
 ): Promise<ReadonlySet<string>> {
   const behaviorByMember = new Map(
@@ -781,6 +785,7 @@ async function readMemberIdsOwingSubscription(
     memberIds: params.candidateIds,
     seasonYear: params.seasonYear, yearEndMonth: params.yearEndMonth,
     subscriptionBehaviorByMember: behaviorByMember,
+    readAgeTierSettings: params.readAgeTierSettings,
   });
 
   const owing = new Set<string>();
@@ -1062,6 +1067,8 @@ export async function resolveGuestRateMembershipTypes<
      * that genuinely hold none — but every in-transaction caller should pass it.
      */
     subscriptionLockoutMode?: SubscriptionLockoutMode;
+    /** Age tiers already read, for the same second reason (see `priceBookingGuestsWithMembershipTypePolicy`). */
+    readAgeTierSettings?: AgeTierSettingsReader;
   },
 ): Promise<Array<Guest & GuestRateResolution>> {
   const policies = await resolveMembershipTypePoliciesForMembers(db, {
@@ -1082,6 +1089,7 @@ export async function resolveGuestRateMembershipTypes<
         .map((guest) => guest.memberId),
       policies,
       subscriptionLockoutMode: params.subscriptionLockoutMode,
+      readAgeTierSettings: params.readAgeTierSettings,
     },
   );
 
@@ -1250,6 +1258,8 @@ export async function priceBookingGuestsWithMembershipTypePolicy(
      * should always pass the mode its request already resolved.
      */
     subscriptionLockoutMode?: SubscriptionLockoutMode;
+    /** Age tiers already read, so a caller in a transaction needs no second connection. */
+    readAgeTierSettings?: AgeTierSettingsReader;
   },
 ): Promise<PriceBreakdown> {
   const { seasonYear } = input;
@@ -1264,6 +1274,7 @@ export async function priceBookingGuestsWithMembershipTypePolicy(
       seasonYear, yearEndMonth: input.yearEndMonth,
       guests: input.guests,
       subscriptionLockoutMode: input.subscriptionLockoutMode,
+      readAgeTierSettings: input.readAgeTierSettings,
     }),
     resolveGroupDiscountRateType(db, input.groupDiscount),
   ]);
