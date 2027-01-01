@@ -3,7 +3,7 @@ import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-fina
 import {
   loadSeasonRateData,
   recalculateBookingPromo,
-} from "@/lib/booking-guest-removal-service";
+} from "@/lib/booking-guest-reprice";
 import { bookingOwner } from "@/lib/booking-owner";
 import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
 import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";

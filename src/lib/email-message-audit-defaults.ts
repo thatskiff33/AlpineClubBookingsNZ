@@ -50,11 +50,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "booking-bumped": {
     "defaultSubject": "Booking Update - {{CLUB_LODGE_NAME}}",
-    "defaultBody": "Booking Update\n\nHi {{firstName}}, unfortunately your pending lodge booking has been bumped due to member demand.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nYour card has not been charged.\n\n{{calendarRemovalNote}}\n\nAs a non-member booking, priority is given to club members when the lodge reaches capacity. You're welcome to rebook for different dates where availability exists.\n\n{{rebookLabel}}: {{BASE_URL}}{{rebookPath}}\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}.\n\nWe apologise for the inconvenience."
+    "defaultBody": "Booking Update\n\nHi {{firstName}}, unfortunately your pending lodge booking has been bumped due to member demand.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nYour card has not been charged.\n\n{{creditRestoredMessage}}\n\n{{calendarRemovalNote}}\n\nAs a non-member booking, priority is given to club members when the lodge reaches capacity. You're welcome to rebook for different dates where availability exists.\n\n{{rebookLabel}}: {{BASE_URL}}{{rebookPath}}\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}.\n\nWe apologise for the inconvenience."
   },
   "booking-guests-cancelled": {
     "defaultSubject": "Booking Cancelled - {{CLUB_LODGE_NAME}}",
-    "defaultBody": "Booking Cancelled\n\nHi {{firstName}}, you asked us to cancel your whole booking if your non-member guests couldn't come. The lodge filled up with member bookings, so we've cancelled it.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour card has not been charged.\n\nYou're welcome to rebook for different dates where availability exists.\n\nBook Again: {{BASE_URL}}/book"
+    "defaultBody": "Booking Cancelled\n\nHi {{firstName}}, you asked us to cancel your whole booking if your non-member guests couldn't come. The lodge filled up with member bookings, so we've cancelled it.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour card has not been charged.\n\n{{creditRestoredMessage}}\n\nYou're welcome to rebook for different dates where availability exists.\n\nBook Again: {{BASE_URL}}/book"
   },
   "booking-cancelled": {
     "defaultSubject": "Booking Cancelled - {{CLUB_LODGE_NAME}}",
@@ -408,7 +408,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "admin-booking-bumped": {
     "defaultSubject": "Booking Bumped: {{bumpedMemberName}}, {{checkIn}} to {{checkOut}} ({{bookingReference}})",
-    "defaultBody": "Booking Bumped\n\nA pending booking was released at its hold deadline because there was no longer room for its party.\n\nBumped Member: {{bumpedMemberName}}\nBooking: {{bookingReference}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nReason: {{reason}}\n\nView Bookings: {{BASE_URL}}" + adminHref("bookings")
+    "defaultBody": "Booking Bumped\n\nA pending booking was released because there was no longer room for its party.\n\nBumped Member: {{bumpedMemberName}}\nBooking: {{bookingReference}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nReason: {{reason}}\n\nView Bookings: {{BASE_URL}}" + adminHref("bookings")
   },
   "admin-capacity-warning": {
     "defaultSubject": "Capacity Warning: {{count}} high-occupancy day{{s}} ahead",

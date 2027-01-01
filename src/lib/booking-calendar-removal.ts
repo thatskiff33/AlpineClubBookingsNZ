@@ -54,6 +54,7 @@ const CALENDAR_REMOVAL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "booking-cancelled",
   "booking-lodge-full-cancelled",
   "booking-bumped",
+  "booking-free-hold-lodge-full",
 ]);
 
 interface CalendarOfferParams {

@@ -111,6 +111,7 @@ const CASES = {
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let owed: typeof import("@/lib/booking-bump-notice-owed");
+let common: typeof import("@/lib/booking-bump-notice-common");
 let drainOwedNotices: (typeof import("@/lib/owed-notice/drain"))["drainOwedNotices"];
 let owedNoticeTableSource: (typeof import("@/lib/owed-notice/deliver"))["owedNoticeTableSource"];
 let email: typeof import("@/lib/email");
@@ -200,7 +201,7 @@ let harnessRole: { restore: () => void } | undefined;
     }
 
     function readBooking(ids: CaseIds) {
-      return prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId }, select: owed.BUMP_NOTICE_BOOKING_SELECT });
+      return prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId }, select: common.BUMP_NOTICE_BOOKING_SELECT });
     }
 
     /** This case's notices as recorded: the member's rows, the officer's rows, and the markers standing. */
@@ -227,6 +228,7 @@ let harnessRole: { restore: () => void } | undefined;
       const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
       harnessRole = declareEnvironmentRoleForSuite("non-production");
       owed = await import("@/lib/booking-bump-notice-owed");
+      common = await import("@/lib/booking-bump-notice-common");
       ({ drainOwedNotices } = await import("@/lib/owed-notice/drain"));
       ({ owedNoticeTableSource } = await import("@/lib/owed-notice/deliver"));
       email = await import("@/lib/email");
@@ -288,7 +290,7 @@ let harnessRole: { restore: () => void } | undefined;
       // The next sweep sends the member's email; the officers' alert, which
       // reached nobody, is held a day.
       await drainOwn(new Date(bumpedAt.getTime() + WAIT_PAST));
-      const memberLogId = `email:booking-bumped:${owed.bumpNoticeIdempotencyKey(ids.bookingId, bumpedAt)}`;
+      const memberLogId = `email:booking-bumped:${common.bumpNoticeIdempotencyKey(ids.bookingId, bumpedAt)}`;
       expect(await recorded(ids)).toEqual({ memberRows: [{ id: memberLogId }], officerRows: 0, markers: 1 });
 
       // A day later the sweep sends the officers' alert, once.
@@ -371,7 +373,7 @@ let harnessRole: { restore: () => void } | undefined;
         .mock.calls.filter(([context]) => context.bookingId === ids.bookingId);
       expect(memberSends).toHaveLength(2);
       expect(memberSends[0]![0].idempotencyKey).toBe(memberSends[1]![0].idempotencyKey);
-      const memberLogId = `email:booking-bumped:${owed.bumpNoticeIdempotencyKey(ids.bookingId, bumpedAt)}`;
+      const memberLogId = `email:booking-bumped:${common.bumpNoticeIdempotencyKey(ids.bookingId, bumpedAt)}`;
       expect(await recorded(ids)).toEqual({ memberRows: [{ id: memberLogId }], officerRows: 0, markers: 0 });
     });
 
