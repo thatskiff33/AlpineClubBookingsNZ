@@ -469,7 +469,7 @@ the owner's checklist for rebuilding it.
 
 | Required check | Status | Job | What it gates |
 | --- | --- | --- | --- |
-| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates (the `## Plan Deviation` and `## Concurrency And Lock Impact` sections fall back to [`pr-notes/<branch>.md`](pr-notes/README.md) at the PR's head commit when the description lacks them; #5308) and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425) and the four `Real-PostgreSQL suites (n/4)` shards (`realdb-all`, every `*.realdb.test.ts` file except quarantined files, each shard its share against its own Postgres service; #4907, owner decision 11 Nov 2026; split in #5670). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
+| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates (the `## Plan Deviation` and `## Concurrency And Lock Impact` sections fall back to [`pr-notes/<branch>.md`](pr-notes/README.md) at the PR's head commit when the description lacks them; #5308) and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425) and the five `Real-PostgreSQL suites (n/5)` shards (`realdb-all`, every `*.realdb.test.ts` file except quarantined files, each shard its share against its own Postgres service; #4907, owner decision 11 Nov 2026; split in #5670, a fifth shard in ALP-1461). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
 | `Migration drift check` | applied | `ci.yml` → `migration-drift` | migrations reproduce `schema.prisma`; the ledger seed gate runs on its own database. On a pull request that changes nothing in `CHANGE_SCOPES.migrations` (`scripts/ci/change-scope.mjs`), its migration-only steps skip (drift, partial indexes, two migration tests; a step-level skip, #4425). Race proofs run in the required shards |
 | `Data migration verification` | applied | `ci.yml` → `data-migration-verification` | data-rewriting migrations against realistic pre-state; its two migration-only proofs skip like `Migration drift check`, and the school naming races always run (#4425) |
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
@@ -508,7 +508,7 @@ gets a runner.
 
 | Gate | Runner queue | Longest job limit | Total wait | Gate job's limit |
 | --- | --- | --- | --- | --- |
-| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25) | 110 | 130 |
+| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/5)` is 25) | 110 | 130 |
 | `Playwright E2E`, shards 2-4 | 25 | 45 (`E2E shard`) | 75 | 165 |
 
 The numbers are set in the workflows. `scripts/ci/require-test-shards.test.mjs`
@@ -525,7 +525,7 @@ waiting gates take runner slots the jobs they wait for could use, and can
 lengthen the queue. That cost arises only in a run that would once have timed out; a run
 whose jobs start promptly releases the gate as soon as they finish.
 
-A job's limit covers its checkout too. The `Real-PostgreSQL suites (n/4)` shards
+A job's limit covers its checkout too. The `Real-PostgreSQL suites (n/5)` shards
 read no git history, so they download one
 commit, not all of it (ALP-1228, ALP-1232;
 [`docs/TESTING.md`](docs/TESTING.md) says what holds them to that).
