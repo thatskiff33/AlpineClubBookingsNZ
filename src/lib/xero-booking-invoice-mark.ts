@@ -26,6 +26,29 @@ export type InvoiceNamedBy = "officer" | "app";
 /** On the row's stored request once its invoice is named. The row's own object fields say which. */
 const NAMED_BY_KEYS = { officer: "invoiceNamedByOfficer", app: "invoiceNamedByApp" } as const satisfies Record<InvoiceNamedBy, string>;
 
+/** What an officer's invoice was checked against where the row stored no request: the app never got as far as building one (ALP-1295). */
+const CHECKED_CENTS_KEY = "namedInvoiceCheckedCents";
+/** The officer had marked the row non-replayable. Naming the invoice lifts that, since its run then only reads it; forgetting the invoice puts it back (ALP-1295). */
+const WAS_NON_REPLAYABLE_KEY = "nonReplayableBeforeNamed";
+
+/** The cents an officer's invoice was checked against, where no stored line says; else null. */
+export function namedInvoiceCheckedCents(requestPayload: unknown): number | null {
+  const cents = asRecord(requestPayload)?.[CHECKED_CENTS_KEY];
+  return typeof cents === "number" ? cents : null;
+}
+
+/** Whether naming the invoice lifted an officer's non-replayable mark. */
+export const wasNonReplayable = (requestPayload: unknown): boolean => asRecord(requestPayload)?.[WAS_NON_REPLAYABLE_KEY] === true;
+
+/** A stored request with what an officer's answer adds to it. */
+export function requestWithOfficerCheck(requestPayload: unknown, check: { checkedCents: number | null; nonReplayable: boolean }): Record<string, unknown> {
+  return {
+    ...asRecord(requestPayload),
+    ...(check.checkedCents === null ? {} : { [CHECKED_CENTS_KEY]: check.checkedCents }),
+    ...(check.nonReplayable ? { [WAS_NON_REPLAYABLE_KEY]: true } : {}),
+  };
+}
+
 /** A stored request with the mark that its row names an invoice, and who named it. */
 export function requestNamingInvoice(requestPayload: unknown, by: InvoiceNamedBy) {
   return sanitizeForJson({ ...(asRecord(requestPayload) ?? {}), [NAMED_BY_KEYS[by]]: true });
@@ -46,6 +69,7 @@ export async function nameInvoiceOnRowWhere(
       xeroObjectNumber: invoice.invoiceNumber,
       xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)),
       requestPayload: requestNamingInvoice(requestPayload, by),
+      ...(by === "officer" ? { replayable: true } : {}),
     },
   });
   return named.count === 1;
@@ -55,6 +79,7 @@ export async function nameInvoiceOnRowWhere(
 export function requestWithoutInvoiceMark(requestPayload: unknown, by: readonly InvoiceNamedBy[]): Record<string, unknown> {
   const request = { ...asRecord(requestPayload) };
   for (const who of by) delete request[NAMED_BY_KEYS[who]];
+  if (by.includes("officer")) for (const key of [CHECKED_CENTS_KEY, WAS_NON_REPLAYABLE_KEY]) delete request[key];
   return request;
 }
 

@@ -26,7 +26,7 @@ interface HandMadeDocumentAsked {
 }
 
 /** What an invoice given by its number is for: a failed refund's reversal (ALP-1102), or the one a request Xero never answered made, for a booking or for a change to it (ALP-1198). */
-export type HandMadeInvoicePurpose = "reverse this refund" | "match this request" | "bill this change";
+export type HandMadeInvoicePurpose = "reverse this refund" | "match this request" | "bill this booking" | "bill this change";
 
 const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;
 
@@ -148,6 +148,7 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
 const WRONG_AMOUNT_ADVICE: Partial<Record<HandMadeDocumentAsked["purpose"], string>> = {
   "reverse this refund": ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.`,
   "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}. ${VOIDED_INVOICE_RETRY_STEP}`,
+  "bill this booking": ` If it is this booking's invoice, ${VOID_IT_IN_XERO} and make one for the right amount.`,
   "bill this change": " If the change is billed on more than one invoice, say instead that it was billed another way.",
 };
 

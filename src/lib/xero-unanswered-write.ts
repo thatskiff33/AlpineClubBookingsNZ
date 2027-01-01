@@ -97,6 +97,16 @@ export function endedInDoubtBeforeCodes(row: Omit<WriteOutcome, "queueType"> & P
 }
 
 /**
+ * THE QUESTION "MAY XERO HAVE WHAT THIS FAILED CREATE SENT?" (`INV-SSOT-001`):
+ * ended without an answer, or so before such an ending had a code. False where
+ * Xero refused it, it never left the app, or the row names what Xero made.
+ * Resolve asks it: of a group's invoice, and to decide whether an officer may
+ * say that a booking has no invoice (ALP-1295).
+ */
+export const createMayBeInXero = (row: WriteOutcome & Parameters<typeof endedInDoubtBeforeCodes>[0]): boolean =>
+  (row.xeroObjectId === null && isUnansweredXeroCreate(row)) || endedInDoubtBeforeCodes(row);
+
+/**
  * Why a group's combined invoice Xero never answered for cannot be resolved by
  * hand, or null. The settlement would point at no invoice, so the organiser's
  * payment to a kept one is never matched; and one a later attempt replaced would
@@ -105,7 +115,7 @@ export function endedInDoubtBeforeCodes(row: Omit<WriteOutcome, "queueType"> & P
 function unansweredGroupInvoiceResolveRefusal(
   row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null; replayable?: boolean; requestPayload?: unknown; responsePayload?: unknown },
 ): string | null {
-  return isGroupInvoiceCreate(row) && ((row.xeroObjectId === null && isUnansweredXeroCreate(row)) || endedInDoubtBeforeCodes(row)) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
+  return isGroupInvoiceCreate(row) && createMayBeInXero(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
 }
 
 /**

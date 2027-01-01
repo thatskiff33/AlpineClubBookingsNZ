@@ -1,17 +1,17 @@
 /**
- * ALP-1198 (`INV-INT-058`): "RESOLVE" ON A BOOKING CHANGE'S EXTRA INVOICE THAT
- * XERO NEVER ANSWERED FOR.
+ * ALP-1198, ALP-1295 (`INV-INT-058`): "RESOLVE" ON A BOOKING CHANGE'S FAILED EXTRA
+ * INVOICE, whether or not Xero answered.
  *
  * A bare mark says the change is billed, but not where, so the app would never
  * match the member's payment to the invoice. The officer says which: the
  * invoice's number, which is checked in Xero and linked to the change as a sent
- * one is, or that the change was billed another way. An extra invoice that
- * failed with Xero's answer was never made, and is resolved as before.
+ * one is, or that the change was billed another way.
  */
 import "server-only";
 
 import type { XeroSyncOperation } from "@prisma/client";
 
+import { bookingOwnerXeroContactId } from "@/lib/bank-refund-void-answer";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -23,12 +23,12 @@ import { claimResolvedInXeroMark, overtakenMarkRefusal, resolvePrecheckRefusal }
 import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
 import { askedInvoice } from "@/lib/xero-resolve-booking-invoice";
 import {
-  RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE,
-  RESOLVE_EXTRA_INVOICE_ONE_ANSWER_MESSAGE,
   RESOLVE_EXTRA_INVOICE_OTHER_WAY_MESSAGE,
+  RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES,
   RESOLVE_INVOICE_BUSY_MESSAGE,
   RESOLVE_INVOICE_CHANGED_MESSAGE,
   RESOLVE_INVOICE_NO_REQUEST_MESSAGE,
+  RESOLVE_INVOICE_ONE_ANSWER_MESSAGE,
   extraInvoiceLinkedMessage,
   extraInvoiceLinkedUnreadMessage,
   invoiceUsedElsewhereMessage,
@@ -37,13 +37,12 @@ import { markSupplementaryInvoiceAttempt, type readAttemptsBeside } from "@/lib/
 import { findSupplementaryRetrySource, isRetriedCreate } from "@/lib/xero-supplementary-invoice-retry-source";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { takeUpPaymentsOnInvoice } from "@/lib/xero-take-up-payments";
-import { isUnansweredCreatingRow } from "@/lib/xero-unanswered-write";
 
-type ExtraRow = Parameters<typeof isRetriedCreate>[0] & Pick<XeroSyncOperation, "status" | "lastErrorCode" | "manuallyResolvedAt">;
+type ExtraRow = Parameters<typeof isRetriedCreate>[0] & Pick<XeroSyncOperation, "status" | "manuallyResolvedAt">;
 
 /** Whether resolving this row asks where the change was billed. */
 export const asksWhereExtraInvoiceIs = (row: ExtraRow): boolean =>
-  row.status === "FAILED" && isUnansweredCreatingRow(row) && isRetriedCreate(row);
+  row.status === "FAILED" && row.manuallyResolvedAt === null && isRetriedCreate(row);
 
 type Input = ResolveAnswerInput<{ invoiceNumber?: string; billedAnotherWay?: true }> & { beside: Awaited<ReturnType<typeof readAttemptsBeside>> };
 
@@ -52,7 +51,7 @@ export async function answerExtraInvoiceResolve(input: Input, audit: ResolveAudi
   if (!asksWhereExtraInvoiceIs(input.operation)) return null;
   return auditResolveAnswer(await resolveExtraInvoice(input), input, {
     refused: "Xero operation not marked resolved: its extra invoice was refused",
-    recorded: "Extra invoice Xero never answered for resolved by hand",
+    recorded: "Extra invoice resolved by hand",
     offered: { invoiceNumber: input.offered.invoiceNumber ?? null, billedAnotherWay: input.offered.billedAnotherWay ?? false },
   }, audit);
 }
@@ -60,8 +59,8 @@ export async function answerExtraInvoiceResolve(input: Input, audit: ResolveAudi
 async function resolveExtraInvoice(input: Input): Promise<ResolveAnswer> {
   const { operation, offered } = input;
   const number = offeredHandMadeNoteNumber(offered.invoiceNumber);
-  if (number === undefined && !offered.billedAnotherWay) return refusedAnswer(400, RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE);
-  if (number !== undefined && offered.billedAnotherWay) return refusedAnswer(400, RESOLVE_EXTRA_INVOICE_ONE_ANSWER_MESSAGE);
+  if (number === undefined && !offered.billedAnotherWay) return refusedAnswer(400, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES.extra);
+  if (number !== undefined && offered.billedAnotherWay) return refusedAnswer(400, RESOLVE_INVOICE_ONE_ANSWER_MESSAGE);
   const precheck = await resolvePrecheckRefusal(operation);
   if (precheck) return refusedAnswer(409, precheck);
   try {
@@ -70,17 +69,16 @@ async function resolveExtraInvoice(input: Input): Promise<ResolveAnswer> {
       return { message: RESOLVE_EXTRA_INVOICE_OTHER_WAY_MESSAGE, metadata: { billedAnotherWay: true } };
     }
     const asked = askedInvoice(operation.requestPayload);
-    if (!asked) return refusedAnswer(409, RESOLVE_INVOICE_NO_REQUEST_MESSAGE);
-    const { bookingId, linkMetadata } = await billedBooking(operation);
+    const { bookingId, linkMetadata, billsCents, contactId } = await billedBooking(operation);
     const format = await clubFormatValues();
     const invoice = await verifyHandMadeInvoice({
       number,
       purpose: "bill this change",
       bookingId,
       bookingInvoiceId: null,
-      contactIds: [asked.contactId],
-      noContact: "what the app sent names no Xero contact to check it against.",
-      expectedAmountCents: asked.cents,
+      contactIds: [asked?.contactId, contactId],
+      noContact: "neither what the app sent nor whoever the change bills has a Xero contact to check it against.",
+      expectedAmountCents: asked?.cents ?? billsCents,
       workflow: "resolveExtraInvoice",
       format,
     });
@@ -120,12 +118,14 @@ async function recordAnswer(
   if (marked.outcome === "lost") throw new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
 }
 
-/** The booking the extra invoice bills, and what the worker stores on the link of one billed to a group's organiser, whose payment is read by it; undefined for any other. */
-async function billedBooking(operation: XeroSyncOperation): Promise<{ bookingId: string; linkMetadata: Record<string, unknown> | undefined }> {
+/** The booking the extra invoice bills, its queued amount, whose Xero contact it bills now, and what the worker stores on the link of one billed to a group's organiser, whose payment is read by it; undefined for any other. */
+async function billedBooking(operation: XeroSyncOperation): Promise<{ bookingId: string; linkMetadata: Record<string, unknown> | undefined; billsCents: number; contactId: string | null }> {
   const payload = (await findSupplementaryRetrySource(operation))?.payload;
-  const booking = payload && (await prisma.booking.findUnique({ where: { id: payload.bookingId }, include: { payment: true } }));
+  const booking = payload && (await prisma.booking.findUnique({ where: { id: payload.bookingId }, include: { payment: true, member: { select: { xeroContactId: true } }, organisation: { select: { name: true, xeroContactId: true } } } }));
   if (!payload || !booking) throw new ManualBookingPaymentError(RESOLVE_INVOICE_NO_REQUEST_MESSAGE, 409);
   const billing = await resolveOrganiserBilling(prisma, booking);
   const linkMetadata = billing ? { organiserBilling: true, priceDiffCents: payload.priceDiffCents, changeFeeCents: payload.changeFeeCents, combinedInvoiceId: billing.combinedInvoiceId, bookingId: booking.id } : undefined;
-  return { bookingId: booking.id, linkMetadata };
+  const organiser = billing && (await prisma.member.findUnique({ where: { id: billing.organiserMemberId }, select: { xeroContactId: true } }));
+  const contactId = billing ? (organiser?.xeroContactId ?? null) : bookingOwnerXeroContactId(booking);
+  return { bookingId: booking.id, linkMetadata, billsCents: payload.priceDiffCents + payload.changeFeeCents, contactId };
 }

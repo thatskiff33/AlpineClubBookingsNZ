@@ -3,6 +3,7 @@ import type { XeroAccount, XeroItem } from "@/lib/xero-admin-cache"
 import type { XeroMappingWritableKey } from "@/lib/xero-account-mapping-keys"
 import type { XeroReentryCause } from "@/lib/xero-token-store"
 import type { ContactGroupResyncCounts } from "@/lib/xero-contact-group-mismatch-summary"
+import type { ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy"
 
 export interface XeroStatus {
   connected: boolean
@@ -434,9 +435,9 @@ export interface XeroOperation {
   reversalSaidNoneMade: boolean
   /** ALP-1160: the live invoice recorded in place of the voided one this row made. */
   reversalReplacedByInvoiceNumber: string | null
-  /** ALP-1198: Xero never answered for this invoice: Resolve asks for its number, or, for a change's extra invoice, whether the change was billed another way. */
-  resolveInvoiceAsk: "booking" | "extra" | null
-  /** ALP-1198: what that invoice must be for; null where the app kept no copy of what it sent. */
+  /** ALP-1198, ALP-1295: the app has no record of this failed invoice: what Resolve asks about it. */
+  resolveInvoiceAsk: ResolveInvoiceAsk | null
+  /** ALP-1198: what that invoice must be for; null where the app stopped before it built the invoice. */
   resolveInvoiceAmountCents: number | null
 }
 

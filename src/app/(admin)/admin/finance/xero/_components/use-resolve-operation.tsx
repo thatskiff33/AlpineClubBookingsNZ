@@ -5,7 +5,7 @@ import type { PromptOptions } from "@/components/confirm-dialog"
 import type { ActionFailure } from "@/hooks/use-action-failure"
 import { useClubFormat } from "@/components/club-format-provider"
 import { formatCents } from "@/lib/utils"
-import { RESOLVE_EXTRA_INVOICE_ANSWERS, resolveInvoiceNumberHelp, resolveInvoiceQuestionContext } from "@/lib/xero-resolve-invoice-copy"
+import { RESOLVE_INVOICE_QUESTIONS, resolveInvoiceChoices, resolveInvoiceNumberHelp } from "@/lib/xero-resolve-invoice-copy"
 import { postJson } from "./api"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
 import { useResolveWithInvoiceDialog } from "./resolve-with-invoice-dialog"
@@ -19,8 +19,8 @@ import type { XeroOperation } from "./types"
  * before anything is typed; a refund credit note the app never raised is
  * resolved with the number of the note made in Xero, through a dialog that
  * stays open while the route checks it; a failed card refund's reversal asks
- * whether its invoice was made (ALP-1102); an invoice Xero never answered for
- * asks which it is (ALP-1198); every other row asks only for a
+ * whether its invoice was made (ALP-1102); a booking's failed invoice,
+ * or a change's, asks which it is (ALP-1198, ALP-1295); every other row asks only for a
  * reason. "Record its replacement" gives the number of the invoice made in
  * place of a voided reversal (ALP-1160). Its own module so the panel stays within its file-size budget.
  */
@@ -98,18 +98,12 @@ export function useResolveOperation(input: {
     const ask = operation.resolveInvoiceAsk
     if (ask) {
       const amount = operation.resolveInvoiceAmountCents === null ? null : formatCents(operation.resolveInvoiceAmountCents, clubFormat)
-      const numberHelp = resolveInvoiceNumberHelp(amount)
+      const numberHelp = resolveInvoiceNumberHelp(ask, amount)
+      const choices = resolveInvoiceChoices(ask, numberHelp)
       openResolveWithInvoice({
-        title: ask === "booking" ? "Which invoice is this booking's?" : "Where was this change billed?",
-        description: resolveInvoiceQuestionContext(ask, amount),
-        ...(ask === "booking"
-          ? { numberHelp }
-          : {
-              choices: [
-                { gives: "number", label: RESOLVE_EXTRA_INVOICE_ANSWERS.found.label, help: numberHelp },
-                { gives: "other", ...RESOLVE_EXTRA_INVOICE_ANSWERS["another-way"] },
-              ],
-            }),
+        title: RESOLVE_INVOICE_QUESTIONS[ask].title,
+        description: RESOLVE_INVOICE_QUESTIONS[ask].context(amount),
+        ...(choices ? { choices } : { numberHelp }),
         submitLabel: "Record the answer",
         submit: ({ number, reason }) => send(operation.id, number === null ? { billedAnotherWay: true, reason } : { invoiceNumber: number, reason }),
       })
