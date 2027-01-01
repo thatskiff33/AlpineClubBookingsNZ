@@ -59,6 +59,7 @@ import {
 } from "@/lib/member-money/doors";
 import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/member-money-back-post-dates";
 import { postMoneyBackHistory, readRecordsNotInJournal } from "@/lib/member-money-back-post-refunds";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
@@ -228,7 +229,7 @@ async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: stri
  */
 async function readFreshNames(tx: Tx, bookingId: string): Promise<Map<string, string>> {
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId }, orderBy: { id: "asc" }, select: { id: true, postingKey: true } });
-  const rows = await tx.paymentTransaction.findMany({ where: { payment: { bookingId } }, orderBy: { id: "asc" }, select: { id: true, kind: true, stripePaymentIntentId: true } });
+  const rows = await tx.paymentTransaction.findMany({ where: { payment: { bookingId } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true, kind: true, stripePaymentIntentId: true } });
   const refunds = await tx.paymentRefund.findMany({ where: { payment: { bookingId } }, orderBy: { id: "asc" }, select: { id: true, stripeRefundId: true } });
   return new Map([
     ...lines.flatMap((line) => (line.postingKey ? [[line.id, line.postingKey] as const] : [])),

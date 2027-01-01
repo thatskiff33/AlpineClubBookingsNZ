@@ -28,6 +28,7 @@ import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import { PAID_EVENT_TYPES } from "@/lib/booking-narrative";
 import { BOOKING_IMPORT_PAID_REASON, MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { readBridgedLineIds } from "@/lib/member-money/doors";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
 
@@ -92,9 +93,9 @@ export class HistoryDateUnknown extends Error {}
 /** A settle writes its payment's row and its event together, each with its own clock reading. */
 const SAME_SETTLE_MS = 60_000;
 
-/** Each row of money the payment took, oldest first, a tie broken by the order the rows were written. */
+/** Each row of money the payment took, oldest first, a tie broken by the ledger's own row order. */
 export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: string): Promise<ReceiptDate[]> {
-  const rows = await tx.paymentTransaction.findMany({ where: { paymentId }, orderBy: { insertionSeq: "asc" },
+  const rows = await tx.paymentTransaction.findMany({ where: { paymentId }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     select: { id: true, kind: true, status: true, amountCents: true, stripePaymentIntentId: true, createdAt: true } });
   const intents = rows.flatMap((row) => row.stripePaymentIntentId ?? []);
   const evidence = intents.length === 0 ? [] : await tx.stripeBalanceTransactionEvidence.findMany({
