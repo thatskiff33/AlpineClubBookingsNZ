@@ -152,7 +152,7 @@ describe("approving a waitlist stay", () => {
     it("is booked in the same transaction, for the nights left", async () => {
       expect(await approve()).toMatchObject({ settled: true, answer: { priceCents: 0, booked: true } });
       expect(mock.capacity).toHaveBeenCalledWith("lodge", day(2), day(4), [expect.objectContaining({ stayStart: day(2) })], "sam", tx);
-      expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID" } });
+      expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID", nonMemberHoldUntil: null } });
       expect(mock.ledger).toHaveBeenCalledWith(tx, "sam", "journal");
       expect(mock.hosting).toHaveBeenCalledWith("sam", tx, { cause: "SYSTEM_CHANGE", actorMemberId: "officer" });
     });
@@ -227,7 +227,7 @@ describe("approving a stay not held from the waitlist", () => {
     });
     expect(mock.charge).not.toHaveBeenCalled();
     expect(mock.capacity).toHaveBeenCalledWith("lodge", day(2), day(4), [expect.objectContaining({ stayStart: day(2) })], "sam", tx);
-    expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID" } });
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID", nonMemberHoldUntil: null } });
     expect(mock.ledger).toHaveBeenCalledWith(tx, "sam", "journal");
     expect(mock.hosting).toHaveBeenCalledTimes(1);
   });

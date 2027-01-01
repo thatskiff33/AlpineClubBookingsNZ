@@ -1383,9 +1383,21 @@ async function clean() {
         expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...WHOLE, askedFrom: "2026-09-01" });
       });
 
+      const holdNonMembers = () => prisma.booking.update({ where: { id: SAM }, data: { status: "PENDING", nonMemberHoldUntil: day("2026-08-31") } });
+
+      it("is booked, with no hold left, when it was on hold for its non-members and owes nothing", async () => {
+        await reopenUnparked();
+        await holdNonMembers();
+        await applyCredit(10000);
+        await freeTheLodge();
+        at(SECOND_MORNING);
+        expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000, booked: true } });
+        expect(await row(SAM)).toMatchObject({ status: "PAID", nonMemberHoldUntil: null });
+      });
+
       it("keeps a hold on its non-members while it is cut", async () => {
         await reopenUnparked();
-        await prisma.booking.update({ where: { id: SAM }, data: { status: "PENDING", nonMemberHoldUntil: day("2026-08-31") } });
+        await holdNonMembers();
         at(SECOND_MORNING);
         expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000, booked: false } });
         expect(await stored(SAM)).toEqual({ status: "PENDING", ...SHORTENED });

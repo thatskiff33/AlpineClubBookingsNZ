@@ -210,7 +210,7 @@ async function settleReleasedStay(
     if (beds) await refuseWithoutBeds(tx, current, beds);
     const claimed = await tx.booking.updateMany({
       where: { id: current.id, status: releasedTo },
-      data: { status: BookingStatus.PAID },
+      data: { status: BookingStatus.PAID, nonMemberHoldUntil: null },
     });
     if (claimed.count !== 1) throw refusal(CHANGED);
     await postStoredBookingConfirmationLedgerLines(tx, current.id, journal);
