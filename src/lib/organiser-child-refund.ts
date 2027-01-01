@@ -61,7 +61,6 @@ import {
   buildOrganiserChildCancellationRefundKey,
   buildOrganiserChildModificationRefundKey,
   buildGroupSettlementRefundRecoveryIdempotencyKey,
-  ORGANISER_CHILD_REFUND_KEY_WHERE,
 } from "@/lib/payment-recovery-keys";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -76,6 +75,8 @@ import { groupCancellationRefundSentence } from "@/lib/booking-modified-email-co
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { lockBookingRowForOwnerRead, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { postOrganiserChildRefundObligation, type OrganiserChildRefundPosting } from "@/lib/organiser-child-refund-obligation";
+import { committedCents } from "@/lib/organiser-child-refund-committed";
+import { findEarlierCardPaymentOfChild, type GroupCardPayment } from "@/lib/organiser-child-refund-source";
 import { organiserChildRefundAllocationPlan } from "@/lib/organiser-child-refund-rearm";
 
 type Db = Prisma.TransactionClient;
@@ -109,11 +110,25 @@ export async function findCombinedCardSettlementForChild(
   return { ...settlement, stripePaymentIntentId: settlement.stripePaymentIntentId };
 }
 
-/** The combined card settlement, only while it still holds the organiser's money; the refusal test the plan below throws on. */
+/** A proven card payment of the group, as the settlement a refund out of it is sized from: its own intent and what it took. */
+const settlementOnPayment = (payment: GroupCardPayment): CombinedCardSettlement => ({
+  id: payment.settlementId,
+  stripePaymentIntentId: payment.paymentIntentId,
+  amountCents: payment.capturedCents,
+});
+
+/**
+ * The card payment an edit's reduction can come out of; null, the refusal the plan below throws on, when there is none.
+ * ALP-1433 (`INV-PAY-195`): an earlier joiner's is the payment that paid for them, never the later one, and none when
+ * the app's own rows do not prove it. Otherwise the combined settlement, only while it still holds the organiser's money.
+ */
 async function findRefundableCombinedCardSettlement(
   db: Db,
   booking: { organiserSettled: boolean; parentBookingId: string | null },
-) {
+  paymentId: string,
+): Promise<CombinedCardSettlement | null> {
+  const earlier = await findEarlierCardPaymentOfChild(db, booking, paymentId);
+  if (earlier) return earlier.payment && settlementOnPayment(earlier.payment);
   const settlement = await findCombinedCardSettlementForChild(db, booking);
   return settlement && organiserHasPaidSettlement(settlement) ? settlement : null;
 }
@@ -138,12 +153,12 @@ export async function planOrganiserChildModificationRefund(
   booking: {
     organiserSettled: boolean;
     parentBookingId: string | null;
-    payment: { source: string } | null;
+    payment: { id: string; source: string } | null;
   },
   pendingRefundAmountCents: number,
 ): Promise<{ settlement: CombinedCardSettlement; amountCents: number } | null> {
-  if (!paidByOrganiserCard(booking) || pendingRefundAmountCents <= 0) return null;
-  const settlement = await findRefundableCombinedCardSettlement(db, booking);
+  if (!booking.payment || !paidByOrganiserCard(booking) || pendingRefundAmountCents <= 0) return null;
+  const settlement = await findRefundableCombinedCardSettlement(db, booking, booking.payment.id);
   if (!settlement) {
     throw new OrganiserChildRefundRefusedError(
       "This booking was paid for by the group organiser, and the organiser's card payment can no longer be refunded, so this reduction cannot be saved. Contact the club to change it.",
@@ -165,36 +180,6 @@ type ReserveInput = {
   overCap: "refuse" | "clamp";
   posting: OrganiserChildRefundPosting;
 };
-
-/**
- * What is already spoken for on the combined intent and on this child: counted
- * refunds Stripe has made, plus every child-refund debt not yet closed. A debt
- * whose refund is recorded closes in the SAME transaction (step 3 above), so
- * nothing is counted twice.
- */
-export async function committedCents(db: Db, paymentIntentId: string, childPaymentId: string) {
-  const [recorded, owed] = await Promise.all([
-    db.paymentRefund.aggregate({
-      where: { stripePaymentIntentId: paymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
-      _sum: { amountCents: true },
-    }),
-    db.paymentRecoveryOperation.findMany({
-      where: {
-        paymentIntentId,
-        ...ORGANISER_CHILD_REFUND_KEY_WHERE,
-        status: { not: PaymentRecoveryOperationStatus.SUCCEEDED },
-      },
-      select: { paymentId: true, amountCents: true },
-    }),
-  ]);
-  return {
-    recordedCents: recorded._sum.amountCents ?? 0,
-    owedCents: owed.reduce((sum, op) => sum + op.amountCents, 0),
-    childOwedCents: owed
-      .filter((op) => op.paymentId === childPaymentId)
-      .reduce((sum, op) => sum + op.amountCents, 0),
-  };
-}
 
 /**
  * THE ONE ANSWER to "how much has already gone back to the organiser for this
@@ -255,12 +240,23 @@ export async function organiserChildCommittedRefundCents(
  * policy must treat as already handed back. Read in the cancel's claim, under
  * its `lock(1)`, the lodge key, the joiner's member credit-ledger key (#3792)
  * and the payment row lock.
+ *
+ * ALP-1433 (`INV-PAY-195`): once the group has been paid again, a joiner whose
+ * refund came out of the earlier payment is read from that one
+ * (`findEarlierCardPaymentOfChild`), so a refund owed on it still counts.
  */
 export async function organiserChildCancelBasis(
   db: Db,
   booking: { organiserSettled: boolean; parentBookingId: string | null },
   payment: { id: string; refundedAmountCents: number },
 ): Promise<{ settlement: CombinedCardSettlement | null; committedRefundCents: number }> {
+  const earlier = await findEarlierCardPaymentOfChild(db, booking, payment.id);
+  if (earlier) {
+    return {
+      settlement: earlier.payment && settlementOnPayment(earlier.payment),
+      committedRefundCents: await organiserChildCommittedRefundCents(db, payment, earlier.paymentIntentId),
+    };
+  }
   const found = await findCombinedCardSettlementForChild(db, booking);
   if (!found || !organiserHasPaidSettlement(found)) {
     return { settlement: null, committedRefundCents: await organiserChildRefundedCents(db, payment) };
@@ -350,7 +346,7 @@ export async function organiserCardCanReturnInFull(
   amountCents: number,
 ): Promise<boolean> {
   if (!paidByOrganiserCard(booking) || amountCents <= 0) return true;
-  const settlement = await findRefundableCombinedCardSettlement(db, booking);
+  const settlement = await findRefundableCombinedCardSettlement(db, booking, childPayment.id);
   if (!settlement) return false;
   return amountCents <= (await organiserChildRefundHeadroomCents(db, settlement, childPayment));
 }
@@ -571,6 +567,11 @@ export type OrganiserCardAppealCap = {
  * combined refund is not done (`combinedRefundPending`). The approval reads it
  * under `lock(1)` and refuses past it; the member's form, the review screen and
  * the booking page read it unlocked, as advice (`organiserCardAppealCeilingFor`).
+ *
+ * ALP-1433: a group refunded in full can be paid again. A joiner the earlier
+ * payment paid for is sized from, and refunded out of, that payment
+ * (`findEarlierCardPaymentOfChild`), never the later one; zero when the app's
+ * own rows do not prove it.
  */
 export async function organiserCardAppealCap(
   db: Db,
@@ -579,17 +580,20 @@ export async function organiserCardAppealCap(
   handedBack: RefundAppealHandedBack,
 ): Promise<OrganiserCardAppealCap | null> {
   if (!paidByOrganiserCard(booking)) return null;
+  const nothing = { settlement: null, maxRefundableCents: 0, combinedRefundPending: false };
+  const sizedFrom = async (settlement: CombinedCardSettlement): Promise<OrganiserCardAppealCap> => {
+    const roomCents = await organiserChildRefundHeadroomCents(db, settlement, childPayment);
+    const maxRefundableCents = Math.max(0, roomCents - handedBack.handBackCents - handedBack.lateCashCreditCents);
+    return { settlement, maxRefundableCents, combinedRefundPending: false };
+  };
+  const earlier = await findEarlierCardPaymentOfChild(db, booking, childPayment.id);
+  if (earlier) return earlier.payment ? sizedFrom(settlementOnPayment(earlier.payment)) : nothing;
   const found = await findCombinedCardSettlementForChild(db, booking);
-  if (!found || !organiserHasPaidSettlement(found)) {
-    return { settlement: null, maxRefundableCents: 0, combinedRefundPending: false };
-  }
+  if (!found || !organiserHasPaidSettlement(found)) return nothing;
   if (await groupCancelCombinedRefundPending(db, found)) {
     return { settlement: null, maxRefundableCents: 0, combinedRefundPending: true };
   }
-  const settlement = { id: found.id, stripePaymentIntentId: found.stripePaymentIntentId, amountCents: found.amountCents };
-  const roomCents = await organiserChildRefundHeadroomCents(db, settlement, childPayment);
-  const maxRefundableCents = Math.max(0, roomCents - handedBack.handBackCents - handedBack.lateCashCreditCents);
-  return { settlement, maxRefundableCents, combinedRefundPending: false };
+  return sizedFrom({ id: found.id, stripePaymentIntentId: found.stripePaymentIntentId, amountCents: found.amountCents });
 }
 
 /** The group cancel's own combined refund still to make: a pre-#3653 plan's (`mirrorPlanRefundUnmade`), or its retry owed. */

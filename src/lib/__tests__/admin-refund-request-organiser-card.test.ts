@@ -386,9 +386,11 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         memberCredit: { aggregate: mocks.memberCreditAggregate },
         refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
         payment: { findUnique: mocks.paymentFindUnique },
-        groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue({ ...SETTLEMENT, status: "SUCCEEDED", refundPlan: null }) },
+        groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue({ ...SETTLEMENT, source: "STRIPE", status: "SUCCEEDED", refundPlan: null }) },
         paymentRecoveryOperation: {
           findUnique: vi.fn().mockResolvedValue(null),
+          // ALP-1433: the debt names the payment the settlement is on now.
+          findFirst: vi.fn().mockResolvedValue({ paymentIntentId: SETTLEMENT.stripePaymentIntentId }),
           findMany: vi.fn().mockResolvedValue([{ paymentId: "payment_child", amountCents: 2_000 }]),
         },
         // $50 of the combined payment already refunded, all of it this joiner's.

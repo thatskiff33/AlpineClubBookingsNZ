@@ -6299,7 +6299,11 @@ past it before the claim, claims the request with its status-guarded
 `updateMany`, and reserves the debt (`reserveOrganiserChildAppealRefund`) in
 that transaction - so a reduction, a cancel or a second approval queues behind
 it and reads the debt as owed (proven by
-`organiser-child-refund.realdb.test.ts`). The cap is zero while the group
+`organiser-child-refund.realdb.test.ts`). Once the group has been paid again, an
+earlier joiner's headroom and debt are on the payment that paid for them
+(`findEarlierCardPaymentOfChild`, ALP-1433), and so is an edit's reduction
+(`planOrganiserChildModificationRefund`): reads only, under the `lock(1)` each
+already holds, with no new key or order and no Stripe call. The cap is zero while the group
 cancel's own combined refund is unmade - a pre-#3653 plan on a settlement still
 `SUCCEEDED`, or its `group_settlement_refund_recovery_` retry not yet
 `SUCCEEDED` - because `executeGroupSettlementRefundPlan` records that refund
@@ -12091,6 +12095,10 @@ Who recounts what, after its own commit:
     (`manual-refund-task-resolution.ts`, `manual-refund-task-reopen.ts`) and a card
     refund closed as paid another way (`card-refund-paid-another-way.ts`,
     `card-refund-group-paid-another-way.ts`);
+  - a card dispute recorded lost, whose whole amount has gone back from then, or
+    won, a late win included (`stripe-dispute.ts`): at every delivery of a closed
+    dispute, before its alerts, so Stripe's redelivery makes good a run lost to a
+    crash. A hand-back the late win reopens recounts again in its own door;
   - a refund request approved, which owes the money from then
     (`refund-requests/[id]/route.ts`);
   - a card refund debt closed, lowered or owed again with no refund made: nothing
@@ -12100,12 +12108,16 @@ Who recounts what, after its own commit:
     (`card-refund-dead-row-repair.ts`).
   These move money too, but not what A holds for its note, so they recount
   nothing: a cancellation settled as credit or by hand (what it returns was owed,
-  not held), an edit's refund raised, or taken as account credit (the price falls
-  at least as far), an imported booking's refund given as credit (its
+  not held; a lost card dispute had come off A's price already, except that credit
+  a part-refund cancellation keeps can cover some of it, which leaves B up to that
+  much short until A's refund by hand is closed: the stated limit in
+  `docs/xero/ARCHITECTURE.md`), an edit's refund
+  raised, or taken as account credit (the price falls at least as far, and what the
+  policy kept comes off before a lost dispute does), an imported booking's refund given as credit (its
   cancellation already owed it), and a refund by hand reduced by a lost card
-  dispute (`manual-refund-task-dispute-reduction.ts`): A owes $100 less and the
-  bank has given the cardholder $100, which counts as gone back, so what A holds
-  stays the same to the cent.
+  dispute (`manual-refund-task-dispute-reduction.ts`): A owes $100 less and $100
+  more of the loss counts as gone back instead of as owed, so what A holds stays
+  the same to the cent.
 - **Writers that change A without a recount** (a refund note recorded or its
   status written, a link backfill, the booking repair's link writes, an edit of
   A's price, an extra payment on A) leave B at its figure until A's next recount,

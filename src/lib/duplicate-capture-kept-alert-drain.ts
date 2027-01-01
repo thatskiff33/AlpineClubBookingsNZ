@@ -61,12 +61,11 @@ import {
   recordNewCaptureAlertOwed,
 } from "@/lib/duplicate-capture-guard";
 import type { CancellationRefundNote, ShortfallPartNote } from "@/lib/duplicate-capture-kept-note";
-import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { groupSettlementIdOfChild, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import logger from "@/lib/logger";
 import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
 import type { CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { CARD_REFUND_OPERATION_WHERE, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { findCombinedCardSettlementForChild } from "@/lib/organiser-child-refund";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { PAYMENT_RECOVERY_OPERATION_IN_FLIGHT_WHERE } from "@/lib/payment-recovery-constants";
 import { CAPTURED_NOT_FULLY_REFUNDED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
@@ -168,9 +167,10 @@ async function readCancellationRefund(
   if (!decision) return null;
   const money = (cents: number) => formatCents(cents, format);
   if (decision.refundMethod === "card" && paidByOrganiserCard(booking)) {
-    // The debt the joiner's cancel or the group's wrote: what goes to the organiser's card.
-    const settlement = await findCombinedCardSettlementForChild(tx, booking);
-    const debt = settlement ? await readOrganiserChildCancelledCardRefund(booking.id, settlement.id, tx) : {};
+    // The debt the joiner's cancel or the group's wrote: what goes to the organiser's card. Its key holds the
+    // settlement's id, which stays the same when the group is paid again, by card or by bank (ALP-1433).
+    const settlementId = await groupSettlementIdOfChild(tx, booking.id);
+    const debt = settlementId ? await readOrganiserChildCancelledCardRefund(booking.id, settlementId, tx) : {};
     const cents = debt.amountCents ?? decision.settledAmountCents;
     if (cents <= 0) return { method: "none" };
     return { method: "card", card: { amount: money(cents), ...cardRefundStanding(debt, money), organiserCard: true }, byBank: null, toCheck: null };
