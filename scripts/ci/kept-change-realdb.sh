@@ -225,6 +225,8 @@ files=(
   src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
   # ALP-1385: a draft, a hold or a saved-card charge stops for a child's night with no adult, an invited adult's yes clears it, and each raced.
   src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts
+  # ALP-1405: a member and someone with no login join a group with a child's night and no adult: beds held, nothing paid before an officer approves, an old payment link stopped, and each raced.
+  src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
 )

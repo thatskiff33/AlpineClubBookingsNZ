@@ -28,6 +28,7 @@ import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusRegion } from "@/components/status-region";
 import { bookingNarrativeTone, type BookingNarrativeTone } from "@/lib/booking-narrative-tone";
+import { isOpenReviewPaymentRefusal, OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import {
   parseInstant,
   type BoundClubTime,
@@ -279,6 +280,17 @@ export function paymentRecoveryForRefusal(data: Record<string, unknown>): Paymen
     return { heading: "Not enough beds", message: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.error };
   }
   return null;
+}
+
+/**
+ * `INV-HOST-060`: pressing "Pay by card" opened a review, or met one, so no way to pay
+ * is offered until an officer decides. Apart from the table above, which also answers a
+ * card success: "no money was taken" must never follow one of those.
+ */
+export function openReviewRefusal(data: unknown): PaymentRecovery | null {
+  return isOpenReviewPaymentRefusal(data)
+    ? { heading: "Waiting for an officer", message: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }
+    : null;
 }
 
 /** The bank-transfer box's heading: an alternative to the card, or the only way. */

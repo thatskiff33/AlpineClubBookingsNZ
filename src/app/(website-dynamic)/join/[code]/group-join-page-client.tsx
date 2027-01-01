@@ -20,6 +20,8 @@ import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NoAdultDates } from "@/components/group-booking/no-adult-dates";
+import { uncoveredNightsAsked } from "@/lib/adult-supervision-question";
 import type { GroupBookingSummaryResponse } from "@/lib/group-booking-summary-response";
 
 /** What the summary route sends: the shared, derived type (#3672 review). */
@@ -33,6 +35,13 @@ interface RequestGuest {
 
 function emptyGuest(): RequestGuest {
   return { firstName: "", lastName: "", ageTier: "ADULT" };
+}
+
+/** What happens about money after confirming. Not said while an officer has to decide first (`INV-HOST-060`). */
+function paymentPromise(paymentMode: GroupSummary["paymentMode"]): string {
+  return paymentMode === "ORGANISER_PAYS"
+    ? " If a payment is needed, you'll receive a secure link after confirming."
+    : " After you confirm, you'll get a secure link to pay for your beds.";
 }
 
 export function GroupJoinPageClient({
@@ -57,6 +66,8 @@ export function GroupJoinPageClient({
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
+  // `INV-HOST-060`: the dates with no adult this party was shown, until it changes.
+  const [noAdultNights, setNoAdultNights] = useState<string[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,8 +91,13 @@ export function GroupJoinPageClient({
     };
   }, [code]);
 
+  function changeGuests(change: (prev: RequestGuest[]) => RequestGuest[]) {
+    setNoAdultNights(null);
+    setGuests(change);
+  }
+
   function updateGuest(index: number, patch: Partial<RequestGuest>) {
-    setGuests((prev) => prev.map((g, i) => (i === index ? { ...g, ...patch } : g)));
+    changeGuests((prev) => prev.map((g, i) => (i === index ? { ...g, ...patch } : g)));
   }
 
   const validGuests = guests.filter((g) => g.firstName.trim() && g.lastName.trim());
@@ -107,10 +123,16 @@ export function GroupJoinPageClient({
             contactEmail: contactEmail.trim(),
             contactPhone: contactPhone.trim() || null,
             guests: validGuests,
+            ...(noAdultNights ? { adultSupervisionNights: noAdultNights } : {}),
           }),
         }
       );
       const data = await res.json().catch(() => ({}));
+      const nights = uncoveredNightsAsked(res.status, data);
+      if (nights) {
+        setNoAdultNights(nights);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Unable to submit your request right now.");
       }
@@ -193,10 +215,8 @@ export function GroupJoinPageClient({
             <>
               <p className="text-sm text-muted-foreground">
                 Add yourself (and anyone coming with you) to {summary.organiserFirstName}&apos;s
-                group. We&apos;ll email you a link to confirm.
-                {summary.paymentMode === "ORGANISER_PAYS"
-                  ? " If a payment is needed, you'll receive a secure link after confirming."
-                  : " After you confirm, you'll get a secure link to pay for your beds."}
+                group.
+                {noAdultNights ? null : ` We'll email you a link to confirm.${paymentPromise(summary.paymentMode)}`}
               </p>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -235,7 +255,8 @@ export function GroupJoinPageClient({
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <fieldset disabled={submitting} className="space-y-3">
+                <legend className="sr-only">Who is coming?</legend>
                 <Label>Who is coming?</Label>
                 {guests.map((guest, index) => (
                   <div key={index} className="flex items-end gap-2">
@@ -273,7 +294,7 @@ export function GroupJoinPageClient({
                         variant="ghost"
                         size="icon"
                         aria-label={`Remove guest ${index + 1}`}
-                        onClick={() => setGuests((prev) => prev.filter((_, i) => i !== index))}
+                        onClick={() => changeGuests((prev) => prev.filter((_, i) => i !== index))}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -284,11 +305,18 @@ export function GroupJoinPageClient({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setGuests((prev) => [...prev, emptyGuest()])}
+                  onClick={() => changeGuests((prev) => [...prev, emptyGuest()])}
                 >
                   <Plus className="mr-1 h-4 w-4" /> Add another guest
                 </Button>
-              </div>
+              </fieldset>
+
+              {noAdultNights ? (
+                <NoAdultDates nights={noAdultNights}>
+                  You can change who is coming or press Send anyway. If you receive an email,
+                  follow the link to confirm your email address.
+                </NoAdultDates>
+              ) : null}
 
               {error ? (
                 <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -297,7 +325,7 @@ export function GroupJoinPageClient({
               ) : null}
 
               <Button onClick={submit} disabled={!canSubmit} className="w-full">
-                {submitting ? "Submitting..." : "Request to join"}
+                {submitting ? "Submitting..." : noAdultNights ? "Send anyway" : "Request to join"}
               </Button>
 
               <p className="text-center text-xs text-muted-foreground">

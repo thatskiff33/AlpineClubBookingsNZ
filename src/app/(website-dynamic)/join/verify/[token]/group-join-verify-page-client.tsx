@@ -1,21 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ClubIdentity } from "@/config/club-identity-types";
 import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
-import { formatCents } from "@/lib/utils";
+import { cn, formatCents } from "@/lib/utils";
+import { scrollToError } from "@/hooks/use-scroll-to-feedback";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NoAdultDates } from "@/components/group-booking/no-adult-dates";
+import { groupJoinStandingOf, type GroupJoinStanding } from "@/lib/group-join-standing";
 
 type Outcome =
   | "idle"
   | "submitting"
   | "created"
-  | "already_done"
+  // The link has been used: where that booking has got to (`INV-HOST-060`).
+  | { standing: GroupJoinStanding }
   | "invalid"
   | "expired"
   | "not_joinable"
@@ -35,10 +39,66 @@ interface CreatedDetails {
   guestCount?: number;
 }
 
+/** What a used link says: an officer decides first, there is a payment to make, it is paid, or it has ended. */
+function UsedLinkScreen({
+  standing,
+  clubName,
+  takesFocus,
+}: {
+  standing: GroupJoinStanding;
+  clubName: string;
+  /** It replaces the button just pressed, so it takes the focus that button had. */
+  takesFocus: boolean;
+}) {
+  const screen = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (takesFocus) scrollToError(screen, { block: "center" });
+  }, [takesFocus]);
+  const says = USED_LINK_SCREENS[standing];
+  const detail = says.detail?.(clubName);
+  return (
+    <div ref={screen} tabIndex={-1} className="space-y-2 outline-none">
+      <div className={cn("flex items-start gap-2", says.tone)}>
+        <says.icon className="h-6 w-6 shrink-0" aria-hidden />
+        <p className="font-medium">{says.heading}</p>
+      </div>
+      {detail ? <p className="text-sm text-muted-foreground">{detail}</p> : null}
+    </div>
+  );
+}
+
+const USED_LINK_SCREENS: Record<
+  GroupJoinStanding,
+  { icon: LucideIcon; tone: string; heading: string; detail?: (clubName: string) => string }
+> = {
+  waiting: {
+    icon: Clock,
+    tone: "text-info-11",
+    heading: "Your email is confirmed. Your booking is waiting for a Booking Officer.",
+    detail: () =>
+      "A child in your party has no adult staying on some nights, so an officer needs to look at your booking. There is nothing to pay yet. We'll email you when they decide. You can open this link again to see where it has got to.",
+  },
+  payable: {
+    icon: CheckCircle2,
+    tone: "text-success-11",
+    heading: "Your place is ready to pay for. It is not confirmed until you pay.",
+    detail: (clubName) => `Check your email for the payment link. If you can't find it, contact ${clubName}.`,
+  },
+  paid: { icon: CheckCircle2, tone: "text-success-11", heading: "You're confirmed for this group booking. There is nothing more to pay." },
+  ended: {
+    icon: AlertTriangle,
+    tone: "text-warning-11",
+    heading: "This booking is no longer going ahead.",
+    detail: (clubName) => `If you think this is a mistake, contact ${clubName} or your group's organiser.`,
+  },
+};
+
 export function GroupJoinVerifyPageClient({
   club,
   token,
   lodgeName = null,
+  noAdultNights = [],
+  standing = null,
 }: {
   club: ClubIdentity;
   token: string;
@@ -49,9 +109,13 @@ export function GroupJoinVerifyPageClient({
    * the copy never becomes a "does this token exist?" oracle.
    */
   lodgeName?: string | null;
+  /** Dates a child has no adult, for a live unused link only (`INV-HOST-060`). */
+  noAdultNights?: readonly string[];
+  /** Where the booking stands when the link was used before this page opened. */
+  standing?: GroupJoinStanding | null;
 }) {
   const format = useClubFormat();
-  const [outcome, setOutcome] = useState<Outcome>("idle");
+  const [outcome, setOutcome] = useState<Outcome>(standing ? { standing } : "idle");
   const [details, setDetails] = useState<CreatedDetails>({});
   const [message, setMessage] = useState<string>("");
 
@@ -110,8 +174,9 @@ export function GroupJoinVerifyPageClient({
       if (!res.ok) return setOutcome("error");
 
       if (data.outcome === "already_done") {
-        return setOutcome("already_done");
+        return setOutcome({ standing: groupJoinStandingOf(data.standing) });
       }
+      if (data.outcome === "waiting") return setOutcome({ standing: "waiting" });
       if (data.outcome === "created") {
         setDetails({
           payToken: data.payToken,
@@ -151,12 +216,23 @@ export function GroupJoinVerifyPageClient({
           {outcome === "idle" || outcome === "submitting" ? (
             <>
               <p className="text-sm text-muted-foreground">
-                Confirm your email to finalise your spot at{" "}
-                {lodgeName ?? club.lodgeName}. We&apos;ll
-                then take you to a secure page to pay for your stay.
+                {noAdultNights.length > 0 ? "Confirm your email to continue joining the group at" : "Confirm your email to finalise your spot at"}{" "}
+                {lodgeName ?? club.lodgeName}.
+                {noAdultNights.length > 0
+                  ? null
+                  : " We'll then take you to a secure page to pay for your stay."}
               </p>
+              {noAdultNights.length > 0 ? (
+                <NoAdultDates nights={noAdultNights}>
+                  You can still confirm your email.
+                </NoAdultDates>
+              ) : null}
               <Button onClick={confirm} disabled={outcome === "submitting"}>
-                {outcome === "submitting" ? "Confirming..." : "Confirm and continue to payment"}
+                {outcome === "submitting"
+                  ? "Confirming..."
+                  : noAdultNights.length > 0
+                    ? "Confirm"
+                    : "Confirm and continue to payment"}
               </Button>
             </>
           ) : null}
@@ -210,15 +286,7 @@ export function GroupJoinVerifyPageClient({
             </div>
           ) : null}
 
-          {outcome === "already_done" ? (
-            <div className="flex items-start gap-2 text-success-11">
-              <CheckCircle2 className="h-6 w-6 shrink-0" />
-              <p className="font-medium">
-                You&apos;re already confirmed for this group booking. Check your email for the
-                payment link.
-              </p>
-            </div>
-          ) : null}
+          {typeof outcome === "object" ? <UsedLinkScreen standing={outcome.standing} clubName={club.name} takesFocus={standing === null} /> : null}
 
           {outcome === "expired" ? (
             <div className="space-y-2">
