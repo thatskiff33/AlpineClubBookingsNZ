@@ -12,11 +12,11 @@ existing step needs at the point where it already decides, settles or tells
 somebody about the refund.
 
 file: src/app/(admin)/admin/finance/refund-requests/page.tsx
-lines: 1049
+lines: 1050
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 file: src/app/api/admin/refund-requests/[id]/route.ts
-lines: 732
+lines: 734
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 file: src/app/api/bookings/[id]/guests/[guestId]/route.ts
@@ -52,7 +52,7 @@ lines: 852
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 function: src/app/api/admin/refund-requests/[id]/route.ts#PUT
-lines: 665
+lines: 666
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
@@ -88,7 +88,7 @@ lines: 1470
 reason: a declined or expired guest is removed through the guest door's own step, so its result carries what that put on hold, and one call tells the officers after its commit.
 
 function: src/components/edit-booking/price-summary-card.tsx#PriceSummaryCard
-lines: 465
+lines: 466
 reason: one line of the summary, beside the refund choice it qualifies.
 
 file: src/components/admin/manual-refund-task-queue.tsx

@@ -180,8 +180,7 @@ export async function GET(
     // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
     // The refund below is sized past it as the cancel's money is, on the larger refunded figure, and the card line is planned on it.
     const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
-    // ALP-1230 (`INV-PAY-196`): the cancel recounts the refunded total first, which can lower it.
-    const overcountedCents = partPayment ? 0 : await readOvercountedNoteCents(prisma, booking.payment);
+    const overcountedCents = partPayment ? 0 : await readOvercountedNoteCents(prisma, booking.payment); // ALP-1230: the cancel recounts the total first, which can lower it
     const previewInput = {
       // #3643: the cash the cancel will record, not the invoice's face value.
       payment: partPayment
@@ -214,8 +213,7 @@ export async function GET(
       // #3809 (`INV-PAY-115`): capped only where the cancel caps it.
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(booking.id, prisma),
     };
-    // ALP-1230 (`INV-PAY-196`): the part the cancel would hold while an officer checks a credit note, sized as it sizes it.
-    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition, overcountedCents });
+    const held = partPayment ? null : await readHeldBankRefund(prisma, booking.payment, { officerPays: disposition.manualDisposition, overcountedCents }); // `INV-PAY-196`: what the cancel would hold, sized as it sizes it
     const { preview, heldForCheckCents } = previewWithHeldRefund(held, disposition.refundMethod, (leftAloneCents) =>
       calculateCancellationPreview({ ...previewInput, openNonCancellationHandBackCents: previewInput.openNonCancellationHandBackCents + leftAloneCents }));
     // #3653: the organiser's cancellation of the group already owes this
