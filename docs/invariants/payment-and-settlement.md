@@ -5861,9 +5861,10 @@ A booking cancelled before invoicing (ALP-1294):
   `lock(1)` on the same read.
 - **The cap before a send** (`assertGroupCardPaymentCoversDebts`): refunds made,
   debts owed and bank closes on that payment are no more than it took. Over it,
-  nothing is reserved or sent and the debt stays owed. The record counts refunds
-  only, since that money has moved. A bank close is not capped here, or a debt
-  the send refuses would have no way out.
+  nothing is reserved or sent and the debt stays owed. Nor is a debt closed since
+  the sender claimed it. The record counts refunds only, since that money has
+  moved. A bank close is not capped here, or a debt the send refuses would have no
+  way out.
 - **The settlement's status follows its current payment only.**
 - Proven by `organiser-child-refund-source.test.ts`,
   `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.

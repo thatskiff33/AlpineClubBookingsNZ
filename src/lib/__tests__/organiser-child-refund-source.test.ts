@@ -54,6 +54,11 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     paymentRecoveryOperation: {
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
+        const row = rows.debts.find(({ id }) => id === where.id);
+        if (!row) throw new Error(`no debt ${where.id}`);
+        return row;
+      },
       findMany: async ({ where }: { where: { paymentIntentId: string; status: string | { not: string }; OR: { idempotencyKey: { startsWith: string } }[] } }) =>
         rows.debts.filter((row) => row.paymentIntentId === where.paymentIntentId
           && (typeof where.status === "string" ? row.status === where.status : row.status !== where.status.not)
@@ -179,6 +184,12 @@ describe("the cap before a refund is sent out of a group card payment", () => {
     rows.debts = [THIS];
     speakFor(4_501);
     await expect(check()).rejects.toThrow("$90.01 is refunded, owed or paid by bank out of a group card payment that took $90.00");
+  });
+
+  it.each([["by a bank transfer", 4_500], ["by another sender", 0]])("MUTATION: refuses a debt closed %s since it was claimed, though the sums leave room", async (_name, bankCents) => {
+    rows.debts = [debt("this", { status: "SUCCEEDED" })];
+    rows.bankPaid = { this: bankCents };
+    await expect(check()).rejects.toThrow("it has been closed since this attempt began");
   });
 
   it("counts nothing of the later payment's", async () => {

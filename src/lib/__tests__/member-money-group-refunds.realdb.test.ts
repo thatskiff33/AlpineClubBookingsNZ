@@ -617,7 +617,14 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
           const debt = await fail(closed);
           decline(true);
           expect(await runRecovery(debt)).toMatchObject({ status: "FAILED", lastError: expect.stringContaining("card_declined") });
+          const stalled = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt } });
           expect(await closeByBank(debt)).toMatchObject({ outcome: "bank" });
+          // A sender that stalled before the close wakes after it. The card would now take it, and the sums leave room.
+          decline(false);
+          const asks = asked.length;
+          const { processOrganiserChildRefundOperation } = await import("@/lib/organiser-child-refund-executor");
+          await expect(processOrganiserChildRefundOperation(stalled, CLUB_FORMAT_TEST)).rejects.toThrow("it has been closed since this attempt began");
+          expect(asked).toHaveLength(asks);
           expect([await refundedOn(sent), await refundedOn(closed), await bankPaidOn(sent), await bankPaidOn(closed)]).toEqual([GROUP_CHILD_CENTS, GROUP_CHILD_CENTS, [], [GROUP_CHILD_CENTS]]);
           await unchanged();
         }, BEFORE_LEDGER);

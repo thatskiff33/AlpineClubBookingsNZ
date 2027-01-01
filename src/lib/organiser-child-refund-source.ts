@@ -109,7 +109,7 @@ async function bankClosedCents(db: Db, paymentIntentId: string): Promise<number>
 /**
  * THE CAP BEFORE A SEND: everything that has gone back or is still owed out of this card payment - refunds made, every
  * open debt (this one among them) and what a bank transfer paid of a closed one - is no more than it took. Over it,
- * this throws before anything is reserved or sent, and the debt stays owed. In a `lock(1)` transaction of its own, which
+ * this throws before anything is reserved or sent, and the debt stays owed. A debt closed since is refused too. In a `lock(1)` transaction of its own, which
  * every writer of those three also takes; it repeats the rule on the evidence already read, and commits before Stripe is
  * asked.
  */
@@ -122,6 +122,10 @@ export async function assertGroupCardPaymentCoversDebts(
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const payment = await requireGroupCardPaymentOfChild(tx, operation, booking, evidence);
+    // The sums count this debt as owed. One closed since this sender claimed it, by an officer's bank payment or by
+    // another sender, is owed nothing, and no receipt may stand behind it for the journal to refuse.
+    const { status } = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: operation.id }, select: { status: true } });
+    if (status === "SUCCEEDED") throw new Error(`Organiser child refund ${operation.id} was not sent: it has been closed since this attempt began`);
     const { recordedCents, owedCents } = await committedCents(tx, operation.paymentIntentId, operation.paymentId);
     const spokenForCents = recordedCents + owedCents + (await bankClosedCents(tx, operation.paymentIntentId));
     if (spokenForCents > payment.capturedCents) {

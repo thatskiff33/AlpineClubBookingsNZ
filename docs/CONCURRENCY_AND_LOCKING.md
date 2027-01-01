@@ -6223,7 +6223,8 @@ Before it reserves and sends, the recorder checks the payment the debt names
 own, no row lock and no new key, that writes nothing and commits before Stripe is
 asked. Refunds made, debts still owed (this one among them) and "Paid another
 way" bank closes on that payment must not exceed what it took; each of their
-writers holds `lock(1)`. That payment may no longer be the settlement's, since a
+writers holds `lock(1)`. It re-reads this debt's status there too, and refuses one
+closed since the sender claimed it. That payment may no longer be the settlement's, since a
 group refunded in full can be paid again. What proves it settled the group
 (`findGroupCardPaymentOfChild`) is read first with no transaction open, from
 Stripe only when the app's own rows do not say, and is repeated on the same
