@@ -42,8 +42,9 @@ confirm-pending job skips it, until an officer decides. A later date change or
 guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
 still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
 decides leaves the Approvals tab, its review stays `PENDING`, and neither
-decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the next step then checks for room
-as it does for any booking without beds. An owner's or officer's own edit is
+decision can be made on it (`INV-MOD-057`). Approval keeps the status too, and the next step then checks for room
+as it does for any booking without beds, except that one owing nothing is booked there
+and then (`INV-MOD-065`). An owner's or officer's own edit is
 refused instead, an officer's edit of a `DRAFT` included (ALP-1283).
 
 A member's new draft with a child's night no adult covers does the same (ALP-1283). `createDraftBooking`
@@ -265,10 +266,11 @@ edit door refuses `AWAITING_REVIEW` (#3500, `INV-MOD-013`); that release path cl
 capacity before it settles (`checkBedsForPayment`: a booking whose beds are
 already its own may pay on a full lodge, #1771, ALP-1288),
 and refuses with a 409 (election intact, nothing charged) when the beds are
-gone. A parked booking that owes nothing and has no payment row goes
+gone. A parked booking that owes nothing and is not invoiced or paid goes
 `AWAITING_REVIEW -> PAID` on approval instead, its election cleared unspent, or
 stays as it was with a 409 when the nights left have no bed (`INV-MOD-065`; a
-booking request's own booking is left out). `confirm-draft` only ever settles a $0 booking, where credit has nothing
+booking request's own booking is left out). One whose review opened while it stayed
+`PAYMENT_PENDING`, or `PENDING` with no non-member left, does the same. `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
 again whether the booking is still a free draft with no open review, whether every
 child's night has an adult or an officer's approval, and whether
@@ -285,11 +287,18 @@ full. With every night covered by then, a member's reason is refused and nothing
 changes: sending never confirms. A Full Admin acting for the member approves with a
 reason instead: a free draft goes on to `PAID` in the same transaction. The route also
 takes one for a priced draft, which stays `DRAFT` for the member to pay, but no screen
-offers that. A `PENDING` booking whose last non-member has gone has no hold date, so
-the hold job never picks it up: its owner pays for it on its booking page
+offers that. A `PENDING` booking whose last non-member has gone has no hold date and
+no card is charged for it later: its owner pays for it on its booking page
 (`isHoldPaidNow`). It is asked the same at that pay step, and its owner's reason leaves
 it `PENDING` with the review open. Once an officer approves, the payment moves it to
-`PAID`. One with nothing to pay has no way on yet: it stays `PENDING` until cancelled.
+`PAID`.
+
+One with nothing to pay goes `PENDING -> PAID` in the edit that took the last
+non-member off (`settleFreeHold`, `INV-MOD-065`), with its beds and a $0 payment. With
+no room the edit is refused, unless the person is leaving or accepting; then it stays
+`PENDING`. The hold job takes one left `PENDING`, by that or by a release before
+ALP-1431: `PENDING -> PAID` with room, `PENDING -> CANCELLED` without. It never cancels
+one that owes money, has an open review, or checks in today or earlier.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
@@ -5911,12 +5920,23 @@ alerts the officers. The officers' own failed copy is replayed as written: their
 marker clears once the retry job holds that copy, so retiring it could leave them
 told nothing.
 
+A free booking left on hold that the hold job cancels because the lodge is full adds
+two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
+(`booking-free-hold-lodge-full`) and `free-hold-full-officers` (`admin-booking-bumped`
+with its own reason). The cancel records both as its last write. The member's marker, here
+and for a bump, carries the account credit given back, which `booking-bumped`,
+`booking-guests-cancelled` and `booking-free-hold-lodge-full` name. They are cleared, wait
+and expire as the bump's do (`BUMP_KIND_COMMON`). They are kinds of their own because the
+release before, sweeping during a deploy, would send an unknown variant of the bump's as
+the "non-member booking" email; a kind it does not know it leaves.
+
 An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds one
 (ALP-1385, `booking-review-waiting-notice.ts`): `booking-review-waiting-officers`
 (`admin-booking-review-waiting`, on the "Booking review required" preference). The
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
 records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
-payment link that opened a review (`INV-HOST-060`). The payload says which, for the wording. Cleared when the
+payment link that opened a review (`INV-HOST-060`), and since ALP-1431 a hold with
+nothing to pay that an edit or the job stopped (`free-hold`). The payload says which, for the wording. Cleared when the
 booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.

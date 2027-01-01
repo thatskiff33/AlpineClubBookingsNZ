@@ -133,6 +133,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/family-membership-removal-races.realdb.test.ts": 29,
   "src/lib/__tests__/find-or-add-setting-races.realdb.test.ts": 2,
   "src/lib/__tests__/food-order-races.realdb.test.ts": 1,
+  "src/lib/__tests__/free-hold-settle.realdb.test.ts": 12,
   "src/lib/__tests__/group-clean-up-capacity-hold-race.realdb.test.ts": 6,
   "src/lib/__tests__/group-clean-up-open-review.realdb.test.ts": 11,
   "src/lib/__tests__/group-settlement-invoice-binding-races.realdb.test.ts": 47,

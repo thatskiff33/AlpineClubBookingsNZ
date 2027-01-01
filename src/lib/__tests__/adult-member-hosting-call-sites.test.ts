@@ -1342,8 +1342,8 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/lib/group-settlement-release.ts",
       "src/lib/group-settlement.ts",
       "src/lib/payment-reconciliation.ts",
-      // ALP-1269: approving a waitlist stay with nothing left to pay books it.
-      "src/lib/waitlist-review-approval.ts",
+      // ALP-1269, ALP-1431: an approved stay, or a hold, with nothing left to pay is booked.
+      "src/lib/released-stay-settle.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",
     ]);
   });
@@ -1370,7 +1370,7 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/lib/cron-confirm-pending.ts",
       "src/lib/group-settlement.ts",
       "src/lib/payment-reconciliation.ts",
-      "src/lib/waitlist-review-approval.ts",
+      "src/lib/released-stay-settle.ts",
       "src/lib/waitlist.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",
     ];
@@ -1425,6 +1425,9 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       // `where: { status: BookingStatus.PENDING }`.
       "src/lib/booking-cancel.ts::cancelLinkedProvisionalChildBookings":
         "cancels linked PENDING provisional children, which never supplied cover",
+      // `where: { status: BookingStatus.PENDING }`.
+      "src/lib/hold-lodge-full-cancel.ts::cancelHoldForFullLodge":
+        "cancels a PENDING hold the lodge has no room for",
       // The hold is created AWAITING_REVIEW, and this branch runs only while the
       // quote is still SENT, so it cannot have been accepted and paid into a
       // coverage source.
@@ -1587,6 +1590,8 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     "src/lib/booking-credit-election.ts",
     "src/lib/booking-guest-removal-service.ts",
     "src/lib/booking-exception-approval.ts",
+    // ALP-1431: runs in its callers' transactions; both of them drain (below).
+    "src/lib/released-stay-settle.ts",
   ];
 
   it("drains after the commit on every path that can record work", () => {
@@ -1668,6 +1673,7 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       ],
       "src/lib/booking-credit-election.ts": ["settleFullyCreditCoveredBooking("],
       "src/lib/booking-exception-approval.ts": [],
+      "src/lib/released-stay-settle.ts": ["settleReleasedStay("],
       // The seam definitions themselves; their callers are the sweep above.
       "src/lib/adult-member-hosting-review.ts": [],
       "src/lib/adult-member-hosting-merge-coverage-plan.ts": [],
