@@ -2,7 +2,7 @@
 // uses to balance the shards. scripts/ci/record-realdb-file-seconds.mjs writes it
 // from CI logs. By hand, only add a new file's own seconds, or rename or drop an
 // entry with its file; the census (realdb-ci-coverage-census.test.ts) says which.
-// Source: 193 files timed in a Sekreton sandbox on 2 Jan 2027, scaled to CI's pace by the files CI had timed; 3 kept from CI runs 52471528111 and 52465347968 (Dec 2026); 165 quick ones from docs/REALDB_COLD_TIMINGS.md (5 Dec 2026). Not yet from CI logs: the recorder replaces all three.
+// Source: 195 files timed in a Sekreton sandbox on 2 Jan 2027, scaled to CI's pace by the files CI had timed; 3 kept from CI runs 52471528111 and 52465347968 (Dec 2026); 165 quick ones from docs/REALDB_COLD_TIMINGS.md (5 Dec 2026). Not yet from CI logs: the recorder replaces all three.
 export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/additional-ask-reduction.realdb.test.ts": 15,
   "src/lib/__tests__/additional-capture-receipt-legs.realdb.test.ts": 38,
@@ -183,6 +183,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/member-merge-policy-exception-races.realdb.test.ts": 4,
   "src/lib/__tests__/member-merge-shared-double-races.realdb.test.ts": 23,
   "src/lib/__tests__/member-money-applications.realdb.test.ts": 1,
+  "src/lib/__tests__/member-money-back-post.realdb.test.ts": 57,
   "src/lib/__tests__/member-money-card-shortfall-late-refund.realdb.test.ts": 4,
   "src/lib/__tests__/member-money-credit-restore.realdb.test.ts": 1,
   "src/lib/__tests__/member-money-credit-writers.realdb.test.ts": 9,
@@ -269,7 +270,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/subscription-journal-writers.realdb.test.ts": 14,
   "src/lib/__tests__/subscription-liability-opt-in.realdb.test.ts": 11,
   "src/lib/__tests__/subscription-second-live-invoice.realdb.test.ts": 25,
-  "src/lib/__tests__/subscription-void-cover.realdb.test.ts": 39,
+  "src/lib/__tests__/subscription-void-cover.realdb.test.ts": 42,
   "src/lib/__tests__/superseded-ask-invoice-carry.realdb.test.ts": 30,
   "src/lib/__tests__/superseded-intent-card-doors.realdb.test.ts": 16,
   "src/lib/__tests__/superseded-refund-4872-hold-back.realdb.test.ts": 11,
@@ -288,9 +289,10 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/voided-note-unproven-unrefund.realdb.test.ts": 14,
   "src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts": 24,
   "src/lib/__tests__/waitlist-day-pass.realdb.test.ts": 9,
-  "src/lib/__tests__/waitlist-nights-left.realdb.test.ts": 27,
+  "src/lib/__tests__/waitlist-nights-left.realdb.test.ts": 26,
   "src/lib/__tests__/waitlist-owed-notices.realdb.test.ts": 57,
   "src/lib/__tests__/waitlist-queue-position.realdb.test.ts": 10,
+  "src/lib/__tests__/waitlist-stay-refusal.realdb.test.ts": 12,
   "src/lib/__tests__/webauthn.realdb.test.ts": 1,
   "src/lib/__tests__/whole-lodge-payment-review.realdb.test.ts": 6,
   "src/lib/__tests__/work-party-booking-correction.realdb.test.ts": 45,
