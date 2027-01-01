@@ -116,9 +116,10 @@ export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_ST
  * UNMATCHED_CASH (ALP-1198): cash on an invoice an officer named, to check.
  * REFUND_NOTE_REFUSED (ALP-1294): a refund of a cancelled booking whose credit
  * note the app would not queue. CARD_MONEY_LEFT_OFF (ALP-1294): card money of a
- * cancelled booking its invoice was too small to hold.
+ * cancelled booking its invoice was too small to hold. UNPROVEN_CARD_PAYMENT
+ * (ALP-1312): a Retry closed on a payment nothing shows to be the card payment.
  */
-export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH", REFUND_NOTE_REFUSED: "PRIMARY_INVOICE_REFUND_NOTE_REFUSED", CARD_MONEY_LEFT_OFF: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF" } as const;
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH", REFUND_NOTE_REFUSED: "PRIMARY_INVOICE_REFUND_NOTE_REFUSED", CARD_MONEY_LEFT_OFF: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", UNPROVEN_CARD_PAYMENT: "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT" } as const;
 
 /**
  * ALP-1343 (`INV-MONEY-059`): the officer's task where a member's season holds
@@ -141,6 +142,13 @@ export const VOIDED_FAMILY_BILL_PART_COVERED_CODE = "VOIDED_FAMILY_BILL_PART_COV
  * retries or resolves the row (`xero-unanswered-write.ts`).
  */
 export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";
+
+/**
+ * ALP-1312 (`INV-INT-058`): Xero answered a Retry's card payment with one that is
+ * not on the invoice, so nothing was recorded. The stored message is written for
+ * the officer and shown whole. Not an unanswered write: the invoice was read.
+ */
+export const XERO_CARD_PAYMENT_GONE_CODE = "CARD_PAYMENT_NOT_ON_INVOICE";
 
 /** THE codes of a row that may have left something in Xero nobody knows of: its worker died, or a write of its got no clear answer. */
 export const ENDED_WITHOUT_AN_ANSWER_CODES = [XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE] as const;

@@ -28,8 +28,14 @@ export const BACK_POST_REFUSALS = [
   "LEGACY_REFUND_UNPROVEN",
   /** Stripe's records prove it, but recording it would have the app ask for a new Xero refund note or a late-capture record, or the refunded total read as short (#4521). */
   "LEGACY_REFUND_STARTS_WORK",
+  /** The payment names one Stripe charge as both its first charge and its extra, so its missing rows cannot be written (#4521). */
+  "ONE_CHARGE_NAMED_TWICE",
+  /** A Stripe charge the payment names is already recorded on another payment (#4521). */
+  "CHARGE_ON_ANOTHER_PAYMENT",
   /** A figure the owner's acknowledgement file signed off has since moved (#4521). */
   "ACKNOWLEDGEMENT_STALE",
+  /** Member-money trial only (#4521, M9): nothing stored says when part of the booking's money happened, so it is never dated by guess. */
+  "DATE_UNKNOWN",
   /** What was posted would leave the census disagreeing, gapped or finding a line wrong. */
   "CENSUS_WOULD_NOT_PASS",
   /** Another writer held one of the booking's locks past `lock_timeout`; re-run to retry it. */
@@ -159,7 +165,8 @@ export function backPostNeedsAttention(run: BookingLedgerBackPostRun): boolean {
   );
 }
 
-const acknowledgementName = (entry: BookingLedgerAcknowledgement) => entry.identity ?? entry.class ?? "";
+/** What an acknowledgement signs off: its identity or its class (`INV-SSOT`). */
+export const acknowledgementName = (entry: BookingLedgerAcknowledgement) => entry.identity ?? entry.class ?? "";
 
 function extrasLines(outcome: BackPostExtras, money: (cents: number) => string): string[] {
   return [

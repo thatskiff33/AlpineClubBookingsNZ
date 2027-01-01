@@ -132,6 +132,7 @@ describe("a pre-ledger payment's missing rows, through the live seeding writer",
   it("a payment naming one intent as both charges is refused, never seeded with half its money", async () => {
     const db = legacyPayment({ amountCents: 26_000, refundedAmountCents: 0, additionalPaymentIntentId: "pi_1", additionalAmountCents: 6_000, additionalPaymentStatus: "SUCCEEDED" });
     await expect(ensurePaymentTransactionsBackfilled(db.tx, PAYMENT)).rejects.toThrow(LegacyIntentNamedTwiceError);
+    expect(await seed(db)).toMatchObject({ kind: "refused", reason: "ONE_CHARGE_NAMED_TWICE", detail: expect.stringContaining("pi_1") });
     expect(db.rows("paymentTransaction")).toEqual([]);
   });
 
@@ -159,6 +160,10 @@ describe("a pre-ledger payment's missing rows, through the live seeding writer",
     const db = legacyPayment();
     racing(db, { paymentId: "someone-else" });
     await expect(ensurePaymentTransactionsBackfilled(db.tx, PAYMENT)).rejects.toThrow(IntentLedgerRowOnAnotherPaymentError);
+    expect(await seed(db)).toMatchObject({ kind: "refused", reason: "CHARGE_ON_ANOTHER_PAYMENT", detail: expect.stringContaining("someone-else") });
+    // Any other failure of the writer is still the booking's unexpected error, never one of these two.
+    db.tx.paymentTransaction.createMany = (async () => { throw new Error("connection lost"); }) as never;
+    await expect(seed(db)).rejects.toThrow("connection lost");
   });
 });
 

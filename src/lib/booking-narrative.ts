@@ -194,7 +194,8 @@ export interface ResolveBookingNarrativeInput {
   cashCover: BookingCashCover | null;
 }
 
-const PAID_EVENT_TYPES: BookingEventType[] = [
+/** The events that record a booking paid: a guest's booking records its payment as the second (`payment-reconciliation.ts`). */
+export const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.MEMBER_PAID,
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];
@@ -208,7 +209,7 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
  * stamp does, and only the last one (`isHandRecordedPaymentEvent`). Events
  * oldest first.
  */
-function standingPaymentEvents(
+export function standingPaymentEvents(
   events: readonly NarrativeEvent[],
   paymentTaken: NarrativePaymentTaken,
 ): readonly NarrativeEvent[] {
@@ -271,9 +272,13 @@ export function paymentEventTime(
   events: readonly NarrativeEvent[],
   paymentTaken: NarrativePaymentTaken,
 ): Date | null {
-  const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
+  return findPaymentTakenEvent(events, paymentTaken)?.occurredAt ?? null;
+}
+
+/** The event `paymentEventTime` reads the day from: the one rule, which the member-money trial dates a receipt by too (#4521). */
+export function findPaymentTakenEvent(events: readonly NarrativeEvent[], paymentTaken: NarrativePaymentTaken): NarrativeEvent | undefined {
+  return findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
     ?? standingPaymentEvents(events, paymentTaken).find((event) => event.amountCents === null);
-  return paid?.occurredAt ?? null;
 }
 
 function sortedByOccurredAt(events: NarrativeEvent[]): NarrativeEvent[] {

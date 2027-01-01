@@ -169,6 +169,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
     importOnly: true,
   },
+  "src/lib/member-money-back-post-dates.ts": {
+    reason: "#4521 (M9 part 2a): which of a booking's old ledger lines the journal already holds, through the boundary (read-only)",
+    importOnly: false,
+  },
+  // #4521 (M9 part 2a): the trial run's wording; its import of the back-post report's types is what the scan sees.
+  "src/lib/member-money-back-post-report.ts": {
+    reason: "the trial run's pure report: outcomes, totals and wording (no read, no write)",
+    importOnly: false,
+  },
   "src/lib/stripe-provider-posting-settings.ts": {
     reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
     importOnly: false,
@@ -231,6 +240,10 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-cancellation-sync.ts": "R04: a cancellation's lines",
   "src/lib/member-merge.ts": "D4: the merged-away member's receivable balances, transferred; #4517 (M5c) its credit lots, transferred under both credit keys",
   "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal",
+  "src/lib/booking-ledger-back-post-history.ts": "#4521 (M9): a whole booking's charge history, for the trial run",
+  // #4521 (M9 part 2a): history through the live doors, in a transaction that always throws its rollback.
+  "src/lib/member-money-back-post.ts": "R06 to R08 of an old booking, in the trial run that never saves",
+  "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
   // #4628 (M3c): through `postPendingBookingJournal`, from the lines the confirmation would post.
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",
   // #4525 (M13): an export manifest, not a journal row, through the same door.
