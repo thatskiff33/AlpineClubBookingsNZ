@@ -54,6 +54,8 @@ export function evidenceString(evidence: unknown, key: string): string | null {
  * `member-money-database-shape.test.ts` pins against its text.
  */
 export const CAPTURE_EVIDENCE_KEYS = { receipt: "stripePaymentIntentId", refund: "paymentIntentId" } as const;
+/** Where a group receipt's own bank cash line names the Xero invoice it paid (ALP-1418). */
+export const GROUP_RECEIPT_INVOICE_EVIDENCE_KEY = "xeroInvoiceId";
 type CaptureEvidenceKey = (typeof CAPTURE_EVIDENCE_KEYS)[keyof typeof CAPTURE_EVIDENCE_KEYS];
 
 /** The payment intent a line's immutable evidence names, under its receipt's key or its refund's. */

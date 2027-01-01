@@ -35,6 +35,8 @@ export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(tas
 export const GROUP_CARD_RECEIPT_KEY_PART = ":stripe:";
 /** What every later card payment's receipt of one settlement starts with (`memberMoneyEventKeys.groupCardReceipt`). */
 export const groupCardReceiptKeyPrefix = (settlementId: string) => `${memberMoneyEventKeys.groupReceipt(settlementId)}${GROUP_CARD_RECEIPT_KEY_PART}`;
+/** What every later bank payment's receipt of one settlement starts with (`memberMoneyEventKeys.groupBankReceipt`). */
+export const groupBankReceiptKeyPrefix = (settlementId: string) => `${memberMoneyEventKeys.groupReceipt(settlementId)}:xero:`;
 
 /** What only a share's id holds, a task's own never: `part` refuses it in either half. */
 export const GROUP_HAND_BACK_SHARE_SEPARATOR = ":";
@@ -99,6 +101,8 @@ export const memberMoneyEventKeys = {
    * joiner who came after, so the payment's own intent names its receipt.
    */
   groupCardReceipt: (id: string, paymentIntentId: string) => key(`${groupCardReceiptKeyPrefix(id)}${part(paymentIntentId, "group payment intent")}`),
+  /** R15 for each later bank payment on the same settlement (ALP-1418), named by the Xero invoice it paid. */
+  groupBankReceipt: (id: string, xeroInvoiceId: string) => key(`${groupBankReceiptKeyPrefix(id)}${part(xeroInvoiceId, "group payment invoice")}`),
   groupCollect: (id: string, bookingId: string) => key(`group-collect:${part(id, "settlement")}:${part(bookingId, "booking")}`),
   organiserExtraReceipt: (id: string) => key(`organiser-extra-receipt:${part(id, "transaction")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),

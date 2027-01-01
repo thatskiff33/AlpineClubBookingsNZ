@@ -1429,8 +1429,8 @@ Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.r
 
 Money back out of a group organiser's payment is owed on the JOINER's
 booking, by the joiner's owner, and funded only from their own credit on
-that payment's receipt (#4518). Each card payment has its own receipt, matched by
-its own cash line ([ALP-1367](../design/member-money-ledger.md#m6b-group-refunds-and-hand-backs)).
+that payment's receipt (#4518). Each payment has its own receipt, matched by
+its own cash line ([ALP-1367, ALP-1418](../design/member-money-ledger.md#m6b-group-refunds-and-hand-backs)).
 Each refund a joiner's edit, cancellation or approved appeal owes posts its R05
 with its recovery row. Each sender reserves it, under the key it will send, before
 Stripe is asked: a broken cap sends nothing; the edit or cancellation
