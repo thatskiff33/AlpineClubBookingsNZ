@@ -4576,7 +4576,8 @@ model BookingWaitlistAlternateLodge {
 // ALP-1447 (`INV-CAP-047`): the record that a waiting member is owed, or was
 // sent, the one email saying this lodge cannot offer them a place for this
 // reason. The unique key is what makes it once: the row stays for the booking's
-// life, through the rule being lifted and brought back. Written only by
+// life, through the rule being lifted and brought back. Only an email that ended
+// unsent because it was out of date or withheld takes its row away. Written only by
 // `recordWaitlistRefusalNotices`, with its `OwedNotice`, in the transaction that
 // skipped the entry or returned it to the waitlist. `refusalCode` is a
 // `WaitlistRefusalCode`, kept as text so a release can add a rule the release

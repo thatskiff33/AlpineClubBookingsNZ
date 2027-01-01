@@ -5643,12 +5643,16 @@ Its event key is `<bookingId>:<receiptId>`, so one receipt has one email.
 no receipt -> skipped for a rule, or put back by a refused accept -> receipt + notice owed
 receipt exists -> skipped or put back again -> nothing
 notice owed -> still WAITLISTED, rule still refuses there -> sent, cleared
-notice owed -> moved on, lodge closed or dropped, reason cleared -> cleared unsent, receipt kept
+notice owed -> moved on, lodge closed or dropped, reason cleared -> cleared with its receipt, unsent
 notice owed -> the unpaid-subscription setting or the age tiers cannot be read -> kept
 notice owed -> seven days old -> cleared with an error log, officers not alerted
 email FAILED -> retry job: same question, and the copy still says what is true -> replayed
-email FAILED -> retry job: no longer true -> retired
+email FAILED -> retry job: no longer true -> retired with its receipt (kept if an earlier copy may have arrived)
+email FAILED -> retry job: every try used, or a blocked address -> receipt kept, never told again
+email withheld by "No emails" -> next refusal once it is off -> receipt replaced, notice owed
 ```
+
+A receipt that goes lets the next pass that skips the member tell them once.
 
 One pass sends up to `WAITLIST_REFUSAL_NOTICES_SENT_AT_ONCE` itself and leaves the
 rest to the sweep, which takes at most 50 of a kind in a run, because the waitlist job waits for

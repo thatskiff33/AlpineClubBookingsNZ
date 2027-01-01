@@ -426,9 +426,13 @@ their guarded `WAITLIST_OFFERED -> WAITLISTED` update, and only when it changed 
 row. Both inserts are `ON CONFLICT DO NOTHING`, under the `lock(1)` and lodge keys
 already held, so neither can abort the transaction on a unique key. The receipt's
 foreign keys take a key-share row lock on `Booking` and `Lodge`, which an ordinary
-update does not wait for. No key, tier, order, read or provider call is added, and
+update does not wait for. Before them, at most two indexed reads for the whole pass
+find a receipt whose email "No emails" withheld, and one delete by primary key
+replaces it. No key, tier, order or provider call is added, and
 which entry is offered does not change. Sending, and the re-check before it, run
-after the commit with no lock. Raced in `waitlist-refusal-notices.realdb.test.ts`.
+after the commit with no advisory key. A notice or a failed copy that is out of date
+is ended together with its receipt in a short transaction of its own, by primary
+key; the copy's retirement keeps its guard, and a lost one leaves the receipt. Raced in `waitlist-refusal-notices.realdb.test.ts`.
 
 #### The waitlist offer window's restart (#5433)
 

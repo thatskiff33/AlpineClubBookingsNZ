@@ -487,6 +487,15 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     expect([told().length, await receipts()]).toEqual([1, [`${A} MINIMUM_STAY`]]);
   });
 
+  it("keeps the receipt when No emails withheld only a second copy of an email that may have arrived", async () => {
+    const sam = await waiting();
+    await minStay(A);
+    await pass(A);
+    await prisma.emailLog.updateMany({ where: { bookingId: sam, templateName: TEMPLATE }, data: { status: "SKIPPED_NO_EMAILS", handoverState: "UNCONFIRMED" } });
+    await pass(A);
+    expect(told()).toHaveLength(1);
+  });
+
   it("keeps the notice while the age tiers cannot be read", async () => {
     await waiting();
     lockout.mode = "NON_MEMBER_PRICING";

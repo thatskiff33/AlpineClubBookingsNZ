@@ -719,8 +719,8 @@ ask for a payment that would be refused.
 > booking, lodge and reason ([when it goes](waitlist.md#when-a-rule-blocks-an-offer)).
 > Its wording is editable. Your version must keep `{{lodgeRefusalNote}}`, the sentence
 > that names the lodge, the dates and the rule. Before a copy that failed is tried
-> again, the app checks that the sentence is still true, and drops the copy if it is
-> not.
+> again, the app checks that the sentence is still true. If it is not, the copy is
+> dropped, and the next search that passes the member over can send a new one.
 
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the

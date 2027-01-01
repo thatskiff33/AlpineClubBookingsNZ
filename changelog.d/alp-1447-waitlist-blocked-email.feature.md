@@ -6,7 +6,7 @@
   subscription is unpaid.
 
   It goes once for each booking, lodge and reason: when a search for someone to
-  offer a place first passes them over, or when they accept an offer and are put
+  offer a place first passes them over, whether or not a bed is free there, or when they accept an offer and are put
   back on the waitlist. Members already waiting can get it after this is deployed.
   A booking with **No emails** on gets none, and officers are not emailed. The
   wording can be edited under **Messages & email**, as **Waitlist Offer Blocked**.
