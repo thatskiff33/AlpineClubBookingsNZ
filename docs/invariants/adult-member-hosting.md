@@ -1388,3 +1388,27 @@ compliant indefinitely.
 
   Homes: `src/lib/group-join-supervision.ts`, `joinGroupBookingAsMember`. Pin:
   `children-need-an-adult-joins.realdb.test.ts`.
+
+### INV-HOST-061
+
+- **The public form shows the dates, and never stops the request.** The quote route
+  answers a child's nights with no adult, with prices shown or hidden: dates only, never a
+  name. Any change to the party clears them.
+- **Approving a public request asks the officer for a reason** when a child has a night
+  with no adult on the party: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the names and
+  nights. It is judged once the booking's guests are written, held beds or not, and before
+  any payment or link, so a question rolls everything back. The reason comes back with the
+  nights it was given for (`INV-HOST-057`); for others it is asked again. It is recorded as the
+  officer's approval, with an audit entry, in the approval's transaction. With no gap, a
+  reason sent is ignored.
+- **Approving a school request asks nothing** and always goes through (`INV-HOST-020`).
+  Submitting, correcting and naming adults all keep a teacher on the party, so only a
+  damaged or hand-edited request has a gap. Its review then opens by itself with an
+  automatic reason and blocks check-in, and the approving officer is told the nights.
+- **A member's whole-lodge request** has only adult placeholders, so it is not judged here.
+- **The choice at the moment of approval decides.** A request already turned into a
+  booking is never judged by approving it again.
+- **Only this party's adults count**, not yet those on other bookings (ALP-1386).
+
+  Home: `src/lib/booking-request-supervision.ts`. Pin:
+  `children-need-an-adult-requests.realdb.test.ts`.

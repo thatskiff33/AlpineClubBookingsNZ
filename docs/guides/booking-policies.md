@@ -276,6 +276,11 @@ non-member guests. A lodge may override one and inherit the others.
    link is sent before that. If you choose not to email them, no link is made. If the organiser pays for the group, anyone still waiting is
    not in the organiser's payment.
 
+   **Public booking requests are asked about when you approve them.** The request form
+   shows the dates to the person asking, and they can still send it. When you approve, you
+   see each child's name and nights, and give a reason before the booking is made. A
+   school request never asks you: it always has a teacher.
+
    When an invited adult agrees to come, nights they cover come off the review by
    themselves, except on a booking still waiting for you before payment.
 
@@ -464,8 +469,10 @@ a draft asks the same question in the same place. The reason and your name are
 stored with the booking, so "who let this through, and why" has an answer months
 later.
 
-**Requests you approve.** Approving a public booking request, a school request or
-a member's whole-lodge request never asks you for a reason, and under **Allow the
+**Requests you approve.** For non-member guests with no adult member, approving a
+public booking request, a school request or a member's whole-lodge request never asks you
+for a reason. (A child's night with no adult at all is a separate rule: see **Children
+without an adult** above.) Under **Allow the
 booking, but send it to a Booking Officer to review** it is never blocked either —
 but because those parties are all non-member guests, the booking appears for review
 just like any other. Approving the request is not the same as accepting the hosting

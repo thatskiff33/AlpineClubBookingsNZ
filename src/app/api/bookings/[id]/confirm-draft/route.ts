@@ -17,10 +17,10 @@ import {
 import { draftConfirmationRefusal, NightsNowCoveredError, pricedDraftRefusal } from "@/lib/draft-confirmation-refusal";
 import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
 import {
   judgeAtConfirm,
   settleDraftGap,
-  supervisionAnswerShape,
   SupervisionReasonRequiredError,
 } from "@/lib/adult-supervision-confirm";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
