@@ -772,14 +772,10 @@ export async function sendBookingBumpedEmail(
   // be required too — TypeScript allows no required parameter behind an
   // optional one, and that argument must not be omittable (below).
   lodgeId: string | null,
-  // #2430: whether the owner of the bumped booking can sign in and rebook.
-  // Pass the owner's `Member.canLogin`: a booking converted from a public
-  // booking request (#707), or any booking an admin made for a non-login
-  // NON_MEMBER/SCHOOL contact, is owned by a member that cannot authenticate,
-  // so `/book` would send them to a login they can never complete. REQUIRED,
-  // with no default: `true` is the leaky value, so a defaulted argument would
-  // let a future send site mail a login-less contact a members-only link
-  // without anyone noticing (#2430 review).
+  // #2430: whether the owner of the bumped booking can sign in and rebook: their
+  // `Member.canLogin`. A non-login contact (a converted public booking request,
+  // #707, or an admin's booking for one) must not be sent to `/book`. REQUIRED, with
+  // no default: `true` is the leaky value, and a future send site could forget it.
   recipientCanBookOnline: boolean,
   // ALP-1431: the sentence about account credit the cancel gave back, empty when none was.
   creditRestoredMessage = "",
