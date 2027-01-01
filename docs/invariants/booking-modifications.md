@@ -200,7 +200,13 @@ arrive in and whatever gaps they hold: `deriveStayEnvelopeFromNights` in
 `src/lib/stay-envelope-from-nights.ts` [INV-DATE-012] is the one definition
 the create and modification writers share. A guest stay range outside the
 current envelope is not rejected —
-it auto-expands the booking's dates (issue #713). The database enforces the
+it auto-expands the booking's dates (issue #713). So when the booking editor
+sends night sets and the typed dates change, `fitPartyNights`
+(`src/components/edit-booking/fit-guest-nights.ts`) refits every guest's nights
+to those dates. Nights outside go. Everyone who held the stay's first or last
+night gains extensions at that end, keeping interior gaps. If a shortened end
+is empty, the same guests cover it. An end nobody held gains nothing. A guest
+left with no nights gets the full new stay (ALP-1311). The database enforces the
 envelope as a safety net with deferred constraint triggers
 (`BookingGuest_stay_range_within_booking`,
 `Booking_dates_consistent_with_guests`) that validate at COMMIT, so a
@@ -224,7 +230,7 @@ season-rate change between booking and edit never rolls into unchanged nights
 exactly theirs, policy permitting). Edits also price each untouched guest over
 exactly the night set they hold (#1093): a partial-stay guest never grows
 phantom nights because an unrelated guest was added or removed. A booking date
-change is the deliberate reset: it moves every guest — partial stays included —
+change without explicit stays for guests resets every guest — partial stays included —
 onto the full new range (the batch-path policy) and re-syncs their
 `BookingGuestNight` rows to the newly priced nights, and a guest added mid-life
 gets night rows at creation so later edits honour the prices they joined at.
@@ -723,7 +729,8 @@ door takes it.
   carry an overbooking stamp; otherwise the approval is refused and nothing
   changes. A finished stay needs none.
 - **Whole.** No night comes off and nothing is repriced. A stay held from the
-  waitlist is cut to its nights left first (`INV-CAP-044`).
+  waitlist is cut to its nights left first (`INV-CAP-044`), and then booked if it
+  owes nothing, even when its review opened without parking it (`INV-MOD-013`).
 - **Left out:** a booking that belongs to a booking request, and one that has a
   payment row.
 
