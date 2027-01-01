@@ -7260,6 +7260,17 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        (shortSinceBankClose), as two equal parts cannot be told
                        apart. The app's own late refund failing owes by that
                        sum too (shortOnceFailed); INV-PAY-190)
+(none) -> DEAD        (ALP-1347, any hand-made refund failing later: once the
+                       rows above are decided, whatever of it the open rows do
+                       not owe more of is owed for each closed card refund
+                       still short of it, oldest first, and never more than
+                       the refund was (shortOfClosedRows). It goes on the same
+                       card_refund_failed_later_<refund>: added to the row just
+                       raised, by a guarded write, or on a new one in place of
+                       not-resent. A row the app would have sent becomes dead.
+                       A bank-closed card refund is asked what it is short of
+                       now; one with no plan that no bank payment closed, only
+                       what this failure took from it; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after
