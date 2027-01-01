@@ -65,10 +65,10 @@ import {
   WAITLIST_REVIEW_DECLINED_REFUSAL,
   WAITLIST_STAY_FINISHED_REFUSAL,
   auditOfferNightsChanged,
+  auditOfferSent,
   guestNames,
   offerMinimumStayRefusal,
   offerNightsChanged,
-  removedGuestsAuditField,
   shownNightsAreStale,
 } from "@/lib/waitlist-offer-checks";
 import { clubTodayAsStoredDate } from "@/lib/waitlist-stay-ended";
@@ -400,33 +400,7 @@ export async function processWaitlistForDates(
     const { notice, owed } = offered;
     await deliverWaitlistOfferNotices(notice, owed);
 
-    logAudit({
-      action: "waitlist.offer_sent",
-      memberId: null,
-      targetId: notice.bookingId,
-      subjectMemberId: notice.recipientMemberId,
-      entityType: "Booking",
-      entityId: notice.bookingId,
-      category: "booking",
-      outcome: "success",
-      summary: "Waitlist offer sent",
-      details: `Waitlist offer sent to ${notice.memberName}`,
-      metadata: {
-        checkIn: notice.checkIn.toISOString(),
-        checkOut: notice.checkOut.toISOString(),
-        ...(notice.requestedCheckIn ? { requestedCheckIn: notice.requestedCheckIn.toISOString() } : {}),
-        guestCount: notice.guestCount,
-        ...removedGuestsAuditField(offered.removedGuests),
-        position: owed.position,
-        expiresAt: notice.expiresAt!.toISOString(),
-        ...(notice.offeredLodgeId
-          ? {
-              offeredLodgeId: notice.offeredLodgeId,
-              offeredPriceCents: notice.priceCents,
-            }
-          : {}),
-      },
-    });
+    auditOfferSent(notice, owed.position, offered.removedGuests);
   }
 
   // Last, so nobody's offer waits for these.
