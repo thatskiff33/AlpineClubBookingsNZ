@@ -19,6 +19,8 @@ import {
   isBookingSuppressibleTemplate,
 } from "@/lib/booking-email-suppression";
 
+const CREDIT_BACK = "$20.00 of previously applied account credit has been restored to your account in full.";
+
 describe("email message registry", () => {
   // #5249: a club that customised these emails keeps its wording. The calendar
   // sentence is an optional token, so a stored override without it still saves
@@ -27,6 +29,9 @@ describe("email message registry", () => {
     ["booking-cancelled", "calendarRemovalNote", calendarRemovalNote(true)],
     ["booking-bumped", "calendarRemovalNote", calendarRemovalNote(true)],
     ["booking-modified", "calendarUpdateNote", calendarUpdateNote()],
+    // ALP-1431: account credit given back, in the same optional way.
+    ["booking-bumped", "creditRestoredMessage", CREDIT_BACK],
+    ["booking-free-hold-lodge-full", "creditRestoredMessage", CREDIT_BACK],
   ] as const)("offers %s an optional {{%s}} previewed from its composer (#5249)", (templateName, token, sample) => {
     const definition = getEmailTemplateDefinition(templateName)!;
     expect(definition.allowedTokens).toContain(token);

@@ -8,6 +8,7 @@ import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import { reviewApprovedCopy } from "@/lib/review-approved-copy";
 import { EMAIL_INTERRUPTED_ALERT_SAMPLES } from "@/lib/email-message-interrupted-alert";
 import { EMAIL_WITHHELD_ALERT_SAMPLES } from "@/lib/email-message-withheld-alert";
+import { lodgeFullCreditRestoredMessage } from "@/lib/lodge-full-cancellation-figures";
 import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
 import { LODGE_FULL_NOTICE_SAMPLES } from "@/lib/email-message-lodge-full-notices";
 import { REVIEW_WAITING_SAMPLES } from "@/lib/email-message-review-waiting";
@@ -16,6 +17,9 @@ import {
   adminSplitSettlementCancelledLeadParagraph,
   issueReportPageTitleLine,
 } from "@/lib/email-message-notes";
+
+/** ALP-1431: a hold cancelled for a full lodge, with $20 of account credit given back. Text, because loading the registry formats nothing. */
+const HOLD_CREDIT_RESTORED = { creditRestoredMessage: lodgeFullCreditRestoredMessage({ creditRestoredCents: 2_000 }, () => "$20.00") };
 
 // #2320 review (LOW-4): per-template overrides of the global sampleValue()
 // fallthrough, for the few tokens whose sample must differ by template because
@@ -65,6 +69,8 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   // #4911 / #5403: each sender's own reason wording, not the bare token name.
   "admin-stripe-dispute": { reason: "fraudulent" },
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
+  "booking-bumped": HOLD_CREDIT_RESTORED,
+  "booking-free-hold-lodge-full": HOLD_CREDIT_RESTORED,
   // #5501: the composed title line, as sendAdminIssueReportAlert writes it.
   "admin-issue-report": { pageTitleLine: issueReportPageTitleLine("Book a Stay") },
   ...EMAIL_WITHHELD_ALERT_SAMPLES,

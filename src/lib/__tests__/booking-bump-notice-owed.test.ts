@@ -191,6 +191,7 @@ describe("deliverBumpNotice, right after the commit", () => {
       2,
       "lodge-1",
       true,
+      "", // no account credit came back
     );
     expect(bumpNoticeIdempotencyKey("b1", BUMPED_AT)).toBe(`b1:${BUMPED_AT.getTime()}`);
     expect(owedTable.rows.size).toBe(0);

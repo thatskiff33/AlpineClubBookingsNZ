@@ -12,9 +12,12 @@ None
 - Mutation checks, each guard taken out once, its tests seen red, then put back, all in `free-hold-settle.realdb.test.ts` on PostgreSQL:
   - beds not asked for: 8 red, among them the first run after a deploy going over its beds; an owner not refused when full: 1 red; someone leaving refused: 1 red
   - a child's night not judged: 2 red; an open review ignored: 2 red; money owed ignored: 3 red; an invoice ignored: 1 red; an organiser's place not left out: 2 red
+  - a booking that came from a booking request not left out: 1 red; one held for a booking request not left out: 1 red
+  - the credit given back not put in the owed email: 2 red
   - credit, with the job using its own card branch: 9 red; credit not given back on a cancel: 1 red
   - that credit key not taken before the promo rows: 1 red, `bed-allocation-lock-topology-contract.test.ts`
   - a stay starting today cancelled: 1 red; a passed stay taken: 1 red; a finished stay judged: 1 red; the job's order reversed: 2 red
   - the officer's "do not email" ignored: 2 red; the reply not read again: 9 red; the two emails not owed: 5 red
   - approval: the old "has a payment row" rule (ALP-1406): 1 red; an invoice ignored: 1 red; a booking waiting for payment left out (ALP-1407): 1 red; a hold left out: 4 red; beds not asked for: 1 red; an officer's held beds not counted: 1 red; a recorded fee ignored: 1 red
 - Independent review of `05bf649a81`, one lens (correctness, invariants, concurrency, money and `INV-SSOT`), code read only: five findings. Fixed: the cancel did not give account credit back (`INV-PAY-019`, older than this change for ordinary holds too); the approval had its own bed rule and could refuse a booking whose beds an officer was holding; a correction to a finished stay could have booked it; the reason given for the new module was wrong. Rejected: that correcting a name on a stuck hold is refused in a full lodge. A hold reaches this step only with members on it, and the edit already refuses to change a member guest's name.
+- Second independent review, of `0f6858c60d` (beds, money, locks): ready, with three low points, all fixed. One case compared two counts of emails while a removal's email was still being sent, so it could fail on timing; it now waits for that email. The two cancel emails did not say that account credit went back; now they do, from the amount the cancel recorded. Nothing tested that a booking request's hold is left out; two cases do now.

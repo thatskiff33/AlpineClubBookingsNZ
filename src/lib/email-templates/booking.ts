@@ -344,7 +344,7 @@ export function bookingBumpedTemplate(
   // silently mail a login-less contact a members-only link (#2430 review).
   recipientCanBookOnline: boolean,
   calendarNote = "", // #5249: `calendarRemovalNote`; appended, so "" renders as before
-  creditRestoredMessage = "", // ALP-1431: as the calendar note; the sentence about account credit given back
+  creditRestoredMessage = "", // ALP-1431: as the calendar note: the sentence about account credit given back
 ): string {
   const rebook = bookingBumpedRebookAction(recipientCanBookOnline);
   return layout(`

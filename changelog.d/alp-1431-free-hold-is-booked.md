@@ -7,8 +7,9 @@
   If a child would have a night with no adult, it waits in **Approvals** first. No card is charged.
 
   The hold job confirms bookings already stuck this way, oldest first. If the lodge is full it cancels the
-  booking, gives back any account credit used on it, and emails the member and the officers. It leaves alone
-  one that still owes money, is waiting for an officer, or has reached its check-in day without room.
+  booking, gives back any account credit used on it, and emails the member and the officers. That email, and the
+  one sent when a booking on hold loses its place, say how much credit went back. The job leaves alone a booking
+  that still owes money, is waiting for an officer, or has reached its check-in day without room.
 
   Approving a booking that owes nothing now also confirms it when a card payment was started but never finished,
   and when it was waiting for payment or on hold rather than parked for review. If the lodge has no bed for it,
