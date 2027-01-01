@@ -474,7 +474,7 @@ describe("what a hand-made refund's failure leaves each closed card refund short
 describe("the order one delivery's failures are decided in", () => {
   it("MUTATION: the app's own, then those made by hand, then those an officer named a debt for, and alike ones by refund id", async () => {
     const tx = { payment: { findUnique: async () => ({ bookingId: "b-1" }) }, cardRefundDashboardAnswer: { findMany: async () => [...answer({ stripeRefundId: "re_1" }), ...answer({ stripeRefundId: "re_0" })], create: vi.fn(), updateMany: vi.fn() } };
-    const seen = (ids: string[]) => ids.map((id) => ({ refund: { id, metadata: id.startsWith("re_app") ? { bookingId: "b-1" } : {} } }));
+    const seen = (ids: string[]) => ids.map((id) => ({ refund: { id, metadata: (id.startsWith("re_app") ? { bookingId: "b-1" } : {}) as Record<string, string> } }));
     for (const ids of [["re_1", "re_h2", "re_app", "re_h1", "re_0"], ["re_0", "re_h1", "re_h2", "re_1", "re_app"]]) {
       expect((await inDecisionOrder(tx as never, "pay-1", seen(ids))).map(({ refund }) => refund.id)).toEqual(["re_app", "re_h1", "re_h2", "re_0", "re_1"]);
     }

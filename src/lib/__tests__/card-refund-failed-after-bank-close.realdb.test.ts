@@ -168,6 +168,8 @@ async function raised(paid: Paid) {
   }));
 }
 const raisedOwes = async (paid: Paid) => (await raised(paid)).map((each) => each.owes);
+/** All each of them owes. */
+const raisedCents = async (paid: Paid) => (await raised(paid)).map(({ row }) => [row.idempotencyKey.split("_").at(-1), row.amountCents]);
 const raisedFor = (refund: Stripe.Refund) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refund.id) } });
 
 /** The runner reaches R and stops it for an officer: X may have been meant for it. */
@@ -681,7 +683,7 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
   describe("and what is left is on no list", () => {
     /** The row has run out of tries, held on nothing. */
     const stops = ({ id }: Row) => db.paymentRecoveryOperation.update({ where: { id }, data: { status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, processingStartedAt: null, lastError: "Request timed out" } });
-    const keptByClub = async (paid: Paid) => (await db.manualRefundTask.findMany({ where: { paymentId: paid.paymentId } })).reduce((cents, task) => cents + (task.raisedAmountCents ?? task.amountCents) - task.amountCents, 0);
+    const keptByClub = async (paid: Paid) => (await db.manualRefundTask.findMany({ where: { paymentId: paid.paymentId } })).reduce((cents, { amountCents, raisedAmountCents }) => cents + (raisedAmountCents ?? 0) - (amountCents ?? 0), 0);
 
     /** The app pays D1's $80.00. H, $50.00 by hand, is recorded for D1, so Stuck States warns that it may have paid part of D0's $80.00. */
     async function warnedOnD0() {
@@ -790,7 +792,7 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
         gone += 3_000 * delivery.length;
         await expectSum(paid, provider, { owed: 15_000, stripe: 6_000 - gone, bank: 8_000, listed: 1_000 + gone });
       }
-      expect((await raisedOwes(paid)).map(([refund, ...slices]) => [refund, slices.reduce((cents, slice) => cents + Number(slice[0]), 0)])).toEqual([["H0", 3_000], ["H2", 3_000]]);
+      expect(await raisedCents(paid)).toEqual([["H0", 3_000], ["H2", 3_000]]);
     });
 
     it.each([
@@ -890,7 +892,7 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
         await paidByBank(paid, rows.D1!, 1_000);
         await fail(paid, provider, [h0], { minute: 10 });
         // All $70.00 the bank did not pay is on the row. The payment holds only $60.00 of it while H1, which was goodwill, stands.
-        expect((await raisedOwes(paid)).map(([refund, ...slices]) => [refund, slices.reduce((cents, slice) => cents + Number(slice[0]), 0)])).toEqual([["H0", 7_000]]);
+        expect(await raisedCents(paid)).toEqual([["H0", 7_000]]);
         await expectSum(paid, provider, { owed: 59_000, over: 2_000, stripe: 54_000, bank: 1_000, listed: 6_000 });
         await fail(paid, provider, [h1], { minute: 11 });
         await expectSum(paid, provider, { owed: 59_000, stripe: 51_000, bank: 1_000, listed: 7_000 });
