@@ -79,9 +79,16 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       if (!invoice) throw new Error(`The fake Xero holds no invoice ${invoiceId}`);
       return { body: { invoices: [invoice] } };
     },
-    createPayment: async (_tenant: string, body: { amount?: number }) => {
+    // The payment is then on its invoice, as in Xero: a Retry reads it back before it links it (ALP-1312).
+    createPayment: async (_tenant: string, body: { amount?: number; reference?: string; invoice?: { invoiceID?: string } }) => {
       const paymentID = `${prefix}xero-payment-${++documents}`;
-      paid.push({ operation: "createPayment", cents: Math.round((body.amount ?? 0) * 100), paymentID });
+      const amount = body.amount ?? 0;
+      paid.push({ operation: "createPayment", cents: Math.round(amount * 100), paymentID });
+      const invoice = invoices.get(body.invoice?.invoiceID ?? "");
+      if (invoice) {
+        const payments = [...((invoice.payments as unknown[] | undefined) ?? []), { paymentID, amount, reference: body.reference, status: "AUTHORISED" }];
+        invoices.set(invoice.invoiceID as string, { ...invoice, payments });
+      }
       return { body: { payments: [{ paymentID }] } };
     },
     createPayments: async (_tenant: string, body: { payments?: Array<{ amount?: number }> }) => {
