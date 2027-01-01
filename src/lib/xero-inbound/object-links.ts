@@ -59,6 +59,9 @@ export const PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY = "overpaymentOrPrepaymentAllo
 export const SUPPLEMENTARY_INVOICE_PAYMENT_ROLE = "SUPPLEMENTARY_INVOICE_PAYMENT";
 export const SUBSCRIPTION_PAYMENT_ROLE = "SUBSCRIPTION_PAYMENT";
 export const REFUND_PAYMENT_ROLE = "REFUND_PAYMENT";
+/** ALP-1394: a joining fee's own links, on its `MemberJoiningFeeCharge` row. The member's `ENTRANCE_FEE_INVOICE` link, which a merge turns off, carries no payment. */
+export const JOINING_FEE_INVOICE_ROLE = "JOINING_FEE_INVOICE";
+export const JOINING_FEE_PAYMENT_ROLE = "JOINING_FEE_PAYMENT";
 
 /**
  * #4531 (`INV-SSOT`): an invoice link's role -> the role of a payment on that
@@ -70,6 +73,7 @@ export const INVOICE_LINK_PAYMENT_ROLES = {
   PRIMARY_INVOICE: INVOICE_PAYMENT_ROLE,
   SUPPLEMENTARY_INVOICE: SUPPLEMENTARY_INVOICE_PAYMENT_ROLE,
   SUBSCRIPTION_INVOICE: SUBSCRIPTION_PAYMENT_ROLE,
+  [JOINING_FEE_INVOICE_ROLE]: JOINING_FEE_PAYMENT_ROLE,
 } as const;
 
 export function getDerivedInboundPaymentRole(link: Pick<ResolvedXeroObjectLink, "xeroObjectType" | "role">) {
@@ -94,7 +98,7 @@ export const BOOKING_INVOICE_PAYMENT_ROLES = [
 
 /**
  * #4531: the roles `getDerivedInboundPaymentRole` gives a payment on an
- * invoice's own links (primary, supplementary, subscription) - every payment
+ * invoice's own links (primary, supplementary, subscription, joining fee) - every payment
  * link the inbound invoice reconcile writes. Only these are a deleted-payment
  * candidate on an invoice read; a refund payment naming the invoice sits on its
  * credit note, never in the invoice's `Payments`.

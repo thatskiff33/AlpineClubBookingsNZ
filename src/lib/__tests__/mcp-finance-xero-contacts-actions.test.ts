@@ -35,7 +35,7 @@ const h = vi.hoisted(() => ({
   createXeroContactForMember: vi.fn(),
   findPotentialXeroContactsForMember: vi.fn(),
   findDuplicateContacts: vi.fn(),
-  enqueueXeroEntranceFeeInvoiceOperation: vi.fn(),
+  chargeJoiningFeeLater: vi.fn(),
   enqueueXeroBookingInvoiceOperation: vi.fn(),
   processQueuedXeroOutboxOperations: vi.fn(),
   deactivateXeroObjectLinks: vi.fn(),
@@ -87,8 +87,8 @@ vi.mock("@/lib/xero-duplicate-contacts", () => ({
   findPotentialXeroContactsForMember: h.findPotentialXeroContactsForMember,
   findDuplicateContacts: h.findDuplicateContacts,
 }));
+vi.mock("@/lib/joining-fee-later-charge", () => ({ joiningFeeLaterRefusal: async () => null, chargeJoiningFeeLater: h.chargeJoiningFeeLater }));
 vi.mock("@/lib/xero-operation-outbox", () => ({
-  enqueueXeroEntranceFeeInvoiceOperation: h.enqueueXeroEntranceFeeInvoiceOperation,
   enqueueXeroBookingInvoiceOperation: h.enqueueXeroBookingInvoiceOperation,
   processQueuedXeroOutboxOperations: h.processQueuedXeroOutboxOperations,
 }));
@@ -292,7 +292,7 @@ describe("create_xero_contact_for_member", () => {
     h.createXeroContactForMember.mockResolvedValue("xero-contact-uuid-9");
     h.flushMemberSubscriptionHistory.mockResolvedValue({ deletedCount: 0, seasonYears: [] });
     h.syncMemberSubscriptionHistoryForLinkedContact.mockResolvedValue({ errors: ["2026"], seasonYears: [2026] });
-    h.enqueueXeroEntranceFeeInvoiceOperation.mockResolvedValue({ queueOperationId: "op-1", message: "Joining fee invoice queued" });
+    h.chargeJoiningFeeLater.mockResolvedValue({ queueOperationId: "op-1", message: "Joining fee invoice queued" });
 
     const { connection, browser } = await expectActionContract({
       actionId: "create_xero_contact_for_member",
@@ -311,7 +311,7 @@ describe("create_xero_contact_for_member", () => {
       xeroLink: expect.stringContaining("xero-contact-uuid-9"),
     });
     // The amount the app sent in cents is the invoice's amount.
-    expect(h.enqueueXeroEntranceFeeInvoiceOperation).toHaveBeenCalledWith(
+    expect(h.chargeJoiningFeeLater).toHaveBeenCalledWith(
       "member-7",
       expect.objectContaining({ amountCents: 15_000, createdByMemberId: "treasurer-1" }),
     );

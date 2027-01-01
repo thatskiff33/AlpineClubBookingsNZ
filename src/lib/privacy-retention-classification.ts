@@ -29,6 +29,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   MembershipSubscriptionChargeComponent: "personal",
   MembershipSubscriptionChargeCoverage: "personal",
   MemberSubscriptionAgeUpAdjustment: "personal",
+  MemberJoiningFeeCharge: "personal",
   FamilyGroupSeasonInvoiceMarker: "personal",
   MembershipBillingException: "personal",
   MembershipSubscriptionBillingSettings: "personal",

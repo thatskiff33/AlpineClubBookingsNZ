@@ -148,6 +148,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts": 19,
   "src/lib/__tests__/ib-unlinked-guest-add-ask.realdb.test.ts": 5,
   "src/lib/__tests__/issue-report-nul.realdb.test.ts": 2,
+  "src/lib/__tests__/joining-fee-ledger.realdb.test.ts": 15,
   "src/lib/__tests__/kept-change-capture-record.realdb.test.ts": 9,
   "src/lib/__tests__/kept-settle-failed-card-refund.realdb.test.ts": 5,
   "src/lib/__tests__/kept-settle-queued-cancel.realdb.test.ts": 31,

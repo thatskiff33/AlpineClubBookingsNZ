@@ -75,6 +75,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   PartnerInviteToken: SECRET,
   MemberSubscription: "subscriptions",
   MembershipSubscriptionCharge: SHARED,
+  MemberJoiningFeeCharge: "additionalRecords.MemberJoiningFeeCharge",
   MembershipSubscriptionChargeComponent: SHARED,
   MembershipSubscriptionChargeCoverage: "additionalRecords.MembershipSubscriptionChargeCoverage",
   MemberSubscriptionAgeUpAdjustment: "additionalRecords.MemberSubscriptionAgeUpAdjustment",

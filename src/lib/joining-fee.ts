@@ -36,6 +36,10 @@ type JoiningFeeStore = Prisma.TransactionClient | typeof prisma;
 export const JOINING_FEE_EXEMPT_MESSAGE =
   "Organisations and schools (N/A age tier) are exempt from joining fees.";
 
+/** A member recorded as exempt (ALP-1394) who would not be exempt now: the record stands (`INV-MONEY-063`). */
+export const JOINING_FEE_RECORDED_EXEMPT_MESSAGE =
+  "This member was recorded as exempt from the joining fee when it was decided, so no joining fee is charged.";
+
 const FAMILY_MEMBERSHIP_TYPE_KEY = "FAMILY";
 
 /**

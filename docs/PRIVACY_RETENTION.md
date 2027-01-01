@@ -218,6 +218,7 @@ kinds stay as they were either way:
 | `PartnerInviteToken` | Invitation recipient, inviter and family link | Until expired / confirmed under existing invitation cleanup | Delete through existing invitation cleanup |
 | `MemberSubscription` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionCharge` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `MemberJoiningFeeCharge` | The joining fee a member was charged, or their exemption, and its live Xero invoice | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeComponent` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeCoverage` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MemberSubscriptionAgeUpAdjustment` | Member billing: a mid-season age-up's part-season top-up or credit (#5190) | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
