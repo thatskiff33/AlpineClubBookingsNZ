@@ -63,23 +63,12 @@ export async function waitlistRemovedGuestCount(
   }, 0);
 }
 
-/**
- * One offer pass's minimum-stay question. Each lodge's setting is read once, on
- * the pass's own connection, for the lodge being offered. Answers the basis to
- * stamp on the offer, or null when the nights left are too few to offer there.
- * Only a shortened stay is checked here. The accept checks every stay.
- */
 export function minimumStayForOfferPass(tx: Prisma.TransactionClient) {
   const settings = new Map<string, WaitlistMinimumStayBasis>();
-  return async (stay: StayRange, lodgeId: string): Promise<WaitlistMinimumStayBasis | null> => {
+  return async (lodgeId: string): Promise<WaitlistMinimumStayBasis> => {
     const basis = settings.get(lodgeId) ?? (await readWaitlistMinimumStayBasis(tx, lodgeId));
     settings.set(lodgeId, basis);
-    if (basis === WaitlistMinimumStayBasis.NIGHTS_ASKED_FOR || stay.requestedCheckIn === null) {
-      return basis;
-    }
-    const { validateMinimumStay } = await import("@/lib/booking-policies");
-    const { valid } = await validateMinimumStay(stay.checkIn, stay.checkOut, lodgeId, tx);
-    return valid ? basis : null;
+    return basis;
   };
 }
 
@@ -88,12 +77,8 @@ const NIGHTS_LEFT_TOO_FEW_ERROR =
   "A night of your stay has passed, and the nights left are fewer than the lodge's " +
   "minimum stay, so this offer can no longer be confirmed. You've been returned to the waitlist.";
 
-/**
- * The accept's minimum-stay check (#2363), run BEFORE its transaction opens. It
- * counts the nights the offer's own stamp says, never the live setting; an offer
- * from before the stamp existed counts the nights asked for. Null when it passes.
- */
 export async function offerMinimumStayRefusal(args: {
+  violations: import("@/lib/booking-policies").MinimumStayViolation[];
   bookingId: string;
   offer: { waitlistOfferMinimumStayBasis: WaitlistMinimumStayBasis | null };
   stay: StayRange;
@@ -101,23 +86,16 @@ export async function offerMinimumStayRefusal(args: {
   /** What the member is told when it is the rule that no longer allows the stay. */
   ruleError: string;
   logMessage: string;
-}): Promise<{ success: false; error: string; code: "MINIMUM_STAY_VIOLATION" } | null> {
+}): Promise<{ success: false; error: string; code: "MINIMUM_STAY_VIOLATION" }> {
   const { bookingId, stay, lodgeId } = args;
-  const { validateMinimumStay } = await import("@/lib/booking-policies");
   const { aggregatePolicyExceptionViolations } = await import("@/lib/booking-policy-exceptions");
   const countsNightsLeft =
     args.offer.waitlistOfferMinimumStayBasis === WaitlistMinimumStayBasis.NIGHTS_LEFT;
-  const checked = await validateMinimumStay(
-    countsNightsLeft ? stay.checkIn : (stay.requestedCheckIn ?? stay.checkIn),
-    stay.checkOut,
-    lodgeId,
-  );
-  if (checked.valid) return null;
   logger.warn(
     {
       bookingId,
       offerLodgeId: lodgeId,
-      violations: aggregatePolicyExceptionViolations(checked.violations).violations.map((violation) => ({
+      violations: aggregatePolicyExceptionViolations(args.violations).violations.map((violation) => ({
         policyId: violation.policyId,
         policyVersion: violation.policyVersion,
       })),

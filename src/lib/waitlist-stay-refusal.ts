@@ -1,3 +1,5 @@
+import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
+import { validateMinimumStay } from "@/lib/booking-policies";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { GuestWithConsent } from "@/lib/member-guest-consent";
 import { guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
@@ -7,20 +9,17 @@ import {
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
 
-/**
- * #2543's paid-up-adult rule for a party booked afresh at another lodge: the
- * offer pass asks it before offering, and the accept again, so a member is never
- * sent an offer this rule already refuses. Judged on the consent the NEW booking
- * will hold (`INV-GUEST-021`): a member who is about to be asked again is not yet
- * the party's paid-up adult.
- */
-export async function evaluateOtherLodgePricing(
-  db: Parameters<typeof evaluateNonMemberPricingRequirements>[0],
+export async function waitlistStayRefusal(
+  db: Prisma.TransactionClient,
   input: {
+    cross: boolean;
+    createdById: string | null;
+    basis: WaitlistMinimumStayBasis | null;
     mode: SubscriptionLockoutMode;
     lodgeId: string;
     yearEndMonth: number;
     stay: {
+      requestedCheckIn: Date | null;
       checkIn: Date;
       checkOut: Date;
       guests: ReadonlyArray<Parameters<typeof toSubscriptionLockoutParticipants>[0][number] & GuestWithConsent>;
@@ -30,7 +29,14 @@ export async function evaluateOtherLodgePricing(
   },
 ) {
   const { stay, yearEndMonth } = input;
-  return evaluateNonMemberPricingRequirements(db, {
+  if (input.cross || !input.createdById) {
+    const start = input.basis === WaitlistMinimumStayBasis.NIGHTS_LEFT
+      ? stay.checkIn : (stay.requestedCheckIn ?? stay.checkIn);
+    const checked = await validateMinimumStay(start, stay.checkOut, input.lodgeId, db);
+    if (!checked.valid) return { kind: "MINIMUM_STAY" as const, violations: checked.violations };
+  }
+  const guests = input.cross ? guestsAtAnotherLodge(stay.guests, input.memberGuestPolicy) : stay.guests;
+  const pricing = await evaluateNonMemberPricingRequirements(db, {
     mode: input.mode,
     lodgeId: input.lodgeId,
     seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
@@ -39,6 +45,8 @@ export async function evaluateOtherLodgePricing(
     // Owner decision, 3 Aug 2026: the requirement follows the unfinancial
     // member, not only their bed, so the entry's owner is judged too.
     bookingOwnerMemberId: input.ownerMemberId,
-    participants: toSubscriptionLockoutParticipants(guestsAtAnotherLodge(stay.guests, input.memberGuestPolicy)),
+    participants: toSubscriptionLockoutParticipants(guests),
   });
+  if (pricing?.violation) return { kind: "PAID_UP_ADULT" as const, violation: pricing.violation };
+  return { kind: "OK" as const, memberRateNotice: pricing?.memberRateNotice ?? null };
 }

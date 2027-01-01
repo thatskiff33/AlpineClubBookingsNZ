@@ -14,7 +14,7 @@ import {
   confirmCrossLodgeWaitlistOffer,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
-import { evaluateOtherLodgePricing } from "@/lib/waitlist-other-lodge-pricing";
+import { waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   compareWaitlistJoinOrder,
@@ -81,15 +81,12 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
-import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import {
   buildPaidUpAdultRefusalBody,
-  evaluateNonMemberPricingRequirements,
-  toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
 import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscription-lockout-pricing";
 import { formatAdultMemberHostingWaitlistRefusal } from "@/lib/policies/adult-member-hosting";
@@ -219,8 +216,13 @@ export async function processWaitlistForDates(
           tx
         );
         if (!available) continue;
-        const minimumStayBasis = await minimumStayBasisFor(stay, offerLodgeId);
-        if (!minimumStayBasis) continue;
+        const minimumStayBasis = await minimumStayBasisFor(offerLodgeId);
+        const decision = await waitlistStayRefusal(tx, {
+          mode: subscriptionLockoutMode, lodgeId: offerLodgeId, yearEndMonth, stay,
+          ownerMemberId: bookingOwner(candidate).memberId, memberGuestPolicy,
+          basis: minimumStayBasis, cross, createdById: candidate.createdById,
+        });
+        if (decision.kind !== "OK") continue;
 
         let offeredLodgeId: string | null = null;
         let offeredLodgeName: string | null = null;
@@ -251,17 +253,6 @@ export async function processWaitlistForDates(
             yearEndMonth,
           );
           if (!quote.offerable || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) continue;
-          // Not offered where the accept would refuse it for want of a paid-up
-          // adult: that puts the entry back here, to be offered and refused again.
-          const pricing = await evaluateOtherLodgePricing(tx, {
-            mode: subscriptionLockoutMode,
-            lodgeId: offerLodgeId,
-            yearEndMonth,
-            stay,
-            ownerMemberId: bookingOwner(candidate).memberId,
-            memberGuestPolicy,
-          });
-          if (pricing?.violation) continue;
           if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay, format))) continue;
           const offeredLodge = await tx.lodge.findUnique({
             where: { id: offerLodgeId },
@@ -579,6 +570,7 @@ export async function confirmWaitlistOffer(
     where: { id: bookingId },
     select: {
       waitlistOfferedLodgeId: true,
+      createdById: true,
       memberId: true,
       status: true,
       lodgeId: true,
@@ -631,15 +623,21 @@ export async function confirmWaitlistOffer(
     // The nights left, as the transaction will find them (`INV-CAP-044`).
     const stay = waitlistStayLeft({ ...offerKind, guests: offerGuests }, clubTodayAsStoredDate(clubZone));
     if (!stay) return { ...WAITLIST_STAY_FINISHED_REFUSAL };
-    const minimumStayRefusal = await offerMinimumStayRefusal({
-      bookingId,
-      offer: offerKind,
-      stay,
-      lodgeId: offerLodgeId,
-      ruleError: WAITLIST_MINIMUM_STAY_ERROR,
-      logMessage: "Waitlist confirm refused: minimum-stay policy no longer satisfied",
+    const decision = await waitlistStayRefusal(prisma, {
+      mode: subscriptionLockoutMode, lodgeId: offerLodgeId, yearEndMonth, stay,
+      ownerMemberId: bookingOwner(offerKind).memberId, memberGuestPolicy,
+      basis: offerKind.waitlistOfferMinimumStayBasis, cross: false, createdById: offerKind.createdById,
     });
-    if (minimumStayRefusal) {
+    if (decision.kind === "MINIMUM_STAY") {
+      const minimumStayRefusal = await offerMinimumStayRefusal({
+        violations: decision.violations,
+        bookingId,
+        offer: offerKind,
+        stay,
+        lodgeId: offerLodgeId,
+        ruleError: WAITLIST_MINIMUM_STAY_ERROR,
+        logMessage: "Waitlist confirm refused: minimum-stay policy no longer satisfied",
+      });
       // Fail closed WITHOUT consuming the offer: put the entry back on the
       // waitlist exactly as the capacity-lost branch below does, so the member
       // keeps their place and the next sweep can re-offer these nights (or the
@@ -655,33 +653,7 @@ export async function confirmWaitlistOffer(
       );
       return minimumStayRefusal;
     }
-    // #2543 — the paid-up-adult requirement, on the sixth money path.
-    //
-    // The sweep above rewrites this stored booking's money at current rates and
-    // inherits the unpaid-subscription reprice, but neither of the two things that
-    // make that reprice FAIR to the member reached this path: the explanation, and
-    // the refusal when no paid-up adult member is on the booking. So a party the
-    // create path would have refused with a 409 and an override door could be
-    // confirmed here and charged non-member rates instead — the reprice was
-    // universal, the safeguards were wired to five hand-picked routes.
-    //
-    // Same shape as the minimum-stay check above, deliberately: evaluated OUTSIDE
-    // the transaction (which holds the per-lodge capacity lock), and it fails
-    // closed WITHOUT consuming the offer, so the member keeps their place and can
-    // fix the party or ask a Booking Officer instead of the offer being burnt.
-    const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
-      mode: subscriptionLockoutMode,
-      lodgeId: offerLodgeId,
-      seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
-      checkIn: stay.checkIn,
-      checkOut: stay.checkOut,
-      // Owner decision, 3 Aug 2026. The guard above has already established that
-      // this offer belongs to `memberId`, so the booking's owner is the member
-      // confirming it.
-      bookingOwnerMemberId: bookingOwner(offerKind).memberId,
-      participants: toSubscriptionLockoutParticipants(stay.guests),
-    });
-    if (nonMemberPricing?.violation) {
+    if (decision.kind === "PAID_UP_ADULT") {
       logger.warn(
         { bookingId, offerLodgeId },
         "Waitlist confirm refused: no paid-up adult member on the booking (#2543)",
@@ -703,11 +675,11 @@ export async function confirmWaitlistOffer(
         error: formatMissingPaidUpAdultWaitlistRefusal(),
         code: "PAID_UP_ADULT_MEMBER_REQUIRED",
         paidUpAdultRefusal: buildPaidUpAdultRefusalBody(
-          nonMemberPricing.violation,
+          decision.violation,
         ),
       };
     }
-    subscriptionMemberRateNotice = nonMemberPricing?.memberRateNotice ?? null;
+    subscriptionMemberRateNotice = decision.memberRateNotice;
 
     minimumStayCheckedOffer = true;
   }

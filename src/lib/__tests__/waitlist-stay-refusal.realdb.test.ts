@@ -1,0 +1,322 @@
+import { CLUB_FORMAT_TEST as FORMAT } from "./support/club-format-fixture";
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { Role, type PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { raceSession } from "./support/race-session-double";
+
+const lockout = vi.hoisted(() => ({ mode: null as string | null }));
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+vi.mock("@/lib/stripe", async (o) => (await import("./support/stripe-race-double")).stripeRaceDouble(await o()));
+vi.mock("@/lib/public-content-revalidation", async (o) => ({
+  ...((await o()) as object),
+  revalidatePublicPageContent: vi.fn(),
+}));
+vi.mock("@/lib/environment-delivery-policy", async (o) => ({
+  ...((await o()) as object),
+  resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
+}));
+vi.mock("@/lib/email/internal", async (o) => ({
+  ...((await o()) as object),
+  getEmailTransporter: vi.fn(async () => ({
+    transporter: { sendMail: async () => ({ messageId: "x" }) },
+    modeLabel: "fake",
+  })),
+}));
+vi.mock("@/lib/member-subscription-eligibility", async (o) => {
+  const actual = (await o()) as typeof import("@/lib/member-subscription-eligibility");
+  return {
+    ...actual,
+    resolveSubscriptionLockoutMode: async () => lockout.mode ?? actual.resolveSubscriptionLockoutMode(),
+    peekSubscriptionLockoutMode: async () => lockout.mode ?? actual.peekSubscriptionLockoutMode(),
+  };
+});
+
+const URL_ = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const P = "s1327";
+const [A, B, OFF, SAM, PAT, FRED, GUS] = ["a", "b", "off", "sam", "pat", "fred", "gus"].map((x) => P + x) as [
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+];
+const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+let prisma: PrismaClient;
+let create: typeof import("@/app/api/bookings/route");
+let cancel: typeof import("@/app/api/bookings/[id]/cancel/route");
+let confirm: typeof import("@/app/api/bookings/[id]/waitlist-confirm/route");
+let waitlist: typeof import("@/lib/waitlist");
+let role: { restore(): void };
+
+const FULL = {
+  gender: "OTHER",
+  phoneCountryCode: "64",
+  phoneAreaCode: "27",
+  phoneNumber: "4224115",
+  streetAddressLine1: "1 Road",
+  streetCity: "Town",
+  streetRegion: "Region",
+  streetPostalCode: "1234",
+  streetCountry: "NZ",
+  postalAddressLine1: "1 Road",
+  postalCity: "Town",
+  postalRegion: "Region",
+  postalPostalCode: "1234",
+  postalCountry: "NZ",
+  detailsConfirmedAt: new Date("2026-06-01"),
+  onboardingConfirmedAt: new Date("2026-06-01"),
+} as const;
+const as = (id: string) => {
+  raceSession.current = {
+    user:
+      id === OFF
+        ? { id, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] }
+        : { id, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true },
+  };
+};
+const req = (body: unknown) =>
+  new NextRequest("http://localhost/api", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": `2001:db8:${randomUUID().slice(9, 23).replaceAll("-", ":")}::1`,
+    },
+    body: JSON.stringify(body),
+  });
+const ans = async (r: Response) => ({ http: r.status, body: await r.json() });
+const guest = (memberId: string, three = false) => ({
+  firstName: memberId.slice(5),
+  lastName: "Test",
+  ageTier: "ADULT",
+  isMember: true,
+  memberId,
+  stayStart: "2026-09-01",
+  stayEnd: three ? "2026-09-04" : "2026-09-03",
+  nights: ["2026-09-01", "2026-09-02", ...(three ? ["2026-09-03"] : [])],
+});
+const join = async (who: string, lodgeId: string, extra: object = {}, by = who) => {
+  as(by);
+  const r = await ans(
+    await create.POST(
+      req({
+        checkIn: "2026-09-01",
+        checkOut: "2026-09-03",
+        lodgeId,
+        guests: [guest(who, "checkOut" in extra)],
+        ...extra,
+      }),
+    ),
+  );
+  expect(r.http, JSON.stringify(r.body)).toBe(201);
+  return { ...r, id: (r.body.booking?.id ?? r.body.id) as string };
+};
+const cancelIt = async (who: string, id: string) => {
+  as(who);
+  return ans(await cancel.POST(req({ refundMethod: "card" }), { params: Promise.resolve({ id }) }));
+};
+const accept = async (who: string, id: string) => {
+  as(who);
+  return ans(await confirm.POST(req({ checkIn: "2026-09-01" }), { params: Promise.resolve({ id }) }));
+};
+const cap = (id: string, capacity: number) =>
+  prisma.lodgeSettings.upsert({ where: { id }, create: { id, lodgeId: id, capacity }, update: { capacity } });
+const minStay = (lodgeId: string) =>
+  prisma.minimumStayPolicy.create({
+    data: {
+      name: "Three nights",
+      startDate: day("2026-08-01"),
+      endDate: day("2026-10-31"),
+      triggerDays: [0, 1, 2, 3, 4, 5, 6],
+      minimumNights: 3,
+      active: true,
+      lodgeId,
+    },
+  });
+const pass = (lodgeId: string) =>
+  waitlist.processWaitlistForDates({ checkIn: day("2026-09-01"), checkOut: day("2026-09-03"), lodgeId }, FORMAT);
+
+/** As the card payment webhook leaves it: a paid booking holds its bed. */
+const paid = (id: string) => prisma.booking.update({ where: { id }, data: { status: "PAID" } });
+const fill = async () => {
+  const g = await join(GUS, A);
+  expect(g.http).toBe(201);
+  await paid(g.id);
+};
+
+async function clean() {
+  const mine = { startsWith: P };
+  const id = {
+    in: (await prisma.booking.findMany({ where: { lodgeId: mine }, select: { id: true } })).map((b) => b.id),
+  };
+  const { releaseBookingFinancialHistoryForTeardown } = await import("./support/booking-financial-history-teardown");
+  await releaseBookingFinancialHistoryForTeardown(prisma, id.in);
+  await prisma.auditLog.deleteMany({
+    where: { OR: [{ targetId: id }, { memberId: mine }, { subjectMemberId: mine }, { actorMemberId: mine }] },
+  });
+  await prisma.owedNotice.deleteMany({ where: { subjectId: id } });
+  await prisma.emailLog.deleteMany({ where: { to: mine } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId: id } });
+  await prisma.bedAllocation.deleteMany({ where: { bookingId: id } });
+  await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId: mine } });
+  await prisma.bookingCreateRequest.deleteMany({ where: { bookingId: id } });
+  await prisma.memberCredit.deleteMany({ where: { memberId: mine } });
+  await prisma.payment.deleteMany({ where: { bookingId: id } });
+  await prisma.bookingGuest.deleteMany({ where: { bookingId: id } });
+  await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: id } });
+  await prisma.booking.deleteMany({ where: { id } });
+  await prisma.minimumStayPolicy.deleteMany({ where: { lodgeId: mine } });
+  await prisma.waitlistMinimumStayPolicy.deleteMany({ where: { lodgeId: mine } });
+  await prisma.memberSubscription.deleteMany({ where: { memberId: mine } });
+}
+
+describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay refusals", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(URL_, "waitlist stay refusals");
+    process.env.DATABASE_URL = URL_;
+    role = (await import("./helpers/environment-role")).declareEnvironmentRoleForSuite("non-production");
+    ({ prisma } = await import("@/lib/prisma"));
+
+    create = await import("@/app/api/bookings/route");
+    cancel = await import("@/app/api/bookings/[id]/cancel/route");
+    confirm = await import("@/app/api/bookings/[id]/waitlist-confirm/route");
+    waitlist = await import("@/lib/waitlist");
+    for (const id of [OFF, SAM, PAT, FRED, GUS]) {
+      await prisma.member.upsert({
+        where: { id },
+        create: {
+          id,
+          email: `${id}@example.invalid`,
+          passwordHash: "x",
+          firstName: id.slice(5),
+          lastName: "Test",
+          ageTier: "ADULT",
+          role: id === OFF ? Role.ADMIN : Role.USER,
+          canLogin: true,
+          dateOfBirth: day("1980-01-01"),
+          emailVerified: true,
+          ...FULL,
+        },
+        update: FULL,
+      });
+      await prisma.member.update({ where: { id }, data: { detailsConfirmedByMemberId: id } });
+      await prisma.memberAccessRole.createMany({
+        data: [{ memberId: id, role: id === OFF ? "ADMIN" : "USER" }],
+        skipDuplicates: true,
+      });
+    }
+    const types = await prisma.membershipType.findMany({ select: { id: true } });
+    for (const id of [A, B]) {
+      await prisma.lodge.upsert({
+        where: { id },
+        create: { id, name: id, slug: id, active: true },
+        update: { active: true },
+      });
+      await prisma.season.deleteMany({ where: { lodgeId: id } });
+      await prisma.season.create({
+        data: {
+          lodgeId: id,
+          name: "W",
+          type: "WINTER",
+          startDate: day("2026-06-01"),
+          endDate: day("2026-10-31"),
+          active: true,
+          membershipTypeRates: {
+            create: types.map((t) => ({ membershipTypeId: t.id, ageTier: null, pricePerNightCents: 5000 })),
+          },
+        },
+      });
+    }
+  }, 120_000);
+  beforeEach(async () => {
+    lockout.mode = null;
+    await clean();
+    await cap(A, 1);
+    await cap(B, 1);
+    await fill();
+  });
+  afterAll(async () => {
+    raceSession.current = null;
+    await clean();
+    role?.restore();
+    await prisma.$disconnect();
+  });
+
+  const row = (id: string) => prisma.booking.findUniqueOrThrow({ where: { id } });
+  async function nextInLine() {
+    const pat = await join(PAT, A, { waitlist: true, alternateLodgeIds: [B], checkOut: "2026-09-04" });
+    await prisma.booking.update({ where: { id: pat.id }, data: { createdAt: new Date("2026-07-01T00:01:00Z") } });
+    return pat.id;
+  }
+  it.each(["NIGHTS_ASKED_FOR", "NIGHTS_LEFT"] as const)("offers B to Pat instead of Sam under %s", async (basis) => {
+    await minStay(B);
+    const fred = await join(FRED, B, { checkOut: "2026-09-04" });
+    await paid(fred.id);
+    const sam = await join(SAM, A, { waitlist: true, alternateLodgeIds: [B] });
+    const original = await row(sam.id);
+    const pat = await nextInLine();
+    expect(original.createdAt < (await row(pat)).createdAt).toBe(true);
+    await prisma.waitlistMinimumStayPolicy.create({ data: { lodgeId: B, scopeKey: B, basis } });
+    expect((await cancelIt(FRED, fred.id)).http).toBe(200);
+    await vi.waitFor(async () =>
+      expect([(await row(sam.id)).status, (await row(pat)).status]).toContain("WAITLIST_OFFERED"),
+    );
+    expect(await row(sam.id)).toEqual(original);
+    expect(await row(pat)).toMatchObject({
+      status: "WAITLIST_OFFERED",
+      waitlistOfferedLodgeId: B,
+      waitlistOfferMinimumStayBasis: basis,
+    });
+  });
+  it("skips a new minimum at the original lodge", async () => {
+    const sam = await join(SAM, A, { waitlist: true });
+    const pat = await nextInLine();
+    await minStay(A);
+    await cap(A, 2);
+    await pass(A);
+    expect((await row(sam.id)).status).toBe("WAITLISTED");
+    expect((await row(pat)).status).toBe("WAITLIST_OFFERED");
+  });
+  it("honours an officer's short stay only at the original lodge", async () => {
+    await minStay(A);
+    await minStay(B);
+    const sam = await join(SAM, A, { waitlist: true, alternateLodgeIds: [B], forMemberId: SAM }, OFF);
+    expect((await row(sam.id)).createdById).toBe(OFF);
+    await pass(B);
+    expect((await row(sam.id)).status).toBe("WAITLISTED");
+    await cap(A, 2);
+    await pass(A);
+    expect((await accept(SAM, sam.id)).http).toBe(200);
+  });
+  it.each([A, B])("keeps the original place when the minimum changes before accepting %s", async (lodge) => {
+    const sam = await join(SAM, A, { waitlist: true, alternateLodgeIds: [B] });
+    const { createdAt } = await row(sam.id);
+    if (lodge === A) await cap(A, 2);
+    await pass(lodge);
+    expect((await row(sam.id)).status).toBe("WAITLIST_OFFERED");
+    await minStay(lodge);
+    expect((await accept(SAM, sam.id)).body.code).toBe("MINIMUM_STAY_VIOLATION");
+    expect(await row(sam.id)).toMatchObject({ status: "WAITLISTED", createdAt });
+  });
+  it("does not waive the paid-up adult requirement even for an officer's entry", async () => {
+    const sam = await join(SAM, A, { waitlist: true, forMemberId: SAM }, OFF);
+    const pat = await nextInLine();
+    const { seasonYearOfStoredDate } = await import("@/lib/financial-year");
+    const { refreshFinancialYearConfig } = await import("@/lib/financial-year-server");
+    const seasonYear = seasonYearOfStoredDate(day("2026-09-01"), await refreshFinancialYearConfig());
+    await prisma.memberSubscription.createMany({
+      data: [
+        { memberId: SAM, seasonYear, status: "UNPAID" },
+        { memberId: PAT, seasonYear, status: "PAID" },
+      ],
+    });
+    lockout.mode = "NON_MEMBER_PRICING";
+    await cap(A, 2);
+    await pass(A);
+    expect((await row(sam.id)).status).toBe("WAITLISTED");
+    expect((await row(pat)).status).toBe("WAITLIST_OFFERED");
+  });
+});

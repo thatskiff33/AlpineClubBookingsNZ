@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   isMemberEligibleToBookLodge: vi.fn(),
   getWaitlistCrossLodgeOrder: vi.fn(),
   quoteWaitlistEntryAtLodge: vi.fn(),
-  evaluateOtherLodgePricing: vi.fn(),
+  waitlistStayRefusal: vi.fn(),
   confirmCrossLodgeWaitlistOffer: vi.fn(),
   sendWaitlistOfferEmail: vi.fn().mockResolvedValue(undefined),
   sendWaitlistOfferExpiredEmail: vi.fn().mockResolvedValue(undefined),
@@ -66,7 +66,7 @@ vi.mock("@/lib/waitlist-cross-lodge", () => ({
   quoteWaitlistEntryAtLodge: mocks.quoteWaitlistEntryAtLodge,
   confirmCrossLodgeWaitlistOffer: mocks.confirmCrossLodgeWaitlistOffer,
 }));
-vi.mock("@/lib/waitlist-other-lodge-pricing", () => ({ evaluateOtherLodgePricing: mocks.evaluateOtherLodgePricing }));
+vi.mock("@/lib/waitlist-stay-refusal", () => ({ waitlistStayRefusal: mocks.waitlistStayRefusal }));
 // #5402: the queue-order setting moved to the leaf queue module; the ordering
 // itself stays real.
 vi.mock("@/lib/waitlist-queue", async (importOriginal) => ({
@@ -147,7 +147,7 @@ describe("processWaitlistForDates cross-lodge pass", () => {
       offerable: true,
       finalPriceCents: 34000,
     });
-    mocks.evaluateOtherLodgePricing.mockResolvedValue(null);
+    mocks.waitlistStayRefusal.mockResolvedValue({ kind: "OK" });
     mocks.reconcileBedAllocations.mockResolvedValue(undefined);
     mocks.acquireLodgeCapacityLock.mockResolvedValue(undefined);
     mocks.transaction.mockImplementation(
@@ -211,12 +211,13 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     ]);
     mocks.getWaitlistCrossLodgeOrder.mockResolvedValue("OWN_LODGE_FIRST");
     mocks.checkCapacityForGuestRanges.mockImplementation(async (lodgeId: string) => ({ available: lodgeId === "lodge-b" }));
-    mocks.evaluateOtherLodgePricing.mockResolvedValueOnce({ violation: {} });
+    mocks.waitlistStayRefusal.mockResolvedValueOnce({ kind: "PAID_UP_ADULT", violation: {} });
 
     const { offeredBookingId } = await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
 
     expect(offeredBookingId).toBe("entry-c");
-    expect(mocks.evaluateOtherLodgePricing.mock.calls[0]).toEqual([
+    expect(mocks.waitlistStayRefusal).toHaveBeenCalledTimes(2);
+    expect(mocks.waitlistStayRefusal.mock.calls[0]).toEqual([
       currentTx, expect.objectContaining({ lodgeId: "lodge-b", ownerMemberId: "member-entry-a" }),
     ]);
   });
