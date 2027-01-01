@@ -417,6 +417,19 @@ visitor their own lodge instead: that lodge's key is already held, and only the
 searched lodge's claim is spent. No key, tier,
 order or budget changed. Raced in `waitlist-day-pass.realdb.test.ts`.
 
+**A skipped or returned entry records a receipt, not a lock** (ALP-1447,
+`INV-CAP-047`). As its last write, `processWaitlistForDates` inserts a
+`WaitlistRefusalReceipt` for each entry it skipped for a rule and did not offer
+elsewhere, then an `OwedNotice` for each receipt that was new.
+`revertSameLodgeOfferToWaitlisted` and `returnCrossLodgeOffer` do the same after
+their guarded `WAITLIST_OFFERED -> WAITLISTED` update, and only when it changed the
+row. Both inserts are `ON CONFLICT DO NOTHING`, under the `lock(1)` and lodge keys
+already held, so neither can abort the transaction on a unique key. The receipt's
+foreign keys take a key-share row lock on `Booking` and `Lodge`, which an ordinary
+update does not wait for. No key, tier, order, read or provider call is added, and
+which entry is offered does not change. Sending, and the re-check before it, run
+after the commit with no lock. Raced in `waitlist-refusal-notices.realdb.test.ts`.
+
 #### The waitlist offer window's restart (#5433)
 
 `restartWaitlistOfferWindow` (`waitlist-offer-window-restart.ts`,
@@ -462,7 +475,8 @@ Retiring a replayable `FAILED` offer email once the offer is over
 bodies), and the retry cron claims a row the same way, from `FAILED` to
 `QUEUED`, so of the two only one can win and a lost retirement changes nothing.
 Three writers use it: the retry job itself, after its "still wanted?" check
-(`email/retry-still-wanted.ts`) finds the offer over, the block a complaint
+(`email/retry-still-wanted.ts`) finds the offer over, a waitlist refusal no
+longer true as written (ALP-1447), the block a complaint
 alert reports lifted (#5568), or a silent edit's payment request whose first send failed and that is no longer
 owed as asked (its check reads the booking and, outside any transaction and
 within 30 seconds, Xero; it writes nothing), with no advisory key; a

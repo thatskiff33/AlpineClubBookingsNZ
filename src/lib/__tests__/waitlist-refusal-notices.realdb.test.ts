@@ -268,6 +268,23 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     expect(told().map(({ to }) => to)).toEqual([`${SAM}@example.org`]);
   });
 
+  it("says nothing of their own lodge when the same search offers them another", async () => {
+    await minStay(A);
+    const sam = await waiting({ alternates: [B] });
+    expect((await pass(B)).offeredBookingId).toBe(sam);
+    expect([await receipts(), told()]).toEqual([[], []]);
+  });
+
+  it("says nothing of a lodge the party could not move to whatever its rule", async () => {
+    await minStay(B);
+    await full(A);
+    const sam = await waiting({ alternates: [B] });
+    // Pat agreed to this lodge, and member guests are switched off, so nobody can ask Pat again for B.
+    await prisma.bookingGuest.updateMany({ where: { bookingId: sam }, data: { memberId: PAT, consentStatus: "CONFIRMED" } });
+    await pass(B);
+    expect(await receipts()).toEqual([]);
+  });
+
   it("writes and sends nothing when a page reads the reason", async () => {
     await minStay(A);
     const id = await waiting();
@@ -369,6 +386,11 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist refusal
     await waiting();
     fault.stopBeforeSending = true;
     await pass(A);
+    // A later search finds the receipt, so it owes no second notice.
+    const now = Date.now();
+    vi.setSystemTime(now + 60_000);
+    await pass(A);
+    vi.setSystemTime(now);
     expect([await owed(), mail.sent]).toEqual([1, []]);
     await Promise.all([sweep(), sweep()]);
     await sweep();

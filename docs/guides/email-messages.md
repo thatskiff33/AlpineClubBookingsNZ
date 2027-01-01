@@ -712,6 +712,16 @@ ask for a payment that would be refused.
 > saved its own wording for that email, the dates and price in it are already
 > right, but the sentence appears only once you add the token.
 
+> **Upgrade note (ALP-1447, waitlist offers a rule blocks).** A new email,
+> **Waitlist Offer Blocked** (`waitlist-offer-blocked`), tells a waiting member that
+> one of their lodges cannot offer them a place, because their stay is shorter than
+> its minimum or their party has no paid-up adult member. It goes once for each
+> booking, lodge and reason ([when it goes](waitlist.md#when-a-rule-blocks-an-offer)).
+> Its wording is editable. Your version must keep `{{lodgeRefusalNote}}`, the sentence
+> that names the lodge, the dates and the rule. Before a copy that failed is tried
+> again, the app checks that the sentence is still true, and drops the copy if it is
+> not.
+
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
 > officers each time the app decides by itself that a refund made in the Stripe

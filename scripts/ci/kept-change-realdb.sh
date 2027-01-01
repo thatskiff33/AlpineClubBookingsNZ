@@ -217,6 +217,8 @@ files=(
   src/lib/__tests__/waitlist-nights-left.realdb.test.ts
   # ALP-1327: a waiting member whose stay a lodge would refuse is passed over, and a rule that changes before either accept.
   src/lib/__tests__/waitlist-stay-refusal.realdb.test.ts
+  # ALP-1447: a waiting member emailed once for each lodge and rule that stops an offer: repeated and raced searches, refused accepts, a stop before the send, and a retry that is no longer true.
+  src/lib/__tests__/waitlist-refusal-notices.realdb.test.ts
   # ALP-1288: a booking that holds its beds pays by every door though others were overbooked onto its nights, and an officer's release raced against each payment.
   src/lib/__tests__/held-booking-pays-when-overbooked.realdb.test.ts
   # ALP-1374: a request approved on the beds it holds though others were overbooked: the same, a smaller and a larger party.
