@@ -28,7 +28,7 @@ export type AdultSupervisionMode = "DISABLED" | "ADMIN_REVIEW_REQUIRED";
 /** What says whether a guest is a child or an adult: the age on the row, and the linked member's own. */
 export type SupervisionAge = {
   ageTier: string;
-  /** Null for a guest linked to nobody, and for one not saved yet whose `ageTier` is already the member's. */
+  /** The linked member's recorded age. Null only for a guest linked to nobody. */
   member: { ageTier: string } | null;
 };
 

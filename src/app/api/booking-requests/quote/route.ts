@@ -77,9 +77,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // The public form links nobody, so the age typed is the only one there is.
+    const unlinked = guests.map((guest) => ({ ...guest, member: null }));
     const [settings, { nights: uncoveredNights }] = await Promise.all([
       getBookingRequestSettings(),
-      assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(guests), { checkIn, checkOut }),
+      assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(unlinked), { checkIn, checkOut }),
     ]);
     if (!settings.showPricingToNonMembers) {
       return NextResponse.json({ showPricing: false, indicativePriceCents: null, uncoveredNights });

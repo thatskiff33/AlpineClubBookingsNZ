@@ -98,9 +98,11 @@ import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
   getBookingGuestValidationErrorResponse,
+  type LinkedBookingMember,
   normalizeBookingGuestInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import { linkedMemberAge } from "@/lib/linked-member-age";
 import {
   loadMemberGuestAddPolicy,
   markCrossFamilyGuestsOnBooking,
@@ -691,7 +693,7 @@ export async function POST(
     ? await getMemberCreditBalance(creditBalanceMemberId)
     : 0;
 
-  let normalizedAddGuests: NormalizedAddGuest[] | undefined = addGuests;
+  let normalizedAddGuests: NormalizedAddGuest[] | undefined;
   let guestNameUpdates: ReturnType<typeof resolveGuestNameUpdates> = [];
 
   try {
@@ -816,8 +818,9 @@ export async function POST(
     if (refused) return refused;
   }
 
+  let linkedMembers: Map<string, LinkedBookingMember>;
   try {
-    const { members: linkedMembers, boundary } =
+    const { members, boundary } =
       await resolveLinkedBookingMembersWithBoundary(
         prisma,
         bookingOwner(booking).memberId,
@@ -851,7 +854,7 @@ export async function POST(
           }),
         }
       );
-
+    linkedMembers = members;
     await assertLinkedBookingMembersCanBeBooked(
       prisma,
       linkedMembers,
@@ -1106,7 +1109,7 @@ export async function POST(
         // #2337: preview the linked placeholder with the MEMBER identity so the
         // quote prices it at the member rate — matching what the save writes.
         isMember: link ? true : entry.guest.isMember,
-        memberId: link ? link.memberId : (entry.guest.memberId ?? null),
+        memberId: link ? link.memberId : (entry.guest.memberId ?? null), member: link ? linkedMemberAge(link.memberId, linkedMembers) : entry.guest.member,
         otherLodgeMember,
         stayStart: entry.stayStart,
         stayEnd: entry.stayEnd,
@@ -1121,7 +1124,7 @@ export async function POST(
       bookingGuestId: null,
       ageTier: g.ageTier as AgeTier,
       isMember: g.isMember,
-      memberId: g.memberId ?? null,
+      memberId: g.memberId ?? null, member: g.member,
       stayStart: g.stayStart,
       stayEnd: g.stayEnd,
       nights: g.nights,
@@ -2230,13 +2233,10 @@ export async function POST(
         const named = stored ?? addedNames[index - (guestsForPricing.length - addedNames.length)];
         return {
           id: guest.bookingGuestId,
-          firstName: named?.firstName,
-          lastName: named?.lastName,
-          ageTier: guest.ageTier,
-          member: stored?.member ?? null,
+          firstName: named?.firstName, lastName: named?.lastName,
+          ageTier: guest.ageTier, member: guest.member,
           consentStatus: previewConsentStatus(guest),
-          stayStart: guest.stayStart,
-          stayEnd: guest.stayEnd,
+          stayStart: guest.stayStart, stayEnd: guest.stayEnd,
           nights: guest.nights,
         };
       }),

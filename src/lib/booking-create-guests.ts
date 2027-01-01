@@ -36,19 +36,20 @@ import {
 import {
   type BookingGuestInput,
   BookingReviewJustificationRequiredError,
+  type UnjudgedGuestInput,
 } from "./booking-create-types";
 
 /**
  * A party not saved yet, as the adult-supervision rule reads it: each row with its planned
- * consent and nights (#3770). A linked row's `ageTier` is the member's already
- * (`normalizeBookingGuestInputs`).
+ * consent and nights (#3770), and the linked member's age as the caller states it
+ * (`INV-HOST-062`).
  */
 export function plannedSupervisionGuests(
-  guests: ReadonlyArray<Pick<BookingGuestInput, "ageTier" | "firstName" | "lastName" | "stayStart" | "stayEnd" | "nights"> & Parameters<typeof guestConsentStatus>[0]>,
+  guests: ReadonlyArray<Pick<BookingGuestInput, "ageTier" | "member" | "firstName" | "lastName" | "stayStart" | "stayEnd" | "nights"> & Parameters<typeof guestConsentStatus>[0]>,
 ): SupervisionGuest[] {
   return guests.map((guest) => ({
     ageTier: guest.ageTier,
-    member: null,
+    member: guest.member,
     firstName: guest.firstName,
     lastName: guest.lastName,
     consentStatus: guestConsentStatus(guest),
@@ -66,10 +67,11 @@ export async function coveredWithoutOutsiders(
   db: AdultMemberHostingPolicyDb,
   lodgeId: string,
   known: Parameters<typeof plannedSupervisionGuests>[0],
-  outsiders: Parameters<typeof plannedSupervisionGuests>[0],
+  outsiders: readonly UnjudgedGuestInput[],
   range: BookingStayRange,
 ): Promise<boolean> {
-  const asChildren = plannedSupervisionGuests(outsiders).map((guest) => ({ ...guest, ageTier: "CHILD" }));
+  // `member: null`, so the age assumed here is the one judged, never a real one.
+  const asChildren = plannedSupervisionGuests(outsiders.map((guest) => ({ ...guest, ageTier: "CHILD", member: null })));
   const party = [...plannedSupervisionGuests(known), ...asChildren];
   return (await assessPlannedParty(db, lodgeId, party, range)).nights.length === 0;
 }
@@ -254,7 +256,7 @@ export type PricedGuest = {
  * and opaque so this builder never holds the value itself.
  */
 export function buildGuestCreateData(
-  guests: BookingGuestInput[],
+  guests: UnjudgedGuestInput[],
   price: { guests: PricedGuest[] },
   checkIn: Date,
   checkOut: Date,
@@ -321,7 +323,7 @@ export function buildGuestCreateData(
 }
 
 export function getCapacityGuestRanges(
-  guests: BookingGuestInput[],
+  guests: UnjudgedGuestInput[],
   checkIn: Date,
   checkOut: Date
 ) {
@@ -394,7 +396,7 @@ export function getCapacityGuestRanges(
  * refused.
  */
 export function resolveBookingDateEnvelope(
-  guests: BookingGuestInput[],
+  guests: UnjudgedGuestInput[],
   checkIn: Date,
   checkOut: Date
 ): { checkIn: Date; checkOut: Date } {

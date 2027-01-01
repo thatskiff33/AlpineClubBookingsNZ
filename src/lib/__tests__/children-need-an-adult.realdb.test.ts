@@ -103,6 +103,7 @@ async function clean(): Promise<void> {
   await prisma.payment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.bookingRequest.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.groupBookingJoin.deleteMany({ where: { bookingId } });
   await prisma.groupBooking.deleteMany({ where: { organiserBookingId: bookingId } });
   await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
@@ -467,6 +468,14 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
   });
 
   describe("changing a booking", () => {
+    /** As a member's approved whole-lodge request leaves it, the only kind whose placeholders can be linked. */
+    const asWholeLodge = async (row: Row) => {
+      await prisma.booking.update({ where: { id: row.id }, data: { wholeLodgeHold: true } });
+      await prisma.bookingRequest.create({ data: {
+        status: "CONVERTED", contactFirstName: "Pat", contactLastName: "Owner", contactEmail: `${PREFIX}request@example.invalid`, requestedByMemberId: row.ownerId,
+        exclusivityRequested: true, checkIn: day(FRI), checkOut: day(MON), guests: [], lodgeId: LODGE, convertedBookingId: row.id,
+      } });
+    };
     const covered = () => seed([["ADULT", [FRI, SAT, SUN]], ["CHILD", [FRI, SAT, SUN]]]);
 
     it("previews the new gap, refuses the member without a reason, and records an officer's save as approved", async () => {
@@ -479,6 +488,36 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
 
       await edit(row, change, "OFFICER");
       expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: row.people[1]!.id, nights: [SAT, SUN] }] } });
+    });
+
+    // `INV-HOST-062`: linking changes who the guest is, so it can open a child's nights or cover them.
+    it("linking a whole-lodge placeholder to a young member shows the nights, and the save records the officer's approval of them", async () => {
+      const row = await covered();
+      await asWholeLodge(row);
+      const before = await prisma.booking.findUniqueOrThrow({ where: { id: row.id }, select: { finalPriceCents: true } });
+      const change = { linkGuestToMember: [{ guestId: row.people[0]!.id, memberId: await youngMember() }] };
+      const nights = [FRI, SAT, SUN];
+      // Both are young once linked, so both need an adult. In no fixed order.
+      const shown = expect.arrayContaining(row.people.map(({ name }) => ({ name, nights })));
+      expect((await preview(row, change, "OFFICER")).adultSupervision).toMatchObject({ nights, children: shown, savingApproves: true });
+
+      const saved = await save(row, change, "OFFICER");
+      expect(saved.http, JSON.stringify(saved.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adminReviewedById: OFFICER, adultSupervisionEvidence: { decided: expect.arrayContaining(row.people.map(({ id }) => ({ guestId: id, nights }))) } });
+      // The row keeps the age it was priced on.
+      expect(await prisma.bookingGuest.findUniqueOrThrow({ where: { id: row.people[0]!.id } })).toMatchObject({ ageTier: "ADULT", isMember: true });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: row.id }, select: { finalPriceCents: true } })).toEqual(before);
+    });
+
+    it("linking a placeholder typed as a youth to an adult member asks nothing and clears the open review", async () => {
+      const row = await seed([["YOUTH", [FRI, SAT]], ["CHILD", [FRI, SAT]]], { review: { status: "PENDING", reason: "Old." } });
+      await asWholeLodge(row);
+      const change = { linkGuestToMember: [{ guestId: row.people[0]!.id, memberId: await newMember() }] };
+      expect((await preview(row, change, "OFFICER")).adultSupervision).toMatchObject({ needsReason: false, nights: [] });
+
+      const saved = await save(row, change, "OFFICER");
+      expect(saved.http, JSON.stringify(saved.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAID", requiresAdminReview: false, adminReviewStatus: null });
     });
 
     it("clears an open review once an adult covers every night", async () => {

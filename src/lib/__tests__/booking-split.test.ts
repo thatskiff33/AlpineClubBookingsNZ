@@ -228,6 +228,7 @@ function guest(isMember: boolean, firstName: string): BookingGuestInput {
     lastName: "Test",
     ageTier: AgeTier.ADULT,
     isMember,
+    member: null,
     stayStart: checkIn,
     stayEnd: checkOut,
   };

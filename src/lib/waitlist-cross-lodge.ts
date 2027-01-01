@@ -673,7 +673,7 @@ export async function confirmCrossLodgeWaitlistOffer(
     lastName: guest.lastName,
     ageTier: guest.ageTier,
     isMember: guest.isMember,
-    memberId: guest.memberId ?? undefined,
+    memberId: guest.memberId ?? undefined, member: guest.member, // the age the offer judged (`INV-HOST-062`)
     stayStart: guest.stayStart,
     stayEnd: guest.stayEnd,
     nights: guest.nights.length > 0 ? guest.nights : null,

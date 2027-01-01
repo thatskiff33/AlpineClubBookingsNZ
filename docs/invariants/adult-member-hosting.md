@@ -1418,15 +1418,19 @@ compliant indefinitely.
 ### INV-HOST-062
 
 - **For the children's rule, a guest linked to a member is judged by the member's recorded
-  age**, not the one on the guest row, at every door that reads a saved booking. The two
-  differ when an officer links a request's guest, or the member's age changes later.
+  age**, not the one on the guest row, at every door. The two differ when an officer links
+  a guest, or the member's age changes later.
 - **The row's age and its price are never changed for it.** A request's price is agreed.
 - **A change of the member's age opens nothing by itself.** The booking is judged by the
   new age the next time a door judges it, such as an edit, the hold job or an officer's confirm.
 - A member marked NOT_APPLICABLE has no age recorded, so the row's is used and a child is
   never missed.
-- A party not saved yet already carries the member's age (`normalizeBookingGuestInputs`).
+- **A party not saved yet states the member's age beside the row's.** `BookingGuestInput`
+  requires `member`. A waitlist offer accepted at another lodge passes on the saved row's, and
+  an edit that links a guest judges the newly linked member, in the preview and the save.
+  Only a guest linked to nobody has `member: null`.
 
   One home: `supervisionAgeTier` (`src/lib/adult-supervision.ts`). A read that does not
   load `member` does not type-check as a `SupervisionGuest`. Pins:
-  `children-need-an-adult-requests.realdb.test.ts`, `adult-supervision.test.ts`.
+  `children-need-an-adult-requests.realdb.test.ts`, `children-need-an-adult.realdb.test.ts`,
+  `waitlist-cross-lodge-consent.realdb.test.ts`, `adult-supervision.test.ts`.

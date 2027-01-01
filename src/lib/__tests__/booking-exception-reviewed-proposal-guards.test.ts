@@ -25,6 +25,7 @@ const CHILD = {
   lastName: "Guest",
   ageTier: "CHILD" as never,
   isMember: false,
+  member: null,
 };
 
 /** A club that has chosen nothing: officer approval, the built-in answer. */

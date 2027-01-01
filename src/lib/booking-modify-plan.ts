@@ -26,6 +26,7 @@ import {
 } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
+import { linkedMemberAge, type LinkedMemberAge } from "@/lib/linked-member-age";
 import {
   checkOwnDependantIdentityForParty,
   claimedMemberPathIds,
@@ -197,7 +198,7 @@ function proposedGuestConsentStatusReader(
       : addedConsentByMemberId.get(guest.memberId ?? "") ?? null;
 }
 
-type ProposedGuestPricingInput = {
+type ProposedGuestPricingInput = LinkedMemberAge & {
   bookingGuestId?: string | null;
   ageTier: AgeTier;
   isMember: boolean;
@@ -278,7 +279,7 @@ export function editedGuestPricingLocks(
 type ProposedRemainingGuest = {
   // #3170: `priceCents` is nullable — see `LoadedBookingForModify`, which these
   // rows are lifted from, for what each of undefined / null / a number means.
-  guest: BookingGuest & {
+  guest: BookingGuest & LinkedMemberAge & {
     nights?: {
       stayDate: Date;
       priceCents?: number | null;
@@ -1063,7 +1064,7 @@ export async function prepareGuestPlan(
         // the membership-type policy and the season-rate resolver price it at the
         // member rate. A non-linked guest is untouched.
         isMember: link ? true : entry.guest.isMember,
-        memberId: link ? link.memberId : (entry.guest.memberId ?? null),
+        memberId: link ? link.memberId : (entry.guest.memberId ?? null), member: link ? linkedMemberAge(link.memberId, linkedMembers) : entry.guest.member,
         // Other Lodges epic: the flag this guest carries once saved. Taken from
         // the election (the stored value when this edit says nothing about it),
         // so an ordinary date change still prices an already-recognised
@@ -1090,7 +1091,7 @@ export async function prepareGuestPlan(
       bookingGuestId: null,
       ageTier: g.ageTier as AgeTier,
       isMember: g.isMember,
-      memberId: g.memberId ?? null,
+      memberId: g.memberId ?? null, member: g.member,
       stayStart: g.stayStart,
       stayEnd: g.stayEnd,
       nights: g.nights,
@@ -1154,10 +1155,9 @@ export async function prepareGuestPlan(
     checkOut: newCheckOut,
     guests: guestsForPricing.map((guest) => ({
       id: guest.bookingGuestId,
-      ageTier: guest.ageTier, member: booking.guests.find((held) => held.id === guest.bookingGuestId)?.member ?? null,
+      ageTier: guest.ageTier, member: guest.member,
       consentStatus: proposedConsentStatus(guest),
-      stayStart: guest.stayStart,
-      stayEnd: guest.stayEnd,
+      stayStart: guest.stayStart, stayEnd: guest.stayEnd,
       nights: guest.nights,
     })),
   });

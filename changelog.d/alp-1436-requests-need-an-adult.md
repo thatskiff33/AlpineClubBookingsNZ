@@ -10,7 +10,9 @@
 
   A guest the officer linked to a member is judged by the age on the member's record, not
   the age typed on the request. This now holds on every booking, so the later checks agree
-  with the approval. No price changes.
+  with the approval. It covers a waitlist place accepted at another lodge, and a guest an
+  officer links to a member in Edit Booking, where the nights show before saving. No price
+  changes.
 
   A school request is approved as before, because it always has a teacher. If that teacher
   is linked to a child or youth member, the booking is still confirmed, and the officer is
