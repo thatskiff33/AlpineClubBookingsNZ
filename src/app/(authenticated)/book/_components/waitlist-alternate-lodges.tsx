@@ -29,8 +29,7 @@ export function WaitlistAlternateLodges({
   lodgeId,
   waitlistAlternateLodgeIds,
   setWaitlistAlternateLodgeIds,
-  tooShortReasons,
-  takenOffIds,
+  rules: { tooShortReasons, takenOffIds },
   disabled,
 }: {
   lodges: LodgeOption[];
@@ -39,10 +38,12 @@ export function WaitlistAlternateLodges({
   setWaitlistAlternateLodgeIds: (
     update: (current: string[]) => string[],
   ) => void;
-  /** The server's reason for each lodge the stay is too short for (`INV-CAP-046`). */
-  tooShortReasons: Record<string, string>;
-  /** Lodges whose tick the check took off: the box may have had the focus, so it is said aloud. */
-  takenOffIds: string[];
+  /**
+   * The server's reason for each lodge the stay is too short for (`INV-CAP-046`),
+   * and the lodges whose tick that took off: the box may have had the focus, so it
+   * is said aloud.
+   */
+  rules: { tooShortReasons: Record<string, string>; takenOffIds: string[] };
   disabled: boolean;
 }) {
   const alternates = lodges.filter((lodge) => lodge.id !== lodgeId);

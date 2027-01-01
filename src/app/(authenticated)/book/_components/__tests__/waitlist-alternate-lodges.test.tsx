@@ -18,8 +18,7 @@ it("disables only the lodge the stay is too short for, with the server's reason"
       lodgeId="a"
       waitlistAlternateLodgeIds={[]}
       setWaitlistAlternateLodgeIds={setIds}
-      tooShortReasons={{ b: "Bookings including a Tuesday night require a minimum stay of 3 nights. Your booking is 2 nights." }}
-      takenOffIds={[]}
+      rules={{ tooShortReasons: { b: "Bookings including a Tuesday night require a minimum stay of 3 nights. Your booking is 2 nights." }, takenOffIds: [] }}
       disabled={false}
     />,
   );
@@ -43,8 +42,7 @@ it("says aloud which lodge was taken off and why, in a region that was already t
       lodgeId="a"
       waitlistAlternateLodgeIds={[]}
       setWaitlistAlternateLodgeIds={vi.fn()}
-      tooShortReasons={takenOffIds.length > 0 ? { b: "Three nights or more.", c: "Four nights or more." } : {}}
-      takenOffIds={takenOffIds}
+      rules={{ tooShortReasons: takenOffIds.length > 0 ? { b: "Three nights or more.", c: "Four nights or more." } : {}, takenOffIds: takenOffIds }}
       disabled={false}
     />
   );

@@ -156,8 +156,7 @@ export default function BookPage() {
     lodgeLabel,
     cancellationSchedule,
     waitlistAlternateLodgeIds,
-    waitlistAlternateTooShortReasons,
-    waitlistAlternateTakenOffIds,
+    waitlistAlternateRules,
     setWaitlistAlternateLodgeIds,
     bringingBackWork,
     restoredWorkNotice,
@@ -183,8 +182,7 @@ export default function BookPage() {
       lodgeId={lodgeId}
       waitlistAlternateLodgeIds={waitlistAlternateLodgeIds}
       setWaitlistAlternateLodgeIds={setWaitlistAlternateLodgeIds}
-      tooShortReasons={waitlistAlternateTooShortReasons}
-      takenOffIds={waitlistAlternateTakenOffIds}
+      rules={waitlistAlternateRules}
       disabled={joiningWaitlist}
     />
   );
