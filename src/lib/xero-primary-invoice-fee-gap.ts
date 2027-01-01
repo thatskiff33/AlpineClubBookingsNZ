@@ -49,7 +49,6 @@ import {
   readMarkedPrimaryInvoiceEdits,
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import logger from "@/lib/logger";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { capturesRecordedAtLink, PRIMARY_INVOICE_FEE_AT_LINK_KEY, type PrimaryInvoiceBilledFee, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
@@ -71,20 +70,16 @@ export function billedChangeFeeCents(lineItems: ReadonlyArray<LineItem>): number
 
 export type { PrimaryInvoiceBilledFee, PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 
-/**
- * What a linked invoice bills. `handMadeTotal` is Xero's total of one a person
- * may have made (ALP-1295): its lines can leave the GST out or carry a discount,
- * so they need not add up to what the member owes, as the app's own always do.
- */
+/** What a linked invoice bills. `handMadeTotalCents`: Xero's total of one a person may have made, whose lines can leave the GST out or carry a discount (ALP-1295). */
 export function primaryInvoiceBilledFee(
   xeroInvoiceId: string,
   lineItems: ReadonlyArray<LineItem>,
-  handMadeTotal?: number,
+  handMadeTotalCents?: number | null,
 ): PrimaryInvoiceBilledFee {
   return {
     xeroInvoiceId,
     billedChangeFeeCents: billedChangeFeeCents(lineItems),
-    billedTotalCents: providerAmountToCents(handMadeTotal) ?? invoiceLineItemsTotalCents(lineItems),
+    billedTotalCents: handMadeTotalCents ?? invoiceLineItemsTotalCents(lineItems),
   };
 }
 

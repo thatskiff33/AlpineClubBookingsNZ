@@ -1024,7 +1024,7 @@ export async function createXeroInvoiceForBooking(
       // A failed card payment is still this invoice's: its Retry records it.
       stillDueCents: async (tx) => Math.max(0, (providerAmountToCents(createdInvoice.amountDue) ?? builtFrom.lineTotalCents) - (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0) - (await cardSettleAppliedCreditCents(bookingId, bookingPayment, tx))),
     }, options?.createdByMemberId);
-    const billed = primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems, named?.namedBy === "officer" ? createdInvoice.total : undefined);
+    const billed = primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems, named?.namedBy === "officer" ? providerAmountToCents(createdInvoice.total) : null);
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
