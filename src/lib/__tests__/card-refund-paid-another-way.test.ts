@@ -79,7 +79,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 }));
 
 vi.mock("server-only", () => ({}));
-const warned = vi.hoisted(() => ({ spare: vi.fn<() => Promise<unknown>>(async () => null), leave: vi.fn<(tx: unknown, journal: unknown, input: { readLocked: () => Promise<{ payment: never; operation: { id: string } }> }) => Promise<unknown>>(async () => null) }));
+const warned = vi.hoisted(() => ({ spare: vi.fn<() => Promise<unknown>>(async () => null), leave: vi.fn<(tx: unknown, journal: unknown, input: { locked: { operation: { allocationPlan: unknown } }; readLocked: () => Promise<{ payment: never; operation: { id: string } }> }) => Promise<unknown>>(async () => null) }));
 vi.mock("@/lib/card-refund-spare-on-debt", async (original) => ({ ...((await original()) as object), readSpareOnDebt: warned.spare }));
 vi.mock("@/lib/card-refund-left-to-refunds", () => ({ leaveToWarnedRefunds: warned.leave }));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -1729,13 +1729,13 @@ describe("a part close that leaves out what a Stripe refund may have paid", () =
   const spare = { cents: 5_000, centsByRefund: new Map([["re_h", 5_000]]), paidByAnAnswer: false };
   const leaves = (amountCents: number, { mayHavePaid = 5_000, rest = "club-keeps" as PaidBackRestChoice, paidByRefund = 5_000 } = {}) => {
     warned.spare.mockResolvedValue(spare);
-    warned.leave.mockImplementationOnce(async (_tx, _journal, { readLocked }) => {
+    warned.leave.mockImplementationOnce(async (_tx, _journal, { locked: { operation: before }, readLocked }) => {
       const marked = deadOperation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000 - paidByRefund }, { paymentTransactionId: "txn-1", amountCents: paidByRefund, madeRefundId: "re_h" }] });
       mocks.findOperation.mockResolvedValue(marked);
       const made = { stripeRefundId: "re_h", paymentTransactionId: "txn-1", amountCents: paidByRefund, status: "succeeded", createdAt: CREATED, stripeCreatedAt: CREATED };
       mocks.findPayment.mockResolvedValue(payment(marked, { refunds: [made], refundedAmountCents: paidByRefund }));
       const locked = await readLocked();
-      return { locked, owed: deadCardRefundStillOwed(locked.payment, locked.operation.id), markedCents: paidByRefund };
+      return { locked, owed: deadCardRefundStillOwed(locked.payment, locked.operation.id), markedCents: paidByRefund, planBefore: before.allocationPlan };
     });
     return closeCardRefundPaidAnotherWay({ operationId: "op-1", amountCents, paidBack: "partial", rest, expectedOwedCents: 15_000, expectedMayHavePaidCents: mayHavePaid, note: "Bank", actingMemberId: "treasurer-1" });
   };

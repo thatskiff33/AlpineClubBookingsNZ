@@ -62,13 +62,14 @@ const ANOTHER_REFUND_PAYS_TOO =
 /**
  * Marks the row as paid by them for what the bank payment (`bankCents`) leaves of it, and reads it again under the locks the caller holds
  * (`lock(1)` and the Payment row). Null where they pay none of it. Refused where the row was written meanwhile, its words too
- * (`INV-PAY-186`), or where what is left is not what those cents leave: a refund of just the amount left would read as paying it as well.
+ * (`INV-PAY-186`), or where what is left is not what those cents leave: a refund of just the amount left would read as paying it as well. `planBefore`: what Xero is asked by, as a slice one
+ * paid whole no longer names the failed refund whose card note is still there.
  */
 export async function leaveToWarnedRefunds(
   tx: Prisma.TransactionClient,
   journal: BookingJournalContext,
   { locked: { operation, payment }, spare, ownCents, bankCents, readLocked }: { locked: LockedDeadCardRefundRow; spare: SpareOnDebt; ownCents: number; bankCents: number; readLocked: () => Promise<LockedDeadCardRefundRow> },
-): Promise<{ locked: LockedDeadCardRefundRow; owed: DeadCardRefundStillOwed; markedCents: number } | null> {
+): Promise<{ locked: LockedDeadCardRefundRow; owed: DeadCardRefundStillOwed; markedCents: number; planBefore: DeadCardRefundOperation["allocationPlan"] } | null> {
   const paying = warnedRefundsPaying(payment, spare, ownCents - bankCents);
   const plan = planLeftToRefunds(payment, operation, paying);
   if (!plan) return null;
@@ -79,5 +80,5 @@ export async function leaveToWarnedRefunds(
   const owed = deadCardRefundStillOwed(locked.payment, operation.id);
   const markedCents = paying.reduce((cents, each) => cents + each.cents, 0);
   if (owed.ownCents !== ownCents - markedCents || owed.owedCents < bankCents) throw new DeadCardRefundActionError(ANOTHER_REFUND_PAYS_TOO, 409);
-  return { locked, owed, markedCents };
+  return { locked, owed, markedCents, planBefore: operation.allocationPlan };
 }

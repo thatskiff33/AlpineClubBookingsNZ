@@ -524,18 +524,15 @@ export async function closeCardRefundPaidAnotherWay(
       // either would read the transaction refunded when it is not.
       await assertSupersededCloseFillsItsTransaction(tx, locked.operation, owed);
     }
-    // ALP-1347: what the officer left out as warned, those refunds paid: marked first, then the row closes for what is left of it.
     const leftToRefunds = rest === "club-keeps" && spare !== null && warnedCents > 0
       ? await leaveToWarnedRefunds(tx, journal, { locked, spare, ownCents: owed.ownCents, bankCents: input.amountCents, readLocked }) : null;
-    const planBeforeMarks = locked.operation.allocationPlan;
     if (leftToRefunds) ({ locked, owed } = leftToRefunds);
     const { operation, payment, booking } = locked;
     const { owedCents, unsentTransactionIds, unsent } = owed;
     const closes = leftToRefunds && owedCents === input.amountCents ? { paidBack: "full" as const, rest: null } : { paidBack: input.paidBack, rest };
     // F4 / round 6: decided before the record, whose key carries the answer;
     // a late capture's approval task row is taken before its receipt is read.
-    // On the plan as it stood before those marks: a slice one paid whole no longer names the failed refund whose card note is still in Xero.
-    const xeroPlan: PaidAnotherWayXeroPlan = await paidAnotherWayXeroPlan(tx, { ...operation, allocationPlan: planBeforeMarks }, payment, {
+    const xeroPlan: PaidAnotherWayXeroPlan = await paidAnotherWayXeroPlan(tx, leftToRefunds ? { ...operation, allocationPlan: leftToRefunds.planBefore } : operation, payment, {
       lockApprovalTask: true,
     });
 

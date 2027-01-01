@@ -72,7 +72,7 @@ describe("the write", () => {
 
   it("MUTATION: is on the row as it was read, the journal follows it, and the row is read again", async () => {
     const { updateMany, done } = leave();
-    expect(await done).toMatchObject({ markedCents: 5_000, owed: { ownCents: 3_000, owedCents: 3_000 }, locked: { operation: { allocationPlan: [{ amountCents: 3_000 }, { amountCents: 5_000, madeRefundId: "re_a" }] } } });
+    expect(await done).toMatchObject({ markedCents: 5_000, planBefore: [{ amountCents: OWED }], owed: { ownCents: 3_000, owedCents: 3_000 }, locked: { operation: { allocationPlan: [{ amountCents: 3_000 }, { amountCents: 5_000, madeRefundId: "re_a" }] } } });
     expect(updateMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "op", status: "FAILED", attempts: 5, allocationPlan: { equals: [{ paymentTransactionId: "charge-1", amountCents: OWED }] } }), data: { allocationPlan: [expect.objectContaining({ amountCents: 3_000 }), expect.objectContaining({ amountCents: 5_000, madeRefundId: "re_a" })] } });
     expect(follow).toHaveBeenCalledWith(expect.anything(), expect.anything(), { paymentId: "pay" });
   });
