@@ -3670,6 +3670,9 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
     -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
     -> own invoice voided -> active other link still stops a replacement bill for the member
        (before it releases a void, the check looks once for a live invoice raised by hand on the member's contact, then releases and puts the row on it in one transaction; a listing or a link that fails releases nothing)
+    -> later checks: beside that void, while no live charge bills the row, a hand-made one credited in full (PAID in Xero) is not linked and the row
+       reads NOT_INVOICED, unless another live one is found; even where the void is dated outside the season and Xero does not list it: the VOIDED charge and its released claim say so (ALP-1445).
+       Beside the credited one, one known only by a fee code is that other live one only where the voided bill, as Xero lists it or else by the charge's saved lines, was known no better
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
@@ -3987,6 +3990,14 @@ offer accepted with a price to pay, or force-confirmed, for a party with a child
 offer accepted at another lodge for a party with a child's night no agreed adult covers there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
+```
+
+A lodge's minimum stay and paid-up-adult rules decide before and after an offer
+(`INV-CAP-046`):
+
+```text
+WAITLISTED, a rule refuses the stay, beds free or not -> unchanged, next candidate tried
+WAITLIST_OFFERED, rule changed since the offer, accept -> WAITLISTED, place kept, no new pass
 ```
 
 An entry may legitimately sit over nights a whole-lodge hold covers (#2930).
@@ -6468,11 +6479,19 @@ PARTIAL invoice payment repair, refund-note repair or modification
   or the one the repair's own PAYMENT operation recorded, is linked and closes
   the row, nothing sent (not one another writer linked as a credit-release or
   additional-capture payment); one of ours at another amount, or a failed
-  read, sends nothing and stays PARTIAL. None of ours there: where the payment
-  may be in Xero (unanswered, or a dead run's ORPHANED_STALE_RUNNING) it pays,
-  and the amount alone never makes a payment ours; otherwise the link rule
-  above applies first, to a link whose payment is live on the invoice just
-  read and not another writer's
+  read, sends nothing and stays PARTIAL. None of ours there: one live on
+  the invoice just read at the exact cents, linked or not, whatever the last
+  error, and neither another writer's (by its link, or the reference of
+  one of the booking's additional captures) nor there before an officer named the
+  invoice, closes the row with nothing sent and a
+  PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT task, raised first (ALP-1312); so does one of ours by reference that an
+  unrecorded credit-release or additional-capture send matches too. No such
+  payment: it pays, then reads the invoice once more before it links the
+  answer (ALP-1312). There, live, at the exact cents -> SUCCEEDED. At other cents
+  -> PARTIAL with that said, no link. Not there ->
+  PARTIAL with CARD_PAYMENT_NOT_ON_INVOICE, no link: Xero can repeat an answer
+  for some 6 minutes, so Retry after ten. Not readable -> PARTIAL with
+  XERO_WRITE_UNANSWERED, no link, and the next Retry finds it by reference
   completion lost its claim -> row stays as the operator set it; the retry says
   "Retry it once to close it", never "Repaired"
   Reset stale running reports FAILED and PARTIAL counts separately

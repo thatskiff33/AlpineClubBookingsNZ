@@ -217,6 +217,8 @@ files=(
   src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
   # ALP-1269: a waiting member offered, accepting or confirmed by hand after a night has passed, and two accepts at once.
   src/lib/__tests__/waitlist-nights-left.realdb.test.ts
+  # ALP-1327: a waiting member whose stay a lodge would refuse is passed over, and a rule that changes before either accept.
+  src/lib/__tests__/waitlist-stay-refusal.realdb.test.ts
   # ALP-1288: a booking that holds its beds pays by every door though others were overbooked onto its nights, and an officer's release raced against each payment.
   src/lib/__tests__/held-booking-pays-when-overbooked.realdb.test.ts
   # ALP-1374: a request approved on the beds it holds though others were overbooked: the same, a smaller and a larger party.

@@ -37,7 +37,10 @@ export {
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext } from "./internal/door-context";
 
-export { postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
+export { journalOnDay, postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
+// #4521 (M9): what the journal holds of one booking, its deferred checks run early, for the whole-history trial.
+export { eventPosted } from "./internal/booking-journal-read";
+export { journalEventStands, readBookingCredit, readBookingJournalPosition, readChargeCutSinceCollectedCents, readBookingUnpostedCredit, readBridgedLineIds, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
 export { postGroupSettlementReceipt } from "./internal/group-receipt";
 export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 
@@ -48,6 +51,7 @@ export { closeKeptCaptureReturn, postRefundObligation, withdrawRefundObligation,
 export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseHandBackCloseOut, reverseKeptCapture } from "./internal/hand-backs";
 // #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { lowerReopenedHandBackObligation, restoreHandBackObligation } from "./internal/hand-backs";
+export { stripeKeyOfReservation } from "./internal/refund-family";
 export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
 // #4518 (M6b): one joiner's share of a group organiser's hand-back.
 export { groupHandBackShareId } from "./internal/keys";

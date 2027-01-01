@@ -52,6 +52,9 @@ export const taskOfGroupHandBackShareId = (id: string) => (id.includes(GROUP_HAN
 /** What every `memberMoneyEventKeys.credit` key starts with, so the verifier can join a restore link to its application. */
 export const CREDIT_EVENT_KEY_PREFIX = "credit:";
 
+/** What every `memberMoneyEventKeys.refundUncollect` key starts with: a collection taken back for a refund, and its rest collected again. */
+export const REFUND_UNCOLLECT_KEY_PREFIX = "refund-uncollect|";
+
 export const memberMoneyEventKeys = {
   /** R01: once per booking, as the legacy confirmation posts once (`INV-MONEY-033`). */
   bookingCharge: (bookingId: string) => key(`booking-charge:${part(bookingId, "booking id")}`),
@@ -125,7 +128,7 @@ export const memberMoneyEventKeys = {
    * "Un-apply"), named by the funding event it makes room for. Its own event, never part of the funding batch: a
    * released reservation reverses its funding alone, so funding batches stay independent of each other.
    */
-  refundUncollect: (funding: MemberMoneyEventKey) => key(`refund-uncollect|${funding}`),
+  refundUncollect: (funding: MemberMoneyEventKey) => key(`${REFUND_UNCOLLECT_KEY_PREFIX}${funding}`),
   refund: (id: string) => key(`refund:${part(id, "refund")}`),
   refundAnswer: (id: string) => key(`refund-answer:${part(id, "refund")}`),
   paidAnotherWay: (id: string) => key(`paid-another-way:${part(id, "record")}`),
