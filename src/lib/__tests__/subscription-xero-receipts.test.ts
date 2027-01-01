@@ -42,7 +42,7 @@ describe("recordSubscriptionInvoicePayments (#4519)", () => {
   it.each([Invoice.StatusEnum.VOIDED, Invoice.StatusEnum.DELETED])("an invoice that reads %s has no payment left, whatever the read lists", async (status) => {
     await read([], status);
     await read([pay("stale", 50)], status);
-    expect(reverseSubscriptionXeroReceiptsOfVoid.mock.calls.map((call) => call[2])).toEqual([{ chargeId: "c" }, { chargeId: "c" }]);
+    expect(reverseSubscriptionXeroReceiptsOfVoid.mock.calls.map((call) => call[2])).toEqual([{ chargeId: "c", invoiceId: "inv" }, { chargeId: "c", invoiceId: "inv" }]);
     expect(postSubscriptionXeroReceipt).not.toHaveBeenCalled();
   });
 

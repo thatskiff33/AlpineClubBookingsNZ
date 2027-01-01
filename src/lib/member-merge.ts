@@ -20,6 +20,7 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
+import { joiningFeeMergeCollisions, joiningFeeMergeWarnings, lockJoiningFeesOfMerge, repairJoiningFeesOfMerge } from "@/lib/member-merge-joining-fee";
 import { isBookingJournalInactive, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
@@ -1019,23 +1020,7 @@ export async function buildMemberMergePreview(params: {
       "Loser's Xero contact remains in Xero — archive or merge it there manually.",
     );
   }
-  const loserHasEntranceFee = loserXero.some((l) => l.role === "ENTRANCE_FEE_INVOICE");
-  if (loserHasEntranceFee) {
-    const masterHasEntranceFee =
-      (await db.xeroObjectLink.count({
-        where: {
-          localModel: "Member",
-          localId: masterId,
-          active: true,
-          role: "ENTRANCE_FEE_INVOICE",
-        },
-      })) > 0;
-    warnings.push(
-      masterHasEntranceFee
-        ? "Both members have a joining-fee (entrance fee) invoice link; the loser's will be deactivated (master's is kept)."
-        : "The loser's joining-fee (entrance fee) invoice link will be re-pointed to the master to preserve paid-fee evidence.",
-    );
-  }
+  warnings.push(...await joiningFeeMergeWarnings(db, { masterId, loserId }));
   warnings.push("The loser will be signed out on their next request.");
 
   const core: MemberMergePreviewCore = {
@@ -1325,6 +1310,7 @@ async function summariseResolveCollisions(
     });
   }
   warnings.push(...partnerPlan.warnings);
+  collisions.push(...await joiningFeeMergeCollisions(db, { masterId, loserId }));
 
   return { collisions, warnings };
 }
@@ -1682,6 +1668,7 @@ export async function executeMemberMerge(params: {
     // merge re-points charges after it holds those rows, so without this the two
     // would wait for each other.
     await lockSubscriptionChargesOfMembers(tx, [masterId, loserId]);
+    await lockJoiningFeesOfMerge(tx, { masterId, loserId });
 
     const [masterFull, loserFull] = await Promise.all([
       tx.member.findUnique({ where: { id: masterId } }),
@@ -1761,6 +1748,7 @@ export async function executeMemberMerge(params: {
       );
     }
 
+    await repairJoiningFeesOfMerge(tx, { masterId, loserId });
     // Collect a bounded moved-id sample BEFORE mutating.
     const movedIdSample = await collectMovedIdSample(tx, masterId, loserId);
     // Before the attempt loop. A retry re-runs the moves; only these ids may
