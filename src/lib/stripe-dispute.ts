@@ -30,7 +30,9 @@
  * Stripe redelivers.
  *
  * A record and a hold, and no money moves: nothing here writes a ledger line,
- * a refund, `Payment.refundedAmountCents` or Xero. The hold is read by
+ * a refund, this payment's `refundedAmountCents` or Xero. A closed dispute
+ * recounts the OTHER payments this booking's credit notes reached, after the
+ * commit (`recountAfterCardReturn`, #5466). The hold is read by
  * `disputedCaptureCents` (`stripe-dispute-hold.ts`). Its one journal effect
  * (#5197, `INV-PAY-154`): a late win reopens each hand-back task dismissed while
  * the dispute read lost, posting its refund debt again
@@ -68,6 +70,7 @@ import {
 } from "@/lib/stripe-dispute-note";
 import { settleLateWinHandBacks } from "@/lib/stripe-dispute-late-win";
 import { stripeDisputeAlertKey, stripeDisputeWonAfterLossOwedKey } from "@/lib/stripe-dispute-keys";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import {
   UNRECOGNISED_ALERT_IN_FLIGHT_MS,
   stripeDashboardPaymentUrl,
@@ -326,6 +329,10 @@ export async function recordStripeDispute(
       ? "Stripe dispute on a booking payment: recorded, refunds and credits for it held (#4911)"
       : "Stripe dispute on a charge the app does not know: recorded with no booking (#4911)",
   );
+
+  // #5466: the payment gave back what the bank took, or holds it again. Before the alerts, whose failure is a retry; a
+  // hand-back the late win reopens below recounts again after its own commit.
+  if (disputeIsClosed(row.status)) await recountAfterCardReturn(row.paymentId, "dispute-closed");
 
   // Every dispute opened once, whichever event recorded it first.
   await ensureAlert(row, "opened", event.livemode, format);
