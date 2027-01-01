@@ -63,6 +63,7 @@ import {
   recordBumpNoticesOwed,
 } from "@/lib/booking-bump-notice-owed";
 import { drainOwedNotices } from "@/lib/owed-notice/drain";
+import { recordFreeHoldFullNoticesOwed } from "@/lib/free-hold-full-notices";
 
 const BUMPED_AT = new Date("2026-07-01T00:00:00.000Z");
 const at = (ms: number) => new Date(BUMPED_AT.getTime() + ms);
@@ -143,6 +144,19 @@ beforeEach(() => {
 });
 
 describe("recordBumpNoticesOwed", () => {
+  it.each([0, 2_000])("stores restored credit only on member notices (%i cents)", async (creditRestoredCents) => {
+    const tx = { owedNotice: owedTable.delegate } as never;
+    await recordBumpNoticesOwed(tx, { bookingId: "b1", bumpedAt: BUMPED_AT, flagged: false, creditRestoredCents });
+    await recordFreeHoldFullNoticesOwed(tx, { bookingId: "b2", cancelledAt: BUMPED_AT, creditRestoredCents });
+    const memberPayload = creditRestoredCents ? { creditRestoredCents } : null;
+    expect(Object.fromEntries([...owedTable.rows.values()].map(({ kind, payload }) => [kind, payload]))).toEqual({
+      "booking-bump-member": memberPayload,
+      "booking-bump-officers": null,
+      "free-hold-full-member": memberPayload,
+      "free-hold-full-officers": null,
+    });
+  });
+
   it("records both notices, stamped at the bump, and leaves an existing marker as it is", async () => {
     const tx = { owedNotice: owedTable.delegate } as never;
     await expect(recordBumpNoticesOwed(tx, { bookingId: "b1", bumpedAt: BUMPED_AT, flagged: false })).resolves.toEqual(

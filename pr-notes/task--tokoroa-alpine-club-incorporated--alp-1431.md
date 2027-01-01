@@ -15,7 +15,8 @@ None
   - a booking that came from a booking request not left out: 1 red; one held for a booking request not left out: 1 red
   - the credit given back not put in the owed email: 2 red
   - credit, with the job using its own card branch: 9 red; credit not given back on a cancel: 1 red
-  - that credit key not taken before the promo rows: 1 red, `bed-allocation-lock-topology-contract.test.ts`
+  - moving the credit lock after promo release failed “locks the member's credit before releasing a full hold's promo rows” in `bed-allocation-lock-topology-contract.test.ts`
+  - storing zero credit and removing both member-only checks failed “stores restored credit only on member notices” in `booking-bump-notice-owed.test.ts`: the zero case showed unwanted amounts and the 2,000-cent case showed both officer notices carrying the amount
   - a stay starting today cancelled: 1 red; a passed stay taken: 1 red; a finished stay judged: 1 red; the job's order reversed: 2 red
   - the officer's "do not email" ignored: 2 red; the reply not read again: 9 red; the two emails not owed: 5 red
   - approval: the old "has a payment row" rule (ALP-1406): 1 red; an invoice ignored: 1 red; a booking waiting for payment left out (ALP-1407): 1 red; a hold left out: 4 red; beds not asked for: 1 red; an officer's held beds not counted: 1 red; a recorded fee ignored: 1 red

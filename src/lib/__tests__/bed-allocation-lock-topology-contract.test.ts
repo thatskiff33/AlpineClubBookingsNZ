@@ -464,6 +464,11 @@ describe("bed allocation lock topology", () => {
     expectInOrder(text.slice(txAt), ["pg_advisory_xact_lock(1)", ...between, memberLock]);
   });
 
+  it("locks the member's credit before releasing a full hold's promo rows", () => {
+    const cancel = functionBody(stripComments(source("src/lib/hold-lodge-full-cancel.ts")), "async function cancelHoldForFullLodge(");
+    expectInOrder(blankLiterals(cancel), ["await lockMemberCreditLedger(", "await releaseBookingPromoRedemptions("]);
+  });
+
   it("calls restoreCreditFromBooking only after the global (or member) key, and takes no wider key after it", () => {
     const CALL = "restoreCreditFromBooking(";
     const PAYMENT_ROW_TOKENS = [
