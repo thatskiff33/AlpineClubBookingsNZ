@@ -58,7 +58,7 @@ import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { withAnswerOptions, type AnswerableRowFacts } from "@/lib/card-refund-answer-options";
 import { leaveToWarnedRefunds } from "@/lib/card-refund-left-to-refunds";
-import { mayHavePaidCents, readSpareOnDebt } from "@/lib/card-refund-spare-on-debt";
+import { mayHavePaidCents, readSpareOnDebt, warnedOfRefunds, type WarnedOfRefunds } from "@/lib/card-refund-spare-on-debt";
 import { withListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
@@ -185,7 +185,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): in `card-refund-hold-refunds.ts`, which "Try the card again" and a held row's rewrite (#5535) read too. */
 export { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-hold-refunds";
 
-export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFailure {
+export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFailure, WarnedOfRefunds {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -231,15 +231,6 @@ export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFai
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
-  /**
-   * `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid with the money it had left, where no answer
-   * can settle that and "Paid another way" is offered; 0 for none. The officer takes it off what they pay.
-   */
-  refundsMayHavePaidCents: number;
-  /** ALP-1347: how much more the card refund is short of than `owedCents`, which stops at what the payment still holds. A warned refund pays that too (`leaveToWarnedRefunds`). */
-  owedBeyondPaymentCents: number;
-  /** How many Stripe refunds `refundsMayHavePaidCents` is from. */
-  refundsMayHavePaidCount: number;
 }
 
 /**
@@ -342,9 +333,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
           paidAnotherWayRefusal: null,
-          refundsMayHavePaidCents: 0,
-          owedBeyondPaymentCents: 0,
-          refundsMayHavePaidCount: 0,
+          ...warnedOfRefunds({ ownCents: 0, owedCents: 0 }, null),
         };
       }
       const xeroPlan = owedCents > 0
@@ -368,9 +357,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
-        refundsMayHavePaidCents: bankCloseRefusal === null ? mayHavePaidCents(owed, spare) : 0,
-        owedBeyondPaymentCents: Math.max(0, owed.ownCents - owed.owedCents),
-        refundsMayHavePaidCount: spare?.centsByRefund.size ?? 0,
+        ...warnedOfRefunds(owed, bankCloseRefusal === null ? spare : null),
       };
     }),
   )));

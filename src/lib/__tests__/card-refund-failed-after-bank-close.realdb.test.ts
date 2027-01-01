@@ -909,6 +909,9 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       expect(await raisedOwes(paid)).toEqual([["H", [1_000, "B"]]]);
       const own = await raisedFor(h);
       await vi.waitFor(() => expect(alerts.mock.calls.map(([args]) => (args as { operationId?: string }).operationId).sort()).toEqual([n.id, own.id].sort()));
+      // Of its own row, they are told what it is for and how to settle it.
+      const toldOfOwn = alerts.mock.calls.map(([args]) => args as { operationId?: string; amountCents: number; errorMessage: string }).find(({ operationId }) => operationId === own.id)!;
+      expect([toldOfOwn.amountCents, toldOfOwn.errorMessage]).toEqual([1_000, expect.stringContaining("A card refund on this booking was closed without that amount")]);
     });
 
     it("MUTATION: a goodwill refund fails, and what a refund named for another closed card refund has over still pays the one that is short: nothing is listed", async () => {

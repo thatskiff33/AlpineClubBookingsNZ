@@ -10,7 +10,7 @@ vi.mock("@/lib/card-refund-dashboard-answer-release", () => ({ liveDashboardAnsw
 vi.mock("@/lib/card-refund-debts-read", () => ({ readDebtsTakenTogether: async () => "the debts" }));
 vi.mock("@/lib/card-refund-failed-spare", () => ({ spareForFailedRefund: asked.spare }));
 vi.mock("@/lib/card-refund-failed-after-answer", async (importOriginal) => ({
-  centsOnNoOpenRow: (await importOriginal<typeof import("@/lib/card-refund-failed-after-answer")>()).centsOnNoOpenRow,
+  centsOnNoOpenRow: ((await importOriginal()) as typeof import("@/lib/card-refund-failed-after-answer")).centsOnNoOpenRow,
   isAppsOwnRefund: (refund: { metadata?: { bookingId?: string } }, bookingId: string) => refund.metadata?.bookingId === bookingId,
   paymentAsItStands: async () => "as it stood", openRowsOwingMoreOnceFailed: asked.rises, shortOfClosedRows: asked.short,
 }));
