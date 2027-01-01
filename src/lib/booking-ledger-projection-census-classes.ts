@@ -256,9 +256,8 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
 /**
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
- * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`). The row
- * that mirrors a group joiner's share is posted where the settlement's own share line is.
+ * with no live `refund:<id>` chain — the same sources, on the same rule, the settlement sync
+ * posts from (`planSettlementLines`). A group joiner's share row is posted by the settlement's share line.
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
