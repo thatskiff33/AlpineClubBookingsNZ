@@ -60,13 +60,14 @@ const auditOwedAfterAll = (tx: Prisma.TransactionClient, { paymentId, paymentTra
 export async function decideWithClosedRowsShort<S extends FailedRefundSeen, D extends Decided>(
   tx: Prisma.TransactionClient, seen: readonly S[], decide: (each: S) => Promise<D>,
 ): Promise<{ decisions: Array<{ seen: S; decided: D & { beside?: FailedLaterCardRefundDebt } }> } | { lost: string }> {
-  const [one] = seen;
-  if (!one) return { decisions: [] };
-  const answersBefore = await liveDashboardAnswersOf(tx, one.paymentId);
-  const before = await paymentAsItStands(tx, one.paymentId, answersBefore);
-  const failedIds = seen.filter(({ kind }) => kind === "transition").map(({ refund }) => refund.id);
+  const failing = seen.filter(({ kind }) => kind === "transition");
+  const failedIds = failing.map(({ refund }) => refund.id);
+  const [one] = failing;
+  const answersBefore = one ? await liveDashboardAnswersOf(tx, one.paymentId) : [];
+  const before = one ? await paymentAsItStands(tx, one.paymentId, answersBefore) : null;
   const first: Array<{ seen: S; decided: D } & Pick<Awaited<ReturnType<typeof decideOne<D>>>, "left">> = [];
   for (const each of seen) first.push({ seen: each, ...(await decideOne(tx, each, () => decide(each))) });
+  if (!one || !before || first.every(({ left }) => left === null)) return { decisions: first };
 
   // A decision lets go of its refund's answer. The others' stand as they do now, on the slices they now pay.
   const live = await liveDashboardAnswersOf(tx, one.paymentId);
