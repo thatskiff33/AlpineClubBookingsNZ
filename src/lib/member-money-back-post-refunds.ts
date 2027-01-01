@@ -17,6 +17,12 @@ import "server-only";
  * refund `re_1` as the one that sent it: a $60.00 debt, paid by `re_1`. Had the
  * row marked no refund, `re_1` would post as $60.00 back to the card with no
  * debt named.
+ *
+ * A GROUP JOINER'S DEBT MARKS NO REFUND (#4521). Each is one refund out of the
+ * organiser's card payment, which the app stored with no key. So a joiner's
+ * closed debts and their recorded refunds, on one card payment, are paired only
+ * where that pairs every one of them and no two amounts are equal
+ * (`joinerRefundsMade`). Anything else leaves the whole group out.
  */
 import type { Prisma } from "@prisma/client";
 
@@ -28,10 +34,13 @@ import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { handBackWithdrawal, postsHandBackDebt } from "@/lib/manual-refund-task-hand-back-population";
 import { closeKeysOf, isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
+import { groupOrganiserHandBackTasksWhere, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
+import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
 import { memberMoneyEventKeys, reconcileMadeRefundReservations } from "@/lib/member-money";
 import {
   cardRefundObligationOfRecoveryKey,
   eventPosted,
+  groupHandBackShareId,
   journalEventStands,
   journalOnDay,
   postHandBackCloseOut,
@@ -49,6 +58,8 @@ import {
 import { CARD_REFUND_OPERATION_WHERE, cardRefundOperationUnmadeCents, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, stripeMadeAt } from "@/lib/open-card-refund-owed";
 import { HistoryDateUnknown } from "@/lib/member-money-back-post-dates";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 
 type Tx = Prisma.TransactionClient;
@@ -112,6 +123,15 @@ async function dealtWithLive(tx: Tx, debt: EventKey, ends: readonly EventKey[]):
   return false;
 }
 
+/** The parts of a row as its sender asked Stripe for them. A group joiner's is one refund, under the row's own key (`organiser-child-refund-send.ts`). */
+function slicesSent(row: HistoryRefundRow) {
+  if (!isOrganiserChildRefundKey(row.idempotencyKey)) {
+    const { senderKeyPrefix, slices } = recoveryRowSlices(row);
+    return { senderKeyPrefix, slices: slices.map(({ slice, attemptKey }) => ({ slice, attemptKey, paymentTransactionId: slice.paymentTransactionId as string | null })) };
+  }
+  return { senderKeyPrefix: row.idempotencyKey, slices: recoveryRowSlices(row).slices.map(({ slice }) => ({ slice, attemptKey: row.idempotencyKey, paymentTransactionId: null })) };
+}
+
 /** The row, then each one a close carried the rest of its debt to. */
 function rowsOwing(row: HistoryRefundRow, facts: { rows: readonly HistoryRefundRow[]; closes: readonly HistoryClose[] }): HistoryRefundRow[] {
   const close = closeOf(row, facts.closes);
@@ -147,13 +167,16 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
     }
     provable.push(...chain.map((each) => ({ row: each, obligation: { scope, id } })));
   }
+  /** What answers each of a group joiner's refunds: no stored row marks it, so the reconcile below is told. */
+  const joinerRefundKeys = new Map<string, string>();
   for (const { row, obligation } of provable) {
-    const { senderKeyPrefix, slices } = recoveryRowSlices(row);
-    for (const { slice, attemptKey } of slices) {
+    const { senderKeyPrefix, slices } = slicesSent(row);
+    for (const { slice, attemptKey, paymentTransactionId } of slices) {
       const refund = slice.madeRefundId && recordedRefundIds.has(slice.madeRefundId) && !answered.has(slice.madeRefundId) ? refunds.get(slice.madeRefundId) : undefined;
       if (!refund) continue;
       await reserveCardRefundSlice(tx, on(stripeMadeAt(refund)), { paymentId: input.paymentId, obligation, attemptKey, senderKeyPrefix,
-        paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, planAttemptKeys: slices.map((each) => each.attemptKey) });
+        paymentTransactionId, ...(paymentTransactionId === null ? { heldByIntent: row.paymentIntentId } : {}), amountCents: slice.amountCents, planAttemptKeys: slices.map((each) => each.attemptKey) });
+      if (paymentTransactionId === null) joinerRefundKeys.set(slice.madeRefundId!, attemptKey);
     }
   }
   const [first] = refunds.values();
@@ -161,12 +184,12 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
   // Each refund takes its own record's day, and so does its answer: staff's for one made in Stripe, the refund's for ours.
   const answeredOn = new Map([...refunds].map(([id, refund]) => [id, stripeMadeAt(refund)]));
   for (const answer of answers) answeredOn.set(answer.stripeRefundId, answer.undoneAt ?? answer.createdAt);
-  await reconcileMadeRefundReservations(tx, on(stripeMadeAt(first)), input.paymentId, { answeredOn });
+  await reconcileMadeRefundReservations(tx, on(stripeMadeAt(first)), input.paymentId, { answeredOn, attemptKeys: joinerRefundKeys });
 }
 
 /** "Paid another way" closes: what the treasurer paid by bank, against the closed row's debt where that is in the journal. */
 async function postCloses(tx: Tx, on: (at: Date) => BookingJournalContext, input: {
-  bookingId: string; rows: readonly HistoryRefundRow[]; closes: readonly HistoryTask[];
+  bookingId: string; rows: readonly HistoryRefundRow[]; closes: readonly HistoryTask[]; groupSettlementId: string | null;
 }): Promise<void> {
   for (const row of input.rows) {
     const close = closeOf(row, input.closes);
@@ -174,7 +197,7 @@ async function postCloses(tx: Tx, on: (at: Date) => BookingJournalContext, input
     const at = completedAt(close, "refund closed as paid another way");
     const keptCents = paidAnotherWayUnpaidCents(close);
     const carriedCents = carriedRowOf(close, input.rows)?.amountCents ?? 0;
-    const { slices } = recoveryRowSlices(row);
+    const { slices } = slicesSent(row);
     const unmade = slices.filter(({ slice }) => !slice.madeRefundId);
     await postPaidAnotherWayClose(tx, on(at), {
       bookingId: input.bookingId,
@@ -182,7 +205,8 @@ async function postCloses(tx: Tx, on: (at: Date) => BookingJournalContext, input
       recordId: close.id, amountCents: close.amountCents, restCents: keptCents + carriedCents,
       rest: carriedCents > 0 ? "still-owed" : keptCents > 0 ? "club-keeps" : null,
       attemptKeys: [row.idempotencyKey, ...unmade.map(({ attemptKey }) => attemptKey)],
-      transactionIds: [...new Set(unmade.map(({ slice }) => slice.paymentTransactionId))],
+      transactionIds: [...new Set(unmade.flatMap(({ paymentTransactionId }) => paymentTransactionId ?? []))],
+      ...(isOrganiserChildRefundKey(row.idempotencyKey) ? { groupSettlementId: input.groupSettlementId } : {}),
       closedAt: at, actorMemberId: close.completedByMemberId,
     });
   }
@@ -190,9 +214,11 @@ async function postCloses(tx: Tx, on: (at: Date) => BookingJournalContext, input
 
 /** Bank and cash hand-backs: the debt when it was raised, then how it ended. */
 async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, input: {
-  bookingId: string; paymentId: string; tasks: readonly HistoryTask[]; paidCentsOf: ReadonlyMap<string, number>; fundingTransactionIds: readonly string[];
+  bookingId: string; paymentId: string; tasks: readonly HistoryTask[]; paidCentsOf: ReadonlyMap<string, number>; fundingTransactionIds: readonly string[]; groupSettlementId: string | null;
 }): Promise<{ byHandCents: number }> {
   const { bookingId } = input;
+  // A joiner whose payment holds no money row of its own is paid back out of the organiser's one payment, by bank always (#3949).
+  const fromGroup = input.groupSettlementId !== null && input.fundingTransactionIds.length === 0 ? input.groupSettlementId : null;
   /** Cents posted as paid from the bank by this run: the app did not keep which of its hand-backs were cash. */
   let byHandCents = 0;
   for (const task of input.tasks) {
@@ -201,8 +227,8 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     const paidCents = input.paidCentsOf.get(handBackKey(task.id)) ?? 0;
     const pay = async (at: Date) => {
       const posted = await postHandBackPayment(tx, on(at), { bookingId, taskId: task.id, cents: paidCents, account: "BANK",
-      fundingTransactionIds: input.fundingTransactionIds, actorMemberId: task.completedByMemberId, debtorRead: "booking-row" });
-      if (posted > 0) byHandCents += paidCents;
+        fundingTransactionIds: input.fundingTransactionIds, groupSettlementId: fromGroup, actorMemberId: task.completedByMemberId, debtorRead: "booking-row" });
+      if (posted > 0 && !fromGroup) byHandCents += paidCents;
     };
     if (task.kind === "EDIT_FINANCIAL_REVIEW") {
       if (task.status !== "COMPLETED" || paidCents <= 0) continue;
@@ -234,11 +260,100 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
   return { byHandCents };
 }
 
-/** The payment's card refund rows, oldest raised first, and the booking's tasks on it with its "Paid another way" closes apart. */
+/** A joiner's money that went back to the organiser's card, and no record says which refund paid which debt (#4521). */
+export class JoinerRefundNotRecorded extends Error {
+  constructor(readonly paymentIntentId: string, readonly closedDebtCents: readonly number[], readonly refundCents: readonly number[]) {
+    super("a joiner's card refunds cannot be paired with their debts");
+    this.name = "JoinerRefundNotRecorded";
+  }
+}
+
+/**
+ * Which recorded refund made each of a group joiner's closed debts, by row id. On one card payment the debts and the
+ * refunds must pair one to one by their cents, with no two cents equal; otherwise this throws. What the journal
+ * already holds is left alone: a live debt and its refund were paired by the refund's own key.
+ *
+ * EXAMPLE. $15.00 and $30.00 owed and closed, refunds of $30.00 and $15.00 made: paired. Two of $15.00 each: which paid
+ * which is not stored, and they can be a month apart.
+ */
+async function joinerRefundsMade(tx: Tx, paymentId: string, rows: readonly HistoryRefundRow[], closes: readonly HistoryClose[]): Promise<Map<string, string>> {
+  const made = new Map<string, string>();
+  if (!rows.some((row) => isOrganiserChildRefundKey(row.idempotencyKey))) return made;
+  const closed: HistoryRefundRow[] = [];
+  for (const row of rows) {
+    if (!isOrganiserChildRefundKey(row.idempotencyKey) || row.status !== "SUCCEEDED" || closeOf(row, closes)) continue;
+    const named = cardRefundObligationOfRecoveryKey(row);
+    if (named?.kind === "door" && !(await eventPosted(tx, memberMoneyEventKeys.refundObligation(named.ref.scope, named.ref.id)))) closed.push(row);
+  }
+  const refunds: Array<{ stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number }> = [];
+  for (const refund of await tx.paymentRefund.findMany({ where: { paymentId, paymentTransactionId: null }, orderBy: { stripeRefundId: "asc" }, select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true } })) {
+    if (isRecordedRefundStatus(refund.status) && !(await eventPosted(tx, memberMoneyEventKeys.refund(refund.stripeRefundId)))) refunds.push(refund);
+  }
+  for (const intent of new Set([...closed.map((row) => row.paymentIntentId), ...refunds.map((refund) => refund.stripePaymentIntentId ?? "")])) {
+    const debts = closed.filter((row) => row.paymentIntentId === intent);
+    const back = refunds.filter((refund) => (refund.stripePaymentIntentId ?? "") === intent);
+    const byCents = new Map(back.map((refund) => [refund.amountCents, refund.stripeRefundId]));
+    const paired = debts.length === back.length && byCents.size === back.length && new Set(debts.map((row) => row.amountCents)).size === debts.length && debts.every((row) => byCents.has(row.amountCents));
+    if (!paired) throw new JoinerRefundNotRecorded(intent, debts.map((row) => row.amountCents), back.map((refund) => refund.amountCents));
+    for (const row of debts) made.set(row.id, byCents.get(row.amountCents)!);
+  }
+  return made;
+}
+
+/** What a group's bank hand-backs to its organiser say of its joiners, and the old ledger's own refund lines do not agree (#4521). */
+export class GroupHandBackNotRecorded extends Error {
+  constructor(readonly refundedCents: number, readonly recordedCents: number) {
+    super("a group's refunds by bank transfer do not agree with its hand-back records");
+    this.name = "GroupHandBackNotRecorded";
+  }
+}
+
+/**
+ * What a group paid by bank transfer gave back when its organiser cancelled it: each joiner's share of the organiser's one
+ * hand-back, a debt on the day it was raised and paid only if an officer completed it, through the doors the live cancel
+ * and completion use. Returns what is still to hand back, by joiner. The old ledger called every share refunded on the day
+ * of the cancel, so each must have its record, for the same cents: a group cancelled before the hand-back record existed
+ * (#4042) has none, and nothing says whether the organiser was ever repaid.
+ */
+export async function postGroupHandBackHistory(tx: Tx, journal: BookingJournalContext, settlementId: string): Promise<ReadonlyMap<string, number>> {
+  const tasks = await tx.manualRefundTask.findMany({ where: groupOrganiserHandBackTasksWhere(settlementId), orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, status: true, amountCents: true, reviewContext: true, createdAt: true, completedAt: true, completedByMemberId: true } });
+  const sumBy = (rows: ReadonlyArray<readonly [string, number]>) => rows.reduce((sums, [id, cents]) => sums.set(id, (sums.get(id) ?? 0) + cents), new Map<string, number>());
+  const recorded = sumBy(tasks.flatMap((task) => (readGroupOrganiserHandBackShares(task.reviewContext)?.shares ?? []).map((share) => [share.bookingId, share.cents] as const)));
+  const refunded = sumBy((await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId, side: "SETTLEMENT", kind: "BANK_REFUND", reversesLineId: null }, orderBy: { id: "asc" },
+    select: { bookingId: true, amountCents: true } })).map((line) => [line.bookingId, -line.amountCents] as const));
+  const total = (sums: ReadonlyMap<string, number>) => [...sums.values()].reduce((sum, cents) => sum + cents, 0);
+  const agree = recorded.size === refunded.size && [...refunded].every(([id, cents]) => recorded.get(id) === cents) && total(recorded) === tasks.reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
+  if (!agree) throw new GroupHandBackNotRecorded(total(refunded), total(recorded));
+
+  const stillToPay: Array<readonly [string, number]> = [];
+  for (const task of tasks) {
+    const shares = [...readGroupOrganiserHandBackShares(task.reviewContext)!.shares].sort((left, right) => compareOrdinal(left.bookingId, right.bookingId));
+    for (const { bookingId, cents, funding } of shares) {
+      const taskId = groupHandBackShareId(task.id, bookingId);
+      if (!(await dealtWithLive(tx, memberMoneyEventKeys.refundObligation("hand-back", taskId), [memberMoneyEventKeys.handBackPaid(taskId)]))) {
+        await postHandBackObligation(tx, journalOnDay(journal, task.createdAt), { bookingId, taskId, amountCents: cents, origin: "APP", debtorRead: "booking-row" });
+      }
+      if (task.status !== "COMPLETED") {
+        stillToPay.push([bookingId, cents]);
+        continue;
+      }
+      if (!task.completedAt) throw new HistoryDateUnknown(`nothing stored says when hand-back ${task.id} was completed`);
+      await postHandBackPayment(tx, journalOnDay(journal, task.completedAt), { bookingId, taskId, cents, account: "BANK", fundingTransactionIds: [], allocation: funding,
+        groupSettlementId: funding ? null : settlementId, actorMemberId: task.completedByMemberId, debtorRead: "booking-row" });
+    }
+  }
+  return sumBy(stillToPay);
+}
+
+/** The payment's card refund rows, oldest raised first, a group joiner's marked with the refund that made it, and the booking's tasks on it with its "Paid another way" closes apart. */
 async function readMoneyBackRecords(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }) {
-  const rows = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
+  const stored = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
   const all = await tx.manualRefundTask.findMany({ where: { bookingId, paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: TASK_SELECT });
-  return { rows, closes: all.filter(isCardRefundPaidAnotherWayTask), tasks: all.filter((task) => !isCardRefundPaidAnotherWayTask(task)) };
+  const closes = all.filter(isCardRefundPaidAnotherWayTask);
+  const made = await joinerRefundsMade(tx, paymentId, stored, closes);
+  const rows = stored.map((row) => (made.has(row.id) ? { ...row, allocationPlan: recoveryRowSlices(row).slices.map(({ slice }) => ({ ...slice, madeRefundId: made.get(row.id)! })) as unknown as Prisma.JsonValue } : row));
+  return { rows, closes, tasks: all.filter((task) => !isCardRefundPaidAnotherWayTask(task)) };
 }
 
 /** Post everything the booking gave back, once its charges and its receipts are in the journal. */
@@ -251,8 +366,9 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
   const funding = await tx.paymentTransaction.findMany({ where: { paymentId, refundedAmountCents: { gt: 0 } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
 
   await postCardRefunds(tx, on, { bookingId, paymentId, rows, closes });
-  await postCloses(tx, on, { bookingId, rows, closes });
-  return postHandBacks(tx, on, { bookingId, paymentId, tasks,
+  const groupSettlementId = await groupSettlementIdOfChild(tx, bookingId);
+  await postCloses(tx, on, { bookingId, rows, closes, groupSettlementId });
+  return postHandBacks(tx, on, { bookingId, paymentId, tasks, groupSettlementId,
     paidCentsOf: new Map(bankLines.flatMap((line) => (line.postingKey ? [[line.postingKey, -line.amountCents] as const] : []))),
     fundingTransactionIds: funding.map((row) => row.id) });
 }
@@ -264,7 +380,7 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
 export async function readRefundKeysStillToSend(tx: Tx, paymentId: string): Promise<Set<string>> {
   const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT });
   return new Set(rows.filter((row) => isOpenCardRefundOperationStatus(row.status))
-    .flatMap((row) => recoveryRowSlices(row).slices.flatMap(({ slice, attemptKey }) => (slice.madeRefundId ? [] : [attemptKey]))));
+    .flatMap((row) => slicesSent(row).slices.flatMap(({ slice, attemptKey }) => (slice.madeRefundId ? [] : [attemptKey]))));
 }
 
 /**

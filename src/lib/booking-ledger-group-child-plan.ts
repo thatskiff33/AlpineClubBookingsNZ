@@ -286,6 +286,18 @@ export type GroupChildPlan =
     }
   | { kind: "refuse"; reason: BackPostRefusal; detail: string };
 
+/** The share of each joiner the settlement's CURRENT payment paid for, at what their payment took; never an earlier payment's joiner (#4521). */
+export function currentPaymentShares(
+  settlement: Pick<GroupChildSettlement, "source" | "stripePaymentIntentId">,
+  siblings: readonly GroupChildSibling[],
+): GroupSettlementChildShare[] {
+  return siblings.flatMap((sibling) =>
+    isPaidBySettlement(sibling.payment, settlement) && !paidByEarlierGroupPayment(settlement, sibling.paymentRecoveryOperations)
+      ? [{ bookingId: sibling.id, lodgeId: sibling.lodgeId, shareCents: sibling.payment.amountCents }]
+      : [],
+  );
+}
+
 /**
  * The group lines history owes one child, or null where the settlement's current
  * payment did not pay it (the back-post then treats it as any other booking). A
@@ -309,14 +321,9 @@ export function planGroupChildLines(input: {
   appealRefunds: OrganiserCardAppealRefunds;
 }): GroupChildPlan | null {
   const { child, payment, settlement } = input;
-  const current = input.siblings.filter((sibling) => !paidByEarlierGroupPayment(settlement, sibling.paymentRecoveryOperations));
-  const earlier = input.siblings.some((sibling) => sibling.id === child.id) && !current.some((sibling) => sibling.id === child.id);
-  if (!isPaidBySettlement(payment, settlement) || earlier) return null;
-  const paid: GroupSettlementChildShare[] = current.flatMap((sibling) =>
-      isPaidBySettlement(sibling.payment, settlement)
-      ? [{ bookingId: sibling.id, lodgeId: sibling.lodgeId, shareCents: sibling.payment.amountCents }]
-      : [],
-  );
+  const own = input.siblings.find((sibling) => sibling.id === child.id);
+  if (!isPaidBySettlement(payment, settlement) || (own && paidByEarlierGroupPayment(settlement, own.paymentRecoveryOperations))) return null;
+  const paid = currentPaymentShares(settlement, input.siblings);
   const shares = planGroupSettlementShareLines({ settlement, children: paid });
   if (!shares.reconciles) {
     return {

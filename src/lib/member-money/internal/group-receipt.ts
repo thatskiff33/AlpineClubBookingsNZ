@@ -1,15 +1,17 @@
 import type { Prisma } from "@prisma/client";
 import { CAPTURE_KIND_RECEIPTS } from "../../booking-ledger-capture-kinds";
 import type { GroupSettlementForPosting } from "../../booking-ledger-group-settlement-posting";
+import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
 import type { BookingLedgerPosting } from "../../booking-ledger-write";
 import { startOfClubDay, type CalendarDate } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
 import { CAPTURE_EVIDENCE_KEYS, GROUP_RECEIPT_INVOICE_EVIDENCE_KEY } from "./application-read";
-import { bookingOwnerDebtor } from "./booking-journal-read";
+import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
 import { collectReceiptCredit, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { postMemberMoneyEvent } from "./post";
+import { groupReceiptFunding } from "./refund-family";
 import { linkLegacyLinesToPostedBatch } from "./store";
 import { readSettlementGroupReceipts, type GroupPaymentIdentity, type SettlementGroupReceipt } from "./stripe-clearing-read";
 import { unwindSupersededGroupCapture } from "./superseded-group-capture";
@@ -41,9 +43,14 @@ function currentPayment(source: GroupSettlementForPosting["source"], fact: { str
   return fact.xeroInvoiceId ? { kind: "BANK", invoice: fact.xeroInvoiceId } : null;
 }
 
+/**
+ * Post the receipt of the payment the settlement is on now, once, and collect each joiner's share against what they owe.
+ * Returns whether it posted one. `hold` is M9's history alone (#4521): the shares stay uncollected, so what went back
+ * can take its part first, and {@link collectGroupReceipt} collects each after it.
+ */
 export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext,
-  settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null): Promise<void> {
-  if (isBookingJournalInactive(context)) return;
+  settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null, hold?: "hold"): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
   await assertGlobalLockHeld(tx, "Post group settlement receipt");
   const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { stripePaymentIntentId: true,
     xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
@@ -52,22 +59,23 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   if (fact.stripePaymentIntentId) {
     await unwindSupersededGroupCapture(tx, context, { bookingId: fact.groupBooking.organiserBookingId, paymentIntentId: fact.stripePaymentIntentId });
   }
-  if (!shares.length) return;
+  if (!shares.length) return false;
   const eventKey = await nextReceiptKey(tx, settlement.id, currentPayment(settlement.source, fact));
-  if (!eventKey) return;
+  if (!eventKey) return false;
   const lines = await tx.bookingLedgerLine.findMany({ where: { postingKey: { in: shares.map((share) => share.postingKey) } },
     include: { booking: { select: { memberId: true, organisationId: true } } }, orderBy: { bookingId: "asc" } });
-  if (lines.length !== shares.length || lines.reduce((sum, line) => sum + line.amountCents, 0) !== settlement.amountCents) return;
+  if (lines.length !== shares.length || lines.reduce((sum, line) => sum + line.amountCents, 0) !== settlement.amountCents) return false;
   const amounts = new Map(shares.map((share) => [share.postingKey, share.unitCents]));
-  if (lines.some((line) => !line.postingKey || amounts.get(line.postingKey) !== line.amountCents)) return;
+  if (lines.some((line) => !line.postingKey || amounts.get(line.postingKey) !== line.amountCents)) return false;
   const kind = lines[0]?.kind;
-  if ((kind !== "BANK_RECEIPT" && kind !== "CARD_CAPTURE") || lines.some((line) => line.kind !== kind || line.amountCents <= 0)) return;
+  if ((kind !== "BANK_RECEIPT" && kind !== "CARD_CAPTURE") || lines.some((line) => line.kind !== kind || line.amountCents <= 0)) return false;
   const charges = await tx.memberMoneyEvent.count({ where: { eventKey: { in: lines.map((line) => memberMoneyEventKeys.bookingCharge(line.bookingId)) } } });
-  if (charges !== lines.length) return;
+  if (charges !== lines.length) return false;
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
     [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, [GROUP_RECEIPT_INVOICE_EVIDENCE_KEY]: fact.xeroInvoiceId };
   // The provider's payment date travels with the call. Without one the receipt takes the settle's own time, never the
-  // settlement's paidAt: the live settle, the one caller, writes that after this door, so here it is an earlier payment's.
+  // settlement's paidAt: the live settle writes that after this door, so there it is an earlier payment's. M9's history
+  // (#4521) passes the paidAt of a settlement it has read as paid.
   const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? null;
   const clock = at ? receiptFactContext(context, at) : context;
   const source = { kind: "PROVIDER_FACT" as const, id: settlement.id, version: eventKey };
@@ -84,7 +92,28 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
     const sourceLine = credits.find((credit) => credit.bookingId === line.bookingId)!;
     await linkLegacyLinesToPostedBatch(tx, { journalId: receipt.journalId, receivableLegId: sourceLine.id,
       lines: [{ id: line.id, version: line.postingKey ?? line.id }] });
-    await collectReceiptCredit(tx, clock, { booking, debtor, eventKey, eventId: receipt.eventId, sourceLine,
+    if (!hold) await collectReceiptCredit(tx, clock, { booking, debtor, eventKey, eventId: receipt.eventId, sourceLine,
       collectKey: memberMoneyEventKeys.groupCollect(settlement.id, line.bookingId), source, applicationId: line.id });
   }
+  return true;
+}
+
+/**
+ * #4521 (M9), history alone: collect one joiner's share of a receipt this run posted and held, on the receipt's own day,
+ * as far as their charge still owes. The receipt is the one whose own credit names the joiner, never the settlement's
+ * payment of the day. Nothing where the share was collected already, or nothing is owed.
+ */
+export async function collectGroupReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext, settlementId: string, bookingId: string): Promise<void> {
+  if (isBookingJournalInactive(context)) return;
+  await assertGlobalLockHeld(tx, "Collect a group receipt");
+  const [funding] = await groupReceiptFunding(tx, settlementId, bookingId);
+  const collectKey = memberMoneyEventKeys.groupCollect(settlementId, bookingId);
+  if (!funding || await eventPosted(tx, collectKey)) return;
+  const sourceLine = await tx.memberMoneyLine.findUniqueOrThrow({ where: { id: funding.line.id } });
+  const { event } = await tx.memberMoneyJournal.findUniqueOrThrow({ where: { id: sourceLine.journalId }, select: { event: { select: { id: true, eventKey: true, effectiveAt: true } } } });
+  const line = await tx.bookingLedgerLine.findFirstOrThrow({ where: { postingKey: groupSettlementShareKey(settlementId, bookingId) },
+    select: { id: true, lodgeId: true, booking: { select: { memberId: true, organisationId: true } } } });
+  const eventKey = event.eventKey as MemberMoneyEventKey;
+  await collectReceiptCredit(tx, receiptFactContext(context, event.effectiveAt), { booking: { bookingId, lodgeId: line.lodgeId }, debtor: bookingOwnerDebtor(line.booking),
+    eventKey, eventId: event.id, sourceLine, collectKey, source: { kind: "PROVIDER_FACT", id: settlementId, version: eventKey }, applicationId: line.id });
 }

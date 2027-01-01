@@ -26,8 +26,10 @@ import type { Prisma } from "@prisma/client";
 
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import { findPaymentTakenEvent, PAID_EVENT_TYPES } from "@/lib/booking-narrative";
+import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refund-event-reason";
 import { BOOKING_IMPORT_PAID_REASON, isManualSettlementReversalEvent, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { readBridgedLineIds } from "@/lib/member-money/doors";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
@@ -53,9 +55,12 @@ export const readBookingEvents = (tx: Tx, bookingId: string) =>
 /** The event that first recorded the booking paid, or confirmed for nothing. */
 const readConfirmingEvent = (tx: Tx, bookingId: string) =>
   tx.bookingEvent.findFirst({ where: { bookingId, type: { in: PAID_EVENT_TYPES } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
-/** The booking's cancellation: the newest, as the back-post reads what it kept from, and never a settlement marker (#5289). */
+/**
+ * The booking's cancellation: the newest, as the back-post reads what it kept from, and never a settlement marker (#5289).
+ * An organiser who cancels a group they paid for leaves each joiner a REFUNDED event in its place, told by its reason.
+ */
 export const readCancellationEvent = (tx: Tx, bookingId: string) =>
-  tx.bookingEvent.findFirst({ where: { bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { occurredAt: true } });
+  tx.bookingEvent.findFirst({ where: { bookingId, OR: [{ type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE }, { type: "REFUNDED", reason: GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON }] }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { occurredAt: true } });
 
 /** The dates of a booking's charge events. Read once its payment's missing rows are seeded, so the first money taken is there. */
 export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise<BookingChargeDates> {
@@ -82,6 +87,8 @@ export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise
 export interface ReceiptDate {
   transactionId: string;
   amountCents: number;
+  /** A group organiser's later payment for the joiner, by an invoice of its own: its receipt has its own door. */
+  organiserExtra: boolean;
   receivedAt: Date;
   /** Whether a record of the money arriving gave the day, not the row it was asked for on or when Xero told the app. */
   proved: boolean;
@@ -102,7 +109,7 @@ const SAME_SETTLE_MS = 60_000;
 /** Each row of money the payment took, oldest first, a tie broken by the ledger's own row order. */
 export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: string): Promise<ReceiptDate[]> {
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-    select: { id: true, kind: true, status: true, amountCents: true, stripePaymentIntentId: true, createdAt: true } });
+    select: { id: true, kind: true, status: true, amountCents: true, stripePaymentIntentId: true, reason: true, createdAt: true } });
   const intents = rows.flatMap((row) => row.stripePaymentIntentId ?? []);
   const evidence = intents.length === 0 ? [] : await tx.stripeBalanceTransactionEvidence.findMany({
     where: { type: { in: [...STRIPE_TRANSACTION_TYPES.capture] }, paymentIntentId: { in: intents } },
@@ -146,7 +153,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
       : toPost.some((line) => line.reversesLineId !== null) && !reversedAt ? `nothing stored says when the payment on row ${row.id} was taken back` : null;
     // Xero tells the app of a bank transfer after it arrived, and an import of a payment the club's old system took.
     const toldLater = takings.some((line) => line.kind === "BANK_RECEIPT") || settled?.reason === BOOKING_IMPORT_PAID_REASON;
-    return { transactionId: row.id, amountCents: row.amountCents, receivedAt, proved: stripe !== undefined || (settled !== undefined && !toldLater),
+    return { transactionId: row.id, amountCents: row.amountCents, organiserExtra: row.reason === ORGANISER_EXTRA_RECEIPT_REASON, receivedAt, proved: stripe !== undefined || (settled !== undefined && !toldLater),
       toPost: toPost.some((line) => line.reversesLineId === null), reversedAt, undatable };
   }).sort((left, right) => left.receivedAt.getTime() - right.receivedAt.getTime());
 }
