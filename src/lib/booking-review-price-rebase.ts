@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import type { BookingPriceRebaseDeclineReason } from "@/lib/booking-money-reconciliation";
-import { recalculateBookingPromo } from "@/lib/booking-guest-removal-service";
+import { recalculateBookingPromo } from "@/lib/booking-guest-reprice";
 import type { CalendarDate } from "@/lib/club-time";
 import { valuedStrandNightPrices } from "@/lib/edit-night-valuation";
 import { recordBookingNightAdjustments } from "@/lib/night-adjustment-write";

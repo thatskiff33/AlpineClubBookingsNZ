@@ -1,5 +1,6 @@
 /**
- * #5407: clear the global alert windows before every real-PostgreSQL test.
+ * #5407: clear the global alert windows, and the day's count of Xero calls,
+ * before every real-PostgreSQL test.
  *
  * `notifyXeroSyncError` holds its window as one `AlertCooldown` row for every
  * Xero error, and the test clock is frozen, so a claim one test leaves never
@@ -8,6 +9,11 @@
  * A per-key alert is owned by the suite that names its subject and cleaned
  * there; a global key no suite owns is cleared here, once, so a new suite is
  * covered without knowing about it.
+ *
+ * The day's count (`XeroApiUsageDaily`) is shared the same way. Every doubled
+ * Xero call adds to the frozen day's one row, and at 850 of the day's 1,000
+ * `xeroDailyBudgetAllowsDeferrableCall` holds deferrable reads back, so which
+ * files a CI shard ran first could decide whether a later suite passed.
  *
  * Registered by `vitest.setup.ts` beside the file lock, under the same
  * `RUN_CONCURRENCY_RACE_TESTS` switch every realdb suite runs under, and only
@@ -25,6 +31,11 @@ import { isRealdbTestFile } from "./realdb-timeouts";
 
 /** The `AlertCooldown` keys shared by every test, cleared before each one. */
 export const REALDB_GLOBAL_ALERT_KEYS: readonly string[] = [XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY];
+
+const CLEAR_BEFORE_EACH_TEST: ReadonlyArray<{ text: string; values: unknown[] }> = [
+  { text: 'DELETE FROM "AlertCooldown" WHERE "key" = ANY($1)', values: [[...REALDB_GLOBAL_ALERT_KEYS]] },
+  { text: 'DELETE FROM "XeroApiUsageDaily"', values: [] },
+];
 
 const QUERY_TIMEOUT_MS = 30_000;
 const UNDEFINED_TABLE = "42P01";
@@ -59,10 +70,12 @@ export function resetRealdbGlobalAlertWindows(deps: RealdbAlertWindowResetDeps =
       await opened.connect();
       client = opened;
     }
-    try {
-      await client.query('DELETE FROM "AlertCooldown" WHERE "key" = ANY($1)', [[...REALDB_GLOBAL_ALERT_KEYS]]);
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== UNDEFINED_TABLE) throw error;
+    for (const { text, values } of CLEAR_BEFORE_EACH_TEST) {
+      try {
+        await client.query(text, values);
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== UNDEFINED_TABLE) throw error;
+      }
     }
   });
   deps.afterAll(async () => {

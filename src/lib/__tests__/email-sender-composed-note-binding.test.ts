@@ -1201,6 +1201,7 @@ describe("#2430 booking-bumped points each recipient class somewhere it can go",
 
   async function bumpedTemplateData(
     recipientCanBookOnline: boolean,
+    creditRestoredMessage?: string,
   ): Promise<EmailTemplateData> {
     await sendBookingBumpedEmail(
       { bookingId: "booking_1", recipientMemberId: "member_1", idempotencyKey: "booking_1:0" },
@@ -1211,6 +1212,7 @@ describe("#2430 booking-bumped points each recipient class somewhere it can go",
       2,
       null,
       recipientCanBookOnline,
+      creditRestoredMessage,
     );
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const [args] = mocks.sendEmail.mock.calls[0] as [
@@ -1222,6 +1224,13 @@ describe("#2430 booking-bumped points each recipient class somewhere it can go",
     // exactly why the sender supplies only the caption and the path.
     return { ...args.templateData, BASE_URL, SUPPORT_EMAIL };
   }
+
+  it("says so in the editable body when account credit was given back, and nothing when none was (ALP-1431)", async () => {
+    const sentence = "$20.00 of previously applied account credit has been restored to your account in full.";
+    expect(renderDefaultBody("booking-bumped", await bumpedTemplateData(true, sentence))).toContain(sentence);
+    mocks.sendEmail.mockClear();
+    expect(renderDefaultBody("booking-bumped", await bumpedTemplateData(true))).not.toMatch(/account credit|creditRestored/);
+  });
 
   it("a club member still gets the members-only booking flow", async () => {
     const rendered = renderDefaultBody(

@@ -237,7 +237,7 @@ export function adminBookingBumpedTemplate(data: {
 }): string {
   return layout(`
     ${heading("Booking Bumped")}
-    ${alertBox("A pending booking was released at its hold deadline because there was no longer room for its party.", "warning")}
+    ${alertBox("A pending booking was released because there was no longer room for its party.", "warning")}
     ${infoTable([
       { label: "Bumped Member", value: escapeHtml(data.bumpedMemberName) },
       { label: "Booking", value: escapeHtml(data.bookingReference) },

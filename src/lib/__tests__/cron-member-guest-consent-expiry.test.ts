@@ -312,6 +312,7 @@ beforeEach(() => {
       hasSucceededPayment: false,
       xeroAdditionalAmountCents: 0,
       zeroDollarAutoPaid: false,
+      freeHold: { outcome: "not-free" },
       // #3954: no unpaid ask on this booking, so the removal retired none.
       retiredAdditionalAsks: [],
       additionalAsk: NO_ADDITIONAL_ASK,

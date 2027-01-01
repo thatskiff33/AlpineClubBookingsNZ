@@ -48,15 +48,14 @@ vi.mock("@/lib/booking-bump-alert", () => ({
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
+import { BUMP_NOTICE_MAX_AGE_MS, BUMP_NOTICE_SWEEP_AFTER_MS, bumpNoticeIdempotencyKey } from "@/lib/booking-bump-notice-common";
+import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import {
   NOT_A_SETTLEMENT_MARKER_WHERE,
   SETTLEMENT_MARKER_EVENT_REASONS,
 } from "@/lib/manual-settlement-reversal-event";
 import {
-  BUMP_NOTICE_MAX_AGE_MS,
-  BUMP_NOTICE_SWEEP_AFTER_MS,
   bumpNoticeId,
-  bumpNoticeIdempotencyKey,
   legacyBumpNoticeKey,
   legacyBumpMarkerSource,
   BUMP_NOTICE_DELIVERERS,
@@ -64,6 +63,7 @@ import {
   recordBumpNoticesOwed,
 } from "@/lib/booking-bump-notice-owed";
 import { drainOwedNotices } from "@/lib/owed-notice/drain";
+import { recordFreeHoldFullNoticesOwed } from "@/lib/free-hold-full-notices";
 
 const BUMPED_AT = new Date("2026-07-01T00:00:00.000Z");
 const at = (ms: number) => new Date(BUMPED_AT.getTime() + ms);
@@ -144,6 +144,19 @@ beforeEach(() => {
 });
 
 describe("recordBumpNoticesOwed", () => {
+  it.each([0, 2_000])("stores restored credit only on member notices (%i cents)", async (creditRestoredCents) => {
+    const tx = { owedNotice: owedTable.delegate } as never;
+    await recordBumpNoticesOwed(tx, { bookingId: "b1", bumpedAt: BUMPED_AT, flagged: false, creditRestoredCents });
+    await recordFreeHoldFullNoticesOwed(tx, { bookingId: "b2", cancelledAt: BUMPED_AT, creditRestoredCents });
+    const memberPayload = creditRestoredCents ? { creditRestoredCents } : null;
+    expect(Object.fromEntries([...owedTable.rows.values()].map(({ kind, payload }) => [kind, payload]))).toEqual({
+      "booking-bump-member": memberPayload,
+      "booking-bump-officers": null,
+      "free-hold-full-member": memberPayload,
+      "free-hold-full-officers": null,
+    });
+  });
+
   it("records both notices, stamped at the bump, and leaves an existing marker as it is", async () => {
     const tx = { owedNotice: owedTable.delegate } as never;
     await expect(recordBumpNoticesOwed(tx, { bookingId: "b1", bumpedAt: BUMPED_AT, flagged: false })).resolves.toEqual(
@@ -192,6 +205,7 @@ describe("deliverBumpNotice, right after the commit", () => {
       2,
       "lodge-1",
       true,
+      "", // no account credit came back
     );
     expect(bumpNoticeIdempotencyKey("b1", BUMPED_AT)).toBe(`b1:${BUMPED_AT.getTime()}`);
     expect(owedTable.rows.size).toBe(0);
@@ -276,7 +290,7 @@ describe("drainOwedNotices, the sweep of the legacy AlertCooldown bump markers",
     await drainOwedNotices(DUE);
 
     // #5433 review: with the job running the sweep, for its logs.
-    expect(mocks.alertOfficers).toHaveBeenCalledWith(cancelledBooking(), true, "owed-notice-sweep");
+    expect(mocks.alertOfficers).toHaveBeenCalledWith(cancelledBooking(), bookingBumpReason(true), "owed-notice-sweep");
     expect(cooldown.rows.size).toBe(0);
   });
 

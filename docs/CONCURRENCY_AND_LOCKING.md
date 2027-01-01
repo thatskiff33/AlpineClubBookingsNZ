@@ -329,13 +329,31 @@ left a full lodge, takes the same path (ALP-1362). It holds no beds, so the
 capacity check is what stops it being booked into a full lodge; its guarded claims
 name the status it kept.
 
-**The approval of any other parked booking that owes nothing** and has no payment
-row settles in the same place (`INV-MOD-065`), through the same
-`settleReleasedStay`: same transaction, budget, order and guarded claim. What it
+**The approval of any other booking that owes nothing** and is not invoiced or paid
+settles in the same place (`INV-MOD-065`), through the same
+`settleReleasedStay`: same transaction, budget, order and guarded claim. Since
+ALP-1431 that includes one whose review opened while it stayed `PAYMENT_PENDING`, or
+`PENDING` with no non-member left; the claim is guarded on the status the row has. What it
 owes is read from the credit ledger under those locks. The capacity check covers
 the nights still to come, so a finished stay runs none. A booking request's own
 booking is left alone. No key, tier or order was added. Raced in
 `waitlist-nights-left.realdb.test.ts`.
+
+**A hold whose last non-member leaves and which owes nothing** (ALP-1431,
+`INV-MOD-065`) is booked by `settleFreeHold`, as the last step of the guest removal,
+batch edit and guest acceptance, and by `resolveHoldWindowUnderLock`. Each caller
+already holds `lock(1)` and then the lodge key, in a `LOCK1_HOLDER_TRANSACTION_BUDGET`
+transaction; the member's credit key, when credit goes back, comes after both, as in
+an edit. Everything is read again under them: status, review, amount owed, beds and the
+children's rule. The claim is an `updateMany` guarded on `PENDING`, so of an edit, an
+approval and two job runs only one books it, and the job's cancel
+(`cancelHoldForFullLodge`, which the bump shares) is guarded the same way and gives
+account credit back (`INV-PAY-019`), taking the member's credit key after both and
+before the promo rows it releases. An edit
+refused for beds throws, so nothing of it is kept. The club's day, format and posting
+context are read before the transaction (`INV-LOCK-004`). The cancelled card attempts,
+the Xero record and the emails run after the commit. No key, tier or order was added
+(`INV-LOCK-001` to `INV-LOCK-003`). Raced in `free-hold-settle.realdb.test.ts`.
 
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
@@ -8414,11 +8432,10 @@ none of them a waitlist confirmation.
 3. `adminShiftBookingDates` — no $0 settle at all, releasing a free `PENDING`
    non-member hold with every price field left as booked.
 4. An admin review approval (`admin/bookings/[id]/review/route.ts`) of a free
-   booking that belongs to a booking request, which it releases without a settle,
-   or of one whose review opened without parking it, because a guest left a full
-   lodge (`reviewParkLacksBeds`): its status stays `PAYMENT_PENDING`.
-   Until ALP-1324 it did so for any free booking parked for review, and rows it
-   left then are still in the shape; now it books those (`INV-MOD-065`).
+   booking that belongs to a booking request. Before ALP-1324 any free booking parked
+   for review came out this way, and before ALP-1431 so did one whose review opened
+   without parking it or which had an unfinished card payment. Rows left then remain;
+   an approval now books all of those (`INV-MOD-065`).
 5. The group settlement reaper — a price-blind `CONFIRMED -> PAYMENT_PENDING`
    revert of a never-billed `ORGANISER_PAYS` child.
 6. A guest ADD releasing a free `PENDING` non-member hold

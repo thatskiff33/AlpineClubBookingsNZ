@@ -718,23 +718,34 @@ cancel commits (`settleableStatusesFor`). One an edit's new price superseded goe
 
 ## INV-MOD-065
 
-Approving the review of a booking parked in AWAITING_REVIEW that owes nothing
-books it in the same transaction (ALP-1324): the $0 payment, PAID, its
-confirmation ledger lines. PAYMENT_PENDING at $0 is a dead end, because no pay
-door takes it.
+A booking that owes nothing is booked where it stops waiting, in that transaction:
+the $0 payment, PAID, its confirmation ledger lines. No pay door takes $0.
 
-- **Owes nothing** is price less credit applied, read under the locks. Credit
-  above the price goes back.
+- **An officer approves its review** (ALP-1324): parked in AWAITING_REVIEW, or left
+  PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`) because the
+  review opened without parking it (ALP-1407).
+- **The last non-member leaves a hold** (ALP-1431): the edit books it
+  (`settleFreeHold`). A child's night with no adult opens a review instead
+  (`INV-HOST-058`). No room refuses an owner's or officer's edit, never someone
+  leaving or accepting.
+- **The hold job** takes such a hold still waiting, oldest first. With no room it
+  cancels it and tells the owner and officers, but never one that owes money, has an
+  open review, or checks in today or earlier.
+- **Owes nothing** is price and any recorded change fee, less credit applied, read
+  under the locks. Credit above the price goes back.
 - **Beds.** The nights still to come must fit, the booking itself uncounted, or
-  carry an overbooking stamp; otherwise the approval is refused and nothing
-  changes. A finished stay needs none.
+  hold their beds or carry an overbooking stamp (`checkBedsForPayment`); otherwise the
+  approval is refused and nothing changes. A finished stay needs none, and no edit or
+  job books one.
 - **Whole.** No night comes off and nothing is repriced. A stay held from the
   waitlist is cut to its nights left first (`INV-CAP-044`), and then booked if it
   owes nothing, even when its review opened without parking it (`INV-MOD-013`).
-- **Left out:** a booking that belongs to a booking request, and one that has a
-  payment row.
+- **Left out:** a booking request's own booking; one invoiced, switched to internet
+  banking or paid (`isInvoicedOrPaid`; a card payment never finished is no bar,
+  ALP-1406); a DRAFT; and, unless parked, a place its group's organiser pays for.
 
-One writer, `approveParkedStay`. Pins: `waitlist-review-approval.test.ts`,
+One settle step, `settleReleasedStay` (`src/lib/released-stay-settle.ts`). Pins:
+`free-hold-settle.realdb.test.ts`, `waitlist-review-approval.test.ts`,
 `waitlist-nights-left.realdb.test.ts`, `children-need-an-adult.realdb.test.ts`.
 
 ## INV-MOD-014

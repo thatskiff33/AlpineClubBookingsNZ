@@ -22,7 +22,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 // Keyed by file and the writer's ordinal within it, so a new writer in an
 // exempt file still needs its own classification.
 const NO_PROMO: Record<string, string> = {
-  "src/lib/cron-confirm-pending.ts:3": "Split non-member guest children carry no promotion; booking-create attaches codes only to the parent.",
+  "src/lib/cron-confirm-pending.ts:2": "Split non-member guest children carry no promotion; booking-create attaches codes only to the parent.",
   "src/lib/cron-quote-expiry-reminders.ts:1": "Officer-priced quote holds never apply a promo code.",
   "src/lib/cron-quote-expiry-reminders.ts:2": "Officer-priced quote holds never apply a promo code.",
   "src/lib/booking-request-quotes.ts:1": "Officer-priced quote holds never apply a promo code.",

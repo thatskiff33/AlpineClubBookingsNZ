@@ -9,7 +9,9 @@
  * dashboard refund matched by itself (#5535,
  * `email-message-dashboard-refund-matched-alert.ts`) and the member's and
  * officers' notices of a booking cancelled because the lodge was full when its
- * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`), and the
+ * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`), the
+ * member's notice of a free booking on hold cancelled for a full lodge
+ * (ALP-1431, `email-message-free-hold-full.ts`), and the
  * waiting member's notice that a lodge cannot offer them a place (ALP-1447,
  * `email-message-waitlist-blocked.ts`). Each one's
  * entries are defined once, in its own module; this one only combines them, so
@@ -40,6 +42,11 @@ import {
   DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   dashboardRefundMatchedAlertSampleValue,
 } from "@/lib/email-message-dashboard-refund-matched-alert";
+import {
+  FREE_HOLD_FULL_DEFAULTS,
+  FREE_HOLD_FULL_REQUIRED_TOKENS,
+  FREE_HOLD_FULL_TRIGGERS,
+} from "@/lib/email-message-free-hold-full";
 import {
   LODGE_FULL_NOTICE_DEFAULTS,
   LODGE_FULL_NOTICE_REQUIRED_TOKENS,
@@ -81,6 +88,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS,
   ...LODGE_FULL_NOTICE_DEFAULTS,
   ...REVIEW_WAITING_DEFAULTS,
+  ...FREE_HOLD_FULL_DEFAULTS,
   ...WAITLIST_BLOCKED_DEFAULTS,
 } as const;
 
@@ -93,6 +101,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_REQUIRED_TOKENS,
   ...LODGE_FULL_NOTICE_REQUIRED_TOKENS,
   ...REVIEW_WAITING_REQUIRED_TOKENS,
+  ...FREE_HOLD_FULL_REQUIRED_TOKENS,
   ...WAITLIST_BLOCKED_REQUIRED_TOKENS,
 };
 
@@ -106,6 +115,7 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   ...LODGE_FULL_NOTICE_TRIGGERS,
   ...REVIEW_WAITING_TRIGGERS,
+  ...FREE_HOLD_FULL_TRIGGERS,
   ...WAITLIST_BLOCKED_TRIGGERS,
 };
 
