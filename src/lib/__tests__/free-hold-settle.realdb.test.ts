@@ -111,6 +111,7 @@ async function clean(): Promise<void> {
   await prisma.payment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.bookingRequest.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
   await prisma.adultMemberHostingPolicy.deleteMany({ where: { OR: [{ lodgeId: LODGE }, { lodgeId: null }] } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
@@ -166,6 +167,11 @@ const applyCredit = (row: Row, cents: number) => prisma.memberCredit.createMany(
   { memberId: row.ownerId, amountCents: 9_000, type: "ADMIN_ADJUSTMENT", description: "opening" },
   { memberId: row.ownerId, amountCents: -cents, type: "BOOKING_APPLIED", description: "applied", appliedToBookingId: row.id },
 ] });
+/** The booking came from a booking request, or is held for one. */
+const ofRequest = (row: Row, link: "convertedBookingId" | "heldBookingId") => prisma.bookingRequest.create({ data: {
+  status: link === "convertedBookingId" ? "CONVERTED" : "NEW", contactFirstName: "Request", contactLastName: "Proof", contactEmail: `${PREFIX}request@example.invalid`,
+  checkIn: day(FRI), checkOut: day(after(SAT)), guests: [], lodgeId: LODGE, [link]: row.id,
+} });
 const openReview = (row: Row) => prisma.booking.update({ where: { id: row.id }, data: { requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: "Please look." } });
 
 const asMember = (id: string) => { raceSession.current = { user: { id, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } }; };
@@ -453,6 +459,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const [pat, anna] = [await newMember("Pat"), await newMember("Anna")];
       const row = await book("PAYMENT_PENDING", [{ name: "Anna", member: true, memberId: anna, cents: 5_000 }, { name: "Kid", tier: "CHILD", member: true }], { memberId: pat });
       expect(await removal(row, 0, anna)).toMatchObject({ http: 200, body: { booking: { status: "PAYMENT_PENDING" } } });
+      // The removal's own email is sent without being waited for.
+      await vi.waitFor(async () => expect(await prisma.emailLog.count({ where: { bookingId: row.id } })).toBe(1), { timeout: 10_000 });
       const before = await snapshot(row);
       expect(before.booking).toMatchObject({ adminReviewStatus: "PENDING", finalPriceCents: 0 });
       expect(await approve(row)).toMatchObject({ http: 409, body: { error: expect.stringContaining("the lodge has no bed for it") } });
@@ -521,6 +529,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         ["owes money", () => stuck(1, { finalPriceCents: 2_000, totalPriceCents: 2_000 })],
         ["has an open review", async () => { const row = await stuck(1); await openReview(row); return row; }],
         ["is its group organiser's to pay", () => stuck(1, { organiserSettled: true })],
+        ["came from a booking request", async () => { const row = await stuck(1); await ofRequest(row, "convertedBookingId"); return row; }],
+        ["is held for a booking request", async () => { const row = await stuck(1); await ofRequest(row, "heldBookingId"); return row; }],
         ["has an invoice", async () => { const row = await stuck(1); await prisma.payment.create({ data: { bookingId: row.id, amountCents: 0, status: "PENDING", source: "INTERNET_BANKING" } }); return row; }],
       ])("leaves alone one that %s", async (_why, make) => {
         const row = await make();
@@ -544,6 +554,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         const [toPat, toOfficers] = mail.sent as [(typeof mail.sent)[number], (typeof mail.sent)[number]];
         expect(toPat.subject).toContain("Lodge Full");
         for (const words of ["own booking, with nothing to pay", "the lodge is full", "Nothing was charged", "You can book other dates, or contact the club"]) expect(toPat.html.replaceAll("&#39;", "'")).toContain(words);
+        expect(toPat.html).not.toContain("account credit");
         expect(toOfficers.html).toContain("This booking had nothing to pay but was still waiting to be confirmed");
         for (const { html } of mail.sent) expect(html).not.toMatch(/non-member|provisional guest|guests could|hold deadline/i);
         expect(await emails(row, "booking-guests-cancelled")).toBe(0);
@@ -558,6 +569,16 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         expect(await runJob()).toMatchObject({ bumpedBookingIds: [row.id], failedBookingIds: [] });
         const balance = await prisma.memberCredit.aggregate({ where: { memberId: row.ownerId }, _sum: { amountCents: true } });
         expect(balance._sum.amountCents).toBe(9_000);
+        expect(mail.sent[0]!.subject).toContain("Lodge Full");
+        expect(mail.sent[0]!.html).toContain("$20.00 of previously applied account credit has been restored to your account in full.");
+      });
+
+      it("says so too when it bumps an ordinary hold that had fallen due", async () => {
+        const row = await holdWithGus([], { nonMemberHoldUntil: day("2026-06-30") });
+        await applyCredit(row, 2_000);
+        expect(await runJob()).toMatchObject({ bumpedBookingIds: [row.id], failedBookingIds: [] });
+        expect(mail.sent[0]!.html).toContain("has been bumped due to member demand");
+        expect(mail.sent[0]!.html).toContain("$20.00 of previously applied account credit has been restored to your account in full.");
       });
 
       it("makes good once the emails a stopped run never sent", async () => {

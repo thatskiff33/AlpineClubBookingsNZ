@@ -64,7 +64,7 @@ import {
   settleOwedAlert,
 } from "@/lib/alert-cooldown";
 import { alertOfficersOfBump } from "@/lib/booking-bump-alert";
-import { BUMP_KIND_COMMON, bumpNoticeIdempotencyKey, type BumpNoticeBooking } from "@/lib/booking-bump-notice-common";
+import { BUMP_KIND_COMMON, bumpNoticeIdempotencyKey, creditRestoredMessageOf, creditRestoredPayload, type BumpNoticeBooking } from "@/lib/booking-bump-notice-common";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import { bookingOwner } from "@/lib/booking-owner";
 import { sendBookingBumpedEmail, sendBookingGuestsCancelledEmail } from "@/lib/email";
@@ -103,15 +103,22 @@ export function bumpNoticeId(kind: BumpNoticeKind, bookingId: string, bumpedAt: 
   return owedNoticeId(KIND[kind], bookingId, bumpedAt, variantOf(flagged));
 }
 
-/** One bump's owed notices: the booking, the variant, and the instant that keys and stamps the markers. */
+/** One bump's owed notices: the booking, the variant, the instant that keys and stamps the markers, and the account credit given back (none when left out). */
 export interface OwedBumpNotice {
   bookingId: string;
   bumpedAt: Date;
   flagged: boolean;
+  creditRestoredCents?: number;
 }
 
 function bumpMarkerInput(kind: BumpNoticeKind, owed: OwedBumpNotice) {
-  return { kind: KIND[kind], subjectId: owed.bookingId, eventAt: owed.bumpedAt, variant: variantOf(owed.flagged) };
+  return {
+    kind: KIND[kind],
+    subjectId: owed.bookingId,
+    eventAt: owed.bumpedAt,
+    variant: variantOf(owed.flagged),
+    payload: kind === "member" ? creditRestoredPayload(owed.creditRestoredCents ?? 0) : null,
+  };
 }
 
 /**
@@ -123,15 +130,17 @@ function bumpMarkerInput(kind: BumpNoticeKind, owed: OwedBumpNotice) {
  */
 export async function recordBumpNoticesOwed(
   tx: Pick<Prisma.TransactionClient, "owedNotice">,
-  { bookingId, flagged, bumpedAt = new Date() }: { bookingId: string; flagged: boolean; bumpedAt?: Date },
+  { bookingId, flagged, bumpedAt = new Date(), creditRestoredCents }: { bookingId: string; flagged: boolean; bumpedAt?: Date; creditRestoredCents?: number },
 ): Promise<OwedBumpNotice> {
-  const owed = { bookingId, bumpedAt, flagged };
+  const owed = { bookingId, bumpedAt, flagged, creditRestoredCents };
   await recordOwedNotices(
     tx,
     KINDS.map((kind) => bumpMarkerInput(kind, owed)),
   );
   return owed;
 }
+
+const isFlagged = (marker: OwedNoticeMarker) => marker.variant === FLAGGED_VARIANT;
 
 /**
  * The member's email, with the bump's event key. Settled when the send
@@ -140,13 +149,13 @@ export async function recordBumpNoticesOwed(
  */
 async function sendBumpedMemberNotice(
   booking: BumpNoticeBooking,
-  flagged: boolean,
+  marker: OwedNoticeMarker,
   { idempotencyKey, job }: { idempotencyKey: string; job: string },
 ): Promise<OwedNoticeOutcome> {
   const owner = bookingOwner(booking);
   const context = { bookingId: booking.id, recipientMemberId: owner.memberId, idempotencyKey };
   try {
-    if (flagged) {
+    if (isFlagged(marker)) {
       await sendBookingGuestsCancelledEmail(
         context,
         owner.member.email,
@@ -175,6 +184,7 @@ async function sendBumpedMemberNotice(
         // at the club contact page, the same branch the non-login school
         // contact already took.
         owner.member.canLogin ?? false,
+        await creditRestoredMessageOf(marker),
       );
     }
     return "settled";
@@ -184,15 +194,13 @@ async function sendBumpedMemberNotice(
   }
 }
 
-const isFlagged = (marker: OwedNoticeMarker) => marker.variant === FLAGGED_VARIANT;
-
 const BUMP_DELIVERER: Record<BumpNoticeKind, OwedNoticeDeliverer<BumpNoticeBooking>> = {
   member: {
     ...BUMP_KIND_COMMON,
     kind: KIND.member,
     audience: "member",
     idempotencyKey: (marker) => bumpNoticeIdempotencyKey(marker.subjectId, marker.eventAt),
-    deliver: (booking, marker, context) => sendBumpedMemberNotice(booking, isFlagged(marker), context),
+    deliver: (booking, marker, context) => sendBumpedMemberNotice(booking, marker, context),
   },
   officers: {
     ...BUMP_KIND_COMMON,

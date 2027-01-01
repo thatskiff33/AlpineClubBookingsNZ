@@ -40,14 +40,14 @@ async function writeBumpedEvent(
 /**
  * Cancel a hold the lodge has no room for, under the caller's locks: the guarded claim,
  * beds, promo codes, payment links, account credit, ledger lines and the BUMPED event,
- * whose time is returned. Null, and nothing written, when the claim was lost.
+ * whose time is returned with the account credit given back. Null, and nothing written, when the claim was lost.
  */
 export async function cancelHoldForFullLodge(
   tx: Prisma.TransactionClient,
   booking: Pick<Booking, "id" | "lodgeId" | "checkIn" | "checkOut"> & Parameters<typeof bookingOwner>[0],
   journal: BookingJournalContext,
   event: Parameters<typeof writeBumpedEvent>[2],
-): Promise<Date | null> {
+): Promise<{ cancelledAt: Date; creditRestoredCents: number } | null> {
   // The member's credit key comes before the promo rows released below (`INV-LOCK-002`).
   // An organisation has no credit ledger, so no key.
   const creditOwnerId = bookingOwner(booking).memberId;
@@ -81,9 +81,9 @@ export async function cancelHoldForFullLodge(
 
   await revokePaymentLinksForBooking(booking.id, tx);
   // `INV-PAY-019`: account credit put towards it goes back in full.
-  if (creditOwnerId) await restoreCreditFromBooking(creditOwnerId, booking.id, tx, undefined, undefined, journal);
+  const creditRestoredCents = creditOwnerId ? await restoreCreditFromBooking(creditOwnerId, booking.id, tx, undefined, undefined, journal) : 0;
   // #3611: nothing was paid, so nothing is kept; the stay's ledger lines are
   // reversed if a reversed mark-paid left it confirmed there (lock(1) above).
   await postCancellationLedgerLines({ store: tx, journal, bookingId: booking.id, lodgeId: booking.lodgeId, keptCents: 0, site: "confirm-pending:capacity-bump" });
-  return writeBumpedEvent(tx, booking.id, event);
+  return { cancelledAt: await writeBumpedEvent(tx, booking.id, event), creditRestoredCents };
 }

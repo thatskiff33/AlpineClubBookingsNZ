@@ -781,6 +781,8 @@ export async function sendBookingBumpedEmail(
   // let a future send site mail a login-less contact a members-only link
   // without anyone noticing (#2430 review).
   recipientCanBookOnline: boolean,
+  // ALP-1431: the sentence about account credit the cancel gave back, empty when none was.
+  creditRestoredMessage = "",
 ): Promise<EmailSendOutcome> {
   const rebook = bookingBumpedRebookAction(recipientCanBookOnline);
   // #5249: a member offered a calendar entry gets its cancellation and a note.
@@ -806,6 +808,7 @@ export async function sendBookingBumpedEmail(
       guestCount,
       recipientCanBookOnline,
       calendar.note,
+      creditRestoredMessage,
     )),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
     templateName: "booking-bumped",
@@ -818,6 +821,7 @@ export async function sendBookingBumpedEmail(
       // the path so the club's own configured public URL still resolves it.
       rebookLabel: rebook.label,
       rebookPath: rebook.path,
+      creditRestoredMessage,
       calendarRemovalNote: calendar.note,
     },
     attachments: calendar.attachments,

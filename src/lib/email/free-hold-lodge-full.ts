@@ -27,6 +27,8 @@ export async function sendBookingFreeHoldLodgeFullEmail(data: {
   lodgeId: string | null;
   /** #2430: the owner's `Member.canLogin`; false for an organisation. */
   recipientCanBookOnline: boolean;
+  /** The sentence about account credit given back, empty when none was. */
+  creditRestoredMessage: string;
   idempotencyKey: string;
 }): Promise<EmailSendOutcome> {
   const calendar = await resolveBookingCalendarRemoval({
@@ -47,6 +49,7 @@ export async function sendBookingFreeHoldLodgeFullEmail(data: {
       checkIn: emailCalendarDay(data.checkIn),
       checkOut: emailCalendarDay(data.checkOut),
       guestCount: data.guestCount,
+      creditRestoredMessage: data.creditRestoredMessage,
       calendarRemovalNote: calendar.note,
       rebookLabel: rebook.label,
       rebookPath: rebook.path,

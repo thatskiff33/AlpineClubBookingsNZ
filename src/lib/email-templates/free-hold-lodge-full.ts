@@ -12,6 +12,8 @@ export function bookingFreeHoldLodgeFullTemplate(data: {
   guestCount: number;
   /** #2430: whether this owner can sign in and book again; if not, the button goes to the club's contact page. */
   recipientCanBookOnline: boolean;
+  /** `creditRestoredMessageOf`, empty when no account credit came back. */
+  creditRestoredMessage: string;
   /** #5249: `calendarRemovalNote`, empty when no calendar entry was offered. */
   calendarNote: string;
 }): string {
@@ -24,7 +26,7 @@ export function bookingFreeHoldLodgeFullTemplate(data: {
       { label: "Check-out", value: emailCalendarDay(data.checkOut) },
       { label: "Guests", value: String(data.guestCount) },
     ])}
-    ${alertBox(FREE_HOLD_FULL_COPY.notCharged, "info")}${data.calendarNote ? paragraph(escapeHtml(data.calendarNote)) : ""}
+    ${alertBox(FREE_HOLD_FULL_COPY.notCharged, "info")}${data.creditRestoredMessage ? alertBox(escapeHtml(data.creditRestoredMessage), "success") : ""}${data.calendarNote ? paragraph(escapeHtml(data.calendarNote)) : ""}
     ${paragraph(escapeHtml(FREE_HOLD_FULL_COPY.next))}
     ${button(rebook.label, BASE_URL + rebook.path)}
     ${supportContactSentence("If you have any questions, contact the club at ")}

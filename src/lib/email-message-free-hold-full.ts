@@ -17,7 +17,7 @@ export const FREE_HOLD_FULL_COPY = {
 export const FREE_HOLD_FULL_DEFAULTS = {
   "booking-free-hold-lodge-full": {
     "defaultSubject": "Booking Cancelled: Lodge Full - {{CLUB_LODGE_NAME}}",
-    "defaultBody": `Booking Cancelled: Lodge Full\n\nHi {{firstName}}, ${FREE_HOLD_FULL_COPY.cancelled}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\n${FREE_HOLD_FULL_COPY.notCharged}\n\n{{calendarRemovalNote}}\n\n${FREE_HOLD_FULL_COPY.next}\n\n{{rebookLabel}}: {{BASE_URL}}{{rebookPath}}\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}.`,
+    "defaultBody": `Booking Cancelled: Lodge Full\n\nHi {{firstName}}, ${FREE_HOLD_FULL_COPY.cancelled}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\n${FREE_HOLD_FULL_COPY.notCharged}\n\n{{creditRestoredMessage}}\n\n{{calendarRemovalNote}}\n\n${FREE_HOLD_FULL_COPY.next}\n\n{{rebookLabel}}: {{BASE_URL}}{{rebookPath}}\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}.`,
   },
 } as const;
 

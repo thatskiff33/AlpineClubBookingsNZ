@@ -6,10 +6,13 @@
  */
 import { BookingEventType, BookingStatus, Prisma } from "@prisma/client";
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
+import { clubFormatValues } from "@/lib/club-format-server";
+import { lodgeFullCreditRestoredMessage } from "@/lib/lodge-full-cancellation-figures";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { OWED_OFFICER_ALERT_MAX_AGE_MS, owedOfficerAlertSendBy } from "@/lib/owed-notice/deliver";
-import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
+import { owedNoticePayloadNumber, type OwedNoticeMarker, type OwedNoticePayload } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { formatCents } from "@/lib/utils";
 
 /**
  * How long a marker waits after its last attempt before the sweep tries it:
@@ -29,6 +32,19 @@ export const BUMP_NOTICE_MAX_AGE_MS = OWED_OFFICER_ALERT_MAX_AGE_MS;
 /** The member email's event key: one EmailLog row per bump, the format #5407 shipped. */
 export function bumpNoticeIdempotencyKey(bookingId: string, bumpedAt: Date): string {
   return `${bookingId}:${bumpedAt.getTime()}`;
+}
+
+/** The member marker's payload: the account credit the cancel gave back, which only its transaction knows. None when there was none. */
+export function creditRestoredPayload(creditRestoredCents: number): OwedNoticePayload | null {
+  return creditRestoredCents > 0 ? { creditRestoredCents } : null;
+}
+
+/** The member's sentence about that credit, empty when none came back. Reads the club's format, so outside any transaction. */
+export async function creditRestoredMessageOf(marker: OwedNoticeMarker): Promise<string> {
+  const creditRestoredCents = owedNoticePayloadNumber(marker, "creditRestoredCents") ?? 0;
+  if (creditRestoredCents <= 0) return "";
+  const format = await clubFormatValues();
+  return lodgeFullCreditRestoredMessage({ creditRestoredCents }, (cents) => formatCents(cents, format));
 }
 
 /** What the notices need, read again by the sweep. */

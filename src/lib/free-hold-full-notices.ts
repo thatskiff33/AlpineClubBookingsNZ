@@ -14,7 +14,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { alertOfficersOfBump } from "@/lib/booking-bump-alert";
-import { BUMP_KIND_COMMON, bumpNoticeIdempotencyKey, type BumpNoticeBooking } from "@/lib/booking-bump-notice-common";
+import { BUMP_KIND_COMMON, bumpNoticeIdempotencyKey, creditRestoredMessageOf, creditRestoredPayload, type BumpNoticeBooking } from "@/lib/booking-bump-notice-common";
 import { FREE_HOLD_LODGE_FULL_REASON } from "@/lib/booking-bump-reason";
 import { bookingOwner } from "@/lib/booking-owner";
 import { sendBookingFreeHoldLodgeFullEmail } from "@/lib/email/free-hold-lodge-full";
@@ -27,7 +27,7 @@ const MEMBER: OwedNoticeDeliverer<BumpNoticeBooking> = {
   kind: "free-hold-full-member",
   audience: "member",
   idempotencyKey: (marker) => bumpNoticeIdempotencyKey(marker.subjectId, marker.eventAt),
-  deliver: async (booking, _marker, { idempotencyKey, job }) => {
+  deliver: async (booking, marker, { idempotencyKey, job }) => {
     const owner = bookingOwner(booking);
     try {
       await sendBookingFreeHoldLodgeFullEmail({
@@ -40,6 +40,7 @@ const MEMBER: OwedNoticeDeliverer<BumpNoticeBooking> = {
         guestCount: booking.guests.length,
         lodgeId: booking.lodgeId,
         recipientCanBookOnline: owner.member.canLogin ?? false,
+        creditRestoredMessage: await creditRestoredMessageOf(marker),
         idempotencyKey,
       });
       return "settled";
@@ -63,11 +64,16 @@ export const FREE_HOLD_FULL_NOTICE_DELIVERERS = [MEMBER, OFFICERS] as const;
 /** Inside the cancel's transaction, as its last write: both notices, keyed and stamped with its time. */
 export function recordFreeHoldFullNoticesOwed(
   tx: Pick<Prisma.TransactionClient, "owedNotice">,
-  { bookingId, cancelledAt }: { bookingId: string; cancelledAt: Date },
+  { bookingId, cancelledAt, creditRestoredCents }: { bookingId: string; cancelledAt: Date; creditRestoredCents: number },
 ): Promise<OwedNoticeMarker[]> {
   return recordOwedNotices(
     tx,
-    FREE_HOLD_FULL_NOTICE_DELIVERERS.map(({ kind }) => ({ kind, subjectId: bookingId, eventAt: cancelledAt })),
+    FREE_HOLD_FULL_NOTICE_DELIVERERS.map(({ kind, audience }) => ({
+      kind,
+      subjectId: bookingId,
+      eventAt: cancelledAt,
+      payload: audience === "member" ? creditRestoredPayload(creditRestoredCents) : null,
+    })),
   );
 }
 

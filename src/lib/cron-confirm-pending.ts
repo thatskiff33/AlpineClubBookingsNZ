@@ -456,9 +456,9 @@ async function resolveUndatedHold(
     );
     return { type: "already_processed" };
   }
-  const cancelledAt = await cancelHoldForFullLodge(tx, booking, journal, { reason: FREE_HOLD_LODGE_FULL_REASON, snapshot: { flagged: false, freeHold: true } });
-  if (!cancelledAt) return { type: "already_processed" };
-  return { type: "free_hold_lodge_full", booking, owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId: booking.id, cancelledAt }) };
+  const cancelled = await cancelHoldForFullLodge(tx, booking, journal, { reason: FREE_HOLD_LODGE_FULL_REASON, snapshot: { flagged: false, freeHold: true } });
+  if (!cancelled) return { type: "already_processed" };
+  return { type: "free_hold_lodge_full", booking, owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId: booking.id, ...cancelled }) };
 }
 
 /**
@@ -571,10 +571,10 @@ async function resolveHoldWindowUnderLock(
     const { mayPay, nightDetails } = await checkBedsForPayment(tx, bookingLodgeId, booking);
     if (!mayPay || (await bedsLostToCapacityCut(tx, bookingLodgeId, booking, nightDetails))) {
       const flagged = booking.cancelIfGuestsBumped;
-      const bumpedAt = await cancelHoldForFullLodge(tx, booking, journal, { reason: bookingBumpReason(flagged), snapshot: { flagged } });
-      if (!bumpedAt) return { type: "already_processed" };
+      const bumped = await cancelHoldForFullLodge(tx, booking, journal, { reason: bookingBumpReason(flagged), snapshot: { flagged } });
+      if (!bumped) return { type: "already_processed" };
       // #5407: both notices are owed from this commit until sent; the last write.
-      const owed = await recordBumpNoticesOwed(tx, { bookingId: booking.id, flagged, bumpedAt });
+      const owed = await recordBumpNoticesOwed(tx, { bookingId: booking.id, flagged, bumpedAt: bumped.cancelledAt, creditRestoredCents: bumped.creditRestoredCents });
 
       return { type: "bumped", booking, flagged: owed.flagged, owed };
     }

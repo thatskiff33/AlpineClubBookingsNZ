@@ -63,8 +63,8 @@ export function lodgeFullRefundMessage(figures: LodgeFullCancellationFigures, mo
   return `${capitalise(withClubFollowUp(clauses.join("; "), checkCents > 0 ? [`the remaining ${money(checkCents)}`] : []))}.`;
 }
 
-/** The member's account credit line, empty when none was applied. */
-export function lodgeFullCreditRestoredMessage({ creditRestoredCents }: LodgeFullCancellationFigures, money: Money): string {
+/** The member's account credit line, empty when none was applied. A hold cancelled for a full lodge says it too (`booking-bump-notice-common.ts`). */
+export function lodgeFullCreditRestoredMessage({ creditRestoredCents }: Pick<LodgeFullCancellationFigures, "creditRestoredCents">, money: Money): string {
   return creditRestoredCents > 0 ? `${money(creditRestoredCents)}${creditRestoredSentenceTail("in-full")}` : "";
 }
 
