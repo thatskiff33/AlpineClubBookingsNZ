@@ -1203,9 +1203,9 @@ jobs:
       # it runs after this job's own gates, so the required job does real work
       # before it waits (#4425). One poll of this run attempt gates the unit
       # shards, the three jobs `verify` used to run in series, and (#4907,
-      # owner decision 11 Nov 2026) the real-PostgreSQL suites in the four
-      # `realdb-all` shards (#5670: `--matrix`, held to the gate's one shard
-      # count, `EXPECTED_SHARD_COUNT`, which the unit shards share).
+      # owner decision 11 Nov 2026) the real-PostgreSQL suites in the
+      # `realdb-all` shards (#5670: `--matrix <label>/<count>`, a count of their
+      # own since ALP-1461; the unit shards' is `EXPECTED_SHARD_COUNT`).
       # The script refuses absent, duplicate, skipped and failed jobs and a shard
       # number or count that does not belong; it fails at once on the first
       # failure, and times out rather than making `verify` vacuously green.
@@ -1221,7 +1221,7 @@ jobs:
       - name: Require the unit-test shards, typecheck, lint, build and real-PostgreSQL suites to pass
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"
+        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites/5" --job Typecheck --job Lint --job "Production build"
 
       # #3432: deliberately LAST. Keep the detailed base-selection contract
       # above beside the full-history checkout it depends on; placing this
@@ -1607,14 +1607,12 @@ jobs:
   # an advisory lock in `vitest.setup.ts`), so a shard is as long as its files
   # one after another.
   #
-  # #5670: four shards, each with its own PostgreSQL service, each running
-  # `scripts/ci/realdb-files.mjs --shard <i>/4`: the list dealt by measured
-  # time (ALP-1321), so each file on it runs in exactly one shard and the slow
-  # ones (`realdb-file-seconds.mjs`) are spread. The shard count is
-  # in the matrix, the `name:` and `REALDB_SHARD`; the census and the gate's
-  # tests hold all three to the gate's one shard count
-  # (`EXPECTED_SHARD_COUNT` in `require-test-shards.mjs`, shared with the unit
-  # shards), so a fifth real-database shard needs the gate changed too.
+  # #5670: five shards (four until ALP-1461), each with its own PostgreSQL
+  # service, each running `scripts/ci/realdb-files.mjs --shard <i>/5`: the list
+  # dealt by measured time (ALP-1321, `realdb-file-seconds.mjs`), so each file
+  # on it runs in exactly one shard. The shard count is in the matrix, the
+  # `name:`, `REALDB_SHARD` and the gate's `--matrix` flag in `verify`; the
+  # census and the gate's tests hold all four to one number.
   #
   # BLOCKING through `verify` (#4907, owner decision 11 Nov 2026, option B):
   # no shard is a branch-protection context of its own; `verify`'s same-attempt
@@ -1636,7 +1634,7 @@ jobs:
   # cannot share this database (booking-ledger-history-seed, run by
   # `scripts/booking-ledger-seed-gate.sh`) is in the quarantine file.
   realdb-all:
-    name: Real-PostgreSQL suites (${{ matrix.shard }}/4)
+    name: Real-PostgreSQL suites (${{ matrix.shard }}/5)
     runs-on: ubuntu-26.04
     # As one job, PR CI measured it at 9m02s (#4476). By 8 Nov 2026 it took
     # 16-18 minutes on `main` and was cancelled at the old 20-minute limit in 4
@@ -1652,10 +1650,15 @@ jobs:
     # round-robin had put the three slowest files on shard 4, which took 14-21
     # minutes and was cancelled at 25 once. ALP-1321 cut the slowest of them by
     # five minutes and deals the files by measured time: about 11 minutes of
-    # files a shard. A shard that nears 25 needs its slow files' times
-    # refreshed in `realdb-file-seconds.mjs`, or a fifth shard (which means
-    # giving the gate a count of its own for this matrix), not a longer limit
-    # (the `verify` gate's run allowance stays the test shards' 45).
+    # files a shard. By 2 Jan 2027, 31 new files had no time and were dealt as 5
+    # seconds: the same step took 49-69 minutes over the four shards in 25 runs,
+    # and shard 4 was cancelled at the limit twice. Dealt level, the longest run
+    # is about 17 minutes of files for each of four shards, and a slow runner has
+    # taken over 1.4 times a shard's expected time, so ALP-1461 refreshed the
+    # times and added the fifth shard: about 14 minutes. A shard that nears 25
+    # needs the times refreshed (`record-realdb-file-seconds.mjs`) or another
+    # shard, not a longer limit (the `verify` gate's run allowance stays the test
+    # shards' 45).
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -1665,6 +1668,7 @@ jobs:
           - 2
           - 3
           - 4
+          - 5
     permissions:
       contents: read
     services:
@@ -1692,7 +1696,7 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
       # This shard, as `realdb-files.mjs` and `check-realdb-ran.mjs` read it.
       # A malformed value stops both scripts; it never means "every file".
-      REALDB_SHARD: ${{ matrix.shard }}/4
+      REALDB_SHARD: ${{ matrix.shard }}/5
     steps:
       # The default checkout, one commit: no step here, no file a shard runs and
       # no script those files start runs git, so history would only be
