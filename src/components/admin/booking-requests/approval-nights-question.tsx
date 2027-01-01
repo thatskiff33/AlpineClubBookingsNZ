@@ -6,7 +6,7 @@ import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question"
 import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import type { PublicBookingRequestData } from "./public-booking-request-model";
 
-type AskedRequest = Pick<PublicBookingRequestData, "id" | "version" | "heldBookingId">;
+type AskedRequest = Pick<PublicBookingRequestData, "id" | "version">;
 
 /**
  * The question an approval answers when a public request has a child's night with no
