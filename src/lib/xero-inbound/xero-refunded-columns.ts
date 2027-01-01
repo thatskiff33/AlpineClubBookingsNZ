@@ -13,7 +13,10 @@
  *   refunds Stripe recorded for it, never below the stored total. Nothing clamps after the floor,
  *   so a card total stored above the payment's amount stays as stored;
  * - a bank transfer is held at its own refund detail plus the corrections the
- *   links count (`bankTransferFloorCents`, `INV-ADDPAY-021`);
+ *   links count (`bankTransferFloorCents`, `INV-ADDPAY-021`), and (ALP-1230,
+ *   `INV-PAY-196`) raised to that plus the refunds only their notes record, so
+ *   an edit's refund and an older one are added, never the larger taken. A note
+ *   that may repeat a refund on the rows is left out until an officer answers;
  * - the status, from the status the writer leaves the payment in, by the one
  *   refunded-total status rule (`refundedTotalStatus`: a total falling to
  *   nothing on a payment never captured returns it to its uncaptured state,
@@ -40,6 +43,7 @@ import { capCardRefundedTotalAtStripeRefunds } from "@/lib/organiser-child-refun
 import { formatCents } from "@/lib/utils";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { type BankTransferFloorAlert, bankTransferFloorCents, sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
+import { readNoteOnlyBesideRows } from "./note-only-beside-rows";
 import { refundedTotalStatus, type UnprovenUnrefund } from "./modification-note-refunds";
 import { type PaidStatusUnconfirmedAlert, sendPaidStatusUnconfirmedAlert } from "./unproven-unrefund";
 
@@ -82,7 +86,8 @@ export async function decideXeroRefundedColumns(
   },
 ): Promise<XeroRefundedColumns> {
   const { payment } = input;
-  const clamped = Math.min(Math.max(input.decidedCents, 0), payment.amountCents);
+  const beside = payment.source === PaymentSource.INTERNET_BANKING ? await readNoteOnlyBesideRows(store, payment.id) : null;
+  const clamped = Math.min(Math.max(input.decidedCents - (beside?.unclearCents ?? 0), 0), payment.amountCents);
   let cents = clamped;
   let cardFloorAlert: CardLedgerFloorAlert | null = null;
   if (payment.source === PaymentSource.STRIPE) {
@@ -104,16 +109,18 @@ export async function decideXeroRefundedColumns(
     payment,
     xeroDerivedCents: cents,
     correctionCents: input.correctionCents ?? 0,
+    ...(beside ? { beside } : {}),
     creditNoteId: input.creditNoteId,
     creditNoteNumber: input.creditNoteNumber ?? null,
     quiet: input.quiet,
   });
+  const refundedAmountCents = Math.max(floored.cents, beside && beside.provedCents > 0 ? Math.min(payment.amountCents, beside.rowsCents + (input.correctionCents ?? 0) + beside.provedCents) : 0);
   const unrefundsCardPayment =
     payment.source === PaymentSource.STRIPE &&
-    floored.cents <= 0 &&
+    refundedAmountCents <= 0 &&
     (payment.status === PaymentStatus.REFUNDED || payment.status === PaymentStatus.PARTIALLY_REFUNDED);
-  const { status, unprovenUnrefund } = unrefundsCardPayment ? { status: null, unprovenUnrefund: null } : await refundedTotalStatus(payment, floored.cents, store);
-  return { refundedAmountCents: floored.cents, status, unprovenUnrefund, floorAlert: floored.alert, cardFloorAlert };
+  const { status, unprovenUnrefund } = unrefundsCardPayment ? { status: null, unprovenUnrefund: null } : await refundedTotalStatus(payment, refundedAmountCents, store);
+  return { refundedAmountCents, status, unprovenUnrefund, floorAlert: floored.alert, cardFloorAlert };
 }
 
 /** F5 (#1353): the raise-only floor's alert, sent outside any transaction. */

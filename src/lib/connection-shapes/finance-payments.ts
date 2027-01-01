@@ -9,6 +9,7 @@
  * free text the screen does not need. Types only: nothing here reaches the
  * database.
  */
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import { connectionShapeFor } from "@/lib/connection-projection";
 import type {
   DismissedManualRefundTaskPayload,
@@ -360,6 +361,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     partPaymentReview: true,
     editRefundHandBack: true,
     refundRequestHandBack: true,
+    heldRefundHandBack: true,
     paidToGroupOrganiser: true,
     groupOrganiserHandBack: true,
     journalHandBackDismissRefusal: true,
@@ -374,6 +376,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     bankRefundVoidFollowUp: { voidedCreditNoteNumber: true, voidedAt: true, retiredNotFoundInXero: true },
     partPaymentReviewXeroPaid: { reportedAt: true, cashCents: true },
     reason: true,
+    refundsOnRecord: { cents: true, at: true, how: true, creditNoteNumber: true },
     createdAt: true,
     memberName: true,
     checkIn: true,
@@ -439,6 +442,13 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     handBackDeclinedCents: number;
     cardRefundClosedUnpaidCents: number;
     unverifiedAmountCents: number;
+    heldRefund: {
+      refundRaisedAt: string | null;
+      notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null; stillInXero: boolean }>;
+      onRecord: RefundOnRecord[];
+    } | null;
+    /** ALP-1230: a Stripe refund nobody has answered for decides how much of the held refund is left. */
+    stripeRefundToAnswer: boolean;
     member: { id: string; firstName: string; lastName: string };
     booking: {
       id: string;
@@ -489,6 +499,12 @@ export const REFUND_REQUESTS_CONNECTION_SHAPE = connectionShapeFor<{
     handBackDeclinedCents: true,
     cardRefundClosedUnpaidCents: true,
     unverifiedAmountCents: true,
+    heldRefund: {
+      refundRaisedAt: true,
+      notes: { creditNoteId: true, creditNoteNumber: true, cents: true, recordedAt: true, stillInXero: true },
+      onRecord: { cents: true, at: true, how: true, creditNoteNumber: true },
+    },
+    stripeRefundToAnswer: true,
     member: { id: true, firstName: true, lastName: true },
     booking: {
       id: true,

@@ -102,6 +102,12 @@ describe("a refund appeal's Ask diagnostics subject (ALP-947)", () => {
     expect(button.textContent).not.toContain("2026-07-10");
   });
 
+  it("MUTATION: never says a refund the app put on hold was appealed (ALP-1230)", async () => {
+    serve({ ...appeal("2026-07-10"), id: "held_booking-1_1" });
+    render(<RefundRequestsPage />);
+    expect((await screen.findByTestId("diagnostics-record")).textContent).toMatch(/^the booking with a refund on hold for Aroha Ngata, checking in/);
+  });
+
   it("drops the check-in clause rather than printing a value it cannot format", async () => {
     serve(appeal(""));
     render(<RefundRequestsPage />);

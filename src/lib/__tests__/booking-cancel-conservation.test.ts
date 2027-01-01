@@ -60,6 +60,10 @@ const cancellationLedger = vi.hoisted(() => ({ postCancellationLedgerLines: vi.f
 // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`), not on this fake store.
 // #4911: no capture here is disputed; the hold's own read is proved in
 // `stripe-dispute-hold.test.ts` and `stripe-dispute-cancel.realdb.test.ts`.
+// ALP-1230: no credit note stands beside these payments' rows.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   paymentDisputedCaptureCents: async () => ({ cents: 0, disputes: [] }),
@@ -327,6 +331,7 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
             bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             // #3835: the reviews settled before the cancel, frozen on its event.
+            refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
             manualRefundTask: {
               findMany: vi.fn().mockResolvedValue([]),
               // #3827 (`INV-PAY-117`): no open edit refund hand-back on file.

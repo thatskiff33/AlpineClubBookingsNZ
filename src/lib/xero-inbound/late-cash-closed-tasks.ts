@@ -24,7 +24,7 @@ import { type LateCashKeyAfter, laterCashHandBackOccurrenceKey, listsEveryPaymen
 import type { LateCashClosedTaskNotice } from "@/lib/manual-settlement-reversal-event";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { isCancellationOwnHandBack, isLateCashHandBack } from "@/lib/manual-refund-task-hand-back-population";
-import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { isAppealHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { isNeverArrivedReceipt, neverArrivedReceiptCountedCorrections, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
@@ -82,7 +82,7 @@ export const isClosedAsNeverArrived = (task: Pick<LateCashTaskRow, "status" | "d
   isDismissed(task) && task.dismissalOutcome === ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR && task.neverArrivedReceiptCents !== null;
 
 /** The approved refund requests on the payment: one pays a dismissed hand-back's money after all. */
-export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filter((task) => isRefundRequestHandBackTask(task) && !isDismissed(task));
+export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filter((task) => isAppealHandBackTask(task) && !isDismissed(task));
 
 /**
  * What refund requests took from the cancellation's own tasks that went back for less (ALP-1218): dealt with, whatever

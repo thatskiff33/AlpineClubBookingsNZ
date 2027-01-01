@@ -15,7 +15,8 @@ import {
   type HandBackDisputes,
   type PaymentHandBackTask,
 } from "@/lib/manual-refund-task-hand-back-journal";
-import { reopenHandBackAfterLateWin, ReopenCountedByCancellationError } from "@/lib/manual-refund-task-reopen";
+import { reopenHandBackAfterLateWin } from "@/lib/manual-refund-task-reopen";
+import { ReopenCountedByCancellationError } from "@/lib/reopen-counted-by-cancellation-error";
 import { prisma } from "@/lib/prisma";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";

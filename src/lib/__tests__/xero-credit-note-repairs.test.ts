@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: mocks.transaction,

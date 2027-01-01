@@ -69,3 +69,5 @@ export { listJoiningFeesWithoutRow, readPostedJoiningFees } from "./internal/joi
 export { planJoiningFee, planSubscriptionCharge, planSubscriptionReceipt, planSubscriptionReduction, type SubscriptionChargeFacts } from "./internal/subscription-charges";
 // #4519 (M7): the owner-run, read-only comparison of every subscription charge with its journal.
 export { readSubscriptionCensus, type SubscriptionCensus, type SubscriptionCensusFault, type SubscriptionCensusNote } from "./internal/subscription-census";
+/** ALP-1230: the hand-backs recorded as paid in cash, for the officer comparing refunds with the bank (read-only). */
+export { readHandBacksPaidInCash } from "./internal/hand-backs";

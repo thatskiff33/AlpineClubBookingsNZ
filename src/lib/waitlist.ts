@@ -15,6 +15,14 @@ import {
   confirmCrossLodgeWaitlistOffer,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
+import { canMoveToAnotherLodge } from "@/lib/waitlist-offer-blocked";
+import {
+  deliverWaitlistRefusalNotices,
+  recordWaitlistRefusalNotices,
+  type WaitlistRefusal,
+} from "@/lib/waitlist-refusal-notices";
+import type { WaitlistRefusalCode } from "@/lib/waitlist-refusal-wording";
+import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { waitlistRuleReads, waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 import {
   WAITLIST_QUEUE_ORDER_BY,
@@ -58,10 +66,10 @@ import {
   WAITLIST_REVIEW_DECLINED_REFUSAL,
   WAITLIST_STAY_FINISHED_REFUSAL,
   auditOfferNightsChanged,
+  auditOfferSent,
   guestNames,
   offerMinimumStayRefusal,
   offerNightsChanged,
-  removedGuestsAuditField,
   shownNightsAreStale,
 } from "@/lib/waitlist-offer-checks";
 import { clubTodayAsStoredDate } from "@/lib/waitlist-stay-ended";
@@ -124,6 +132,9 @@ export async function processWaitlistForDates(
   let offeredBookingId: string | null = null;
   // #5433: what the offer's owed notices say, and their markers' descriptor.
   let offered = null as { notice: WaitlistOfferNotice; owed: OwedWaitlistOffer; removedGuests: string[] } | null;
+
+  // ALP-1447: the members this pass is the first to skip for a rule.
+  let blocked: OwedNoticeMarker[] = [];
 
   // #2543 — resolved ONCE, before the transaction below takes the per-lodge
   // capacity lock. `resolveSubscriptionLockoutMode` can refresh the
@@ -214,6 +225,7 @@ export async function processWaitlistForDates(
         { yearEndMonth, readAgeTierSettings },
       );
 
+      const refused: WaitlistRefusal[] = [];
       for (const { candidate, offerLodgeId, cross } of opportunities) {
         const stay = waitlistStayLeft(candidate, today);
         if (!stay) continue;
@@ -225,7 +237,12 @@ export async function processWaitlistForDates(
           ownerMemberId: bookingOwner(candidate).memberId, memberGuestPolicy,
           basis: minimumStayBasis, cross, createdById: candidate.createdById, reads,
         });
-        if (decision.kind !== "OK") continue;
+        if (decision.kind !== "OK") {
+          if (!cross || canMoveToAnotherLodge(candidate, stay.guests, memberGuestPolicy)) {
+            refused.push({ bookingId: candidate.id, offeredLodgeId: offerLodgeId, refusalCode: decision.kind });
+          }
+          continue;
+        }
         // Check if ALL the nights left in the candidate's range have capacity
         const { available } = await checkCapacityForGuestRanges(
           offerLodgeId,
@@ -369,6 +386,8 @@ export async function processWaitlistForDates(
 
         break; // Only offer to the top candidate
       }
+      // `INV-CAP-047`. One skipped at a lodge and then offered another is no longer waiting.
+      blocked = await recordWaitlistRefusalNotices(tx, refused.filter(({ bookingId }) => bookingId !== offeredBookingId));
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
     logger.error({ err, ...freedDates, lapsedBookingId: lapse?.key?.id }, "Failed to process waitlist for dates");
@@ -381,46 +400,23 @@ export async function processWaitlistForDates(
     const { notice, owed } = offered;
     await deliverWaitlistOfferNotices(notice, owed);
 
-    logAudit({
-      action: "waitlist.offer_sent",
-      memberId: null,
-      targetId: notice.bookingId,
-      subjectMemberId: notice.recipientMemberId,
-      entityType: "Booking",
-      entityId: notice.bookingId,
-      category: "booking",
-      outcome: "success",
-      summary: "Waitlist offer sent",
-      details: `Waitlist offer sent to ${notice.memberName}`,
-      metadata: {
-        checkIn: notice.checkIn.toISOString(),
-        checkOut: notice.checkOut.toISOString(),
-        ...(notice.requestedCheckIn ? { requestedCheckIn: notice.requestedCheckIn.toISOString() } : {}),
-        guestCount: notice.guestCount,
-        ...removedGuestsAuditField(offered.removedGuests),
-        position: owed.position,
-        expiresAt: notice.expiresAt!.toISOString(),
-        ...(notice.offeredLodgeId
-          ? {
-              offeredLodgeId: notice.offeredLodgeId,
-              offeredPriceCents: notice.priceCents,
-            }
-          : {}),
-      },
-    });
+    auditOfferSent(notice, owed.position, offered.removedGuests);
   }
+
+  // Last, so nobody's offer waits for these.
+  await deliverWaitlistRefusalNotices(blocked);
 
   return { offeredBookingId };
 }
 
 /**
  * An offer back to the waitlist under the caller's locks, status-guarded, so an
- * offer something else has already moved on is left alone.
+ * offer something else has already moved on is left alone: false then.
  */
 async function returnOfferUnderLocks(
   tx: Prisma.TransactionClient,
   offer: { id: string; checkIn: Date; checkOut: Date },
-): Promise<void> {
+): Promise<boolean> {
   const restored = await tx.booking.updateMany({
     where: { id: offer.id, status: BookingStatus.WAITLIST_OFFERED },
     data: {
@@ -428,13 +424,13 @@ async function returnOfferUnderLocks(
       ...CLEARED_WAITLIST_OFFER,
     },
   });
-  if (restored.count === 1) {
-    await reconcileBedAllocationsForBookingWithGlobalLockHeld({
-      bookingId: offer.id,
-      db: tx,
-      previousRange: { checkIn: offer.checkIn, checkOut: offer.checkOut },
-    });
-  }
+  if (restored.count !== 1) return false;
+  await reconcileBedAllocationsForBookingWithGlobalLockHeld({
+    bookingId: offer.id,
+    db: tx,
+    previousRange: { checkIn: offer.checkIn, checkOut: offer.checkOut },
+  });
+  return true;
 }
 
 /** Whether two reads of an offer agree on what its minimum-stay check counted. */
@@ -455,18 +451,22 @@ type OfferTerms = Pick<
  * Put a same-lodge offer back on the waitlist, in its own short transaction
  * under the lodge's capacity lock. Same writes as the capacity-lost branch
  * inside `confirmWaitlistOffer`, status-guarded so it can never resurrect an
- * offer a concurrent expiry or cancel has already moved on.
+ * offer a concurrent expiry or cancel has already moved on. Only an offer it
+ * really put back owes the member the email saying why (`INV-CAP-047`).
  */
 async function revertSameLodgeOfferToWaitlisted(
   bookingId: string,
   lodgeId: string,
-  previousRange: { checkIn: Date; checkOut: Date }
+  previousRange: { checkIn: Date; checkOut: Date },
+  refusalCode: WaitlistRefusalCode,
 ): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+  const owed = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await acquireLodgeCapacityLock(tx, lodgeId);
-    await returnOfferUnderLocks(tx, { id: bookingId, ...previousRange });
+    const returned = await returnOfferUnderLocks(tx, { id: bookingId, ...previousRange });
+    return returned ? recordWaitlistRefusalNotices(tx, [{ bookingId, offeredLodgeId: lodgeId, refusalCode }]) : [];
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  await deliverWaitlistRefusalNotices(owed);
 }
 
 /**
@@ -660,7 +660,7 @@ export async function confirmWaitlistOffer(
       await revertSameLodgeOfferToWaitlisted(bookingId, offerLodgeId, {
         checkIn: offerKind.checkIn,
         checkOut: offerKind.checkOut,
-      }).catch((err) =>
+      }, decision.kind).catch((err) =>
         logger.error(
           { err, bookingId },
           "Failed to revert waitlist offer after minimum-stay refusal"
@@ -676,7 +676,7 @@ export async function confirmWaitlistOffer(
       await revertSameLodgeOfferToWaitlisted(bookingId, offerLodgeId, {
         checkIn: offerKind.checkIn,
         checkOut: offerKind.checkOut,
-      }).catch((err) =>
+      }, decision.kind).catch((err) =>
         logger.error(
           { err, bookingId },
           "Failed to revert waitlist offer after a paid-up-adult refusal",

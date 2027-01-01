@@ -29,11 +29,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { deleteDashboardAnswers } from "./support/booking-ledger-history";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
   (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
 );
+
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -56,6 +60,7 @@ const PAYMENT_CENTS = 30_000;
 const CARD_CENTS = 10_000;
 const FAILED_CENTS = 8_000;
 const LATER_CENTS = 3_000;
+const HALF_CENTS = 20_000;
 const FAILED_REFUND = "re_race_4449f_failed";
 const LATER_REFUND = "re_race_4449f_later";
 const FAILED_NOTE = `${P}-cn-failed`;
@@ -78,12 +83,17 @@ let refundCreatedSeconds = 0;
   { timeout: 60_000 },
   () => {
     async function deletePaymentRows() {
+      resetStripeRaceHooks();
+      await deleteDashboardAnswers(prisma, [PAYMENT_ID]);
       await prisma.alertCooldown.deleteMany({ where: { key: { contains: P } } });
       await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: BOOKING_ID }, { entityId: { in: [BOOKING_ID, PAYMENT_ID] } }] } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID] } } });
       await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: { in: [PAYMENT_ID, BOOKING_ID] } }, { xeroObjectId: INVOICE_ID }] } });
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
+      await prisma.booking.updateMany({ where: { id: BOOKING_ID }, data: { status: "CONFIRMED", totalPriceCents: PAYMENT_CENTS, finalPriceCents: PAYMENT_CENTS } });
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
@@ -119,7 +129,7 @@ let refundCreatedSeconds = 0;
 
       await deleteFixtures();
       await prisma.member.create({
-        data: { id: MEMBER_ID, email: `${MEMBER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Kept", lastName: "Failed", ageTier: "ADULT" },
+        data: { id: MEMBER_ID, email: `${MEMBER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Kept", lastName: "Failed", ageTier: "ADULT", role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } },
       });
       await prisma.lodge.create({ data: { id: LODGE_ID, name: "Race 4449f Lodge", slug: P } });
       await prisma.booking.create({
@@ -201,8 +211,16 @@ let refundCreatedSeconds = 0;
         refunds: refunds as never,
       });
 
-    /** A card refund's own note in Xero (#4312), linked to the payment as the outbound writer links it. */
-    async function refundNote(noteId: string, cents: number) {
+    /**
+     * A card refund's own note in Xero (#4312), linked to the payment as the outbound writer links it, on a raising row
+     * that names no refund. `typed`: no such row, as an officer typed it into Xero.
+     */
+    async function refundNote(noteId: string, cents: number, { typed = false }: { typed?: boolean } = {}) {
+      if (!typed) {
+        await prisma.xeroSyncOperation.create({
+          data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, correlationKey: `raised-${noteId}`, idempotencyKey: `raised-${noteId}` },
+        });
+      }
       await prisma.xeroObjectLink.create({
         data: {
           localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId,
@@ -228,6 +246,195 @@ let refundCreatedSeconds = 0;
       } as unknown as Invoice;
       return paidEffects.syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID], CLUB_FORMAT_TEST);
     }
+
+    /** $300 by bank and $100 by card, an $80 card refund Stripe failed and a $30 one that stood, both noted, then the settle. */
+    async function settledAfterAFailedRefund({ typed = false, later = true, noteCents = FAILED_CENTS } = {}) {
+      await seedPayment();
+      const made = await stripeRefund(FAILED_REFUND, FAILED_CENTS, "succeeded");
+      await syncCharge([made]);
+      await refundNote(FAILED_NOTE, noteCents, { typed });
+      expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
+      await syncCharge([await stripeRefund(FAILED_REFUND, FAILED_CENTS, "failed"), ...(later ? [await stripeRefund(LATER_REFUND, LATER_CENTS, "succeeded", null)] : [])]);
+      if (later) await refundNote(LATER_NOTE, LATER_CENTS);
+      await settleKept();
+    }
+
+    it.each([
+      ["another card", 20_000, 20_000, 15_000], ["another card", 10_000, 8_000, 5_000],
+      ["a bank transfer", 20_000, 20_000, 15_000], ["a bank transfer", 10_000, 8_000, 5_000],
+    ])("MUTATION (ALP-1230): beside 400 dollars by %s, a hand-made Stripe refund nobody has answered for is set aside once: charge %i, owed %i, by hand %i", async (other, first, debt, hand) => {
+      const byCard = other === "another card";
+      const total = 40_000 + debt;
+      await seedPayment();
+      const paid = first + 40_000;
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: paid, finalPriceCents: paid } });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { ...(byCard ? { source: "STRIPE", stripePaymentIntentId: "pi_other" } : {}), amountCents: paid, status: "SUCCEEDED" } });
+      await prisma.paymentTransaction.update({ where: { id: BANK_TXN_ID }, data: { ...(byCard ? { source: "STRIPE", stripePaymentIntentId: "pi_other", reason: null } : {}), amountCents: 40_000, status: "SUCCEEDED" } });
+      await prisma.paymentTransaction.update({ where: { id: CARD_TXN_ID }, data: { amountCents: first } });
+      const raised = new Date("2026-06-20T00:00:00.000Z");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { status: "FAILED", succeededAt: null, updatedAt: raised, amountCents: debt, allocationPlan: [{ paymentTransactionId: CARD_TXN_ID, amountCents: debt }] } });
+      const refunds = [await stripeRefund(LATER_REFUND, hand, "succeeded", null)];
+      stripeRaceHooks.listRefunds = async (intent) => refunds.filter((row) => row.payment_intent === intent);
+      stripeRaceHooks.refund = async (args) => {
+        const refund = { ...await stripeRefund(`re_sent_${refunds.length}`, args.amountCents, "succeeded", null), payment_intent: args.paymentIntentId, metadata: args.metadata };
+        refunds.push(refund as Stripe.Refund);
+        return refund;
+      };
+      await syncCharge(refunds);
+      const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { nextRetryAt: raised } });
+      expect(await runPaymentRecoveryOperationNow(OP_ID, CLUB_FORMAT_TEST)).toBe("failed");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { updatedAt: raised } });
+      const { credits, requests } = await cancelledInFull();
+      const free = total - debt;
+      const sent = byCard ? [hand, free] : [hand];
+      expect(requests).toEqual([]);
+      expect(credits).toEqual(byCard ? [] : [{ amountCents: free }]);
+      expect(refunds.map((row) => row.amount)).toEqual(sent);
+      const { answerDashboardRefund } = await import("@/lib/card-refund-dashboard-answer-officer");
+      await answerDashboardRefund({ operationId: OP_ID, stripeRefundId: LATER_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents: first - hand, paysNone: false });
+      expect(refunds.map((row) => row.amount)).toEqual([...sent, debt - hand]);
+      // Every cent but what nobody was owed: by hand, by the cancel, and the rest of the debt once the officer answers "repaid".
+      expect(refunds.reduce((sum, row) => sum + row.amount, 0) + credits.reduce((sum, row) => sum + row.amountCents, 0)).toBe(total);
+    });
+
+    async function recount() {
+      const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+      await reconcilePaymentAggregates({ paymentId: PAYMENT_ID });
+    }
+
+    /** The real cancel under a 100% policy: the credit it gave, and what it holds for an officer. */
+    async function cancelledInFull() {
+      const cancellation = await import("@/lib/cancellation");
+      vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100 }]);
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      return {
+        credits: await prisma.memberCredit.findMany({ where: { sourceBookingId: BOOKING_ID }, select: { amountCents: true } }),
+        requests: await prisma.refundRequest.findMany({ where: { bookingId: BOOKING_ID }, select: { requestedAmountCents: true, status: true } }),
+      };
+    }
+
+    /** The officer's "same refund" answer, through the real route. */
+    async function approveHeld(cents: number) {
+      const { raceSession } = await import("./support/race-session-double");
+      const { NextRequest } = await import("next/server");
+      const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
+      const { id } = await prisma.refundRequest.findFirstOrThrow({ where: { bookingId: BOOKING_ID, status: "PENDING" } });
+      raceSession.current = { user: { id: MEMBER_ID, role: "ADMIN" } } as never;
+      try {
+        const body = JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false });
+        const response = await PUT(new NextRequest(`http://localhost/api/admin/refund-requests/${id}`, { method: "PUT", headers: { "content-type": "application/json" }, body }), { params: Promise.resolve({ id }) });
+        return { http: response.status, error: ((await response.json()) as { error?: string }).error };
+      } finally {
+        raceSession.current = null;
+      }
+    }
+
+    it("MUTATION (ALP-1230): nor does a recount or a cancel count the failed $80, whose note names no refund: $30 stays, and the cancel answers for the whole $300 left", async () => {
+      await settledAfterAFailedRefund();
+      await recount();
+      expect((await refunded()).refundedAmountCents).toBe(LATER_CENTS);
+
+      const { credits, requests } = await cancelledInFull();
+      // $400 taken, less the $30 that went back and the $80 the failed refund's new request still owes, though its charge holds
+      // only $70 of it. $30 of the rest waits for an officer: these notes name no refund, so one may be a second $30.
+      expect(credits).toEqual([{ amountCents: PAYMENT_CENTS + CARD_CENTS - 2 * LATER_CENTS - FAILED_CENTS }]);
+      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS, status: "PENDING" }]);
+      // The approval nets the same $80, so what the cancel held is exactly what it can pay, and $400 goes back in all.
+      expect(await approveHeld(LATER_CENTS)).toEqual({ http: 200, error: undefined });
+      expect(await prisma.manualRefundTask.findMany({ where: { bookingId: BOOKING_ID }, select: { amountCents: true, status: true } })).toEqual([{ amountCents: LATER_CENTS, status: "OPEN" }]);
+    });
+
+    it("MUTATION (ALP-1230): an $80 note the app never raised may be the $80 an officer sent by bank after the card refund failed, so the cancel holds it instead of paying it again", async () => {
+      await settledAfterAFailedRefund({ typed: true });
+      await recount();
+      expect((await refunded()).refundedAmountCents).toBe(LATER_CENTS);
+      const { credits, requests } = await cancelledInFull();
+      expect(credits).toEqual([{ amountCents: PAYMENT_CENTS + CARD_CENTS - 2 * (LATER_CENTS + FAILED_CENTS) }]);
+      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + FAILED_CENTS, status: "PENDING" }]);
+    });
+
+    it("MUTATION (ALP-1230): with no other refund on record, the typed $80 is held all the same", async () => {
+      await settledAfterAFailedRefund({ typed: true, later: false });
+      await recount();
+      expect((await refunded()).refundedAmountCents).toBe(0);
+      const { credits, requests } = await cancelledInFull();
+      // The failed $80 is queued for the card again. With the $240, and the $80 if it did go by bank, that is the $400 taken.
+      expect(credits).toEqual([{ amountCents: PAYMENT_CENTS + CARD_CENTS - 2 * FAILED_CENTS }]);
+      // If it never went by bank, the rest of the $300 price is still owed.
+      expect(requests).toEqual([{ requestedAmountCents: 6_000, status: "PENDING" }]);
+    });
+
+    it.each([
+      ["names no refund", {}, FAILED_CENTS],
+      ["says it was a card refund", { refundMethod: "card" }, FAILED_CENTS],
+      ["says so, and the note is for $75", { refundMethod: "card" }, 7_500],
+      ["names an edit review's task too", { refundMethod: "card", reviewTaskId: "review-4449f" }, FAILED_CENTS],
+    ])("MUTATION (ALP-1230): nor does the app's own queued row make it the app's note by closing against it, where the row %s", async (_name, requestPayload, noteCents) => {
+      await settledAfterAFailedRefund({ typed: true, noteCents });
+      await prisma.xeroSyncOperation.create({
+        data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: FAILED_NOTE, correlationKey: "covered-4449f", idempotencyKey: "covered-4449f", requestPayload, responsePayload: { existingCreditNoteId: FAILED_NOTE, coveredByExistingNote: true } },
+      });
+      await recount();
+      // Nothing proves it was sent, so late cash takes nothing off for it, and the officers are told of a doubt.
+      const { readNoteOnlyRefunds } = await import("@/lib/xero-inbound/note-only-refunds");
+      expect(await readNoteOnlyRefunds(prisma as never, PAYMENT_ID)).toEqual({ cents: 0, doubt: "may-be-recorded" });
+      const { requests } = await cancelledInFull();
+      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + noteCents, status: "PENDING" }]);
+    });
+
+    /** ALP-1230: $200 by bank and $200 by card, both already in, for a $400 booking; the whole card payment refunded, noted, then failed by Stripe. */
+    async function halfByCardRefundFailed({ note = true } = {}) {
+      await seedPayment();
+      const paidInFull = 2 * HALF_CENTS;
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: paidInFull, finalPriceCents: paidInFull } });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: paidInFull, status: "SUCCEEDED" } });
+      await prisma.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID }, data: { amountCents: HALF_CENTS, status: "SUCCEEDED" } });
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { amountCents: HALF_CENTS, allocationPlan: [{ paymentTransactionId: CARD_TXN_ID, amountCents: HALF_CENTS }] } });
+      const made = await stripeRefund(FAILED_REFUND, HALF_CENTS, "succeeded");
+      await syncCharge([made]);
+      if (note) await refundNote(FAILED_NOTE, HALF_CENTS);
+      expect((await refunded()).refundedAmountCents).toBe(HALF_CENTS);
+      expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
+    }
+
+    /** What the card is still set to send. */
+    const owedToCard = async () => {
+      const { readOpenCardRefundDebt } = await import("@/lib/card-plan-held-back");
+      return (await readOpenCardRefundDebt(prisma, PAYMENT_ID)).cardRefundOwedCents;
+    };
+
+    it("MUTATION (ALP-1230): the moment Stripe fails a noted card refund the total stops counting it, so a cancel straight after gives back the whole $400", async () => {
+      await halfByCardRefundFailed();
+      // No recount of the test's own: this is what recording the failure left behind.
+      expect((await refunded()).refundedAmountCents).toBe(0);
+      const { credits, requests } = await cancelledInFull();
+      expect(credits).toEqual([{ amountCents: HALF_CENTS }]);
+      expect(requests).toEqual([]);
+      expect(await owedToCard()).toBe(HALF_CENTS);
+    });
+
+    it("MUTATION (ALP-1230): a note of another amount typed after the failure may be part of that $200 sent by bank, so the cancel holds its $130 and no more than $400 goes back unasked", async () => {
+      await halfByCardRefundFailed({ note: false });
+      await refundNote(LATER_NOTE, 13_000, { typed: true });
+      const { credits, requests } = await cancelledInFull();
+      expect(requests).toEqual([{ requestedAmountCents: 13_000, status: "PENDING" }]);
+      expect(credits).toEqual([{ amountCents: HALF_CENTS - 13_000 }]);
+      expect(await owedToCard() + credits[0]!.amountCents + 13_000).toBe(2 * HALF_CENTS);
+    });
+
+    it("MUTATION (ALP-1230): two $200 notes could each be the failed card refund's, so neither is taken as another refund: the officer is asked", async () => {
+      await halfByCardRefundFailed();
+      await refundNote(LATER_NOTE, HALF_CENTS);
+      const { readNoteOnlyBesideRows } = await import("@/lib/xero-inbound/note-only-beside-rows");
+      expect(await readNoteOnlyBesideRows(prisma as never, PAYMENT_ID)).toMatchObject({ provedCents: 0, heldCents: HALF_CENTS });
+      const { credits, requests } = await cancelledInFull();
+      expect({ credits, requests }).toEqual({ credits: [], requests: [{ requestedAmountCents: HALF_CENTS, status: "PENDING" }] });
+      // Answered as no second refund, the member has the whole $400: $200 to the card and $200 by bank.
+      expect(await approveHeld(HALF_CENTS)).toEqual({ http: 200, error: undefined });
+      expect(await owedToCard()).toBe(HALF_CENTS);
+    });
 
     it("MUTATION (#4449 item 1): the keep subtracts the $80 failure from the $80 and $30 notes, leaving the $30 that went back", async () => {
       await seedPayment();

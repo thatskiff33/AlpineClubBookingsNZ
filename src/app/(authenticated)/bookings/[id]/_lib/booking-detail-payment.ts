@@ -19,10 +19,11 @@ import {
   bookingPaymentTaken,
   getNetCollectedCashParts,
 } from "@/lib/payment-net-collected";
-import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
+import { heldRefundSummary, latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 import type { BookingNarrativeState } from "@/lib/booking-narrative";
 import type { BookingDetailRecord } from "./load-booking-detail";
+import { heldRefundRecipientOf } from "@/lib/booking-modified-email-copy";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailEditAccess } from "./booking-detail-edit-access";
 import type { BookingDetailLinkedParty } from "./booking-detail-linked-party";
@@ -47,6 +48,7 @@ export function resolveBookingDetailPayment({
   amountOwed,
   narrativeState,
   supersededHeldBack = NO_SUPERSEDED_HELD_BACK,
+  uncountedNoteCents = 0,
 }: {
   booking: BookingDetailRecord;
   modules: FeatureFlags;
@@ -63,6 +65,8 @@ export function resolveBookingDetailPayment({
   narrativeState: BookingNarrativeState;
   /** #4872: the payment's live superseded-capture hold-back (`loadSupersededHeldBack`); none by default. */
   supersededHeldBack?: SupersededCaptureHeldBackReading;
+  /** ALP-1230: refunds its credit notes show beyond the stored total (`loadUncountedNoteCents`), which the appeal route nets too. */
+  uncountedNoteCents?: number;
 }) {
   const { canManageBooking, isBookingOwner, nonOwnerAdminViewer, canSeeOwnerCredit } = viewer;
   const { isDeleted } = access;
@@ -152,7 +156,12 @@ export function resolveBookingDetailPayment({
   const retainedCash = booking.payment
     ? getNetCollectedCashParts({ ...booking.payment, booking })
     : null;
-  const retainedAfterCancellationCents = retainedCash?.heldCashCents ?? 0;
+  // ALP-1230 (`INV-PAY-196`): a refund on hold is neither refunded nor retained until an officer answers.
+  const heldRefund = heldRefundSummary(booking.refundRequests);
+  const refundOnHoldCents = heldRefund?.status === "PENDING" ? heldRefund.cents : 0;
+  /** An officer reading someone else's booking is never told the money is theirs. */
+  const refundOnHoldTo = heldRefundRecipientOf(viewer.refundWhose);
+  const retainedAfterCancellationCents = Math.max(0, (retainedCash?.heldCashCents ?? 0) - refundOnHoldCents);
   const handBackOwedAfterCancellationCents = retainedCash?.handBackOwedCents ?? 0;
   // #3924: the note that a refund is still being paid back by hand is for the
   // booker and officers, not a linked guest viewing the booking. #3991: that
@@ -166,7 +175,7 @@ export function resolveBookingDetailPayment({
   // #3827 (`INV-PAY-118`): net of every hand-back still promised back by bank
   // transfer, of the credit minted from late cash and (#4124) of the card
   // refunds still owed - the figure the appeal route caps at.
-  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBack);
+  const appealCeiling = refundAppealCeilingParts(booking.payment, booking.creditsFromCancellation, supersededHeldBack, uncountedNoteCents);
   const maxRefundableCents = appealCeiling.ceilingCents;
   // #4124: the card refund still owed that lowered it, for the appeal form's
   // "still being refunded to your card" line. Owner-only: the line is
@@ -293,6 +302,8 @@ export function resolveBookingDetailPayment({
     canSwitchToInternetBanking,
     originalPaymentCaptured,
     retainedAfterCancellationCents,
+    refundOnHoldCents,
+    refundOnHoldTo,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
     showCancellationCreditLines,

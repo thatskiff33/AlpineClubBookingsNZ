@@ -666,13 +666,14 @@ let prisma: PrismaClient;
     });
 
     it.each([
-      { order: "loss, A, B", b: A_FINAL_CENTS, out: 72_500 },
+      { order: "loss, A, B", b: 37_500, out: 75_000 },
       { order: "loss, B, A", b: A_FINAL_CENTS, out: 72_500 },
       { order: "loss, A, A's refund by hand closed, B", b: 37_500, out: 75_000 },
       { order: "A, loss, B", b: 37_500, out: 75_000 },
     ])("THE LIMIT, the same with A cancelled at 50%, $order: B gives back $b cents, $out in all", async ({ order, b, out }) => {
-      // A's cancellation keeps $25 of its credit, which then covers $25 of the loss. B learns of it at its next recount only:
-      // the last two run one after A's cancellation. It can only leave B's member short, never pay out more than came in.
+      // A's cancellation keeps $25 of its credit, which then covers $25 of the loss. B learns of it at its next recount,
+      // which its own cancellation runs first (ALP-1230), so only B cancelled before A misses it. It can only leave B's member
+      // short, never pay out more than came in.
       await creditA(true);
       const second = `${A.edit}-second`;
       await postHistoryEdit(prisma, NAMES, A.booking, second, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
@@ -712,10 +713,11 @@ let prisma: PrismaClient;
       expect(await cancel(A)).toBe(PAID_CENTS);
     });
 
-    it("THE LIMIT, raised after it: B is not counted again until a Xero note sync of A's, so B first gives back $400 and A $400, $800 in all", async () => {
+    it("MUTATION: raised after it, with no Xero note sync since: B's cancel reads what a recount would count (ALP-1230), so the same $750", async () => {
       await sharedNote({ a: "card", b: "bank" });
       await raiseA();
-      expect(await cancel(B)).toBe(PAID_CENTS);
+      // MUTATION: leave `readUncountedNoteRefunds` out of `readHeldBankRefund` and B gives back $400: $800 in all.
+      expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
       expect(await cancel(A)).toBe(PAID_CENTS);
     });
   });

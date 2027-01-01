@@ -159,6 +159,7 @@ describe("cash that rests on a task closed as raised in error", () => {
     ["Xero naming none", [task(18_000)], 30_000, 30_000, null, 18_000],
     ["an approved request that paid it", [task(18_000), appeal(18_000)], 30_000, 30_000, SWAPPED, 0],
     ["an approved request that paid part of it", [task(18_000), appeal(10_000)], 30_000, 30_000, SWAPPED, 8_000],
+    ["an approved refund the app had held (ALP-1230), which was never this task's money", [task(18_000), { ...appeal(18_000), occurrenceKey: refundRequestHandBackOccurrenceKey("held_booking-1_1") }], 30_000, 30_000, SWAPPED, 18_000],
     ["a request itself dismissed", [task(18_000), appeal(18_000, "DISMISSED")], 30_000, 30_000, SWAPPED, 18_000],
     ["one put back for less beside a request still open, then closed again (ALP-1218): the request covers what it took first", [task(8_000, { requestTookCents: 10_000 }), appeal(10_000)], 30_000, 30_000, SWAPPED, 8_000],
     ["the same with the request closed since", [task(8_000, { requestTookCents: 10_000 }), appeal(10_000, "DISMISSED")], 30_000, 30_000, SWAPPED, 8_000],
