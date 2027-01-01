@@ -241,7 +241,7 @@ async function judgeHistory(tx: Tx, context: TrialContext, bookingId: string, pa
 // ---------------------------------------------------------------------------
 
 async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: string | null; awaitingCents: number; figures: TrialBookingFigures }> {
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true, transactions: { select: { status: true, amountCents: true } } } } } });
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true, transactions: { orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { status: true, amountCents: true } } } } } });
   const { payment } = booking;
   // A payment from before its rows were kept has only its own total to say what it took.
   const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedTransactionStatus(payment.status) ? payment.amountCents : 0;
