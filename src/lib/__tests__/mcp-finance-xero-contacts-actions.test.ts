@@ -87,7 +87,7 @@ vi.mock("@/lib/xero-duplicate-contacts", () => ({
   findPotentialXeroContactsForMember: h.findPotentialXeroContactsForMember,
   findDuplicateContacts: h.findDuplicateContacts,
 }));
-vi.mock("@/lib/joining-fee-later-charge", () => ({ chargeJoiningFeeLater: h.chargeJoiningFeeLater }));
+vi.mock("@/lib/joining-fee-later-charge", () => ({ joiningFeeLaterRefusal: async () => null, chargeJoiningFeeLater: h.chargeJoiningFeeLater }));
 vi.mock("@/lib/xero-operation-outbox", () => ({
   enqueueXeroBookingInvoiceOperation: h.enqueueXeroBookingInvoiceOperation,
   processQueuedXeroOutboxOperations: h.processQueuedXeroOutboxOperations,

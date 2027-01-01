@@ -13,6 +13,7 @@ vi.mock("@/lib/xero-contact-create-recovery", () => ({
   hasMemberContactChangeMergeBlocker: vi.fn(async () => false),
   lockMemberForAccountDeletionXeroFence: vi.fn(), DELETED_ACCOUNT_PASSWORD_HASH: "disabled-password",
 }));
+vi.mock("@/lib/member-money", () => ({ readSubscriptionHeldCents: vi.fn(async () => new Map()) }));
 vi.mock("@/lib/member-dietary", () => ({ DIETARY_ERASURE_PATCH: { dietaryRequirements: null } }));
 vi.mock("@/lib/member-photo", () => ({ deleteOwnedMemberPhotoBlobs: vi.fn() }));
 vi.mock("@/lib/member-email-inheritance", () => ({ retireInheritedEmailCopies: vi.fn(), reconcileEmailInheritanceForMemberChange: vi.fn() }));
@@ -30,6 +31,7 @@ import {
 import { createAuditLog } from "@/lib/audit";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { getMemberCreditBalance } from "@/lib/member-credit";
+import { readSubscriptionHeldCents } from "@/lib/member-money";
 import { addUtcYears } from "@/lib/retention-calendar";
 import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inheritance";
 
@@ -293,6 +295,17 @@ describe("privacy retention selection and execution", () => {
     expect(privacyRetentionRunStatus(result)).toBe("SUCCESS");
     expect(privacyRetentionFailureMessage(result)).toBeNull();
     expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("blocks cash still held on a joining fee the member owes now (ALP-1394)", async () => {
+    const s = store();
+    s.data.member.push(member("held"), member("clear"));
+    s.data.memberJoiningFeeCharge.push({ id: "merged-away", memberId: "held" }, { id: "clear", memberId: "clear" });
+    vi.mocked(readSubscriptionHeldCents).mockImplementation(async (_db, ids) => new Map(ids.filter(id => id === "merged-away").map(id => [id, 2_500])));
+    const preview = await getPrivacyRetentionPreview({ db: s.db, now: NOW });
+    vi.mocked(readSubscriptionHeldCents).mockResolvedValue(new Map());
+    expect(preview.blockedMembers.rows).toEqual([expect.objectContaining({ id: "held", reasons: ["open money"] })]);
+    expect(preview.formerMembers.rows.map(row => row.id)).toEqual(["clear"]);
   });
 
   it("allows ended bumped stays but still blocks their pending money", async () => {

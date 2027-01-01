@@ -5,9 +5,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ createAuditLog: vi.fn(), paymentFindMany: vi.fn() }));
+const h = vi.hoisted(() => ({ createAuditLog: vi.fn(), paymentFindMany: vi.fn(), feeFindMany: vi.fn() }));
 
-vi.mock("@/lib/prisma", () => ({ prisma: { payment: { findMany: h.paymentFindMany } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { payment: { findMany: h.paymentFindMany }, memberJoiningFeeCharge: { findMany: h.feeFindMany } } }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: h.createAuditLog }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -26,6 +26,12 @@ describe("inbound Xero audit rows (#4531)", () => {
     expect(h.createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ summary: "Xero payment reconciled", details: "Xero payment reconciled for Payment", category: "xero" }),
     );
+  });
+
+  it("name the member who owes a joining fee now, not the one its row was first charged to (ALP-1394)", async () => {
+    h.feeFindMany.mockResolvedValue([{ id: "merged-away", memberId: "kept" }]);
+    await writeXeroInboundAuditLogs({ source: "xero-inbound-invoice", links: [{ localModel: "MemberJoiningFeeCharge", localId: "merged-away", xeroObjectType: "INVOICE", xeroObjectId: "inv-1", role: "JOINING_FEE_INVOICE" }] });
+    expect(h.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ subjectMemberId: "kept" }));
   });
 
   it("carry the caller's summary, in the summary and the details", async () => {

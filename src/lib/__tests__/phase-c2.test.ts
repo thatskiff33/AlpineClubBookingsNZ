@@ -134,6 +134,7 @@ vi.mock("@/lib/xero-bulk-contact-sync", () => ({
 }));
 
 vi.mock("@/lib/joining-fee-later-charge", () => ({
+  joiningFeeLaterRefusal: async () => null,
   chargeJoiningFeeLater: (...args: unknown[]) => mockChargeJoiningFeeLater(...args),
 }));
 vi.mock("@/lib/xero-operation-outbox", () => ({

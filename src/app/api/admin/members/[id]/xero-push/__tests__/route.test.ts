@@ -82,11 +82,12 @@ vi.mock("@/lib/xero-api-errors", () => ({
     status: 502,
   }),
 }));
-vi.mock("@/lib/joining-fee-later-charge", () => ({ chargeJoiningFeeLater: vi.fn() }));
+vi.mock("@/lib/joining-fee-later-charge", () => ({ chargeJoiningFeeLater: vi.fn(), joiningFeeLaterRefusal: vi.fn(async () => null) }));
 vi.mock("@/lib/xero-operation-outbox", () => ({
   processQueuedXeroOutboxOperations: vi.fn(),
 }));
 
+import { chargeJoiningFeeLater, joiningFeeLaterRefusal } from "@/lib/joining-fee-later-charge";
 import { POST } from "@/app/api/admin/members/[id]/xero-push/route";
 import {
   XeroContactCreatePartialSuccessError,
@@ -151,6 +152,21 @@ describe("POST /api/admin/members/[id]/xero-push (#2089)", () => {
     expect(mockRequireAdmin).toHaveBeenCalledWith({
       permission: { area: "finance", level: "edit" },
     });
+  });
+
+  it("refuses a joining fee it could not invoice before the contact is made (ALP-1394)", async () => {
+    vi.mocked(joiningFeeLaterRefusal).mockResolvedValueOnce("Already recorded at a different amount.");
+    const res = await POST(postReq({ entranceFeeInvoiceDecision: "CREATE", entranceFeeInvoiceAmountCents: 9_000 }), { params });
+    expect([res.status, await res.json()]).toEqual([409, { error: "Already recorded at a different amount. No Xero contact was created." }]);
+    expect(joiningFeeLaterRefusal).toHaveBeenCalledExactlyOnceWith("mem_1", 9_000);
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(chargeJoiningFeeLater).not.toHaveBeenCalled();
+  });
+
+  it("does not ask about the joining fee when none is to be invoiced", async () => {
+    mockCreate.mockResolvedValue("contact-1");
+    await POST(postReq(), { params });
+    expect(joiningFeeLaterRefusal).not.toHaveBeenCalled();
   });
 
   it("403s a caller without finance:edit", async () => {

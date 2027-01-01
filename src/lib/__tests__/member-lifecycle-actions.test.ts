@@ -43,7 +43,7 @@ const mockPrisma = vi.hoisted(() => {
     refundRequest: countDelegate(),
     memberSubscription: countDelegate(),
     membershipSubscriptionCharge: countDelegate(),
-    memberJoiningFeeCharge: countDelegate(),
+    memberJoiningFeeCharge: { ...countDelegate(), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     promoRedemption: countDelegate(),
     promoRedemptionAllocation: countDelegate(),
     promoCodeAssignment: countDelegate(),
@@ -654,6 +654,8 @@ describe("member delete lifecycle actions", () => {
     mockPrisma.memberJoiningFeeCharge.count.mockResolvedValue(1);
     const eligibility = await getMemberDeleteEligibility({ memberId: "member-1", currentAdminMemberId: "admin-2" });
     expect(eligibility.blockers.map((blocker) => blocker.code)).toContain("joining_fee_charge");
+    // A row that only says the member was exempt holds no money and blocks nothing.
+    expect(mockPrisma.memberJoiningFeeCharge.count).toHaveBeenCalledWith({ where: { memberId: "member-1", chargedCents: { not: null } } });
   });
 
   it("blocks delete eligibility when subscription charges name the member as invoice recipient (#1886 F34)", async () => {
@@ -864,6 +866,9 @@ describe("member delete lifecycle actions", () => {
     expect(mockPrisma.member.delete).toHaveBeenCalledWith({
       where: { id: "member-1" },
     });
+    // ALP-1394: an exempt joining fee record goes first, or its foreign key would refuse the delete.
+    expect(mockPrisma.memberJoiningFeeCharge.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { memberId: "member-1", chargedCents: null } });
+    expect(mockPrisma.memberJoiningFeeCharge.deleteMany.mock.invocationCallOrder[0]!).toBeLessThan(mockPrisma.member.delete.mock.invocationCallOrder[0]!);
     // review #4: the member's own MEMBER_PHOTO blob is scrubbed in the same
     // transaction (sparing blobs still referenced by another surviving member),
     // so a hard-delete leaves no orphaned photo bytes.
