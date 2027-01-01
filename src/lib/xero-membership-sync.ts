@@ -578,15 +578,15 @@ async function findHandMadeInvoice(invoices: Invoice[], beside: Invoice, { year,
 const withoutCreditedInFull = (invoices: Invoice[]) => invoices.filter((invoice) => isVoidedXeroInvoice(invoice) || isCreditedInFull(invoice) !== true);
 
 /**
- * The season invoice among a contact's invoices, for a row no live charge bills. ALP-1396:
- * a voided one, or one the app raised for somebody else, must not hide the live one raised
- * by hand beside it. One credited in full, PAID in Xero though nobody paid it, is never
- * preferred; beside a voided bill, listed or (ALP-1445) known only to the app, neither it nor a fee sharing a code is picked.
+ * The season invoice among a contact's, for a row no live charge bills. ALP-1396: a voided one, or one the app raised for somebody else, must not hide one raised by hand.
+ * One credited in full, PAID in Xero though nobody paid it, is never preferred; beside a voided bill, listed or (ALP-1445) known only to the app, it is out, and no fee sharing a code replaces it.
  */
 async function findSeasonInvoice(candidates: Invoice[], row: { id: string; xeroInvoiceId: string | null } | null, search: SeasonSearch): Promise<Invoice | null> {
+  const isStrong = (invoices: Invoice[]) => hasStrongSubscriptionInvoiceMatch(invoices, search.year, search.matchOptions);
   const uncredited = withoutCreditedInFull(candidates);
-  const isBesideVoid = async () => hasStrongSubscriptionInvoiceMatch(candidates.filter(isVoidedXeroInvoice), search.year, search.matchOptions) || (row !== null && await hasReleasedVoidedBill(prisma, row.id));
-  const standing = uncredited.length < candidates.length && await isBesideVoid() ? uncredited.filter((invoice) => hasStrongSubscriptionInvoiceMatch([invoice], search.year, search.matchOptions)) : candidates;
+  const credited = candidates.filter((invoice) => !uncredited.includes(invoice));
+  const besideVoid = credited.length > 0 && (isStrong(candidates.filter(isVoidedXeroInvoice)) || (row !== null && await hasReleasedVoidedBill(prisma, row.id)));
+  const standing = !besideVoid ? candidates : isStrong(credited) ? uncredited.filter((invoice) => isStrong([invoice])) : uncredited;
   const pick = findSubscriptionInvoice(standing, search.year, search.matchOptions);
   const handMade = pick && await findHandMadeInvoice(standing, pick, search, row?.xeroInvoiceId);
   return handMade && isCreditedInFull(handMade) !== true ? handMade : pick;
