@@ -14,6 +14,7 @@ import {
 } from "xero-node";
 import type { Prisma } from "@prisma/client";
 import { INVOICE_ALREADY_LINKED_REASON, joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { MEMBER_INVOICE_ROLE } from "@/lib/joining-fee-links";
 import { JOINING_FEE_RECORDED_EXEMPT_MESSAGE } from "@/lib/joining-fee";
 import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "./prisma";
@@ -233,7 +234,7 @@ async function recordInvoiceOfFee(input: {
   const { memberId, fee, operationId, invoice } = input;
   const id = invoice.invoiceID!;
   const link = { xeroObjectNumber: invoice.invoiceNumber ?? null, xeroObjectUrl: buildXeroInvoiceUrl(id) };
-  if (!fee) return [{ ...link, localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", xeroObjectId: id, role: "ENTRANCE_FEE_INVOICE", metadata: input.metadata }];
+  if (!fee) return [{ ...link, localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", xeroObjectId: id, role: MEMBER_INVOICE_ROLE, metadata: input.metadata }];
   const outcome = await prisma.$transaction((tx) => stampJoiningFeeInvoice(tx, fee.id, { id, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: { ...input.metadata, operationId } }), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS); // a merge may hold the row
   // Xero answers a repeated request with its first answer for some minutes.
   if (outcome === "void") throw new Error(`Xero answered with joining fee invoice ${id}, which was voided. Retry in ten minutes to raise a new one.`);

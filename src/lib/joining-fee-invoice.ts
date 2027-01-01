@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { MEMBER_INVOICE_ROLE, memberInvoiceLinkWhere } from "@/lib/joining-fee-links";
 import logger from "@/lib/logger";
 import { readPostedJoiningFees } from "@/lib/member-money";
 import { isBookingJournalInactive, lockJoiningFeeCharges, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
@@ -19,15 +20,11 @@ import { upsertXeroObjectLink } from "@/lib/xero-sync";
 type Db = Prisma.TransactionClient;
 
 const FEE_MODEL = "MemberJoiningFeeCharge";
-/** The link an invoice has always left on the member it bills. */
-const MEMBER_INVOICE_ROLE = "ENTRANCE_FEE_INVOICE";
 export const isJoiningFeeInvoiceRole = (role: string) => role === MEMBER_INVOICE_ROLE || role === JOINING_FEE_INVOICE_ROLE;
 const INVOICE_LINKS = { xeroObjectType: "INVOICE", OR: [{ localModel: "Member", role: MEMBER_INVOICE_ROLE }, { localModel: FEE_MODEL, role: JOINING_FEE_INVOICE_ROLE }] } satisfies Prisma.XeroObjectLinkWhereInput;
 const INVOICE_OF_LINK = { xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true } as const;
 const VOIDED = { path: ["status"], equals: "VOIDED" };
 
-/** The member's own live joining fee invoice links. */
-export const memberInvoiceLinkWhere = (memberId: string | { in: string[] }) => ({ localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", role: MEMBER_INVOICE_ROLE, active: true });
 const isVoidedLink = (link: { metadata: Prisma.JsonValue }) => asRecord(link.metadata)?.status === "VOIDED";
 
 /** Whether the app recorded this invoice as voided, on any of its links: an earlier release's worker can write one of them afresh. */

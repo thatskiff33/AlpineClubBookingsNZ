@@ -72,6 +72,9 @@ const memberLink = (memberId: string, xeroObjectId: string, metadata: object | n
 const operation = (localId: string, xeroObjectId: string, reason?: string) => db.seed("xeroSyncOperation", { id: `op-${localId}-${xeroObjectId}`, localModel: "Member", localId, xeroObjectType: "INVOICE", xeroObjectId, responsePayload: reason ? { reason } : {} });
 /** As an earlier release left it: R19, and no row. */
 const dropRow = (id: string) => { const rows = db.tables.memberJoiningFeeCharge!; rows.splice(rows.findIndex((one) => one.id === id), 1); };
+const paymentLink = (paymentId: string) => db.rows("xeroObjectLink", { xeroObjectType: "PAYMENT", xeroObjectId: paymentId });
+/** As the deleted-payment check leaves it once Xero confirms the payment gone. */
+const retire = (paymentId: string) => { paymentLink(paymentId)[0]!.active = false; };
 const balance = (memberId: string) => db.rows("memberMoneyLine", { account: "MEMBER_RECEIVABLE", memberId }).reduce((sum, line) => sum + (line.side === "DEBIT" ? 1 : -1) * (line.amountCents as number), 0);
 const census = async () => { const { faults, information } = await readJoiningFeeCensus(tx); return [...faults, ...information].map((one) => [one.kind, one.chargeId, one.cents]); };
 
@@ -121,6 +124,20 @@ describe("a fee's one live invoice (ALP-1394)", () => {
     expect(balance("sam")).toBe(0);
     await recordJoiningFeeInvoice(read(invoiceId, [["a", 30, "DELETED"], ["b", 45]]));
     expect([balance("sam"), row("sam").invoiceReadAt]).toEqual([3_000, NOW]);
+  });
+
+  it("links every payment it records to the fee and the invoice, so one deleted later can be missed", async () => {
+    const invoiceId = await invoiced("sam");
+    db.seed("xeroObjectLink", { id: "known", localModel: "MemberJoiningFeeCharge", localId: "sam", xeroObjectType: "PAYMENT", xeroObjectId: "a", role: "JOINING_FEE_PAYMENT", active: true, metadata: { amountCents: 3_000 } });
+    const both = read(invoiceId, [["a", 30], ["b", 45], ["gone", 5, "DELETED"]]);
+    await recordJoiningFeeInvoice({ ...both, invoice: { ...both.invoice as object, invoiceNumber: "INV-1" } as never });
+    // What a fuller read recorded about one is kept.
+    expect(paymentLink("a")).toEqual([expect.objectContaining({ id: "known", xeroObjectNumber: "INV-1", metadata: { amountCents: 3_000, invoiceId } })]);
+    expect(paymentLink("b")).toEqual([expect.objectContaining({ localModel: "MemberJoiningFeeCharge", localId: "sam", role: "JOINING_FEE_PAYMENT", active: true, metadata: { invoiceId } })]);
+    expect(paymentLink("gone")).toEqual([]);
+    retire("b");
+    await recordJoiningFeeInvoice(read(invoiceId, [["a", 30]]));
+    expect(balance("sam")).toBe(4_500);
   });
 
   it("is taken off by a void, which leaves the debt, and no later event or stamp puts it back", async () => {
@@ -303,6 +320,23 @@ describe("the sweep (ALP-1394)", () => {
     expect(asked()).toEqual(["inv-a", "inv-b"]);
   });
 
+  it("a paid fee whose read failed is asked about again in a day, not four weeks, and one holding a deleted payment stays behind the owed", async () => {
+    for (const id of ["paid", "retired"]) { await invoiced(id); await recordJoiningFeeInvoice(read(`inv-${id}`, [[`p-${id}`, 75]])); }
+    row("paid").invoiceReadAt = daysAgo(28);
+    retire("p-retired");
+    h.reconcile.mockRejectedValue(new Error("no answer"));
+    expect((await sweep()).failed).toBe(2);
+    expect([row("paid").invoiceReadAt, row("retired").invoiceReadAt]).toEqual([daysAgo(27), daysAgo(6)]);
+    h.reconcile.mockClear();
+    await sweep();
+    expect(asked()).toEqual(["inv-retired"]);
+    // A day on.
+    row("paid").invoiceReadAt = daysAgo(28);
+    h.reconcile.mockClear();
+    await sweep();
+    expect(asked()).toEqual(["inv-retired", "inv-paid"]);
+  });
+
   it("stops without moving an invoice Xero was never asked about, or when the day's calls are spent", async () => {
     await invoiced("a");
     h.reconcile.mockImplementationOnce(async () => { throw Object.assign(new Error("daily limit"), { called: false }); });
@@ -316,7 +350,7 @@ describe("the sweep (ALP-1394)", () => {
     for (const id of ["paid", "paid-lately", "retired", "owed-a", "owed-b", "owed-c", "owed-lately"]) await invoiced(id);
     for (const id of ["paid", "paid-lately", "retired"]) await recordJoiningFeeInvoice(read(`inv-${id}`, [[`p-${id}`, 75]]));
     for (const [id, days] of [["paid", 28], ["paid-lately", 27], ["retired", 1], ["owed-a", 7], ["owed-b", 8], ["owed-lately", 6]] as const) row(id).invoiceReadAt = daysAgo(days);
-    db.seed("xeroObjectLink", { id: "gone", localModel: "MemberJoiningFeeCharge", localId: "retired", xeroObjectType: "PAYMENT", xeroObjectId: "p-retired", role: "JOINING_FEE_PAYMENT", active: false });
+    retire("p-retired");
     await sweep();
     expect(asked()).toEqual(["inv-owed-c", "inv-owed-b", "inv-owed-a", "inv-retired", "inv-paid"]);
     row("paid").invoiceReadAt = daysAgo(40);
@@ -333,7 +367,7 @@ describe("the census of joining fees (ALP-1394)", () => {
     await stamp("sam", "inv", { feeAmountCents: 9_000 });
     await recordJoiningFeeInvoice(read("inv", [["a", 80]]));
     expect(await census()).toEqual([["JOINING_FEE_INVOICE_DRIFT", "sam", 1_500], ["CASH_HELD", "sam", 500]]);
-    db.seed("xeroObjectLink", { id: "gone", localModel: "MemberJoiningFeeCharge", localId: "sam", xeroObjectType: "PAYMENT", xeroObjectId: "a", role: "JOINING_FEE_PAYMENT", active: false });
+    retire("a");
     row("sam").chargedCents = 7_000;
     expect((await census()).map(([kind]) => kind)).toEqual(["JOINING_FEE_AMOUNT_DRIFT", "JOINING_FEE_INVOICE_DRIFT", "DELETED_PAYMENT_STANDS", "CASH_HELD"]);
   });

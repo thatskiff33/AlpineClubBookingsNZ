@@ -194,6 +194,19 @@ const { balance } = fixture;
     expect(await balance(sam)).toBe(0);
   });
 
+  it.each(["the invoice's next event", "the sweep"])("a payment the other's event recorded, then deleted with its own events lost, is owed again by %s", async (by) => {
+    const { sam, invoiceId } = await invoiced();
+    const [first, second] = [pay(invoiceId, 3_000), pay(invoiceId, 4_500)];
+    await paymentEvent(first);
+    expect([await balance(sam), await db.xeroObjectLink.count({ where: { xeroObjectId: second, role: "JOINING_FEE_PAYMENT", active: true } })]).toEqual([0, 1]);
+    fake.deletePayment(second);
+    if (by === "the sweep") {
+      await db.memberJoiningFeeCharge.update({ where: { id: sam }, data: { invoiceReadAt: new Date("2026-06-03T00:00:00.000Z") } });
+      await sweep();
+    } else await webhook(invoiceId);
+    expect([await balance(sam), await censusOf(sam)]).toEqual([4_500, QUIET]);
+  });
+
   it("holds what was paid over the fee for the member, and puts it to a payment deleted since", async () => {
     const { sam, invoiceId } = await invoiced();
     const read = (payments: [string, number, string?][], currencyCode = "NZD") => feeInvoice.recordJoiningFeeInvoice({ tenantId: "t", invoice: { invoiceID: invoiceId, currencyCode,

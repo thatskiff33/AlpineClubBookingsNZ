@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { JOINING_FEE_PAYMENT_ROLE, SUBSCRIPTION_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { isDeletedXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 type ChargeKind = "subscription" | "joining-fee";
 /** The record each kind of charge keeps its payment links on, and their role. */
@@ -33,11 +34,11 @@ const doorsOf = (kind: ChargeKind) => kind === "subscription"
 
 export type ChargeInvoiceRead = {
   tenantId: string;
-  invoice: Pick<Invoice, "invoiceID" | "payments" | "status"> & { currencyCode?: unknown };
+  invoice: Pick<Invoice, "invoiceID" | "invoiceNumber" | "payments" | "status"> & { currencyCode?: unknown };
   deletedPaymentIds?: readonly string[];
 };
 type ChargeInvoicePayments = {
-  kind: ChargeKind; chargeId: string; tenantId: string; invoiceId: string; currency: string; voided: boolean;
+  kind: ChargeKind; chargeId: string; tenantId: string; invoiceId: string; invoiceNumber: string | null; currency: string; voided: boolean;
   deleted: string[]; received: { paymentId: string; amountCents: number; paidOn: CalendarDate | null }[];
 };
 
@@ -66,7 +67,7 @@ export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClien
     if (voided || deleted.has(payment.paymentID) || amountCents === null || amountCents <= 0 || amountCents / 100 !== payment.amount) return [];
     return [{ paymentId: payment.paymentID, amountCents, paidOn: xeroCalendarDate(payment.date) }];
   });
-  return { kind, chargeId, tenantId, invoiceId: invoice.invoiceID!, currency: String(invoice.currencyCode ?? ""), voided, deleted: [...deleted].sort(), received };
+  return { kind, chargeId, tenantId, invoiceId: invoice.invoiceID!, invoiceNumber: invoice.invoiceNumber ?? null, currency: String(invoice.currencyCode ?? ""), voided, deleted: [...deleted].sort(), received };
 }
 
 /**
@@ -76,13 +77,24 @@ export async function readChargeInvoicePayments(db: Pick<Prisma.TransactionClien
  * has a payment. Cash the charge already holds, such as the same payment entered
  * again and read first, takes a deleted one's place. Then the payments received;
  * then a payment marked by hand is topped up to the whole bill it says was paid.
+ *
+ * A joining fee's payment leaves its link here, with its receipt (ALP-1394): a
+ * payment deleted in Xero drops out of the next read, and only its link then says
+ * that it was ever there (`retireDeletedPaymentLinksAbsentFromPayload`, which finds
+ * it by the invoice its metadata names).
  */
 export async function applyChargeInvoicePayments(tx: Prisma.TransactionClient, journal: BookingJournalContext, read: ChargeInvoicePayments): Promise<void> {
   const { chargeId, tenantId, invoiceId, currency } = read;
   const doors = doorsOf(read.kind);
   for (const paymentId of read.deleted) await doors.reverse(tx, journal, { tenantId, paymentId, chargeId });
   if (read.voided) await doors.reverseVoid(tx, journal, { chargeId, invoiceId });
-  for (const payment of read.received) await doors.post(tx, journal, { ...payment, tenantId, invoiceId, chargeId, currency });
+  for (const payment of read.received) {
+    await doors.post(tx, journal, { ...payment, tenantId, invoiceId, chargeId, currency });
+    if (read.kind === "joining-fee") {
+      await upsertXeroObjectLink({ ...PAYMENT_LINKS[read.kind], localId: chargeId, xeroObjectType: "PAYMENT", xeroObjectId: payment.paymentId,
+        xeroObjectNumber: read.invoiceNumber, metadata: { invoiceId }, mergeMetadata: true }, { store: tx });
+    }
+  }
   await doors.topUp?.(tx, journal, { chargeId });
 }
 

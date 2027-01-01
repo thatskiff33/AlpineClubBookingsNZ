@@ -1,5 +1,5 @@
 /**
- * The in-memory journal with the three writes a joining fee's own tables need (ALP-1394): its row and its
+ * The in-memory journal with the writes a joining fee's own tables need (ALP-1394): its row and its
  * Xero links are updated, where a journal row never is, so `MemberMoneyMemoryDb` has no such method.
  * `client` stands for both the global client and a transaction: one at a time, and nothing rolls back.
  * `joining-fee-ledger.realdb.test.ts` proves the locks, races and rollbacks.
@@ -18,6 +18,16 @@ export class JoiningFeeMemoryDb extends MemberMoneyMemoryDb {
       if (held) return Object.assign(held, args.update);
       return this.seed("xeroObjectLink", { id: `link-${this.tables.xeroObjectLink!.length + 1}`, ...args.create })[0];
     } },
+    /** The link funnel's metadata merge (`mergeXeroObjectLinkMetadata`), as its one statement writes it; `xero-object-link-metadata-merge` is proved on PostgreSQL. */
+    $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      if (!sql.join("?").includes('UPDATE "XeroObjectLink"')) return this.tx.$executeRaw(sql, ...values);
+      const [removed, overlay, replacement, id] = values as [string[], string, string, string];
+      const [link] = this.rows("xeroObjectLink", { id });
+      const held = link!.metadata;
+      link!.metadata = held !== null && typeof held === "object" && !Array.isArray(held)
+        ? { ...Object.fromEntries(Object.entries(held).filter(([key]) => !removed.includes(key))), ...(JSON.parse(overlay) as Row) } : JSON.parse(replacement);
+      return 1;
+    },
     $transaction: async <T>(run: (tx: unknown) => Promise<T>): Promise<T> => run(this.client),
   };
 

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { clubFormatValues } from "@/lib/club-format-server";
-import { ensureJoiningFeeCharge, memberInvoiceLinkWhere } from "@/lib/joining-fee-invoice";
+import { ensureJoiningFeeCharge } from "@/lib/joining-fee-invoice";
+import { memberInvoiceLinkWhere } from "@/lib/joining-fee-links";
 import logger from "@/lib/logger";
 import { listJoiningFeesWithoutRow, readJoiningFeesToCheck, readPostedJoiningFees } from "@/lib/member-money";
 import { isBookingJournalInactive, lockJoiningFeeCharges, postJoiningFee, resolveSubscriptionMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -51,7 +52,7 @@ export async function sweepJoiningFeeInvoices(options?: { yearEndMonth?: number;
     }
   }
   const format = await clubFormatValues();
-  for (const invoiceId of await invoicesToRead()) {
+  for (const { invoiceId, rereadAfterMs } of await invoicesToRead()) {
     if (!await xeroDailyBudgetAllowsDeferrableCall()) break;
     try {
       await reconcileXeroInvoice(invoiceId, format, { skipSubscriptionRefresh: true, yearEndMonth: options?.yearEndMonth, read: DEFERRABLE_XERO_READ });
@@ -60,8 +61,8 @@ export async function sweepJoiningFeeInvoices(options?: { yearEndMonth?: number;
       const deferred = deferrableXeroFailure(error);
       // Xero was never asked: its daily limit or outage cooldown says nothing of this invoice.
       if (deferred && !deferred.called) break;
-      // Behind the others, and asked again in a day while the fee is owed: an invoice Xero cannot answer for holds up none.
-      await prisma.memberJoiningFeeCharge.updateMany({ where: { xeroInvoiceId: invoiceId }, data: { invoiceReadAt: new Date(Date.now() - JOINING_FEE_REREAD_AFTER_MS + DAY_MS) } });
+      // Behind the others of its kind, and due again in a day: an invoice Xero cannot answer for holds up none.
+      await prisma.memberJoiningFeeCharge.updateMany({ where: { xeroInvoiceId: invoiceId }, data: { invoiceReadAt: new Date(Date.now() - rereadAfterMs + DAY_MS) } });
       if (deferred) break;
       outcome.failed++;
       logger.warn({ err: error, invoiceId }, "A joining fee invoice could not be read again");
@@ -94,10 +95,13 @@ async function membersToRepair(): Promise<string[]> {
   return [...new Set([...unrowed.map((member) => member.id), ...linked.map((link) => link.localId)])].sort();
 }
 
+/** An invoice to ask Xero about, and how long after a read its fee, as it stands, is read again. */
+interface InvoiceToRead { invoiceId: string; rereadAfterMs: number }
+
 /** Never read whole; still counting a payment found deleted; or still owed and last read a week ago. Then, with reads to spare, paid and last read four weeks ago. Oldest first. */
-async function invoicesToRead(): Promise<string[]> {
-  const due: string[] = [];
-  const paid: string[] = [];
+async function invoicesToRead(): Promise<InvoiceToRead[]> {
+  const due: InvoiceToRead[] = [];
+  const paid: InvoiceToRead[] = [];
   const stale = new Date(Date.now() - JOINING_FEE_REREAD_AFTER_MS);
   const paidStale = new Date(Date.now() - JOINING_FEE_PAID_REREAD_AFTER_MS);
   for (let skip = 0; due.length < MAX_JOINING_FEE_READS_PER_SWEEP; skip += PAGE) {
@@ -108,8 +112,11 @@ async function invoicesToRead(): Promise<string[]> {
     if (fees.length === 0) break;
     const { unpaid, holdingDeleted } = await readJoiningFeesToCheck(prisma, new Map(fees.map((fee) => [fee.id, fee.chargedCents!])));
     for (const fee of fees) {
-      if (fee.invoiceReadAt === null || holdingDeleted.has(fee.id) || (fee.invoiceReadAt <= stale && unpaid.has(fee.id))) due.push(fee.xeroInvoiceId!);
-      else if (fee.invoiceReadAt <= paidStale) paid.push(fee.xeroInvoiceId!);
+      // One holding a deleted payment is due at every sweep, so a failed read puts it behind the owed ones, not before them.
+      const waits = unpaid.has(fee.id) || holdingDeleted.has(fee.id) ? JOINING_FEE_REREAD_AFTER_MS : JOINING_FEE_PAID_REREAD_AFTER_MS;
+      const invoice = { invoiceId: fee.xeroInvoiceId!, rereadAfterMs: waits };
+      if (fee.invoiceReadAt === null || holdingDeleted.has(fee.id) || (fee.invoiceReadAt <= stale && unpaid.has(fee.id))) due.push(invoice);
+      else if (fee.invoiceReadAt <= paidStale) paid.push(invoice);
     }
   }
   return [...due, ...paid].slice(0, MAX_JOINING_FEE_READS_PER_SWEEP);

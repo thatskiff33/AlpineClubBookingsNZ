@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { ensureJoiningFeeCharge, memberInvoiceLinkWhere } from "@/lib/joining-fee-invoice";
+import { ensureJoiningFeeCharge } from "@/lib/joining-fee-invoice";
+import { memberInvoiceLinkWhere } from "@/lib/joining-fee-links";
 import { readPostedJoiningFees } from "@/lib/member-money";
 import { lockJoiningFeeCharges } from "@/lib/member-money/doors";
 

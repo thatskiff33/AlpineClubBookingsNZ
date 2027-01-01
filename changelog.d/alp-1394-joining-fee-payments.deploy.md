@@ -13,15 +13,23 @@ database role, with the time the previous version stopped:
 
 It is the same command as the Ledger M7 check, so one run answers both.
 
-**While both versions run.** Do not merge members. The previous version cannot move a
-joining fee's new record, so its merge fails with a database error when the duplicate has
-one. Nothing is changed, and the merge works once the previous version has stopped.
+**While both versions run, and after a rollback.** Do not merge members, or delete one,
+on the previous version. It does not know a joining fee's new record, and the database
+protects it, so two things fail with a database error:
+
+- merging away a member who has a joining fee record;
+- deleting a member who was recorded as exempt from the joining fee, although the
+  previous version shows them as able to be deleted.
+
+Nothing is changed when either fails. Both work once this version is the one running.
 
 **A payment deleted in Xero while the previous version is still running** can go unseen
 at first. The app reads a paid joining fee again once its last read is four weeks old,
-and the fee then shows as owed.
+and the fee then shows as owed. If Xero does not answer that read, the app asks again
+about a day later.
 
-**If you roll back.** Keep the new table. The previous version ignores it.
+**If you roll back.** Keep the new table. The previous version never reads it, but the two
+failures above continue until you upgrade again.
 
 ## How to check it worked
 

@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { memberInvoiceLinkWhere } from "../../joining-fee-links";
 import { journalStandingOfCharges } from "./charge-standing";
 import { listJoiningFeesWithoutRow, readPostedJoiningFees } from "./joining-fee-read";
 import type { SubscriptionCensus } from "./subscription-census";
@@ -34,7 +35,7 @@ export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promis
   const named = new Set(fees.map((fee) => fee.xeroInvoiceId));
   const unnamed = fees.filter((fee) => fee.chargedCents !== null && fee.xeroInvoiceId === null);
   const loose = (await tx.xeroObjectLink.findMany({
-    where: { localModel: "Member", localId: { in: unnamed.map((fee) => fee.memberId) }, xeroObjectType: "INVOICE", role: "ENTRANCE_FEE_INVOICE", active: true }, select: { localId: true, xeroObjectId: true },
+    where: memberInvoiceLinkWhere({ in: unnamed.map((fee) => fee.memberId) }), select: { localId: true, xeroObjectId: true },
   })).filter((one) => !named.has(one.xeroObjectId));
   for (const fee of unnamed) if (loose.some((one) => one.localId === fee.memberId)) information.push(finding("JOINING_FEE_INVOICE_UNNAMED", fee.id, fee.chargedCents!));
   for (const fee of fees) {
