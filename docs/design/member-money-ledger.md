@@ -1170,6 +1170,9 @@ the steps above. What is the group's own:
   earlier payment has no door that could post it. Its receipt must be in the
   journal already, told by its own cash leg and never by its key. Otherwise the
   group is left out (`GROUP_PAID_AGAIN`).
+- **A card payment made too late for anyone** is given back whole and leaves the
+  settlement `REFUNDED` with no joiner. It has no receipt to post, and the group
+  is judged on its earlier payment, or has nothing to post.
 - **A card refund** names no debt: the app kept its row with no key. A joiner's
   closed debts and recorded refunds on one card payment are paired only where
   they pair one to one with no two amounts equal. $15.00 twice is

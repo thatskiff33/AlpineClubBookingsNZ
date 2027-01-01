@@ -3675,7 +3675,8 @@ mispricing a booking.
   Which joiners those are is read only once the global key is held, as the settle
   and the cancel change it under that key. A joiner whose organiser pays between
   the run's list and its locks is found under them and tried with the whole
-  group. The doors it then calls re-take the Payment and booking rows it
+  group; one paid for after the group was tried is listed to run again
+  (`PAID_DURING_THE_RUN`). The doors it then calls re-take the Payment and booking rows it
   already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
   250 ms between them. It saves nothing, but it holds the global key for as
   long as a real post would, so it is for a restored copy only. It runs
