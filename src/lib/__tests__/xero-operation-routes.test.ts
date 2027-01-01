@@ -670,8 +670,8 @@ describe("Xero operation admin retry routes", () => {
       id: "op_attempt", status: "FAILED", replayable: true, manuallyResolvedAt: null, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE",
       localModel: "BookingModification", localId: "edit-1", correlationKey: "shared-key", queueType: null, requestPayload: { invoices: [] }, ...over,
     });
-    const press = (route: typeof markNonReplayableOperation) =>
-      route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand" }) }), { params: Promise.resolve({ id: "op_attempt" }) });
+    const press = (route: typeof markNonReplayableOperation, answer: { billedAnotherWay?: true } = route === resolveOperation ? { billedAnotherWay: true } : {}) =>
+      route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand", ...answer }) }), { params: Promise.resolve({ id: "op_attempt" }) });
     const beside = (over: Record<string, unknown> = {}) => ({ id: "op_beside", status: "RUNNING", startedAt: new Date(), completedAt: null, ...over });
 
     /** What the route read beside the row, straight after it. */
@@ -725,9 +725,17 @@ describe("Xero operation admin retry routes", () => {
 
     it("MUTATION: Resolve writes in the transaction that holds the keys, and looks for no retry after it", async () => {
       expect((await press(resolveOperation)).status).toBe(200);
-      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "made-by-hand", write: expect.any(Function) });
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "made-by-hand", namesAnInvoice: false, write: expect.any(Function) });
       expect(mocks.bareClientWrite).not.toHaveBeenCalled();
       expect(mocks.xeroOperationUpdateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: a failed one is never closed by a bare mark (ALP-1295); a part-finished one, whose invoice is in Xero, is", async () => {
+      expect((await press(resolveOperation, {})).status).toBe(400);
+      expect(mocks.markSupplementaryInvoiceAttempt).not.toHaveBeenCalled();
+      mocks.xeroOperationFindUnique.mockResolvedValue(attempt({ status: "PARTIAL" }));
+      expect((await press(resolveOperation, {})).status).toBe(200);
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt({ status: "PARTIAL" }), BESIDE, { says: "made-by-hand", write: expect.any(Function) });
     });
 
     it("MUTATION: Resolve names what is still going, sends the officer to Xero where one has just run, to the reset where one is stuck, and audits no success for either", async () => {

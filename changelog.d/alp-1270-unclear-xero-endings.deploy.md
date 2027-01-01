@@ -25,8 +25,7 @@ Leave out a row that was never retried and shows `400` or `429`, or `ECONNREFUSE
 
 **Settle every other one like this.** Look in Xero for the document, by the member, the amount and the booking's reference.
 
-- **It is there:** choose **Resolve (fixed in Xero)**, with its number if the box asks for one.
-- **It is there, and it is a booking's own invoice:** the box does not ask for its number on these older rows, so **Resolve** would leave the booking without its invoice. If nothing has been paid on it, void it in Xero, then press **Retry in background**: the app makes a new one and links it. If it carries a payment, press neither and ask your system administrator.
+- **It is there:** choose **Resolve (fixed in Xero)**, with its number if the box asks for one. For a booking's own invoice it asks, then links the invoice and picks up any payment on it (ALP-1295).
 - **It is not there:** press **Retry in background** on that row.
 
 A credit note can have several rows, because each Retry sends it on a new one. If the note is in Xero, resolve the newest row that shows one of the errors above, even where a later row shows `400` or `429`. If it is not, press **Retry in background** on the newest row. That settles the others too. For a refund of money, another row can stay listed. Leave it: the refund has its note, and a **Retry** of that row makes no second.

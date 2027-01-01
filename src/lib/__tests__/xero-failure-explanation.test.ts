@@ -324,6 +324,12 @@ describe("ALP-1270: a send that ended unclearly", () => {
     expect(extra(XERO_ORPHANED_STALE_RUNNING_ERROR_CODE)).toBe(extra("XERO_WRITE_UNANSWERED"));
   });
 
+  it("MUTATION: an invoice Xero refused says that Resolve asks for the number of one made by hand (ALP-1295)", () => {
+    const step = (ask: "booking-or-none" | "extra") => explainXeroFailure({ code: "400", message: raw(400, "Refused"), entityType: "INVOICE", extraInvoice: ask === "extra", unansweredRow: { ...booking, resolveInvoiceAsk: ask } }).nextStep;
+    expect(step("booking-or-none")).toMatch(/Retrying will fail again.*If you make this invoice in Xero by hand, .*asks for its number/);
+    expect(step("extra")).toContain("asks for the invoice's number");
+  });
+
   it("MUTATION: what the app itself says of a booking's invoice is shown whole", () => {
     for (const error of [new CancelledBookingInvoiceInDoubtError("Booking abc", ["INV-0042"]), new BookingInvoiceNotRecordedError("inv-1", "INV-0042")]) {
       const said = explainXeroFailure({ code: error.code, message: error.message, entityType: "INVOICE", unansweredRow: booking });
