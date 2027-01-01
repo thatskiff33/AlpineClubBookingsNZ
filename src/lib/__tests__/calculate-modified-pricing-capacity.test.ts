@@ -107,7 +107,7 @@ function baseArgs() {
         stayEnd: D("2026-09-13"),
       },
     ],
-    skipBookingLifecycleRules: false,
+    skippedBedCheck: null,
     seasonRateData: [],
   };
 }
@@ -270,7 +270,7 @@ describe("calculateModifiedPricing capacity (issue #1668)", () => {
       yearEndMonth: 3,
     });
 
-    expect(result.capacityOverridden).toBe(true);
+    expect(result.bedCheck).toBe("overbooked");
     expect(result.newTotalPriceCents).toBe(32000);
   });
 });
@@ -378,7 +378,7 @@ describe("calculateModifiedPricing in-progress check-out-day capacity (#2029)", 
           stayEnd: D(opts.newCheckOut),
         },
       ],
-      skipBookingLifecycleRules: false,
+      skippedBedCheck: null,
       seasonRateData: SEASON as never,
       partnerSharedGuests: opts.partnerSharedGuests ?? [],
     };
@@ -559,7 +559,7 @@ describe("calculateModifiedPricing in-progress per-night breakdown (#2736)", () 
           stayEnd: D("2026-08-25"),
         },
       ],
-      skipBookingLifecycleRules: false,
+      skippedBedCheck: null,
       seasonRateData: SEASON as never,
       partnerSharedGuests: [],
     };
@@ -761,7 +761,7 @@ describe("calculateModifiedPricing in-progress departed guest (#2743)", () => {
           stayEnd: D(newCheckOut),
         },
       ],
-      skipBookingLifecycleRules: false,
+      skippedBedCheck: null,
       seasonRateData: SEASON as never,
       partnerSharedGuests: [],
     };
@@ -907,7 +907,7 @@ describe("calculateModifiedPricing in-progress per-night prices (#2744)", () => 
           stayEnd: D("2026-08-25"),
         },
       ],
-      skipBookingLifecycleRules: false,
+      skippedBedCheck: null,
       seasonRateData: SEASONS as never,
       partnerSharedGuests: [],
     };
@@ -1015,7 +1015,7 @@ describe("calculateModifiedPricing in-progress per-night prices (#2744)", () => 
           stayEnd: D("2026-08-25"),
         },
       ],
-      skipBookingLifecycleRules: false,
+      skippedBedCheck: null,
       seasonRateData: SEASONS as never,
       partnerSharedGuests: [],
     };

@@ -128,14 +128,24 @@ export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERB
 export const SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE = "SECOND_LIVE_SUBSCRIPTION_INVOICE";
 
 /**
- * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
- * Xero may have made the change. On a FAILED create nobody has settled, the app
+ * ALP-1396 (`INV-MONEY-062`): the officer's task where a voided family bill stays
+ * owed because another invoice covers only some of the family. Likewise.
+ */
+export const VOIDED_FAMILY_BILL_PART_COVERED_CODE = "VOIDED_FAMILY_BILL_PART_COVERED";
+
+/**
+ * ALP-1198, ALP-1270 (`INV-INT-058`): a write went out and Xero gave no clear
+ * answer: the app ended it at its time limit, the connection dropped, or Xero
+ * answered with an error of its own (5xx). So Xero may have made the change. On a FAILED create nobody has settled, the app
  * sends no other copy of that document by itself: an officer checks Xero, then
  * retries or resolves the row (`xero-unanswered-write.ts`).
  */
 export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";
 
-/** The row's last run ended without the app hearing: a dead worker, or a write ended at the time limit. What it sent may be in Xero. */
-export function endedWithoutAnAnswer(code: string | null): boolean {
-  return code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE || code === XERO_WRITE_UNANSWERED_ERROR_CODE;
+/** THE codes of a row that may have left something in Xero nobody knows of: its worker died, or a write of its got no clear answer. */
+export const ENDED_WITHOUT_AN_ANSWER_CODES = [XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE] as const;
+
+/** The row's last run ended without the app hearing. What it sent may be in Xero. */
+export function endedWithoutAnAnswer(code: string | null | undefined): boolean {
+  return ENDED_WITHOUT_AN_ANSWER_CODES.some((ended) => ended === code);
 }

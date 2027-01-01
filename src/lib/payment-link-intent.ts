@@ -49,6 +49,7 @@ import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-boo
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { openJoinerReviewAtLink } from "@/lib/group-join-supervision";
 import {
   BOOKING_ALREADY_PAID_CODE,
   PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
@@ -426,6 +427,8 @@ export async function createPaymentIntentForPaymentLink(
     } else if (repaySupersededIntentId === null && existingIntent.client_secret && existingIntent.status !== "canceled") {
       // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
       if (intentAwaitsMember(existingIntent)) {
+        // `INV-HOST-060`: a joiner nobody has judged yet. One being paid is never refused here.
+        if (await openJoinerReviewAtLink(booking, format)) throw openReviewError(existingIntent, await paidIntentGoingBack(existingIntent.id));
         // ALP-1378: one being paid is never refused here.
         if (!(await linkHasBedsForPayment(link, format))) throw noBedsError(await paidIntentGoingBack(existingIntent.id));
         await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
@@ -440,6 +443,10 @@ export async function createPaymentIntentForPaymentLink(
   }
 
   if (reviewBlocksPayment) throw openReviewError(null, previousPaymentRefunding);
+  // `INV-HOST-060`: asked after the arms above, so a payment already taken is recorded.
+  if (await openJoinerReviewAtLink(booking, format)) {
+    throw openReviewError(null, previousPaymentRefunding || (await paidIntentGoingBack(null)));
+  }
 
   if (!(await linkHasBedsForPayment(link, format))) throw noBedsError(previousPaymentRefunding || (await paidIntentGoingBack(null)));
 

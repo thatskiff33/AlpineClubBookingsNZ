@@ -2531,6 +2531,8 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
   the group (the class above then lists that part). Look the payment up in Stripe: if
   the listed cents were not refunded, the group rightly has them and only the journal
   is wrong. Do not collect them again; give it to a developer.
+  It is also listed when two of a group's receipts name one payment, by card or by
+  bank transfer: give that to a developer too.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
@@ -2575,7 +2577,10 @@ currency is told so.
 - `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
   The new bill is not in the journal. Decide which one the member owes.
 - `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
-  the bill that replaced it.
+  the bill that replaced it. One known cause: while a release carrying ALP-1396 went
+  out, the old version billed again a voided charge whose debt had been cleared and had
+  come back. Collect only the newer bill, and give the charge to a developer: nothing
+  takes the old one out by itself.
 - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
   paid by hand, and the rest were then billed again without them. The new bill took
   what was left of the old one out of the journal, so nothing records what that member paid. The cents
@@ -2585,6 +2590,10 @@ currency is told so.
   sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
   payment against that invoice in Xero instead.
   If they paid for the whole family, ask a developer.
+- `CLEARED_WITHOUT_COVER`: a voided charge stopped being owed because another invoice
+  covered its members, and the app now knows of none for one of them. Run
+  **Incremental Sync**; the next check of that member, or the day's first refresh,
+  brings the debt back. If it stays, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
@@ -2598,7 +2607,10 @@ currency is told so.
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it
   covers has left.
-- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again, and that the
+  app has not seen another invoice cover. If a hand-made invoice on somebody else's
+  Xero contact covers the member, the amount is not to be collected
+  ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
 
 Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
 
@@ -3329,7 +3341,12 @@ per booking that posts or cannot:
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
   from before the refund, and re-run; if it is still listed, an officer looks at
-  the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
+  the payment in Stripe. A late payment an officer handed back by bank on a
+  deleted booking is not asked for here: no card refund was made. It is listed
+  `CENSUS_WOULD_NOT_PASS`, a `PRICE` disagreement for the amount handed back,
+  because no ledger line records that hand-back. Check it was paid, then
+  acknowledge that figure and, for the census, its `V3_LEGACY_HAND_BACK` class.
+  `LEGACY_REFUND_STARTS_WORK`
   (#4521) — Stripe's records prove the refund, but recording it would have the
   app raise something new: a Xero refund note paid from the Stripe account
   (tonight, on an officer's answer about a voided note, or once the booking has a

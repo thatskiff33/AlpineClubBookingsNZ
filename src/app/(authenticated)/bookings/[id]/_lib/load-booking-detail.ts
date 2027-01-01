@@ -181,6 +181,9 @@ export async function loadBookingDetail(
       adminReviewedBy: {
         select: { firstName: true, lastName: true },
       },
+      // Tells this booking's own `parentBookingId` apart (ALP-1372): a #796 group
+      // joiner has a join row, the non-member half of a #738 split does not.
+      groupBookingJoin: { select: { id: true } },
       // Split-booking group (#738): the member booking links to its provisional
       // non-member child(ren); the child links back to its member booking.
       parentBooking: {
@@ -209,6 +212,7 @@ export async function loadBookingDetail(
           // read late.
           ...BOOKING_MONEY_RECONCILIATION_SELECT,
           status: true,
+          parentBookingId: true,
           hasNonMembers: true,
           // #1975: dates for the "Your non-member guests" section — shown only
           // when they differ from the parent's stay dates. `id` is this read's

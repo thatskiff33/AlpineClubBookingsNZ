@@ -5,11 +5,12 @@
  * number is searched for as typed, never trimmed or repaired, so what is
  * recorded is the text Xero was asked for (`xero-where.ts`).
  */
+import type { Invoice, XeroClient } from "xero-node";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { formatCents } from "@/lib/utils";
-import { XeroDailyLimitError } from "@/lib/xero-api-client";
+import { callXeroApi, XeroDailyLimitError } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { getXeroConnectedOrganisation, normaliseXeroCurrencyCode } from "@/lib/xero-organisation";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
@@ -44,6 +45,24 @@ export function xeroReadFailureMessage(error: unknown, document: HandMadeDocumen
 
 /** The short-retry Xero reads behind an officer's answer: a person waits on them (review, security 4). */
 export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker: false } as const;
+
+/**
+ * One invoice as Xero holds it now; undefined when Xero answers that it holds none
+ * by that id; null, logged, when Xero did not answer. It never throws: each caller
+ * has its own answer for "not known". Never in a transaction. `once` sends one
+ * request and no more, for a caller that asks again later.
+ */
+export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string, { once = false } = {}): Promise<Invoice | null | undefined> {
+  try {
+    const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
+      operation: "getInvoice", resourceType: "INVOICE", workflow, context: `${workflow}(${invoiceId})`, ...HAND_MADE_DOCUMENT_READ, ...(once ? { maxRetries: 0 } : {}),
+    });
+    return response.body.invoices?.[0];
+  } catch (err) {
+    logger.warn({ err, invoiceId, workflow }, "Could not read an invoice in Xero");
+    return getXeroErrorStatusCode(err) === 404 ? undefined : null;
+  }
+}
 
 /** The statuses a Xero document that records or reverses a refund may carry: approved or paid (review, money 3). */
 export const LIVE_XERO_DOCUMENT_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];

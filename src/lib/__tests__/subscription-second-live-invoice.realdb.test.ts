@@ -752,10 +752,7 @@ let youthFrom = 0;
       const { family, own } = await secondInvoiceJourney();
       fake.voidInvoice(own);
       await webhook(own);
-      // The row is empty until the next check; the family stays held meanwhile.
-      expect(await tomsRow()).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
-      expect((await previewClub()).alreadyInvoicedFamilies).toEqual([expect.objectContaining({ xeroInvoiceNumber: family })]);
-      await check();
+      // The check that releases the void finds the family's beside it (ALP-1396), so the row is never left empty.
       expect((await tomsRow()).xeroInvoiceId).toBe(family);
       await expectFamilyHeld(family);
 

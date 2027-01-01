@@ -12,6 +12,7 @@
 import { SHORT_BOOKING_ID_LENGTH, storedShortBookingId } from "@/lib/booking-reference";
 import { prisma } from "@/lib/prisma";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
+import { invoicesOfAppCharges, type NamedInvoice } from "@/lib/subscription-cover-facts";
 
 /** What stands before the short id in each reference the app writes. */
 const BEFORE_BOOKING = {
@@ -61,7 +62,11 @@ export const joiningFeeInvoiceReference = (categoryLabel: string, memberId: stri
 
 /** Whether an invoice's reference is one the app gives a member's joining fee or subscription. Their own Retry looks it up by that reference, so it is never a booking's. */
 export async function billsAMembershipFee(reference: string | null | undefined): Promise<boolean> {
-  if (!reference) return false;
-  if (reference.startsWith(BEFORE_JOINING_FEE)) return true;
-  return (await prisma.membershipSubscriptionCharge.findFirst({ where: { invoiceReference: reference }, select: { id: true } })) !== null;
+  return (await membershipFeeInvoices([{ reference }])).size > 0;
+}
+
+/** Which of these invoices the app raised for a joining fee or a subscription, whoever's contact each is on: none of them was made by hand (ALP-1396). */
+export async function membershipFeeInvoices<T extends NamedInvoice>(invoices: readonly T[]): Promise<ReadonlySet<T>> {
+  const ofCharges = await invoicesOfAppCharges(prisma, invoices);
+  return new Set(invoices.filter((invoice) => ofCharges.has(invoice) || invoice.reference?.startsWith(BEFORE_JOINING_FEE)));
 }

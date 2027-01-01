@@ -390,6 +390,14 @@ describe("createGroupSettlementIntent", () => {
     );
   });
 
+  it("a joiner waiting for an officer is on no organiser bill", async () => {
+    mocks.groupBookingFindUnique.mockResolvedValue(organiserPaysGroup());
+    mocks.bookingFindMany.mockResolvedValue([]);
+    await createGroupSettlementIntent("ABCD2345", ORGANISER);
+    const [{ where }] = mocks.bookingFindMany.mock.calls[0]!;
+    expect(where.status.in).toEqual([BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED]);
+  });
+
   it("commits children to CONFIRMED and opens one combined intent", async () => {
     mocks.groupBookingFindUnique.mockResolvedValue(organiserPaysGroup());
     mocks.bookingFindMany.mockResolvedValue([

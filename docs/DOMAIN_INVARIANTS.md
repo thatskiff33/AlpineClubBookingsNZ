@@ -151,6 +151,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 | `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
 | `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
+| `INV-MONEY-062` | A voided bill's debt clears while another invoice covers everyone on it |
 
 ## Booking Dates And Capacity
 
@@ -628,6 +629,7 @@ Prefix `INV-HOST`.
 | `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
 | `INV-HOST-058` | Children's rule asked again before a booking is confirmed or charged |
 | `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
+| `INV-HOST-060` | Joining a group with a child's night and no adult |
 
 ### Booking requests
 

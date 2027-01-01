@@ -5,6 +5,8 @@ import { xeroConnectionNeverOpened } from "@/lib/xero-json";
 import {
   PRIMARY_INVOICE_REVIEW_CODES,
   SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
+  endedWithoutAnAnswer,
+  VOIDED_FAMILY_BILL_PART_COVERED_CODE,
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
@@ -12,7 +14,7 @@ import {
   XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
-import { KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
+import { BOOKING_INVOICE_OWN_WORDS, KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -79,6 +81,7 @@ export type XeroFailureKind =
   | "INVOICE_STOPPED"
   | "INVOICE_WORTH_GAP"
   | "SECOND_LIVE_INVOICE"
+  | "VOIDED_BILL_PART_COVERED"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -224,6 +227,21 @@ function lostTrack(noun: string, extraInvoice: boolean): Template {
 /** What the row says of an extra invoice, for the failures that leave open whether Xero has it. */
 type ExtraInvoice = { extraInvoice: boolean; nothingOfItInXero: boolean };
 
+/** A request went out and Xero gave no clear answer to it. */
+function didNotAnswer(noun: string, { extraInvoice, nothingOfItInXero }: ExtraInvoice): Template {
+  if (nothingOfItInXero) return known("TIMED_OUT", "Xero did not answer in time.", ONLY_A_LOOKUP_FAILED, RETRY_SOON_OR_CHECK_STATUS);
+  return known(
+    "TIMED_OUT",
+    "Xero did not answer in time.",
+    // ALP-1154: on an extra invoice's Retry, the request sent may be the one it repeats.
+    `${extraInvoice ? "A request for this invoice" : "The request"} was sent but no clear reply came back, so the app cannot be sure whether Xero received it.`,
+    // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
+    extraInvoice
+      ? EXTRA_INVOICE_STEPS
+      : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. ${KEY_LASTS}`,
+  );
+}
+
 /** Xero's own wordings, most specific first. Every entry has a test. */
 function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOfItInXero }: ExtraInvoice): Template | null {
   if (/daily api limit reached/i.test(text)) {
@@ -318,19 +336,7 @@ function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOf
       "Check the record in Xero. If that was intended, use “Resolve (fixed in Xero)”.",
     );
   }
-  if (/timed out|etimedout|esockettimedout|socket hang up/i.test(text)) {
-    if (nothingOfItInXero) return known("TIMED_OUT", "Xero did not answer in time.", ONLY_A_LOOKUP_FAILED, RETRY_SOON_OR_CHECK_STATUS);
-    return known(
-      "TIMED_OUT",
-      "Xero did not answer in time.",
-      // ALP-1154: on an extra invoice's Retry, the request sent may be the one it repeats.
-      `${extraInvoice ? "A request for this invoice" : "The request"} was sent but no reply came back, so the app cannot be sure whether Xero received it.`,
-      // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
-      extraInvoice
-        ? EXTRA_INVOICE_STEPS
-        : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. ${KEY_LASTS}`,
-    );
-  }
+  if (/timed out|etimedout|esockettimedout|socket hang up/i.test(text)) return didNotAnswer(noun, { extraInvoice, nothingOfItInXero });
   return null;
 }
 
@@ -420,13 +426,13 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
     // ALP-1300: by its code too, since a later refusal's wording can sit beside the time-out's in one message.
-    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK" || code === XERO_WRITE_UNANSWERED_ERROR_CODE)) {
+    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK" || endedWithoutAnAnswer(code))) {
       return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
     }
-    const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
+    const steps = endedWithoutAnAnswer(code) && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
     if (steps) return { ...template, nextStep: steps, technicalDetail };
     // Resolve asks where the change was billed (`resolveInvoicePrompt`).
-    if (code === XERO_WRITE_UNANSWERED_ERROR_CODE && input.unansweredRow?.resolveInvoiceAsk === "extra") template = { ...template, nextStep: `${template.nextStep} ${EXTRA_INVOICE_NUMBER_ASKED}` };
+    if (endedWithoutAnAnswer(code) && input.unansweredRow?.resolveInvoiceAsk === "extra") template = { ...template, nextStep: `${template.nextStep} ${EXTRA_INVOICE_NUMBER_ASKED}` };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };
@@ -461,6 +467,10 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {
       return done(known("SECOND_LIVE_INVOICE", "This member has two live subscription invoices in Xero for one season.", ownMessage(message), FOLLOW_OWN_MESSAGE));
     }
+    // ALP-1396: likewise.
+    if (code === VOIDED_FAMILY_BILL_PART_COVERED_CODE) {
+      return done(known("VOIDED_BILL_PART_COVERED", "A voided family subscription bill is still owed: another invoice covers only some of the family.", ownMessage(message), FOLLOW_OWN_MESSAGE));
+    }
     if (code === CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE) {
       return done(
         known(
@@ -486,6 +496,14 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     if (code === XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE) return done(explainUnrecordedReversal(message));
     if (code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE) {
       return done(lostTrack(noun, extraInvoice));
+    }
+    // ALP-1270: by its code, before any wording: a dropped connection's or a 5xx's raw text says nothing an officer can use.
+    if (code === XERO_WRITE_UNANSWERED_ERROR_CODE) {
+      return done(
+        Object.values(BOOKING_INVOICE_OWN_WORDS).some((words) => message.includes(words))
+          ? known("TIMED_OUT", "This booking's invoice may be in Xero, and the app has no record of it.", ownMessage(message), `Check Xero for the ${noun} first. ${KEY_LASTS}`)
+          : didNotAnswer(noun, row),
+      );
     }
 
     // A message that is only a redaction marker carries no cause at all.

@@ -29,6 +29,7 @@ const RANGE = { from: NIGHT, to: CHECK_OUT, fromDate: "2026-07-10", toDate: "202
 
 const MEMBER_BADGE = "Linked party · member booking";
 const NON_MEMBER_BADGE = "Linked party · provisional non-member guests";
+const SETTLED_NON_MEMBER_BADGE = "Linked party · non-member guests";
 
 /** One booking row as the board's query returns it, with one guest needing a bed. */
 const bookingRow = (id: string, memberId: string | null, fields: object = {}) => ({
@@ -82,6 +83,13 @@ describe("the waiting list's linked-party badges (ALP-1364)", () => {
       bookingRow("member-half", "member-1"),
       bookingRow("guest-half", "member-1", { parentBookingId: "member-half" }),
     ])).toEqual({ "member-half": MEMBER_BADGE, "guest-half": NON_MEMBER_BADGE });
+  });
+
+  it.each(["PAID", "CONFIRMED"])("drops \"provisional\" once the guests' half is %s and holds its beds (ALP-1372)", async (status) => {
+    expect(await badgesFor([
+      bookingRow("member-half", "member-1", { status: "PAID" }),
+      bookingRow("guest-half", "member-1", { parentBookingId: "member-half", status }),
+    ])).toEqual({ "member-half": MEMBER_BADGE, "guest-half": SETTLED_NON_MEMBER_BADGE });
   });
 
   it("badges an organiser's own split halves and leaves their joiner out", async () => {

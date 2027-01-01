@@ -59,6 +59,7 @@ import {
   type GroupHistoryName,
 } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { moneyOutsideLedgerSnapshot } from "@/lib/__tests__/support/money-outside-ledger-snapshot";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
@@ -493,6 +494,48 @@ async function lines(bookingId: string) {
       });
       expect(await lines(id)).toEqual([]);
       expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+    }, 120_000);
+
+    // MUTATION (ALP-1426): leave the V3 hand-back out of `legacySeedCents` and the back-post asks Stripe for a card refund nobody made.
+    it("a late payment handed back by bank on a deleted booking is never asked of Stripe as a card refund", async () => {
+      const id = `${PREFIX}legacy-deleted-hand-back`;
+      const paymentIntentId = `pi_${id}`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 20_000, source: "STRIPE" } });
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(id, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      const { deleteBooking } = await import("@/lib/booking-delete");
+      expect((await deleteBooking({ bookingId: id, actor: { memberId: NAMES.officerId, role: "ADMIN" }, reason: "Entered twice" })).status).toBe(200);
+      // Only now does the card payment land.
+      await prisma.payment.update({ where: { bookingId: id }, data: { status: "SUCCEEDED", stripePaymentIntentId: paymentIntentId } });
+      // The late capture's webhook looks its charge up, which fills in the row the old payment never had.
+      const { findPaymentTransactionByIntentId } = await import("@/lib/payment-transactions");
+      await findPaymentTransactionByIntentId({ paymentIntentId });
+      const { deletedBookingModificationRefundReason } = await import("@/lib/late-capture-reason-sentences");
+      const task = await prisma.manualRefundTask.create({
+        data: { bookingId: id, paymentId: `${id}-payment`, kind: "DELETED_BOOKING_LATE_CAPTURE", amountCents: 20_000, reason: deletedBookingModificationRefundReason(paymentIntentId) },
+      });
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      await resolveManualRefundTask(
+        { taskId: task.id, resolution: "completed", note: null, actingMemberId: NAMES.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
+        CLUB_FORMAT_TEST,
+      );
+      expect(await paymentOf(id)).toMatchObject({ refundedAmountCents: 20_000, refunds: [], transactions: [expect.objectContaining({ reason: "legacy_primary_backfill", refundedAmountCents: 20_000 })] });
+      await stripAllLines(prisma, id);
+      // No line records the hand-back, so the booking still reads as holding the $200.00: a difference the owner can sign off.
+      for (const apply of [false, true]) {
+        expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+          kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS", coverage: [], disagreements: [{ identity: "PRICE", columnCents: 0, ledgerCents: -20_000, deltaCents: 20_000 }],
+        });
+      }
+      expect(await lines(id)).toEqual([]);
+      const signedOff = { bookingId: id, identity: "PRICE" as const, cents: 20_000, reference: "handed back by bank" };
+      const run = await backPost.runBookingLedgerBackPost({ client: prisma, apply: true, bookingIds: [id], acknowledgements: [signedOff] });
+      expect(run.outcomes[0]).toMatchObject({ kind: "POSTED", recordedRefunds: [], acknowledged: [signedOff], classes: ["V3_LEGACY_HAND_BACK"] });
+      expect((await lines(id)).map((line) => [line.kind, line.amountCents])).toEqual([["CARD_CAPTURE", 20_000]]);
+      // The refunded total is named once, for the hand-back alone.
+      expect(about(await census(), id)).toEqual({
+        ...NOTHING, disagreements: [expect.objectContaining({ identity: "PRICE", deltaCents: 20_000 })], classes: ["V3_LEGACY_HAND_BACK:REFUNDED"],
+      });
     }, 120_000);
 
     /** Applied credit restored before 8 Jul 2026, so with no marker: the legacy rule takes it off the refunded cash (#3879). */

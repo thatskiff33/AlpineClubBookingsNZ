@@ -316,7 +316,7 @@ describe.each(SEASON_SHAPES)(
         guestsForPricing: guestsForPricing(
           party.map((guest) => ({ ...guest, stayEnd: D("2026-09-13") })),
         ),
-        skipBookingLifecycleRules: true,
+        skippedBedCheck: "status-holds-no-beds",
         seasonRateData,
         yearEndMonth: 3,
       });
@@ -401,7 +401,7 @@ describe.each(SEASON_SHAPES)(
           normalizedAddGuests: undefined,
           removeGuestIds: undefined,
           guestsForPricing: guestsForPricing(party),
-          skipBookingLifecycleRules: true,
+          skippedBedCheck: "status-holds-no-beds",
           seasonRateData,
           yearEndMonth: 3,
         });
@@ -444,7 +444,7 @@ describe.each(SEASON_SHAPES)(
           normalizedAddGuests: undefined,
           removeGuestIds: undefined,
           guestsForPricing: guestsForPricing(party),
-          skipBookingLifecycleRules: true,
+          skippedBedCheck: "status-holds-no-beds",
           seasonRateData,
           yearEndMonth: 3,
         });
@@ -499,7 +499,7 @@ describe.each(SEASON_SHAPES)(
         normalizedAddGuests: undefined,
         removeGuestIds: undefined,
         guestsForPricing: guestsForPricing(party),
-        skipBookingLifecycleRules: true,
+        skippedBedCheck: "status-holds-no-beds",
         seasonRateData,
         yearEndMonth: 3,
       });

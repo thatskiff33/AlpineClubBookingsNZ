@@ -18,6 +18,7 @@ import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from 
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import { readAccountCreditNoteCredit, XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 import { findQueuedLiveCopy, findRetryOverlappingMark, findRetryRunningOrSince, QUEUED_LIVE_COPY_REFUSAL, resolvePrecheckRefusal, retryRunningRefusal } from "@/lib/xero-operation-resolve-guards";
 import { isAccountCreditNotePayload } from "@/lib/xero-payment-credit-note-payload";
 import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
@@ -69,7 +70,7 @@ export function memberCreditNoteRecord(row: Row): NoteRecord | null {
   const payload = asRecord(row.requestPayload);
   const amountCents = readNumber(payload?.refundAmountCents);
   if (!payload || amountCents === null || amountCents <= 0) return null;
-  if (row.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE) {
+  if (getOperationQueueTypeHint(row) === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE) {
     return {
       backs: "edit", localModel, localId, role: MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE, amountCents,
       paymentId: readString(payload.paymentId), ownForReview: readString(payload.reviewTaskId) !== null,
@@ -88,6 +89,14 @@ const NO_LONGER_NEEDED = "This booking no longer needs this credit note, so it w
 const RETRY_RAN = "A retry of this credit note ran while you were resolving it, and it may have made one in Xero. Nothing was recorded. Wait for it to finish and check Xero before resolving again.";
 
 type Reader = Pick<Prisma.TransactionClient, "memberCredit" | "payment">;
+
+/** The row's record. A change's Retry from before ALP-1270 names no payment, so it is its booking's, as the Retry itself takes it. */
+async function readNoteRecord(row: Row, db: Pick<Prisma.TransactionClient, "bookingModification">): Promise<NoteRecord | null> {
+  const record = memberCreditNoteRecord(row);
+  if (record?.backs !== "edit" || record.paymentId) return record;
+  const change = await db.bookingModification.findUnique({ where: { id: record.localId }, select: { booking: { select: { payment: { select: { id: true } } } } } });
+  return { ...record, paymentId: change?.booking.payment?.id ?? null };
+}
 
 /** The member whose credit the note backs, with their booking. Null for an organisation's booking, which holds no member credit. */
 async function creditOwner(record: NoteRecord, db: Reader): Promise<{ memberId: string; bookingId: string | null } | null> {
@@ -152,7 +161,7 @@ async function recordMemberCreditNote(input: { operationId: string; note: Verifi
   return prisma.$transaction(async (tx) => {
     await lockMemberCreditNoteRecord(input.record, tx);
     const row = await tx.xeroSyncOperation.findUnique({ where: { id: operationId } });
-    const record = row && memberCreditNoteRecord(row);
+    const record = row && (await readNoteRecord(row, tx));
     if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(RESOLVE_ROW_CHANGED_MESSAGE);
     if (await findRetryRunningOrSince(operationId, input.readAt, tx)) return refuse(RETRY_RAN);
     if (await findQueuedLiveCopy(row, tx)) return refuse(QUEUED_LIVE_COPY_REFUSAL);
@@ -230,7 +239,7 @@ async function withdrawMemberCreditNote(operationId: string, record: NoteRecord,
  * is answered here too, so its credit does not wait for ever.
  */
 export async function answerMemberCreditNoteResolve(input: ResolveAnswerInput<{ creditNoteNumber?: string }>, audits: ResolveAudit): Promise<ResolveAnswer | null> {
-  const record = memberCreditNoteRecord(input.operation);
+  const record = await readNoteRecord(input.operation, prisma);
   if (!record) return null;
   const number = offeredHandMadeNoteNumber(input.offered.creditNoteNumber);
   return auditResolveAnswer(

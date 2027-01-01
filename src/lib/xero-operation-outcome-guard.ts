@@ -5,6 +5,7 @@
 import type { Prisma } from "@prisma/client";
 import type { XeroRerunnableOperationStatus } from "@/lib/xero-active-operation-statuses";
 import logger from "@/lib/logger";
+import { ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { XERO_REPAIR_CLAIM_RUNNING_CODES } from "@/lib/xero-stale-operations";
 
 /** #4356: the recorded successes, full or part, that a worse outcome may not replace. */
@@ -155,6 +156,20 @@ export function outcomeWriteGuard(
       notAnotherClaim(claim),
     ],
   };
+}
+
+/**
+ * ALP-1270 (`INV-INT-058`): a run about to record a PARTIAL heard from Xero, so
+ * its answer replaces "no answer", which a stale reset or an earlier run left on
+ * its row. Only that: a PARTIAL keeps every other code, some of which fence the
+ * row, and one another caller sharing this claim has already recorded as PARTIAL
+ * (#1354) speaks for that caller's own step.
+ */
+export async function clearNoAnswerFromOwnRow(tx: Pick<Prisma.TransactionClient, "xeroSyncOperation">, operationId: string, guard: Prisma.XeroSyncOperationWhereInput): Promise<void> {
+  await tx.xeroSyncOperation.updateMany({
+    where: { AND: [{ id: operationId, ...guard }, { status: { in: ["RUNNING", "FAILED"] }, lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] } }] },
+    data: { lastErrorCode: null, lastErrorMessage: null },
+  });
 }
 
 type OutcomeRowReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;

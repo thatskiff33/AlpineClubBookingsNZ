@@ -233,13 +233,13 @@ it("MUTATION: a row raised for the same debt is told by its charge and amount", 
 describe("whether the booking's money was worked out while the refund counted", () => {
   const SINCE = at(10);
   type Made = { createdAt: Date; updatedAt?: Date };
-  type Reads = { free?: boolean; cancelled?: Date[]; reversed?: Date[]; status?: string; group?: "OPEN" | "CANCELLED"; organiserSettled?: boolean; edits?: Made[]; tasks?: Made[]; credits?: Made[]; rows?: PaymentRecoveryOperation[]; refunds?: Array<Made & { stripeRefundId: string; status: string }> };
+  type Reads = { free?: boolean; cancelled?: Date[]; reversed?: Date[]; status?: string; group?: "OPEN" | "CANCELLED"; organiserSettled?: boolean; edits?: Made[]; tasks?: Made[]; credits?: Made[]; rows?: PaymentRecoveryOperation[]; refunds?: Array<Made & { stripeRefundId: string; status: string; stripeCreatedAt?: Date | null }> };
   /** Each read answers by the dates it asks for, so one that stops asking for them fails here. */
   type Dates = Partial<Record<keyof Made, { gte: Date }>>;
   const fits = (each: Made, where: Dates) => (["createdAt", "updatedAt"] as const).every((key) => where[key] === undefined || (each[key] !== undefined && each[key] >= where[key].gte));
   const asked = <T extends Made>(all: T[], where: Dates) => all.filter((each) => fits(each, where));
   const counts = (all: Made[]) => ({ count: async ({ where }: { where: Dates }) => asked(all, where).length });
-  const sized = ({ free = true, cancelled = [], reversed = [], status = "PAID", group, organiserSettled = group !== undefined, edits = [], tasks = [], credits = [], rows = [], refunds = [] }: Reads, since: Date | null = SINCE) => {
+  const sized = ({ free = true, cancelled = [], reversed = [], status = "PAID", group, organiserSettled = group !== undefined, edits = [], tasks = [], credits = [], rows = [], refunds = [] }: Reads, since: Date | null = SINCE, isOwedInFull = false) => {
     const tx = {
       $queryRaw: async () => [{ acquired: free }],
       bookingEvent: { findMany: async ({ where }: { where: object }) => [...cancelled, ...("NOT" in where || "OR" in where || "AND" in where ? [] : reversed)].map((occurredAt) => ({ occurredAt })) },
@@ -251,13 +251,20 @@ describe("whether the booking's money was worked out while the refund counted", 
       paymentRecoveryOperation: { findMany: async () => rows },
       paymentRefund: { findMany: async ({ where }: { where: Dates }) => asked(refunds, where) },
     };
-    return moneySizedSince(tx as unknown as Prisma.TransactionClient, { paymentId: "pay-1", bookingId: "b-1", stripeRefundId: "re_own", since });
+    return moneySizedSince(tx as unknown as Prisma.TransactionClient, { paymentId: "pay-1", bookingId: "b-1", stripeRefundId: "re_own", since, isOwedInFull });
   };
   const debt = (over: Partial<PaymentRecoveryOperation> = {}) => row({ allocationPlan: [slice("re_dash")], ...over });
 
   it("is no when nothing but the debt's own rows and refunds is there", async () => {
     expect(await sized({ rows: [debt(), raisedFor("re_dash"), raisedFor("re_x", { idempotencyKey: "card_refund_still_owed_rec1" })], refunds: [{ stripeRefundId: "re_own", status: "succeeded", createdAt: at(10) }, { stripeRefundId: "re_dash", status: "succeeded", createdAt: at(11) }] })).toBe(false);
     expect(await sized({ cancelled: [at(5)], status: "CANCELLED" })).toBe(false); // cancelled before it was recorded
+  });
+
+  it("MUTATION: a refund Stripe made before this one was recorded is no only where the card refund it was for is owed in full already (ALP-1286)", async () => {
+    const another = (stripeCreatedAt: Date | null) => ({ refunds: [{ stripeRefundId: "re_other", status: "succeeded", createdAt: at(11), stripeCreatedAt }] });
+    expect(await sized(another(at(9)), SINCE, true)).toBe(false);
+    expect(await sized(another(at(9)))).toBe(true);
+    for (const madeAt of [SINCE, at(11), null]) expect(await sized(another(madeAt), SINCE, true)).toBe(true);
   });
 
   it("MUTATION: is no for what was worked out before the refund was recorded, or a reversed cash payment", async () => {
