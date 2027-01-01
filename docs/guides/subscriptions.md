@@ -405,10 +405,11 @@ pointed out.
 **Members not checked yet.** The list comes from each member's last paid-status check,
 not from Xero as the preview opens. A line above the charges says how many members
 billed here have not been checked. Press **Repair Stale Linked Members**, then
-**Refresh preview**. Do this at the start of each season, before the annual run. A new
-invoice shows after the next daily refresh. A member with no Xero contact is never
-checked, and a member billed as you approve their application is billed without a
-preview.
+**Refresh preview**. Do this at the start of each season, before the annual run. The app
+looks for new and changed invoices in the background, for the current season only. To
+see one at once, or for another season, choose the season, press **Incremental Sync**,
+then **Refresh preview**. A member with no Xero contact is never checked, and a member
+billed as you approve their application is billed without a preview.
 
 ### Mark a member paid manually
 
