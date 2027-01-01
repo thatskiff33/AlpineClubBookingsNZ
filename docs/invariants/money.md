@@ -1509,16 +1509,19 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
   gives a new season row, post an explicit zero.
 - **R19, once per member**, in the approval, at the approval's own price. One
   resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
-  A repeat, a changed schedule or a later push never prices it again. An
+  A repeat, changed schedule or later push never prices it again. An
   officer's own skip posts nothing.
 - **A void posts nothing.** Voiding an invoice in Xero is a fact about a document,
-  so the debt stands, unless another invoice covers everyone on it
+  so the debt stands unless another invoice covers everyone on it
   (`INV-MONEY-062`). A new bill for the same season takes the voided one out of
   the books in the same transaction and posts its own (owner decision,
   10 Nov 2026). The voided charge is found by its covered subscriptions, never by
   amount or date.
 - **A voided charge that holds a payment is never replaced.** The new bill then
   posts nothing, and the census names it.
+- **A voided bill is not paid by an invoice credited in full**, listed or
+  not. Beside one, an invoice known only by fee code replaces it only if the
+  bill was known no better (`findSeasonInvoice`).
 - **Older charges post nothing.** A charge from before M7 is back-posted by M9
   (#4521); no later event invents or catches it up.
 
