@@ -8,6 +8,7 @@ import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-c
 import { drainSupersededPrimaryIntents } from "@/lib/booking-modification-settlement";
 import { applyLifecycleTransitions } from "@/lib/booking-modify-settlement";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { bookingHasCapacityOverride } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
@@ -32,17 +33,22 @@ export function waitlistApprovalRefused(err: unknown): NextResponse | null {
   return err instanceof ApiError && err.status === 409 ? NextResponse.json({ error: err.message }, { status: 409 }) : null;
 }
 
+type HeldBooking = Pick<Booking, "status" | "waitlistRequestedCheckIn" | "requiresAdminReview" | "adminReviewStatus">;
+
 /**
  * Whether approving `booking` releases a stay that came from the waitlist, read
- * before the claim changes its status. `waitlistRequestedCheckIn` is what says so.
+ * before the claim changes it. `waitlistRequestedCheckIn` is what says so. Its
+ * review keeps it unpaid whether it is parked or, because someone left a full
+ * lodge, still has its old status and no beds (`INV-MOD-013`).
  */
-function heldFromWaitlist(booking: Pick<Booking, "status" | "waitlistRequestedCheckIn">): boolean {
-  return booking.status === BookingStatus.AWAITING_REVIEW && Boolean(booking.waitlistRequestedCheckIn);
+function heldFromWaitlist(booking: HeldBooking): boolean {
+  return Boolean(booking.waitlistRequestedCheckIn) &&
+    (booking.status === BookingStatus.AWAITING_REVIEW || openReviewBlocksNewPayment(booking));
 }
 
-/** What the approval needs, read before its transaction opens (`INV-LOCK-004`). Null when the booking is not parked for review. */
-export async function parkedApprovalContext(booking: Pick<Booking, "status">, format: ClubFormat) {
-  if (booking.status !== BookingStatus.AWAITING_REVIEW) return null;
+/** What the approval needs, read before its transaction opens (`INV-LOCK-004`). Null when approving the booking only records the decision. */
+export async function parkedApprovalContext(booking: HeldBooking, format: ClubFormat) {
+  if (booking.status !== BookingStatus.AWAITING_REVIEW && !heldFromWaitlist(booking)) return null;
   return { format, zone: await clubTimeZone(), journal: await resolveBookingMoneyPostingContext() };
 }
 type ParkedApprovalContext = NonNullable<Awaited<ReturnType<typeof parkedApprovalContext>>>;
@@ -53,15 +59,16 @@ type ParkedApproval = [
   tx: Prisma.TransactionClient,
   /** The row as it was before the claim. */
   current: WaitlistApprovalBooking,
-  /** The status the claim gave it. */
+  /** Its status after the claim: what it was released to, or its own if it was never parked. */
   releasedTo: BookingStatus,
   context: ParkedApprovalContext | null,
   officerId: string,
 ];
 
 /**
- * What approving a parked booking's review does beyond releasing it: a waitlist
- * stay is cut to its nights left, and one with nothing to pay is booked. Null for
+ * What approving a booking's review does beyond releasing it: a waitlist stay,
+ * parked or not, is cut to its nights left, and one with nothing to pay is
+ * booked, as is any other parked booking that owes nothing. Null for
  * any other booking. The caller holds `lock(1)` and the lodge key, and reconciles
  * the beds next.
  */

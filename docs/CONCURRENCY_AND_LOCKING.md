@@ -323,7 +323,10 @@ pay is settled here as well: capacity check under the lodge key, a second
 `updateMany` guarded on the released status, then the ledger lines and the hosting
 check. Every refusal THROWS, so the review claim rolls back with everything else.
 The invoice request, the superseded card attempts and the email run after the
-commit.
+commit. A waitlist stay whose review opened without parking it, because a guest
+left a full lodge, takes the same path (ALP-1362). It holds no beds, so the
+capacity check is what stops it being booked into a full lodge; its guarded claims
+name the status it kept.
 
 **The approval of any other parked booking that owes nothing** and has no payment
 row settles in the same place (`INV-MOD-065`), through the same

@@ -723,7 +723,8 @@ door takes it.
   carry an overbooking stamp; otherwise the approval is refused and nothing
   changes. A finished stay needs none.
 - **Whole.** No night comes off and nothing is repriced. A stay held from the
-  waitlist is cut to its nights left first (`INV-CAP-044`).
+  waitlist is cut to its nights left first (`INV-CAP-044`), and then booked if it
+  owes nothing, even when its review opened without parking it (`INV-MOD-013`).
 - **Left out:** a booking that belongs to a booking request, and one that has a
   payment row.
 
