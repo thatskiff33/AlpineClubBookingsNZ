@@ -209,7 +209,7 @@ describe("a booking's own invoice", () => {
 
 describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   const claimOf = () => m.prisma.xeroSyncOperation.updateMany.mock.calls[0]![0];
-  const use = (operation: XeroSyncOperation) => (m.prisma.xeroSyncOperation.findUnique.mockResolvedValue(operation), operation);
+  const stored = (operation: XeroSyncOperation) => (m.prisma.xeroSyncOperation.findUnique.mockResolvedValue(operation), operation);
   beforeEach(() => {
     m.claimMark.mockResolvedValue(true);
     m.worth.mockResolvedValue({ booking: { finalPriceCents: 19_000, payment: { changeFeeCents: 1_000 } }, markedModificationIdsAtBuild: ["edit_1"] });
@@ -218,7 +218,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   it("MUTATION: a bare mark is refused, and the number of the invoice made by hand is named on the row", async () => {
     expect(await answer(refusedRow())).toEqual(refused(400, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES["booking-or-none"]));
     nothingWritten();
-    expect(await answer(use(refusedRow()), { invoiceNumber: "INV-0042" })).toMatchObject({ message: bookingInvoiceBeingLinkedMessage("INV-0042") });
+    expect(await answer(stored(refusedRow()), { invoiceNumber: "INV-0042" })).toMatchObject({ message: bookingInvoiceBeingLinkedMessage("INV-0042") });
     expect(claimOf().data).toMatchObject({ xeroObjectId: "inv-1", requestPayload: requestPayloadNamingInvoice(REQUEST) });
     // The booking has changed since the refused request, which raised nothing: a Retry would bill what it is worth now.
     m.worth.mockResolvedValue({ booking: { finalPriceCents: 15_000, payment: { changeFeeCents: 0 } }, markedModificationIdsAtBuild: [] });
@@ -227,7 +227,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   });
 
   it("MUTATION: where no request was stored it must come to the booking's worth now, kept on the row with the edits already billed", async () => {
-    const queued = use(refusedRow({ requestPayload: QUEUED }));
+    const queued = stored(refusedRow({ requestPayload: QUEUED }));
     inXero(found({ total: 190 }));
     expect(await answer(queued, { invoiceNumber: "INV-0042" })).toEqual(refused(409, /190\.00 in Xero, not .*200\.00, so it does not bill this booking/));
     nothingWritten();
@@ -240,13 +240,13 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   });
 
   it("MUTATION: a non-replayable row takes the number, which lifts the mark so that its run can link the invoice", async () => {
-    await answer(use(row({ replayable: false })), { invoiceNumber: "INV-0042" });
+    await answer(stored(row({ replayable: false })), { invoiceNumber: "INV-0042" });
     expect(claimOf().data).toMatchObject({ replayable: true });
     expect(wasNonReplayable(claimOf().data.requestPayload)).toBe(true);
   });
 
   describe("one that is non-replayable and names its invoice", () => {
-    const named = (number: string | null = "INV-0007") => use(row({ replayable: false, xeroObjectId: "inv-known", xeroObjectNumber: number, requestPayload: requestNamingInvoice(REQUEST, "app") as never }));
+    const named = (number: string | null = "INV-0007") => stored(row({ replayable: false, xeroObjectId: "inv-known", xeroObjectNumber: number, requestPayload: requestNamingInvoice(REQUEST, "app") as never }));
     /** Xero's answer for the known invoice, read by its id. */
     const knownIs = (status: string) => m.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv-known", status, total: 200 }] } });
 
@@ -277,7 +277,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   });
 
   it("MUTATION: a copy queued while Xero was read refuses the number under the lock", async () => {
-    use(refusedRow());
+    stored(refusedRow());
     m.liveCopy.mockResolvedValue({ id: "copy" });
     expect(await answer(refusedRow(), { invoiceNumber: "INV-0042" })).toEqual(refused(409, "A new copy is queued."));
     nothingWritten();
