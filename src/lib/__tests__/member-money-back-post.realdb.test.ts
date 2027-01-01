@@ -132,7 +132,7 @@ async function cancelledAndRefunded(name: string): Promise<string> {
         expect(journal.debts).toEqual(live.debts);
       }
       // Account credit is part 3's: the $50.00 it paid is said, not posted.
-      if (name === "ib-credit") expect(stripped.outcome).toMatchObject({ notes: [{ kind: "CREDIT_TO_COME", cents: 5_000 }], money: { leftOwingCents: 0 } });
+      if (name === "ib-credit") expect(stripped.outcome).toMatchObject({ notes: [{ kind: "CREDIT_TO_COME", cents: 5_000 }, { kind: "DAY_NOT_PROVED", cents: 15_000 }], money: { leftOwingCents: 0 } });
     }, 60_000);
 
     it("a cancelled booking's card refund pays the debt its row names, and one the row does not mark posts with no debt", async () => {
@@ -225,7 +225,7 @@ async function cancelledAndRefunded(name: string): Promise<string> {
       expect(await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${late}-payment` } })).toMatchObject({ status: "SUCCEEDED", createdAt: MARCH });
       await stripAllLines(prisma, late);
       const { outcome, journal } = await look(late);
-      expect(outcome).toMatchObject({ kind: "READY", notes: [] });
+      expect(outcome).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 20_000 }] });
       expect(months(journal.days)).toMatchObject({ "booking-charge": "2026-04", receipt: "2026-04" });
     }, 60_000);
 

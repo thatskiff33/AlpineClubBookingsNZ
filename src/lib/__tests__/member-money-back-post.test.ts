@@ -140,7 +140,8 @@ describe("one booking's whole history", () => {
     const t = oldBooking(20_000);
     t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
     t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
-    expect(await t.run()).toMatchObject({ kind: "READY", notes: [] });
+    // Xero told the app that day; which day it reached the bank, nothing stored says, and the list says so.
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 20_000 }] });
     expect(t.days()).toMatchObject({ [keys.receipt("bank", "line-BANK_RECEIPT-bank")]: "2026-04-15" });
     // An extra asked for in March has no such event: it takes its row's day, and the list says so.
     const extra = oldBooking(25_000);
@@ -150,6 +151,36 @@ describe("one booking's whole history", () => {
     extra.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
     expect(await extra.run()).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 5_000 }] });
     expect(extra.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-04-15", [keys.capture("pi_extra")]: "2026-03-10" });
+  });
+
+  it("the paid event dates the payment that settled the booking, never another first payment beside it", async () => {
+    const two = (settledBy: string | null) => {
+      const t = oldBooking(20_000);
+      t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });
+      t.paid("late-card", 20_000, MARCH);
+      t.db.rows("payment")[0]!.settledByTransactionId = settledBy;
+      t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
+      return t;
+    };
+    const known = two("cash");
+    expect(await known.run()).toMatchObject({ notes: [{ kind: "PAID_MORE", cents: 20_000 }, { kind: "DAY_NOT_PROVED", cents: 20_000 }] });
+    expect(known.days()).toMatchObject({ [keys.receipt("cash", "line-CASH_RECORDED-cash")]: "2026-04-15", [keys.capture("pi_late-card")]: "2026-03-10" });
+    // With no settler on record and two to choose from, neither takes it.
+    const unknown = two(null);
+    expect(await unknown.run()).toMatchObject({ notes: [{ kind: "PAID_MORE" }, { kind: "DAY_NOT_PROVED", cents: 40_000 }] });
+  });
+
+  it("paid, taken back, then paid by card: the card takes the second paid event, not the first", async () => {
+    const t = oldBooking(20_000);
+    t.paid("cash", 20_000, MARCH, { kind: "CASH_RECORDED", intent: null });
+    t.db.rows("paymentTransaction")[0]!.status = "FAILED";
+    t.line("CASH_RECORDED", "cash", -20_000, { id: "line-back", reversesLineId: "line-CASH_RECORDED-cash", postingKey: "key-back" });
+    t.paid("card", 20_000, MARCH);
+    t.db.rows("payment")[0]!.settledByTransactionId = "card";
+    t.db.seed("bookingEvent", { id: "first", bookingId: ID, type: "MEMBER_PAID", occurredAt: MARCH }, { id: "back", bookingId: ID, type: "CANCELLED", occurredAt: APRIL, reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON },
+      { id: "second", bookingId: ID, type: "MEMBER_PAID", occurredAt: MAY });
+    expect(await t.run()).toMatchObject({ kind: "READY" });
+    expect(t.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-05-20" });
   });
 
   it("one payment row paid, taken back and paid again has no one day, so the booking is left out", async () => {
@@ -325,6 +356,21 @@ describe("what the app's records say and the journal would lack", () => {
     expect(await declined.run()).toMatchObject({ kind: "LEFT_OUT", gaps: [{ identity: expect.stringContaining("Hand-back the member declined"), columnCents: 10_000 }] });
   });
 
+  it("a declined hand-back put back on the queue is owed again, though its close-out was once posted", async () => {
+    const t = oldBooking(10_000);
+    t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+    t.task("task", { status: "OPEN", amountCents: 10_000, completedAt: null });
+    const { postHandBackCloseOut, reverseHandBackCloseOut } = await import("@/lib/member-money/doors");
+    const charge = legacy.backPostBooking.getMockImplementation()!;
+    legacy.backPostBooking.mockImplementation(async (tx: Prisma.TransactionClient) => {
+      const outcome = await charge(tx);
+      await postHandBackCloseOut(tx, context.journal, { bookingId: ID, taskId: "task", paymentId: PAYMENT, amountCents: 10_000, actorMemberId: OFFICER });
+      await reverseHandBackCloseOut(tx, context.journal, { bookingId: ID, taskId: "task", actorMemberId: OFFICER });
+      return outcome;
+    });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "REFUND_STILL_OWED", cents: 10_000 }] });
+  });
+
   it("a hand-back its door already posted with no debt is left as it is, and gets none now", async () => {
     const t = oldBooking(10_000);
     t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 10_000 });
@@ -373,6 +419,13 @@ describe("what leaves a booking out", () => {
     t.db.seed("xeroObjectLink", { id: "link", localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", xeroObjectId: "note" });
     legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification });
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "HAND_BACK_QUESTION", gaps: cents === null ? [] : [{ columnCents: cents }] });
+  });
+
+  it("a voided note only the nightly check is still working on says to wait, and asks nobody anything", async () => {
+    const t = oldBooking(20_000);
+    t.db.seed("xeroObjectLink", { id: "link", localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", xeroObjectId: "note" });
+    legacy.classifyVoidedBankRefundNote.mockResolvedValue({ link: { xeroObjectId: "note" }, classification: { kind: "deferred" } });
+    expect(await t.run()).toMatchObject({ detail: "the app's nightly check has not finished with voided Xero note(s) note: run this again on a newer copy once the live site has" });
   });
 
   it.each(["handled", "spare", "not-in-scope", "unmatched"])("one that is %s is not (unmatched: because it recorded card money)", async (kind) => {

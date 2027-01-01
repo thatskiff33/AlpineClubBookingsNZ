@@ -33,7 +33,7 @@ const USAGE = `Usage:
   lock about once a booking, so on the live site members' payments would wait.
 
   --booking <id>  This booking only; repeat for several.
-  --limit <n>     The first n bookings, in id order.
+  --limit <n>     The first n bookings, in id order. Not with --booking.
   --acknowledged <file>
                   The owner's acknowledgement file, the one booking-ledger:census
                   reads. It waives only the old ledger's own differences, to the
@@ -43,7 +43,7 @@ const USAGE = `Usage:
                   part that differs between two runs.
   --help, -h      Show this help.
 
-  Exit status: 0 every booking is ready; 2 something is left out or waiting;
+  Exit status: 0 nothing is left out; 2 a booking is left out or a group waits;
   1 the run itself failed.`;
 
 type Options = { json: boolean; bookingIds: string[]; limit: number | null; acknowledged: string | null };

@@ -4,7 +4,8 @@ import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
 import { eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { rowsJournaledByReversal } from "./credit-posting";
-import { memberMoneyEventKeys } from "./keys";
+import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { memberMoneyChainTip } from "./refund-family";
 
 /**
  * WHAT THE JOURNAL HOLDS OF ONE BOOKING, FOR M9'S JUDGEMENT (#4521, Ledger M9). Reads only, inside the transaction
@@ -75,6 +76,11 @@ export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Prom
     usedCents: unposted.reduce((sum, row) => sum + Math.max(0, -row.amountCents), 0),
     givenBackCents: unposted.reduce((sum, row) => sum + Math.max(0, row.amountCents), 0),
   };
+}
+
+/** Whether an event that can be taken back and given again stands now: its latest posting is not reversed. */
+export async function journalEventStands(tx: Db, base: MemberMoneyEventKey): Promise<boolean> {
+  return eventPosted(tx, await memberMoneyChainTip(tx, base));
 }
 
 /**

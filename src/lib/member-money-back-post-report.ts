@@ -41,7 +41,7 @@ export const TRIAL_NOTES = [
   "STILL_OWED",
   "REFUND_STILL_OWED",
   "PAID_MORE",
-  /** No record says which day the money arrived, so it takes the day its payment row was made. */
+  /** No record says which day the money arrived, so it takes the day the app recorded it. */
   "DAY_NOT_PROVED",
   /** Handed back by hand, and the app did not keep whether by bank or in cash. */
   "BANK_ASSUMED",
@@ -104,7 +104,7 @@ export const TRIAL_ADVICE: Record<TrialRefusal, { advice: string; runAgain?: tru
   ACKNOWLEDGEMENT_STALE: { advice: "Look again, and sign off the new figure" },
   DATE_UNKNOWN: { advice: "Find when it happened: nothing is dated by guess" },
   CENSUS_WOULD_NOT_PASS: { advice: "Correct it, or sign off the difference" },
-  HAND_BACK_QUESTION: { advice: "An officer answers once whether the transfer was made (owner decision D2)" },
+  HAND_BACK_QUESTION: { advice: "An officer answers once whether the transfer was made (owner decision D2), unless the line says to wait" },
   JOURNAL_REFUSED: { advice: "Give it to a developer" },
   JOURNAL_WOULD_NOT_PASS: { advice: "Give it to a developer" },
   LOCK_TIMEOUT: { advice: "Run it again: something else was changing the booking", runAgain: true },
@@ -155,7 +155,7 @@ const NOTE_WORDS: Record<TrialNote["kind"], (amount: string) => string> = {
   STILL_OWED: (amount) => `The member still owes ${amount}`,
   REFUND_STILL_OWED: (amount) => `The club still owes a refund of ${amount}`,
   PAID_MORE: (amount) => `The club holds ${amount} more than the booking costs`,
-  DAY_NOT_PROVED: (amount) => `${amount} received is dated by its payment row: nothing stored says which day it arrived`,
+  DAY_NOT_PROVED: (amount) => `${amount} received is dated when the app recorded it: nothing stored says which day it arrived`,
   BANK_ASSUMED: (amount) => `${amount} handed back is shown as paid from the bank: the app did not keep whether it was cash`,
 };
 

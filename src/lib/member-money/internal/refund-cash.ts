@@ -193,7 +193,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   if (dashboard.size === 0) return posted;
   for (const row of rows) {
     if (!isRecordedRefundStatus(row.status) || dashboard.has(row.stripeRefundId)) continue;
-    posted += await catchUp(row.stripeRefundId, () => applyLateRefund(tx, context, booking, input.paymentId, row, input.attemptKeys.get(row.stripeRefundId)));
+    posted += await catchUp(row.stripeRefundId, () => applyLateRefund(tx, answering(row.stripeRefundId), booking, input.paymentId, row, input.attemptKeys.get(row.stripeRefundId)));
   }
   return posted;
 }

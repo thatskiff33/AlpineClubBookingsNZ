@@ -10,10 +10,12 @@ import "server-only";
  *   an edit       when its own row was written
  *   a review      when it was completed
  *   cancellation  its event; none stored, no date (the caller refuses)
- *   a receipt     Stripe's stored record of the charge; else, for the booking's
- *                 first payment, the event that recorded it paid; else its row's
- *                 own day, which is said (`proved: false`), because a row asked
- *                 for in March can be paid in June
+ *   a receipt     Stripe's stored record of the charge; else, for the payment
+ *                 that settled the booking, the event that recorded it paid;
+ *                 else its row's own day. Only Stripe's record, or a settle the
+ *                 app itself saw happen, proves the day: a row asked for in
+ *                 March can be paid in June, and Xero tells the app of a bank
+ *                 transfer days after it arrived. The rest are said (`proved`)
  *   its reversal  the event the officer's reversal recorded; else no date
  *
  * EXAMPLE. Booked 5 March by bank transfer, paid 20 April: the payment's row was
@@ -40,9 +42,9 @@ export interface BookingChargeDates {
 
 const OLDEST_EVENT_FIRST = [{ occurredAt: "asc" }, { id: "asc" }] satisfies Prisma.BookingEventOrderByWithRelationInput[];
 
-/** The event that recorded the booking paid, or confirmed: a guest's booking records its payment as the second (`payment-reconciliation.ts`). */
-const readConfirmingEvent = (tx: Tx, bookingId: string) =>
-  tx.bookingEvent.findFirst({ where: { bookingId, type: { in: ["MEMBER_PAID", "NON_MEMBER_CONFIRMED"] } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
+/** Each event that recorded the booking paid, or confirmed: a guest's booking records its payment as the second (`payment-reconciliation.ts`). */
+const readConfirmingEvents = (tx: Tx, bookingId: string) =>
+  tx.bookingEvent.findMany({ where: { bookingId, type: { in: ["MEMBER_PAID", "NON_MEMBER_CONFIRMED"] } }, orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
 
 /** The dates of a booking's charge events. Read once its payment's missing rows are seeded, so the first money taken is there. */
 export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise<BookingChargeDates> {
@@ -55,7 +57,7 @@ export async function readBookingChargeDates(tx: Tx, bookingId: string): Promise
       manualRefundTasks: { where: { completedAt: { not: null } }, orderBy: { id: "asc" }, select: { id: true, completedAt: true } },
     },
   });
-  const confirmed = await readConfirmingEvent(tx, bookingId);
+  const [confirmed] = await readConfirmingEvents(tx, bookingId);
   // The newest, as the back-post reads what the cancellation kept from: never a settlement marker (#5289).
   const cancelled = await tx.bookingEvent.findFirst({ where: { bookingId, type: "CANCELLED", ...NOT_A_SETTLEMENT_MARKER_WHERE }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { occurredAt: true } });
   const receipts = confirmed || !booking.payment ? [] : await readReceiptDates(tx, bookingId, booking.payment.id);
@@ -71,8 +73,10 @@ export interface ReceiptDate {
   transactionId: string;
   amountCents: number;
   receivedAt: Date;
-  /** Whether a record of the money arriving gave the day, not only the row it was asked for on. */
+  /** Whether a record of the money arriving gave the day, not the row it was asked for on or when Xero told the app. */
   proved: boolean;
+  /** Whether the journal still lacks it. */
+  toPost: boolean;
   /** When an officer took back a payment recorded by hand; null where no event says one was. */
   reversedAt: Date | null;
   /** Why no day here can be right for what is still to post; null where the day is. */
@@ -95,24 +99,36 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
     orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
     select: { paymentIntentId: true, stripeCreatedAt: true },
   });
-  const paid = await readConfirmingEvent(tx, bookingId);
+  const paid = await readConfirmingEvents(tx, bookingId);
+  const { settledByTransactionId } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { settledByTransactionId: true } });
   const reversals = await tx.bookingEvent.findMany({ where: { bookingId, type: "CANCELLED", reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON },
     orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } }, orderBy: { id: "asc" },
-    select: { anchorId: true, reversesLineId: true, memberMoneySourceLink: { select: { id: true } } } });
-  return rows.flatMap((row) => {
-    const own = lines.filter((line) => line.anchorId === row.id);
+    select: { anchorId: true, kind: true, reversesLineId: true, memberMoneySourceLink: { select: { id: true } } } });
+  const linesOf = (row: { id: string }) => lines.filter((line) => line.anchorId === row.id);
+  const isReversed = (row: { id: string }) => linesOf(row).some((line) => line.reversesLineId !== null);
+  // A reversed receipt's row is no longer captured, and still has its receipt to date.
+  const taken = rows.filter((row) => isCapturedTransactionStatus(row.status) || isReversed(row));
+  // The row the paid event is about: the one recorded as settling the booking, else the only first payment there is.
+  const firstPayments = taken.filter((row) => row.kind === "PRIMARY");
+  const settlerId = settledByTransactionId ?? (firstPayments.length === 1 ? firstPayments[0]!.id : null);
+  const lastReversal = reversals.at(-1)?.occurredAt;
+  /** When the settler was recorded paid: after any payment taken back before it, and never before its own row. */
+  const settledOn = (row: (typeof rows)[number]) => (row.id !== settlerId ? undefined
+    : paid.find((event) => event.occurredAt.getTime() >= row.createdAt.getTime() - SAME_SETTLE_MS && (isReversed(row) || !lastReversal || event.occurredAt > lastReversal))?.occurredAt);
+  return taken.map((row) => {
+    const own = linesOf(row);
     const takings = own.filter((line) => line.reversesLineId === null);
-    // A reversed receipt's row is no longer captured, and still has its receipt to date.
-    if (!isCapturedTransactionStatus(row.status) && own.length === takings.length) return [];
     const stripe = evidence.find((entry) => entry.paymentIntentId !== null && entry.paymentIntentId === row.stripePaymentIntentId)?.stripeCreatedAt;
-    const settled = row.kind === "PRIMARY" && paid && paid.occurredAt.getTime() >= row.createdAt.getTime() - SAME_SETTLE_MS ? paid.occurredAt : undefined;
+    const settled = settledOn(row);
     const receivedAt = stripe ?? settled ?? row.createdAt;
     const reversedAt = reversals.find((event) => event.occurredAt >= receivedAt)?.occurredAt ?? null;
     const toPost = own.filter((line) => line.memberMoneySourceLink === null);
     // One row can be paid, taken back and paid again; its one date cannot be right for both.
     const undatable = takings.length > 1 && toPost.length > 0 ? `the payment on row ${row.id} was taken more than once, and nothing stored says when each time was`
       : toPost.some((line) => line.reversesLineId !== null) && !reversedAt ? `nothing stored says when the payment on row ${row.id} was taken back` : null;
-    return [{ transactionId: row.id, amountCents: row.amountCents, receivedAt, proved: (stripe ?? settled) !== undefined, reversedAt, undatable }];
+    const toldByXero = takings.some((line) => line.kind === "BANK_RECEIPT");
+    return { transactionId: row.id, amountCents: row.amountCents, receivedAt, proved: stripe !== undefined || (settled !== undefined && !toldByXero),
+      toPost: toPost.some((line) => line.reversesLineId === null), reversedAt, undatable };
   }).sort((left, right) => left.receivedAt.getTime() - right.receivedAt.getTime());
 }

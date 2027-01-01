@@ -3490,7 +3490,8 @@ DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged 
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
 ```
 
-There is no option that saves, no money moves, and nothing is sent to Stripe,
+`--booking` and `--limit` cannot be used together. There is no option that
+saves, no money moves, and nothing is sent to Stripe,
 Xero or anyone's email. Bookings are named by id, never by a person's name.
 
 **What each line means**
@@ -3517,11 +3518,13 @@ above keep their meaning. The rest:
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
 | `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, or it did not finish in 30 seconds | Run it again |
 
-**Days.** Each amount takes the day its own record says: a payment, Stripe's
-stored record, else the event that recorded it paid. Where neither is stored,
-the payment row's own day is used and a note says so. Fetch Stripe's records
-before the backup is taken (`pnpm run member-money:stripe-evidence --since`) to
-have fewer of those.
+**Days.** Each amount takes the day its own record says. A card payment takes
+Stripe's stored record. With none stored, the payment that settled the booking
+takes the event that recorded it paid, and any other payment takes its row's own
+day. A note names every amount whose day is not proved. That includes each bank
+transfer Xero reported, because the app kept when it was told, not when the
+money arrived. Fetch Stripe's records before the backup is taken
+(`pnpm run member-money:stripe-evidence --since`) to have fewer of those.
 
 **Bank or cash.** The app did not keep whether an old hand-back went by bank or
 in cash. It is shown as paid from the bank, as the old ledger records it, and a
@@ -3532,7 +3535,7 @@ seconds, 0.9 at worst, with a 250 ms pause between bookings. Allow 45 to 50
 minutes for 5,000 bookings. The last line gives the lock times. Apart from
 those, two runs over the same copy give the same list.
 
-**Exit status.** 0 means every booking is ready. 2 means something is left out, a
+**Exit status.** 0 means nothing is left out. 2 means a booking is left out, a
 paid group is waiting, or an acknowledgement matches nothing any more. 1 means
 the run itself failed.
 

@@ -32,6 +32,7 @@ import { memberMoneyEventKeys, reconcileMadeRefundReservations } from "@/lib/mem
 import {
   cardRefundObligationOfRecoveryKey,
   eventPosted,
+  journalEventStands,
   journalOnDay,
   postHandBackCloseOut,
   postHandBackObligation,
@@ -51,6 +52,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 
 type Tx = Prisma.TransactionClient;
+type EventKey = Parameters<typeof eventPosted>[1];
 
 const OPERATION_SELECT = {
   id: true, type: true, status: true, idempotencyKey: true, bookingId: true, paymentId: true, paymentIntentId: true,
@@ -99,17 +101,29 @@ const completedAt = (task: HistoryTask, what: string): Date => {
   return task.completedAt;
 };
 
-/** Whether any of these is in the journal, reversed since or not: what a live door has posted for a record is that door's, and history adds nothing to it. */
-async function anyPosted(tx: Tx, keys: readonly Parameters<typeof eventPosted>[1][]): Promise<boolean> {
-  for (const key of keys) if (await eventPosted(tx, key)) return true;
+/**
+ * Whether a live door has already dealt with this debt, so history adds nothing to it: its debt was ever posted,
+ * withdrawn since or not, or its payment or close-out stands with no debt to answer. One taken back since (a declined
+ * hand-back put back on the queue) leaves the money owed again, so that debt is history's to post.
+ */
+async function dealtWithLive(tx: Tx, debt: EventKey, ends: readonly EventKey[]): Promise<boolean> {
+  if (await eventPosted(tx, debt)) return true;
+  for (const end of ends) if (await journalEventStands(tx, end)) return true;
   return false;
+}
+
+/** The row, then each one a close carried the rest of its debt to. */
+function rowsOwing(row: HistoryRefundRow, facts: { rows: readonly HistoryRefundRow[]; closes: readonly HistoryClose[] }): HistoryRefundRow[] {
+  const close = closeOf(row, facts.closes);
+  const carried = close ? carriedRowOf(close, facts.rows) : undefined;
+  return carried ? [row, ...rowsOwing(carried, facts)] : [row];
 }
 
 /** Card refunds: each provable debt, then the refunds Stripe made of it, then every other refund with no debt named. */
 async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, input: {
   bookingId: string; paymentId: string; rows: readonly HistoryRefundRow[]; closes: readonly HistoryClose[];
 }): Promise<void> {
-  const refunds = new Map((await tx.paymentRefund.findMany({ where: { paymentId: input.paymentId },
+  const refunds = new Map((await tx.paymentRefund.findMany({ where: { paymentId: input.paymentId }, orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, status: true, stripeCreatedAt: true, createdAt: true } })).map((refund) => [refund.stripeRefundId, refund]));
   const recordedRefundIds = new Set([...refunds.values()].filter((refund) => isRecordedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId));
   // A refund staff made in Stripe is applied by its own answer (`postCardRefundCash`), never by a reservation of ours.
@@ -121,21 +135,17 @@ async function postCardRefunds(tx: Tx, on: (at: Date) => BookingJournalContext, 
     const named = cardRefundObligationOfRecoveryKey(row);
     if (named?.kind !== "door" || accountedDebtCents(row, { rows: input.rows, closes: input.closes, recordedRefundIds }) !== row.amountCents) continue;
     const { scope, id } = named.ref;
-    const close = closeOf(row, input.closes);
+    const chain = rowsOwing(row, input);
     const debtKey = memberMoneyEventKeys.refundObligation(scope, id);
     if (!(await eventPosted(tx, debtKey))) {
       // A close its door posted with no debt to answer stays so: a debt raised now would never be paid.
-      if (close && (await eventPosted(tx, memberMoneyEventKeys.paidAnotherWay(close.id)))) continue;
+      const closed = chain.flatMap((each) => closeOf(each, input.closes) ?? []);
+      if (await dealtWithLive(tx, debtKey, closed.map((close) => memberMoneyEventKeys.paidAnotherWay(close.id)))) continue;
       // An approved appeal's debt carries its concession, as its door posts it (`refund-requests/[id]/route.ts`).
       await postRefundObligation(tx, on(row.createdAt), { bookingId: input.bookingId, scope, id, amountCents: row.amountCents, origin: "APP", debtorRead: "booking-row",
         ...(scope === "refund-request" ? { concession: true } : {}) });
     }
-    let owing: HistoryRefundRow | undefined = row;
-    while (owing) {
-      provable.push({ row: owing, obligation: { scope, id } });
-      const close: HistoryClose | undefined = closeOf(owing, input.closes);
-      owing = close ? carriedRowOf(close, input.rows) : undefined;
-    }
+    provable.push(...chain.map((each) => ({ row: each, obligation: { scope, id } })));
   }
   for (const { row, obligation } of provable) {
     const { senderKeyPrefix, slices } = recoveryRowSlices(row);
@@ -197,7 +207,7 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     if (task.kind === "EDIT_FINANCIAL_REVIEW") {
       if (task.status !== "COMPLETED" || paidCents <= 0) continue;
       const at = completedAt(task, "review");
-      if (!(await anyPosted(tx, [memberMoneyEventKeys.refundObligation("review", task.id), memberMoneyEventKeys.handBackPaid(task.id)]))) {
+      if (!(await dealtWithLive(tx, memberMoneyEventKeys.refundObligation("review", task.id), [memberMoneyEventKeys.handBackPaid(task.id)]))) {
         await postRefundObligation(tx, on(at), { bookingId, scope: "review", id: task.id, amountCents: paidCents, origin: "OFFICER",
           actorMemberId: task.completedByMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
       }
@@ -209,7 +219,7 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     if (task.status === "COMPLETED" && !asCredit && paidCents <= 0) continue;
     const concession = isRefundRequestHandBackTask(task);
     // One its door paid or closed out with no debt to answer stays so, as the live ledger holds it.
-    if (!(await anyPosted(tx, [memberMoneyEventKeys.refundObligation("hand-back", task.id), memberMoneyEventKeys.handBackPaid(task.id), memberMoneyEventKeys.refundCloseOut(task.id)]))) {
+    if (!(await dealtWithLive(tx, memberMoneyEventKeys.refundObligation("hand-back", task.id), [memberMoneyEventKeys.handBackPaid(task.id), memberMoneyEventKeys.refundCloseOut(task.id)]))) {
       await postHandBackObligation(tx, on(task.createdAt), { bookingId, taskId: task.id, amountCents, origin: "APP", debtorRead: "booking-row", ...(concession ? { concession } : {}) });
       const dismissed = task.status === "DISMISSED";
       if (dismissed && task.dismissalOutcome === "CLUB_KEEPS" && !concession && task.completedByMemberId) {
@@ -253,7 +263,8 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
  *
  * - a card refund still to send whose debt is not in the journal: one raised again after Stripe failed the first, say;
  * - the part of a card refund, or the whole hand-back, the club kept, with no revenue posted for it;
- * - a late card payment the club kept, with no keep posted.
+ * - a late card payment the club kept, with no keep posted;
+ * - a hand-back still to pay, with no debt posted for it.
  *
  * EXAMPLE. $60.00 went back to the card, Stripe failed it later, and a new row owes it again: $60.00 on the row, $0.00
  * in the journal. Without this the booking would read as ready, with the club "holding $60.00 more".
@@ -267,12 +278,15 @@ export async function readRecordsNotInJournal(tx: Tx, input: { bookingId: string
   }
   for (const close of closes) {
     const keptCents = paidAnotherWayUnpaidCents(close);
-    if (keptCents > 0 && !(await eventPosted(tx, memberMoneyEventKeys.refundCloseOut(close.id)))) missing(`Part of a card refund the club kept, on record ${close.id}`, keptCents);
+    if (keptCents > 0 && !(await journalEventStands(tx, memberMoneyEventKeys.refundCloseOut(close.id)))) missing(`Part of a card refund the club kept, on record ${close.id}`, keptCents);
   }
   for (const task of tasks.filter((each) => each.status === "DISMISSED")) {
     if (task.lateCaptureApprovalIntentId && held?.keeps.get(task.lateCaptureApprovalIntentId) === false) missing(`Late card payment the club kept, on task ${task.id}`, task.amountCents ?? 0);
     const kept = task.dismissalOutcome === "CLUB_KEEPS" && postsHandBackDebt(task) && !isRefundRequestHandBackTask(task);
-    if (kept && !(await eventPosted(tx, memberMoneyEventKeys.refundCloseOut(task.id)))) missing(`Hand-back the member declined, on task ${task.id}`, task.amountCents ?? 0);
+    if (kept && !(await journalEventStands(tx, memberMoneyEventKeys.refundCloseOut(task.id)))) missing(`Hand-back the member declined, on task ${task.id}`, task.amountCents ?? 0);
+  }
+  for (const task of tasks.filter((each) => each.status === "OPEN" && postsHandBackDebt(each))) {
+    if (!held?.debts.has(task.id)) missing(`Hand-back still to pay, on task ${task.id}`, task.amountCents ?? 0);
   }
   return gaps;
 }

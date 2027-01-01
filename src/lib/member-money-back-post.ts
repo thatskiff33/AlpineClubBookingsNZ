@@ -88,18 +88,18 @@ const leftOut = (bookingId: string, reason: TrialRefusal, detail: string, figure
  * Every receipt, oldest first, each on its own day. With account credit still
  * to post, the cash is posted and left uncollected: collected now it would fill
  * the charge, and the credit would later be refused. Returns what it posted on
- * the day of a row no record of the money arriving backs up.
+ * a day no record of the money arriving proves.
  */
 async function postReceiptHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<{ dayNotProvedCents: number }> {
   let dayNotProvedCents = 0;
   const creditFirst = (await readBookingUnpostedCredit(tx, input.bookingId)).rows > 0;
-  for (const { transactionId, amountCents, receivedAt, proved, reversedAt, undatable } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
+  for (const { transactionId, amountCents, receivedAt, proved, toPost, reversedAt, undatable } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
     if (undatable) throw new HistoryDateUnknown(undatable);
-    const posted = await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
+    await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
       transactionIds: [transactionId], effectiveAt: receivedAt, history: { reversedAt },
       ...(creditFirst ? { collect: false, deferred: true } : { collect: true }),
     } });
-    if (posted > 0 && !proved) dayNotProvedCents += amountCents;
+    if (toPost && !proved) dayNotProvedCents += amountCents;
   }
   return { dayNotProvedCents };
 }
@@ -113,7 +113,7 @@ async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detai
     if (!note) continue;
     const { classification } = note;
     if (classification.kind === "not-in-scope" || classification.kind === "handled" || classification.kind === "spare") continue;
-    // A note that recorded card money asks nothing of the bank: Stripe's own record says what went back.
+    // A note that recorded a card refund, or its "Paid another way" close, asks nothing: that record says what went back.
     if (classification.kind === "unmatched" && isCardMoneyVoidReason(classification.reason)) continue;
     open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
   }
@@ -123,7 +123,7 @@ async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detai
   return {
     detail: [
       ...(asked.length > 0 ? [`voided Xero note(s) ${named(asked)} suggest money was paid back by bank. Did that transfer happen?`] : []),
-      ...(waiting.length > 0 ? [`the app's nightly check has not finished with voided Xero note(s) ${named(waiting)}: run this again once it has`] : []),
+      ...(waiting.length > 0 ? [`the app's nightly check has not finished with voided Xero note(s) ${named(waiting)}: run this again on a newer copy once the live site has`] : []),
     ].join("; "),
     gaps: open.flatMap((note) => (note.cents === null ? [] : [figure(`Refund on voided note ${note.noteId} (found is what is proved)`, note.cents, 0)])),
   };
@@ -211,7 +211,7 @@ async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: stri
   const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, finalPriceCents: true, payment: { select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true } } } });
   const { payment } = booking;
   // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
-  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED";
+  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED" && booking.status !== "BUMPED";
   return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
     figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, refundedCents: payment?.refundedAmountCents ?? 0 } };
 }

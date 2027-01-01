@@ -1047,39 +1047,6 @@ old-code rehearsals, rollback evidence and owner-only production operations.
 | G. Stop writing obsolete totals | After F deploys and drains, an expand relaxes required legacy columns; code ignores them and removes writes. Census stops comparing abandoned totals, keeps coverage/integrity and adds trial balance/application conservation. Rehearse both colours. | Retire the Payment-mirror half of `INV-PAY-103`, construction/mirror arithmetic of `INV-PAY-047`, mirror-only `INV-PAY-037` clauses, `refunded-total-shortfall-audit.ts` and `payments:audit-refunded-total`, `bookingLedgerCensusSql` and mirror-residual audit scripts. `INV-MONEY-037` becomes a structural coverage monitor. Retire column-only `REFUND_MIRROR_*` classes after every instance is resolved/acknowledged; preserve retired acknowledgement compatibility. |
 | H. Contract on the owner's timing | In a later release after all older colours drain, #3586 drops its six columns. Rollback restores schema only; returning to pre-G readers requires a proved reconstruction and parity, not merely re-adding columns. Subsequent compatibility removal has a separate gate. | Drop `Payment.amountCents`, `creditAppliedCents`, `refundedAmountCents`, `additionalAmountCents`, `changeFeeCents`, `Booking.finalPriceCents`. Retire only mirror clauses of `INV-PAY-018`, `046`, `047`, `INV-MOD-002`/`038`, `INV-ADDPAY-015`; retain captured-truth, traceability and refund-cap equivalents. Legacy backfill/repair entry points retire only after their population is empty, evidence retained and rollback window closed. |
 
-### The trial run of old bookings (#4521)
-
-M9 part 2a delivered step B's dry run for ordinary bookings:
-`pnpm run member-money:back-post`, in
-[`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
-It always rolls back. Groups, account credit, subscriptions and the run that
-saves are later parts.
-
-Each booking is one transaction, in this order:
-
-1. The old ledger's missing lines, then R01, an R26 for each edit and review,
-   and R04, each event with its own lines on its own day.
-2. R06 to R08, one payment row at a time, oldest first. Where the booking has
-   account credit the journal lacks, the cash is posted `deferred`, so part 3
-   can post the credit first.
-3. R05 where a stored row names the debt and accounts for every cent of it; then
-   R12 by the slice key that row marks, and R14. A refund no row names is
-   posted unapplied, and said.
-4. A voided bank refund note nobody has answered leaves the booking out (D2).
-5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
-   They wait for a commit, so a rolled-back run would never meet them.
-6. The judgement: the booking-ledger census with its journal comparisons, the
-   receipt and refund censuses, the application caps, the old ledger's card and
-   bank money against the journal's, and what the app's records say is owed or
-   kept against what the journal holds. Anything that differs leaves the whole
-   booking out.
-
-Two limits. An edit whose price is already inside the confirmation's nights has
-only its fee left to post, so a booking back-posted before its edit shows the
-later price from the first day. The app did not keep whether an old hand-back
-was cash, so it posts from the bank and the list says so.
-
-
 The [#3586 blueprint](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3586#issuecomment-6005385405)
 corrects the old “two migrations and done” assumption: readers and writers'
 decision inputs move first, then stop-writing with a compatible expand, then
@@ -1141,6 +1108,38 @@ crossed. Before G save durable per-row legacy values and ship a dry-run-first
 reconstruction tool, prove it with post-switch events and parity. After H a
 schema rollback alone does not restore money. Never restore a production backup
 as an automatic downgrade and lose intervening events.
+
+### The trial run of old bookings (#4521)
+
+M9 part 2a delivered step B's dry run for ordinary bookings:
+`pnpm run member-money:back-post`, in
+[`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
+It always rolls back. Groups, account credit, subscriptions and the run that
+saves are later parts.
+
+Each booking is one transaction, in this order:
+
+1. The old ledger's missing lines, then R01, an R26 for each edit and review,
+   and R04, each event with its own lines on its own day.
+2. R06 to R08, one payment row at a time, oldest first. Where the booking has
+   account credit the journal lacks, the cash is posted `deferred`, so part 3
+   can post the credit first.
+3. R05 where a stored row names the debt and accounts for every cent of it; then
+   R12 by the slice key that row marks, and R14. A refund no row names is
+   posted unapplied, and said.
+4. A voided bank refund note nobody has answered leaves the booking out (D2).
+5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
+   They wait for a commit, so a rolled-back run would never meet them.
+6. The judgement: the booking-ledger census with its journal comparisons, the
+   receipt and refund censuses, the application caps, the old ledger's card and
+   bank money against the journal's, and what the app's records say is owed or
+   kept against what the journal holds. Anything that differs leaves the whole
+   booking out.
+
+Two limits. An edit whose price is already inside the confirmation's nights has
+only its fee left to post, so a booking back-posted before its edit shows the
+later price from the first day. The app did not keep whether an old hand-back
+was cash, so it posts from the bank and the list says so.
 
 ## 9. Bug-scenario acceptance matrix
 

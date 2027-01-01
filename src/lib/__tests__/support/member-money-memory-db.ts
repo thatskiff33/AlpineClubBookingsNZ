@@ -25,7 +25,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyApplication: ["id", "applicationKey", "journalId", "sourceLineId", "obligationId", "amountCents", "reversesApplicationId"],
   // #4521: and the figures a pre-ledger payment's missing rows are seeded from.
   payment: ["id", "bookingId", "manuallyMarkedPaidAt", "source", "status", "amountCents", "refundedAmountCents", "stripePaymentIntentId", "stripePaymentMethodId",
-    "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "createdAt"],
+    "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "settledByTransactionId", "createdAt"],
   booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled", "status", "finalPriceCents"],
   paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "refundedAmountCents", "paymentMethodId", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
   stripeBalanceTransactionEvidence: ["id", "type", "amountCents", "currency", "paymentIntentId", "stripeRefundId", "stripeCreatedAt"],
