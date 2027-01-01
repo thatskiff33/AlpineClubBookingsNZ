@@ -133,13 +133,14 @@ export type CardPaymentWrite = "recorded" | "failed";
 /** The transaction a task commits with, and the club format its caller read before opening it. */
 export type ReviewTaskTransaction = { tx: Prisma.TransactionClient; format: ClubFormat };
 
-/** The task's own key: one per booking, invoice and direction. */
+/** The task's own key: one per booking, invoice and direction, and (ALP-1312) per payment for an UNPROVEN_CARD_PAYMENT: an answer about one payment says nothing of the next. */
 export function primaryInvoiceReviewCorrelationKey(input: {
   bookingId: string;
   xeroInvoiceId: string;
   kind: PrimaryInvoiceReviewKind;
+  xeroPaymentId?: string;
 }): string {
-  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId}`;
+  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId}${input.xeroPaymentId ? `:${input.xeroPaymentId}` : ""}`;
 }
 
 interface PrimaryInvoiceReviewWording {
@@ -269,7 +270,7 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
   return `The change was settled by ${parts.join(", ")}; account for that too. `;
 }
 
-type ReviewTaskKey = { kind: PrimaryInvoiceReviewKind; bookingId: string; xeroInvoiceId: string };
+type ReviewTaskKey = { kind: PrimaryInvoiceReviewKind; bookingId: string; xeroInvoiceId: string; xeroPaymentId?: string };
 type ReviewTaskStore = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
 const REVIEW_TASK_SELECT = {
@@ -412,7 +413,7 @@ export async function closeShortfallTasksForInvoice(
  * every write above takes all of them.
  */
 export async function raisePrimaryInvoiceReviewTask(
-  input: PrimaryInvoiceReviewWording & { xeroInvoiceId: string; figures: Record<string, unknown>; createdByMemberId?: string },
+  input: PrimaryInvoiceReviewWording & { xeroInvoiceId: string; xeroPaymentId?: string; figures: Record<string, unknown>; createdByMemberId?: string },
   within?: ReviewTaskTransaction,
 ): Promise<{ operationId: string; alreadyRaised: boolean }> {
   const db = within?.tx ?? prisma;

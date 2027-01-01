@@ -238,6 +238,19 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       expect(await readRecordedPrimaryInvoicePayment(harness.PAYMENT)).toBeNull();
     });
 
+    it("MUTATION: closes on one typed in by hand that the sync has not linked yet, and links it", async () => {
+      const { first, row } = await doubleFailure({ payment: "refused", allocation: "refused" }, 10_000);
+      const { paymentID } = harness.fake.payInvoice("arrived", first.xeroObjectId!, CENTS);
+      expect(await paymentLinks()).toEqual([]);
+      harness.xero.forget();
+      await harness.retry(first.id);
+      expect(harness.xero.sent).not.toContain("createPayments");
+      expect(harness.paymentCents()).toEqual([CENTS]);
+      expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+      expect(await tasks()).toEqual(askedOf(paymentID));
+      expect(await paymentLinks()).toMatchObject([{ xeroObjectId: paymentID, metadata: { amountCents: CENTS } }]);
+    });
+
     it("finds the app's own payment by its reference, sends nothing and asks nobody", async () => {
       const { first, row } = await doubleFailure({ payment: "made", allocation: "refused" }, 10_000);
       harness.xero.forget();
@@ -270,7 +283,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       harness.fake.deletePayment(deleted);
       await retryInsideKeyLife(first.id);
       const open = await row();
-      expect(open).toMatchObject({ status: "PARTIAL", lastErrorCode: "CARD_PAYMENT_NOT_ON_INVOICE", lastErrorMessage: expect.stringMatching(/^Xero answered with a card payment that is no longer on the invoice.*Press Retry again after ten minutes/) });
+      expect(open).toMatchObject({ status: "PARTIAL", lastErrorCode: "CARD_PAYMENT_NOT_ON_INVOICE", lastErrorMessage: expect.stringMatching(/^Xero answered with a card payment that is no longer on the invoice.*again after ten minutes/) });
       expect(explainXeroFailure({ entityType: "INVOICE", code: open.lastErrorCode, message: open.lastErrorMessage, documentInXero: true })).toMatchObject({ kind: "CARD_PAYMENT_GONE", nextStep: expect.stringMatching(/^Wait ten minutes/) });
       expect(await paymentLinks()).toEqual([]);
       expect(harness.fake.snapshot().payments).toHaveLength(1);
@@ -308,7 +321,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       expect(harness.paymentCents()).toEqual([CENTS]);
       const open = await row();
       expect(open).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/^Xero accepted the card payment.*may already be in Xero/) });
-      expect(explainXeroFailure({ entityType: "INVOICE", code: open.lastErrorCode, message: open.lastErrorMessage, documentInXero: true }).nextStep).toMatch(/Check the invoice in Xero/);
+      expect(explainXeroFailure({ entityType: "INVOICE", code: open.lastErrorCode, message: open.lastErrorMessage, documentInXero: true })).toMatchObject({ kind: "CARD_PAYMENT_NOT_CHECKED", nextStep: expect.stringMatching(/^Press Retry in background/) });
       expect(await paymentLinks()).toEqual([]);
 
       harness.fake.expireIdempotencyKeys();

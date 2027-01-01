@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   completeXeroSyncOperation: vi.fn(),
   failXeroSyncOperation: vi.fn(),
   raiseTask: vi.fn(),
-  links: vi.fn(),
   otherWritersLinks: vi.fn(),
   repairSends: vi.fn(),
   otherSends: vi.fn(),
@@ -27,7 +26,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     payment: { findUnique: async () => ({ stripePaymentIntentId: "pi_card" }), findUniqueOrThrow: async () => ({ bookingId: "book_1" }) },
     paymentTransaction: { findMany: async () => [{ id: "txn_release" }] },
-    xeroObjectLink: { findMany: (args: { where: { localId?: string } }) => (args.where.localId ? mocks.links() : mocks.otherWritersLinks()) },
+    xeroObjectLink: { findMany: () => mocks.otherWritersLinks() },
     xeroSyncOperation: { findMany: (args: { where: { idempotencyKey?: string } }) => (args.where.idempotencyKey ? mocks.repairSends() : mocks.otherSends(args)) },
   },
 }));
@@ -44,13 +43,11 @@ const repair = { invoiceId: "inv_1", linkRole: "INVOICE_PAYMENT", amountCents: C
 const operation = { localModel: "Payment", localId: "pay_1", requestPayload: null };
 const onInvoice = (...payments: object[]) => ({ body: { invoices: [{ invoiceID: "inv_1", payments }] } });
 const there = (over: object = {}) => ({ paymentID: "xpay_1", amount: 59.97, status: "AUTHORISED", ...over });
-const link = (xeroObjectId: string) => ({ xeroObjectId, xeroObjectType: "PAYMENT", role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amountCents: CENTS, status: "AUTHORISED" } });
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.callXeroApi.mockImplementation((call: () => unknown) => call());
   mocks.createPayments.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1" }] } });
-  mocks.links.mockResolvedValue([]);
   mocks.otherWritersLinks.mockResolvedValue([]);
   mocks.repairSends.mockResolvedValue([]);
   mocks.otherSends.mockResolvedValue([]);
@@ -74,7 +71,7 @@ describe("the look after an answered card payment", () => {
     ["is another of the same cents", [there({ paymentID: "xpay_other" })]],
   ])("MUTATION: links nothing where the answered payment %s", async (_what, payments) => {
     mocks.getInvoice.mockResolvedValue(onInvoice(...payments));
-    await expect(send()).rejects.toMatchObject({ code: "CARD_PAYMENT_NOT_ON_INVOICE", message: expect.stringMatching(/no longer on the invoice.*Press Retry again after ten minutes/) });
+    await expect(send()).rejects.toMatchObject({ code: "CARD_PAYMENT_NOT_ON_INVOICE", message: expect.stringMatching(/no longer on the invoice.*again after ten minutes/) });
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledTimes(1);
   });
@@ -114,22 +111,30 @@ describe("the look after an answered card payment", () => {
 });
 
 describe("what a Retry closes on", () => {
-  it("MUTATION: the app's own reference first, though a payment of the same cents is linked", async () => {
+  it("MUTATION: the app's own reference first, though a payment of the same cents is there", async () => {
     mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank" }), there({ paymentID: "xpay_ours", reference: "Stripe pi_card" })));
-    mocks.links.mockResolvedValue([link("xpay_bank")]);
     const found = await findRepairPayment(operation, repair);
     expect(found).toMatchObject({ paymentId: "xpay_ours", amountCents: CENTS, reference: "Stripe pi_card" });
     await closingOnRepairPayment("pay_1", "inv_1", found!);
     expect(mocks.raiseTask).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: a linked payment of the same cents alone is unproven, and finance is asked", async () => {
+  it("MUTATION: a payment of the same cents alone is unproven, and finance is asked", async () => {
     mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank" })));
-    mocks.links.mockResolvedValue([link("xpay_bank")]);
     const found = await findRepairPayment(operation, repair);
-    expect(found).toEqual({ paymentId: "xpay_bank", amountCents: CENTS, unproven: true });
+    expect(found).toMatchObject({ paymentId: "xpay_bank", amountCents: CENTS, unproven: true, extraLinks: [{ xeroObjectId: "xpay_bank", createOnly: true }] });
+    expect(found).not.toHaveProperty("reference");
     await closingOnRepairPayment("pay_1", "inv_1", found!, "officer");
-    expect(mocks.raiseTask).toHaveBeenCalledExactlyOnceWith({ kind: "UNPROVEN_CARD_PAYMENT", bookingId: "book_1", xeroInvoiceId: "inv_1", gapCents: CENTS, figures: { xeroPaymentId: "xpay_bank" }, createdByMemberId: "officer" });
+    expect(mocks.raiseTask).toHaveBeenCalledExactlyOnceWith({ kind: "UNPROVEN_CARD_PAYMENT", bookingId: "book_1", xeroInvoiceId: "inv_1", gapCents: CENTS, xeroPaymentId: "xpay_bank", figures: { xeroPaymentId: "xpay_bank" }, createdByMemberId: "officer" });
+  });
+
+  it.each([
+    ["another writer linked as its own", [{ xeroObjectId: "xpay_bank" }], null],
+    ["was on the invoice before an officer named it", [], { paymentIdsOnNamedInvoice: ["xpay_bank"] }],
+  ])("MUTATION: a payment of the same cents that %s is not taken", async (_what, otherLinks, requestPayload) => {
+    mocks.getInvoice.mockResolvedValue(onInvoice(there({ paymentID: "xpay_bank" })));
+    mocks.otherWritersLinks.mockResolvedValue(otherLinks);
+    await expect(findRepairPayment({ ...operation, requestPayload }, repair)).resolves.toBeNull();
   });
 
   const release = (over: object = {}) => ({ requestPayload: { payments: [{ invoice: { invoiceID: "inv_1" }, amount: 59.97, reference: "Stripe pi_card", ...over }] } });
@@ -138,6 +143,8 @@ describe("what a Retry closes on", () => {
     ["of other cents", release({ amount: 59.96 }), false],
     ["on another invoice", release({ invoice: { invoiceID: "inv_2" } }), false],
     ["under another reference", release({ reference: "Stripe pi_release" }), false],
+    ["that Xero refused outright", { ...release(), responsePayload: { response: { statusCode: 400 } } }, false],
+    ["that Xero answered with a fault of its own", { ...release(), responsePayload: { response: { statusCode: 503 } } }, true],
   ])("MUTATION: beside another writer's unrecorded send %s, one under our reference is unproven: %s", async (_what, sent, unproven) => {
     mocks.getInvoice.mockResolvedValue(onInvoice(there({ reference: "Stripe pi_card" })));
     mocks.otherSends.mockResolvedValue([sent]);

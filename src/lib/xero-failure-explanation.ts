@@ -13,6 +13,7 @@ import {
   XERO_CARD_PAYMENT_GONE_CODE,
   XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
+import { CARD_PAYMENT_NOT_CHECKED_MESSAGE } from "@/lib/xero-card-payment-not-confirmed";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
 import { KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
@@ -81,6 +82,7 @@ export type XeroFailureKind =
   | "INVOICE_STOPPED"
   | "INVOICE_WORTH_GAP"
   | "CARD_PAYMENT_GONE"
+  | "CARD_PAYMENT_NOT_CHECKED"
   | "SECOND_LIVE_INVOICE"
   | "VOIDED_BILL_PART_COVERED"
   | "PERIOD_LOCKED"
@@ -465,6 +467,10 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     // ALP-1312: likewise, and the row can be retried.
     if (code === XERO_CARD_PAYMENT_GONE_CODE) {
       return done(known("CARD_PAYMENT_GONE", "Xero answered with a card payment that is no longer on the invoice.", ownMessage(message), "Wait ten minutes, then press Retry in background on the invoice's own operation."));
+    }
+    // Not through `done`: its steps for an unanswered write send the officer to Xero before a Retry, which looks there itself.
+    if (message === CARD_PAYMENT_NOT_CHECKED_MESSAGE) {
+      return { ...known("CARD_PAYMENT_NOT_CHECKED", "Xero accepted the card payment, but the app could not check it is on the invoice.", ownMessage(message), "Press Retry in background on the invoice's own operation. Do not record the payment in Xero by hand first."), technicalDetail };
     }
     // ALP-1343: likewise.
     if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {

@@ -29,7 +29,7 @@ import { CREDIT_RELEASE_PAYMENT_LOCAL_MODEL, CREDIT_RELEASE_PAYMENT_ROLE } from 
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { recoveredPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount";
-import { asArray, asRecord, readNumber, readString } from "@/lib/xero-json";
+import { asArray, asRecord, createLeftNothingInXero, readNumber, readString } from "@/lib/xero-json";
 import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { parsePrimaryInvoiceFeeAtLink, paymentsOnNamedInvoiceBeforeLink, primaryCashIntentsAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
@@ -89,9 +89,11 @@ async function livePaymentsInXero(invoiceId: string): Promise<LiveXeroPayment[]>
   return (invoice.payments ?? []).filter((candidate): candidate is LiveXeroPayment => Boolean(candidate.paymentID) && isLiveXeroPaymentStatus(candidate.status));
 }
 
+const isOfCents = (candidate: LiveXeroPayment, amountCents: number) => providerAmountToCents(candidate.amount) === amountCents;
+
 /** Of the booking's own card payments there, the one of these exact cents, or undefined where there are none of its own. */
 function cardPaymentOfCents(ours: LiveXeroPayment[], amountCents: number): LiveXeroPayment | undefined {
-  const match = ours.find((candidate) => providerAmountToCents(candidate.amount) === amountCents);
+  const match = ours.find((candidate) => isOfCents(candidate, amountCents));
   if (!match && ours.length > 0) throw new Error("This booking's card payment is on the invoice in Xero for a different amount. The app recorded nothing. Check the invoice.");
   return match;
 }
@@ -103,11 +105,13 @@ function cardPaymentOfCents(ours: LiveXeroPayment[], amountCents: number): LiveX
  * known by the references the app sent it under, or as the payment the repair's
  * own operation recorded. A look that fails throws, so nothing is paid on it.
  *
- * #4256: otherwise one of the repair's amount the local links hold. For a
- * booking's that link counts only while its payment is live on the invoice and no
- * other writer's, and it is `unproven` (ALP-1312): a card payment typed in by hand
- * and a bank transfer look the same, so the row closes on it, never sending a
- * second, and finance is asked, whether Xero refused the app's own or never answered.
+ * ALP-1312: otherwise one live there of the card payment's exact cents, whether or
+ * not the sync has linked it yet, is taken as `unproven`: a card payment typed in
+ * by hand and a bank transfer look the same. So the row closes on it, never sending
+ * a second, and finance is asked, whether Xero refused the app's own payment or
+ * never answered it.
+ *
+ * #4256: an extra invoice's is read from the link an earlier run recorded.
  */
 export async function findRepairPayment(
   operation: Pick<XeroSyncOperation, "localModel" | "localId" | "requestPayload">,
@@ -115,16 +119,12 @@ export async function findRepairPayment(
 ): Promise<RepairPayment | null> {
   const { invoiceId, linkRole } = repair;
   const { localModel, localId } = operation as { localModel: string; localId: string };
-  const onInvoice = localModel === "Payment" ? await findCardPaymentInXero(localId, operation.requestPayload, repair) : null;
-  if (onInvoice?.found) return onInvoice.found;
+  if (localModel === "Payment") return findCardPaymentInXero(localId, operation.requestPayload, repair);
   const links = await prisma.xeroObjectLink.findMany({
     where: { localModel, localId, xeroObjectType: "PAYMENT", role: linkRole, active: true, metadata: { path: ["invoiceId"], equals: invoiceId } },
     select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
   });
-  const standing = onInvoice ? await onInvoice.liveAndNoOtherWriters(links) : links;
-  const recorded = recordedRepairPayment(standing, repair, operation.requestPayload);
-  // ALP-1312: for a booking's invoice, one of ours was named above, so this one is known by its amount alone.
-  return recorded && onInvoice ? { ...recorded, unproven: true } : recorded;
+  return recordedRepairPayment(links, repair);
 }
 
 /**
@@ -153,13 +153,13 @@ export const UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE =
 /**
  * ALP-1312: before a Retry closes on a payment already in Xero, asks finance to
  * check it where nothing shows it is the card payment, so no row closes on one
- * with nobody told; a Retry that runs again raises no second task. Returns what
+ * with nobody told; a Retry that runs again on that payment raises no second task. Returns what
  * the Retry says once closed.
  */
 export async function closingOnRepairPayment(localPaymentId: string, xeroInvoiceId: string, recorded: RepairPayment, createdByMemberId?: string): Promise<string> {
   if (!recorded.unproven) return "The payment was already recorded in Xero; closed the operation without paying again.";
   const { bookingId } = await prisma.payment.findUniqueOrThrow({ where: { id: localPaymentId }, select: { bookingId: true } });
-  await raisePrimaryInvoiceReviewTask({ kind: "UNPROVEN_CARD_PAYMENT", bookingId, xeroInvoiceId, gapCents: recorded.amountCents, figures: { xeroPaymentId: recorded.paymentId }, createdByMemberId });
+  await raisePrimaryInvoiceReviewTask({ kind: "UNPROVEN_CARD_PAYMENT", bookingId, xeroInvoiceId, gapCents: recorded.amountCents, xeroPaymentId: recorded.paymentId, figures: { xeroPaymentId: recorded.paymentId }, createdByMemberId });
   return UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE;
 }
 
@@ -178,7 +178,7 @@ async function paymentsOfOtherWriters(paymentIds: string[]): Promise<Set<string>
 
 /**
  * ALP-1312: whether another writer of the booking's card money sent a payment like
- * this one and never recorded it. A credit release's or a later capture's can go
+ * this one and never heard what became of it. A credit release's or a later capture's can go
  * under the same reference, so the one on the invoice may be theirs. Both are
  * kept on the capture's own ledger row.
  */
@@ -186,9 +186,10 @@ async function mayBeAnotherWriters(localPaymentId: string, invoiceId: string, ma
   const captures = await prisma.paymentTransaction.findMany({ where: { paymentId: localPaymentId }, select: { id: true } });
   const sends = await prisma.xeroSyncOperation.findMany({
     where: { direction: "OUTBOUND", entityType: "PAYMENT", localModel: CREDIT_RELEASE_PAYMENT_LOCAL_MODEL, localId: { in: captures.map(({ id }) => id) }, xeroObjectId: null },
-    select: { requestPayload: true },
+    select: { requestPayload: true, responsePayload: true },
   });
   return sends.some((row) => {
+    if (createLeftNothingInXero(row.responsePayload)) return false;
     const sent = asRecord(asArray(asRecord(row.requestPayload)?.payments)[0]);
     return readString(asRecord(sent?.invoice)?.invoiceID) === invoiceId && readString(sent?.reference) === match.reference && providerAmountToCents(readNumber(sent?.amount)) === amountCents;
   });
@@ -198,14 +199,12 @@ async function findCardPaymentInXero(
   paymentId: string,
   requestPayload: unknown,
   repair: { invoiceId: string; amountCents: number; reference: string; idempotencyKey: string },
-) {
+): Promise<RepairPayment | null> {
   const { invoiceId, amountCents } = repair;
   const live = await livePaymentsInXero(invoiceId);
-  const liveAndNoOtherWriters = async <Link extends { xeroObjectId: string }>(links: Link[]): Promise<Link[]> => {
-    const standing = links.filter((link) => live.some((candidate) => candidate.paymentID === link.xeroObjectId));
-    const others = await paymentsOfOtherWriters(standing.map((link) => link.xeroObjectId));
-    return standing.filter((link) => !others.has(link.xeroObjectId));
-  };
+  // Another writer's payment, whatever its reference, or one on an invoice an officer named before the app linked it, is not this one.
+  const notOurs = new Set<unknown>([...paymentsOnNamedInvoiceBeforeLink(requestPayload), ...(await paymentsOfOtherWriters(live.map((candidate) => candidate.paymentID)))]);
+  const mayBeOurs = live.filter((candidate) => !notOurs.has(candidate.paymentID));
   const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { stripePaymentIntentId: true } });
   // The create sent it under the intent the Payment held then, which a later card payment may have replaced: the link names it.
   const intents = [payment?.stripePaymentIntentId ?? null, ...primaryCashIntentsAtLink(parsePrimaryInvoiceFeeAtLink(requestPayload, invoiceId))];
@@ -217,16 +216,14 @@ async function findCardPaymentInXero(
   const sentByRepair = sends.filter((row) => row.status === "SUCCEEDED").map((row) => row.xeroObjectId);
   const sentUnder = sends.map((row) => readString(asRecord(asArray(asRecord(row.requestPayload)?.payments)[0])?.reference));
   const references = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference, ...sentUnder].filter(Boolean);
-  const named = live.filter((candidate) => sentByRepair.includes(candidate.paymentID) || (Boolean(candidate.reference) && references.includes(candidate.reference!)));
-  // Another writer's payment under the same reference, or one on an invoice an officer named before the app linked it, is not this one.
-  const notOurs = new Set<unknown>([...paymentsOnNamedInvoiceBeforeLink(requestPayload), ...(await paymentsOfOtherWriters(named.map((candidate) => candidate.paymentID)))]);
-  const match = cardPaymentOfCents(named.filter((candidate) => !notOurs.has(candidate.paymentID)), amountCents);
-  if (!match) return { found: null, liveAndNoOtherWriters };
+  const named = mayBeOurs.filter((candidate) => sentByRepair.includes(candidate.paymentID) || (Boolean(candidate.reference) && references.includes(candidate.reference!)));
+  const ours = cardPaymentOfCents(named, amountCents);
+  const match = ours ?? mayBeOurs.find((candidate) => isOfCents(candidate, amountCents));
+  if (!match) return null;
   const extraLinks = recoveredPrimaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match);
-  const unproven = !sentByRepair.includes(match.paymentID) && (await mayBeAnotherWriters(paymentId, invoiceId, match, amountCents));
+  const proven = ours && (sentByRepair.includes(ours.paymentID) || !(await mayBeAnotherWriters(paymentId, invoiceId, ours, amountCents)));
   // An unproven one names no reference: no receipt is kept of it as this card payment's.
-  const found: RepairPayment = { paymentId: match.paymentID, amountCents, extraLinks, ...(unproven ? { unproven } : { reference: match.reference ?? repair.reference }) };
-  return { found, liveAndNoOtherWriters };
+  return { paymentId: match.paymentID, amountCents, extraLinks, ...(proven ? { reference: match.reference ?? repair.reference } : { unproven: true }) };
 }
 
 /**

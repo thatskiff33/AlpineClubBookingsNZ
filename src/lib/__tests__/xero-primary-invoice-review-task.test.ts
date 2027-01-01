@@ -301,6 +301,8 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
   });
 
   it("tells the treasurer what to do in each direction, in plain figures", () => {
+    // ALP-1312: an officer's answer about one payment never silences the question about another.
+    expect(primaryInvoiceReviewCorrelationKey({ bookingId: "b", xeroInvoiceId: "i", kind: "UNPROVEN_CARD_PAYMENT", xeroPaymentId: "p2" })).toBe("primary-invoice-review:unproven_card_payment:b:i:p2");
     expect(primaryInvoiceReviewCorrelationKey({ bookingId: "b", xeroInvoiceId: "i", kind: "UNDERBILLED" })).toBe(
       "primary-invoice-review:underbilled:b:i",
     );

@@ -70,8 +70,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-invoice-balance")),
   readXeroInvoice: vi.fn(async (invoiceID: string) => {
-    const links: { xeroObjectId: string; xeroObjectType?: string }[] = (await mocks.findManyXeroObjectLink()) ?? [];
-    return { invoiceID, payments: links.filter((link) => link.xeroObjectType === "PAYMENT").map((link) => ({ paymentID: link.xeroObjectId, reference: "Recorded earlier", status: "AUTHORISED" })) };
+    const links: { xeroObjectId: string; xeroObjectType?: string; metadata?: { invoiceId?: string; amountCents?: number; amount?: number; status?: string } }[] = (await mocks.findManyXeroObjectLink()) ?? [];
+    return {
+      invoiceID,
+      payments: links.filter((link) => link.xeroObjectType === "PAYMENT" && link.metadata?.invoiceId === invoiceID)
+        .map(({ xeroObjectId, metadata }) => ({ paymentID: xeroObjectId, reference: "Recorded earlier", amount: metadata?.amount ?? (metadata?.amountCents === undefined ? undefined : metadata.amountCents / 100), status: metadata?.status ?? "AUTHORISED" })),
+    };
   }),
 }));
 vi.mock("@/lib/xero-invoicing-guard", () =>
@@ -4930,18 +4934,21 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: null }]);
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
-    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+    // Known by its amount alone (ALP-1312): none is sent, and finance is asked.
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data.lastErrorCode)).toEqual(["PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT"]);
   });
 
   // Xero can answer a blank reference as null, which is also how a stored send with none is read: the two must not match.
-  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not close the row", async () => {
+  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not make it ours", async () => {
     const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
     vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", reference: null, amount: 45.67, status: "AUTHORISED" }] } as never);
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: { payments: [{ amount: 45.67 }] } }]);
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
-    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(mocks.completeXeroSyncOperation.mock.calls)).not.toContain("xpay_bank");
+    // Known by its amount alone (ALP-1312): none is sent, and finance is asked.
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data.lastErrorCode)).toEqual(["PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT"]);
   });
 
   it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
@@ -4999,17 +5006,6 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     const asked = { entityType: "REVIEW", localModel: "Booking", localId: "book_123", lastErrorCode: "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT", replayable: false, requestPayload: expect.objectContaining({ gapCents: 4567, xeroPaymentId: "xpay_earlier" }) };
     expect(mocks.createOperation.mock.calls.map(([call]) => call.data)).toEqual([expect.objectContaining(asked)]);
     expect(mocks.createOperation.mock.invocationCallOrder[0]).toBeLessThan(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]!);
-    expect(mocks.findManyXeroObjectLink).toHaveBeenCalledWith({
-      where: {
-        localModel: "Payment",
-        localId: "pay_123",
-        xeroObjectType: "PAYMENT",
-        role: "INVOICE_PAYMENT",
-        active: true,
-        metadata: { path: ["invoiceId"], equals: "inv_123" },
-      },
-      select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
-    });
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_123" }),

@@ -966,7 +966,7 @@ this invoice, this amount), with no second Xero call. A booking invoice's repair
 reads the invoice in Xero before it pays, under its claim and outside any
 transaction (ALP-1300): a live payment under the app's own reference, or the one
 the repair's own PAYMENT operation recorded, closes the row with nothing sent.
-So does a linked one known by its amount alone, after a finance task is raised
+So does a live one known by its amount alone, after a finance task is raised
 (ALP-1312). Where it pays, it reads the invoice once more, again under its claim
 and outside any transaction, before the payment is linked. No key, order or site
 is added (`INV-LOCK-001` to `INV-LOCK-003`).

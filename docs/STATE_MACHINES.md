@@ -6435,14 +6435,15 @@ PARTIAL invoice payment repair, refund-note repair or modification
   or the one the repair's own PAYMENT operation recorded, is linked and closes
   the row, nothing sent (not one another writer linked as a credit-release or
   additional-capture payment); one of ours at another amount, or a failed
-  read, sends nothing and stays PARTIAL. None of ours there: the link rule
-  above applies, whatever the last error, to a link whose payment is live on
-  the invoice just read and not another writer's. Known by its amount alone, it
-  closes the row with nothing sent and a PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT
-  task, raised first (ALP-1312); so does one of ours by reference that an
+  read, sends nothing and stays PARTIAL. None of ours there: one live on
+  the invoice just read at the exact cents, linked or not, whatever the last
+  error, and neither another writer's nor there before an officer named the
+  invoice, closes the row with nothing sent and a
+  PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT task, raised first (ALP-1312); so does one of ours by reference that an
   unrecorded credit-release or additional-capture send matches too. No such
   payment: it pays, then reads the invoice once more before it links the
-  answer (ALP-1312). There, live, at the exact cents -> SUCCEEDED. Not there ->
+  answer (ALP-1312). There, live, at the exact cents -> SUCCEEDED. At other cents
+  -> PARTIAL with that said, no link. Not there ->
   PARTIAL with CARD_PAYMENT_NOT_ON_INVOICE, no link: Xero can repeat an answer
   for some 6 minutes, so Retry after ten. Not readable -> PARTIAL with
   XERO_WRITE_UNANSWERED, no link, and the next Retry finds it by reference
