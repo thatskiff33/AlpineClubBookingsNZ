@@ -104,6 +104,11 @@ interface CreateXeroInvoicePaymentParams {
    * the club's today, as before.
    */
   date?: string;
+  /**
+   * ALP-1312 (`INV-INT-058`): asked once Xero has answered, before the payment is
+   * linked. One that throws fails the payment with its error, and links nothing.
+   */
+  confirmAnswered?: (paymentId: string) => Promise<void>;
 }
 
 export async function createXeroPaymentForInvoice(
@@ -157,6 +162,7 @@ export async function createXeroPaymentForInvoice(
     if (!createdPayment?.paymentID) {
       throw new Error("Failed to create Xero payment");
     }
+    await params.confirmAnswered?.(createdPayment.paymentID);
 
     await completeXeroSyncOperation(operation, {
       responsePayload: response.body,
