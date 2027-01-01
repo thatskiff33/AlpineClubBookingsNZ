@@ -11,7 +11,8 @@
  * booking and identity or class match but whose cents do not is STALE: the
  * finding stays where it was, still blocking, so a figure that moved after the
  * owner signed it off is looked at again. One that matches nothing is listed
- * as unmatched. The file is the owner's and never lives in the repository.
+ * as unmatched, and holds the gate too (#4521): what the owner signed off is
+ * no longer there, so the line must be taken out of the file. The file is the owner's and never lives in the repository.
  */
 import { z } from "zod";
 
@@ -258,6 +259,7 @@ export function summarizeBookingLedgerCensus(
     );
   }
   if (acknowledged.stale.length > 0) gateClosedBecause.push(`${acknowledged.stale.length} stale acknowledgement(s): the figure moved since it was signed off`);
+  if (acknowledged.unmatched.length > 0) gateClosedBecause.push(`${acknowledged.unmatched.length} acknowledgement(s) that match no finding`);
 
   return {
     population: { bookings: evaluations.length, bookingsWithLines, lines },
@@ -279,7 +281,7 @@ export function summarizeBookingLedgerCensus(
 // ---------------------------------------------------------------------------
 
 /** The acknowledgement file's format: what `--acknowledged` reads and `--write-acknowledgement-draft` writes. */
-export const BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE = z.array(
+const BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE = z.array(
   z
     .object({
       bookingId: z.string().min(1),
@@ -293,6 +295,11 @@ export const BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE = z.array(
       message: "each entry names exactly one of identity or class",
     }),
 );
+
+/** The file's text, read: what the census's and the back-post's `--acknowledged` both take (#4521). */
+export function parseBookingLedgerAcknowledgements(text: string): BookingLedgerAcknowledgement[] {
+  return BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE.parse(JSON.parse(text));
+}
 
 /** Classes a draft never writes off, and why. */
 const NEVER_DRAFTED: Partial<Record<BookingLedgerCensusClass, string>> = {
@@ -308,8 +315,8 @@ export type BookingLedgerAcknowledgementDraft = {
 /**
  * A DRAFT of the owner's acknowledgement file: one entry, to the cent, per
  * class instance still holding the gate for want of acknowledgement. It never
- * contains a disagreement, a coverage gap or an integrity finding — those hold
- * until fixed — nor a `KNOWN_DEFECT_HISTORY` instance (`NEVER_DRAFTED`), which
+ * contains a disagreement (it holds until fixed or signed off by an entry the
+ * owner adds), a coverage gap or an integrity finding (each holds until fixed), nor a `KNOWN_DEFECT_HISTORY` instance (`NEVER_DRAFTED`), which
  * it counts as left out instead. Every entry's reference says it is a draft:
  * the owner reviews each line before it releases anything.
  */

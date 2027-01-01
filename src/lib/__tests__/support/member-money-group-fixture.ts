@@ -64,14 +64,14 @@ export async function groupJournal(children: Record<string, GroupTestChild>, inp
     db, postings,
     /**
      * The settlement moved to a later payment for joiners who came after, as the app moves it, and settled by it. The
-     * first payment's evidence stays on its own receipt. `replay` delivers the same payment again.
+     * first payment's evidence stays on its own receipt. A null `intent` is a bank payment, of `invoice`. `replay` delivers the same payment again.
      */
-    async payAgain(paidFor: Record<string, GroupTestChild>, payment: { intent?: string | null; amountCents?: number } = {}) {
+    async payAgain(paidFor: Record<string, GroupTestChild>, payment: { intent?: string | null; invoice?: string | null; amountCents?: number } = {}) {
       const intent = payment.intent === undefined ? "pi_second" : payment.intent;
       const shares = await seedShares(paidFor, intent ? "CARD_CAPTURE" : "BANK_RECEIPT");
       const total = payment.amountCents ?? Object.values(paidFor).reduce((sum, child) => sum + child.cents, 0);
       const source = intent ? "STRIPE" as const : "INTERNET_BANKING" as const;
-      Object.assign(rows("groupBookingSettlement")[0]!, { source, stripePaymentIntentId: intent, xeroInvoiceId: intent ? null : "invoice-second", amountCents: total });
+      Object.assign(rows("groupBookingSettlement")[0]!, { source, stripePaymentIntentId: intent, xeroInvoiceId: intent ? null : payment.invoice === undefined ? "invoice-second" : payment.invoice, amountCents: total });
       const replay = () => postGroupSettlementReceipt(db.tx, GROUP_TEST_CONTEXT, { id: GROUP_TEST_SETTLEMENT, source, amountCents: total }, shares);
       await replay();
       return { replay, shares, total };

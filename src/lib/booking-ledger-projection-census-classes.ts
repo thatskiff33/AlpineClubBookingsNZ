@@ -391,7 +391,7 @@ function creditAllocationCents(row: BookingLedgerCensusRow): number {
  * What a transaction's refunded total holds beyond its own recorded refunds:
  * the local allocations (`applyLocalRefundAllocation`) that wrote no refund row.
  */
-function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedgerCensusRow["transactions"][number]): number {
+export function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedgerCensusRow["transactions"][number]): number {
   const recorded = row.refunds
     .filter((refund) => refund.paymentTransactionId === txn.id && isRecordedRefundStatus(refund.status))
     .reduce((sum, refund) => sum + refund.amountCents, 0);
@@ -402,16 +402,16 @@ function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedger
  * A refund the legacy backfill seeded onto a transaction with no refund row.
  * Each cent of the column is explained once: a credit allocation or hand-back
  * raises the same per-transaction totals, and its own row explains it first
- * (`REFUND_MIRROR_CREDIT_ALLOCATION`, `REFUND_MIRROR_HAND_BACK`, an unposted
- * allocating row), so the seed is only what no row explains, and never more
- * than the legacy transactions hold.
+ * (`REFUND_MIRROR_CREDIT_ALLOCATION`, `REFUND_MIRROR_HAND_BACK`,
+ * `V3_LEGACY_HAND_BACK`, an unposted allocating row), so the seed is only what
+ * no row explains, and never more than the legacy transactions hold.
  */
-function legacySeedCents(row: BookingLedgerCensusRow): number {
+export function legacySeedCents(row: BookingLedgerCensusRow): number {
   const isLegacy = (txn: BookingLedgerCensusRow["transactions"][number]) => LEGACY_BACKFILL_REASONS.includes(txn.reason ?? "");
   const onLegacy = row.transactions.filter(isLegacy).reduce((sum, txn) => sum + unrecordedRefundedCents(row, txn), 0);
   if (onLegacy <= 0) return onLegacy;
   const unrecorded = row.transactions.reduce((sum, txn) => sum + unrecordedRefundedCents(row, txn), 0);
-  const explainedByRows = creditAllocationCents(row) + unpostedAllocationCents(row) + handBackCents(row);
+  const explainedByRows = creditAllocationCents(row) + unpostedAllocationCents(row) + handBackCents(row) + v3Cents(row);
   return Math.min(onLegacy, Math.max(0, unrecorded - explainedByRows));
 }
 

@@ -144,11 +144,12 @@ let runs = 0;
 /**
  * The outbox worker running `operationId` alone: made the oldest row, so the
  * scan takes it first (after 2010, where the tax schedule starts). #4234:
- * first, no PENDING row but the suite's own (`prefix`) may be there to consume.
+ * first, no PENDING row but the suite's own may be there to consume: those under
+ * `prefix`, and `alsoOwned`, its rows on ids the app itself made.
  */
-export async function runOutboxRow(prisma: PrismaClient, operationId: string, prefix: string) {
+export async function runOutboxRow(prisma: PrismaClient, operationId: string, prefix: string, alsoOwned: readonly string[] = []) {
   const pending = await prisma.xeroSyncOperation.findMany({ where: { status: "PENDING", localId: { startsWith: prefix } }, select: { localId: true } });
-  await assertNoForeignPendingXeroOperations(prisma, pending.map((row) => row.localId!));
+  await assertNoForeignPendingXeroOperations(prisma, [...pending.map((row) => row.localId!), ...alsoOwned]);
   const oldest = new Date(Date.UTC(2020, 0, 1) - ++runs * 1_000);
   await prisma.$executeRaw`UPDATE "XeroSyncOperation" SET "createdAt" = ${oldest}, "updatedAt" = ${oldest} WHERE "id" = ${operationId}`;
   const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");
