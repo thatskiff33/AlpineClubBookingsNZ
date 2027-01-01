@@ -2259,7 +2259,7 @@ export async function POST(
     // ask, and what is left of that ask afterwards (0: nothing left to pay).
     unpaidAskOffsetCents: reduction.offsetCents,
     askLeftCents: reduction.askLeftCents,
-    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents, refundPartlyHeld: await editRefundPartlyHeld(prisma, { booking, reduction, todayAtClub, untiered: false }), // ALP-1230
+    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents, ...await editRefundPartlyHeld(prisma, { booking, reduction, todayAtClub, untiered: false }),
     // #2266: create-flow parity (api/bookings/quote/route.ts) — the member's
     // live balance so the edit panel can offer credit against the new price.
     availableCreditCents,

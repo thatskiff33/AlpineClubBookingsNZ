@@ -29,6 +29,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { deleteDashboardAnswers } from "./support/booking-ledger-history";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -81,6 +83,8 @@ let refundCreatedSeconds = 0;
   { timeout: 60_000 },
   () => {
     async function deletePaymentRows() {
+      resetStripeRaceHooks();
+      await deleteDashboardAnswers(prisma, [PAYMENT_ID]);
       await prisma.alertCooldown.deleteMany({ where: { key: { contains: P } } });
       await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: BOOKING_ID }, { entityId: { in: [BOOKING_ID, PAYMENT_ID] } }] } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
@@ -254,6 +258,35 @@ let refundCreatedSeconds = 0;
       if (later) await refundNote(LATER_NOTE, LATER_CENTS);
       await settleKept();
     }
+
+    it.each([[20_000, 20_000, 15_000, 60_000], [10_000, 8_000, 5_000, 48_000]])("two cards: first %i, owed %i, by hand %i, repaid total %i", async (first, debt, hand, total) => {
+      await seedPayment();
+      const paid = first + 40_000;
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { totalPriceCents: paid, finalPriceCents: paid } });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { source: "STRIPE", stripePaymentIntentId: "pi_other", amountCents: paid, status: "SUCCEEDED" } });
+      await prisma.paymentTransaction.update({ where: { id: BANK_TXN_ID }, data: { source: "STRIPE", stripePaymentIntentId: "pi_other", amountCents: 40_000, status: "SUCCEEDED", reason: null } });
+      await prisma.paymentTransaction.update({ where: { id: CARD_TXN_ID }, data: { amountCents: first } });
+      const raised = new Date("2026-06-20T00:00:00.000Z");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { status: "FAILED", succeededAt: null, updatedAt: raised, amountCents: debt, allocationPlan: [{ paymentTransactionId: CARD_TXN_ID, amountCents: debt }] } });
+      const refunds = [await stripeRefund(LATER_REFUND, hand, "succeeded", null)];
+      stripeRaceHooks.listRefunds = async (intent) => refunds.filter((row) => row.payment_intent === intent);
+      stripeRaceHooks.refund = async (args) => {
+        const refund = { ...await stripeRefund(`re_sent_${refunds.length}`, args.amountCents, "succeeded", null), payment_intent: args.paymentIntentId, metadata: args.metadata };
+        refunds.push(refund as Stripe.Refund);
+        return refund;
+      };
+      await syncCharge(refunds);
+      const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { nextRetryAt: raised } });
+      expect(await runPaymentRecoveryOperationNow(OP_ID, CLUB_FORMAT_TEST)).toBe("failed");
+      await prisma.paymentRecoveryOperation.update({ where: { id: OP_ID }, data: { updatedAt: raised } });
+      await cancelledInFull();
+      expect(refunds.map((row) => row.amount)).toEqual([hand, 40_000]);
+      const { answerDashboardRefund } = await import("@/lib/card-refund-dashboard-answer-officer");
+      await answerDashboardRefund({ operationId: OP_ID, stripeRefundId: LATER_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents: first - hand, paysNone: false });
+      expect(refunds.map((row) => row.amount)).toEqual([hand, 40_000, debt - hand]);
+      expect((await refunded()).refundedAmountCents).toBe(total);
+    });
 
     async function recount() {
       const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");

@@ -30,6 +30,7 @@ import {
   isCoveredByExistingNoteRow,
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteLinks,
+  readRefundNoteRaisingRow,
   recordedRefundNoteAmountCents,
   refundNoteIdSetsOf,
 } from "@/lib/xero-refund-note-status";
@@ -56,20 +57,6 @@ export async function namesNoHandBack(tx: Tx, paymentId: string, note: NoteRef):
 /** Whether a note's raising row says it was for a card refund. */
 const isCardRefundRow = (row: { requestPayload: unknown; correlationKey?: string | null } | null): boolean =>
   row !== null && (cardRefundIdOfNoteRow(row) !== null || readCashRefundMethod(asRecord(row.requestPayload)) === "card");
-
-/**
- * The row whose note this is, and whether the app raised it (ALP-1230, `INV-PAY-195`). A row that only closed as covered by
- * a note carries its id too, though somebody typed that note into Xero; a row that raised it is taken first.
- */
-async function readNoteRow(tx: Tx, paymentId: string, creditNoteId: string) {
-  const rows = await tx.xeroSyncOperation.findMany({
-    where: { entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, xeroObjectId: creditNoteId },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, requestPayload: true, responsePayload: true, correlationKey: true },
-  });
-  const raiser = rows.find((row) => !isCoveredByExistingNoteRow(row));
-  return { row: raiser ?? rows[0] ?? null, raisedByApp: raiser !== undefined };
-}
 
 /** Whether a booking change's live note records a refund that was paid, rather than a correction, a credit or one still owed. */
 async function hasPaidEditRefundNote(tx: Tx, bookingId: string): Promise<boolean> {
@@ -168,7 +155,8 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
   const fallenNotes: NoteOnlyReading["fallenNotes"] = [];
   const typedBesideFailure: UnnamedRefundNote[] = [];
   for (const link of links) {
-    const { row, raisedByApp } = await readNoteRow(tx, paymentId, link.xeroObjectId);
+    const row = await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx);
+    const raisedByApp = row !== null && !isCoveredByExistingNoteRow(row);
     const typedForCard = !raisedByApp && isCardRefundRow(row) && live.has(link.xeroObjectId) && !asRecord(link.metadata)?.handBackTaskId;
     if (typedForCard && (await readFailedLaterCardRefunds([paymentId], tx)).length > 0) {
       typedBesideFailure.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });

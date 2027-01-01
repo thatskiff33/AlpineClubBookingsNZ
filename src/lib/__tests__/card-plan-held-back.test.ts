@@ -326,14 +326,31 @@ describe("cardPlanHeldBack (ALP-1033)", () => {
   it("MUTATION (ALP-1230): a refund owed past what its charge can still give is left alone whole, the figure an approval's ceiling nets", () => {
     // The charge took $300 and $250 of it has gone back since; $80 is still owed out of it, and only $50 is there.
     const short = charge("txn-a", 30_000, 5, 25_000);
-    const payment = owedPayment([owing("op-1", "txn-a", 8_000)]);
+    const payment = { ...owedPayment([owing("op-1", "txn-a", 8_000)]), source: "INTERNET_BANKING" as const };
     const held = cardPlanHeldBack({ superseded: { byTransaction: new Map(), totalCents: 0 }, payment, charges: [chargeB, short] });
     expect(held).toMatchObject({ owedHeldCents: 5_000, owedCents: 8_000 });
     expect(cardPlanHeldBackCents(held)).toBe(8_000);
+    expect(cardPlanHeldBackCents(cardPlanHeldBack({ superseded: held.superseded, payment, charges: [chargeB, short], inFlightByTransaction: new Map([[chargeB.id, 2_000]]) }))).toBe(10_000);
     expect(cardRefundOwedBesideSupersededHeldBack(payment, NO_SUPERSEDED_HELD_BACK)).toBe(8_000);
     // The card plan itself still takes only what is on each charge, and the runner's own row reads the charges alone.
     expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-a": 5_000 });
     expect(cardPlanHeldBack({ superseded: held.superseded, payment, charges: [chargeB, short], planningOperationId: "op-2" })).not.toHaveProperty("owedCents");
+  });
+
+  it("matches main's per-charge reserve for card-only cancellations and edits, before and after either officer answer", () => {
+    for (const first of [10_000, 20_000, 23_457]) for (const debt of [first, first - 2_000, 3_333]) for (const hand of [1, 2_001, debt - 1, debt, first]) {
+      const charges = [charge("first", first, 0, hand), charge("other", 40_000, 5)];
+      for (const answer of ["waiting", "repaid", "none"]) {
+        const payment = {
+          ...owedPayment([owing("op", "first", debt)], first + 40_000), source: "STRIPE" as const, refundedAmountCents: hand,
+          refunds: [{ stripeRefundId: "re_hand", paymentTransactionId: "first", amountCents: hand, status: "succeeded", createdAt: new Date(at.getTime() + 900_000), stripeCreatedAt: null }],
+          dashboardRefundAnswers: [{ stripeRefundId: "re_hand", answered: answer !== "waiting", source: answer === "waiting" ? "automatic" as const : "officer" as const, paymentRecoveryOperationId: answer === "repaid" ? "op" : null, sliceIndex: null }],
+        };
+        const main = cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment, charges });
+        const held = cardPlanHeldBack({ superseded: NO_SUPERSEDED_HELD_BACK, payment, charges });
+        expect(cardPlanHeldBackCents(held)).toBe([...main.values()].reduce((sum, cents) => sum + cents, 0));
+      }
+    }
   });
 
   it("a payment that is not there holds the superseded hold-back alone", () => {

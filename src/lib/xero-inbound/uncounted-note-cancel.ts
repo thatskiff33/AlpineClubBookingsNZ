@@ -45,15 +45,16 @@ import { readUncountedNoteRefundCents } from "./uncounted-note-refunds";
  * For the paid cancel, first thing under its `lock(1)` and Payment row and before its fold: the payment with everything its
  * notes show on the stored total, as if the note's own recount had landed first. Left off, the cancel would leave those
  * cents out of the refund but never put them on the rows, which a cancelled booking's recount adds nothing beside, so the
- * total would stay short and an appeal could be approved for them. The caller's own payment, unread, where nothing is missing.
+ * total would stay short and an appeal could be approved for them. A transfer's stored total can also be too high.
  */
 export async function countNotesBeforeCancel(tx: Prisma.TransactionClient, payment: Payment): Promise<Payment> {
-  if (payment.source !== PaymentSource.INTERNET_BANKING || (await readUncountedNoteRefundCents(tx, payment.id)) === 0) return payment;
+  if (payment.source !== PaymentSource.INTERNET_BANKING) return payment;
   const transactions = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { kind: true, source: true, status: true } });
   if (isPaidByBankTransfer({ source: payment.source, transactions })) {
     // The recount itself, not the note sync's write, which starts from the stored total and so can leave a correction off.
     await reconcilePaymentAggregates({ paymentId: payment.id, store: tx });
   } else {
+    if ((await readUncountedNoteRefundCents(tx, payment.id)) === 0) return payment;
     // A joiner the organiser paid for has no receipt of its own, so a recount would store its rows alone.
     const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
     await decideBankTransferRefundedTotal(tx, { id: payment.id, invoiceId: null, creditNoteId: null }, true);

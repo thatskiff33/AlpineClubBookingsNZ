@@ -203,6 +203,26 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     });
   });
 
+  it.each(["APPROVED", "REJECTED"] as const)("recounts a high total before cancel: 50 NZD card, 130 note, 200 edit, 20 now (%s)", async (status) => {
+    const { paymentId } = b;
+    await prisma.paymentTransaction.update({ where: { id: `${b.id}-txn` }, data: { amountCents: 20_000 } });
+    const card = await prisma.paymentTransaction.create({ data: { paymentId, kind: "ADDITIONAL", source: "STRIPE", status: "PARTIALLY_REFUNDED", stripePaymentIntentId: `pi_${b.id}`, amountCents: 20_000, refundedAmountCents: 5_000 } });
+    await prisma.paymentRefund.create({ data: { paymentId, paymentTransactionId: card.id, stripeRefundId: `re_${b.id}`, amountCents: 5_000, currency: "nzd" } });
+    await prisma.payment.update({ where: { id: paymentId }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000 } });
+    await b.typedNote(13_000);
+    await b.cutNight();
+    expect(await b.given()).toMatchObject({ toPay: [20_000] });
+    expect((await b.cancel()).status).toBe(200);
+    expect(await b.requests()).toEqual([HELD(13_000)]);
+    expect(await b.given()).toMatchObject({ credit: [2_000] });
+    expect((await b.answer(status === "APPROVED" ? { status, approvedAmountCents: 13_000 } : { status })).http).toBe(200);
+    expect(await b.given()).toEqual({ credit: [2_000], paid: [], toPay: status === "APPROVED" ? [20_000, 13_000] : [20_000] });
+    expect((await b.shown()).refunded).toBe(status === "APPROVED" ? 7_000 : 20_000);
+    await b.payOpenTask("edit");
+    if (status === "APPROVED") await b.payOpenTask("cancel");
+    expect((await b.shown()).refunded).toBe(40_000);
+  });
+
   describe("a $200 note typed in after a $200 refund", () => {
     /** The edit's $200 paid; its own note made, still queued, or never to be made; then the typed note. */
     const unclear = async (ownNote: "made" | "queued" | "failed" = "failed") => {

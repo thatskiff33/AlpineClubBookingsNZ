@@ -65,12 +65,12 @@ async function sizeHeldEditRefund(tx: Prisma.TransactionClient, { settlementMeth
   return { basisCents, held, ...splitHeldRefund(held, (leftAloneCents) => refundOfBasis(basisLeavingAlone(leftAloneCents))) };
 }
 
-/** Whether saving this edit would hold some of its refund, for the preview to say: what the policy pays of it, card or credit, never the money before the policy. */
-export async function editRefundPartlyHeld(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">): Promise<boolean> {
-  for (const settlementMethod of ["card", "credit"] as const) {
-    if (((await sizeHeldEditRefund(db, { ...edit, settlementMethod }, { advice: true }))?.newlyHeldCents ?? 0) > 0) return true;
-  }
-  return false;
+export async function editRefundPartlyHeld(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">) {
+  const cents = async (settlementMethod: BookingModificationSettlementMethod) =>
+    (await sizeHeldEditRefund(db, { ...edit, settlementMethod }, { advice: true }))?.newlyHeldCents ?? 0;
+  const card = await cents("card");
+  const credit = await cents("credit");
+  return { refundPartlyHeld: card > 0 || credit > 0, heldRefundCents: { card, credit } };
 }
 
 export async function holdEditRefund(tx: Prisma.TransactionClient, edit: HeldEditTerms): Promise<HeldEditRefund> {

@@ -44,7 +44,7 @@
  * `idempotency_error` resend, an unapplied R12) holds its charge until the
  * refund census reconciles it; the safe side, a plan that takes less.
  */
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PaymentSource, Prisma, PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
@@ -83,6 +83,7 @@ export type CardPlanHeldBack = {
  * (ALP-1054 review C-F5) leaves out an open row's own reservations on the rows this one read already holds.
  */
 const OPEN_CARD_REFUND_DEBT_SELECT = {
+  source: true,
   status: true,
   amountCents: true,
   refundedAmountCents: true,
@@ -223,7 +224,7 @@ export function cardPlanHeldBackByTransaction(input: {
 /** `cardPlanHeldBackByTransaction` with the figures a door reads beside it (`CardPlanHeldBack`). Pure. */
 export function cardPlanHeldBack(input: {
   superseded: CardPlanHeldBack["superseded"];
-  payment: CardRefundOwedPaymentRow | null;
+  payment: (CardRefundOwedPaymentRow & { source?: PaymentSource }) | null;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
   inFlightByTransaction?: ReadonlyMap<string, number>;
@@ -234,8 +235,9 @@ export function cardPlanHeldBack(input: {
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
   const owedHeldCents = Math.max(0, heldCents - superseded.totalCents);
-  // The runner's own row is not cash another door owes, so its plan reads the charges alone.
-  const owedCents = rest.planningOperationId === undefined ? cardRefundOwedBesideSupersededHeldBack(payment, superseded) : 0;
+  if (payment.source !== "INTERNET_BANKING" || rest.planningOperationId !== undefined) return { superseded, byTransaction, owedHeldCents };
+  let owedCents = cardRefundOwedBesideSupersededHeldBack(payment, superseded);
+  for (const [id, reserved] of rest.inFlightByTransaction ?? []) owedCents += Math.min(reserved, Math.max(0, (byTransaction.get(id) ?? 0) - (superseded.byTransaction.get(id) ?? 0)));
   return { superseded, byTransaction, owedHeldCents, ...(owedCents > owedHeldCents ? { owedCents } : {}) };
 }
 

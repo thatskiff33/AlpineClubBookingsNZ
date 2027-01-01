@@ -56,6 +56,15 @@ it("says what to check: the credit note, when it came, and when the earlier refu
   expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
 });
 
+it("warns when a failed card refund leaves only $20 of a $70 hold payable", async () => {
+  rows[0]!.requestedAmountCents = 7_000;
+  rows[0]!.booking.appealCeilingCents = 2_000;
+  rows[0]!.booking.appealCardRefundOwedCents = 5_000;
+  render(<RefundRequestsPage />);
+  expect(await screen.findByText(/Only \$20.00 of the \$70.00 on hold/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Same refund/ })).toBeNull();
+});
+
 it("MUTATION: lists the refunds on record, what to do with one not yet paid, and asks the one question", async () => {
   render(<RefundRequestsPage />);
   expect(await screen.findByText("$200.00 on the refund list since 10 Jun 2026, not yet paid")).toBeInTheDocument();

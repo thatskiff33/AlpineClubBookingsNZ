@@ -57,6 +57,11 @@ beforeEach(() => {
 });
 
 describe("the refunds counted", () => {
+  it("prefers the actual raising row to an older row closed against the same note", async () => {
+    rows.unshift(row("covered", "note-1", { handBackTaskId: "unrelated" }, { responsePayload: { coveredByExistingNote: true } }));
+    await expect(read()).resolves.toEqual({ cents: 12_000, doubt: null });
+  });
+
   it("counts every live note that names no hand-back", async () => {
     links.push(link("note-2", { amountCents: 3_000 }));
     rows.push(row("row-2", "note-2", { refundAmountCents: 3_000 }));

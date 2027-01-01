@@ -37,9 +37,12 @@ it("MUTATION: never recounts a joiner the organiser paid for, whose total no rec
   expect(mocks.decide).toHaveBeenCalledTimes(1);
 });
 
-it("leaves a card payment, and a transfer with every note counted, as they are", async () => {
+it("leaves a card payment alone but lowers a stale $130 bank total to $50 even when no note adds money", async () => {
   await expect(countNotesBeforeCancel(tx([receipt]), { ...payment, source: "STRIPE" } as Payment)).resolves.toMatchObject({ refundedAmountCents: 0 });
-  mocks.uncounted.mockResolvedValue(0);
-  await expect(countNotesBeforeCancel(tx([receipt]), payment)).resolves.toBe(payment);
   expect(mocks.recount).not.toHaveBeenCalled();
+  mocks.uncounted.mockResolvedValue(0);
+  const store = tx([receipt]);
+  store.payment.findUniqueOrThrow = vi.fn(async () => ({ ...payment, refundedAmountCents: 5_000 })) as never;
+  await expect(countNotesBeforeCancel(store, { ...payment, refundedAmountCents: 13_000 })).resolves.toMatchObject({ refundedAmountCents: 5_000 });
+  expect(mocks.recount).toHaveBeenCalledTimes(1);
 });

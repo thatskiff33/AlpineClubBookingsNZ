@@ -77,10 +77,10 @@ describe("the preview", () => {
 
   it("MUTATION: says part of the refund is on hold only where the policy would pay some of it", async () => {
     m.held.mockResolvedValue(HELD);
-    policy(50);
-    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toBe(true);
+    m.policy.mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 75 }]);
+    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ refundPartlyHeld: true, heldRefundCents: { card: 5_000, credit: 7_500 } });
     policy(0);
-    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toBe(false);
+    await expect(editRefundPartlyHeld(client(), { ...edit, reduction: noReductionAgainstUnpaidAsk(-10_000) })).resolves.toEqual({ refundPartlyHeld: false, heldRefundCents: { card: 0, credit: 0 } });
   });
 
   it("MUTATION: never asks for the save's lock", async () => {

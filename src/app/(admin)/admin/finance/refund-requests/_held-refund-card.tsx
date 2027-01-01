@@ -31,7 +31,7 @@ export interface HeldRefundCardRequest extends RefundAppealHeaderInput {
   approvedAmountCents: number | null
   adminNotes: string | null
   heldRefund?: HeldRefundQuestion | null
-  booking: RefundAppealHeaderInput["booking"] & { checkOut: string; status: string }
+  booking: RefundAppealHeaderInput["booking"] & { checkOut: string; status: string; appealCeilingCents: number }
 }
 
 export function HeldRefundCard({ req, format, answerButton }: {
@@ -43,6 +43,8 @@ export function HeldRefundCard({ req, format, answerButton }: {
   const clubTime = useClubTime()
   const day = (value: string | null | undefined) => (value ? clubTime.instantDate(new Date(value)) : null)
   const amount = formatCents(req.requestedAmountCents ?? 0, format)
+  const payable = req.booking.appealCeilingCents
+  const short = payable < (req.requestedAmountCents ?? 0)
   const wordsOf = (note: HeldRefundQuestion["notes"][number]) => ({ number: note.creditNoteNumber, amount: formatCents(note.cents, format), recordedOn: day(note.recordedAt) })
   const notes = req.heldRefund?.notes ?? []
   const gone = notes.filter((note) => !note.stillInXero)
@@ -76,12 +78,16 @@ export function HeldRefundCard({ req, format, answerButton }: {
         {req.status === "PENDING" ? (
           <>
             <RefundsOnRecord refunds={req.heldRefund?.onRecord ?? []} format={format} />
-            <ul className="list-disc space-y-1 pl-5">
+            {short ? (
+              <p role="alert" className="text-warning-11">
+                Only {formatCents(payable, format)} of the {amount} on hold can now be refunded. Check any outstanding card refund and the bank records before answering. Leave this on hold until you have reconciled the difference. Closing it pays nothing.
+              </p>
+            ) : <ul className="list-disc space-y-1 pl-5">
               <li>No: choose {heldRefundSameLabel(amount)}. It goes on the refund list to pay.</li>
               <li>Yes: choose {HELD_REFUND_SECOND_LABEL}.</li>
-            </ul>
+            </ul>}
             <div className="flex flex-wrap gap-2 pt-2">
-              {answerButton("APPROVED", heldRefundSameLabel(amount), "default")}
+              {!short && answerButton("APPROVED", heldRefundSameLabel(amount), "default")}
               {answerButton("REJECTED", HELD_REFUND_SECOND_LABEL, "outline")}
             </div>
           </>

@@ -77,6 +77,7 @@ export function PriceSummaryCard({
   linkedMoveRefundRoute?: EditRefundRoute | null;
 }) {
   const format = useClubFormat();
+  const heldCents = quote?.heldRefundCents?.[quote.settlementOptions?.requiresSettlementMethod && settlementMethod ? settlementMethod : "card"] ?? 0;
   return (
     <Card>
       <CardHeader>
@@ -464,8 +465,8 @@ export function PriceSummaryCard({
               </p>
             )}
 
-            {quote.refundPartlyHeld && (
-              <p className="rounded-md border p-3 text-sm" data-testid="held-refund-note">{heldRefundEditNote(actingAsAdmin ? "the member" : "you")}</p>
+            {heldCents > 0 && (
+              <p className="rounded-md border p-3 text-sm" data-testid="held-refund-note">{heldRefundEditNote(formatCents(heldCents, format), actingAsAdmin ? "the member" : "you")}</p>
             )}
 
             {!quote.promoStillValid && promoAction.type === "keep" && promo && (

@@ -85,7 +85,8 @@ describe("the booking page", () => {
   it("MUTATION: names the person who booked to a linked guest, and the member to an officer", () => {
     expect(told({ guest: true })).toContain("already been refunded to the person who booked. The club will let the person who booked know.");
     expect((["your", "the member's", "the organisation's"] as const).map(heldRefundRecipientOf)).toEqual(["you", "the member", "the organisation"]);
-    expect([heldRefundEditNote(), heldRefundEditNote("the member")].map((note) => note.split(". ")[1])).toEqual(["The club will let you know.", "The club will let the member know."]);
+    expect(heldRefundEditNote("$70.25")).toBe("$70.25 will be on hold while the club checks whether it has already been refunded. The club will let you know.");
+    expect(heldRefundEditNote("$70.25", "the member")).toContain("The club will let the member know.");
     expect(heldRefundSentence("$200.00", "the member")).toBe("$200.00 is on hold while the club checks whether it has already been refunded to the member. The club will let the member know.");
   });
 });

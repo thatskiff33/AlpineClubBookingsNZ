@@ -44,9 +44,8 @@ export function heldRefundSentence(amount: string, to: HeldRefundRecipient = "yo
   return `${amount} is on hold while the club checks whether it has already been refunded to ${to}. The club will let ${to} know.`;
 }
 
-/** Before a change is saved, which decides how much: some of its refund will wait as above. */
-export const heldRefundEditNote = (to: HeldRefundRecipient = "you"): string =>
-  `Part of this refund will be on hold while the club checks whether it has already been refunded. The club will let ${to} know.`;
+export const heldRefundEditNote = (amount: string, to: HeldRefundRecipient = "you"): string =>
+  `${amount} will be on hold while the club checks whether it has already been refunded. The club will let ${to} know.`;
 
 /** The recipient in the words above, from whose booking the reader's own is (`cancelledCardWhose`). */
 export const heldRefundRecipientOf = (whose: OwnCardWhose): HeldRefundRecipient =>

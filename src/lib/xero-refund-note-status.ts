@@ -509,11 +509,14 @@ export async function readRefundNoteRaisingRow(
   creditNoteId: string,
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
 ) {
-  return db.xeroSyncOperation.findFirst({
+  const query = {
     where: { entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, xeroObjectId: creditNoteId },
     orderBy: { createdAt: "asc" },
-    select: { id: true, requestPayload: true, correlationKey: true },
-  });
+    select: { id: true, requestPayload: true, correlationKey: true, responsePayload: true },
+  } as const;
+  const first = await db.xeroSyncOperation.findFirst(query);
+  if (!first || !isCoveredByExistingNoteRow(first)) return first;
+  return (await db.xeroSyncOperation.findMany(query)).find((row) => !isCoveredByExistingNoteRow(row)) ?? first;
 }
 
 /**
