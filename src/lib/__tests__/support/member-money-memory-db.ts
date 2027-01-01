@@ -33,7 +33,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4518 (M6a): the group settlement a combined receipt is read from, and the places its census walks.
   groupBooking: ["id", "organiserBookingId"],
   groupBookingJoin: ["id", "groupBookingId", "bookingId"],
-  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId"],
+  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId", "refundPlan"],
   // #4516 (M4c): reservations and their releases, the card refund rows R12 reads, and the rows a refund's debt is read from.
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
@@ -80,7 +80,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
   booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" },
-    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId") },
+    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId"), paymentRecoveryOperations: many("paymentRecoveryOperation", "bookingId") },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),

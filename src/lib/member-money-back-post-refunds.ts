@@ -60,6 +60,7 @@ import { HistoryDateUnknown } from "@/lib/member-money-back-post-dates";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { ORGANISER_CHILD_REFUND_ROW_WHERE } from "@/lib/organiser-child-refund-row";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 
 type Tx = Prisma.TransactionClient;
@@ -286,7 +287,7 @@ async function joinerRefundsMade(tx: Tx, paymentId: string, rows: readonly Histo
     if (named?.kind === "door" && !(await eventPosted(tx, memberMoneyEventKeys.refundObligation(named.ref.scope, named.ref.id)))) closed.push(row);
   }
   const refunds: Array<{ stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number }> = [];
-  for (const refund of await tx.paymentRefund.findMany({ where: { paymentId, paymentTransactionId: null }, orderBy: { stripeRefundId: "asc" }, select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true } })) {
+  for (const refund of await tx.paymentRefund.findMany({ where: { paymentId, ...ORGANISER_CHILD_REFUND_ROW_WHERE }, orderBy: { stripeRefundId: "asc" }, select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true } })) {
     if (isRecordedRefundStatus(refund.status) && !(await eventPosted(tx, memberMoneyEventKeys.refund(refund.stripeRefundId)))) refunds.push(refund);
   }
   for (const intent of new Set([...closed.map((row) => row.paymentIntentId), ...refunds.map((refund) => refund.stripePaymentIntentId ?? "")])) {
@@ -346,21 +347,25 @@ export async function postGroupHandBackHistory(tx: Tx, journal: BookingJournalCo
   return sumBy(stillToPay);
 }
 
-/** The payment's card refund rows, oldest raised first, a group joiner's marked with the refund that made it, and the booking's tasks on it with its "Paid another way" closes apart. */
+/** The payment's card refund rows, oldest raised first, and the booking's tasks on it with its "Paid another way" closes apart. */
 async function readMoneyBackRecords(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }) {
-  const stored = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
+  const rows = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: OPERATION_SELECT })).sort(compareCardRefundOperations);
   const all = await tx.manualRefundTask.findMany({ where: { bookingId, paymentId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: TASK_SELECT });
-  const closes = all.filter(isCardRefundPaidAnotherWayTask);
-  const made = await joinerRefundsMade(tx, paymentId, stored, closes);
-  const rows = stored.map((row) => (made.has(row.id) ? { ...row, allocationPlan: recoveryRowSlices(row).slices.map(({ slice }) => ({ ...slice, madeRefundId: made.get(row.id)! })) as unknown as Prisma.JsonValue } : row));
-  return { rows, closes, tasks: all.filter((task) => !isCardRefundPaidAnotherWayTask(task)) };
+  return { rows, closes: all.filter(isCardRefundPaidAnotherWayTask), tasks: all.filter((task) => !isCardRefundPaidAnotherWayTask(task)) };
+}
+
+/** The rows with a group joiner's marked with the refund that made each, which no stored row does. */
+async function withJoinerRefundsMarked(tx: Tx, paymentId: string, rows: readonly HistoryRefundRow[], closes: readonly HistoryClose[]): Promise<HistoryRefundRow[]> {
+  const made = await joinerRefundsMade(tx, paymentId, rows, closes);
+  return rows.map((row) => (made.has(row.id) ? { ...row, allocationPlan: recoveryRowSlices(row).slices.map(({ slice }) => ({ ...slice, madeRefundId: made.get(row.id)! })) as unknown as Prisma.JsonValue } : row));
 }
 
 /** Post everything the booking gave back, once its charges and its receipts are in the journal. */
 export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContext, input: { bookingId: string; paymentId: string }): Promise<{ byHandCents: number }> {
   const on = (at: Date) => journalOnDay(journal, at);
   const { bookingId, paymentId } = input;
-  const { rows, closes, tasks } = await readMoneyBackRecords(tx, input);
+  const { rows: stored, closes, tasks } = await readMoneyBackRecords(tx, input);
+  const rows = await withJoinerRefundsMarked(tx, paymentId, stored, closes);
   const bankLines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: "BANK_REFUND", reversesLineId: null, reversedBy: null }, select: { postingKey: true, amountCents: true } });
   // The money rows a hand-back's completion took it from: those that say some of theirs went back, oldest first as it took them.
   const funding = await tx.paymentTransaction.findMany({ where: { paymentId, refundedAmountCents: { gt: 0 } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
