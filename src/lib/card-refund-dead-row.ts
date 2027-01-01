@@ -273,6 +273,18 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
 }
 
 /**
+ * ALP-1286: whether a row raised for a refund that failed later may be the same money as this one. Not where every slice of it names the
+ * debt it owes (`carriedDebt`) and the row that debt was first owed on, which is another card refund whose bank close left that much out
+ * (`countedAtClose`). A row with a slice that does not say so was told by an amount, or may owe what this row's own refund did.
+ */
+function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unknown }, rows: ReadonlyArray<{ id: string; allocationPlan?: unknown }>): boolean {
+  if (cardRefundFailedLaterRefundId(raised.idempotencyKey) === null) return false;
+  const closeCounted = (rowId: string) => rows.some((row) => row.id === rowId && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose));
+  const slices = parseRefundAllocationPlan(raised.allocationPlan) ?? [];
+  return slices.length === 0 || !slices.every(({ carriedDebt, madeByOperationId: makerId }) => carriedDebt !== undefined && !!makerId && closeCounted(makerId));
+}
+
+/**
  * #4368 (decision 5; review A, B): why "Try the card again" may not re-arm
  * this dead row, or null when it may. The rule: where the app cannot show a
  * new request would not pay the member twice, it refuses. Read under the row's
@@ -316,7 +328,8 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
  *   on the same payment, open or closed: it may be the same money as this row
  *   (a refund this row's door made whose answer was lost, then failed), and
  *   once it is re-sent and paid the row reads owed again - re-sending the row
- *   then would pay the member twice.
+ *   then would pay the member twice. Not one that says it owes another card
+ *   refund's debt (`mayBeSameMoney`, ALP-1286).
  *
  * Not asked of a row the runner stopped only to ask what a hand-made refund was for (`stoppedOnlyToAsk`, ALP-1242): whether the app may
  * send a row raised for a failed refund, or one beside such a row. The runner had both in view and was about to send.
@@ -361,7 +374,7 @@ export function tryCardAgainRefusal(
   if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
     return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
   }
-  if (!stoppedOnlyToAsk(operation) && payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
+  if (!stoppedOnlyToAsk(operation) && payment.recoveryOperations.some((other) => other.id !== operation.id && mayBeSameMoney(other, payment.recoveryOperations))) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;
@@ -453,7 +466,7 @@ export function failedLaterRefusal(
       ? "Another refund on this charge failed later and has not gone back to the card yet, so this row cannot be closed as paid another way."
       : null;
   }
-  if (failedLater.length === 0) return null;
+  if (!failedLater.some((other) => mayBeSameMoney(other, siblings))) return null;
   // ALP-1242: an answer, or Try the card again, still sends this one, so paying it by bank first could pay it twice. Not where the payment
   // holds less than it would send, or did once nothing was left to ask, so an officer was told to pay it: the app then sends nothing, and the
   // bank is the only way left, once no failed refund is still to go back.

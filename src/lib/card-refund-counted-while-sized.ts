@@ -4,7 +4,7 @@ import { raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-deb
 import { tryAcquireGlobalLock } from "@/lib/global-lock-held";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
-import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, type openRowsOwingMore, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, type openRowsOwingMore, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
@@ -34,11 +34,15 @@ import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
  * writes are its status; a card refund row put back on the queue sends the plan it has, and one with no plan is read by its
  * amount. Only a hand-back task is lowered or reopened, so tasks are read by `updatedAt`.
  *
+ * `isOwedInFull` (ALP-1286): a bank payment closed the card refund it was made for, and the cents of that one are all accounted for with
+ * open rows owing part of them (`shortOnceFailed`). A refund Stripe made before the app recorded this one was then sized without it, and is
+ * most often another late part of the same card refund, so it is not one. Elsewhere it is: nothing shows that debt is not short.
+ *
  * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
  */
 export async function moneySizedSince(
   tx: Prisma.TransactionClient,
-  { paymentId, bookingId, stripeRefundId, since }: { paymentId: string; bookingId: string; stripeRefundId: string; since: Date | null },
+  { paymentId, bookingId, stripeRefundId, since, isOwedInFull = false }: { paymentId: string; bookingId: string; stripeRefundId: string; since: Date | null; isOwedInFull?: boolean },
 ): Promise<boolean> {
   if (since === null || !(await tryAcquireGlobalLock(tx))) return true;
   const made = { gte: since };
@@ -76,8 +80,9 @@ export async function moneySizedSince(
     if (closedSince && (plan === null || plan.some((slice) => slice.madeRefundId === undefined && slice.owedAgain === undefined))) return true;
   }
   // A refund made since that no row is marked with: a door that keeps no row, or a person, sent it.
-  const refunds = await tx.paymentRefund.findMany({ where: { paymentId, createdAt: made }, select: { stripeRefundId: true, status: true } });
-  return refunds.some((refund) => isRecordedRefundStatus(refund.status) && !named.has(refund.stripeRefundId));
+  const refunds = await tx.paymentRefund.findMany({ where: { paymentId, createdAt: made }, select: { stripeRefundId: true, status: true, stripeCreatedAt: true } });
+  const madeBefore = (madeAt: Date | null) => isOwedInFull && madeAt !== null && stripeSecondOf(madeAt) < stripeSecondOf(since);
+  return refunds.some((refund) => !madeBefore(refund.stripeCreatedAt) && isRecordedRefundStatus(refund.status) && !named.has(refund.stripeRefundId));
 }
 
 /**
