@@ -54,7 +54,6 @@ import { createXeroEntranceFeeInvoice } from "@/lib/xero-entrance-fee-invoices";
 import { buildPrecomputedEntranceFeeContext } from "@/lib/xero-outbox-entrance-fee-context";
 import {
   buildEntranceFeeInvoiceIdempotencyKey,
-  ENTRANCE_FEE_EXEMPT_MESSAGE,
   getJoiningFeeItemCode,
 } from "@/lib/xero-mappings";
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
@@ -196,7 +195,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
   if (fee.kind === "already-invoiced") {
     return { queueOperationId: null, message: "Xero joining fee invoice already linked for this member." };
   }
-  if (fee.kind === "exempt" || fee.kind === "refused") return { queueOperationId: null, message: fee.kind === "refused" ? fee.message : ENTRANCE_FEE_EXEMPT_MESSAGE };
+  if (fee.kind === "exempt" || fee.kind === "refused") return { queueOperationId: null, message: fee.message };
   if (fee.kind === "not-configured") {
     return { queueOperationId: null, message: "No joining fee is configured for this membership type." };
   }

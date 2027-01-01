@@ -1,4 +1,5 @@
 import type { MemberJoiningFeeChargeSource, Prisma } from "@prisma/client";
+import { JOINING_FEE_EXEMPT_MESSAGE, JOINING_FEE_RECORDED_EXEMPT_MESSAGE } from "@/lib/joining-fee";
 import { ensureJoiningFeeCharge, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeInvoice } from "@/lib/joining-fee-invoice";
 import { lockJoiningFeeCharges, postJoiningFee, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
@@ -14,7 +15,8 @@ import { getJoiningFeeTerms, type JoiningFeeTerms } from "@/lib/xero-mappings";
 export type JoiningFeeCharge =
   /** Its live invoice exists: nothing more is to be billed. */
   | { kind: "already-invoiced" }
-  | { kind: "exempt" }
+  /** Nothing is charged, and why. */
+  | { kind: "exempt"; message: string }
   | { kind: "not-configured" }
   /** Nothing is charged or invoiced, and the officer is told why. */
   | { kind: "refused"; message: string }
@@ -39,15 +41,16 @@ export async function resolveJoiningFeeCharge(
   const rows = await store.memberJoiningFeeCharge.findMany({ where: { memberId }, select: { chargedCents: true, xeroInvoiceId: true } });
   const charged = rows.filter((row) => row.chargedCents !== null);
   if (charged.some((row) => row.xeroInvoiceId !== null)) return { kind: "already-invoiced" };
-  if (rows.length > 0 && charged.length === 0) return { kind: "exempt" };
+  const readTerms = () => getJoiningFeeTerms(memberId, store, options.seasonYear, options.asOf);
+  if (rows.length > 0 && charged.length === 0) return { kind: "exempt", message: (await readTerms()).exempt ? JOINING_FEE_EXEMPT_MESSAGE : JOINING_FEE_RECORDED_EXEMPT_MESSAGE };
   if (charged.length > 1) return { kind: "refused", message: TWO_JOINING_FEES_MESSAGE };
   // An older fee's invoice, which no row names.
   if (await linkedMemberInvoice(store, memberId)) return { kind: "already-invoiced" };
-  const terms = await getJoiningFeeTerms(memberId, store, options.seasonYear, options.asOf);
+  const terms = await readTerms();
   // Organisations/schools are exempt from joining fees (owner decision,
   // 2026-07-07) — checked before the amount override so an explicitly
   // entered amount can never bill an organisation.
-  if (terms.exempt) return { kind: "exempt" };
+  if (terms.exempt) return { kind: "exempt", message: JOINING_FEE_EXEMPT_MESSAGE };
   const chargedCents = charged[0]?.chargedCents ?? null;
   if (chargedCents !== null && options.amountCents && options.amountCents !== chargedCents) return { kind: "refused", message: AMOUNT_DIFFERS };
   const feeAmountCents = chargedCents ?? options.amountCents ?? terms.amountCents;

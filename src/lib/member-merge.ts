@@ -20,7 +20,7 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
-import { joiningFeeMergeWarnings, lockJoiningFeesOfMerge, repairJoiningFeesOfMerge } from "@/lib/member-merge-joining-fee";
+import { joiningFeeMergeCollisions, joiningFeeMergeWarnings, lockJoiningFeesOfMerge, repairJoiningFeesOfMerge } from "@/lib/member-merge-joining-fee";
 import { isBookingJournalInactive, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
@@ -1310,6 +1310,7 @@ async function summariseResolveCollisions(
     });
   }
   warnings.push(...partnerPlan.warnings);
+  collisions.push(...await joiningFeeMergeCollisions(db, { masterId, loserId }));
 
   return { collisions, warnings };
 }

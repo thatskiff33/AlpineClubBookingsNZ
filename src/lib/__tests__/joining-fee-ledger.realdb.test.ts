@@ -477,6 +477,133 @@ const { balance } = fixture;
     expect([await balance(kept), await balance(duplicate), (await feeOf(duplicate)).memberId, (await censusOf(duplicate, kept)).faults]).toEqual([0, 0, kept, []]);
   });
 
+  it("a fee charged while its member is being merged waits for the merge, then finds the fee the merge brought", async () => {
+    const [kept, duplicate] = [await joiner(), await joiner()];
+    await approve(duplicate, { invoice: false });
+    const { run } = await mergeInto(kept, duplicate);
+    let merging!: Promise<unknown>;
+    let charging!: ReturnType<typeof invoiceLater>;
+    await db.$transaction(async (tx) => {
+      await doors.lockJoiningFeeCharges(tx, [duplicate]);
+      const pid = await backendPid(tx);
+      merging = run();
+      const [mergePid] = await untilBlockedBy(db, [pid]);
+      charging = invoiceLater(kept);
+      // Unguarded, the charge commits here, beside the one the merge is bringing.
+      await Promise.race([charging, untilBlockedBy(db, [mergePid!])]);
+    }, { timeout: 20_000 });
+    await merging;
+    expect((await charging).queueOperationId).not.toBeNull();
+    await runWorker();
+    expect([await db.memberJoiningFeeCharge.count({ where: { memberId: kept } }), await balance(kept), invoicesOf(kept).length, await censusOf(kept, duplicate)]).toEqual([1, 7_500, 1, QUIET]);
+  });
+
+  it("a second fee charged after the preview refuses the merge until the officer has seen it", async () => {
+    const [kept, duplicate] = [await joiner(), await joiner()];
+    await approve(duplicate, { invoice: false });
+    const { preview, run } = await mergeInto(kept, duplicate);
+    expect(preview.warnings.join(" ")).not.toContain("Both members have a joining fee recorded");
+    await invoiceLater(kept);
+    await expect(run()).rejects.toMatchObject({ code: "preview_drift" });
+    const again = await mergeInto(kept, duplicate);
+    expect(again.preview.collisions).toContainEqual({ model: "MemberJoiningFeeCharge.member", resolution: "both kept, neither invoiced again", count: 2 });
+    await again.run();
+    // The sender's own check: the invoice was queued before the merge left two fees.
+    await runWorker();
+    expect([await balance(kept), invoicesOf(kept).length]).toEqual([15_000, 0]);
+  });
+
+  it("the sender raises nothing for a member recorded as exempt, whatever an earlier release queued", async () => {
+    const sam = await joiner({ ageTier: "NOT_APPLICABLE" });
+    await approve(sam);
+    await db.member.update({ where: { id: sam }, data: { ageTier: "ADULT" } });
+    await outbox.enqueueXeroEntranceFeeInvoiceOperation(sam, { createdByMemberId: officer, fee: { kind: "owed", feeAmountCents: 7_500, category: "ADULT" } });
+    await runWorker();
+    expect(invoicesOf(sam)).toEqual([]);
+    expect((await db.xeroSyncOperation.findFirstOrThrow({ where: { localId: sam } })).responsePayload).toMatchObject({ reason: expect.stringContaining("recorded as exempt") });
+    expect((await invoiceLater(sam)).message).toContain("recorded as exempt");
+  });
+
+  it("a member with only an exempt record can be deleted, and the record goes with them", async () => {
+    const sam = await joiner({ ageTier: "NOT_APPLICABLE" });
+    await approve(sam);
+    const lifecycle = await import("@/lib/member-lifecycle-actions");
+    const { request } = await lifecycle.createMemberDeleteRequest({ memberId: sam, requestedByMemberId: officer, reason: "Created twice" });
+    const second = await fixture.member({ role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } });
+    await lifecycle.reviewMemberDeleteRequest({ requestId: request.id, reviewedByMemberId: second, action: "approve", reviewNote: "Approved" });
+    expect([await db.member.count({ where: { id: sam } }), await db.memberJoiningFeeCharge.count({ where: { id: sam } }), await censusOf(sam)]).toEqual([0, 0, QUIET]);
+    await db.memberLifecycleActionRequest.deleteMany({ where: { id: request.id } });
+  });
+
+  it("a voided invoice an earlier release's worker linked again is turned off, and the fee is invoiced anew", async () => {
+    const { sam, invoiceId } = await invoiced();
+    await voided(invoiceId);
+    // Xero answered that worker's repeated request with its first answer, so it wrote the member's link afresh.
+    await db.xeroObjectLink.updateMany({ where: { xeroObjectId: invoiceId, localModel: "Member" }, data: { active: true, metadata: { feeAmountCents: 7_500 } } });
+    expect((await invoiceLater(sam)).queueOperationId).not.toBeNull();
+    await runWorker();
+    const { xeroInvoiceId } = await feeOf(sam);
+    expect([xeroInvoiceId !== null && xeroInvoiceId !== invoiceId, await db.xeroObjectLink.count({ where: { xeroObjectId: invoiceId, active: true } }), await balance(sam)]).toEqual([true, 0, 7_500]);
+  });
+
+  it("the census lists a fee whose invoice nobody can tell is its own, until its row names it", async () => {
+    const { sam, invoiceId } = await invoiced();
+    // The earlier release ran the operation twice, and the second run found the link.
+    await asOldRelease(sam);
+    await db.xeroSyncOperation.updateMany({ where: { localId: sam }, data: { responsePayload: { adopted: true, reason: feeInvoice.INVOICE_ALREADY_LINKED_REASON } } });
+    pay(invoiceId, 7_500);
+    await webhook(invoiceId);
+    await sweep();
+    expect([await balance(sam), await censusOf(sam)]).toEqual([7_500, { faults: [], information: [["JOINING_FEE_INVOICE_UNNAMED", 7_500]] }]);
+    await db.$transaction((tx) => feeInvoice.stampJoiningFeeInvoice(tx, sam, { id: invoiceId, number: null, url: null, metadata: { feeAmountCents: 7_500 } }));
+    await sweep();
+    expect([await balance(sam), await censusOf(sam)]).toEqual([0, QUIET]);
+  });
+
+  it("an invoice one fee names is never recorded on another, nor a second one on a fee that names one", async () => {
+    const [one, other] = [await invoiced(), await joiner()];
+    await approve(other, { invoice: false });
+    const stamp = (feeId: string, id: string) => db.$transaction((tx) => feeInvoice.stampJoiningFeeInvoice(tx, feeId, { id, number: null, url: null, metadata: {} }));
+    expect([await stamp(other, one.invoiceId), await stamp(one.sam, `${PREFIX}second`)]).toEqual(["other", "other"]);
+    expect([(await feeOf(other)).xeroInvoiceId, (await feeOf(one.sam)).xeroInvoiceId]).toEqual([null, one.invoiceId]);
+  });
+
+  it("says what would be refused before anything is made in Xero, and charges nothing", async () => {
+    const sam = await joiner();
+    await approve(sam, { invoice: false });
+    expect(await later.joiningFeeLaterRefusal(sam, 9_000)).toContain("different amount");
+    expect([await later.joiningFeeLaterRefusal(sam, 7_500), await later.joiningFeeLaterRefusal(sam, null), await later.joiningFeeLaterRefusal(await joiner(), 9_000)]).toEqual([null, null, null]);
+    expect(await db.xeroSyncOperation.count({ where: { localId: sam } })).toBe(0);
+  });
+
+  it.each([408, 429, 503])("an invoice Xero answers with %i for every time stops that sweep, and no other after it", async (statusCode) => {
+    const fees = [await invoiced(), await invoiced()];
+    for (const { invoiceId } of fees) pay(invoiceId, 7_500);
+    const balances = () => Promise.all(fees.map(({ sam }) => balance(sam)));
+    transport.failBeforeApply("getInvoice", { statusCode });
+    expect(await sweep()).toMatchObject({ read: 0, failed: 0 });
+    expect(await balances()).toEqual([7_500, 7_500]);
+    // The second sweep's first read is the other's; the one Xero never answers for is not asked about until tomorrow.
+    expect(await sweep()).toMatchObject({ read: 1 });
+    expect((await balances()).sort()).toEqual([0, 7_500]);
+  });
+
+  it("a paid fee is read again after four weeks, behind every fee still owed, so a deletion an earlier release saw is not lost", async () => {
+    const { sam, invoiceId } = await invoiced();
+    const payment = pay(invoiceId, 7_500);
+    await webhook(invoiceId);
+    fake.deletePayment(payment);
+    await sweep();
+    expect(await balance(sam)).toBe(0);
+    await db.memberJoiningFeeCharge.update({ where: { id: sam }, data: { invoiceReadAt: new Date("2026-06-02T00:00:00Z") } });
+    const owed = [];
+    for (let i = 0; i < sweeper.MAX_JOINING_FEE_READS_PER_SWEEP; i++) owed.push(await invoiced());
+    expect(await sweep()).toMatchObject({ read: 5 });
+    expect((await feeOf(sam)).invoiceReadAt).toEqual(new Date("2026-06-02T00:00:00Z"));
+    for (let i = 0; i < 2; i++) await sweep();
+    expect([await balance(sam), await censusOf(sam)]).toEqual([7_500, QUIET]);
+  });
+
   it("records nothing while the club's ledger is paused, and catches up afterwards", async () => {
     const { sam, invoiceId } = await invoiced();
     pay(invoiceId, 7_500);
@@ -494,12 +621,14 @@ const { balance } = fixture;
   });
 
   it("the sweep posts a fee charged while the ledger was paused, then the payment that waited for it", async () => {
-    const { sam, invoiceId } = await invoiced();
     const paused = await joiner();
-    await db.memberJoiningFeeCharge.create({ data: { id: paused, memberId: paused, chargedCents: 7_500, chargedAt: schedule.asOf, source: "APPROVAL", createdByMemberId: officer } });
+    const invoiceId = fake.createInvoice(randomUUID(), (await db.member.findUniqueOrThrow({ where: { id: paused } })).xeroContactId!, 7_500).invoiceID;
+    // Read while nothing was owed in the journal, so its payment found no debt to pay.
+    await db.memberJoiningFeeCharge.create({ data: { id: paused, memberId: paused, chargedCents: 7_500, chargedAt: schedule.asOf, source: "APPROVAL", createdByMemberId: officer, xeroInvoiceId: invoiceId, invoiceReadAt: new Date() } });
+    pay(invoiceId, 7_500);
     expect((await censusOf(paused)).faults).toEqual([["JOINING_FEE_WITHOUT_EVENT", 7_500]]);
     await sweep();
-    expect([await balance(paused), await censusOf(paused), await balance(sam), invoiceId.length > 0]).toEqual([7_500, QUIET, 7_500, true]);
+    expect([await balance(paused), await censusOf(paused)]).toEqual([0, QUIET]);
   });
 
   it("an invoice Xero cannot answer for holds up no other, is asked about again in a day, and no deletion is forgotten", async () => {

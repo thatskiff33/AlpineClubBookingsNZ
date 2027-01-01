@@ -13,8 +13,11 @@ import { receiptsOfCharges, retiredPaymentIds } from "./subscription-receipt-rea
  * live invoice was raised for another amount, by an earlier release; `cents` is the
  * difference. `DELETED_PAYMENT_STANDS`, as for a subscription.
  *
- * INFORMATION. `JOINING_FEE_WITHOUT_ROW`: an earlier release charged it, and its row is
- * made when the app next meets it. `TWO_JOINING_FEES`: a merge left its member with
+ * INFORMATION. `JOINING_FEE_INVOICE_UNNAMED`: its row names no invoice, while its member
+ * has one linked that no fee names, so a payment on it may not be counted: an operation
+ * an earlier release ran twice, or an older invoice a merge brought.
+ * `JOINING_FEE_WITHOUT_ROW`: an earlier release charged it, and its row is
+ * made when the app next meets it; one that only says exempt is not listed. `TWO_JOINING_FEES`: a merge left its member with
  * more than one, each listed. `CASH_HELD`, as for a subscription.
  */
 export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promise<Pick<SubscriptionCensus, "faults" | "information">> {
@@ -28,6 +31,12 @@ export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promis
   const receipts = await receiptsOfCharges(tx, ids);
   const deleted = await retiredPaymentIds(tx, "MemberJoiningFeeCharge", ids);
   const links = await tx.xeroObjectLink.findMany({ where: { localModel: "MemberJoiningFeeCharge", localId: { in: ids }, xeroObjectType: "INVOICE", active: true }, select: { localId: true, xeroObjectId: true, metadata: true } });
+  const named = new Set(fees.map((fee) => fee.xeroInvoiceId));
+  const unnamed = fees.filter((fee) => fee.chargedCents !== null && fee.xeroInvoiceId === null);
+  const loose = (await tx.xeroObjectLink.findMany({
+    where: { localModel: "Member", localId: { in: unnamed.map((fee) => fee.memberId) }, xeroObjectType: "INVOICE", role: "ENTRANCE_FEE_INVOICE", active: true }, select: { localId: true, xeroObjectId: true },
+  })).filter((one) => !named.has(one.xeroObjectId));
+  for (const fee of unnamed) if (loose.some((one) => one.localId === fee.memberId)) information.push(finding("JOINING_FEE_INVOICE_UNNAMED", fee.id, fee.chargedCents!));
   for (const fee of fees) {
     const charged = fee.chargedCents ?? 0;
     const event = posted.get(fee.id);
@@ -42,6 +51,8 @@ export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promis
     if (held > 0) information.push(finding("CASH_HELD", fee.id, held));
     if (charged > 0 && fees.some((other) => other.id !== fee.id && other.memberId === fee.memberId && other.chargedCents !== null)) information.push(finding("TWO_JOINING_FEES", fee.id, charged));
   }
-  for (const missing of await readPostedJoiningFees(tx, await listJoiningFeesWithoutRow(tx))) information.push(finding("JOINING_FEE_WITHOUT_ROW", missing.feeId, missing.chargedCents ?? 0));
+  for (const missing of await readPostedJoiningFees(tx, await listJoiningFeesWithoutRow(tx))) {
+    if (missing.chargedCents !== null) information.push(finding("JOINING_FEE_WITHOUT_ROW", missing.feeId, missing.chargedCents));
+  }
   return { faults, information };
 }

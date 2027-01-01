@@ -27,7 +27,7 @@ import { xeroMemberContactPushBodySchema } from "@/lib/xero-member-contact-reque
 import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import { clubTimeZone } from "@/lib/club-time/server";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
-import { chargeJoiningFeeLater } from "@/lib/joining-fee-later-charge";
+import { chargeJoiningFeeLater, joiningFeeLaterRefusal } from "@/lib/joining-fee-later-charge";
 import { processQueuedXeroOutboxOperations } from "@/lib/xero-operation-outbox";
 import {
   createdContactRecovery,
@@ -140,6 +140,10 @@ export async function POST(
       const suggestedContacts = await findPotentialXeroContactsForMember(id);
       if (suggestedContacts.length > 0) return matchingContactsRefusal(req, suggestedContacts);
     }
+
+    // ALP-1394: before the contact exists, because this screen cannot be used again once it does.
+    const refusal = createEntranceFeeInvoice ? await joiningFeeLaterRefusal(id, parsed.data.entranceFeeInvoiceAmountCents ?? null) : null;
+    if (refusal) return NextResponse.json({ error: `${refusal} No Xero contact was created.` }, { status: 409 });
 
     const xeroContactId = await createXeroContactForMember(id, {
       createdByMemberId: session.user.id,

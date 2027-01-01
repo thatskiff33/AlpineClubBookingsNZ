@@ -48,7 +48,7 @@ export type SubscriptionCensusFault =
   | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO" | "MARK_WITHOUT_RECEIPT_AFTER_REBILL"
   | "CLEARED_WITHOUT_COVER" | "JOINING_FEE_WITHOUT_EVENT" | "JOINING_FEE_AMOUNT_DRIFT" | "JOINING_FEE_INVOICE_DRIFT";
 export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "NOBODY_LEFT_TO_PAY" | "VOIDED_DEBT_STANDS"
-  | "JOINING_FEE_WITHOUT_ROW" | "TWO_JOINING_FEES";
+  | "JOINING_FEE_WITHOUT_ROW" | "JOINING_FEE_INVOICE_UNNAMED" | "TWO_JOINING_FEES";
 export interface SubscriptionCensusFinding<Kind extends string> { kind: Kind; chargeId: string; seasonYear: number | null; cents: number }
 export interface SubscriptionCensus {
   charges: number;

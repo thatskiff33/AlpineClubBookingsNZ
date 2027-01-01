@@ -14,6 +14,7 @@ import {
 } from "xero-node";
 import type { Prisma } from "@prisma/client";
 import { INVOICE_ALREADY_LINKED_REASON, joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { JOINING_FEE_RECORDED_EXEMPT_MESSAGE } from "@/lib/joining-fee";
 import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
@@ -273,7 +274,7 @@ export async function createXeroEntranceFeeInvoice(
         status: "SUCCEEDED",
         responsePayload: {
           skipped: true,
-          reason: ENTRANCE_FEE_EXEMPT_MESSAGE,
+          reason: entranceFee.exempt || exemptByCurrentTier ? ENTRANCE_FEE_EXEMPT_MESSAGE : JOINING_FEE_RECORDED_EXEMPT_MESSAGE,
           category,
         },
       });

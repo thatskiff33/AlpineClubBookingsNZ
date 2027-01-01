@@ -165,6 +165,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
     importOnly: true,
   },
+  // ALP-1394: a joining fee's row, and what an earlier release charged without one.
+  "src/lib/joining-fee-invoice.ts": {
+    reason: "a fee with no row gets its amount and day from its R19 (`readPostedJoiningFees`, read-only); it locks the row and resolves the context through the doors, and payments post through subscription-xero-receipts.ts",
+    importOnly: false,
+  },
+  "src/lib/member-merge-joining-fee.ts": {
+    reason: "a merge counts both members' charged fees, by R19 where there is no row (read-only), and locks their rows through the doors",
+    importOnly: false,
+  },
   "src/lib/member-money-back-post-dates.ts": {
     reason: "#4521 (M9 part 2a): which of a booking's old ledger lines the journal already holds, through the boundary (read-only)",
     importOnly: false,
@@ -270,7 +279,8 @@ const DOORS: Record<string, string> = {
   "src/lib/subscription-journal-postings.ts": "R18 with a re-bill's replacement, and R08 with its reversal, for the billing confirm and a payment marked by hand",
   "src/lib/membership-subscription-billing.ts": "ZERO for a member the billing run exempts; its charges post through subscription-journal-postings.ts",
   "src/lib/joining-fee-charge.ts": "R19: the joining fee an approval charges, or ZERO for an exempt member",
-  "src/lib/subscription-xero-receipts.ts": "R07: a Xero payment on a subscription charge's invoice, and its reversal once Xero deletes it",
+  "src/lib/subscription-xero-receipts.ts": "R07: a Xero payment on a subscription charge's or joining fee's invoice, and its reversal once Xero deletes it",
+  "src/lib/xero-inbound/joining-fee-sweep.ts": "R19 (ALP-1394): a joining fee charged while the club's journal was paused, posted from its own row",
   "src/lib/subscription-void-cover-settle.ts": "ALP-1396: a voided charge another invoice covers, taken out of the books, and brought back once that cover goes",
   "src/lib/membership-subscription-charge-close.ts": "a charge closed as already paid: its collections let go and R18 reversed exactly",
   "src/lib/membership-cancellation-journal.ts": "R20: what a cancellation lets off, by its Xero credit note or, for an app-only bill, by the approval",
@@ -358,6 +368,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/membership-cancellation-admin.ts",
   "src/lib/nomination.ts",
   "src/lib/subscription-other-live-invoice.ts",
+  // ALP-1394: an officer's later joining fee resolves the journal before its transaction; `joining-fee-charge.ts` posts it.
+  "src/lib/joining-fee-later-charge.ts",
   "src/lib/subscription-age-up-billing.ts",
   // #4517 (M5b): the one-off heal of a cancelled booking's unreversed applied credit resolves the journal before each restore.
   "src/lib/orphaned-applied-credit-backfill.ts",
@@ -370,7 +382,7 @@ const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
 /** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), M5b's and M5c's credit doors (#4517), M6b's superseded group payment (#4518), and M7's subscription doors (#4519). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|postHandMadeSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer|postSubscriptionCharge|postSubscriptionExemption|postJoiningFee|postSubscriptionManualReceipt|reverseSubscriptionManualReceipt|postSubscriptionXeroReceipt|reverseSubscriptionXeroReceipt|closeSubscriptionCharge|clearCoveredVoidedCharge|restoreClearedVoidedCharge|waiveSubscriptionCharge)\b/;
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|postHandMadeSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer|postSubscriptionCharge|postSubscriptionExemption|postJoiningFee|postJoiningFeeXeroReceipt|reverseJoiningFeeXeroReceipt|reverseJoiningFeeXeroReceiptsOfVoid|postSubscriptionManualReceipt|reverseSubscriptionManualReceipt|postSubscriptionXeroReceipt|reverseSubscriptionXeroReceipt|closeSubscriptionCharge|clearCoveredVoidedCharge|restoreClearedVoidedCharge|waiveSubscriptionCharge)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's

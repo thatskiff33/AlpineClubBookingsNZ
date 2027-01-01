@@ -15,6 +15,11 @@ export const MAX_JOINING_FEE_READS_PER_SWEEP = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** An unpaid fee's invoice is read again once its last whole read is this old. */
 export const JOINING_FEE_REREAD_AFTER_MS = 7 * DAY_MS;
+/**
+ * A paid fee's is too, after this long and only with reads to spare: a payment deleted
+ * while an earlier release ran had its event used up, and nothing else asks again.
+ */
+export const JOINING_FEE_PAID_REREAD_AFTER_MS = 28 * DAY_MS;
 const PAGE = 200;
 
 export interface JoiningFeeSweepOutcome { repaired: number; read: number; failed: number; skipped?: true }
@@ -52,10 +57,13 @@ export async function sweepJoiningFeeInvoices(options?: { yearEndMonth?: number;
       await reconcileXeroInvoice(invoiceId, format, { skipSubscriptionRefresh: true, yearEndMonth: options?.yearEndMonth, read: DEFERRABLE_XERO_READ });
       outcome.read++;
     } catch (error) {
-      if (deferrableXeroFailure(error)) break;
-      outcome.failed++;
+      const deferred = deferrableXeroFailure(error);
+      // Xero was never asked: its daily limit or outage cooldown says nothing of this invoice.
+      if (deferred && !deferred.called) break;
       // Behind the others, and asked again in a day while the fee is owed: an invoice Xero cannot answer for holds up none.
       await prisma.memberJoiningFeeCharge.updateMany({ where: { xeroInvoiceId: invoiceId }, data: { invoiceReadAt: new Date(Date.now() - JOINING_FEE_REREAD_AFTER_MS + DAY_MS) } });
+      if (deferred) break;
+      outcome.failed++;
       logger.warn({ err: error, invoiceId }, "A joining fee invoice could not be read again");
     }
   }
@@ -86,18 +94,23 @@ async function membersToRepair(): Promise<string[]> {
   return [...new Set([...unrowed.map((member) => member.id), ...linked.map((link) => link.localId)])].sort();
 }
 
-/** Never read whole; still counting a payment found deleted; or still owed and last read a week ago. Oldest first. */
+/** Never read whole; still counting a payment found deleted; or still owed and last read a week ago. Then, with reads to spare, paid and last read four weeks ago. Oldest first. */
 async function invoicesToRead(): Promise<string[]> {
-  const found: string[] = [];
+  const due: string[] = [];
+  const paid: string[] = [];
   const stale = new Date(Date.now() - JOINING_FEE_REREAD_AFTER_MS);
-  for (let skip = 0; found.length < MAX_JOINING_FEE_READS_PER_SWEEP; skip += PAGE) {
+  const paidStale = new Date(Date.now() - JOINING_FEE_PAID_REREAD_AFTER_MS);
+  for (let skip = 0; due.length < MAX_JOINING_FEE_READS_PER_SWEEP; skip += PAGE) {
     const fees = await prisma.memberJoiningFeeCharge.findMany({
       where: { xeroInvoiceId: { not: null } }, orderBy: [{ invoiceReadAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], skip, take: PAGE,
       select: { id: true, chargedCents: true, xeroInvoiceId: true, invoiceReadAt: true },
     });
     if (fees.length === 0) break;
     const { unpaid, holdingDeleted } = await readJoiningFeesToCheck(prisma, new Map(fees.map((fee) => [fee.id, fee.chargedCents!])));
-    found.push(...fees.filter((fee) => fee.invoiceReadAt === null || holdingDeleted.has(fee.id) || (fee.invoiceReadAt <= stale && unpaid.has(fee.id))).map((fee) => fee.xeroInvoiceId!));
+    for (const fee of fees) {
+      if (fee.invoiceReadAt === null || holdingDeleted.has(fee.id) || (fee.invoiceReadAt <= stale && unpaid.has(fee.id))) due.push(fee.xeroInvoiceId!);
+      else if (fee.invoiceReadAt <= paidStale) paid.push(fee.xeroInvoiceId!);
+    }
   }
-  return found.slice(0, MAX_JOINING_FEE_READS_PER_SWEEP);
+  return [...due, ...paid].slice(0, MAX_JOINING_FEE_READS_PER_SWEEP);
 }
