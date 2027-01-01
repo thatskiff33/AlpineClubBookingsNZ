@@ -13,6 +13,7 @@ import { useAgeTierOptions } from "@/lib/use-age-tier-options";
 import { useClubTime } from "@/components/club-time-provider";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NoAdultDatesBox } from "@/components/group-booking/no-adult-dates";
 import { LodgeNotSetUpNotice } from "@/components/lodge-not-set-up-notice";
 import { isLodgeSetUpForBookings } from "@/lib/lodge-booking-readiness";
 
@@ -84,6 +85,8 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
   );
   const [showPricing, setShowPricing] = useState<boolean | null>(null);
   const [indicativePriceCents, setIndicativePriceCents] = useState<number | null>(null);
+  // The nights a child has no adult (`INV-HOST-061`): shown, never a reason to stop.
+  const [uncoveredNights, setUncoveredNights] = useState<string[]>([]);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -131,10 +134,12 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
   // directly would re-arm the debounce timer on unrelated re-renders.
   const validGuestsJson = JSON.stringify(validGuests);
 
-  const fetchQuote = useCallback(async () => {
+  // Asked with prices hidden too, for the nights. `isCurrent` turns false once the
+  // form has changed, so a late reply about an earlier party is dropped.
+  const fetchQuote = useCallback(async (isCurrent: () => boolean) => {
     const quoteGuests = JSON.parse(validGuestsJson) as RequestGuest[];
     if (
-      !showPricing ||
+      showPricing === null ||
       !datesValid ||
       quoteGuests.length === 0 ||
       (lodgeChoiceRequired && !lodgeId)
@@ -155,21 +160,26 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setIndicativePriceCents(data.indicativePriceCents ?? null);
-      } else {
-        setIndicativePriceCents(null);
-      }
+      if (!isCurrent()) return;
+      setIndicativePriceCents(res.ok ? (data.indicativePriceCents ?? null) : null);
+      setUncoveredNights(res.ok && Array.isArray(data.uncoveredNights) ? data.uncoveredNights : []);
     } catch {
-      setIndicativePriceCents(null);
+      if (isCurrent()) setIndicativePriceCents(null);
     } finally {
-      setQuoteLoading(false);
+      if (isCurrent()) setQuoteLoading(false);
     }
   }, [showPricing, datesValid, checkIn, checkOut, lodgeChoiceRequired, lodgeId, validGuestsJson]);
 
   useEffect(() => {
-    const timer = setTimeout(fetchQuote, 400);
-    return () => clearTimeout(timer);
+    let current = true;
+    const timer = setTimeout(() => void fetchQuote(() => current), 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      // These were about the party before this change.
+      setUncoveredNights([]);
+      setQuoteLoading(false);
+    };
   }, [fetchQuote]);
 
   function updateGuest(index: number, field: keyof RequestGuest, value: string) {
@@ -483,6 +493,12 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
               placeholder="Anything else we should know about your stay?"
             />
           </div>
+
+          {uncoveredNights.length > 0 ? (
+            <NoAdultDatesBox nights={uncoveredNights} role="status">
+              <p>You can still send this request. The club will look at it before approving.</p>
+            </NoAdultDatesBox>
+          ) : null}
 
           <LodgeNotSetUpNotice show={lodgeNotSetUp} />
           <Button type="submit" disabled={submitting || lodgeNotSetUp} className="w-full sm:w-auto">
