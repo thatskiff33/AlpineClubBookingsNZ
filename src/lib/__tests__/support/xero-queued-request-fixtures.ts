@@ -58,18 +58,13 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
   const invoicePayments = await import("@/lib/xero-invoice-payments");
   // An edit's credit note reads its invoice's amount due before creating anything (#3993).
   const invoices = new Map<string, Record<string, unknown>>();
-  /** A payment is then on the invoice it names, as in Xero: an officer's Retry reads it back before it links it (ALP-1312). */
+  /** A payment is then on the invoice it names, as in Xero: an officer's Retry reads it back before it links it (ALP-1312). `amountDue` stays whole: suites queue a change's note on a paid invoice. */
   const recordPayment = (operation: SentPayment["operation"], { amount = 0, reference, invoice }: PaymentBody = {}) => {
     const paymentID = `${prefix}xero-payment-${++documents}`;
     const cents = Math.round(amount * 100);
     paid.push({ operation, cents, paymentID });
     const paidInvoice = invoices.get(invoice?.invoiceID ?? "");
-    if (paidInvoice) {
-      paidInvoice.payments = [...((paidInvoice.payments as unknown[] | undefined) ?? []), { paymentID, amount, reference, status: "AUTHORISED" }];
-      const paidCents = Math.round(Number(paidInvoice.amountPaid) * 100) + cents;
-      paidInvoice.amountPaid = paidCents / 100;
-      paidInvoice.amountDue = (Math.round(Number(paidInvoice.total) * 100) - paidCents) / 100;
-    }
+    if (paidInvoice) paidInvoice.payments = [...((paidInvoice.payments as unknown[] | undefined) ?? []), { paymentID, amount, reference, status: "AUTHORISED" }];
     return { body: { payments: [{ paymentID }] } };
   };
   const handlers: Record<string, (...args: never[]) => unknown> = {
