@@ -115,8 +115,8 @@ async function includeDeletedAppliedCreditAllocationTargets(
 }
 
 /**
- * #5714 (`INV-ADDPAY-021`): one floor alert per payment per recount. Its main, retry and spill passes record each decision,
- * and each payment's LAST decision's alerts are sent once at the end (`sendLastDecisionFloorAlerts`), returned or thrown.
+ * #5714 (`INV-ADDPAY-021`): one floor alert per payment per recount. Its main, retry and spill passes record each decision, and only each payment's LAST
+ * decision's floor alerts, but every decision's paid-status alert (#5779), are sent at the end (`sendLastDecisionFloorAlerts`), returned or thrown.
  */
 export async function repairRefundedPaymentBusinessState(input: RefundedPaymentRepairInput): Promise<RefundedPaymentBusinessStateRepairResult> {
   const decidedFloorAlerts: DecidedFloorAlerts[] = [];
