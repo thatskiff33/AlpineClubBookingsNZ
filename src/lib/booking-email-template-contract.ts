@@ -41,6 +41,7 @@ export const BOOKING_URL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "waitlist-confirmation",
   "waitlist-offer",
   "waitlist-offer-expired",
+  "waitlist-offer-blocked",
   // #2649: the restored-place sibling of the expiry notice. Booking-scoped and
   // registered like the other three, so the classification is mechanical and the
   // canonical authorized detail link replaces the legacy {{BASE_URL}}/bookings

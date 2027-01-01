@@ -276,6 +276,7 @@ import {
 } from "@/lib/email-templates/refunds";
 import {
   waitlistConfirmationTemplate,
+  waitlistOfferBlockedTemplate,
   waitlistOfferExpiredTemplate,
   waitlistOfferTemplate,
   waitlistPlaceRestoredTemplate,
@@ -1149,6 +1150,8 @@ const GENERATED_CASES: EmailRenderCase[] = [
     waitlistOfferTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104, new Date("2026-03-06T00:00:00.000Z"), "bookingId-6", 107, CLUB_FORMAT_TEST, null, null, "nightsPassedNote-10 <b>") },
   { id: "waitlistOfferExpiredTemplate:minimal", fn: "waitlistOfferExpiredTemplate", render: () =>
     waitlistOfferExpiredTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104) },
+  { id: "waitlistOfferBlockedTemplate:minimal", fn: "waitlistOfferBlockedTemplate", render: () =>
+    waitlistOfferBlockedTemplate({ firstName: "firstName-1", lodgeName: "lodgeName-2 <b>", lodgeRefusalNote: "lodgeRefusalNote-3 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z") }) },
   { id: "waitlistPlaceRestoredTemplate:minimal", fn: "waitlistPlaceRestoredTemplate", render: () =>
     waitlistPlaceRestoredTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104) },
   { id: "adminWaitlistOfferTemplate:minimal", fn: "adminWaitlistOfferTemplate", render: () =>

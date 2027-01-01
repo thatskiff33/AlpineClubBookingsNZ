@@ -271,6 +271,7 @@ kinds stay as they were either way:
 | `PromoCodeAssignment` | Member promotion entitlement, guest targets and applied discounts | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `ChoreAssignment` | Guest chore assignments, completion and guest access | Stay operations; tokens expire at expiresAt | Keep assignment history; tokens invalid after expiry |
 | `BookingWaitlistAlternateLodge` | Booking-linked alternative-lodge preference | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `WaitlistRefusalReceipt` | Which lodge and rule a waiting booking has been, or is owed, one email about; never whose subscription is unpaid | Kept with the booking, so the email is not repeated; goes with the booking or the lodge, or when its email ended unsent because it was out of date or withheld | Keep |
 | `HostingCoverageIncident` | Host, guest / officer evidence and safety reevaluation | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `HostingCoverageReevaluation` | Host, guest / officer evidence and safety reevaluation | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `IntegrationCredential` | Encrypted integration secrets and updating user | While integration / credential is configured | Keep current credential; replace / remove through integration administration |
