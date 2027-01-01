@@ -10,9 +10,17 @@ const db = vi.hoisted(() => ({
   booking: { findMany: vi.fn() },
   waitlistMinimumStayPolicy: { findMany: vi.fn() },
   minimumStayPolicy: { findMany: vi.fn() },
+  // Only the paid-up cases below reach these four.
+  member: { findMany: vi.fn() },
+  memberSubscription: { findMany: vi.fn() },
+  seasonalMembershipAssignment: { findMany: vi.fn() },
+  membershipType: { findMany: vi.fn() },
+  membershipLockoutSettings: { findUnique: vi.fn() },
+  ageTierSetting: { findMany: vi.fn() },
 }));
+const club = vi.hoisted(() => ({ mode: "NO_BLOCK" }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
-vi.mock("@/lib/member-subscription-eligibility", () => ({ peekSubscriptionLockoutMode: async () => "NO_BLOCK" }));
+vi.mock("@/lib/member-subscription-eligibility", () => ({ peekSubscriptionLockoutMode: async () => club.mode }));
 vi.mock("@/lib/financial-year-server", () => ({ clubFinancialYearEndMonth: async () => 3 }));
 const guestPolicy = vi.hoisted(() => ({ approvalRequired: true, membersCanAnswer: true }));
 vi.mock("@/lib/member-guest-add-policy", () => ({ loadMemberGuestReplacementPolicy: async () => guestPolicy }));
@@ -41,6 +49,13 @@ function waitingAt(lodge: typeof A, alternates: (typeof A)[] = [], promoRedempti
     { id: "sam", lodge, waitlistAlternateLodges: alternates.map((other) => ({ lodge: other })), promoRedemptions },
   ]);
 }
+/** Everyone on the members table, with the season's paid rows for those named. */
+function paidUp(...memberIds: string[]) {
+  club.mode = "NON_MEMBER_PRICING";
+  db.member.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
+    where.id.in.map((id) => ({ id, role: "USER", ageTier: "ADULT", dateOfBirth: day("1980-01-01"), active: true, cancelledAt: null, archivedAt: null })));
+  db.memberSubscription.findMany.mockResolvedValue(memberIds.map((memberId) => ({ memberId, status: "PAID", chargeCoverage: [], ageUpAdjustments: [] })));
+}
 function threeNightsAt(...lodgeIds: string[]) {
   db.minimumStayPolicy.findMany.mockResolvedValue(lodgeIds.map((lodgeId) => ({
     id: `rule-${lodgeId}`, name: "Three nights", lodgeId, active: true, version: 1, minimumNights: 3,
@@ -53,7 +68,9 @@ const notes = async (change?: Partial<WaitlistOfferBlockEntry>, today = TODAY) =
 describe("waitlistOfferBlocked", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    db.waitlistMinimumStayPolicy.findMany.mockResolvedValue([]);
+    club.mode = "NO_BLOCK";
+    for (const model of Object.values(db)) if ("findMany" in model) model.findMany.mockResolvedValue([]);
+    db.membershipLockoutSettings.findUnique.mockResolvedValue(null);
     threeNightsAt("b");
     waitingAt(A, [B, C]);
   });
@@ -105,6 +122,39 @@ describe("waitlistOfferBlocked", () => {
     expect(await notes(three, day("2026-09-02"))).toBeUndefined();
     db.waitlistMinimumStayPolicy.findMany.mockResolvedValue([{ scopeKey: "b", basis: "NIGHTS_LEFT" }]);
     expect((await notes(three, day("2026-09-02")))?.reasons).toEqual([expect.stringMatching(/^Lodge B:/)]);
+  });
+
+  it("says an invited member does not count yet, only at the lodge that would ask them again", async () => {
+    threeNightsAt();
+    waitingAt(A, [B]);
+    paidUp("member-pat");
+    const withPat = { guests: [...entry().guests, { ...entry().guests[0]!, memberId: "member-pat", consentStatus: "CONFIRMED" as const }] };
+    expect(await notes(withPat)).toEqual({
+      reasons: ["Lodge B: this booking needs a paid-up adult member staying with the party. An invited member does not count until they agree to stay at this lodge."],
+      otherLodgeOpen: true,
+    });
+    expect((await notes())?.reasons).toEqual([
+      "Lodge A: this booking needs a paid-up adult member staying with the party.",
+      "Lodge B: this booking needs a paid-up adult member staying with the party.",
+    ]);
+  });
+
+  it("reads who is paid up once for the page, however many entries and lodges it judges", async () => {
+    threeNightsAt();
+    paidUp();
+    const readsFor = async (ids: string[], alternates: (typeof A)[]) => {
+      vi.clearAllMocks();
+      db.booking.findMany.mockResolvedValue(ids.map((id) => (
+        { id, lodge: A, waitlistAlternateLodges: alternates.map((lodge) => ({ lodge })), promoRedemptions: [] })));
+      const blocks = await waitlistOfferBlocked(ids.map((id) => entry({ id, memberId: `member-${id}` })), TODAY);
+      expect([...blocks.values()].map(({ reasons }) => reasons.length)).toEqual(ids.map(() => 1 + alternates.length));
+      return Object.entries(db).map(([model, methods]) => [model, ...Object.values(methods).map((method) => method.mock.calls.length)]);
+    };
+    await readsFor(["sam"], []); // The age tiers' own five-minute cache may fill here.
+    const one = await readsFor(["sam"], []);
+    expect(await readsFor(["sam", "pat", "gus"], [B, C])).toEqual(one);
+    expect(db.memberSubscription.findMany).toHaveBeenCalledTimes(1);
+    expect(db.minimumStayPolicy.findMany).toHaveBeenCalledTimes(1);
   });
 
   it("reads each club setting once however many entries are waiting, and nothing when none is", async () => {

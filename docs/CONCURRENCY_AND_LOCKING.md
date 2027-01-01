@@ -2290,8 +2290,8 @@ caller already inside `prisma.$transaction` MUST pass its own `tx`.** Three
 callers are in that position — `modifyBookingBatch`
 (`booking-batch-modification-service.ts`), `modifyBookingDates`
 (`booking-date-modification-service.ts`) and the waitlist offer pass
-(`waitlistStayRefusal`, `waitlist-stay-refusal.ts`, for a stay with beds free,
-except an officer-made one at its own lodge, `INV-CAP-046`) — and all run the check while holding
+(`waitlistRuleReads`, `waitlist-stay-refusal.ts`, once for the whole pass and
+before any bed check, `INV-CAP-046`) — and all run the check while holding
 `pg_advisory_xact_lock(1)` **and** the per-lodge capacity lock. Reading through
 the module client there checks out a **second pool connection underneath both
 locks**, which is the pool-starvation shape the ordering rule at the top of

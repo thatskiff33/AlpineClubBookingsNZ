@@ -2510,6 +2510,7 @@ export function useBookingWizard() {
     cancellationSchedule,
     waitlistAlternateLodgeIds: alternateLodgeRules.selectableIds,
     waitlistAlternateTooShortReasons: alternateLodgeRules.tooShortReasons,
+    waitlistAlternateTakenOffIds: alternateLodgeRules.takenOffIds,
     setWaitlistAlternateLodgeIds,
     // #4950 — work brought back from this tab, and the way to throw it away.
     bringingBackWork: workPersistence.bringingBack,

@@ -128,6 +128,8 @@ export async function quoteWaitlistEntryAtLodge(
   lodgeId: string,
   /** Resolved by the caller before opening the capacity transaction. */
   yearEndMonth: number,
+  /** What the offer pass read before its transaction, so pricing needs no second connection. */
+  resolved: Pick<Parameters<typeof priceBookingGuestsWithMembershipTypePolicy>[1], "subscriptionLockoutMode" | "readAgeTierSettings"> = {},
 ): Promise<CrossLodgeQuote> {
   if (!canOfferAtAnotherLodge(entry)) {
     return { offerable: false, reason: "promo" };
@@ -168,6 +170,7 @@ export async function quoteWaitlistEntryAtLodge(
       seasons: toSeasonRateData(seasons),
       seasonYear: seasonYearOfStoredDate(entry.checkIn, yearEndMonth), yearEndMonth,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
+      ...resolved,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended offer sweep
       // that DISCARDS the refusal entirely (see the catch below), so there is
       // nothing to collapse and no reason to spend a family-boundary read

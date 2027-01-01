@@ -1864,15 +1864,16 @@ capacity or double-booking violation.
   both accepts ask one function, `waitlistStayRefusal`, about the lodge offered.
 - **A refused entry is skipped, not changed.** The pass tries the next person.
   The entry keeps its `createdAt` (`INV-CAP-041`) and its other lodges, and is
-  considered again on every later pass.
+  considered again on every later pass. Rules, age tiers and who is paid up are
+  read once for a pass, not for each person (`waitlistRuleReads`).
 - **The accept asks afresh**, outside its transaction, because a rule can change
   while an offer is open. A refusal returns the entry to `WAITLISTED`, place
   kept, and starts no pass.
 - **The minimum stay** counts the nights `INV-CAP-044` says. It is waived only
-  for an entry somebody else made for the owner (`createdById`), and only at the
-  lodge they booked: the officer may have allowed a short stay there, and said
-  nothing about other lodges. If that person's record is deleted, the link goes
-  and the minimum applies.
+  for an entry whose `createdById` is set, and only at its own lodge. Joining sets
+  it when an officer books for a member: they may have allowed a short stay there,
+  and said nothing about other lodges. Nothing compares it with the owner, so it
+  survives a merge of the two records. Deleting that record clears it.
 - **The paid-up-adult rule is never waived** (`INV-LOCKOUT-015`,
   `INV-LOCKOUT-024`). At another lodge it is judged on the consent the new booking
   will hold (`INV-GUEST-021`).

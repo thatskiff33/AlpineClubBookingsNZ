@@ -3993,7 +3993,7 @@ A lodge's minimum stay and paid-up-adult rules decide before and after an offer
 (`INV-CAP-046`):
 
 ```text
-WAITLISTED, beds free but a rule refuses the stay -> unchanged, next candidate tried
+WAITLISTED, a rule refuses the stay, beds free or not -> unchanged, next candidate tried
 WAITLIST_OFFERED, rule changed since the offer, accept -> WAITLISTED, place kept, no new pass
 ```
 

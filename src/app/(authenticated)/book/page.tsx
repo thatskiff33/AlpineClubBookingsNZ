@@ -157,6 +157,7 @@ export default function BookPage() {
     cancellationSchedule,
     waitlistAlternateLodgeIds,
     waitlistAlternateTooShortReasons,
+    waitlistAlternateTakenOffIds,
     setWaitlistAlternateLodgeIds,
     bringingBackWork,
     restoredWorkNotice,
@@ -183,6 +184,7 @@ export default function BookPage() {
       waitlistAlternateLodgeIds={waitlistAlternateLodgeIds}
       setWaitlistAlternateLodgeIds={setWaitlistAlternateLodgeIds}
       tooShortReasons={waitlistAlternateTooShortReasons}
+      takenOffIds={waitlistAlternateTakenOffIds}
       disabled={joiningWaitlist}
     />
   );

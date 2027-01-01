@@ -30,6 +30,7 @@ export function WaitlistAlternateLodges({
   waitlistAlternateLodgeIds,
   setWaitlistAlternateLodgeIds,
   tooShortReasons,
+  takenOffIds,
   disabled,
 }: {
   lodges: LodgeOption[];
@@ -40,6 +41,8 @@ export function WaitlistAlternateLodges({
   ) => void;
   /** The server's reason for each lodge the stay is too short for (`INV-CAP-046`). */
   tooShortReasons: Record<string, string>;
+  /** Lodges whose tick the check took off: the box may have had the focus, so it is said aloud. */
+  takenOffIds: string[];
   disabled: boolean;
 }) {
   const alternates = lodges.filter((lodge) => lodge.id !== lodgeId);
@@ -84,6 +87,13 @@ export function WaitlistAlternateLodges({
           </div>
         );
       })}
+      <div aria-live="polite" className="sr-only">
+        {alternates.filter((lodge) => takenOffIds.includes(lodge.id)).map((lodge) => (
+          <p key={lodge.id}>
+            {lodge.name} was taken off your waitlist choices. Your stay is too short for this lodge. {tooShortReasons[lodge.id]}
+          </p>
+        ))}
+      </div>
       <p className="text-xs text-cat1-11">
         Prices can differ between lodges. If a spot opens at one of these,
         we&apos;ll email you that lodge&apos;s price for your stay &mdash;

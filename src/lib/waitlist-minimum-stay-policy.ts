@@ -75,15 +75,3 @@ export function waitlistMinimumStayPolicyWhere(
     },
   };
 }
-
-/** The answer in force at one lodge, on the caller's own connection. */
-export async function readWaitlistMinimumStayBasis(
-  db: Pick<Prisma.TransactionClient, "waitlistMinimumStayPolicy">,
-  lodgeId: string,
-): Promise<WaitlistMinimumStayBasis> {
-  const rows = await db.waitlistMinimumStayPolicy.findMany({
-    where: waitlistMinimumStayPolicyWhere(lodgeId),
-    select: { scopeKey: true, basis: true },
-  });
-  return resolveWaitlistMinimumStayBasis(rows, lodgeId).basis;
-}

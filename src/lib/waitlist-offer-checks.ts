@@ -15,7 +15,6 @@ import logger from "@/lib/logger";
 import type { MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 import { formatCents } from "@/lib/utils";
 import { WAITLIST_OFFER_NIGHTS_CHANGED_CODE } from "@/lib/waitlist-confirm-recovery-contract";
-import { readWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
 import { offerEmailLookupStart } from "@/lib/waitlist-offer-email-state";
 import {
   WAITLIST_OFFER_DATES_CHANGED,
@@ -62,20 +61,6 @@ export async function waitlistRemovedGuestCount(
     const { removedGuests } = (metadata ?? {}) as ReturnType<typeof removedGuestsAuditField>;
     return count + (removedGuests?.length ?? 0);
   }, 0);
-}
-
-/**
- * Which nights the minimum stay counts at each lodge one offer pass considers:
- * the answer to stamp on the offer. Each lodge's setting is read once, on the
- * pass's own connection. Whether the stay is long enough is `waitlistStayRefusal`'s.
- */
-export function minimumStayForOfferPass(tx: Prisma.TransactionClient) {
-  const settings = new Map<string, WaitlistMinimumStayBasis>();
-  return async (lodgeId: string): Promise<WaitlistMinimumStayBasis> => {
-    const basis = settings.get(lodgeId) ?? (await readWaitlistMinimumStayBasis(tx, lodgeId));
-    settings.set(lodgeId, basis);
-    return basis;
-  };
 }
 
 /** The member's sentence when the nights left, not a changed rule, are too few. */

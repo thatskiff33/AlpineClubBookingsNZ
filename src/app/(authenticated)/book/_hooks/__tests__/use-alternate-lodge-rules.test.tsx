@@ -59,6 +59,18 @@ it("takes a restored tick off the lodge the stay is too short for, and keeps the
   expect(result.current.selectableIds).toEqual(["c"]);
 });
 
+it("names a lodge as taken off only when it was ticked, and only for those dates", async () => {
+  const asked = stubRules();
+  const { result, rerender } = mount(["b"]);
+  await asked[0]!.answer({ valid: false, message: TOO_SHORT });
+  await asked[1]!.answer({ valid: false, message: TOO_SHORT });
+  expect(result.current.takenOffIds).toEqual(["b"]);
+  rerender({ ...START, checkOut: "2026-09-04" });
+  expect(result.current.takenOffIds).toEqual([]);
+  await asked[2]!.answer({ valid: false, message: TOO_SHORT });
+  expect(result.current.takenOffIds).toEqual([]);
+});
+
 it("asks again for new dates, and ignores the answer for the old ones", async () => {
   const asked = stubRules();
   const { result, rerender } = mount(["b"]);

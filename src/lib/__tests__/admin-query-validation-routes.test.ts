@@ -3,9 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("@/lib/waitlist-offer-blocked", () => ({ waitlistOfferBlocked: async () => new Map() }));
-
 const mocks = vi.hoisted(() => ({
+  waitlistOfferBlocked: vi.fn(async () => new Map<string, unknown>()),
   readSupersededCaptureHeldBack: vi.fn().mockResolvedValue({ byTransaction: new Map(), totalCents: 0 }),
   auth: vi.fn(),
   requireActiveSessionUser: vi.fn(),
@@ -93,6 +92,7 @@ vi.mock("@/lib/member-application-fields", () => ({
   parseApplicationFamilyMembers: mocks.parseApplicationFamilyMembers,
 }));
 
+vi.mock("@/lib/waitlist-offer-blocked", () => ({ waitlistOfferBlocked: mocks.waitlistOfferBlocked }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn() },
 }));
@@ -351,6 +351,17 @@ describe("admin query validation and pagination", () => {
           skip: 0,
         })
       );
+    });
+
+    it("gives each entry its own notes, and null where nothing is in the way (INV-CAP-046)", async () => {
+      const block = { reasons: ["Lodge B: this stay is too short."], otherLodgeOpen: true };
+      mocks.bookingFindMany.mockResolvedValue([waitlistBooking("booking-1"), waitlistBooking("booking-2")]);
+      mocks.bookingCount.mockResolvedValue(2);
+      mocks.waitlistOfferBlocked.mockResolvedValueOnce(new Map([["booking-2", block]]));
+
+      const body = await (await getWaitlist(request("/api/admin/waitlist"))).json();
+
+      expect(body.entries.map((entry: { offerBlock: unknown }) => entry.offerBlock)).toEqual([null, block]);
     });
 
     it("returns expected data for valid params", async () => {

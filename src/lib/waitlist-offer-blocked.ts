@@ -5,10 +5,9 @@ import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy"
 import { losesAgreementAtAnotherLodge, needsFreshAgreement } from "@/lib/member-guest-consent-replace";
 import { peekSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { prisma } from "@/lib/prisma";
-import { resolveWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
-import { waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
+import { waitlistRuleReads, waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 
 export type WaitlistOfferBlockEntry = Pick<
   Booking,
@@ -49,7 +48,7 @@ export async function waitlistOfferBlocked(
   if (waiting.size === 0) return blocks;
 
   const lodge = { select: { id: true, name: true, active: true } } as const;
-  const [targets, basisRows, activePolicies, mode, yearEndMonth, memberGuestPolicy] = await Promise.all([
+  const [targets, mode, yearEndMonth, memberGuestPolicy] = await Promise.all([
     prisma.booking.findMany({
       where: { id: { in: [...waiting.keys()] }, status: "WAITLISTED" },
       select: {
@@ -59,13 +58,16 @@ export async function waitlistOfferBlocked(
         promoRedemptions: { select: { id: true } },
       },
     }),
-    prisma.waitlistMinimumStayPolicy.findMany({ select: { scopeKey: true, basis: true } }),
-    prisma.minimumStayPolicy.findMany({ where: { active: true } }),
     peekSubscriptionLockoutMode(),
     clubFinancialYearEndMonth(),
     loadMemberGuestReplacementPolicy(),
   ]);
 
+  const reads = waitlistRuleReads(
+    prisma,
+    [...waiting.values()].map((entry) => ({ ownerMemberId: bookingOwner(entry).memberId, guests: entry.guests })),
+    { yearEndMonth },
+  );
   for (const target of targets) {
     const entry = waiting.get(target.id);
     const stay = entry && waitlistStayLeft(entry, today);
@@ -86,8 +88,8 @@ export async function waitlistOfferBlocked(
         mode,
         yearEndMonth,
         memberGuestPolicy,
-        basis: resolveWaitlistMinimumStayBasis(basisRows, choice.id).basis,
-        activePolicies,
+        basis: await reads.basisAt(choice.id),
+        reads,
       });
       if (decision.kind === "OK") {
         otherLodgeOpen = true;

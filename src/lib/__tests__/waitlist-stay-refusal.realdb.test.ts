@@ -261,6 +261,43 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
     });
     return (await waitlistOfferBlocked([entry], day("2026-07-01"))).get(id);
   }
+  async function subscriptions(byMember: Record<string, "PAID" | "UNPAID">) {
+    const { seasonYearOfStoredDate } = await import("@/lib/financial-year");
+    const { refreshFinancialYearConfig } = await import("@/lib/financial-year-server");
+    const seasonYear = seasonYearOfStoredDate(day("2026-09-01"), await refreshFinancialYearConfig());
+    await prisma.memberSubscription.createMany({
+      data: Object.entries(byMember).map(([memberId, status]) => ({ memberId, seasonYear, status })),
+    });
+  }
+  /** Counts each model's list reads inside the next transactions, and the age-tier reads on the shared client. */
+  function countReads() {
+    const reads = { inside: {} as Record<string, number>, tiers: { before: 0, during: 0, after: 0 } };
+    let stage: keyof typeof reads.tiers = "before";
+    const tiers = prisma.ageTierSetting.findMany.bind(prisma.ageTierSetting);
+    vi.spyOn(prisma.ageTierSetting, "findMany").mockImplementation(((args: never) => {
+      reads.tiers[stage] += 1;
+      return tiers(args);
+    }) as never);
+    const begin = prisma.$transaction.bind(prisma) as (run: (tx: object) => Promise<unknown>, options?: object) => Promise<unknown>;
+    vi.spyOn(prisma, "$transaction").mockImplementation((async (run: (tx: object) => Promise<unknown>, options?: object) => {
+      stage = "during";
+      const counted = (tx: object) => new Proxy(tx, {
+        get(target, model) {
+          const value = Reflect.get(target, model) as { findMany?: (args: unknown) => unknown } | undefined;
+          if (typeof value === "function") return (value as (...args: unknown[]) => unknown).bind(target);
+          if (!value?.findMany) return value;
+          return new Proxy(value, {
+            get: (delegate, method) => method !== "findMany" ? Reflect.get(delegate, method) : (args: unknown) => {
+              reads.inside[String(model)] = (reads.inside[String(model)] ?? 0) + 1;
+              return value.findMany!(args);
+            },
+          });
+        },
+      });
+      return begin((tx) => run(counted(tx)), options).finally(() => { stage = "after"; });
+    }) as never);
+    return reads;
+  }
   async function nextInLine() {
     const pat = await join(PAT, A, { waitlist: true, alternateLodgeIds: [B], checkOut: "2026-09-04" });
     await prisma.booking.update({ where: { id: pat.id }, data: { createdAt: new Date("2026-07-01T00:01:00Z") } });
@@ -320,18 +357,46 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
     expect((await accept(SAM, sam.id)).body.code).toBe("MINIMUM_STAY_VIOLATION");
     expect(await row(sam.id)).toMatchObject({ status: "WAITLISTED", createdAt });
   });
+  it("reads the rules, who is paid up and the age tiers once for a search, never on a second connection", async () => {
+    // Two families with nobody paid up, each judged at A and at B, then Pat.
+    const waiting = [];
+    for (const who of [SAM, FRED]) waiting.push((await join(who, A, { waitlist: true, alternateLodgeIds: [B] })).id);
+    const pat = await nextInLine();
+    await subscriptions({ [SAM]: "UNPAID", [FRED]: "UNPAID", [PAT]: "PAID" });
+    lockout.mode = "NON_MEMBER_PRICING";
+    await cap(A, 2);
+    (await import("@/lib/age-tier")).invalidateAgeTierCache();
+    const reads = countReads();
+    try {
+      await pass(B);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    for (const id of waiting) expect((await row(id)).status).toBe("WAITLISTED");
+    expect((await row(pat)).status).toBe("WAITLIST_OFFERED");
+    // The second subscription read prices Pat's offer.
+    expect(reads.inside).toMatchObject({ minimumStayPolicy: 1, waitlistMinimumStayPolicy: 1, memberSubscription: 2 });
+    expect(reads.inside.ageTierSetting).toBeUndefined();
+    expect(reads.tiers).toMatchObject({ before: 1, during: 0 }); // The offer's email may read them after.
+  });
+  it("offers nobody, and says the search failed, when the age tiers cannot be read", async () => {
+    const sam = await join(SAM, A, { waitlist: true });
+    await subscriptions({ [SAM]: "PAID" });
+    lockout.mode = "NON_MEMBER_PRICING";
+    await cap(A, 2);
+    vi.spyOn(prisma.ageTierSetting, "findMany").mockRejectedValue(new Error("down"));
+    try {
+      expect(await pass(A)).toEqual({ offeredBookingId: null, failed: true });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect((await row(sam.id)).status).toBe("WAITLISTED");
+    expect((await pass(A)).offeredBookingId).toBe(sam.id);
+  });
   it("does not waive the paid-up adult requirement even for an officer's entry", async () => {
     const sam = await join(SAM, A, { waitlist: true, forMemberId: SAM }, OFF);
     const pat = await nextInLine();
-    const { seasonYearOfStoredDate } = await import("@/lib/financial-year");
-    const { refreshFinancialYearConfig } = await import("@/lib/financial-year-server");
-    const seasonYear = seasonYearOfStoredDate(day("2026-09-01"), await refreshFinancialYearConfig());
-    await prisma.memberSubscription.createMany({
-      data: [
-        { memberId: SAM, seasonYear, status: "UNPAID" },
-        { memberId: PAT, seasonYear, status: "PAID" },
-      ],
-    });
+    await subscriptions({ [SAM]: "UNPAID", [PAT]: "PAID" });
     expect(await notes(sam.id)).toBeUndefined();
     lockout.mode = "NON_MEMBER_PRICING";
     expect(await notes(sam.id)).toEqual({ reasons: [expect.stringContaining(`${A}: this booking needs a paid-up adult`)], otherLodgeOpen: false });

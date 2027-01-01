@@ -66,7 +66,10 @@ vi.mock("@/lib/waitlist-cross-lodge", () => ({
   quoteWaitlistEntryAtLodge: mocks.quoteWaitlistEntryAtLodge,
   confirmCrossLodgeWaitlistOffer: mocks.confirmCrossLodgeWaitlistOffer,
 }));
-vi.mock("@/lib/waitlist-stay-refusal", () => ({ waitlistStayRefusal: mocks.waitlistStayRefusal }));
+vi.mock("@/lib/waitlist-stay-refusal", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/waitlist-stay-refusal")),
+  waitlistStayRefusal: mocks.waitlistStayRefusal,
+}));
 // #5402: the queue-order setting moved to the leaf queue module; the ordering
 // itself stays real.
 vi.mock("@/lib/waitlist-queue", async (importOriginal) => ({
@@ -211,15 +214,15 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     ]);
     mocks.getWaitlistCrossLodgeOrder.mockResolvedValue("OWN_LODGE_FIRST");
     mocks.checkCapacityForGuestRanges.mockImplementation(async (lodgeId: string) => ({ available: lodgeId === "lodge-b" }));
-    mocks.waitlistStayRefusal.mockResolvedValueOnce({ kind: "PAID_UP_ADULT", violation: {} });
+    mocks.waitlistStayRefusal.mockImplementation(async (_tx, { lodgeId, ownerMemberId }) =>
+      lodgeId === "lodge-b" && ownerMemberId === "member-entry-a" ? { kind: "PAID_UP_ADULT", violation: {} } : { kind: "OK" });
 
     const { offeredBookingId } = await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
 
     expect(offeredBookingId).toBe("entry-c");
-    expect(mocks.waitlistStayRefusal).toHaveBeenCalledTimes(2);
-    expect(mocks.waitlistStayRefusal.mock.calls[0]).toEqual([
-      currentTx, expect.objectContaining({ lodgeId: "lodge-b", ownerMemberId: "member-entry-a" }),
-    ]);
+    // Judged on the pass's own connection, and a refused entry costs no bed check.
+    expect(mocks.waitlistStayRefusal.mock.calls.every(([db]) => db === currentTx)).toBe(true);
+    expect(mocks.checkCapacityForGuestRanges.mock.calls.filter(([lodgeId]) => lodgeId === "lodge-b")).toHaveLength(1);
   });
 
   // #2258: a suppressed booking must never enter candidacy. If it did, the

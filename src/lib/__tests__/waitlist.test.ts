@@ -108,6 +108,7 @@ const mockTx = {
   $executeRaw: mockExecuteRaw,
   // ALP-1269: no row, so the minimum stay counts the nights asked for.
   waitlistMinimumStayPolicy: { findMany: async () => [] },
+  minimumStayPolicy: { findMany: async () => [] },
   member: { findMany: fenceMemberFindMany() },
   lodge: {
     findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),

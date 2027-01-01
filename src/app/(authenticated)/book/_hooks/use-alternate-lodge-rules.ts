@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { LodgeOption } from "@/components/lodge-select";
 import { checkBookingRules } from "../_lib/stay-checks";
 
@@ -35,10 +35,16 @@ export function useAlternateLodgeRules({
     waitlistOpen && lodgeId && checkIn && checkOut && alternateIds.length > 0
       ? JSON.stringify({ checkIn, checkOut, alternateIds })
       : null;
-  const [answers, setAnswers] = useState<{ question: string | null; tooShort: Record<string, string> }>({
-    question: null,
-    tooShort: {},
-  });
+  const [answers, setAnswers] = useState<{
+    question: string | null;
+    tooShort: Record<string, string>;
+    /** Lodges whose tick an answer took off, for the chooser to announce. */
+    takenOffIds: string[];
+  }>({ question: null, tooShort: {}, takenOffIds: [] });
+  const ticked = useRef(selectedIds);
+  useEffect(() => {
+    ticked.current = selectedIds;
+  }, [selectedIds]);
 
   useEffect(() => {
     if (!question) return;
@@ -48,12 +54,15 @@ export function useAlternateLodgeRules({
       checkBookingRules({ checkIn: asked.checkIn, checkOut: asked.checkOut, lodgeId: id }, controller.signal).then(
         ({ notMet }) => {
           if (controller.signal.aborted) return;
+          const takenOff = notMet !== null && ticked.current.includes(id);
           // An allowed lodge drops an older refusal too: the same dates can be asked about again.
           setAnswers((current) => {
-            const tooShort = { ...(current.question === question ? current.tooShort : {}) };
+            const same = current.question === question;
+            const tooShort = { ...(same ? current.tooShort : {}) };
+            const takenOffIds = (same ? current.takenOffIds : []).filter((one) => one !== id || notMet !== null);
             if (notMet === null) delete tooShort[id];
             else tooShort[id] = notMet;
-            return { question, tooShort };
+            return { question, tooShort, takenOffIds: takenOff ? [...takenOffIds, id] : takenOffIds };
           });
           if (notMet !== null) setSelectedIds((current) => current.filter((selected) => selected !== id));
         },
@@ -65,6 +74,7 @@ export function useAlternateLodgeRules({
 
   const tooShortReasons = answers.question === question ? answers.tooShort : {};
   return {
+    takenOffIds: answers.question === question ? answers.takenOffIds : [],
     tooShortReasons,
     /** What may be sent: a tick restored or made before the answer is left out. */
     selectableIds: selectedIds.filter((id) => !(id in tooShortReasons)),

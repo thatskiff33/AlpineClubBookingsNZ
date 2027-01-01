@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
+import { getAgeTierSettingsStrict } from "@/lib/age-tier";
 import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
 import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
@@ -14,7 +15,7 @@ import {
   confirmCrossLodgeWaitlistOffer,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
-import { waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
+import { waitlistRuleReads, waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   compareWaitlistJoinOrder,
@@ -58,7 +59,6 @@ import {
   WAITLIST_STAY_FINISHED_REFUSAL,
   auditOfferNightsChanged,
   guestNames,
-  minimumStayForOfferPass,
   offerMinimumStayRefusal,
   offerNightsChanged,
   removedGuestsAuditField,
@@ -141,6 +141,12 @@ export async function processWaitlistForDates(
   const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
 
   try {
+    // Only this mode asks who is paid up. Read strictly and before the
+    // transaction: the cached reader would take a second connection under the
+    // locks, and would judge people on the built-in tiers if its read failed. A
+    // failure here fails the pass, so nobody is passed over by mistake.
+    const ageTierSettings = subscriptionLockoutMode === "NON_MEMBER_PRICING" ? await getAgeTierSettingsStrict() : null;
+    const readAgeTierSettings = ageTierSettings ? async () => ageTierSettings : undefined;
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       const todayAtClub = clubToday(clubZone);
@@ -201,11 +207,25 @@ export async function processWaitlistForDates(
       const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
       const ordered = orderWaitlistOffers(split, crossOrder, lapse);
       const opportunities = freedDates.dayPass ? waitlistDayPassOpportunities(ordered, freedLodgeId) : ordered;
-      const minimumStayBasisFor = minimumStayForOfferPass(tx);
+      // Under the locks, each once for the whole pass (`INV-CAP-046`).
+      const reads = waitlistRuleReads(
+        tx,
+        candidates.map((candidate) => ({ ownerMemberId: bookingOwner(candidate).memberId, guests: candidate.guests })),
+        { yearEndMonth, readAgeTierSettings },
+      );
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
         const stay = waitlistStayLeft(candidate, today);
         if (!stay) continue;
+        // Before the beds: the rules are already read, and a bed check is several
+        // queries for each person, under the global lock.
+        const minimumStayBasis = await reads.basisAt(offerLodgeId);
+        const decision = await waitlistStayRefusal(tx, {
+          mode: subscriptionLockoutMode, lodgeId: offerLodgeId, yearEndMonth, stay,
+          ownerMemberId: bookingOwner(candidate).memberId, memberGuestPolicy,
+          basis: minimumStayBasis, cross, createdById: candidate.createdById, reads,
+        });
+        if (decision.kind !== "OK") continue;
         // Check if ALL the nights left in the candidate's range have capacity
         const { available } = await checkCapacityForGuestRanges(
           offerLodgeId,
@@ -216,13 +236,6 @@ export async function processWaitlistForDates(
           tx
         );
         if (!available) continue;
-        const minimumStayBasis = await minimumStayBasisFor(offerLodgeId);
-        const decision = await waitlistStayRefusal(tx, {
-          mode: subscriptionLockoutMode, lodgeId: offerLodgeId, yearEndMonth, stay,
-          ownerMemberId: bookingOwner(candidate).memberId, memberGuestPolicy,
-          basis: minimumStayBasis, cross, createdById: candidate.createdById,
-        });
-        if (decision.kind !== "OK") continue;
 
         let offeredLodgeId: string | null = null;
         let offeredLodgeName: string | null = null;
@@ -251,6 +264,7 @@ export async function processWaitlistForDates(
             },
             offerLodgeId,
             yearEndMonth,
+            { subscriptionLockoutMode, readAgeTierSettings },
           );
           if (!quote.offerable || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) continue;
           if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay, format))) continue;
@@ -279,6 +293,7 @@ export async function processWaitlistForDates(
             format,
             yearEndMonth,
             subscriptionLockoutMode,
+            readAgeTierSettings,
           );
           if (offerPriceCents === null) continue;
         }

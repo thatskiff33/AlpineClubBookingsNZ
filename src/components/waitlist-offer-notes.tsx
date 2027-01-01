@@ -29,7 +29,7 @@ export function WaitlistOfferNotes({
       )}
       <p>
         {officer
-          ? "The member keeps their place in the queue. You can change the dates or the party for them."
+          ? "The member keeps their place in the queue. A booking officer can change the dates or the party for them."
           : "You keep your place in the queue. To change your dates or your party, ask a booking officer."}
       </p>
     </div>

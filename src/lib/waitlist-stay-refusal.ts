@@ -1,4 +1,4 @@
-import { WaitlistMinimumStayBasis, type MinimumStayPolicy, type Prisma } from "@prisma/client";
+import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
 import { validateMinimumStay } from "@/lib/booking-policies";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { GuestWithConsent } from "@/lib/member-guest-consent";
@@ -6,8 +6,51 @@ import { guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/m
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import {
   evaluateNonMemberPricingRequirements,
+  loadPartySubscriptionFacts,
+  type PartySubscriptionFacts,
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
+import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
+import { resolveWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
+
+/**
+ * What one offer pass or one page reads for every entry and lodge it judges
+ * (`INV-CAP-046`): each thing once, when first needed, on `db`. So the number of
+ * reads does not grow with the entries or with the lodges they chose. The offer
+ * pass makes its own inside its transaction, after its locks, and it dies with
+ * the pass; an accept judges one stay and takes none.
+ */
+export function waitlistRuleReads(
+  db: Prisma.TransactionClient,
+  entries: ReadonlyArray<{
+    ownerMemberId: string | null;
+    guests: ReadonlyArray<{ isMember: boolean; memberId: string | null }>;
+  }>,
+  settings: { yearEndMonth: number; readAgeTierSettings?: AgeTierSettingsReader },
+) {
+  const once = <T>(read: () => Promise<T>) => {
+    let answer: Promise<T> | undefined;
+    return () => (answer ??= read());
+  };
+  const basisRows = once(() => db.waitlistMinimumStayPolicy.findMany({ select: { scopeKey: true, basis: true } }));
+  const factsBySeason = new Map<number, Promise<PartySubscriptionFacts>>();
+  return {
+    activePolicies: once(() => db.minimumStayPolicy.findMany({ where: { active: true } })),
+    /** Which nights the minimum stay counts at a lodge: what an offer there is stamped with. */
+    basisAt: async (lodgeId: string) => resolveWaitlistMinimumStayBasis(await basisRows(), lodgeId).basis,
+    /** Who is paid up that season, among every entry's members and owners. */
+    partyFacts(seasonYear: number) {
+      const party = new Set(entries.flatMap(({ guests }) =>
+        guests.flatMap(({ isMember, memberId }) => (isMember && memberId ? [memberId] : []))));
+      const everyone = new Set([...party, ...entries.flatMap(({ ownerMemberId }) => ownerMemberId ?? [])]);
+      const facts = factsBySeason.get(seasonYear) ?? loadPartySubscriptionFacts(db, {
+        memberIds: [...everyone], partyMemberIds: [...party], seasonYear, ...settings,
+      });
+      factsBySeason.set(seasonYear, facts);
+      return facts;
+    },
+  };
+}
 
 /**
  * Whether a lodge's rules refuse a waiting stay (`INV-CAP-046`). The offer pass,
@@ -21,8 +64,8 @@ import {
  *   on the consent the NEW booking will hold (`INV-GUEST-021`): a member about to
  *   be asked again is not yet the party's paid-up adult.
  *
- * Inside a transaction, pass its own client. `activePolicies` is for a caller
- * judging many entries at once, which has read every active policy already.
+ * Inside a transaction, pass its own client. `reads` is for a caller judging many
+ * entries at once (`waitlistRuleReads`).
  */
 export async function waitlistStayRefusal(
   db: Prisma.TransactionClient,
@@ -32,7 +75,7 @@ export async function waitlistStayRefusal(
     createdById: string | null;
     /** Null on an offer from before the stamp: the nights asked for. */
     basis: WaitlistMinimumStayBasis | null;
-    activePolicies?: readonly MinimumStayPolicy[];
+    reads?: ReturnType<typeof waitlistRuleReads>;
     mode: SubscriptionLockoutMode;
     lodgeId: string;
     yearEndMonth: number;
@@ -46,18 +89,20 @@ export async function waitlistStayRefusal(
     memberGuestPolicy: MemberGuestReplacementPolicy;
   },
 ) {
-  const { stay, yearEndMonth } = input;
+  const { stay, yearEndMonth, reads } = input;
+  const seasonYear = seasonYearOfStoredDate(stay.checkIn, yearEndMonth);
   if (input.cross || !input.createdById) {
     const start = input.basis === WaitlistMinimumStayBasis.NIGHTS_LEFT
       ? stay.checkIn : (stay.requestedCheckIn ?? stay.checkIn);
-    const checked = await validateMinimumStay(start, stay.checkOut, input.lodgeId, db, input.activePolicies);
+    const checked = await validateMinimumStay(start, stay.checkOut, input.lodgeId, db, await reads?.activePolicies());
     if (!checked.valid) return { kind: "MINIMUM_STAY" as const, violations: checked.violations };
   }
   const guests = input.cross ? guestsAtAnotherLodge(stay.guests, input.memberGuestPolicy) : stay.guests;
   const pricing = await evaluateNonMemberPricingRequirements(db, {
     mode: input.mode,
     lodgeId: input.lodgeId,
-    seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
+    seasonYear, yearEndMonth,
+    readPartyFacts: reads && (() => reads.partyFacts(seasonYear)),
     checkIn: stay.checkIn,
     checkOut: stay.checkOut,
     // Owner decision, 3 Aug 2026: the requirement follows the unfinancial
