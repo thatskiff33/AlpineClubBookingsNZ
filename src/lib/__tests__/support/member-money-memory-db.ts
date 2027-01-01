@@ -69,7 +69,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
   membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
   memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
-  bookingLedgerLine: { booking: one("booking", "bookingId"), memberMoneySourceLink: { model: "memberMoneySourceLink", many: false, local: "id", foreign: "bookingLedgerLineId" }, reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
+  bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
   groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
   groupBookingSettlement: { groupBooking: one("groupBooking", "groupBookingId") },
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },

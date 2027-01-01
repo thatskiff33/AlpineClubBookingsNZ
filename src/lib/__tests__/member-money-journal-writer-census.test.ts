@@ -160,6 +160,10 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
     importOnly: true,
   },
+  "src/lib/member-money-back-post-dates.ts": {
+    reason: "#4521 (M9 part 2a): which of a booking's old ledger lines the journal already holds, through the boundary (read-only)",
+    importOnly: false,
+  },
   // #4521 (M9 part 2a): the trial run's wording; its import of the back-post report's types is what the scan sees.
   "src/lib/member-money-back-post-report.ts": {
     reason: "the trial run's pure report: outcomes, totals and wording (no read, no write)",

@@ -79,6 +79,12 @@ export async function readBookingUnpostedCredit(tx: Db, bookingId: string): Prom
   };
 }
 
+/** Which of these old ledger lines a journal batch already holds. */
+export async function readBridgedLineIds(tx: Db, lineIds: readonly string[]): Promise<Set<string>> {
+  const links = await tx.memberMoneySourceLink.findMany({ where: { bookingLedgerLineId: { in: [...lineIds] } }, select: { bookingLedgerLineId: true } });
+  return new Set(links.flatMap((link) => link.bookingLedgerLineId ?? []));
+}
+
 /** Whether an event that can be taken back and given again stands now: its latest posting is not reversed. */
 export async function journalEventStands(tx: Db, base: MemberMoneyEventKey): Promise<boolean> {
   return eventPosted(tx, await memberMoneyChainTip(tx, base));

@@ -40,7 +40,7 @@ export { resolveBookingDoorClock, resolveBookingMoneyPostingContext, resolveSubs
 export { journalOnDay, postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
 // #4521 (M9): what the journal holds of one booking, its deferred checks run early, for the whole-history trial.
 export { eventPosted } from "./internal/booking-journal-read";
-export { journalEventStands, readBookingJournalPosition, readBookingUnpostedCredit, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
+export { journalEventStands, readBookingJournalPosition, readBookingUnpostedCredit, readBridgedLineIds, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
 export { postGroupSettlementReceipt } from "./internal/group-receipt";
 export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 

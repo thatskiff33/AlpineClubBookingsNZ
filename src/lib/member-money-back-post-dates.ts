@@ -25,6 +25,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import { MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { readBridgedLineIds } from "@/lib/member-money/doors";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
 
@@ -104,7 +105,8 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
   const reversals = await tx.bookingEvent.findMany({ where: { bookingId, type: "CANCELLED", reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON },
     orderBy: OLDEST_EVENT_FIRST, select: { occurredAt: true } });
   const lines = await tx.bookingLedgerLine.findMany({ where: { bookingId, side: "SETTLEMENT", kind: { in: [...CAPTURE_KINDS] } }, orderBy: { id: "asc" },
-    select: { anchorId: true, kind: true, reversesLineId: true, memberMoneySourceLink: { select: { id: true } } } });
+    select: { id: true, anchorId: true, kind: true, reversesLineId: true } });
+  const bridged = await readBridgedLineIds(tx, lines.map((line) => line.id));
   const linesOf = (row: { id: string }) => lines.filter((line) => line.anchorId === row.id);
   const isReversed = (row: { id: string }) => linesOf(row).some((line) => line.reversesLineId !== null);
   // A reversed receipt's row is no longer captured, and still has its receipt to date.
@@ -123,7 +125,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
     const settled = settledOn(row);
     const receivedAt = stripe ?? settled ?? row.createdAt;
     const reversedAt = reversals.find((event) => event.occurredAt >= receivedAt)?.occurredAt ?? null;
-    const toPost = own.filter((line) => line.memberMoneySourceLink === null);
+    const toPost = own.filter((line) => !bridged.has(line.id));
     // One row can be paid, taken back and paid again; its one date cannot be right for both.
     const undatable = takings.length > 1 && toPost.length > 0 ? `the payment on row ${row.id} was taken more than once, and nothing stored says when each time was`
       : toPost.some((line) => line.reversesLineId !== null) && !reversedAt ? `nothing stored says when the payment on row ${row.id} was taken back` : null;
