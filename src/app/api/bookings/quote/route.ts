@@ -422,8 +422,7 @@ export async function POST(request: NextRequest) {
       prisma,
       quoteLodgeId,
       guests.map((guest) => ({
-        ageTier: guest.ageTier,
-        member: null, // a linked guest's `ageTier` is the member's already
+        ageTier: guest.ageTier, member: null, // a linked guest's `ageTier` is the member's already
         consentStatus: awaitsAgreement(guest) ? ("PENDING" as const) : null,
         stayStart: guest.stayStart,
         stayEnd: guest.stayEnd,

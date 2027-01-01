@@ -633,6 +633,7 @@ Prefix `INV-HOST`.
 | `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
 | `INV-HOST-060` | Joining a group with a child's night and no adult |
 | `INV-HOST-061` | Approving a request with a child's night and no adult |
+| `INV-HOST-062` | Whose age the children's rule goes by for a linked guest |
 
 ### Booking requests
 

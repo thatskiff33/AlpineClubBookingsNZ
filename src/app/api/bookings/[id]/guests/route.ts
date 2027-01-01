@@ -596,8 +596,7 @@ export async function POST(
         guests: [
           ...booking.guests,
           ...normalizedNewGuests.map((guest) => ({
-            ageTier: guest.ageTier,
-            member: null, // a linked guest's `ageTier` is the member's already
+            ageTier: guest.ageTier, member: null, // a linked guest's `ageTier` is the member's already
             consentStatus: guestConsentStatus(guest),
             // An added guest stays the whole booking.
             stayStart: null,

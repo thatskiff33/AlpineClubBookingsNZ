@@ -243,7 +243,7 @@ export const EDIT_DOOR_BOOKING_INCLUDE = {
         select: { stayDate: true, priceCents: true, priceSource: true },
         orderBy: { stayDate: "asc" },
       },
-      // The children's rule goes by a linked member's own age (`INV-HOST-055`).
+      // The children's rule goes by a linked member's own age (`INV-HOST-062`).
       member: { select: { ageTier: true } },
     },
   },

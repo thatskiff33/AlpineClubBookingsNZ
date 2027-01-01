@@ -25,7 +25,7 @@ const SCHOOL_REASON = automaticReviewReason(
   "this school request was approved with no adult on it for these nights. School approvals do not ask for a reason.",
 );
 
-/** The booking the approval has just written, with each linked guest's own member age (`INV-HOST-055`). */
+/** The booking the approval has just written, with each linked guest's own member age (`INV-HOST-062`). */
 async function judgeWrittenBooking(tx: Prisma.TransactionClient, bookingId: string) {
   const booking = await tx.booking.findUniqueOrThrow({
     where: { id: bookingId },

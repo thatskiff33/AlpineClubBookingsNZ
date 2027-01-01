@@ -1249,12 +1249,7 @@ compliant indefinitely.
 - **Who counts, and which nights.** A child is CHILD, YOUTH or INFANT whatever
   their consent. An adult is any ADULT guest who has agreed to come (D-12, #3770),
   member or not. Nights are read as `INV-HOST-005` reads them, never the departure
-  day.
-- **A guest linked to a member is judged by the member's recorded age**, not the one on
-  the guest row, at every door that reads a saved booking (ALP-1436). The two differ when
-  an officer links a request's guest, or the member's age changes later. The row's age and
-  price are never changed for it. A member marked NOT_APPLICABLE has no age, so the row's
-  is used. Each read must load `member`, or `SupervisionGuest` does not type-check.
+  day. Whose age counts: `INV-HOST-062`.
 - **The party is the booking and the other half of a split one**, by bed
   placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
   a Group Trip joiner (`INV-HOST-060`), even once merged into the organiser's account. An adult on any other booking does not count for
@@ -1409,7 +1404,7 @@ compliant indefinitely.
   reason sent is ignored.
 - **Approving a school request asks nothing** and always goes through (`INV-HOST-020`).
   Submitting, correcting and naming adults all keep a teacher on the party, so a gap means
-  the teacher was linked to a child or youth member (`INV-HOST-055`), or the request was
+  the teacher was linked to a child or youth member (`INV-HOST-062`), or the request was
   damaged or edited by hand. Its review then opens by itself with an automatic reason and blocks
   check-in, and the approving officer is told the nights.
 - **A member's whole-lodge request** has only adult placeholders, so it is not judged here.
@@ -1419,3 +1414,19 @@ compliant indefinitely.
 
   Home: `src/lib/booking-request-supervision.ts`. Pin:
   `children-need-an-adult-requests.realdb.test.ts`.
+
+### INV-HOST-062
+
+- **For the children's rule, a guest linked to a member is judged by the member's recorded
+  age**, not the one on the guest row, at every door that reads a saved booking. The two
+  differ when an officer links a request's guest, or the member's age changes later.
+- **The row's age and its price are never changed for it.** A request's price is agreed.
+- **A change of the member's age opens nothing by itself.** The booking is judged by the
+  new age the next time a door judges it, such as an edit, the hold job or an officer's confirm.
+- A member marked NOT_APPLICABLE has no age recorded, so the row's is used and a child is
+  never missed.
+- A party not saved yet already carries the member's age (`normalizeBookingGuestInputs`).
+
+  One home: `supervisionAgeTier` (`src/lib/adult-supervision.ts`). A read that does not
+  load `member` does not type-check as a `SupervisionGuest`. Pins:
+  `children-need-an-adult-requests.realdb.test.ts`, `adult-supervision.test.ts`.

@@ -67,7 +67,7 @@ export async function loadBookingDetail(
               priceSource: true,
             },
           },
-          // The children's rule goes by a linked member's own age (`INV-HOST-055`).
+          // The children's rule goes by a linked member's own age (`INV-HOST-062`).
           member: { select: { ageTier: true } },
         },
         orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],

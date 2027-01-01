@@ -8,7 +8,7 @@ import {
 } from "@/lib/member-guest-consent";
 
 /**
- * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`): every night a
+ * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`, `INV-HOST-062`): every night a
  * child stays needs an adult staying that night. The one copy, client-safe (no
  * Prisma values, no server reads), so every door that makes or changes a booking
  * asks the same question (`INV-SSOT-001`; #1100, #1422, #3770, ALP-1353).
@@ -17,7 +17,7 @@ import {
  * (`coverOnly`). An adult is any ADULT guest who has agreed to come, member or
  * not; one still waiting to answer may never come (D-12). A child is CHILD, YOUTH
  * or INFANT whatever their consent. A guest linked to a member is judged by the
- * member's recorded age, not the one typed on the booking or request (ALP-1436).
+ * member's recorded age, not the one on the row (`INV-HOST-062`).
  * Each row must STATE its consent, its nights and its linked member, so a view that
  * leaves one out does not type-check.
  */
