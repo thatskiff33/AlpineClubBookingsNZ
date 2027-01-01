@@ -8734,6 +8734,13 @@ describe("runXeroInboundReconciliationCycle", () => {
     });
   });
 
+  it("a joining fee sweep that fails is reported and never fails the cycle (ALP-1394)", async () => {
+    joiningFeeSweep.mockRejectedValueOnce(new Error("no database"));
+    mocks.inboundFindMany.mockResolvedValue([]);
+    const cycle = await runXeroInboundReconciliationCycle({ yearEndMonth: 3, includeContactReconciliation: false, includeMembershipReconciliation: false, includeInvoiceReconciliation: false, includeDeletedPaymentRecheck: false });
+    expect(cycle.joiningFeeSweep).toEqual({ error: "no database" });
+  });
+
   it("drains multiple inbound batches and runs the membership cursor reconcile", async () => {
     mocks.inboundFindMany
       .mockResolvedValueOnce([
