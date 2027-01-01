@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { releaseBookingFinancialHistoryForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 
@@ -152,7 +153,6 @@ async function clean() {
   const id = {
     in: (await prisma.booking.findMany({ where: { lodgeId: mine }, select: { id: true } })).map((b) => b.id),
   };
-  const { releaseBookingFinancialHistoryForTeardown } = await import("./support/booking-financial-history-teardown");
   await releaseBookingFinancialHistoryForTeardown(prisma, id.in);
   await prisma.auditLog.deleteMany({
     where: { OR: [{ targetId: id }, { memberId: mine }, { subjectMemberId: mine }, { actorMemberId: mine }] },
@@ -241,6 +241,13 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("waitlist stay re
   afterAll(async () => {
     raceSession.current = null;
     await clean();
+    // The suites after this one share the database, and some count every member or lodge in it.
+    const mine = { startsWith: P };
+    await releaseMemberJournalsForTeardown(prisma, [OFF, SAM, PAT, FRED, GUS]);
+    await prisma.season.deleteMany({ where: { lodgeId: mine } });
+    await prisma.lodgeSettings.deleteMany({ where: { lodgeId: mine } });
+    await prisma.lodge.deleteMany({ where: { id: mine } });
+    await prisma.member.deleteMany({ where: { id: mine } });
     role?.restore();
     await prisma.$disconnect();
   });
