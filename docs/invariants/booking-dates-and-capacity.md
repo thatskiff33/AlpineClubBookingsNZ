@@ -1822,9 +1822,9 @@ capacity or double-booking violation.
   whole.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
-  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
-  the nights asked for. Accept reads only the offer's stamp. Force-confirm never
-  checks it. When it refuses: `INV-CAP-046`.
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, the nights
+  asked for. Accept reads only the offer's stamp. Force-confirm never
+  checks it. See `INV-CAP-046`.
 - Guards: `waitlist-nights-left.test.ts`,
   `waitlist-nights-left.realdb.test.ts`,
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
@@ -1860,7 +1860,7 @@ capacity or double-booking violation.
 ### INV-CAP-046
 
 - **No waiting member is offered a stay the accept would refuse under the
-  lodge's minimum stay or paid-up-adult rule** (ALP-1327). The offer pass and
+  lodge's minimum stay or paid-up-adult rule** (ALP-1327, #4480). The offer pass and
   both accepts ask one function, `waitlistStayRefusal`, about the lodge offered.
 - **A refused entry is skipped, not changed.** The pass tries the next person.
   The entry keeps its `createdAt` (`INV-CAP-041`) and its other lodges, and is
