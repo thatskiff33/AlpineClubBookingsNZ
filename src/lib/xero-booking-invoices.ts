@@ -484,9 +484,8 @@ export async function createXeroInvoiceForBooking(
   const cancelledCardMoney = booking.status === BookingStatus.CANCELLED && named?.namedBy !== "officer" ? await cardMoneyForCancelledBooking(booking.payment, capturesAtBuild) : null;
   // #3980: the worth this read gives and what its lines bill, stored with the link.
   const builtFrom = {
-    // ALP-1295: one made by hand was made for the booking's worth, whatever the app's own lines would come to.
     worthCents: named?.checkedCents ?? bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
-    lineTotalCents: named?.checkedCents ?? invoiceLineItemsTotalCents(lineItems),
+    lineTotalCents: named?.checkedCents ?? invoiceLineItemsTotalCents(lineItems), // ALP-1295: one made by hand was made for the worth, whatever the app's own lines come to
     markedModificationIdsAtBuild: named ? named.markedModificationIdsAtBuild : markedModificationIdsAtBuild, // a named one was built by the send Xero never answered
     capturesAtBuild: cancelledCardMoney?.capturesAtBuild ?? capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
   };
@@ -1029,8 +1028,7 @@ export async function createXeroInvoiceForBooking(
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
-      xeroInvoiceNumber: createdInvoice.invoiceNumber ?? null,
-      billed,
+      xeroInvoiceNumber: createdInvoice.invoiceNumber ?? null, billed,
       built: builtFrom,
       primaryInvoiceCashCents,
       primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, cardPaymentAtLink: cardPaymentAtLink(paymentWriteError), savedWithLink,
