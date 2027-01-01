@@ -26,8 +26,17 @@ describe("fitPartyNights", () => {
     expect(fit([[1, 3], [1, 2, 3]], 1, 3)).toEqual([[1], [1, 2]]);
   });
 
-  it("gives new nights at either end only to a guest who stayed every night", () => {
+  it("does not extend the stay of someone who left early", () => {
     expect(fit([[1, 2], [1, 2, 3]], 1, 6)).toEqual([[1, 2], [1, 2, 3, 4, 5]]);
+  });
+
+  it("extends everyone on the last night, even with an interior gap", () => {
+    expect(fit([[1, 2, 3], [1, 3], [1]], 1, 5)).toEqual([[1, 2, 3, 4], [1, 3, 4], [1]]);
+  });
+
+  it("extends everyone on the first night, not late arrivals", () => {
+    expect(fitPartyNights([[2, 3, 4], [2, 4], [3, 4]].map((row) => row.map(night)), stay(2, 5), stay(1, 5)))
+      .toEqual([[1, 2, 3, 4], [1, 2, 4], [3, 4]].map((row) => row.map(night)));
   });
 
   it("gives every new night to a guest the new dates leave with none", () => {

@@ -248,6 +248,20 @@ Things worth knowing:
 - **It is an officer decision, and it is audited.** Members never see the
   control on their own booking.
 
+### Change dates when guests stay different nights
+
+On **Edit Booking**, **Multiple date ranges** opens automatically if a guest
+has a gap. Changing the dates drops nights outside the new stay. Extending
+either end adds nights for everyone who stayed on the first or last occupied
+night at that end. If shortening leaves the new end empty, those guests cover
+it. Anyone left with no nights gets the whole new stay.
+
+For example, Alex stays Friday through Sunday. Kim stays Friday and Sunday.
+Add Monday and both pay for Monday. Kim still has Saturday off. Someone who
+left on Saturday morning does not get Monday. Untick Monday for anyone who
+isn't staying. Check each row and **New price** before saving. If nobody
+stays at one end, the editor shows the date the selected nights will book.
+
 ### How a booking change is priced
 
 Every change to a booking — new dates, a guest added or taken off, a stay

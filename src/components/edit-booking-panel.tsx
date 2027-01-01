@@ -30,6 +30,7 @@ import {
   type ExceptionOffer,
 } from "@/lib/booking-exception-offer";
 import { countNightsDateOnly, parseDateOnly } from "@/lib/date-only";
+import { formatStayDate } from "@/lib/club-time";
 import { promoChangeNotAppliedHeading } from "@/lib/promo-change-not-applied";
 import { type PromoResult } from "@/components/promo-code-input";
 import { promoCodeListEntries } from "@/components/promo-code-list-client";
@@ -71,7 +72,7 @@ import {
   exceptionRequestPayloadFromModification,
 } from "@/components/edit-booking/exception-request-payload";
 import { eachNightKey, shiftDateKey } from "@/components/edit-booking/stay-nights";
-import { buildEditGuestStays } from "@/components/edit-booking/guest-stay-payload";
+import { buildEditGuestStays, type GuestStayFields } from "@/components/edit-booking/guest-stay-payload";
 import { useGuestNights } from "@/components/edit-booking/hooks/use-guest-nights";
 import type {
   BookingData,
@@ -560,10 +561,8 @@ export function EditBookingPanel({
   });
   // A night toggle in the grid (issue #713) is a change even when it leaves the
   // guest's overall envelope unchanged (e.g. switching off a middle night).
-  const guestNightsChanged =
-    multiDateRangesEnabled &&
-    !isInProgressEdit &&
-    remainingGuests.some(guestNights.guestNightsDiffer);
+  const gridActive = multiDateRangesEnabled && !isInProgressEdit && !overrideEnabled;
+  const guestNightsChanged = gridActive && remainingGuests.some(guestNights.guestNightsDiffer);
   // #2266: account-credit derivations. When the member TOUCHES the control,
   // the checkbox carries the create-flow semantics — "put my credit towards
   // this booking, up to its price" — so the newly elected amount is
@@ -641,7 +640,7 @@ export function EditBookingPanel({
   const guestStays = useMemo(
     () =>
       buildEditGuestStays({
-        multiDateRangesEnabled,
+        multiDateRangesEnabled: gridActive,
         perGuestDatesEnabled,
         isInProgressEdit,
         booking: { checkIn: booking.checkIn, checkOut: booking.checkOut },
@@ -653,7 +652,7 @@ export function EditBookingPanel({
         getExistingGuestRange,
       }),
     [
-      multiDateRangesEnabled,
+      gridActive,
       perGuestDatesEnabled,
       isInProgressEdit,
       booking.checkIn,
@@ -748,7 +747,7 @@ export function EditBookingPanel({
   const overrideQuoteReady = !overrideEnabled || Boolean(overridePricingMode);
   // ALP-1311: an empty date box leaves the grid with no nights, and the server
   // reads an empty night list as the whole stay, so nothing is priced or saved.
-  const gridDatesReady = !multiDateRangesEnabled || Boolean(checkIn && checkOut);
+  const gridDatesReady = !gridActive || Boolean(checkIn && checkOut);
   const modificationPayloadJson =
     hasChanges && overrideQuoteReady && gridDatesReady
       ? JSON.stringify(buildModificationPayload())
@@ -1536,6 +1535,19 @@ export function EditBookingPanel({
     quote && (quote.capacityAvailable || (overCapacityConfirmActive && confirmOverCapacity)),
   );
 
+  function proposalGuest(guest: Guest | NewGuest, fields?: GuestStayFields) {
+    const datesUnchanged = guestStays.checkIn === booking.checkIn && guestStays.checkOut === booking.checkOut;
+    const stay = fields ?? (datesUnchanged ? guest : undefined);
+    return {
+      firstName: guest.firstName,
+      lastName: guest.lastName,
+      ageTierLabel: ageTierOptions.find((option) => option.tier === guest.ageTier)?.label ?? guest.ageTier,
+      isMember: guest.isMember,
+      nights: stay?.nights ?? [],
+      stay: stay?.stayStart && stay.stayEnd ? { start: stay.stayStart, end: stay.stayEnd } : null,
+    };
+  }
+
   return (
     <div className="space-y-6">
       {/* Admin override (issue #1668) */}
@@ -1564,6 +1576,14 @@ export function EditBookingPanel({
         onCheckInChange={handleCheckInChange}
         onCheckOutChange={handleCheckOutChange}
       />
+      {!gridDatesReady ? (
+        <p role="status">Enter both dates to see the price</p>
+      ) : gridActive && (guestStays.checkIn !== checkIn || guestStays.checkOut !== checkOut) ? (
+        <div role="status" className="text-sm text-warning-11">
+          {guestStays.checkIn !== checkIn && <p>Selected nights set check-in to {formatStayDate(guestStays.checkIn, format)}.</p>}
+          {guestStays.checkOut !== checkOut && <p>Selected nights set check-out to {formatStayDate(guestStays.checkOut, format)}.</p>}
+        </div>
+      ) : null}
 
       {/* Guests */}
       <EditGuestsCard
@@ -1867,7 +1887,7 @@ export function EditBookingPanel({
             <Button
               onClick={handleSaveClick}
               disabled={
-                !modificationPayloadJson ||
+                (gridActive ? !quoteIsFor(modificationPayloadJson) : !modificationPayloadJson) ||
                 // #4533: said by the finished-stay card above, never silent.
                 finishedStayLocked ||
                 saving ||
@@ -1920,11 +1940,11 @@ export function EditBookingPanel({
               onSubmit={submitExceptionRequest}
               proposal={{
                 lodgeName: null,
-                checkIn,
-                checkOut,
+                checkIn: guestStays.checkIn,
+                checkOut: guestStays.checkOut,
                 envelopeNightCount: countNightsDateOnly(
-                  parseDateOnly(checkIn),
-                  parseDateOnly(checkOut),
+                  parseDateOnly(guestStays.checkIn),
+                  parseDateOnly(guestStays.checkOut),
                 ),
                 base: {
                   checkIn: booking.checkIn,
@@ -1951,32 +1971,8 @@ export function EditBookingPanel({
                     : null,
                 omittedChanges: exceptionOmissions.omittedChanges,
                 guests: [
-                  ...remainingGuests.map((guest) => ({
-                    firstName: guest.firstName,
-                    lastName: guest.lastName,
-                    ageTierLabel:
-                      ageTierOptions.find((option) => option.tier === guest.ageTier)
-                        ?.label ?? guest.ageTier,
-                    isMember: guest.isMember,
-                    nights: existingGuestNights[guest.id] ?? [],
-                    stay:
-                      guest.stayStart && guest.stayEnd
-                        ? { start: guest.stayStart, end: guest.stayEnd }
-                        : null,
-                  })),
-                  ...addedGuests.map((guest) => ({
-                    firstName: guest.firstName,
-                    lastName: guest.lastName,
-                    ageTierLabel:
-                      ageTierOptions.find((option) => option.tier === guest.ageTier)
-                        ?.label ?? guest.ageTier,
-                    isMember: guest.isMember,
-                    nights: guest.nights ?? [],
-                    stay:
-                      guest.stayStart && guest.stayEnd
-                        ? { start: guest.stayStart, end: guest.stayEnd }
-                        : null,
-                  })),
+                  ...remainingGuests.map((guest, index) => proposalGuest(guest, guestStays.existing?.[index])),
+                  ...addedGuests.map((guest, index) => proposalGuest(guest, guestStays.added[index])),
                 ],
               }}
             />

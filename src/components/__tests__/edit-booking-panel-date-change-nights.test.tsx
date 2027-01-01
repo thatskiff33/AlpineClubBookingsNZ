@@ -10,6 +10,7 @@
  * freeze; the edit policy's own `today` is fixed.
  */
 import "@testing-library/jest-dom/vitest";
+import { act } from "react";
 import { render, screen, fireEvent, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditBookingPanel } from "@/components/edit-booking-panel";
@@ -34,7 +35,7 @@ function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function installFetch() {
+function installFetch(delay?: Promise<void>) {
   quoteBodies.length = 0;
   saveBodies.length = 0;
   global.fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -45,6 +46,7 @@ function installFetch() {
     if (url.includes("/api/promo-codes/guest-codes")) return jsonResponse({ multiPromoCodes: false, guests: [] });
     if (url.includes("/modify-quote")) {
       quoteBodies.push(body);
+      await delay;
       return jsonResponse({
         newTotalPriceCents: 25000,
         newDiscountCents: 0,
@@ -89,7 +91,7 @@ function guest(id: string, firstName: string, nights: string[]) {
 const ann = guest("ann", "Ann", ["2026-09-01", "2026-09-03"]);
 const cal = guest("cal", "Cal", ["2026-09-01", "2026-09-02", "2026-09-03"]);
 
-function renderPanel(guests: Array<ReturnType<typeof guest>>) {
+function renderPanel(guests: Array<ReturnType<typeof guest>>, mode: "future" | "in-progress" | "override" = "future") {
   render(
     <EditBookingPanel
       booking={{
@@ -97,7 +99,7 @@ function renderPanel(guests: Array<ReturnType<typeof guest>>) {
         checkIn: "2026-09-01",
         checkOut: "2026-09-04",
         guests,
-        viewerRole: "MEMBER",
+        viewerRole: mode === "override" ? "ADMIN" : "MEMBER",
         finalPriceCents: 25000,
         totalPriceCents: 25000,
         discountCents: 0,
@@ -106,15 +108,16 @@ function renderPanel(guests: Array<ReturnType<typeof guest>>) {
         canEditNonMemberGuestNames: true,
         canFixNonMemberGuestNameTypos: true,
         editPolicy: {
-          mode: "future" as const,
-          today: "2026-08-01",
-          editableFrom: null,
-          checkInEditable: true,
-          adminOverrideAvailable: false,
+          mode: mode === "override" ? "future" : mode,
+          today: mode === "in-progress" ? "2026-09-02" : "2026-08-01",
+          editableFrom: mode === "in-progress" ? "2026-09-03" : null,
+          checkInEditable: mode !== "in-progress",
+          adminOverrideAvailable: mode === "override",
         },
         requiresAdminReview: false,
         adminReviewStatus: null,
       }}
+      canAdminOverride={mode === "override"}
       onDone={vi.fn()}
     />,
   );
@@ -178,13 +181,14 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     renderPanel([ann, cal]);
     typeDates({ checkOut: "2026-09-06" });
 
-    expect(nightsShownOn("Ann")).toHaveLength(2);
+    expect(nightsShownOn("Ann")).toHaveLength(4);
     expect(nightsShownOn("Cal")).toHaveLength(5);
+    expect(await screen.findByText("New price", {}, { timeout: 2500 })).toBeVisible();
     const bodies = await saveAndReadBodies();
     for (const body of [bodies.quote, bodies.save]) {
       expect(body.checkOut).toBe("2026-09-06");
       expect(stays(body)).toEqual({
-        ann: ["2026-09-01", "2026-09-03"],
+        ann: ["2026-09-01", "2026-09-03", "2026-09-04", "2026-09-05"],
         cal: ["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04", "2026-09-05"],
       });
     }
@@ -216,7 +220,7 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     const { save } = await saveAndReadBodies();
     expect(save.checkOut).toBe("2026-09-05");
     expect(stays(save)).toEqual({
-      ann: ["2026-09-01", "2026-09-03"],
+      ann: ["2026-09-01", "2026-09-03", "2026-09-04"],
       cal: ["2026-09-01", "2026-09-03", "2026-09-04"],
     });
   });
@@ -235,10 +239,75 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
     expect(save.addGuests?.map((added) => added.nights)).toEqual([["2026-09-02"]]);
   });
 
+  it("keeps a tick on the typed dates when the last night is switched off", async () => {
+    renderPanel([ann]);
+    typeDates({ checkOut: "2026-09-06" });
+    fireEvent.click(nightButtonsOn("Ann").at(-1)!);
+    expect(nightButtonsOn("Ann")).toHaveLength(3);
+    const { save } = await saveAndReadBodies();
+    expect(save.checkOut).toBe("2026-09-05");
+  });
+
+  it("shows the actual check-in after the first night is unticked", () => {
+    renderPanel([ann]);
+    fireEvent.click(nightButtonsOn("Ann")[0]!);
+    expect(screen.getByText(/Selected nights set check-in to .*3 Sep/i)).toBeVisible();
+  });
+
+  it("shows the actual check-out after removing the last guest on the extended nights", async () => {
+    renderPanel([cal, { ...ann, nights: ["2026-09-01", "2026-09-02"], stayEnd: "2026-09-03" }]);
+    fireEvent.click(screen.getByLabelText("Multiple date ranges"));
+    typeDates({ checkOut: "2026-09-06" });
+    fireEvent.click(nightButtonsOn("Cal")[1]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    expect(screen.getByLabelText("Check-out")).toHaveValue("2026-09-06");
+    expect(screen.getByText(/Selected nights set check-out to .*3 Sep/i)).toBeVisible();
+    const { quote, save } = await saveAndReadBodies();
+    expect(quote.checkOut).toBe("2026-09-03");
+    expect(save.checkOut).toBe(quote.checkOut);
+  });
+
+  it("disables Save until the quote matches the latest grid payload", async () => {
+    renderPanel([ann]);
+    typeDates({ checkOut: "2026-09-06" });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 2500 });
+    fireEvent.click(nightButtonsOn("Ann")[1]!);
+    expect(save).toBeDisabled();
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 2500 });
+  });
+
+  it("ignores a price already on its way when a grid date is cleared", async () => {
+    let release!: () => void;
+    installFetch(new Promise<void>((resolve) => { release = resolve; }));
+    renderPanel([ann]);
+    typeDates({ checkOut: "2026-09-06" });
+    await waitFor(() => expect(quoteBodies).toHaveLength(1), { timeout: 2500 });
+    typeDates({ checkOut: "" });
+    await act(async () => release());
+    expect(screen.queryByText("New price")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByText("Enter both dates to see the price")).toBeVisible();
+  });
+
+  it.each(["in-progress", "override"] as const)("does not gate a hidden grid: %s", async (mode) => {
+    renderPanel([ann], mode);
+    if (mode === "override") {
+      fireEvent.click(screen.getByLabelText(/Move locked\/past dates/i));
+      fireEvent.click(screen.getByLabelText(/Recalculate price/i));
+    }
+    expect(screen.queryByLabelText("Multiple date ranges")).toBeNull();
+    typeDates({ checkOut: "" });
+    expect(screen.queryByText("Enter both dates to see the price")).toBeNull();
+    await waitFor(() => expect(quoteBodies).toHaveLength(1), { timeout: 2000 });
+    expect(quoteBodies[0]).not.toHaveProperty("guestStayRanges");
+  });
+
   it("stays on screen while a date is cleared", () => {
     renderPanel([ann, cal]);
     typeDates({ checkIn: "" });
     expect(screen.getByLabelText("Check-in")).toHaveValue("");
+    expect(screen.getByText("Enter both dates to see the price")).toBeVisible();
     typeDates({ checkIn: "2026-09-02" });
     expect(nightsShownOn("Cal")).toHaveLength(2);
   });
@@ -254,6 +323,6 @@ describe("EditBookingPanel — new dates reach each guest's nights (ALP-1311)", 
 
     typeDates({ checkIn: "2026-09-01" });
     const { save } = await saveAndReadBodies();
-    expect(stays(save).ann).toEqual(["2026-09-01", "2026-09-03"]);
+    expect(stays(save).ann).toEqual(["2026-09-01", "2026-09-03", "2026-09-04", "2026-09-05"]);
   });
 });

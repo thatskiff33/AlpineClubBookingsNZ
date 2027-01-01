@@ -3,9 +3,9 @@
   nights, so new dates typed into **Check-in** or **Check-out** were dropped
   without a word, and the booking kept, priced and held beds on nights the person
   had taken out. Now each guest's nights follow the dates: nights outside them go,
-  a gap inside them is kept, and a guest who was staying every night stays every
-  new night. If a new first or last night would be left with nobody, the guests
-  who arrived first or left last cover it. The night grid shows the result, and
-  the price is worked out on it, before anything is saved. Clearing a date box
-  with **Multiple date ranges** on no longer breaks the page; nothing is priced or
-  can be saved until both dates are filled in. Nothing to do after upgrading.
+  and everyone on the first or last occupied night gains and pays for extra
+  nights at that end, keeping gaps in between. A guest left with no nights
+  gets the whole new stay. Check each row and the new price before saving.
+  The editor explains missing dates and shows when the chosen nights change
+  the booking's dates. The Booking Officer request shows the stays it sends.
+  Nothing to do after upgrading.

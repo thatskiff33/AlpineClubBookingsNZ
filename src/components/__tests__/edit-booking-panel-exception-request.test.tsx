@@ -222,6 +222,73 @@ afterEach(() => {
 });
 
 describe("EditBookingPanel — when the request action appears", () => {
+  it("keeps stored gaps on an in-progress request without a date change", async () => {
+    const booking = makeBooking();
+    const guest = booking.guests[0]!;
+    quoteResponse = modifyResponse;
+    render(
+      <EditBookingPanel
+        booking={{
+          ...booking,
+          checkOut: "2026-09-07",
+          guests: [
+            { ...guest, nights: ["2026-09-04", "2026-09-06"] },
+            { ...guest, id: "g2", memberId: "member-cal", firstName: "Cal" },
+          ],
+          editPolicy: { ...booking.editPolicy, mode: "in-progress", checkInEditable: false, today: "2026-09-05" },
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove Future" })[1]!);
+    const card = await screen.findByTestId("request-officer-approval", {}, { timeout: 2500 });
+    expect(card).toHaveTextContent("2 across 1 guest");
+  });
+
+  it.each(["future", "in-progress"] as const)("describes the requested stays, not hidden grid nights: %s", async (mode) => {
+    const booking = makeBooking();
+    const guest = booking.guests[0]!;
+    const inProgress = mode === "in-progress";
+    quoteResponse = modifyResponse;
+    render(
+      <EditBookingPanel
+        booking={{
+          ...booking,
+          checkOut: "2026-09-07",
+          guests: inProgress
+            ? [{ ...guest, nights: ["2026-09-04", "2026-09-06"] }]
+            : [guest, { ...guest, id: "g2", memberId: "member-cal", firstName: "Cal" }],
+          editPolicy: {
+            ...booking.editPolicy,
+            mode,
+            checkInEditable: !inProgress,
+            today: inProgress ? "2026-09-05" : booking.editPolicy.today,
+          },
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    if (!inProgress) fireEvent.click(screen.getByLabelText("Per guest booking dates"));
+    fireEvent.change(screen.getByLabelText("Check-out"), { target: { value: "2026-09-09" } });
+    const card = await screen.findByTestId("request-officer-approval", {}, { timeout: 2500 });
+    expect(card).toHaveTextContent(inProgress ? "5 across 1 guest" : "6 across 2 guests");
+    expect(card).toHaveTextContent(inProgress ? /the whole stay/ : /4 Sept? 2026 to 7 Sept? 2026/);
+    fireEvent.change(screen.getByLabelText(/Why are you asking/i), { target: { value: "Travel plans changed." } });
+    fireEvent.click(screen.getByRole("button", { name: /Request Booking Officer approval/i }));
+    await screen.findByTestId("exception-request-sent");
+    const request = fetchMock.mock.calls.find(([url]) => String(url).includes("/exception-requests"));
+    const body = JSON.parse(String((request?.[1] as RequestInit).body));
+    if (inProgress) {
+      expect(body.checkOut).toBe("2026-09-09");
+      expect(body.guestStayRanges).toBeUndefined();
+    } else {
+      expect(body.checkOut).toBeUndefined();
+      expect(body.guestStayRanges).toEqual(["g1", "g2"].map((guestId) => ({
+        guestId, stayStart: "2026-09-04", stayEnd: "2026-09-07",
+      })));
+    }
+  });
+
   it("does not offer it before a refusal has happened", async () => {
     render(<EditBookingPanel booking={makeBooking()} onDone={vi.fn()} />);
     await shortenStayAndWaitForSave();

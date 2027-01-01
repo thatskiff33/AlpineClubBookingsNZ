@@ -12,5 +12,5 @@ None
 - Writer class(es), canonical lock key(s), and acquisition order: N/A, browser code only: the booking editor now sends the right nights to the same quote and save routes.
 - Immutable pre-lock key source and mutable under-lock re-read: N/A
 - Status-guarded claim and proof that a lost claim runs no side effect: N/A
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: N/A, no server file changed. #6183 (ALP-1244) fixed the same fault on the page that makes a new booking.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Editor history #6230, #6094, #6068, #6056, #6042, #5833, #5754, #5634, #5570, #5510. No server writer, lock tier, order or registration changes (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003). The panel tests compare quote and save requests. Open PR list unavailable here.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
