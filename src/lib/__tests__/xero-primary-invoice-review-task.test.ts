@@ -125,6 +125,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
   it.each([
     ["an overcharge, first told of a price drop", "OVERBILLED", { gapCents: -5_000, cancelledBeforeFound: true }],
     ["cash on a named invoice", "UNMATCHED_CASH", { gapCents: 4_000 }],
+    ["a payment a Retry closed on by its amount (ALP-1312)", "UNPROVEN_CARD_PAYMENT", { gapCents: 4_000 }],
   ] as const)("MUTATION ALP-1257: %s: an earlier task is answered as it stands, open or resolved, and never sent for by the app", async (_case, kind, over) => {
     for (const earlier of [held(), held(BY_A_PERSON)]) {
       mocks.xeroSyncOperation.findMany.mockResolvedValue([earlier]);
@@ -281,6 +282,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     ["a kept late card payment's invoice bills the change", "UNDERBILLED", { keptInvoiceBillsChange: true }],
     ["an overcharge", "OVERBILLED", {}],
     ["cash on a named invoice (ALP-1198)", "UNMATCHED_CASH", {}],
+    ["a payment a Retry closed on by its amount (ALP-1312)", "UNPROVEN_CARD_PAYMENT", {}],
   ] as const)("MUTATION ALP-1257: the Xero panel shows the whole task and never calls it paid: %s", (_case, kind, over) => {
     for (const cardAlreadyTaken of [false, true]) {
       const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "OVERBILLED" ? -8_000 : 8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);
@@ -289,6 +291,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       expect(shown.headline).toBe(
         kind === "UNMATCHED_CASH"
           ? "A payment on this booking's first Xero invoice needs checking."
+          : kind === "UNPROVEN_CARD_PAYMENT" ? "A payment the app took as this booking's card payment needs checking."
           : `This booking's first Xero invoice bills ${kind === "UNDERBILLED" ? "less" : "more"} than the booking is worth.`,
       );
       expect(shown.nextStep).not.toMatch(/nothing more is needed|clear the row/);

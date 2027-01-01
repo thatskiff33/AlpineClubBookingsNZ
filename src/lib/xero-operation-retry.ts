@@ -75,7 +75,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
+import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, confirmRepairPayment, findRepairPayment, raiseUnprovenCardPaymentTask, repairFailureFields, resumeUnfinishedCardInvoice, UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -1516,11 +1516,12 @@ export async function retryXeroSyncOperation(
               REPAIR_RESET_NOT_CLOSED_MESSAGE,
             );
           }
-          const recorded = await findRepairPayment(operation, repair, mayBeInXero);
+          const recorded = await findRepairPayment(operation, repair);
           if (recorded) {
+            await raiseUnprovenCardPaymentTask(operation.localId!, repair.invoiceId, recorded, createdByMemberId);
             const result = await close(
               { payment: { paymentID: recorded.paymentId, amount: recorded.amountCents / 100 } },
-              "The payment was already recorded in Xero; closed the operation without paying again.",
+              recorded.unproven ? UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE : "The payment was already recorded in Xero; closed the operation without paying again.",
               "The payment is already recorded in Xero; retry once to close this operation.",
               recorded.extraLinks,
             );
@@ -1541,6 +1542,7 @@ export async function retryXeroSyncOperation(
             role: repair.linkRole,
             createdByMemberId,
             metadata: invoicePaymentLinkMetadata({ invoiceId: repair.invoiceId, amountCents: repair.amountCents }),
+            confirmAnswered: confirmRepairPayment(operation.localModel, repair),
           });
           const result = await close(
             { payment: { paymentID: paymentId, amount: repair.amountCents / 100 } },

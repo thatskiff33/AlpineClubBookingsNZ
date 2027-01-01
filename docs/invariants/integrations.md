@@ -1612,7 +1612,9 @@ with one document.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends none again, nor a dead
   worker's, and alerts daily.
-  A booking invoice's Retry looks first, by reference.
+  A booking invoice's Retry looks first, by reference. One known by its amount
+  alone closes the row with a finance task; none is sent. A payment it sends is
+  linked only once read back, live at those cents.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
 - **Limits.** A dropped connection, a 5xx or, elsewhere, a dead worker is not

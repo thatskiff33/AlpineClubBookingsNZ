@@ -2,6 +2,7 @@ import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-o
 import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { CardPaymentNotConfirmedError } from "@/lib/xero-card-payment-not-confirmed";
 import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
@@ -39,6 +40,8 @@ export function namedXeroErrorCode(error: unknown): string | null {
   if (error instanceof XeroRequestTimedOutError && error.code) return error.code;
   // ALP-1294: a booking's invoice Xero made whose id the app could not write down.
   if (error instanceof BookingInvoiceNotRecordedError) return error.code;
+  // ALP-1312: a Retry's card payment Xero answered for that the app did not find on the invoice.
+  if (error instanceof CardPaymentNotConfirmedError) return error.code;
   return isXeroCashCreditRefusalError(error) ? error.code : null;
 }
 

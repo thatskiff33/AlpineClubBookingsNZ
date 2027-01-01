@@ -116,6 +116,8 @@ vi.mock("@/lib/prisma", () => {
     },
     payment: {
       findUnique: mocks.findUniquePayment,
+      // ALP-1312: the booking a payment known by its amount alone is asked about.
+      findUniqueOrThrow: async () => ({ bookingId: "book_123" }),
       update: mocks.updatePayment,
     },
     member: {
@@ -132,6 +134,8 @@ vi.mock("@/lib/prisma", () => {
       findFirst: mocks.findFirstPaymentTransaction,
       // Only a case of a capture no change can be read from counts one.
       count: async () => (await mocks.countPaymentTransaction()) ?? 0,
+      // ALP-1312: no other writer sent a card payment of this booking's.
+      findMany: async () => [],
     },
     // #3971: a subscription invoice retry reads its charge first.
     membershipSubscriptionCharge: {
@@ -281,6 +285,7 @@ import {
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { CLUB_NAME } from "@/config/club-identity";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
+import { UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE } from "@/lib/xero-unfinished-card-invoice";
 import { PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE } from "@/lib/xero-partial-invoice-repair-amount";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
@@ -2876,6 +2881,8 @@ describe("retryXeroSyncOperation", () => {
         invoiceId: "inv_123",
         amountCents: 4567,
       },
+      // ALP-1312: a booking's card payment is looked for on the invoice before it is linked.
+      confirmAnswered: expect.any(Function),
     });
   });
 
@@ -4986,8 +4993,12 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     mocks.findManyXeroObjectLink.mockResolvedValue([paymentLink(metadata)]);
 
     await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({
-      message: "The payment was already recorded in Xero; closed the operation without paying again.",
+      message: UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE,
     });
+    // ALP-1312: known by its amount alone, so finance is asked, once, before the row closes.
+    const asked = { entityType: "REVIEW", localModel: "Booking", localId: "book_123", lastErrorCode: "PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT", replayable: false, requestPayload: expect.objectContaining({ gapCents: 4567, xeroPaymentId: "xpay_earlier" }) };
+    expect(mocks.createOperation.mock.calls.map(([call]) => call.data)).toEqual([expect.objectContaining(asked)]);
+    expect(mocks.createOperation.mock.invocationCallOrder[0]).toBeLessThan(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]!);
     expect(mocks.findManyXeroObjectLink).toHaveBeenCalledWith({
       where: {
         localModel: "Payment",

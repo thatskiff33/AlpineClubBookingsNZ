@@ -5218,7 +5218,10 @@ recorded fee), not its fee alone:
   `INV-PAY-194`): what is still due on one the cancel overtook, committed with
   the link, a refund whose credit note was refused
   (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
-  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
+  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). One more is raised by an
+  officer's Retry that closed on a payment of the card payment's amount which
+  nothing shows is that payment (`PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT`,
+  ALP-1312), before the row closes. The booking-vs-Xero repair pass expects no invoice or
   note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
@@ -5302,7 +5305,9 @@ recorded fee), not its fee alone:
   zero repair amount on a non-zero invoice is reported as taken by applied
   credit, but that path is defensive and effectively unreachable today: every
   create that skips its payment records `paymentSkipped`, which refuses the
-  repair.
+  repair. What it may close on, and the one read after it pays, are in
+  [the retry's lifecycle](../STATE_MACHINES.md) (ALP-1312). How long live Xero
+  repeats an answer naming a payment deleted since is not verified.
 - **Limits.** A card capture of the anchor edit's own ask is recorded against
   the gap invoice by the capture's own receipt (#3953, `INV-PAY-139`, the row
   above): the link save queues receipts for captures the primary's cash does
