@@ -4624,6 +4624,28 @@ a cancellation and one deadlocked with it, a membership change under a family re
 the liability rule chosen by a save and by an import, and its clear-up behind a held charge)
 and `member-money-subscriptions.realdb.test.ts`.
 
+#### Joining fees in the money journal: the fee's row (ALP-1394)
+
+- **The fee's row**, in `src/lib/member-money/internal/subscription-posting.ts`
+  (`lockJoiningFeeCharges`): `SELECT 1 FROM "MemberJoiningFeeCharge" WHERE "id" = …
+  FOR NO KEY UPDATE`, one statement per fee, in id order. Whoever records a payment,
+  takes one back, names the fee's invoice or takes it off after a void holds it
+  (`src/lib/joining-fee-invoice.ts`), and reads the row's `xeroInvoiceId` again under
+  it: a fee that no longer names the invoice is left alone. No revenue moves, so there
+  is no `lock(1)` and no advisory key (`INV-LOCK-001`).
+- **Order** (`INV-LOCK-002`): after `lock(1)`, the season key and the subscription
+  charge rows; before a member's credit key, `MemberSubscription` and `Member`. A member
+  merge takes both members' fee rows straight after their charges, before any `Member`
+  row, so a payment being recorded and a merge wait for each other there.
+- **Two charges of one member at once** (an approval and an officer's later invoice)
+  meet on the row's primary key: `INSERT … ON CONFLICT DO NOTHING` waits for the first,
+  then reads its row under the lock and invoices that amount.
+- **Xero is never called inside one of these transactions.** The sender records its
+  invoice on the row in a transaction of its own, before its operation completes, so a
+  worker that dies between the two finds the invoice on the row and makes no second one.
+
+Proven by `joining-fee-ledger.realdb.test.ts`.
+
 #### Xero cash-credit refresh: the refresh cursor row (#5204)
 
 - **`XeroSyncCursor` row (`XERO_CASH_CREDITS` / `default`)** —

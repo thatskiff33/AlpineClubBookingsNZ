@@ -2598,6 +2598,12 @@ currency is told so.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
   operation. If Xero holds an invoice for it, void it there.
+- `JOINING_FEE_WITHOUT_EVENT`, `JOINING_FEE_AMOUNT_DRIFT`: a joining fee's record and
+  its journal entry disagree, or it has none.
+- `JOINING_FEE_INVOICE_DRIFT`: a joining fee's Xero invoice is for another amount than
+  the fee recorded, raised by an older version after the fee schedule changed. The cents
+  shown are the difference. Decide which is right; correct the invoice in Xero, or ask
+  a developer.
 
 `information` is expected, and lists what an officer may want to act on:
 
@@ -2611,6 +2617,12 @@ currency is told so.
   app has not seen another invoice cover. If a hand-made invoice on somebody else's
   Xero contact covers the member, the amount is not to be collected
   ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
+- `JOINING_FEE_WITHOUT_ROW`: an older version charged this joining fee. The app makes
+  its record by itself within about six hours while Xero is on, or when the fee is next
+  used. One whose member was merged away in the meantime stays listed.
+- `TWO_JOINING_FEES`: two members with a joining fee each were merged, so the one kept
+  has both. If only one was due, void the other's invoice in Xero; its debt stays in
+  the journal until a developer takes it out.
 
 Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
 

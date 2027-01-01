@@ -174,11 +174,18 @@ const { balance } = fixture;
     expect(await balance(sam)).toBe(4_500);
     // The second is told of by its own event, and then by the invoice's.
     await paymentEvent(pay(invoiceId, 4_500));
+    expect(await balance(sam)).toBe(0);
     await webhook(invoiceId);
     expect([await balance(sam), await censusOf(sam)]).toEqual([0, QUIET]);
     expect(await db.xeroObjectLink.count({ where: { localId: sam, role: "JOINING_FEE_PAYMENT", active: true } })).toBe(2);
+    // A read never rewrites the fee's own links: one that began before a void would turn them back on.
+    const links = () => db.xeroObjectLink.findMany({ where: { xeroObjectId: invoiceId }, orderBy: { id: "asc" }, select: { xeroObjectNumber: true } });
+    await db.xeroObjectLink.updateMany({ where: { xeroObjectId: invoiceId }, data: { xeroObjectNumber: "as stamped" } });
+    await webhook(invoiceId);
+    expect(await links()).toEqual([{ xeroObjectNumber: "as stamped" }, { xeroObjectNumber: "as stamped" }]);
     fake.deletePayment(first);
     await paymentEvent(first);
+    expect(await balance(sam)).toBe(3_000);
     await webhook(invoiceId);
     expect([await balance(sam), await censusOf(sam)]).toEqual([3_000, QUIET]);
     // Entered again in Xero.
@@ -269,6 +276,33 @@ const { balance } = fixture;
     for (const late of [() => webhook(old), () => paymentEvent(oldPayment), () => feeInvoice.recordJoiningFeeInvoice(paidRead), () => webhook(fresh!), () => paymentEvent(newPayment)]) await late();
     expect([await balance(sam), (await feeOf(sam)).xeroInvoiceId, await censusOf(sam)]).toEqual([0, fresh, QUIET]);
     expect((await db.xeroObjectLink.findMany({ where: { localId: sam, xeroObjectType: "INVOICE", active: true } })).map((link) => link.xeroObjectId)).toEqual([fresh, fresh]);
+  });
+
+  it("a payment read that waited while its invoice was taken off the fee records nothing", async () => {
+    const { sam, invoiceId } = await invoiced();
+    let recording!: Promise<void>;
+    await db.$transaction(async (tx) => {
+      await doors.lockJoiningFeeCharges(tx, [sam]);
+      recording = feeInvoice.recordJoiningFeeInvoice({ tenantId: transport.tenantId, invoice: { invoiceID: invoiceId, currencyCode: "NZD", payments: [{ paymentID: `${PREFIX}waited`, amount: 75, status: "AUTHORISED", date: "2026-07-01" }] } as never });
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      await tx.memberJoiningFeeCharge.update({ where: { id: sam }, data: { xeroInvoiceId: null } });
+    }, { timeout: 20_000 });
+    await recording;
+    expect(await balance(sam)).toBe(7_500);
+  });
+
+  it("a link to a voided invoice turned on again never names it as the fee's", async () => {
+    const { sam, invoiceId } = await invoiced();
+    await voided(invoiceId);
+    await db.xeroObjectLink.updateMany({ where: { xeroObjectId: invoiceId, localModel: "Member" }, data: { active: true } });
+    await invoiceLater(sam);
+    await runWorker();
+    expect([invoicesOf(sam).length, (await feeOf(sam)).xeroInvoiceId === invoiceId, await balance(sam)]).toEqual([2, false, 7_500]);
+    expect(await db.xeroObjectLink.count({ where: { xeroObjectId: invoiceId, active: true } })).toBe(0);
+    // Nor does a sender Xero answered with it again.
+    await voided((await feeOf(sam)).xeroInvoiceId!);
+    expect(await db.$transaction((tx) => feeInvoice.stampJoiningFeeInvoice(tx, sam, { id: invoiceId, number: null, url: null, metadata: {} }))).toBe("void");
+    expect((await feeOf(sam)).xeroInvoiceId).toBeNull();
   });
 
   it("raises it again after a void the app was never told of, and after a second one", async () => {

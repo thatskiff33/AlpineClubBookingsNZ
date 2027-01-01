@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // #4627 (D4): the transfer's journal half runs on PostgreSQL
 // (`booking-ledger-journal.realdb.test.ts`); here, that the merge calls it.
 const journalDoors = vi.hoisted(() => ({
-  lockSubscriptionChargesOfMembers: vi.fn(async (): Promise<void> => undefined), postMemberMergeTransfer: vi.fn(async () => null), postMemberCreditMergeTransfer: vi.fn(async () => null) }));
+  lockSubscriptionChargesOfMembers: vi.fn(async (): Promise<void> => undefined), lockJoiningFeeCharges: vi.fn(async (): Promise<void> => undefined), postMemberMergeTransfer: vi.fn(async () => null), postMemberCreditMergeTransfer: vi.fn(async () => null) }));
 /**
  * #4855: these doubles do not model the relation moves, so they cannot say
  * what is left naming the duplicate afterwards. The residual check answers
@@ -33,6 +33,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   postMemberMergeTransfer: journalDoors.postMemberMergeTransfer,
   // #4519: merge holds the charges before any `Member` row.
   lockSubscriptionChargesOfMembers: journalDoors.lockSubscriptionChargesOfMembers,
+  lockJoiningFeeCharges: journalDoors.lockJoiningFeeCharges,
   // #4517 (M5c): the credit transfer's journal half and its try-lock run on PostgreSQL (`member-money-credit-writers.realdb.test.ts`).
   postMemberCreditMergeTransfer: journalDoors.postMemberCreditMergeTransfer,
 }));
@@ -393,6 +394,10 @@ describe("executeMemberMerge", () => {
     expect(memberSpy.delete).toHaveBeenCalledWith({ where: { id: LOSER_ID } });
     // #4519: both members' subscription charges are held before the Member rows, the order a payment marked by hand takes them in.
     expect(journalDoors.lockSubscriptionChargesOfMembers).toHaveBeenLastCalledWith(expect.anything(), [MASTER_ID, LOSER_ID]);
+    // ALP-1394: then their joining fees, still before any Member row is written.
+    const fees = journalDoors.lockJoiningFeeCharges.mock.invocationCallOrder.at(-1)!;
+    expect(fees).toBeGreaterThan(journalDoors.lockSubscriptionChargesOfMembers.mock.invocationCallOrder.at(-1)!);
+    expect(fees).toBeLessThan(memberSpy.update.mock.invocationCallOrder[0]!);
     // #4517 (M5c): the credit lots follow the moved rows in the journal, after the receivable transfer.
     expect(journalDoors.postMemberCreditMergeTransfer).toHaveBeenCalledWith(expect.anything(), expect.anything(),
       { fromMemberId: LOSER_ID, toMemberId: MASTER_ID, actorMemberId: ACTOR_ID });

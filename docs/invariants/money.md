@@ -1509,8 +1509,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
   gives a new season row, post an explicit zero.
 - **R19, once per member**, in the approval, at the approval's own price. One
   resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
-  A repeat, a changed schedule or a later push never prices it again. An
-  officer's own skip posts nothing.
+  A repeat, a changed schedule or a later push never prices it again
+  (`INV-MONEY-063`). An officer's own skip posts nothing.
 - **A void posts nothing.** Voiding an invoice in Xero is a fact about a document,
   so the debt stands, unless another invoice covers everyone on it
   (`INV-MONEY-062`). A new bill for the same season takes the voided one out of
@@ -1595,3 +1595,34 @@ them has not (owner decision, 31 Dec 2026, ALP-1396).
 
 Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.test.ts`,
 `member-money-subscription-posting.test.ts`, `member-money-subscription-census.test.ts`.
+
+## INV-MONEY-063
+
+**Related: `INV-MONEY-060`, `INV-MONEY-061`, `INV-LOCK-001`, `INV-LOCK-002`.**
+
+A member's joining fee has one row, `MemberJoiningFeeCharge`, one debt and at most
+one live Xero invoice (ALP-1394).
+
+- **The row answers first.** Once charged, a fee is invoiced at the row's amount
+  whatever the schedule or the queue says. An officer's different amount is refused.
+  An exempt member stays exempt. Its id is the member first charged, so R19's key
+  survives a merge, which moves `memberId`.
+- **A later officer invoice charges the fee**: row, R19 and the queued invoice
+  commit together (`chargeJoiningFeeLater`).
+- **Payments** post as a subscription's do (`INV-MONEY-061`), through the same
+  engine, from a whole read of the invoice the row names.
+- **A void leaves the debt, once.** It reverses the payments recorded on THAT
+  invoice, clears it from the row and turns its links off, recorded as VOIDED. A
+  later event about it finds no fee. No stamp names an invoice recorded as void, and
+  the next one's Xero idempotency key names every voided one.
+- **Two fees after a merge** both stand. The app invoices neither again.
+- **An earlier release's gaps** are closed from what it recorded, never guessed
+  (`ensureJoiningFeeCharge`): at the next charge, invoice read or merge, or by the
+  six-hourly sweep, which also re-reads invoices whose news may have been missed. A
+  fee with no R19 is the copy-in's (ALP-1421), through `recordPastJoiningFee`.
+- **Locks.** Payments, stamps and voids hold only the fee's row, after any
+  subscription charge and before credit, `MemberSubscription` and `Member`.
+
+A Xero credit note is not cash and posts nothing.
+
+Pins: `joining-fee-ledger.realdb.test.ts`, `member-money-subscription-posting.test.ts`.

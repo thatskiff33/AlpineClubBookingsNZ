@@ -1878,9 +1878,14 @@ invoice covers everyone on it (ALP-1396). The rules are `INV-MONEY-060`,
 - **The census** (`member-money:subscription-census`) takes the deploy time from
   the operator and never guesses it.
 
-Not in M7: withdrawing an app-only bill confirmed by mistake, taking payment for a
-joining fee in the app, recording a joining fee an officer invoices later, and
-history from before the deploy (M9, #4521).
+- **Joining fees** (ALP-1394, `INV-MONEY-063`). Each has a row of its own, so its Xero
+  payments (`joining-fee-xero-receipt:<organisation>:<payment>`), its void and a later
+  officer invoice run through the subscription engine (`charge-posting.ts`), told which
+  kind of charge it is by a `ChargeSubject`. A bank transfer recorded with Xero off
+  (M14) uses the same row and door.
+
+Not in M7: withdrawing an app-only bill confirmed by mistake, taking cash for a
+joining fee in the app, and history from before the deploy (M9, #4521).
 
 ## 11. Proposed children, in shipping order
 
