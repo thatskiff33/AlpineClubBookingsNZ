@@ -51,7 +51,7 @@ import {
 } from "@/lib/xero-resolve-invoice-copy";
 import { isUnansweredXeroCreate } from "@/lib/xero-unanswered-write";
 
-type InvoiceRow = Pick<XeroSyncOperation, "entityType" | "operationType" | "localModel" | "localId" | "correlationKey" | "status" | "queueType" | "lastErrorCode" | "manuallyResolvedAt" | "xeroObjectId" | "requestPayload">;
+type InvoiceRow = Pick<XeroSyncOperation, "entityType" | "operationType" | "localModel" | "localId" | "correlationKey" | "status" | "queueType" | "lastErrorCode" | "manuallyResolvedAt" | "xeroObjectId" | "requestPayload"> & { replayable?: boolean };
 
 /** Whether the row raises a booking's own invoice, by the one key that invoice has. */
 const isBookingInvoiceCreate = (row: InvoiceRow): row is InvoiceRow & { localId: string } =>
@@ -60,10 +60,11 @@ const isBookingInvoiceCreate = (row: InvoiceRow): row is InvoiceRow & { localId:
 /**
  * What a row that raises a booking's own invoice asks of an officer: its
  * invoice's number, or, once given, only a Retry. Null for any other row, and
- * for one that failed with an answer, whose invoice was never made.
+ * for one that failed with an answer, whose invoice was never made. And for one
+ * marked non-replayable: its number would wait for a Retry that is never let run.
  */
 export function bookingInvoiceAsk(row: InvoiceRow): "number" | "retry" | null {
-  if (row.status !== "FAILED" || row.manuallyResolvedAt !== null || !isBookingInvoiceCreate(row)) return null;
+  if (row.status !== "FAILED" || row.manuallyResolvedAt !== null || row.replayable === false || !isBookingInvoiceCreate(row)) return null;
   if (namesItsInvoice(row)) return "retry";
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) ? "number" : null;
 }

@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type NoteRow = {
   id: string;
+  createdAt: Date;
   status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   queueType: string | null;
   xeroObjectId: string | null;
@@ -92,6 +93,7 @@ const R2 = "re_2";
 function queue(cardRefundId: string, cents: number): NoteRow {
   const row: NoteRow = {
     id: `op_${state.notes.length + 1}`,
+    createdAt: new Date(Date.UTC(2026, 5, 20, 0, state.notes.length)),
     status: "PENDING",
     queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE,
     xeroObjectId: null,
@@ -106,7 +108,7 @@ function queue(cardRefundId: string, cents: number): NoteRow {
 
 /** An officer's Retry of a failed row: a new row with no queue type, carrying the same refund and capture. */
 function retryOf(failed: NoteRow): NoteRow {
-  const row: NoteRow = { ...failed, id: `op_${state.notes.length + 1}`, status: "PENDING", queueType: null };
+  const row: NoteRow = { ...failed, id: `op_${state.notes.length + 1}`, createdAt: new Date(Date.UTC(2026, 5, 20, 0, state.notes.length)), status: "PENDING", queueType: null };
   state.notes.push(row);
   return row;
 }

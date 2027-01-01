@@ -226,7 +226,7 @@ describe("OperationItem failure explanation (#4278)", () => {
     ["an extra invoice for a booking change", { localModel: "BookingModification", localId: "mod_1" }, /mark every failed operation for this booking change resolved/, /press Retry in background/],
     ["a booking's own invoice", { localModel: "Payment", localId: "pay_1" }, /press Retry in background/, /mark every failed operation/],
   ])("ALP-1125: %s the app lost track of gets its own next step", (_label, anchor, shown, absent) => {
-    renderItem(makeOperation({ ...anchor, status: "FAILED", lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "Stuck running." }));
+    renderItem(makeOperation({ ...anchor, status: "FAILED", replayable: true, lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "Stuck running." }));
     expect(screen.getByText(shown)).toBeDefined();
     expect(screen.queryByText(absent)).toBeNull();
   });

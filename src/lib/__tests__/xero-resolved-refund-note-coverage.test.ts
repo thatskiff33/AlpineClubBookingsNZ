@@ -19,13 +19,13 @@ const NOTE_ID = "note-n1";
 
 type Link = { xeroObjectId: string; active: boolean; metadata: unknown };
 
-type Row = { id: string; correlationKey: string | null; requestPayload: unknown; xeroObjectId: string | null; responsePayload?: unknown };
+type Row = { id: string; createdAt?: Date; correlationKey: string | null; requestPayload: unknown; xeroObjectId: string | null; responsePayload?: unknown };
 
 /** The two reads the reader makes, over in-memory rows; links honour the `active` and `xeroObjectId` filters. */
 function fakeDb(requestPayload: unknown, links: Link[], rows?: Row[]) {
   return {
     xeroSyncOperation: {
-      findMany: vi.fn(async () => rows ?? [{ id: "row-n1", correlationKey: "key-n1", requestPayload, xeroObjectId: NOTE_ID }]),
+      findMany: vi.fn(async () => (rows ?? [{ id: "row-n1", correlationKey: "key-n1", requestPayload, xeroObjectId: NOTE_ID }]).map((row, index) => ({ createdAt: new Date(Date.UTC(2026, 5, 20, 0, index)), ...row }))),
     },
     xeroObjectLink: {
       findMany: vi.fn(async ({ where }: { where: { active?: boolean; xeroObjectId?: { in: string[] } } }) =>
@@ -195,10 +195,11 @@ describe("#4051 case 1: a resolved original and its retry count once", () => {
 
   /** The reader's two row reads: the resolved rows, and (#4051) every create row on the payment. */
   function groupsDb(rows: CreateRow[], links: Link[]) {
+    const dated = rows.map((row) => ({ createdAt: new Date("2026-06-19T00:00:00.000Z"), ...row }));
     return {
       xeroSyncOperation: {
         findMany: vi.fn(async ({ where }: { where: { manuallyResolvedAt?: unknown } }) =>
-          where.manuallyResolvedAt === undefined ? rows : rows.filter((row) => row.manuallyResolvedAt !== null),
+          where.manuallyResolvedAt === undefined ? dated : dated.filter((row) => row.manuallyResolvedAt !== null),
         ),
       },
       xeroObjectLink: { findMany: vi.fn(async () => links) },
@@ -227,6 +228,18 @@ describe("#4051 case 1: a resolved original and its retry count once", () => {
 
   it("MUTATION: the retry's note voided, its link still active until the nightly cleanup: the hand resolve stands", async () => {
     expect(await coveredOf([original(), retry()], [{ ...liveRetryLink, metadata: { amountCents: 25_000, status: "VOIDED" } }])).toBe(25_000);
+  });
+
+  it("MUTATION (ALP-1270): one row that names no refund and two that name different ones cover the same, whatever order they are read in", async () => {
+    const at = (day: number) => ({ createdAt: new Date(Date.UTC(2026, 5, day)) });
+    const none = original({ id: "none", ...at(1) });
+    const first = original({ id: "first", ...at(2), requestPayload: { ...READABLE, cardRefundId: "re_1" } });
+    const second = retry({ id: "second", ...at(3), requestPayload: { ...READABLE, cardRefundId: "re_2" }, xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT });
+    for (const rows of [[none, first, second], [none, second, first], [first, none, second], [first, second, none], [second, none, first], [second, first, none]]) {
+      expect(await coveredOf(rows, [])).toBe(50_000);
+      // The first refund's note is in Xero too: the row that names none is that note.
+      expect(await coveredOf(rows.map((row) => (row === first ? { ...first, xeroObjectId: RETRY_NOTE, manuallyResolvedAt: null } : row)))).toBe(25_000);
+    }
   });
 
   it("MUTATION: an original and its retry both resolved naming no note count one amount", async () => {

@@ -1942,12 +1942,28 @@ describe("completeXeroSyncOperation clears a stale error on success", () => {
     });
   });
 
-  it("a PARTIAL completion leaves them as they are", async () => {
+  it("a PARTIAL completion leaves any other code as it is: some fence the row", async () => {
     const tx = store();
     await completeXeroSyncOperation(xeroClaim("op_note"), { status: "PARTIAL" }, { store: tx as never });
-    const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+    const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls.at(-1) as [{ data: Record<string, unknown> }];
+    expect(data).toMatchObject({ status: "PARTIAL" });
     expect(data).not.toHaveProperty("lastErrorCode");
     expect(data).not.toHaveProperty("lastErrorMessage");
+  });
+
+  // ALP-1270: a stale reset, or the run before, left "no answer" on the row. This run heard from Xero.
+  it("MUTATION: a PARTIAL completion clears only the codes that say Xero never answered, and only while no caller has recorded a part-success", async () => {
+    const { matchesWhere } = await import("@/lib/__tests__/support/prisma-where");
+    const tx = store();
+    await completeXeroSyncOperation(xeroClaim("op_note"), { status: "PARTIAL", responsePayload: { invoiceSendError: "the email failed" } }, { store: tx as never });
+    const [clear] = tx.xeroSyncOperation.updateMany.mock.calls[0] as [{ where: Record<string, unknown>; data: object }];
+    expect(clear.data).toEqual({ lastErrorCode: null, lastErrorMessage: null });
+    const clears = (over: object) => matchesWhere({ id: "op_note", status: "FAILED", startedAt: TEST_XERO_CLAIMED_AT, lastErrorCode: "ORPHANED_STALE_RUNNING", ...over }, clear.where);
+    expect(clears({})).toBe(true);
+    expect(clears({ status: "RUNNING", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toBe(true);
+    expect(clears({ lastErrorCode: "REFUND_NOTE_UNRECORDED" })).toBe(false);
+    expect(clears({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toBe(false);
+    expect(clears({ startedAt: new Date("2026-06-30T00:00:00.000Z") })).toBe(false);
   });
 
   // ALP-1198 (`INV-INT-058`): the first run stores the later step's error as thrown.
@@ -1966,7 +1982,7 @@ describe("completeXeroSyncOperation clears a stale error on success", () => {
   ])("MUTATION: a PARTIAL completion whose later step %s is not said to be unanswered", async (_which, paymentError) => {
     const tx = store();
     await completeXeroSyncOperation(xeroClaim("op_note"), { status: "PARTIAL", responsePayload: { paymentError } }, { store: tx as never });
-    const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+    const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls.at(-1) as [{ data: Record<string, unknown> }];
     expect(data).not.toHaveProperty("lastErrorCode");
   });
 });
