@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
   getNonMemberHoldDays: vi.fn(),
   recordBookingEvent: vi.fn(),
   logAudit: vi.fn(),
-  // #2543 Phase 0b reads the promoted party on the MODULE client, outside any
+  // #2543 Phase 0 reads the promoted party on the MODULE client, outside any
   // transaction, before the offered lodge's lock is taken — exactly as Phase 0's
   // minimum-stay check does.
   prismaBookingGuestFindMany: vi.fn(),

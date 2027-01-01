@@ -947,7 +947,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
   });
 
   it("the cross-lodge promotion evaluates and reads the mode before its first lock", () => {
-    // Phase 0b sits with Phase 0's minimum-stay check, ahead of the Phase 1
+    // Phase 0 asks this rule with the minimum stay, ahead of the Phase 1
     // transaction that takes the offered lodge's capacity lock — the house pattern,
     // and load-bearing twice over: `resolveSubscriptionLockoutMode` can reseed the
     // financial-year cache from Xero, and the party read would otherwise take a

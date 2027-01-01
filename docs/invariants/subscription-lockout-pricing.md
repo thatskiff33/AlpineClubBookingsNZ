@@ -439,7 +439,7 @@ rule.** `confirmCrossLodgeWaitlistOffer` calls `createConfirmedBooking` DIRECTLY
 so the create route's gate never ran, while the offer sweep had already re-based
 the entry's stored price at current rates and inherited the reprice — a party the
 create route would have refused could be promoted here and charged non-member
-rates instead. Fixed as Phase 0b, with the same semantics as its same-lodge twin:
+rates instead. Fixed in Phase 0, with the same semantics as its same-lodge twin:
 the mode and the party are read before Phase 1 opens the transaction that holds the
 offered lodge's capacity lock; the requirement is judged against the OFFERED lodge,
 since that is where the booking will exist; a violation fails closed WITHOUT

@@ -1023,7 +1023,7 @@ describe("consent columns have exactly one writer", () => {
     "src/lib/waitlist-accepted-price.ts":
       "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
     "src/app/api/admin/waitlist/route.ts":
-      "reads each waiting guest's consent for those notes, and answers none of it",
+      "reads each waiting guest's consent for the notes on a waiting booking, and answers none of it",
     "src/lib/waitlist-offer-blocked.ts":
       "the notes on a waiting booking hand each guest's stored consent to the rule the offer pass asks",
     "src/lib/waitlist-nights-left.ts":

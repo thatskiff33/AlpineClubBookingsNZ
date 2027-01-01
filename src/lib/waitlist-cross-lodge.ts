@@ -340,10 +340,13 @@ export async function confirmCrossLodgeWaitlistOffer(
   // rules their own lodge does not. Only an offer this member owns is
   // evaluated; Phase 1 re-derives ownership, status and expiry regardless.
   //
-  // #2543 — set by the paid-up-adult check in Phase 0b below and returned on
-  // success, so the member who has just accepted a repriced cross-lodge offer sees
-  // the same explanation the offer email gave them rather than only a bigger
-  // number. Null unless somebody on the promoted party is being repriced.
+  // The same call asks #2543's paid-up-adult rule at that lodge, which nothing
+  // else on this path would ask either (`INV-CAP-046`).
+  //
+  // `crossLodgeRateNotice` is set by that check and returned on success, so the
+  // member who has just accepted a repriced cross-lodge offer sees the same
+  // explanation the offer email gave them rather than only a bigger number. Null
+  // unless somebody on the promoted party is being repriced (#2543).
   let crossLodgeRateNotice: string | null = null;
   const preflight = await prisma.booking.findUnique({
     where: { id: bookingId },
