@@ -511,7 +511,7 @@ ask for a payment that would be refused.
 
 > **Upgrade note (#5403).** The officers' **Admin Booking Bumped** alert is sent
 > again. The pending-booking job sends it, once per booking, when it releases a
-> pending booking at its hold deadline because there is no longer room for its
+> pending booking because there is no longer room for its
 > party. Its subject names the member, the stay dates and the booking reference
 > (`{{bookingReference}}`), so officers can tell two bumps for the same member
 > apart. A subject your club saved on an earlier version has no booking
@@ -871,6 +871,17 @@ ask for a payment that would be refused.
 > During the switch to this version, a server still running the version
 > before it sends these emails as it always did, with nothing kept for a
 > later run.
+
+> **Upgrade note (ALP-1431).** A member gets one new email, **Booking Free Hold Lodge
+> Full**, when their own free booking was left on hold and the lodge is now full, so the
+> hold job cancels it. It says the lodge is full, that nothing was charged, and that they
+> can book other dates or contact the club. It is not **Booking Bumped**, which speaks of
+> a non-member booking, so wording you saved for that message does not apply here. Keep
+> `{{checkIn}}` and `{{checkOut}}` if you edit it. Officers get **Admin Booking Bumped**
+> with a reason that says the same. Its built-in text no longer says "at its hold
+> deadline", because these bookings have none; if you saved your own wording, check that
+> line. **Admin Booking Review Waiting** can now also say that a booking with nothing to
+> pay was stopped; approving that one confirms it at once if the lodge has room.
 
 > **Upgrade note (ALP-1385).** Officers get one new email, **Admin Booking Review
 > Waiting**, when a booking on hold is stopped before it is confirmed, or a member
