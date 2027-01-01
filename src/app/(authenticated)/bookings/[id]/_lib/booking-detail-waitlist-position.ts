@@ -4,8 +4,18 @@ import {
   getDisplayedWaitlistPositions,
   type DisplayedWaitlistPosition,
 } from "@/lib/waitlist-queue";
+import {
+  waitlistOfferBlocked,
+  type WaitlistOfferBlock,
+  type WaitlistOfferBlockEntry,
+} from "@/lib/waitlist-offer-blocked";
 
-const NOT_WAITING: DisplayedWaitlistPosition = {
+/** The place, and why no offer can be made at each lodge a rule blocks (`INV-CAP-046`). */
+export type BookingDetailWaitlistPlace = DisplayedWaitlistPosition & {
+  offerBlock?: WaitlistOfferBlock | null;
+};
+
+const NOT_WAITING: BookingDetailWaitlistPlace = {
   position: null,
   pausedReason: null,
 };
@@ -16,8 +26,11 @@ const NOT_WAITING: DisplayedWaitlistPosition = {
  * joined, and why it is paused when it is: silenced ("No emails" on) or at a
  * deactivated lodge. Neither for a booking that is not `WAITLISTED`. Read
  * unlocked: it is display only and the next render corrects a queue that moved.
+ *
+ * `notesOn` is the club's day for a viewer who may read why offers are blocked
+ * (the owner or an officer), and null for anyone else on the booking.
  */
-export async function loadBookingDetailWaitlistPosition(booking: {
+export async function loadBookingDetailWaitlistPosition(booking: WaitlistOfferBlockEntry & {
   id: string;
   lodgeId: string;
   checkIn: Date;
@@ -25,10 +38,14 @@ export async function loadBookingDetailWaitlistPosition(booking: {
   createdAt: Date;
   status: BookingStatus;
   noEmails: boolean;
-}): Promise<DisplayedWaitlistPosition> {
+}, notesOn: Date | null): Promise<BookingDetailWaitlistPlace> {
   if (booking.status !== "WAITLISTED") return NOT_WAITING;
-  return (
-    (await getDisplayedWaitlistPositions(prisma, [booking])).get(booking.id) ??
-    NOT_WAITING
-  );
+  const [positions, blocks] = await Promise.all([
+    getDisplayedWaitlistPositions(prisma, [booking]),
+    notesOn ? waitlistOfferBlocked([booking], notesOn) : null,
+  ]);
+  return {
+    ...(positions.get(booking.id) ?? NOT_WAITING),
+    offerBlock: blocks?.get(booking.id) ?? null,
+  };
 }
