@@ -50,9 +50,10 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
 
    If a lodge's rules stop it offering you a place, your booking says **No offer
    for now at:** with the lodge and the reason: your stay is too short, or your
-   party needs a paid-up adult member. You keep your place, and you can still be
-   offered any other lodge you chose. To fix it, change your dates or ask a
-   booking officer.
+   party needs a paid-up adult member. You keep your place, and you may still be
+   offered any other lodge you chose. To change your dates or
+   your party, ask a booking officer. Cancelling and joining again would lose
+   your place.
 
 ![The My Bookings list showing a booking with a Waitlist Offered badge alongside a Payment Pending booking](../images/public/member-bookings.png)
 
@@ -109,7 +110,7 @@ the club's multi-lodge configuration.
 | "This offer has changed" when you confirm | A night of your stay passed since you opened the page | Nothing is booked yet. Check the new dates and price, then confirm again |
 | You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, cancel this waitlist place, then join again without a code or working-bee discount and opt into alternate lodges. You lose your original joining time |
 | The offer says a bed is needed but payment is required | Accepting an offer still needs the booking paid | Accept, then pay from the booking's **Complete Payment** card |
-| Your booking says **No offer for now at:** a lodge | Your stay is shorter than that lodge's minimum, or your party has no paid-up adult member. The rule may be newer than your place on the list | Change your dates, or ask a booking officer. You keep your place |
+| Your booking says **No offer for now at:** a lodge | Your stay is shorter than that lodge's minimum, or your party has no paid-up adult member. The rule may be newer than your place on the list | Ask a booking officer to change your dates or party. You keep your place |
 | You no longer want the nights | Plans changed while you were waiting | Open the booking and cancel it — see [Changing or cancelling a booking](changing-or-cancelling-a-booking.md) |
 
 ## Related links

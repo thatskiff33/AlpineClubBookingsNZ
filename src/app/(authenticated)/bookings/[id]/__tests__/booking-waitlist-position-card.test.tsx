@@ -76,8 +76,8 @@ describe("member booking page waitlist position (#5402)", () => {
     const html = render(1, null, null, false, { reasons: ["Lodge B: too short."], otherLodgeOpen: true });
     expect(html).toContain("Position: #1<");
     expect(html).toContain("Lodge B: too short.");
-    expect(html).toContain("You can still be offered another lodge you chose.");
-    expect(html).toContain("You keep your place in the queue. You can change your dates, or ask a booking officer for help.");
+    expect(html).toContain("You may still be offered another lodge you chose.");
+    expect(html).toContain("You keep your place in the queue. To change your dates or your party, ask a booking officer.");
     expect(html).toContain("email you when a spot opens up");
   });
 
@@ -89,5 +89,14 @@ describe("member booking page waitlist position (#5402)", () => {
     const officer = render(1, null, null, true, block);
     expect(officer).toContain("The member keeps their place in the queue.");
     expect(officer).not.toContain("email the member");
+  });
+
+  it("holds out no other lodge the notes or a pause rule out (ALP-1327)", () => {
+    const closed = render(null, null, "alternates_only", false, { reasons: ["Lodge B: too short."], otherLodgeOpen: false });
+    expect(closed).toContain("This lodge is closed. When it reopens, the original join time still counts.");
+    expect(closed).not.toContain("may still get offers");
+    const silenced = render(null, null, "silenced", false, { reasons: ["Lodge B: too short."], otherLodgeOpen: true });
+    expect(silenced).toContain("Offers are paused");
+    expect(silenced).not.toContain("may still be offered");
   });
 });

@@ -199,8 +199,9 @@ which needs 3 nights. A bed comes free at Lodge B. Pat, next in line, wants
 - **Where you see it.** The **Stay** column says **No offer for now at:** and
   names each lodge and its rule. The member sees the same on their booking. It
   goes when the rule, the dates or the party no longer block the stay.
-- **The member keeps their place.** They can change their dates, or you can help
-  them. Nothing else is emailed to them.
+- **The member keeps their place.** They cannot change a waiting booking
+  themselves, so the note tells them to ask you. You can change its dates or party
+  from the booking. Nothing is emailed to them about it.
 - **If you add or tighten a minimum stay**, members already waiting are passed
   over from the next search. If one has an open offer, accepting it returns them
   to their place on the waitlist.

@@ -14,7 +14,8 @@ const db = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/member-subscription-eligibility", () => ({ peekSubscriptionLockoutMode: async () => "NO_BLOCK" }));
 vi.mock("@/lib/financial-year-server", () => ({ clubFinancialYearEndMonth: async () => 3 }));
-vi.mock("@/lib/member-guest-add-policy", () => ({ loadMemberGuestReplacementPolicy: async () => ({}) }));
+const guestPolicy = vi.hoisted(() => ({ approvalRequired: true, membersCanAnswer: true }));
+vi.mock("@/lib/member-guest-add-policy", () => ({ loadMemberGuestReplacementPolicy: async () => guestPolicy }));
 
 import { waitlistOfferBlocked, type WaitlistOfferBlockEntry } from "@/lib/waitlist-offer-blocked";
 
@@ -82,6 +83,18 @@ describe("waitlistOfferBlocked", () => {
     expect(await notes()).toBeUndefined();
     waitingAt(A, [B], [{ id: "promo" }]);
     expect(await notes()).toBeUndefined();
+  });
+
+  it("holds out no other lodge to a party whose agreed member could not be asked again there", async () => {
+    threeNightsAt("a");
+    const agreed = { guests: [...entry().guests, { ...entry().guests[0]!, memberId: "member-pat", consentStatus: "CONFIRMED" as const }] };
+    expect(await notes(agreed)).toMatchObject({ otherLodgeOpen: true });
+    guestPolicy.membersCanAnswer = false;
+    try {
+      expect(await notes(agreed)).toEqual({ reasons: [expect.stringMatching(/^Lodge A:/)], otherLodgeOpen: false });
+    } finally {
+      guestPolicy.membersCanAnswer = true;
+    }
   });
 
   it("counts the nights the lodge's own setting says once a night has passed", async () => {

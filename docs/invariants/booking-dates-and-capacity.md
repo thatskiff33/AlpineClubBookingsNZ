@@ -1871,7 +1871,8 @@ capacity or double-booking violation.
 - **The minimum stay** counts the nights `INV-CAP-044` says. It is waived only
   for an entry somebody else made for the owner (`createdById`), and only at the
   lodge they booked: the officer may have allowed a short stay there, and said
-  nothing about other lodges.
+  nothing about other lodges. If that person's record is deleted, the link goes
+  and the minimum applies.
 - **The paid-up-adult rule is never waived** (`INV-LOCKOUT-015`,
   `INV-LOCKOUT-024`). At another lodge it is judged on the consent the new booking
   will hold (`INV-GUEST-021`).

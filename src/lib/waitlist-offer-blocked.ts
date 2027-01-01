@@ -2,6 +2,7 @@ import type { Booking, BookingGuest } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import { losesAgreementAtAnotherLodge, needsFreshAgreement } from "@/lib/member-guest-consent-replace";
 import { peekSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { prisma } from "@/lib/prisma";
 import { resolveWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
@@ -22,7 +23,7 @@ export type WaitlistOfferBlockEntry = Pick<
 export type WaitlistOfferBlock = {
   /** One sentence for each blocked lodge. Never says whose subscription is unpaid. */
   reasons: string[];
-  /** At least one other lodge they chose is not blocked. */
+  /** These rules allow the stay at another lodge they chose. Not a promise: its access and rates are not checked. */
   otherLodgeOpen: boolean;
 };
 
@@ -30,6 +31,8 @@ const REASONS = {
   MINIMUM_STAY: "this stay is shorter than the lodge’s minimum stay.",
   PAID_UP_ADULT: "this booking needs a paid-up adult member staying with the party.",
 } as const;
+/** The accept asks an invited member again for another lodge (`INV-GUEST-021`). */
+const NOT_YET_AGREED = "An invited member does not count until they agree to stay at this lodge.";
 
 /**
  * The waiting entries the offer pass would skip today at an open lodge they
@@ -67,14 +70,16 @@ export async function waitlistOfferBlocked(
     const entry = waiting.get(target.id);
     const stay = entry && waitlistStayLeft(entry, today);
     if (!entry || !stay) continue;
-    const alternates = canOfferAtAnotherLodge(target) ? target.waitlistAlternateLodges.map((row) => row.lodge) : [];
+    const staysHome = !canOfferAtAnotherLodge(target) || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy);
+    const alternates = staysHome ? [] : target.waitlistAlternateLodges.map((row) => row.lodge);
     const reasons: string[] = [];
     let otherLodgeOpen = false;
     for (const choice of [target.lodge, ...alternates]) {
       if (!choice.active) continue;
+      const cross = choice.id !== target.lodge.id;
       const decision = await waitlistStayRefusal(prisma, {
         lodgeId: choice.id,
-        cross: choice.id !== target.lodge.id,
+        cross,
         createdById: entry.createdById,
         ownerMemberId: bookingOwner(entry).memberId,
         stay,
@@ -84,8 +89,12 @@ export async function waitlistOfferBlocked(
         basis: resolveWaitlistMinimumStayBasis(basisRows, choice.id).basis,
         activePolicies,
       });
-      if (decision.kind === "OK") otherLodgeOpen = true;
-      else reasons.push(`${choice.name}: ${REASONS[decision.kind]}`);
+      if (decision.kind === "OK") {
+        otherLodgeOpen = true;
+        continue;
+      }
+      const askedAgain = cross && decision.kind === "PAID_UP_ADULT" && needsFreshAgreement(stay.guests, memberGuestPolicy);
+      reasons.push(`${choice.name}: ${REASONS[decision.kind]}${askedAgain ? ` ${NOT_YET_AGREED}` : ""}`);
     }
     if (reasons.length > 0) blocks.set(entry.id, { reasons, otherLodgeOpen });
   }

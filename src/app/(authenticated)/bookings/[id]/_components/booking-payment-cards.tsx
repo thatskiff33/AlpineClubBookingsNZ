@@ -44,7 +44,8 @@ type BookingPaymentCardsProps = {
   messages: BookingDetailMessages;
 };
 
-function waitlistPauseCopy(reason: NonNullable<BookingDetailWaitlistPlace["pausedReason"]>, nonOwnerAdminViewer: boolean) {
+function waitlistPauseCopy(reason: NonNullable<BookingDetailWaitlistPlace["pausedReason"]>, nonOwnerAdminViewer: boolean, expectsOffer: boolean) {
+  if (reason === "alternates_only" && !expectsOffer) return "This lodge is closed. When it reopens, the original join time still counts.";
   if (reason === "alternates_only") {
     return nonOwnerAdminViewer
       ? "This lodge is closed. The member may still get offers at other open lodges they chose. Their original join time still counts."
@@ -67,9 +68,9 @@ function WaitingCard({ place, officer }: { place: BookingDetailWaitlistPlace; of
         {position !== null && (
           <p className="text-sm font-medium text-cat1-11">Position: #{position}</p>
         )}
-        <WaitlistOfferNotes block={offerBlock} officer={officer} />
+        <WaitlistOfferNotes block={offerBlock} officer={officer} paused={pausedReason === "silenced"} />
         {pausedReason !== null ? (
-          <p className="text-sm text-cat1-11">{waitlistPauseCopy(pausedReason, officer)}</p>
+          <p className="text-sm text-cat1-11">{waitlistPauseCopy(pausedReason, officer, expectsOffer)}</p>
         ) : expectsOffer ? (
           <p className="text-sm text-cat1-11">
             {officer

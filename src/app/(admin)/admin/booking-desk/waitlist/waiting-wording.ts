@@ -12,6 +12,7 @@ import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 export function formatWaitingContext(entry: {
   waitlistPosition: number | null;
   waitlistPausedReason: WaitlistPausedReason | null;
+  offerBlock?: WaitlistOfferBlock | null;
 }) {
   // #2258: a silenced entry is deliberately excluded from offers, so it will sit
   // here indefinitely. Say so plainly — otherwise it reads as an ordinary entry
@@ -24,6 +25,9 @@ export function formatWaitingContext(entry: {
   }
 
   if (entry.waitlistPausedReason === "alternates_only") {
+    if (entry.offerBlock && !entry.offerBlock.otherLodgeOpen) {
+      return "This lodge is deactivated. The entry keeps its original join time.";
+    }
     return "This lodge is deactivated. The member may still get offers at other open lodges they chose. The entry keeps its original join time.";
   }
 
@@ -48,6 +52,7 @@ export interface WaitlistStayFields {
   firstNightLeft: string | null;
   /** The check-in asked for, once a night has passed. */
   requestedCheckIn: string | null;
+  waitlistPausedReason?: WaitlistPausedReason | null;
   /** Which of its lodges a rule blocks (`INV-CAP-046`); null when none does. */
   offerBlock?: WaitlistOfferBlock | null;
 }

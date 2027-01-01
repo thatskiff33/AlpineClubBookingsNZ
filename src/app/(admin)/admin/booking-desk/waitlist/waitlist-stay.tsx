@@ -12,7 +12,7 @@ export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; for
   const passed = describeNightsLeft(entry, format, useClubTime().today());
   const notes = entry.offerBlock && (
     <div className="mt-1 min-w-52 max-w-72">
-      <WaitlistOfferNotes block={entry.offerBlock} officer />
+      <WaitlistOfferNotes block={entry.offerBlock} officer paused={entry.waitlistPausedReason === "silenced"} />
     </div>
   );
   if (!passed) {

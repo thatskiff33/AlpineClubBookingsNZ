@@ -2541,7 +2541,8 @@ consuming the offer — the entry reverts to `WAITLISTED` under the relevant
 lodge's capacity lock and the member gets a plain sentence with code
 `MINIMUM_STAY_VIOLATION`. Once a night of the stay has passed, both count the
 nights the offer was stamped with (`INV-CAP-044`). The offer pass asks the same
-question first, of every stay (`INV-CAP-046`). On the batch modify path the check runs only when the
+question first. Neither asks it about a stay an officer put on the waitlist, at the
+lodge the officer chose (`INV-CAP-046`). On the batch modify path the check runs only when the
 edit actually moves a night (`resolveTargetDates().datesChanged`, the resolved
 envelope after any `guestStayRanges` widening); a guest add, removal, name fix
 or credit election leaves the nights alone, cannot admit a new violation, and is

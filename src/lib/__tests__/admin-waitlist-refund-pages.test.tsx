@@ -170,7 +170,7 @@ describe("Admin waitlist page", () => {
     });
     render(<AdminWaitlistPage />);
     expect(await screen.findByText("Lodge B: too short.")).toBeInTheDocument();
-    expect(screen.getByText("The member can still be offered another lodge they chose.")).toBeInTheDocument();
+    expect(screen.getByText("The member may still be offered another lodge they chose.")).toBeInTheDocument();
     expect(screen.getByText(/The member keeps their place in the queue/)).toBeInTheDocument();
     expect(screen.getByText(/Position #2/)).toBeInTheDocument();
   });

@@ -47,12 +47,13 @@ export function useAlternateLodgeRules({
     for (const id of asked.alternateIds) {
       checkBookingRules({ checkIn: asked.checkIn, checkOut: asked.checkOut, lodgeId: id }, controller.signal).then(
         ({ notMet }) => {
-          if (controller.signal.aborted || notMet === null) return;
-          setAnswers((current) => ({
-            question,
-            tooShort: { ...(current.question === question ? current.tooShort : {}), [id]: notMet },
-          }));
-          setSelectedIds((current) => current.filter((selected) => selected !== id));
+          if (controller.signal.aborted) return;
+          // An allowed lodge drops an older refusal too: the same dates can be asked about again.
+          setAnswers((current) => {
+            const { [id]: _previous, ...others } = current.question === question ? current.tooShort : {};
+            return { question, tooShort: notMet === null ? others : { ...others, [id]: notMet } };
+          });
+          if (notMet !== null) setSelectedIds((current) => current.filter((selected) => selected !== id));
         },
         () => {},
       );

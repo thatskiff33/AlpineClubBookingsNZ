@@ -81,6 +81,16 @@ it("drops a reason as soon as the dates or the lodge change", async () => {
   expect(asked.slice(4).map((one) => one.lodge)).toEqual(["a", "c"]);
 });
 
+it("allows the lodge again when the same dates are asked about after its rule is lifted", async () => {
+  const asked = stubRules();
+  const { result, rerender } = mount([]);
+  await asked[0]!.answer({ valid: false, message: TOO_SHORT });
+  rerender({ ...START, checkOut: "2026-09-04" });
+  rerender(START);
+  await asked[4]!.answer({ valid: true });
+  expect(result.current.tooShortReasons).toEqual({});
+});
+
 it("allows the lodge when its check fails", async () => {
   const asked = stubRules();
   const { result } = mount(["b"]);
