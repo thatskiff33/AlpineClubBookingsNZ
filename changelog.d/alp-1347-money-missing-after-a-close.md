@@ -4,4 +4,4 @@
 
   The same now happens where the payment had too little left for the bank to be asked for the whole card refund, where a replaced payment's refund was closed with **Nothing left owed**, and where two hand-made refunds were counted on one card refund and recorded for another.
 
-  The app also no longer matches a hand-made refund to a second card refund by itself once a closed one has used all of it. It asks an officer instead. This covers refunds that fail from now on.
+  The app also no longer matches a hand-made refund to a second card refund by itself once a closed one has used all of it. It asks an officer instead. This covers refunds that fail from now on. One case is not covered: a card refund closed before this release with **The club keeps the rest**, because a Stripe refund had paid that rest. If that refund fails, the officers' email still says to pay the member the rest.
