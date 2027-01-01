@@ -398,7 +398,9 @@ function buildCancelledNarrative(
     const payment = paymentTaken
       ? `${paymentOnRecordSentence(formatCents(paymentTaken.amountCents, format), "had been")} ${whatHappenedToItSentence(cancellationDetailsShown && booking.status === "CANCELLED")}`
       : "No payment was taken.";
-    const message = bump?.flagged
+    const message = bump?.freeHold
+      ? `The lodge filled up before this booking was confirmed, so it was cancelled${releasedClause}. ${payment}`
+      : bump?.flagged
       ? `These dates filled up before your guests could be confirmed. Because you asked us to only hold the booking if your whole party could come, it was released${releasedClause}. ${payment}`
       : `These dates filled up before your guests were confirmed, so this booking was released${releasedClause}. ${payment}`;
     return {

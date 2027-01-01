@@ -56,23 +56,21 @@
  * the sends and the sweep run after the commit on the base client and take no
  * advisory key.
  */
-import { BookingEventType, BookingStatus, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import {
-  ALERT_NOBODY_ELIGIBLE_RETRY_MS,
   claimOwedAlert,
   deferAlertCooldown,
   listOwedAlertKeys,
   settleOwedAlert,
 } from "@/lib/alert-cooldown";
 import { alertOfficersOfBump } from "@/lib/booking-bump-alert";
+import { BUMP_KIND_COMMON, bumpNoticeIdempotencyKey, type BumpNoticeBooking } from "@/lib/booking-bump-notice-common";
+import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import { bookingOwner } from "@/lib/booking-owner";
 import { sendBookingBumpedEmail, sendBookingGuestsCancelledEmail } from "@/lib/email";
 import logger from "@/lib/logger";
-import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import {
   deliverOwedNotice,
-  OWED_OFFICER_ALERT_MAX_AGE_MS,
-  owedOfficerAlertSendBy,
   type OwedNoticeDeliverer,
   type OwedNoticeOutcome,
   type OwedNoticeRef,
@@ -80,22 +78,6 @@ import {
 } from "@/lib/owed-notice/deliver";
 import type { OwedNoticeKind } from "@/lib/owed-notice/kinds";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
-import { prisma } from "@/lib/prisma";
-
-/**
- * How long a marker waits after its last attempt before the sweep tries it:
- * the attempt right after the commit goes first, and a send that threw is not
- * retried every few minutes. An officers' alert that reached nobody waits
- * `ALERT_NOBODY_ELIGIBLE_RETRY_MS` (a day) instead.
- */
-export const BUMP_NOTICE_SWEEP_AFTER_MS = 60 * 60 * 1000;
-
-/**
- * A marker older than this is cleared with an error log and nothing is sent:
- * the officers' alerts' seven days (#5433, settled by the lane), which the
- * bump's member email shares, as it has since #5407.
- */
-export const BUMP_NOTICE_MAX_AGE_MS = OWED_OFFICER_ALERT_MAX_AGE_MS;
 
 export type BumpNoticeKind = "member" | "officers";
 
@@ -119,11 +101,6 @@ const variantOf = (flagged: boolean) => (flagged ? FLAGGED_VARIANT : BUMPED_VARI
  */
 export function bumpNoticeId(kind: BumpNoticeKind, bookingId: string, bumpedAt: Date, flagged: boolean): string {
   return owedNoticeId(KIND[kind], bookingId, bumpedAt, variantOf(flagged));
-}
-
-/** The member email's event key: one EmailLog row per bump, the format #5407 shipped. */
-export function bumpNoticeIdempotencyKey(bookingId: string, bumpedAt: Date): string {
-  return `${bookingId}:${bumpedAt.getTime()}`;
 }
 
 /** One bump's owed notices: the booking, the variant, and the instant that keys and stamps the markers. */
@@ -155,21 +132,6 @@ export async function recordBumpNoticesOwed(
   );
   return owed;
 }
-
-/** What the notices need, read again by the sweep. */
-export const BUMP_NOTICE_BOOKING_SELECT = Prisma.validator<Prisma.BookingSelect>()({
-  id: true,
-  status: true,
-  lodgeId: true,
-  checkIn: true,
-  checkOut: true,
-  memberId: true,
-  member: { select: { id: true, email: true, firstName: true, lastName: true, canLogin: true } },
-  organisation: { select: { name: true, email: true } },
-  guests: { select: { id: true } },
-});
-
-export type BumpNoticeBooking = Prisma.BookingGetPayload<{ select: typeof BUMP_NOTICE_BOOKING_SELECT }>;
 
 /**
  * The member's email, with the bump's event key. Settled when the send
@@ -222,47 +184,7 @@ async function sendBumpedMemberNotice(
   }
 }
 
-/**
- * Booking events that mean the booking moved on after this bump: reinstated
- * and then cancelled again, or confirmed again. The bump itself writes
- * `BUMPED` only, and no event type records a reinstatement on its own. A
- * settlement marker is a `CANCELLED` event that cancels nothing, and can be
- * written on a booking already cancelled, so it is left out.
- */
-const MOVED_ON_SINCE_BUMP: BookingEventType[] = [
-  BookingEventType.CANCELLED,
-  BookingEventType.MEMBER_PAID,
-  BookingEventType.NON_MEMBER_CONFIRMED,
-];
-
-/** True to send; otherwise why the booking must not be told it was bumped. Read outside any transaction. */
-async function bumpNoticeStillOwed(booking: BumpNoticeBooking, marker: OwedNoticeMarker): Promise<true | string> {
-  if (booking.status !== BookingStatus.CANCELLED) return "no longer cancelled";
-  const later = await prisma.bookingEvent.findFirst({
-    where: {
-      bookingId: marker.subjectId,
-      type: { in: MOVED_ON_SINCE_BUMP },
-      occurredAt: { gt: marker.eventAt },
-      ...NOT_A_SETTLEMENT_MARKER_WHERE,
-    },
-    select: { type: true },
-  });
-  return later ? `recorded ${later.type} since the bump` : true;
-}
-
 const isFlagged = (marker: OwedNoticeMarker) => marker.variant === FLAGGED_VARIANT;
-
-/** What both bump kinds share: the read, the moved-on check, the wait and the cut-off. */
-const BUMP_KIND_COMMON = {
-  job: "confirmPendingBookings",
-  sweepAfterMs: BUMP_NOTICE_SWEEP_AFTER_MS,
-  unreachedRetryAfterMs: ALERT_NOBODY_ELIGIBLE_RETRY_MS,
-  maxAgeMs: BUMP_NOTICE_MAX_AGE_MS,
-  load: (marker: OwedNoticeMarker) =>
-    prisma.booking.findUnique({ where: { id: marker.subjectId }, select: BUMP_NOTICE_BOOKING_SELECT }),
-  stillOwed: bumpNoticeStillOwed,
-  sendBy: (_booking: BumpNoticeBooking, marker: OwedNoticeMarker) => owedOfficerAlertSendBy(marker),
-};
 
 const BUMP_DELIVERER: Record<BumpNoticeKind, OwedNoticeDeliverer<BumpNoticeBooking>> = {
   member: {
@@ -276,7 +198,7 @@ const BUMP_DELIVERER: Record<BumpNoticeKind, OwedNoticeDeliverer<BumpNoticeBooki
     ...BUMP_KIND_COMMON,
     kind: KIND.officers,
     audience: "officers",
-    deliver: (booking, marker, { job }) => alertOfficersOfBump(booking, isFlagged(marker), job),
+    deliver: (booking, marker, { job }) => alertOfficersOfBump(booking, bookingBumpReason(isFlagged(marker)), job),
   },
 };
 

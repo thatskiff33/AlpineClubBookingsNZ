@@ -78,6 +78,7 @@ import {
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { lockRosterDates } from "@/lib/roster-lock";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -182,6 +183,8 @@ export type RemoveBookingGuestResult = {
   otherHalfNotice: string | null;
   /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
   freedNights: FreedBookingNights | null;
+  /** ALP-1431: what became of a hold this removal left free; `finishFreeHold` runs its after-commit half. */
+  freeHold: FreeHoldOutcome;
 };
 
 /**
@@ -221,6 +224,7 @@ export async function removeBookingGuestInTransaction({
   subscriptionLockoutMode,
   yearEndMonth,
   hostingCoverageOverride,
+  notifyMember = true,
   today,
   format,
   journal,
@@ -238,6 +242,8 @@ export async function removeBookingGuestInTransaction({
    * discloses the owner's other bookings (see `resolveDependentDisposition`).
    */
   hostingCoverageOverride?: HostingCoverageOverrideInput | null;
+  /** False when an officer chose not to email the member (#1705). */
+  notifyMember?: boolean;
   /**
    * The club's subscription-lockout mode (#2543), resolved by the caller BEFORE it
    * opened this transaction — `resolveSubscriptionLockoutMode` can refresh the
@@ -972,8 +978,12 @@ export async function removeBookingGuestInTransaction({
     }),
   });
 
+  const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking,
+  });
+
   return {
-    booking: updatedBooking,
+    ...settled,
     removedGuest: guestToRemove,
     priceDiffCents,
     refundAmountCents: paymentImpact.refundAmountCents,

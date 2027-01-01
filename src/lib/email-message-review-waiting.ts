@@ -11,10 +11,11 @@ import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 
 /**
- * What made the booking wait: the hold job when it fell due, its member sending it in,
+ * What made the booking wait: the hold job when it fell due, a hold with nothing left to
+ * pay that was due to be booked (`INV-MOD-065`), its member sending it in,
  * someone joining a group, or a group joiner opening their payment link (`INV-HOST-060`).
  */
-const REVIEW_WAITING_CAUSES = ["hold-stopped", "member-sent", "group-join", "group-join-link"] as const;
+const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "member-sent", "group-join", "group-join-link"] as const;
 export type ReviewWaitingCause = (typeof REVIEW_WAITING_CAUSES)[number];
 
 /** The cause an owed email was recorded with; an unknown one reads as the hold job's. */
@@ -30,6 +31,9 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
   if (cause === "hold-stopped") {
     return "A booking on hold usually keeps no beds while it waits, so please decide soon. Once you approve it, open the booking and press Confirm pending guests now, or leave it for the next hold run, which confirms it if the lodge still has room.";
   }
+  if (cause === "free-hold") {
+    return "It keeps no beds while it waits, so please decide soon. There is nothing to pay, so approving it confirms it at once if the lodge still has room.";
+  }
   if (cause === "group-join-link") {
     return "A place in a group usually keeps no beds until it is paid for, so please decide soon. Once you approve it, a new payment link is emailed to them.";
   }
@@ -40,6 +44,8 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
 const WAITING_NOTE: Record<ReviewWaitingCause, string> = {
   "hold-stopped":
     "A booking on hold was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed and nothing was charged. It waits for an officer to decide.",
+  "free-hold":
+    "A booking on hold has nothing left to pay and was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed. It waits for an officer to decide.",
   "member-sent":
     "A member sent this booking to an officer, because a child on it has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
   "group-join":

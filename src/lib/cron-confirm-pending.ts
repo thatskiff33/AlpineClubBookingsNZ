@@ -9,13 +9,18 @@ import { OPEN_INTENT_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-s
 import { bookingOwner } from "@/lib/booking-owner";
 import { deliverBumpNotices, recordBumpNoticesOwed, type OwedBumpNotice } from "@/lib/booking-bump-notice-owed";
 import { CONFIRM_PENDING_OWED_NOTICE_CAP, drainOwedNotices, type OwedNoticeSweepResult } from "@/lib/owed-notice/drain";
-import { bookingBumpReason } from "@/lib/booking-bump-reason";
+import { bookingBumpReason, FREE_HOLD_LODGE_FULL_REASON } from "@/lib/booking-bump-reason";
+import { HOLD_PAID_NOW_WHERE, isHoldPaidNow } from "@/lib/booking-payment-flow";
+import { clubCalendarDateOf, dateOnlyInstantOf } from "@/lib/club-time";
+import { finishFreeHold, settleFreeHold, type FreeHoldOutcome } from "@/lib/free-hold-settle";
+import { deliverFreeHoldFullNotices, recordFreeHoldFullNoticesOwed } from "@/lib/free-hold-full-notices";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import {
   reconcileBedAllocationsForBookingWithGlobalLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { recordBookingEvent } from "@/lib/booking-events";
+import { cancelHoldForFullLodge } from "@/lib/hold-lodge-full-cancel";
 import { recordWithheldBookingEmail } from "@/lib/booking-email-suppression";
 import logger from "@/lib/logger";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
@@ -227,6 +232,9 @@ type HoldResolution =
   | { type: "opened_review"; booking: PendingBooking; owed: OwedNoticeMarker | null }
   // #5407: `owed` is what the transaction recorded as owed, for the delivery to claim.
   | { type: "bumped"; booking: PendingBooking; flagged: boolean; owed: OwedBumpNotice }
+  // ALP-1431: a hold with no hold date, settled by `settleFreeHold` or cancelled because the lodge is full.
+  | { type: "free_hold_settled"; booking: PendingBooking; settled: FreeHoldOutcome }
+  | { type: "free_hold_lodge_full"; booking: PendingBooking; owed: OwedNoticeMarker[] }
   // #5433 PR 4 (CP-1): the confirmation the claim recorded as owed (null when it could not be keyed).
   | { type: "confirmed_zero"; booking: PendingBooking; paidConfirmation: OwedNoticeMarker | null }
   | {
@@ -420,19 +428,37 @@ async function queueXeroInvoice(bookingId: string, logMessage: string) {
 }
 
 /**
- * #5433 PR 4: the bump's BUMPED event (issue #740), a decision record written
- * inside the bump's own transaction with a direct, un-swallowed insert (the
- * `booking-events.ts` exception), so it commits or rolls back with the bump and
- * a stop after the commit can no longer lose it. Its time is the bump's, set
- * explicitly (the column's default is the transaction's start), and returned so
- * the bump's owed notices are keyed and stamped with the same instant.
+ * ALP-1431 (`INV-MOD-065`): a hold whose last non-member has gone keeps no hold date, so
+ * the ordinary pass never selects it. One whose stay has not passed is looked at by every
+ * run; only one that owes nothing is acted on.
  */
-async function writeBumpedEvent(tx: Prisma.TransactionClient, bookingId: string, flagged: boolean): Promise<Date> {
-  const bumpedAt = new Date();
-  await tx.bookingEvent.create({
-    data: { bookingId, type: BookingEventType.BUMPED, occurredAt: bumpedAt, reason: bookingBumpReason(flagged), snapshot: { flagged } },
-  });
-  return bumpedAt;
+const undatedHoldWhere = (today: Date) =>
+  ({ ...HOLD_PAID_NOW_WHERE, nonMemberHoldUntil: null, checkIn: { gte: today } }) satisfies Prisma.BookingWhereInput;
+
+/**
+ * Such a hold, under the run's locks: booked by the one settle step when there is room,
+ * cancelled when there is none and its stay is still to come. Check-in today counts as
+ * started, so that one is left as it is. It never reaches the run's own $0 or card
+ * branch: the card charge ignores account credit, and would charge a hold credit covers.
+ */
+async function resolveUndatedHold(
+  tx: Prisma.TransactionClient,
+  booking: PendingBooking,
+  { today, format, journal }: { today: Date; format: ClubFormat; journal: BookingJournalContext },
+): Promise<HoldResolution> {
+  const settled = await settleFreeHold(tx, booking.id, { format, journal, today, actorMemberId: null, notifyMember: true });
+  if (settled.outcome === "not-free") return { type: "already_processed" };
+  if (settled.outcome !== "no-beds") return { type: "free_hold_settled", booking, settled };
+  if (booking.checkIn <= today) {
+    logger.warn(
+      { bookingId: booking.id, job: "confirmPendingBookings" },
+      "A free booking on hold checks in today and the lodge has no room for it; left as it is for an officer"
+    );
+    return { type: "already_processed" };
+  }
+  const cancelledAt = await cancelHoldForFullLodge(tx, booking, journal, { reason: FREE_HOLD_LODGE_FULL_REASON, snapshot: { flagged: false, freeHold: true } });
+  if (!cancelledAt) return { type: "already_processed" };
+  return { type: "free_hold_lodge_full", booking, owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId: booking.id, cancelledAt }) };
 }
 
 /**
@@ -456,6 +482,23 @@ function triggerWaitlistProcessing(booking: PendingBooking, format: ClubFormat) 
   );
 }
 
+/** After the commit: what such a hold owes the outside, and its place in the run's result. */
+async function finishUndatedHold(
+  resolution: Extract<HoldResolution, { type: "free_hold_settled" | "free_hold_lodge_full" }>,
+  result: CronConfirmResult,
+  format: ClubFormat,
+): Promise<void> {
+  const { booking } = resolution;
+  if (resolution.type === "free_hold_lodge_full") {
+    // No waitlist wake: the hold held no beds, so none came free.
+    result.bumpedBookingIds.push(booking.id);
+    await deliverFreeHoldFullNotices(booking, resolution.owed);
+    return;
+  }
+  if (resolution.settled.outcome === "booked") result.confirmedBookingIds.push(booking.id);
+  await finishFreeHold(booking.id, resolution.settled, { format, job: "confirmPendingBookings", actorMemberId: null });
+}
+
 /**
  * `clubZone` IS SUPPLIED BY THE CALLER, never read here: this body holds
  * `lock(1)` AND the per-lodge lock throughout, and resolving the zone is a
@@ -469,6 +512,10 @@ async function resolveHoldWindowUnderLock(
   /** #4627: the journal's posting context, supplied by the caller for the same reason. */
   journal: BookingJournalContext
 ): Promise<HoldResolution> {
+  const today = dateOnlyInstantOf(clubCalendarDateOf(now, clubZone));
+  /** Due now: its hold date has come, or it is a hold paid now, which has none. */
+  const isDue = (hold: Pick<PendingBooking, "status" | "nonMemberHoldUntil" | "hasNonMembers" | "organiserSettled" | "checkIn">): boolean =>
+    hold.nonMemberHoldUntil ? hold.status === BookingStatus.PENDING && hold.nonMemberHoldUntil <= now : isHoldPaidNow(hold) && hold.checkIn >= today;
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     // Pre-lock read: only the fields the early bail and the lock key need.
@@ -476,15 +523,10 @@ async function resolveHoldWindowUnderLock(
     // capacity-relevant field is taken from the post-lock re-read below.
     const preLock = await tx.booking.findUnique({
       where: { id: bookingId },
-      select: { lodgeId: true, status: true, nonMemberHoldUntil: true },
+      select: { lodgeId: true, status: true, nonMemberHoldUntil: true, hasNonMembers: true, organiserSettled: true, checkIn: true },
     });
 
-    if (
-      !preLock ||
-      preLock.status !== BookingStatus.PENDING ||
-      !preLock.nonMemberHoldUntil ||
-      preLock.nonMemberHoldUntil > now
-    ) {
+    if (!preLock || !isDue(preLock)) {
       logger.info(
         { bookingId, job: "confirmPendingBookings" },
         "Booking already processed by another handler"
@@ -504,18 +546,15 @@ async function resolveHoldWindowUnderLock(
       include: pendingBookingInclude,
     });
 
-    if (
-      !booking ||
-      booking.status !== BookingStatus.PENDING ||
-      !booking.nonMemberHoldUntil ||
-      booking.nonMemberHoldUntil > now
-    ) {
+    if (!booking || !isDue(booking)) {
       logger.info(
         { bookingId, job: "confirmPendingBookings" },
         "Booking already processed by another handler"
       );
       return { type: "already_processed" };
     }
+
+    if (!booking.nonMemberHoldUntil) return resolveUndatedHold(tx, booking, { today, format, journal });
 
     // ALP-1276 (`INV-MOD-013`): an officer decides the review first, so it is
     // neither charged nor confirmed here.
@@ -531,39 +570,11 @@ async function resolveHoldWindowUnderLock(
     // the lodge's capacity was cut (`INV-ADDPAY-007`).
     const { mayPay, nightDetails } = await checkBedsForPayment(tx, bookingLodgeId, booking);
     if (!mayPay || (await bedsLostToCapacityCut(tx, bookingLodgeId, booking, nightDetails))) {
-      const claimed = await tx.booking.updateMany({
-        where: { id: booking.id, status: BookingStatus.PENDING },
-        data: {
-          status: BookingStatus.CANCELLED,
-          nonMemberHoldUntil: null,
-        },
-      });
-      if (claimed.count === 0) {
-        logger.info(
-          { bookingId: booking.id, job: "confirmPendingBookings" },
-          "Booking already processed by another handler"
-        );
-        return { type: "already_processed" };
-      }
-
-      await reconcileBedAllocationsForBookingWithGlobalLockHeld({
-        bookingId: booking.id,
-        db: tx,
-        previousRange: {
-          checkIn: booking.checkIn,
-          checkOut: booking.checkOut,
-        },
-      });
-
-      await releaseBookingPromoRedemptions(tx, booking.id);
-
-      await revokePaymentLinksForBooking(booking.id, tx);
-      // #3611: nothing was paid, so nothing is kept; the stay's ledger lines are
-      // reversed if a reversed mark-paid left it confirmed there (lock(1) above).
-      await postCancellationLedgerLines({ store: tx, journal, bookingId: booking.id, lodgeId: booking.lodgeId, keptCents: 0, site: "confirm-pending:capacity-bump" });
-      const bumpedAt = await writeBumpedEvent(tx, booking.id, booking.cancelIfGuestsBumped);
+      const flagged = booking.cancelIfGuestsBumped;
+      const bumpedAt = await cancelHoldForFullLodge(tx, booking, journal, { reason: bookingBumpReason(flagged), snapshot: { flagged } });
+      if (!bumpedAt) return { type: "already_processed" };
       // #5407: both notices are owed from this commit until sent; the last write.
-      const owed = await recordBumpNoticesOwed(tx, { bookingId: booking.id, flagged: booking.cancelIfGuestsBumped, bumpedAt });
+      const owed = await recordBumpNoticesOwed(tx, { bookingId: booking.id, flagged, bumpedAt });
 
       return { type: "bumped", booking, flagged: owed.flagged, owed };
     }
@@ -1176,11 +1187,11 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
 
   // Find all PENDING bookings past their hold deadline, including split
   // non-member child bookings (#738). Process oldest first so older provisional
-  // non-member windows resolve before newer competing holds.
+  // non-member windows resolve before newer competing holds. ALP-1431: with them go the
+  // holds whose last non-member has left, which have no hold date, in the same order.
   const pendingBookings = await prisma.booking.findMany({
     where: {
-      status: BookingStatus.PENDING,
-      nonMemberHoldUntil: { lte: now },
+      OR: [{ status: BookingStatus.PENDING, nonMemberHoldUntil: { lte: now } }, undatedHoldWhere(dateOnlyInstantOf(clubCalendarDateOf(now, clubZone)))],
     },
     include: pendingBookingInclude,
     orderBy: { createdAt: "asc" },
@@ -1231,6 +1242,11 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
         // The BUMPED event (issue #740) committed with the bump (#5433 PR 4).
         triggerWaitlistProcessing(resolution.booking, format);
         await deliverBumpNotices(resolution.booking, resolution.owed);
+        continue;
+      }
+
+      if (resolution.type === "free_hold_settled" || resolution.type === "free_hold_lodge_full") {
+        await finishUndatedHold(resolution, result, format);
         continue;
       }
 

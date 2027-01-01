@@ -408,7 +408,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "admin-booking-bumped": {
     "defaultSubject": "Booking Bumped: {{bumpedMemberName}}, {{checkIn}} to {{checkOut}} ({{bookingReference}})",
-    "defaultBody": "Booking Bumped\n\nA pending booking was released at its hold deadline because there was no longer room for its party.\n\nBumped Member: {{bumpedMemberName}}\nBooking: {{bookingReference}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nReason: {{reason}}\n\nView Bookings: {{BASE_URL}}" + adminHref("bookings")
+    "defaultBody": "Booking Bumped\n\nA pending booking was released because there was no longer room for its party.\n\nBumped Member: {{bumpedMemberName}}\nBooking: {{bookingReference}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nReason: {{reason}}\n\nView Bookings: {{BASE_URL}}" + adminHref("bookings")
   },
   "admin-capacity-warning": {
     "defaultSubject": "Capacity Warning: {{count}} high-occupancy day{{s}} ahead",

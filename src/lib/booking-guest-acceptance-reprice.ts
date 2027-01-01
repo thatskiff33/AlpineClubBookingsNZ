@@ -30,6 +30,7 @@ import {
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
 import { bookingOwner } from "@/lib/booking-owner";
+import { finishFreeHold, settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import {
   canAskCardForIncrease,
@@ -165,6 +166,8 @@ export type GuestAcceptanceReprice =
       paymentStatus: string | null;
       paymentId: string | null;
       zeroDollarAutoPaid: boolean;
+      /** ALP-1431: what became of a hold this acceptance left free. */
+      freeHold: FreeHoldOutcome;
       /** #5288: see `PaymentAdjustmentResult`; the Xero leg raises the primary invoice. */
       primaryInvoiceBillsIncrease: boolean;
       /** Primary intents a zero-dollar auto-pay superseded, to cancel after commit. */
@@ -324,6 +327,7 @@ export async function repriceBookingAfterGuestAcceptance(
       paymentStatus: booking.payment?.status ?? null,
       paymentId: booking.payment?.id ?? null,
       zeroDollarAutoPaid: false,
+      freeHold: { outcome: "not-free" },
       primaryInvoiceBillsIncrease: false,
       supersededPrimaryPaymentIntentCount: 0,
       retiredAdditionalAsks: [],
@@ -402,7 +406,7 @@ export async function repriceBookingAfterGuestAcceptance(
     guestsForPricing: booking.guests,
     skipBookingLifecycleRules: false,
   });
-  await tx.booking.update({
+  const updatedBooking = await tx.booking.update({
     where: { id: bookingId },
     data: {
       totalPriceCents: booking.totalPriceCents,
@@ -417,6 +421,7 @@ export async function repriceBookingAfterGuestAcceptance(
       status: lifecycle.newStatus,
       ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
     },
+    include: { guests: true, payment: true },
   });
 
   const promoCodeBefore = bookingPromoCodeLabel(booking);
@@ -504,6 +509,10 @@ export async function repriceBookingAfterGuestAcceptance(
     bookingModificationId: bookingModification.id, journal, actorMemberId: params.actorMemberId,
   });
 
+  const { freeHold } = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+    format, journal, today: dateOnlyInstantOf(todayAtClub), actorMemberId: params.actorMemberId, notifyMember: true, refuseWithoutBeds: false,
+  });
+
   return {
     repriced: true,
     bookingModificationId: bookingModification.id,
@@ -526,6 +535,7 @@ export async function repriceBookingAfterGuestAcceptance(
     paymentStatus: booking.payment?.status ?? null,
     paymentId: booking.payment?.id ?? null,
     zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
+    freeHold,
     primaryInvoiceBillsIncrease: adjusted.primaryInvoiceBillsIncrease,
     supersededPrimaryPaymentIntentCount: lifecycle.supersededPrimaryPaymentIntents.length,
     retiredAdditionalAsks: adjusted.retiredAdditionalAsks,
@@ -558,6 +568,7 @@ export async function settleGuestAcceptanceRepriceAfterCommit(params: {
     bookingId,
     supersededPrimaryPaymentIntents: { length: reprice.supersededPrimaryPaymentIntentCount },
   });
+  await finishFreeHold(bookingId, reprice.freeHold, { format, job: "guestAcceptanceReprice", actorMemberId: params.actorMemberId });
   // The card's share, through the edit's own refund helper: a key scoped to
   // this modification and durable recovery on failure (#818).
   const { pendingRefundAmountCents, organiserChildRefund, paymentId, additionalAsk, retiredAdditionalAsks, hasSucceededPayment, refundHeldForDispute, hasIssuedXeroInvoice, paymentCustomerId, priceLines } = reprice;
