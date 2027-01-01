@@ -280,7 +280,7 @@ do not count as database evidence.
 local `main`. Off CI, `docs:indexcheck` reads a change's one notes file;
 several need `DOC_INDEX_HEAD_BRANCH`
 ([`pr-notes/README.md`](../../pr-notes/README.md)).
-On GitHub, four `realdb-all` shards run every realdb file except quarantined
+On GitHub, five `realdb-all` shards run every realdb file except quarantined
 ones, each once, with no-skip checks;
 required `verify` fails unless all passed (#4907).
 
