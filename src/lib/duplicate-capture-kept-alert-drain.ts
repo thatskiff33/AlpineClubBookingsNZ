@@ -64,7 +64,7 @@ import type { CancellationRefundNote, ShortfallPartNote } from "@/lib/duplicate-
 import { groupSettlementIdOfChild, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import logger from "@/lib/logger";
 import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
-import type { CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { CARD_REFUND_OPERATION_WHERE, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { PAYMENT_RECOVERY_OPERATION_IN_FLIGHT_WHERE } from "@/lib/payment-recovery-constants";

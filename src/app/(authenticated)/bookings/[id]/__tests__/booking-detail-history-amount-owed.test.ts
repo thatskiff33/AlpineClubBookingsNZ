@@ -40,6 +40,7 @@ vi.mock("@/lib/prisma", async () => ({
     memberCredit: { aggregate: mocks.memberCreditAggregate },
     // #4097, #4125: a cancelled booking's shortfall tasks and card refund rows; #4145, #4516: a row's
     // "Paid another way" close record, a still-owed rest's record, and the payment's refunds.
+    refundRequest: { findFirst: vi.fn().mockResolvedValue(null) },
     manualRefundTask: { findMany: mocks.record, count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },

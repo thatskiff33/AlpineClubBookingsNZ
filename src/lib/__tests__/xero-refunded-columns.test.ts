@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Each caller's own suite pins that it calls this; this pins the step itself.
 
 const mocks = vi.hoisted(() => ({ floor: vi.fn(), rows: vi.fn(), cap: vi.fn(), warn: vi.fn(), error: vi.fn(), notify: vi.fn(), sendBank: vi.fn(), format: vi.fn() }));
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({ bankTransferFloorCents: mocks.floor, sendBankTransferFloorAlert: mocks.sendBank }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: mocks.format }));

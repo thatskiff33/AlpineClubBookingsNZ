@@ -46,6 +46,7 @@ vi.mock("../_lib/booking-detail-payment", () => ({ resolveBookingDetailPayment: 
 vi.mock("../_lib/booking-detail-organiser-card-appeal", () => ({
   loadOrganiserCardAppealCeiling: async () => null,
   loadSupersededHeldBack: page.nothing,
+  loadUncountedNoteCents: async () => 0,
 }));
 vi.mock("../_lib/booking-detail-linked-party", () => ({
   resolveBookingDetailLinkedParty: () => ({ hasProvisionalChildren: false, provisionalChildGuestCount: 0 }),

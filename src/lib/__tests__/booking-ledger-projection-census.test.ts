@@ -11,7 +11,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { deletedBookingModificationRefundReason } from "@/lib/late-capture-reason-sentences";
-import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { approvedAppealRefundedCents } from "@/lib/refund-request-card-refund-copy";
 
 vi.mock("server-only", () => ({}));
@@ -2448,6 +2448,15 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
         { name: "REFUND_APPEAL_PAID", cents: -4_000 },
       ],
     });
+  });
+
+  it("MUTATION (ALP-1230): a refund the app holds is owed while it waits, and its task is the cancel's own once approved", () => {
+    const cancelled = cashCancelled("OPEN");
+    const held = (over: Partial<BookingLedgerCensusRow>) => identity({ ...cancelled, tasks: [], ...over }, "PRICE");
+    expect(held({ heldRefundCents: 9_500 })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "IN_FLIGHT_HAND_BACK", cents: 9_500 }] });
+    const task = { ...cancelled.tasks[0]!, occurrenceKey: refundRequestHandBackOccurrenceKey(`held_${B}_1`) };
+    expect(held({ tasks: [task] })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "IN_FLIGHT_HAND_BACK", cents: 9_500 }] });
+    expect(held({ tasks: [{ ...task, status: "DISMISSED" }] })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "D2_DISMISSED_HAND_BACK", cents: 9_500 }] });
   });
 
   it("MUTATION: part made, part still retrying - the appeal's own card refund is not the cancel's in-flight refund", () => {

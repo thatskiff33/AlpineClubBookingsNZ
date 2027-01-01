@@ -12,6 +12,7 @@ import { lodgeFullCreditRestoredMessage } from "@/lib/lodge-full-cancellation-fi
 import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
 import { LODGE_FULL_NOTICE_SAMPLES } from "@/lib/email-message-lodge-full-notices";
 import { REVIEW_WAITING_SAMPLES } from "@/lib/email-message-review-waiting";
+import { WAITLIST_BLOCKED_SAMPLES } from "@/lib/email-message-waitlist-blocked";
 import { organiserJoinerAppealRefundSentence } from "@/lib/booking-modified-email-copy";
 import {
   adminSplitSettlementCancelledLeadParagraph,
@@ -79,4 +80,5 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   ...INVOICE_NOTICE_SAMPLES,
   ...LODGE_FULL_NOTICE_SAMPLES,
   ...REVIEW_WAITING_SAMPLES,
+  ...WAITLIST_BLOCKED_SAMPLES,
 };

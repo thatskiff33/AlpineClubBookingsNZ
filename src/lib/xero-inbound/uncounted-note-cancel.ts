@@ -35,8 +35,49 @@ import {
   IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   type IbUncountedNoteSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
+import { isPaidByBankTransfer } from "@/lib/payment-transaction-status";
+import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { readStoppedNotes } from "./stopped-note-cents";
 import { writeUncountedNoteMarker } from "./uncounted-note-excess";
+import { readUncountedNoteRefunds } from "./uncounted-note-refunds";
+
+/**
+ * What a transfer's stored total counts beyond its rows and notes, which the cancel's recount takes off: a refund put on the
+ * list after a note was counted can leave that note in doubt again, and nothing recounts it then. 0 where no live note could
+ * count (`hasLiveNoteLink`), so a refund only the stored total remembers is never dropped, and for a joiner with no receipt
+ * of its own, whose recount would store its rows alone. Reads only; the preview takes it off as the cancel does.
+ */
+export async function readOvercountedNoteCents(db: Prisma.TransactionClient, payment: Pick<Payment, "id" | "source">): Promise<number> {
+  if (payment.source !== PaymentSource.INTERNET_BANKING) return 0;
+  const { overCents } = await readUncountedNoteRefunds(db, payment.id);
+  return overCents > 0 && (await hasOwnReceipt(db, payment)) ? overCents : 0;
+}
+
+const hasOwnReceipt = async (db: Prisma.TransactionClient, payment: Pick<Payment, "id" | "source">): Promise<boolean> =>
+  isPaidByBankTransfer({ source: payment.source, transactions: await db.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: { kind: true, source: true, status: true } }) });
+
+/**
+ * For the paid cancel, first thing under its `lock(1)` and Payment row and before its fold: the payment with its total
+ * decided again, as if the notes' own recount had landed first, whether that raises it or lowers it. Left short, the cancel
+ * would leave the notes' cents out of the refund but never put them on the rows, which a cancelled booking's recount adds
+ * nothing beside, so an appeal could be approved for them. Left high (`readOvercountedNoteCents`), cents in doubt would be
+ * taken as gone, and neither paid nor held. The caller's own payment, unread, where the total is right.
+ */
+export async function countNotesBeforeCancel(tx: Prisma.TransactionClient, payment: Payment): Promise<Payment> {
+  if (payment.source !== PaymentSource.INTERNET_BANKING) return payment;
+  const { cents, overCents } = await readUncountedNoteRefunds(tx, payment.id);
+  if (cents === 0 && overCents === 0) return payment;
+  if (await hasOwnReceipt(tx, payment)) {
+    // The recount itself, not the note sync's write, which starts from the stored total and so can leave a correction off.
+    await reconcilePaymentAggregates({ paymentId: payment.id, store: tx });
+  } else {
+    if (cents === 0) return payment;
+    // A joiner the organiser paid for has no receipt of its own, so a recount would store its rows alone.
+    const { decideBankTransferRefundedTotal } = await import("./retire-unlisted-credit-note-allocations");
+    await decideBankTransferRefundedTotal(tx, { id: payment.id, invoiceId: null, creditNoteId: null }, true);
+  }
+  return tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
+}
 
 /**
  * Inside the paid cancel's claim, under every lock it holds, the Payment row

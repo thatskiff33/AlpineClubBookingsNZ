@@ -269,7 +269,7 @@ async function closedAsRaisedInErrorByOlderServer(taskId: string): Promise<void>
       data: { status: "DISMISSED", completedAt: new Date(), completedByMemberId: OFFICER_ID, dismissalOutcome: "RAISED_IN_ERROR" },
       include: { booking: { select: { memberId: true, status: true } } },
     });
-    await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, declinedAppeal: false, outcome: "RAISED_IN_ERROR", disputeLost: false }, neverArrived: false, actingMemberId: OFFICER_ID });
+    await recordHandBackDismissal(tx, journal, { task, resolution: "dismissed", dismissal: { withdraws: true, declinedAppeal: false, outcome: "RAISED_IN_ERROR", disputeLost: false }, neverArrived: false, actingMemberId: OFFICER_ID });
     await recordManualRefundTaskClosureAudit({ task, resolution: "dismissed", actingMemberId: OFFICER_ID, note: null, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "raised-in-error", store: tx });
   });
   await dateEntries(taskId, { dismissReason: "raised-in-error" }, at(25));

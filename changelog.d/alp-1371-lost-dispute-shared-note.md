@@ -12,5 +12,5 @@
   been paid back by hand on the first booking and the bank then takes all $400, $800 goes out. If the
   first booking is never cancelled, a small loss is between the club and that booking's member. If the
   first booking was paid partly with account credit, lost its whole card payment and was cancelled at
-  less than a full refund, the other booking can give back up to the credit kept too little until the
-  first booking's refund by hand is closed.
+  less than a full refund, the other booking can give back up to the credit kept too little if it was
+  cancelled first.

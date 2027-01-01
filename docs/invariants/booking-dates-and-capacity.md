@@ -1879,13 +1879,40 @@ capacity or double-booking violation.
   will hold (`INV-GUEST-021`).
 - **They are told.** The booking page and the officer's Waitlist page name each
   open lodge that is blocked, and why, from the same function
-  (`waitlistOfferBlocked`). Reading a page writes and sends nothing, and the
-  reason never says whose subscription is unpaid. Joining greys out another lodge
-  the stay is too short for; that is a courtesy, and the pass is the rule.
+  (`waitlistOfferBlocked`), and the member is emailed once (`INV-CAP-047`).
+  Reading a page writes and sends nothing, and the reason never says whose subscription is unpaid. Joining greys out another lodge
+  the stay is too short for, as a courtesy.
 - **Not covered:** the hosting rule and overlapping stays can still refuse an
   accept. Force-confirm asks neither rule.
 - Guards: `waitlist-stay-refusal.realdb.test.ts`,
   `waitlist-offer-blocked.test.ts`, `use-alternate-lodge-rules.test.tsx`.
+
+### INV-CAP-047
+
+- **A waiting member is emailed once for each lodge and rule that stops an
+  offer** (ALP-1447, #4480): at the first offer pass that skips them under
+  `INV-CAP-046`, whichever lodge started it and whether or not a bed is free, or
+  when a refused accept really puts them back on the waitlist. Only the
+  booking's owner is emailed.
+- **Once is a row**, `WaitlistRefusalReceipt`, unique on booking, lodge offered
+  and refusal code. It stands for an email sent, owed or failed for good: a rule
+  lifted and brought back is not told again, and no pass can email in a loop.
+- **An unsent email frees its receipt** when it was out of date (in one
+  transaction with its notice or its retired copy) or withheld by "No emails"
+  (at the next refusal). The next pass can then tell them.
+- **Recorded where it happened**, in the pass's or the return's own transaction,
+  under its locks. Only a new receipt owes a notice. A rollback or a lost claim
+  leaves neither. An entry offered another lodge in the same pass records
+  nothing, nor does one that could not move to that lodge: a promo code, or
+  `INV-GUEST-021`. Limit: that lodge's access and rates are not asked.
+- **Sent after the commit, while it is true.** The first send, the sweep and the
+  retry job each ask `waitlistBlockedLodges` again; a retry also stops if the
+  lodge, dates or rule it states have changed. If the unpaid-subscription setting
+  or the age tiers cannot be read, the notice waits.
+- **It names** the lodge, the dates and the rule, and says they keep their place.
+  It never says whose subscription is unpaid, and says nothing of other lodges.
+- "No emails" keeps an entry out of the pass (`INV-LOCKOUT-060`).
+- Guard: `waitlist-refusal-notices.realdb.test.ts`.
 
 ### INV-LIFE-062
 
