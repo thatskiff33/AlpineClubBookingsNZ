@@ -417,6 +417,29 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
     expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0 });
   });
 
+  it("#5711: retrying B alone keeps its hand-back but not the note already counted on A", async () => {
+    const direct = payment({ source: PaymentSource.INTERNET_BANKING });
+    const recipient = payment({ id: "pay-2", bookingId: "booking-2", source: PaymentSource.INTERNET_BANKING });
+    mocks.paymentFindMany.mockResolvedValueOnce([direct, recipient]).mockResolvedValueOnce([recipient]);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([
+      { paymentId: recipient.id, amountCents: 1000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
+    ]);
+    mocks.paymentUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: "AUTHORISED", total: 50 },
+      directPaymentIds: [direct.id],
+      modificationRefundAmountsByPaymentId: new Map([[recipient.id, 5000]]),
+    });
+
+    expect(result).toEqual({ matchedPayments: 2, updatedPayments: 2 });
+    expect(mocks.paymentUpdateMany.mock.calls.map(([{ where, data }]) => [where.id, data.refundedAmountCents])).toEqual([
+      [direct.id, 5000], [recipient.id, 1000], [recipient.id, 1000],
+    ]);
+  });
+
   it("reads the completed refund-request hand-backs of the repaired payments, and no other task", async () => {
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "PAID", total: 100 } });
 

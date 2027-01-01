@@ -198,10 +198,10 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
   // #5466: and the note's owner in that same reading (`syncedNoteOwner`): an edit's note its reading finds anchored counts
   // from the links, any other note is left out of them and added here. With no payment (only an anchor's spills to
   // follow), nothing is read.
+  const notePaymentIds = [...new Set([...paymentIds, ...directPaymentIds])];
   const [{ totals: linkedRefundedCentsByPaymentId, syncedNoteOwner: currentNoteOwner }, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
     payments.length === 0 ? { totals: new Map<string, LinkedRefundedTotal>(), syncedNoteOwner: undefined } : decideLinkedRefundedTotalsOfSync(prisma, payments, { syncedCreditNoteId: input.creditNoteId }),
-    // #5466: the direct payments' rows too, on a retry that leaves them out.
-    input.creditNoteId === null || payments.length === 0 ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
+    input.creditNoteId === null || payments.length === 0 ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, notePaymentIds, prisma),
     // #5289 D: whether the note being synced is an invoice correction, whose contribution the floor adds to the detail.
     input.creditNoteId !== null && input.modificationRefundAmountsByPaymentId.size > 0
       ? invoiceCorrectionNoteIds([input.creditNoteId]).then((ids) => ids.has(input.creditNoteId!))
@@ -221,7 +221,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
   const countedFromLinks = currentNoteOwner?.anchorPaymentId !== undefined;
   const countsCurrentNoteDirectly = (paymentId: string) =>
     !countedFromLinks && countsSyncedNoteDirectly(currentNoteOwner, paymentId, directPaymentIds);
-  const currentNoteCountedDirectly = paymentIds.some((id) => countsCurrentNoteDirectly(id) && currentCreditNoteAmountCents(id) !== null);
+  const currentNoteCountedDirectly = notePaymentIds.some((id) => countsCurrentNoteDirectly(id) && currentCreditNoteAmountCents(id) !== null);
 
   if (!currentNoteOwner && directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
     logger.warn(
