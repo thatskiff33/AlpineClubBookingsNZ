@@ -2381,6 +2381,7 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
     refund debts (#4124). Zero while the group cancel's own combined refund
     is unmade. The approval reads it under `lock(1)` and the Payment row;
     screens read it as advice (`organiserCardAppealCeilingFor`).
+  - **An earlier payment's joiner** is sized from it ([INV-PAY-195]).
   - **Refused past it, never clamped**: a 409 naming what can still be
     refunded, or saying to decline, before the request is claimed.
   - **The debt is written in the approval's transaction**, after the claim:
@@ -5867,5 +5868,8 @@ A booking cancelled before invoicing (ALP-1294):
   moved. A bank close is not capped here, or a debt the send refuses would have no
   way out.
 - **The settlement's status follows its current payment only.**
-- Proven by `organiser-child-refund-source.test.ts`,
+- **An earlier joiner's appeal, cancel and edit refunds come out of it too**
+  (`findEarlierCardPaymentOfChild`): their oldest refund debt names it. Unproven
+  by 1 or 2, nothing is refunded; Stripe is not asked.
+- Proven by `organiser-child-refund-source.test.ts`, `organiser-card-appeal-ceiling.test.ts`,
   `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.
