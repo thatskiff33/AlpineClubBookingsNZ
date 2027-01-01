@@ -92,6 +92,13 @@ const MARK_PAID_ALERTS =
   "to trace under #5433: the card settle's officer alerts after it commits (payment failure, a capture kept with no recorded settler, a capacity-race refund shortfall, a refund failure; payment-reconciliation.ts). Its duplicate-capture alert is already recovered: an owed marker in the settle transaction, drained by the payments job (duplicate-capture-guard.ts, #5433 plan).";
 const GROUP_KEPT =
   "Not a notice a committed change owes (ALP-1126): the transaction kept the group and wrote nothing; the once-ever claim (#3663) keeps, holds or gives back by the send's result, and a later run finds the group again while its joiners are still unpaid.";
+/**
+ * ALP-1447: `replayStillWanted` commits only when it retires a copy that is no
+ * longer wanted, and the loop then goes on to the next row. So no send follows
+ * that commit for the same email: the row sent, or alerted about, is another one.
+ */
+const RETIRED_NOT_SENT =
+  "Not a notice a committed change owes (ALP-1447): the commit retires an email that will not be sent, and the job moves to the next row. The email sent here has its own EmailLog row, which is its record.";
 const HOSTING_COVER =
   "to trace under #5433: the hosting-coverage drain's loss-of-cover email to an owner after a re-evaluation commits (adult-member-hosting-coverage-drain.ts). Its docblock says a failure leaves the queue row unprocessed for the general cron; whether a stop after the commit and before the email is covered is what to trace.";
 const LATE_CAPTURE_HOLD =
@@ -451,6 +458,8 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   },
   "src/lib/waitlist.ts#confirmWaitlistOffer#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/cron-email-retry.ts#retryFailedEmails#sendMail": { calls: 1, after: ["replayStillWanted"], reason: RETIRED_NOT_SENT },
+  "src/lib/cron-email-retry.ts#retryFailedEmails#recordReplayFailure": { calls: 1, after: ["replayStillWanted"], reason: RETIRED_NOT_SENT },
   "src/lib/cron-group-settlement-reaper.ts#reapStaleGroupSettlements#resendUnsentGroupOrganiserHandBackAlerts": {
     calls: 1,
     after: [OWN_COMMIT],

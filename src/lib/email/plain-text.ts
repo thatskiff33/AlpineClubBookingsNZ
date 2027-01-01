@@ -3,6 +3,7 @@ import {
   bookingAddToCalendarBlock,
   replaceBookingAddToCalendarHtmlRows,
 } from "@/lib/calendar-links";
+import { escapeHtml } from "@/lib/email-templates/escape";
 import { htmlToPlainText } from "@/lib/email-text";
 
 /**
@@ -27,4 +28,15 @@ export function emailPlainTextFromHtml(html: string): string {
     text = text.split(placeholder).join(block);
   }
   return text;
+}
+
+/**
+ * Whether an email's text holds this sentence whole, however its lines wrap. The
+ * retry job's "still wanted?" checks ask it, to tell whether a stored copy still
+ * says what would be said now. The sentence takes the same way to text as the
+ * email did, so a name that looks like markup compares equal.
+ */
+export function emailHtmlSays(html: string, sentence: string): boolean {
+  const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  return inOneLine(emailPlainTextFromHtml(html)).includes(inOneLine(emailPlainTextFromHtml(escapeHtml(sentence))));
 }

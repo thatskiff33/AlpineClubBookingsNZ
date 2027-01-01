@@ -124,6 +124,7 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "waitlist-confirmation",
     "waitlist-offer",
     "waitlist-offer-expired",
+    "waitlist-offer-blocked",
     // #2649: the restored-place notice an admin's stranded-confirm repair sends.
     // Same sender module, same `{ bookingId, recipientMemberId }` context as its
     // three siblings — a waitlist entry IS a booking row — so the per-booking

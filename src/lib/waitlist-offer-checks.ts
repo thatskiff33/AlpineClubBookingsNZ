@@ -22,6 +22,7 @@ import {
   waitlistStayRange,
 } from "@/lib/waitlist-nights-passed-wording";
 import type { WaitlistStayLeft } from "@/lib/waitlist-nights-left";
+import type { WaitlistOfferNotice } from "@/lib/waitlist-offer-notices";
 
 type StayRange = Pick<WaitlistStayLeft<unknown>, "checkIn" | "checkOut" | "requestedCheckIn" | "nightsGone">;
 
@@ -156,6 +157,37 @@ export function offerNightsChanged(
       removedGuests: guestNames(stay.departed),
     },
   };
+}
+
+/** The record of an offer, once its notices have been sent. */
+export function auditOfferSent(notice: WaitlistOfferNotice, position: number, removedGuests: string[]): void {
+  logAudit({
+    action: "waitlist.offer_sent",
+    memberId: null,
+    targetId: notice.bookingId,
+    subjectMemberId: notice.recipientMemberId,
+    entityType: "Booking",
+    entityId: notice.bookingId,
+    category: "booking",
+    outcome: "success",
+    summary: "Waitlist offer sent",
+    details: `Waitlist offer sent to ${notice.memberName}`,
+    metadata: {
+      checkIn: notice.checkIn.toISOString(),
+      checkOut: notice.checkOut.toISOString(),
+      ...(notice.requestedCheckIn ? { requestedCheckIn: notice.requestedCheckIn.toISOString() } : {}),
+      guestCount: notice.guestCount,
+      ...removedGuestsAuditField(removedGuests),
+      position,
+      expiresAt: notice.expiresAt!.toISOString(),
+      ...(notice.offeredLodgeId
+        ? {
+            offeredLodgeId: notice.offeredLodgeId,
+            offeredPriceCents: notice.priceCents,
+          }
+        : {}),
+    },
+  });
 }
 
 /** After the accept's commit: the record of a stay it shortened without booking it. */

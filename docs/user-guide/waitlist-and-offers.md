@@ -52,7 +52,8 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    for now at:** with the lodge and the reason: your stay is too short, or your
    party needs a paid-up adult member. You keep your place, and you may still be
    offered any other lodge you chose. To change your dates or
-   your party, ask a booking officer. Cancelling and joining again would lose
+   your party, ask a booking officer. We also email you once for each lodge and
+   reason. Cancelling and joining again would lose
    your place.
 
 ![The My Bookings list showing a booking with a Waitlist Offered badge alongside a Payment Pending booking](../images/public/member-bookings.png)
@@ -92,6 +93,7 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
 | Joining the waitlist | Only offered when your chosen nights are full |
 | Alternate lodges | Opt in to receive offers from other lodges (multi-lodge clubs) |
 | Getting an offer | You are emailed and the entry shows **Waitlist Offered** in My Bookings |
+| A lodge cannot offer you a place | You are emailed once for each lodge and reason, and your booking shows it while it lasts. You keep your place, and your other lodges can still offer |
 | Offer expiry | Each offer expires; if you do not accept in time, the place is offered to the next person and you keep your place in the queue |
 | A night has passed | You keep your place, and an offer covers and charges only the nights left. Some clubs pass you over if those are too few for their minimum stay |
 | Cross-lodge offer | Names the lodge and its price (which can differ) and needs explicit confirmation |

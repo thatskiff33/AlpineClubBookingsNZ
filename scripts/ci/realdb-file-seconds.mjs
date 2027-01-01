@@ -295,6 +295,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/waitlist-nights-left.realdb.test.ts": 26,
   "src/lib/__tests__/waitlist-owed-notices.realdb.test.ts": 57,
   "src/lib/__tests__/waitlist-queue-position.realdb.test.ts": 10,
+  "src/lib/__tests__/waitlist-refusal-notices.realdb.test.ts": 8,
   "src/lib/__tests__/waitlist-stay-refusal.realdb.test.ts": 12,
   "src/lib/__tests__/webauthn.realdb.test.ts": 1,
   "src/lib/__tests__/whole-lodge-payment-review.realdb.test.ts": 6,
