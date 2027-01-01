@@ -16,7 +16,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { followDashboardAnswersInJournal } from "@/lib/card-refund-dashboard-answer-store";
-import { claimed, DeadCardRefundActionError, deadCardRefundStillOwed, type DeadCardRefundOperation, type DeadCardRefundPayment, type DeadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
+import { claimed, DeadCardRefundActionError, deadCardRefundStillOwed, refundsCountedUnmarked, type DeadCardRefundOperation, type DeadCardRefundPayment, type DeadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
 import type { LockedDeadCardRefundRow } from "@/lib/card-refund-dead-row-lock";
 import { planPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -36,13 +36,19 @@ export function warnedRefundsPaying(payment: Pick<DeadCardRefundPayment, "refund
   });
 }
 
-/** The row's plan with those cents paid, no piece of it naming a failure; null where no refund pays any. */
-export function planLeftToRefunds(operation: DeadCardRefundOperation, paying: readonly RepaidCents[]): RefundAllocationSlice[] | null {
+/**
+ * The row's plan with those cents paid, no piece of it naming a failure; null where no refund pays any. A slice the owed figure already
+ * counts another refund on (`refundsCountedUnmarked`) is passed by: cut, that refund would fit it no longer and its cents would be owed again.
+ */
+export function planLeftToRefunds(payment: DeadCardRefundPayment, operation: DeadCardRefundOperation, paying: readonly RepaidCents[]): RefundAllocationSlice[] | null {
   const [first] = paying;
   if (!first) return null;
-  const allocationPlan = parseRefundAllocationPlan(operation.allocationPlan) ?? [{ paymentTransactionId: first.paymentTransactionId, amountCents: operation.amountCents }];
+  const before = parseRefundAllocationPlan(operation.allocationPlan) ?? [{ paymentTransactionId: first.paymentTransactionId, amountCents: operation.amountCents }];
+  const counted = refundsCountedUnmarked(payment, operation);
+  const allocationPlan = before.map((slice, index) => (counted.has(index) ? { ...slice, madeRefundId: counted.get(index)! } : slice));
   const isTheirs = new Set(paying.map(({ stripeRefundId }) => stripeRefundId));
-  return planPaidBy({ ...operation, allocationPlan }, paying)?.map((slice) => {
+  return planPaidBy({ ...operation, allocationPlan }, paying)?.map((slice, index) => {
+    if (counted.has(index)) return before[index]!;
     if (!slice.madeRefundId || !isTheirs.has(slice.madeRefundId)) return slice;
     const piece = { ...slice };
     delete piece.failedRefundIds;
@@ -64,7 +70,7 @@ export async function leaveToWarnedRefunds(
   { locked: { operation, payment }, spare, ownCents, bankCents, readLocked }: { locked: LockedDeadCardRefundRow; spare: SpareOnDebt; ownCents: number; bankCents: number; readLocked: () => Promise<LockedDeadCardRefundRow> },
 ): Promise<{ locked: LockedDeadCardRefundRow; owed: DeadCardRefundStillOwed; markedCents: number } | null> {
   const paying = warnedRefundsPaying(payment, spare, ownCents - bankCents);
-  const plan = planLeftToRefunds(operation, paying);
+  const plan = planLeftToRefunds(payment, operation, paying);
   if (!plan) return null;
   claimed(await writeAnsweredPlan(tx, operation, plan));
   await followDashboardAnswersInJournal(tx, journal, { paymentId: payment.id });

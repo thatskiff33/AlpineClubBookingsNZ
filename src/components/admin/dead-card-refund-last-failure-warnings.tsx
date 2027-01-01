@@ -1,5 +1,6 @@
 "use client";
 
+import { keptRest } from "@/components/admin/dead-card-refund-rest-words";
 import { answerOutcomeWords, answerTitle, type AnswerWords } from "@/components/admin/dashboard-refund-answer-copy";
 import { useAnswerWords } from "@/components/admin/dashboard-refund-answer-dialog";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -74,7 +75,7 @@ export function LastFailureWarnings({ row, className }: { row: DeadCardRefundPan
           {formatCents(mayBePaidCents, format)} of this.{" "}
           {row.tryCardAgainRefusal === null && toCheck.length === 0 && toExplain.length === 0 ? "Use Try the card again if you can: the app checks that refund first. " : null}
           {mayBePaidCents < row.owedCents && !row.wholeAmountOnly
-            ? `If it did, pay the member only the other ${formatCents(row.owedCents - mayBePaidCents, format)}, and choose that the club keeps the rest. The app then records that ${formatCents(mayBePaidCents, format)} as paid by the Stripe refund.`
+            ? `If it did, pay the member only the other ${formatCents(row.owedCents - mayBePaidCents, format)}, and choose that the club keeps the rest. The app then records ${formatCents(keptRest(mayBePaidCents, { mayBePaidCents, beyondPaymentCents: row.owedBeyondPaymentCents ?? 0 }).byRefundCents, format)} as paid by the Stripe refund.`
             : "If it did, do not pay the member again: tell whoever looks after the site."}
         </p>
       ) : null}

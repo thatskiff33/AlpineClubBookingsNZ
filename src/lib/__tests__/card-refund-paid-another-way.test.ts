@@ -1760,6 +1760,14 @@ describe("a part close that leaves out what a Stripe refund may have paid", () =
     expect(recordOf()).toMatchObject({ amountCents: 8_000, raisedAmountCents: 10_000, reason: expect.stringContaining("the club keeps the rest") });
   });
 
+  it("MUTATION: still reverses the card note of a failed refund whose re-send the warned refund paid whole, which names it no longer once marked", async () => {
+    mocks.findOperation.mockResolvedValue(deadOperation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000 }, { paymentTransactionId: "txn-1", amountCents: 5_000, failedRefundIds: ["re_old"] }] }));
+    mocks.noteCoverageCents.mockResolvedValueOnce(9_000);
+    mocks.noteEligibleCashCents.mockResolvedValueOnce(4_000);
+    expect((await leaves(10_000)).xeroQueued).toBe("stripe-reversal-and-bank-note");
+    expect(mocks.enqueueReversal).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5_000 }));
+  });
+
   it("MUTATION: not asked where the rest stays owed, or the app warned of nothing", async () => {
     await leaves(10_000, { rest: "still-owed" });
     expect(warned.leave).not.toHaveBeenCalled();

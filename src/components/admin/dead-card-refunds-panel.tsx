@@ -89,6 +89,8 @@ export interface DeadCardRefundPanelRow {
   paidAnotherWayRefusal: string | null;
   /** `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid; absent or 0 for none. */
   refundsMayHavePaidCents?: number;
+  /** ALP-1347: what it is short of beyond `owedCents`, which stops at what the payment still holds; absent or 0 for none. */
+  owedBeyondPaymentCents?: number;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
   /** Every card refund on the payment, for the answer dialog to name; absent where nothing is asked. */
@@ -389,6 +391,7 @@ export function DeadCardRefundsPanel({
     target !== null && paidBack === "partial" && partialCents !== null && amountProblem === null
       ? target.owedCents - partialCents
       : null;
+  const warned = { mayBePaidCents: seenMayBePaidCents, beyondPaymentCents: target?.owedBeyondPaymentCents ?? 0 };
   const noLongerOwedCents = rest === "club-keeps" ? restCents : null;
 
   function fail(message: string) {
@@ -462,7 +465,7 @@ export function DeadCardRefundsPanel({
         const recorded =
           paidBack === "full"
             ? `Closed. ${formatCents(amountCents, format)} recorded as paid back in full.`
-            : `Closed. ${formatCents(amountCents, format)} recorded as paid back; ${restSettled(rest, target.owedCents - amountCents, seenMayBePaidCents, format)}`;
+            : `Closed. ${formatCents(amountCents, format)} recorded as paid back; ${restSettled(rest, target.owedCents - amountCents, warned, format)}`;
         toast.success(`${recorded} ${xeroQueuedMessage(data.xeroQueued, bankNoteWording)}`);
       }
       setListNotice(`The card refund for booking ${target.bookingReference} was closed as paid another way.`);
@@ -617,7 +620,7 @@ export function DeadCardRefundsPanel({
                     error={amountTouched ? amountProblem : null}
                   />
                   <p id={warningId} role="status" className="text-xs font-medium text-warning-11 empty:hidden">
-                    {restOutcome(rest, restCents, seenMayBePaidCents, format)}
+                    {restOutcome(rest, restCents, warned, format)}
                   </p>
                 </div>
               ) : null}

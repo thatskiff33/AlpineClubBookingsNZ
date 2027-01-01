@@ -244,7 +244,7 @@ export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSli
 }
 
 /** The refund the owed figure counts by amount on each slice no refund is marked on: a bank payment that closes the row is for less by that much. */
-function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
+export function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
   const counted = new Map<number, string>();
   attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {

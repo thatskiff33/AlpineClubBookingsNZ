@@ -236,6 +236,8 @@ export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFai
    * can settle that and "Paid another way" is offered; 0 for none. The officer takes it off what they pay.
    */
   refundsMayHavePaidCents: number;
+  /** ALP-1347: how much more the card refund is short of than `owedCents`, which stops at what the payment still holds. A warned refund pays that too (`leaveToWarnedRefunds`). */
+  owedBeyondPaymentCents: number;
 }
 
 /**
@@ -339,6 +341,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           settleKind: entry.kind,
           paidAnotherWayRefusal: null,
           refundsMayHavePaidCents: 0,
+          owedBeyondPaymentCents: 0,
         };
       }
       const xeroPlan = owedCents > 0
@@ -363,6 +366,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
         refundsMayHavePaidCents: bankCloseRefusal === null ? mayHavePaidCents(owed, spare) : 0,
+        owedBeyondPaymentCents: Math.max(0, owed.ownCents - owed.owedCents),
       };
     }),
   )));
@@ -523,13 +527,15 @@ export async function closeCardRefundPaidAnotherWay(
     // ALP-1347: what the officer left out as warned, those refunds paid: marked first, then the row closes for what is left of it.
     const leftToRefunds = rest === "club-keeps" && spare !== null && warnedCents > 0
       ? await leaveToWarnedRefunds(tx, journal, { locked, spare, ownCents: owed.ownCents, bankCents: input.amountCents, readLocked }) : null;
+    const planBeforeMarks = locked.operation.allocationPlan;
     if (leftToRefunds) ({ locked, owed } = leftToRefunds);
     const { operation, payment, booking } = locked;
     const { owedCents, unsentTransactionIds, unsent } = owed;
     const closes = leftToRefunds && owedCents === input.amountCents ? { paidBack: "full" as const, rest: null } : { paidBack: input.paidBack, rest };
     // F4 / round 6: decided before the record, whose key carries the answer;
     // a late capture's approval task row is taken before its receipt is read.
-    const xeroPlan: PaidAnotherWayXeroPlan = await paidAnotherWayXeroPlan(tx, operation, payment, {
+    // On the plan as it stood before those marks: a slice one paid whole no longer names the failed refund whose card note is still in Xero.
+    const xeroPlan: PaidAnotherWayXeroPlan = await paidAnotherWayXeroPlan(tx, { ...operation, allocationPlan: planBeforeMarks }, payment, {
       lockApprovalTask: true,
     });
 

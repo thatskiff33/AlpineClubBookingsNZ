@@ -849,7 +849,9 @@ this". Check that refund in Stripe before you pay. If it did pay that much of an
 $80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
 rest. The app records the $60.00 as paid by that Stripe refund. If it says another Stripe
 refund may have paid part too, say what that one was for first, then close this again. If the refund later
-fails, the $60.00 is listed here again for you to pay. If the refund paid all of it, don't pay the member
+fails, the $60.00 is listed here again for you to pay. A card refund you closed this way
+before the app recorded that is not listed: if you are told its Stripe refund failed, pay
+the rest to the member yourself. If the refund paid all of it, don't pay the member
 again: tell whoever looks after the site.
 
 Where the refund could pay two card refunds, each dollar is shown on one of them only. If

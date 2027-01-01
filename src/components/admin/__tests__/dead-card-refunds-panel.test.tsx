@@ -332,11 +332,13 @@ describe("the Paid another way dialog", () => {
       return count;
     };
     const part = { owedCents: 8_000, refundsMayHavePaidCents: 6_000 };
-    expect(said({ ...part, tryCardAgainRefusal: "No." }, /may already have paid \$60\.00 of this\. If it did, pay the member only the other \$20\.00, and choose that the club keeps the rest\. The app then records that \$60\.00 as paid by the Stripe refund\.$/)).toBe(1);
+    expect(said({ ...part, tryCardAgainRefusal: "No." }, /may already have paid \$60\.00 of this\. If it did, pay the member only the other \$20\.00, and choose that the club keeps the rest\. The app then records \$60\.00 as paid by the Stripe refund\.$/)).toBe(1);
     expect(said({ ...part, tryCardAgainRefusal: null }, /of this\. Use Try the card again if you can: the app checks that refund first\. If it did/)).toBe(1);
     expect(said({ ...part, tryCardAgainRefusal: null, refundsToCheck: ["re_1"] }, /Use Try the card again if you can/)).toBe(0); // already held
     expect(said({ ...part, wholeAmountOnly: true }, /If it did, do not pay the member again: tell whoever looks after the site\.$/)).toBe(1);
     expect(said({ ...part, refundsMayHavePaidCents: 8_000 }, /If it did, do not pay the member again/)).toBe(1);
+    // The payment holds $10.00 less than the card refund is short of, and the Stripe refund paid that as well.
+    expect(said({ ...part, owedBeyondPaymentCents: 1_000 }, /pay the member only the other \$20\.00, .* The app then records \$70\.00 as paid by the Stripe refund\.$/)).toBe(1);
     expect(said({ ...part, refundsMayHavePaidCents: 0 }, /matched to another card refund/)).toBe(0);
   });
 
@@ -406,6 +408,18 @@ describe("the Paid another way dialog", () => {
     respond(200, { success: true, xeroQueued: "nothing" });
     fireEvent.click(closeButton());
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/^Closed\. \$90\.00 recorded as paid back; \$50\.00 is recorded as paid by a Stripe refund, and \$10\.00 is kept by the club and no longer owed\. /)));
+  });
+
+  it("MUTATION (ALP-1347): counts what the payment no longer holds as paid by that refund too, and none of it as kept", async () => {
+    openDialog(row({ refundsMayHavePaidCents: 4_000, owedBeyondPaymentCents: 1_000 }));
+    fireEvent.click(partChoice());
+    fireEvent.click(keepsChoice());
+    fireEvent.change(amountBox(), { target: { value: "110.00" } });
+    expect(screen.getByText(/^\$50\.00 will be recorded as paid by the Stripe refund/)).not.toHaveTextContent("the club keeps it");
+    fireEvent.change(noteBox(), { target: { value: "Bank transfer" } });
+    respond(200, { success: true, xeroQueued: "nothing" });
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/^Closed\. \$110\.00 recorded as paid back; \$50\.00 is recorded as paid by a Stripe refund\./)));
   });
 
   it("MUTATION: sends 'partial' with the amount typed, and says what is no longer owed", async () => {
