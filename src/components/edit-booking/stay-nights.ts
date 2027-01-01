@@ -26,8 +26,9 @@ export function shiftDateKey(date: string, days: number): string {
   return formatDateOnly(parsed);
 }
 
-/** All night keys (yyyy-mm-dd) from checkIn (inclusive) to checkOut (exclusive). */
+/** All night keys (yyyy-mm-dd) from checkIn (inclusive) to checkOut (exclusive); none while a date box is empty. */
 export function eachNightKey(checkIn: string, checkOut: string): string[] {
+  if (!checkIn || !checkOut) return [];
   const keys: string[] = [];
   let current = checkIn;
   for (let i = 0; current < checkOut && i < 1000; i++) {

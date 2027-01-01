@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditBookingPanel } from "@/components/edit-booking-panel";
@@ -222,6 +222,96 @@ afterEach(() => {
 });
 
 describe("EditBookingPanel — when the request action appears", () => {
+  it("keeps stored gaps on an in-progress request without a date change", async () => {
+    const booking = makeBooking();
+    const guest = booking.guests[0]!;
+    quoteResponse = modifyResponse;
+    render(
+      <EditBookingPanel
+        booking={{
+          ...booking,
+          checkOut: "2026-09-07",
+          guests: [
+            { ...guest, nights: ["2026-09-04", "2026-09-06"] },
+            { ...guest, id: "g2", memberId: "member-cal", firstName: "Cal" },
+          ],
+          editPolicy: { ...booking.editPolicy, mode: "in-progress", checkInEditable: false, today: "2026-09-05" },
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove Future" })[1]!);
+    const card = await screen.findByTestId("request-officer-approval", {}, { timeout: 2500 });
+    expect(card).toHaveTextContent("2 across 1 guest");
+  });
+
+  it.each(["future", "in-progress"] as const)("describes the requested stays, not hidden grid nights: %s", async (mode) => {
+    const booking = makeBooking();
+    const guest = booking.guests[0]!;
+    const inProgress = mode === "in-progress";
+    quoteResponse = modifyResponse;
+    render(
+      <EditBookingPanel
+        booking={{
+          ...booking,
+          checkOut: "2026-09-07",
+          guests: inProgress
+            ? [{ ...guest, nights: ["2026-09-04", "2026-09-06"] }]
+            : [guest, { ...guest, id: "g2", memberId: "member-cal", firstName: "Cal" }],
+          editPolicy: {
+            ...booking.editPolicy,
+            mode,
+            checkInEditable: !inProgress,
+            today: inProgress ? "2026-09-05" : booking.editPolicy.today,
+          },
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    if (!inProgress) fireEvent.click(screen.getByLabelText("Per guest booking dates"));
+    fireEvent.change(screen.getByLabelText("Check-out"), { target: { value: "2026-09-09" } });
+    const card = await screen.findByTestId("request-officer-approval", {}, { timeout: 2500 });
+    expect(card).toHaveTextContent(inProgress ? "5 across 1 guest" : "6 across 2 guests");
+    expect(card).toHaveTextContent(inProgress ? /the whole stay/ : /4 Sept? 2026 to 7 Sept? 2026/);
+    // The card's own dates are the ones the request books, not the one typed (9 September).
+    expect(within(card).getByText("Nights").nextElementSibling).toHaveTextContent(
+      inProgress ? /9 Sept? 2026$/ : /7 Sept? 2026$/,
+    );
+    fireEvent.change(screen.getByLabelText(/Why are you asking/i), { target: { value: "Travel plans changed." } });
+    fireEvent.click(screen.getByRole("button", { name: /Request Booking Officer approval/i }));
+    await screen.findByTestId("exception-request-sent");
+    const request = fetchMock.mock.calls.find(([url]) => String(url).includes("/exception-requests"));
+    const body = JSON.parse(String((request?.[1] as RequestInit).body));
+    if (inProgress) {
+      expect(body.checkOut).toBe("2026-09-09");
+      expect(body.guestStayRanges).toBeUndefined();
+    } else {
+      expect(body.checkOut).toBeUndefined();
+      expect(body.guestStayRanges).toEqual(["g1", "g2"].map((guestId) => ({
+        guestId, stayStart: "2026-09-04", stayEnd: "2026-09-07",
+      })));
+    }
+  });
+
+  it("describes each guest's own dates when one guest's make the booking longer", async () => {
+    const booking = makeBooking();
+    const guest = booking.guests[0]!;
+    quoteResponse = modifyResponse;
+    render(
+      <EditBookingPanel
+        booking={{ ...booking, guests: [guest, { ...guest, id: "g2", memberId: "member-cal", firstName: "Cal" }] }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Per guest booking dates"));
+    fireEvent.change(screen.getByLabelText("Check-out"), { target: { value: "2026-09-08" } });
+    fireEvent.change(screen.getAllByLabelText("Date Out")[1]!, { target: { value: "2026-09-08" } });
+    const card = await screen.findByTestId("request-officer-approval", {}, { timeout: 2500 });
+    // Ann keeps her 2 nights and Cal has 4: neither is described as the whole stay.
+    expect(card).toHaveTextContent("6 across 2 guests");
+    expect(card).not.toHaveTextContent("the whole stay");
+  });
+
   it("does not offer it before a refusal has happened", async () => {
     render(<EditBookingPanel booking={makeBooking()} onDone={vi.fn()} />);
     await shortenStayAndWaitForSave();
