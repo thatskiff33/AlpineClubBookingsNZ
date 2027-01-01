@@ -1393,7 +1393,8 @@ compliant indefinitely.
 
 - **The public form shows the dates, and never stops the request.** The quote route
   answers a child's nights with no adult, with prices shown or hidden: dates only, never a
-  name. Any change to the party clears them.
+  name. Any change to the party clears them. A stay longer than `BOOKING_HORIZON_DAYS` is
+  refused a quote before its nights are listed, because anybody can ask.
 - **Approving a public request asks the officer for a reason** when a child has a night
   with no adult on the party: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the names and
   nights. It is judged once the booking's guests are written, held beds or not, and before

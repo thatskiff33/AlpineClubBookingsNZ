@@ -14,6 +14,8 @@ import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { parsedDateOnlySchema } from "@/lib/date-only-schema";
 import { lodgeGuestLimitMessage } from "@/lib/lodge-booking-readiness";
 import { parseJsonRequestBody } from "@/lib/api-json";
+import { BOOKING_HORIZON_DAYS } from "@/lib/booking-horizon";
+import { countNightsDateOnly } from "@/lib/date-only";
 import { prisma } from "@/lib/prisma";
 
 const quoteSchema = z.object({
@@ -54,6 +56,10 @@ export async function POST(request: NextRequest) {
 
   if (checkOut <= checkIn) {
     return NextResponse.json({ error: "Check-out must be after check-in" }, { status: 400 });
+  }
+  // Before any night is listed: anybody can ask, and a mistyped year lists millions for each child.
+  if (countNightsDateOnly(checkIn, checkOut) > BOOKING_HORIZON_DAYS) {
+    return NextResponse.json({ error: `A stay longer than ${BOOKING_HORIZON_DAYS} nights cannot be quoted` }, { status: 400 });
   }
 
   try {

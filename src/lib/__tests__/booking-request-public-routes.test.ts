@@ -614,6 +614,19 @@ describe("POST /api/booking-requests/quote", () => {
     expect(await (await quoteRequest({ ...stay, guests: [kid] })).json()).toMatchObject({ uncoveredNights: [] });
   });
 
+  it.each([true, false])("refuses a stay too long to look at, before listing a night of it, with prices shown: %s", async (showPricingToNonMembers) => {
+    mockedGetSettings.mockResolvedValue({ showPricingToNonMembers, quoteResponseTtlDays: 14, quoteReminderLeadDays: 3, attendeeConfirmationLeadDays: 14, attendeeConfirmationReminderDays: 3 });
+    const kid = { firstName: "Mia", lastName: "Reid", ageTier: "CHILD" };
+
+    // 730 nights from 1 August 2026 ends on 31 July 2028.
+    expect((await quoteRequest({ checkIn: "2026-08-01", checkOut: "2028-07-31", guests: [kid] })).status).toBe(200);
+    vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockClear();
+    mockedCalculateIndicative.mockClear();
+    expect((await quoteRequest({ checkIn: "2026-08-01", checkOut: "2028-08-01", guests: [kid] })).status).toBe(400);
+    expect(prisma.adultMemberHostingPolicy.findMany).not.toHaveBeenCalled();
+    expect(mockedCalculateIndicative).not.toHaveBeenCalled();
+  });
+
   it("rejects check-out on or before check-in when pricing is on", async () => {
     mockedGetSettings.mockResolvedValue({ showPricingToNonMembers: true, quoteResponseTtlDays: 14, quoteReminderLeadDays: 3, attendeeConfirmationLeadDays: 14, attendeeConfirmationReminderDays: 3 });
 
