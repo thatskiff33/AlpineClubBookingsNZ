@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // E14 (#1944) part 2: audited manual mark-paid / mark-unpaid. These tests pin
 // the status/provenance writes, the status-fenced (updateMany) guard rails, the
 // owner-decided "no manual mark-paid once a Xero invoice links" semantic, the
-// reversal status logic, and the invariant that NO Xero module is ever imported
-// or called on this path.
+// reversal status logic, and the invariant that this module itself never calls
+// Xero. The look at a voided bill's cover after the commit (ALP-1396) may read an
+// invoice; it is its own module, replaced here and proved in its own suite.
 
 const { prismaMock, auditMock, emailMock, loggerMock, hostingMock } = vi.hoisted(() => ({
   prismaMock: {
@@ -38,6 +39,8 @@ vi.mock("@/lib/adult-member-hosting-review", () => ({
 vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: hostingMock.settleHostingCoverageAfterCommit,
 }));
+const settleVoidedBills = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOfRow: settleVoidedBills }));
 vi.mock("server-only", () => ({}));
 
 // If any Xero module were imported by the manual-payment path, these mocks would
@@ -104,6 +107,17 @@ describe("the money journal beside a hand-recorded payment (#4519)", () => {
     await applyManualSubscriptionPayment(paid);
     expect(postSubscriptionManualReceipt).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, expect.objectContaining({ chargeId: "charge-1", actorMemberId: "admin-1", paidAt: expect.any(Date) }));
     expect(vi.mocked(lockSubscriptionCharges).mock.invocationCallOrder[0]).toBeLessThan(tx.memberSubscription.updateMany.mock.invocationCallOrder[0]!);
+  });
+
+  it.each(["paid", "unpaid"] as const)("marked %s, it asks after the commit whether a voided bill's debt has changed (ALP-1396)", async (direction) => {
+    const tx = wireTransaction(direction === "paid" ? unpaidRow : { ...unpaidRow, status: "PAID", manuallyMarkedPaidAt: new Date("2026-06-30T00:00:00Z") });
+    vi.mocked(prisma.$transaction).mockImplementation(async (work) => {
+      const answer = await work(tx as unknown as Parameters<typeof work>[0]);
+      expect(settleVoidedBills).not.toHaveBeenCalled();
+      return answer;
+    });
+    await applyManualSubscriptionPayment(direction === "paid" ? paid : { subscriptionId: "sub-1", direction, actingMemberId: "admin-1" });
+    expect(settleVoidedBills).toHaveBeenCalledExactlyOnceWith({ id: "sub-1" });
   });
 
   it("with no live bill, records the cash on the voided one nobody has billed again, asking about every member it covered", async () => {

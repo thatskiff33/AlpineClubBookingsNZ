@@ -81,6 +81,7 @@ Guarded row claims and leases:
 [two callers on one Xero row (#4356)](#two-callers-on-one-xero-operation-row-guarded-outcomes-4356) ·
 [an edit's mark on earlier invoice creates (#5552, #5603)](#a-booking-edit-marks-the-primary-invoice-creates-before-it-5552-5603) ·
 [subscription charges in the money journal (#4519)](#subscription-charges-in-the-money-journal-the-charge-row-4519) ·
+[a voided subscription bill another invoice covers (ALP-1396)](#a-voided-subscription-bill-another-invoice-covers-lock1-then-the-charge-row-alp-1396) ·
 [a Xero row back on PENDING (#5228)](#a-xero-outbox-row-back-on-pending-and-the-stuck-row-release-compare-and-sets-no-advisory-key-5228) ·
 [Xero token refresh (#3454)](#the-xero-token-refresh-uses-a-row-lease-3454-3806) ·
 [data-key re-encrypt (#4456)](#the-data-key-re-encrypt-joins-the-row-claims-and-takes-no-advisory-key-4456) ·
@@ -4541,8 +4542,9 @@ mispricing a booking.
 - **`lock(1)` first, where revenue is taken back** (`INV-LOCK-001`; each site is
   registered, `INV-LOCK-003`): the close as
   already paid, a cancellation's reduction (after its credit note, or in the
-  approval for an app-only bill), the age-up credit's settle, and a confirm that
-  bills a voided season again. Recording cash, or taking it back, reverses no
+  approval for an app-only bill), the age-up credit's settle, a confirm that
+  bills a voided season again, and a voided bill cleared or brought back
+  ([below](#a-voided-subscription-bill-another-invoice-covers-lock1-then-the-charge-row-alp-1396)). Recording cash, or taking it back, reverses no
   revenue and takes only the row. An ordinary confirm takes only the season key.
 - **Order** (`INV-LOCK-002`): `lock(1)`, the season key, the charge rows, a member's
   credit key, then `MemberSubscription`, then `Member`. Confirm locks the voided
@@ -14200,3 +14202,46 @@ cannot reactivate a retired link.
 `subscription-second-live-invoice.realdb.test.ts` proves the worker, a check that
 straddles it, a row paid while the worker is in Xero, and an invoice replaced
 meanwhile, on real PostgreSQL.
+
+## A voided subscription bill another invoice covers: lock(1), then the charge row (ALP-1396)
+
+`applyChange` (`subscription-void-cover-settle.ts`, `INV-MONEY-062`) takes a voided
+charge out of the money journal, or brings it back. Either moves revenue, so it takes
+`lock(1)` first (`INV-LOCK-001`, registered under `INV-LOCK-003`), then the charge's
+row (`lockSubscriptionCharges`), and no other key or row lock (`INV-LOCK-002`): the
+season rows are read, not held. Raising the officer's task moves no money and takes
+only the charge row, which is what keeps it to one task. The app closes that task in
+the transaction that clears the debt, in the confirm that bills a voided season
+again (`postConfirmedSubscriptionCharge`), or in the season's look once it asks for
+nothing, each under the same charge row. Its guarded
+`updateMany` touches only a task nobody has resolved.
+
+**It runs after its caller commits, never inside.** The membership check, the inbound
+invoice event, an officer's exclusion, a hand mark or unmark and the day's first
+refresh each finish their own transaction first. Xero is read with no transaction
+open. Under the locks every local fact is read again and judged against those
+readings; an invoice linked since is not among them, so it reads as not known and
+nothing changes.
+
+**The release and the link are one transaction.** The check that releases a void asks
+Xero for everything first: the member's other invoices, then the public link of the one
+it found. `linkSeasonInvoice` then takes the covering charges, as the release alone does,
+releases the void (`releaseVoidUnderChargeRows`) and puts the row on that invoice. No key
+is added (`INV-LOCK-001`, `INV-LOCK-002`). So no billing confirm finds the season free
+beside a live invoice, whichever starts first, and a listing or a link that fails leaves
+the void holding the season. With no other invoice, `releaseVoidedSubscriptionInvoice`
+releases on its own, as before.
+
+Counterparts. A re-bill, a cancellation credit and an age-up credit of the same charge
+hold `lock(1)`, so one waits for the other: a clear that waited behind a re-bill finds
+the charge replaced, and a re-bill behind a clear finds nothing left to take out. A
+hand mark, a Xero payment and a merge hold the charge row. A writer that takes cover
+away without either lock (a webhook retiring a link, a credit made in Xero) can commit
+between the read under the locks and the clear's commit. Its own look, or the second
+one here after the clear commits, then brings the debt back. If Xero cannot be read at
+that second look, the season's look asks again: at the next refresh where that look made
+the clear, else (a member's check, an event, an officer's action) at the next daily look.
+
+`subscription-void-cover.realdb.test.ts` races three looks at once, a credit landing
+behind a held `lock(1)`, a re-bill, a hand mark, and a billing confirm against the
+release in both orders, on real PostgreSQL.

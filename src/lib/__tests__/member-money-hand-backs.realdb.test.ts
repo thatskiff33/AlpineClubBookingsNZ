@@ -815,6 +815,8 @@ async function cleanup() {
       };
       const debtsOf = async (taskId: string) => (await db.memberMoneyObligation.findMany({
         where: { obligationKey: { startsWith: memberMoneyEventKeys.refundObligation("hand-back", taskId) } },
+        // Two reads are compared below: without an order, PostgreSQL may return them by storage in one and by key in the other.
+        orderBy: { obligationKey: "asc" },
         select: { id: true, obligationKey: true, faceCents: true, journal: { select: { reversedBy: { select: { id: true } } } } } }))
         .map((debt) => ({ id: debt.id, key: debt.obligationKey, face: debt.faceCents, live: debt.journal.reversedBy === null }));
 

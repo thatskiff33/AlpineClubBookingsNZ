@@ -22,6 +22,7 @@ import {
   type LiveSubscriptionComponent,
   type SubscriptionChargeFacts,
 } from "./subscription-charges";
+import { journalStandingOfCharges, type ChargeStanding } from "./subscription-charge-standing";
 import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-read";
 
 /**
@@ -83,6 +84,7 @@ export async function lockSubscriptionChargesOfMembers(tx: Db, memberIds: readon
 interface ChargeBooks {
   chargeId: string;
   recipient: Extract<MemberMoneyDebtor, { kind: "MEMBER" }>;
+  /** The journal that puts the charge in the books now: R18's own, or the one that last brought it back. */
   journalId: string;
   /** The obligation no successor superseded. */
   tip: { key: string; memberId: string | null };
@@ -91,19 +93,18 @@ interface ChargeBooks {
   /** What the charge still asks for, component by component, in the order they were posted. */
   live: LiveSubscriptionComponent[];
   liveCents: number;
-  /** Whether anything has moved a component since R18 posted it. */
+  /** Whether anything but the charge itself, taken out and brought back whole, has moved a component. */
   untouched: boolean;
   receipts: ChargeReceipt[];
   collectedCents: number;
 }
 
-/** A charge's books under its row lock; null when its R18 is not posted, was ZERO, or is reversed. */
+const standingOf = async (tx: Db, chargeId: string): Promise<ChargeStanding | undefined> => (await journalStandingOfCharges(tx, [chargeId])).get(chargeId);
+
+/** A charge's books under its row lock; null when its R18 is not posted, was ZERO, or is out of the books. */
 async function openBooks(tx: Db, chargeId: string): Promise<ChargeBooks | null> {
-  const event = await tx.memberMoneyEvent.findUnique({
-    where: { eventKey: memberMoneyEventKeys.subscriptionCharge(chargeId) },
-    select: { kind: true, journal: { select: { id: true, reversedBy: { select: { id: true } } } } },
-  });
-  if (event?.kind !== "CHARGE" || !event.journal || event.journal.reversedBy) return null;
+  const standing = await standingOf(tx, chargeId);
+  if (!standing?.stands) return null;
   const { recipientMemberId, components } = await tx.membershipSubscriptionCharge.findUniqueOrThrow({
     where: { id: chargeId },
     select: { recipientMemberId: true, components: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: { id: true } } },
@@ -127,11 +128,11 @@ async function openBooks(tx: Db, chargeId: string): Promise<ChargeBooks | null> 
   if (!tip) throw new MemberMoneyPlanError([`subscription charge ${chargeId} has no live obligation`]);
   const receipts = await receiptsOfCharges(tx, [chargeId]);
   return {
-    chargeId, recipient: { kind: "MEMBER", memberId: recipientMemberId }, journalId: event.journal.id,
+    chargeId, recipient: { kind: "MEMBER", memberId: recipientMemberId }, journalId: standing.chain.at(-1)!,
     tip: { key: tip.obligationKey, memberId: tip.memberId },
     owedBy: new Map(obligations.flatMap((o) => (o.memberId ? [[o.memberId, o.obligationKey] as const] : []))),
     live, liveCents: live.reduce((sum, component) => sum + component.grossCents, 0),
-    untouched: legs.every((leg) => leg.journalId === event.journal!.id),
+    untouched: legs.every((leg) => standing.chain.includes(leg.journalId)),
     receipts, collectedCents: receipts.reduce((sum, receipt) => sum + receipt.appliedCents, 0),
   };
 }
@@ -247,7 +248,8 @@ async function applyHeldReceipts(tx: Db, context: MemberMoneyPostingContext, cha
 
 /**
  * Take the whole of an unpaid charge out of the books: its exact reversal while
- * nothing has moved it since R18, else what is left of it as one correction.
+ * nothing has moved it since R18, else what is left of it as one correction. One
+ * brought back since is taken out again, by a further reversal or a further correction.
  */
 async function withdrawCharge(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks, input: Actor & { reason: string }): Promise<void> {
   if (books.untouched) {
@@ -255,7 +257,7 @@ async function withdrawCharge(tx: Db, context: MemberMoneyPostingContext, books:
     return;
   }
   if (books.liveCents === 0) return;
-  await postMemberMoneyEvent(tx, context, planSubscriptionReduction({ ...input, eventKey: memberMoneyEventKeys.subscriptionWithdrawn(books.chargeId),
+  await postMemberMoneyEvent(tx, context, planSubscriptionReduction({ ...input, eventKey: await nextFreeKey(tx, memberMoneyEventKeys.subscriptionWithdrawn(books.chargeId)),
     chargeId: books.chargeId, components: books.live, reduceCents: books.liveCents, debtor: books.recipient, obligationKey: recipientsOwn(books) }));
 }
 
@@ -360,10 +362,11 @@ export async function postHeldSubscriptionManualReceipt(tx: Db, context: Booking
 
 /** What taking a charge out whole took off it (`withdrawCharge`): R18's own amount, or what was left of one partly let off. 0 where it still stands. */
 async function closedCents(tx: Db, chargeId: string): Promise<number> {
-  const select = { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { amountCents: true } } } } } as const;
-  const charge = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.subscriptionCharge(chargeId) }, select });
-  const taken = charge?.journal?.reversedBy ? charge : await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.subscriptionWithdrawn(chargeId) }, select });
-  return taken?.journal?.lines.reduce((sum, line) => sum + line.amountCents, 0) ?? 0;
+  const standing = await standingOf(tx, chargeId);
+  if (!standing?.takenOutBy) return 0;
+  // One line for each member it names: a merge's carry is a journal of its own.
+  const lines = await tx.memberMoneyLine.findMany({ where: { journalId: standing.takenOutBy, account: "MEMBER_RECEIVABLE" }, select: { amountCents: true } });
+  return lines.reduce((sum, line) => sum + line.amountCents, 0);
 }
 
 /**
@@ -451,6 +454,35 @@ export async function closeSubscriptionCharge(tx: Db, context: BookingJournalCon
   for (const receipt of books.receipts) await uncollect(tx, context, input.chargeId, receipt, { origin: "APP", reason: "Charge closed as already paid", actorMemberId: input.actorMemberId });
   await withdrawCharge(tx, context, { ...books, collectedCents: 0 }, { reason: "Charge closed as already paid", actorMemberId: input.actorMemberId });
   return { heldCents: books.receipts.reduce((sum, receipt) => sum + receipt.amountCents, 0) };
+}
+
+/**
+ * A voided charge whose every member another invoice covers for the season owes
+ * nothing (owner decision, 31 Dec 2026). The caller decides that
+ * (`subscription-void-cover-settle.ts`); this refuses only what the journal can
+ * see: a charge not in the books, with nothing left on it, or holding any payment,
+ * applied or not. Returns the cents taken out. Caller holds `lock(1)`, then the row.
+ */
+export async function clearCoveredVoidedCharge(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<number> {
+  if (isBookingJournalInactive(context)) return 0;
+  const books = await openBooks(tx, input.chargeId);
+  if (!books || books.liveCents === 0 || books.receipts.length > 0) return 0;
+  await withdrawCharge(tx, context, books, { reason: "Another invoice covers everyone this voided bill was for" });
+  return books.liveCents;
+}
+
+/**
+ * The cover is gone, so the debt comes back, once: the journal that took the charge
+ * out is itself reversed exactly, and a repeat finds the charge standing. The caller
+ * has read, under the locks `clearCoveredVoidedCharge` needs, that the charge is
+ * voided and that no later bill replaced it. Returns the cents brought back.
+ */
+export async function restoreClearedVoidedCharge(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<number> {
+  if (isBookingJournalInactive(context)) return 0;
+  const standing = await standingOf(tx, input.chargeId);
+  if (!standing?.takenOutBy) return 0;
+  await reverseForCharge(tx, context, input.chargeId, standing.takenOutBy, { origin: "APP", reason: "No other invoice covers this voided bill any more" });
+  return (await openBooks(tx, input.chargeId))?.liveCents ?? 0;
 }
 
 /** Why part of a charge is let off, and the one row that names it. */

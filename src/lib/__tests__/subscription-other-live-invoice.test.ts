@@ -17,7 +17,7 @@ const tx = vi.hoisted(() => ({
   membershipSubscriptionChargeCoverage: { findMany: async () => [] },
   $executeRaw: vi.fn(),
   memberSubscription: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-  xeroObjectLink: { findFirst: vi.fn(), updateMany: vi.fn() },
+  xeroObjectLink: { findMany: vi.fn(), updateMany: vi.fn() },
   xeroSyncOperation: { findFirst: vi.fn(), create: vi.fn() },
 }));
 const upsertLink = vi.hoisted(() => vi.fn());
@@ -25,6 +25,8 @@ const createAuditLog = vi.hoisted(() => vi.fn());
 const queueHostingReview = vi.hoisted(() => vi.fn());
 const settleHosting = vi.hoisted(() => vi.fn());
 const callXeroApi = vi.hoisted(() => vi.fn());
+const settleVoidedBills = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOfRow: settleVoidedBills }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/member-money/doors", () => ({ resolveSubscriptionMoneyPostingContext: async () => ({}), lockSubscriptionCharges: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -46,9 +48,11 @@ import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { PRIMARY_INVOICE_REVIEW_ENTITY_TYPE } from "@/lib/xero-primary-invoice-review-task";
 import { SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE } from "@/lib/xero-operation-error-codes";
 import {
-  excludeOtherSubscriptionInvoice, findOtherLiveInvoices, OTHER_SUBSCRIPTION_INVOICE_ROLE, readRetiredOtherInvoiceIds,
+  excludeOtherSubscriptionInvoice, findOtherLiveInvoices, readRetiredOtherInvoiceIds,
   readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices, secondLiveInvoiceMessage,
 } from "@/lib/subscription-other-live-invoice";
+
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
 
 const OTHER = "6d1f2a0e-3b7c-4f58-9a41-0c5e8b7d9f12";
 const OWN = "b2c3d4e5-1f60-4a7b-8c9d-e0f1a2b3c4d5";
@@ -127,7 +131,7 @@ describe("recording the invoice a row is moved off", () => {
   });
   beforeEach(() => {
     tx.memberSubscription.findMany.mockResolvedValue([{ id: "row-1", xeroInvoiceId: OTHER, xeroInvoiceNumber: "INV-0101" }]);
-    tx.xeroObjectLink.findFirst.mockResolvedValue(null);
+    tx.xeroObjectLink.findMany.mockResolvedValue([]);
     tx.xeroSyncOperation.findFirst.mockResolvedValue(null);
     upsertLink.mockResolvedValue({ active: true });
   });
@@ -153,7 +157,7 @@ describe("recording the invoice a row is moved off", () => {
 
   it("writes nothing for an invoice read as voided, or one the app recorded as something else", async () => {
     await record(["row-1"], [OTHER]);
-    tx.xeroObjectLink.findFirst.mockResolvedValue({ id: "joining-fee" });
+    tx.xeroObjectLink.findMany.mockResolvedValue([{ xeroObjectId: OTHER }]);
     await record();
     expect(upsertLink).not.toHaveBeenCalled();
     expect(tx.xeroSyncOperation.create).not.toHaveBeenCalled();
@@ -163,7 +167,11 @@ describe("recording the invoice a row is moved off", () => {
     upsertLink.mockResolvedValueOnce({ active: false });
     await record();
     expect(tx.xeroSyncOperation.findFirst).not.toHaveBeenCalled();
-    tx.xeroSyncOperation.findFirst.mockResolvedValue({ id: "told" });
+    await record();
+    const { data: told } = tx.xeroSyncOperation.create.mock.calls[0]![0];
+    tx.xeroSyncOperation.create.mockClear();
+    // The task as it was raised: with the same words to say, nothing is written at all.
+    tx.xeroSyncOperation.findFirst.mockResolvedValue({ id: "told", manuallyResolvedAt: null, lastErrorMessage: told.lastErrorMessage });
     await record();
     expect(tx.xeroSyncOperation.create).not.toHaveBeenCalled();
   });
@@ -222,6 +230,16 @@ describe("an officer's exclusion", () => {
     expect(settleHosting).not.toHaveBeenCalled();
   });
 
+  it("asks, after it commits, whether a voided bill this invoice covered is owed again (ALP-1396)", async () => {
+    db.$transaction.mockImplementation(async (work: (client: typeof tx) => unknown) => {
+      const answer = await work(tx);
+      expect(settleVoidedBills).not.toHaveBeenCalled();
+      return answer;
+    });
+    await exclude();
+    expect(settleVoidedBills).toHaveBeenCalledExactlyOnceWith({ memberId: "tom", seasonYear: 2026 });
+  });
+
   it("clears a row still on that invoice, and has the member's hosting looked at again", async () => {
     tx.memberSubscription.updateMany.mockResolvedValue({ count: 1 });
     expect(await exclude()).toBe(true);
@@ -240,5 +258,6 @@ describe("an officer's exclusion", () => {
     expect(await exclude()).toBe(false);
     expect(tx.memberSubscription.updateMany).not.toHaveBeenCalled();
     expect(createAuditLog).not.toHaveBeenCalled();
+    expect(settleVoidedBills).not.toHaveBeenCalled();
   });
 });

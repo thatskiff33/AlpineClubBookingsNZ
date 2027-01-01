@@ -6,11 +6,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ booking: vi.fn(), groupBooking: vi.fn(), charge: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findFirst: m.booking }, groupBooking: { findFirst: m.groupBooking }, membershipSubscriptionCharge: { findFirst: m.charge } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findFirst: m.booking }, groupBooking: { findFirst: m.groupBooking }, membershipSubscriptionCharge: { findMany: m.charge } } }));
 
 import {
   billsAMembershipFee, bookingInvoiceReference, extraInvoiceReference, furtherExtraInvoiceReference, groupInvoiceReference, joiningFeeInvoiceReference, keptLatePaymentInvoiceReference,
-  namesAnotherBooking, organiserExtraInvoiceReference, refundReversalInvoiceReference,
+  membershipFeeInvoices, namesAnotherBooking, organiserExtraInvoiceReference, refundReversalInvoiceReference,
 } from "@/lib/xero-booking-invoice-reference";
 
 const OURS = "clxaaaaa1111";
@@ -58,10 +58,14 @@ describe("the reference on a booking's Xero invoice", () => {
   });
 
   it("MUTATION: a joining fee's and a subscription's are never a booking's, and a person's own words are neither", async () => {
-    m.charge.mockImplementation(async ({ where }: { where: { invoiceReference: string } }) => (where.invoiceReference === "MEMSUB-ours" ? { id: "charge-1" } : null));
+    m.charge.mockImplementation(async ({ where: { OR: [ids, references] } }: { where: { OR: [{ xeroInvoiceId: { in: string[] } }, { invoiceReference: { in: string[] } }] } }) =>
+      [{ xeroInvoiceId: "ours", invoiceReference: "MEMSUB-ours" }, { xeroInvoiceId: null, invoiceReference: "MEMSUB-unsaved" }].filter((charge) => ids.xeroInvoiceId.in.includes(charge.xeroInvoiceId ?? "") || references.invoiceReference.in.includes(charge.invoiceReference)));
     expect(joiningFeeInvoiceReference("Adult", "clxmember1")).toBe("Entrance fee (Adult) - clxmember1");
     expect(await billsAMembershipFee(joiningFeeInvoiceReference("Adult", "clxmember1"))).toBe(true);
     expect(await billsAMembershipFee("MEMSUB-ours")).toBe(true);
     for (const text of [undefined, null, "", "MEMSUB-of-another-club", "Entrance fee refund", bookingInvoiceReference(OURS)]) expect(await billsAMembershipFee(text), String(text)).toBe(false);
+    // ALP-1396: the same rule for whole invoices, by the saved id too.
+    const [byId, unsaved, joining, hand] = [{ invoiceID: "ours" }, { invoiceID: "not-saved", reference: "MEMSUB-unsaved" }, { invoiceID: "fee", reference: "Entrance fee (Adult) - clxmember1" }, { invoiceID: "hand", reference: "Family subscription" }];
+    expect([...await membershipFeeInvoices([byId, unsaved, joining, hand])]).toEqual([byId, unsaved, joining]);
   });
 });
