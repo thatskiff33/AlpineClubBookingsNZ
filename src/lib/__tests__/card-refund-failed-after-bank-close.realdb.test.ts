@@ -336,7 +336,7 @@ async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside 
       await expectSum(paid, provider, { owed: 16_000, stripe: 0, bank: 2_000, listed: 14_000 });
       expect(await raisedOwes(paid)).toEqual([["X", [7_000, "F"]]]);
       await vi.waitFor(() => expect(alerts).toHaveBeenCalledTimes(1));
-      expect(alerts.mock.calls[0]![0]).toMatchObject({ amountCents: 7_000, errorMessage: expect.stringMatching(/^Stripe refund re_\S+_X failed, so \$70\.00 did not go back\. A bank payment closed a card refund/) });
+      expect(alerts.mock.calls[0]![0]).toMatchObject({ amountCents: 7_000, errorMessage: expect.stringMatching(/^Stripe refund re_\S+_X failed, so \$70\.00 did not go back\. A card refund on this booking was closed without/) });
 
       // Stripe says it twice.
       await fail(paid, provider, [x]);

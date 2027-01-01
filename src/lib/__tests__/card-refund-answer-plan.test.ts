@@ -233,6 +233,14 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
       expect(answer([closed({}), named, held("R2", 1, ["re_y"])], [X70, refund("re_y", 7_000, 11)], "R2", { about: "re_y", bankCloses, answers: [said("re_x", "R3")] })).toEqual(refused);
     });
 
+    // ALP-1347: a replaced payment's refund is for the whole of its charge, so no refund on that charge is larger than what the row took of it.
+    it("one of all a replaced payment took, its own refund closed for that, by the bank or not, cannot be named for one that owes more", () => {
+      const whole = { ...S, amountCents: 7_000 } as PaymentRecoveryOperation;
+      const bigger = held("R2", 1, ["re_x"], { amountCents: 12_000, allocationPlan: plan(slice(12_000)) });
+      expect(answer([whole, bigger], [X70], "R2")).toEqual(refused);
+      expect(answer([{ ...whole, amountCents: 9_000 }, bigger], [X70], "R2", { bankCloses })).toEqual(refused);
+    });
+
     it("MUTATION: allowed where the refund has money left, and where the same answer is only given again", () => {
       const large = refund("re_x", 14_000);
       expect(answer([S, R2], [large], "R2", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2" }] });
