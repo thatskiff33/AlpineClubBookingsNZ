@@ -5,13 +5,21 @@ owner
 ## What to do
 
 Check the joining fees in the money ledger. Wait until the previous version has
-stopped and the **Xero inbound reconcile** job has run for about six hours, so fees
-charged by the previous version have been picked up. Then run this under a read-only
+stopped and the **Xero inbound reconcile** job has caught up. It reads five joining fee
+invoices every six hours, 20 a day, so 40 paid fees take about 48 hours. Then run this under a read-only
 database role, with the time the previous version stopped:
 
 `pnpm run member-money:subscription-census --since <that time, such as 2027-01-20T21:00:00+13:00>`
 
 It is the same command as the Ledger M7 check, so one run answers both.
+
+**While both versions run.** Do not merge members. The previous version cannot move a
+joining fee's new record, so its merge fails with a database error when the duplicate has
+one. Nothing is changed, and the merge works once the previous version has stopped.
+
+**A payment deleted in Xero while the previous version is still running** can go unseen
+at first. The app reads a paid joining fee again once its last read is four weeks old,
+and the fee then shows as owed.
 
 **If you roll back.** Keep the new table. The previous version ignores it.
 
@@ -22,3 +30,6 @@ names a fee the previous version invoiced at a different amount from the one it
 recorded. Each fault is explained in `docs/MAINTENANCE.md`, under **Census the
 subscription charges (Ledger M7)**. `JOINING_FEE_WITHOUT_ROW` under `information` is
 not a fault.
+
+Look at each `JOINING_FEE_INVOICE_UNNAMED` under `information`: the member may have paid a
+fee the ledger still shows as owed. The same page says what to do.

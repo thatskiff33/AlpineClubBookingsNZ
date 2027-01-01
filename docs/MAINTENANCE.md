@@ -2620,8 +2620,13 @@ currency is told so.
   ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
 - `JOINING_FEE_WITHOUT_ROW`: an older version charged this joining fee. The app makes
   its record by itself within about six hours while Xero is on, or when the fee is next
-  used. One whose member was merged away in the meantime stays listed: the member kept
+  used. A member an older version only recorded as exempt is not listed. One whose member was merged away in the meantime stays listed: the member kept
   already owes it, so do not charge them a joining fee again.
+- `JOINING_FEE_INVOICE_UNNAMED`: a joining fee's record names no Xero invoice, while
+  its member has one linked. Either an older version made the fee's invoice and the app
+  cannot prove it, or a merge brought an older invoice. A payment on it is not counted
+  against the fee, and the app raises no other. Open the member's joining fee invoice in
+  Xero. If it is for this fee, ask a developer to record it on the fee.
 - `TWO_JOINING_FEES`: two members with a joining fee each were merged, so the one kept
   has both. If only one was due, void the other's invoice in Xero; its debt stays in
   the journal until a developer takes it out.
