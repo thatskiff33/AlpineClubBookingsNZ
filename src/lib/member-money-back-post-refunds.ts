@@ -264,7 +264,10 @@ export async function postMoneyBackHistory(tx: Tx, journal: BookingJournalContex
  * - a card refund still to send whose debt is not in the journal: one raised again after Stripe failed the first, say;
  * - the part of a card refund, or the whole hand-back, the club kept, with no revenue posted for it;
  * - a late card payment the club kept, with no keep posted;
- * - a hand-back still to pay, with no debt posted for it.
+ * - a hand-back still to pay, with no debt posted for it;
+ * - an approved appeal's card refund whose debt is not provable. Any other refund posts with no debt named and the
+ *   booking still balances; an appeal's debt carries the goodwill the club gave, so without it the member would read as
+ *   owing the money back.
  *
  * EXAMPLE. $60.00 went back to the card, Stripe failed it later, and a new row owes it again: $60.00 on the row, $0.00
  * in the journal. Without this the booking would read as ready, with the club "holding $60.00 more".
@@ -275,6 +278,11 @@ export async function readRecordsNotInJournal(tx: Tx, input: { bookingId: string
   const missing = (what: string, cents: number) => { if (cents > 0) gaps.push(figure(`${what} (found is the journal)`, cents, 0)); };
   for (const row of rows.filter((each) => isOwedCardRefundOperation(each) && isOpenCardRefundOperationStatus(each.status))) {
     if (!held?.journalCardRefundKeys.has(row.idempotencyKey)) missing(`Card refund still to send on row ${row.id}`, cardRefundOperationUnmadeCents(row));
+  }
+  for (const row of rows.filter((each) => !isOpenCardRefundOperationStatus(each.status))) {
+    const named = cardRefundObligationOfRecoveryKey(row);
+    if (named?.kind !== "door" || named.ref.scope !== "refund-request") continue;
+    if (!(await eventPosted(tx, memberMoneyEventKeys.refundObligation(named.ref.scope, named.ref.id)))) missing(`Goodwill refund of an approved appeal, on row ${row.id}`, row.amountCents);
   }
   for (const close of closes) {
     const keptCents = paidAnotherWayUnpaidCents(close);

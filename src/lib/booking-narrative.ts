@@ -194,7 +194,8 @@ export interface ResolveBookingNarrativeInput {
   cashCover: BookingCashCover | null;
 }
 
-const PAID_EVENT_TYPES: BookingEventType[] = [
+/** The events that record a booking paid: a guest's booking records its payment as the second (`payment-reconciliation.ts`). */
+export const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.MEMBER_PAID,
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];

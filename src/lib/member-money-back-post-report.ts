@@ -8,7 +8,7 @@
  * club-wide lock differs run to run, so it is kept apart (`locks`): without it,
  * two runs over the same records are equal.
  */
-import type { BackPostDisagreement, BackPostRefusal } from "@/lib/booking-ledger-back-post-report";
+import { acknowledgementName, type BackPostDisagreement, type BackPostRefusal } from "@/lib/booking-ledger-back-post-report";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 
 /** The reasons the trial adds to the booking-ledger back-post's own. */
@@ -160,7 +160,7 @@ const NOTE_WORDS: Record<TrialNote["kind"], (amount: string) => string> = {
 };
 
 const signOff = (entry: BookingLedgerAcknowledgement, money: Money) =>
-  `    SIGN-OFF MATCHES NOTHING: ${entry.identity ?? entry.class ?? ""} ${money(entry.cents)}; remove it from the file`;
+  `    SIGN-OFF MATCHES NOTHING: ${acknowledgementName(entry)} ${money(entry.cents)}; remove it from the file`;
 
 function moneyWords(sums: Omit<TrialMoney, "leftOwingCents">, money: Money): string {
   return [

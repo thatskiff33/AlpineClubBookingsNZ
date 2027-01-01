@@ -49,7 +49,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext", "dismissalOutcome", "completedByMemberId"],
   // #4521 (M9): the events, edits and credit rows an old booking's history is dated and judged by.
-  bookingEvent: ["id", "bookingId", "type", "occurredAt", "reason", "snapshot"],
+  bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
   bookingModification: ["id", "bookingId", "createdAt"],
   memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId"],
   xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "role"],

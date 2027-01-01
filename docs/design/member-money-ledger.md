@@ -1121,12 +1121,14 @@ Each booking is one transaction, in this order:
 
 1. The old ledger's missing lines, then R01, an R26 for each edit and review,
    and R04, each event with its own lines on its own day.
-2. R06 to R08, one payment row at a time, oldest first. Where the booking has
-   account credit the journal lacks, the cash is posted `deferred`, so part 3
-   can post the credit first.
+2. R06 and R07, one payment row at a time, oldest first, each posted `deferred`.
 3. R05 where a stored row names the debt and accounts for every cent of it; then
    R12 by the slice key that row marks, and R14. A refund no row names is
-   posted unapplied, and said.
+   posted unapplied, and said. Then R08: each receipt, oldest first, collects
+   what the charge still owes. Collected before the refunds, $300.00 in, $60.00
+   back and $50.00 more in on a $290.00 charge would leave the $50.00
+   uncollected. Where the booking has account credit the journal lacks, nothing
+   is collected, so part 3 can post the credit first.
 4. A voided bank refund note nobody has answered leaves the booking out (D2).
 5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
    They wait for a commit, so a rolled-back run would never meet them.

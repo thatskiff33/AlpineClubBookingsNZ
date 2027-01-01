@@ -165,7 +165,8 @@ export function backPostNeedsAttention(run: BookingLedgerBackPostRun): boolean {
   );
 }
 
-const acknowledgementName = (entry: BookingLedgerAcknowledgement) => entry.identity ?? entry.class ?? "";
+/** What an acknowledgement signs off: its identity or its class (`INV-SSOT`). */
+export const acknowledgementName = (entry: BookingLedgerAcknowledgement) => entry.identity ?? entry.class ?? "";
 
 function extrasLines(outcome: BackPostExtras, money: (cents: number) => string): string[] {
   return [

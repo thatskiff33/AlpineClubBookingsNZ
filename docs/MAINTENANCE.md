@@ -3327,6 +3327,11 @@ per booking that posts or cannot:
   or the payment took an earlier extra it no longer names: an officer compares
   the payment with Stripe, and the owner is asked on #4521 what to do with the
   figures printed. No acknowledgement releases it.
+  `ONE_CHARGE_NAMED_TWICE` (#4521) — the payment names one Stripe charge as both
+  its $200.00 first charge and its $5.00 extra, and one charge cannot be both:
+  compare the payment with Stripe. `CHARGE_ON_ANOTHER_PAYMENT` (#4521) — the
+  $120.00 charge is already recorded on another booking's payment: find which
+  booking it paid for.
   `LEGACY_REFUND_UNPROVEN` (#4521) — a card refund has no refund row,
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
@@ -3517,8 +3522,6 @@ above keep their meaning. The rest:
 
 | Reason | Example | What to do |
 | --- | --- | --- |
-| `ONE_CHARGE_NAMED_TWICE` | The payment names one Stripe charge as both its $200.00 first charge and its $5.00 extra | Compare the payment with Stripe |
-| `CHARGE_ON_ANOTHER_PAYMENT` | The $120.00 charge is already recorded on another booking's payment | Find which booking it paid for |
 | `DATE_UNKNOWN` | A $100.00 cancellation with no event saying when | Find when it happened. Nothing is dated by guess |
 | `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2) |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
@@ -3529,8 +3532,8 @@ above keep their meaning. The rest:
 Stripe's stored record. With none stored, the payment that settled the booking
 takes the event that recorded it paid, and any other payment takes its row's own
 day. A note names every amount whose day is not proved. That includes each bank
-transfer Xero reported, because the app kept when it was told, not when the
-money arrived. Fetch Stripe's records before the backup is taken
+transfer Xero reported and each payment that came in with an imported booking,
+because the app kept when it was told, not when the money arrived. Fetch Stripe's records before the backup is taken
 (`pnpm run member-money:stripe-evidence --since`) to have fewer of those.
 
 **Bank or cash.** The app did not keep whether an old hand-back went by bank or

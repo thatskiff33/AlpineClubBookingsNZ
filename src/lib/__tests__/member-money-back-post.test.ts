@@ -29,7 +29,7 @@ import { BackPostRollback, cannotPost, withFigure } from "@/lib/booking-ledger-b
 import { NO_BACK_POST_EXTRAS } from "@/lib/booking-ledger-back-post-report";
 import { handBackKey } from "@/lib/booking-ledger-posting-keys";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
-import { MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { BOOKING_IMPORT_PAID_REASON, MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MemberMoneyPlanError, memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
@@ -174,10 +174,38 @@ describe("one booking's whole history", () => {
     const t = oldBooking(20_000);
     t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -20_000, appliedToBookingId: ID });
     t.paid("late-card", 5_000, MARCH);
-    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", occurredAt: APRIL });
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 0, occurredAt: APRIL });
     await t.run();
     expect(t.days()).toMatchObject({ [keys.capture("pi_late-card")]: "2026-03-10" });
     expect(t.notes()).toContainEqual({ kind: "DAY_NOT_PROVED", cents: 5_000 });
+  });
+
+  it("a price cut below the credit spent leaves the paid event the payment's: $150.00 credit and $50.00 in cash on $200.00, since cut to $120.00", async () => {
+    const t = oldBooking(12_000);
+    t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -15_000, appliedToBookingId: ID });
+    t.paid("cash", 5_000, MARCH, { kind: "CASH_RECORDED", intent: null });
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 5_000, occurredAt: APRIL });
+    await t.run();
+    expect(t.days()).toMatchObject({ [keys.receipt("cash", "line-CASH_RECORDED-cash")]: "2026-04-15" });
+    expect(t.notes().map((note) => note.kind)).not.toContain("DAY_NOT_PROVED");
+  });
+
+  it("an imported booking's paid event is the day of the import, so the day its money arrived is not proved", async () => {
+    const t = oldBooking(20_000);
+    t.paid("cash", 20_000, APRIL, { kind: "CASH_RECORDED", intent: null });
+    t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 20_000, reason: BOOKING_IMPORT_PAID_REASON, occurredAt: APRIL });
+    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "DAY_NOT_PROVED", cents: 20_000 }] });
+  });
+
+  it("$300.00 paid, $60.00 handed back, then $50.00 more paid on a $290.00 booking: every cent of the charge is collected", async () => {
+    const t = oldBooking(29_000);
+    t.paid("first", 30_000, MARCH, { kind: "BANK_RECEIPT", intent: null, refunded: 6_000 });
+    t.task("task", { amountCents: 6_000 });
+    t.handedBack("task", 6_000);
+    t.paid("second", 5_000, new Date("2026-06-10T00:00:00.000Z"), { kind: "BANK_RECEIPT", intent: null });
+    expect(await t.run()).toMatchObject({ kind: "READY", money: { chargeCents: 29_000, receiptCents: 35_000, handBackCents: 6_000, leftOwingCents: 0 } });
+    expect(t.applied(keys.collect(keys.receipt("first", "line-BANK_RECEIPT-first")))).toBe(24_000);
+    expect(t.applied(keys.collect(keys.receipt("second", "line-BANK_RECEIPT-second")))).toBe(5_000);
   });
 
   it("staff's answer to a refund made in Stripe takes the day they gave it, and its undoing the day they undid it", async () => {
@@ -350,6 +378,19 @@ describe("what the app's records say and the journal would lack", () => {
     expect(await failed.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("still to send on row again"), columnCents: 6_000, ledgerCents: 0 }] });
   });
 
+  it("an approved appeal's card refund its row does not mark: its goodwill is not in the journal, so the member is never said to owe it", async () => {
+    const appeal = (madeRefundId?: string) => {
+      const t = oldBooking(10_000);
+      t.paid("card", 20_000, MARCH);
+      t.refunded("re_cancel", 10_000, APRIL, "card");
+      t.refunded("re_appeal", 5_000, MAY, "card");
+      t.row("op", "refund_request_refund_request-1", 5_000, { allocationPlan: [{ paymentTransactionId: "card", amountCents: 5_000, ...(madeRefundId ? { madeRefundId } : {}) }] });
+      return t;
+    };
+    expect(await appeal("re_appeal").run()).toMatchObject({ kind: "READY", notes: [{ kind: "UNAPPLIED_REFUND", cents: 10_000 }], money: { leftOwingCents: 0 } });
+    expect(await appeal().run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("approved appeal, on row op"), columnCents: 5_000, ledgerCents: 0 }] });
+  });
+
   it("the part of a card refund the club kept, where its debt is not provable", async () => {
     const t = oldBooking(14_000);
     t.paid("card", 20_000, MARCH);
@@ -487,6 +528,17 @@ describe("what leaves a booking out", () => {
     const t = oldBooking(30_000);
     t.line("BANK_REFUND", "nobody", -2_000);
     expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", gaps: [{ identity: expect.stringContaining("Bank and cash"), columnCents: -2_000, ledgerCents: 0 }] });
+  });
+
+  it.each([["P2028", "Transaction already closed"], ["55P03", "canceling statement due to lock timeout"]])("running out of time at the final checks (%s) is the transaction's failure, never the journal's refusal", async (code, message) => {
+    const t = oldBooking(20_000);
+    t.paid("card", 20_000, MARCH);
+    const failing = new Proxy(t.db.tx, { get: (target, key) => key !== "$executeRaw" ? Reflect.get(target, key)
+      : async (sql: TemplateStringsArray, ...values: unknown[]) => {
+        if (sql.join("").includes("SET CONSTRAINTS ALL IMMEDIATE")) throw Object.assign(new Error(message), { code });
+        return target.$executeRaw(sql, ...values);
+      } });
+    await expect(postBookingHistory(failing, ID, context)).rejects.toThrow(message);
   });
 
   it("a disagreement the census finds once the money is in", async () => {

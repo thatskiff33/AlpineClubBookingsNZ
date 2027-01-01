@@ -9,7 +9,8 @@ import "server-only";
  *   1. charges    `backPostBooking` with its whole-history option: the old
  *                 ledger's lines, then R01, an R26 for each edit and review, R04
  *   2. receipts   `postBookingReceipts`, one row at a time, oldest first
- *   3. money back `postMoneyBackHistory` (`-refunds.ts`)
+ *   3. money back `postMoneyBackHistory` (`-refunds.ts`), then each receipt
+ *                 collects what the charge still owes, oldest first
  *   4. a voided bank refund note nobody has answered: the booking is left out
  *                 (owner decision D2)
  *   5. the journal's deferred checks, run now: they wait for a commit that never
@@ -40,7 +41,7 @@ import { classifyVoidedBankRefundNote, isCardMoneyVoidReason } from "@/lib/bank-
 import { backPostBooking, lockBookingForBackPost, type BackPostRunContext } from "@/lib/booking-ledger-back-post";
 import { judgeBackPost } from "@/lib/booking-ledger-back-post-legacy";
 import { BackPostRollback, cannotPost, errorMessage, figure, isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
-import type { BackPostDisagreement } from "@/lib/booking-ledger-back-post-report";
+import { acknowledgementName, type BackPostDisagreement } from "@/lib/booking-ledger-back-post-report";
 import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
@@ -56,7 +57,7 @@ import {
   runDeferredJournalChecks,
   type BookingJournalPosition,
 } from "@/lib/member-money/doors";
-import { HistoryDateUnknown, readReceiptDates } from "@/lib/member-money-back-post-dates";
+import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/member-money-back-post-dates";
 import { postMoneyBackHistory, readRecordsNotInJournal } from "@/lib/member-money-back-post-refunds";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
@@ -84,24 +85,28 @@ const leftOut = (bookingId: string, reason: TrialRefusal, detail: string, figure
 // The steps, in order
 // ---------------------------------------------------------------------------
 
+/** One receipt on its own day: posted and held (`deferred`), or collected against what the charge still owes. */
+const postReceipt = (tx: Tx, context: TrialContext, paymentId: string, { transactionId, receivedAt, reversedAt }: ReceiptDate, step: { collect: false; deferred: true } | { collect: true }) =>
+  postBookingReceipts(tx, context.journal, { paymentId, decision: { transactionIds: [transactionId], effectiveAt: receivedAt, history: { reversedAt }, ...step } });
+
 /**
- * Every receipt, oldest first, each on its own day. With account credit still
- * to post, the cash is posted and left uncollected: collected now it would fill
- * the charge, and the credit would later be refused. Returns what it posted on
- * a day no record of the money arriving proves.
+ * The booking's cash, in and out. Every receipt posts first and is held; then the money back takes what it needs from
+ * them; then each receipt collects what the charge still owes. Collected before the money back, an early payment would
+ * fill the whole of today's charge, give some up again for its refund, and leave a later payment nothing to collect
+ * when it was asked: $300.00 in, $60.00 back, $50.00 more in, on a charge of $290.00. With account credit still to
+ * post the cash stays uncollected, or the credit would later be refused.
  */
-async function postReceiptHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<{ dayNotProvedCents: number }> {
-  let dayNotProvedCents = 0;
-  const creditFirst = (await readBookingUnpostedCredit(tx, input.bookingId)).rows > 0;
-  for (const { transactionId, amountCents, receivedAt, proved, toPost, reversedAt, undatable } of await readReceiptDates(tx, input.bookingId, input.paymentId)) {
-    if (undatable) throw new HistoryDateUnknown(undatable);
-    await postBookingReceipts(tx, context.journal, { paymentId: input.paymentId, decision: {
-      transactionIds: [transactionId], effectiveAt: receivedAt, history: { reversedAt },
-      ...(creditFirst ? { collect: false, deferred: true } : { collect: true }),
-    } });
-    if (toPost && !proved) dayNotProvedCents += amountCents;
+async function postCashHistory(tx: Tx, context: TrialContext, input: { bookingId: string; paymentId: string }): Promise<{ dayNotProvedCents: number; byHandCents: number }> {
+  const receipts = await readReceiptDates(tx, input.bookingId, input.paymentId);
+  for (const receipt of receipts) {
+    if (receipt.undatable) throw new HistoryDateUnknown(receipt.undatable);
+    await postReceipt(tx, context, input.paymentId, receipt, { collect: false, deferred: true });
   }
-  return { dayNotProvedCents };
+  const { byHandCents } = await postMoneyBackHistory(tx, context.journal, input);
+  if ((await readBookingUnpostedCredit(tx, input.bookingId)).rows === 0) {
+    for (const receipt of receipts) await postReceipt(tx, context, input.paymentId, receipt, { collect: true });
+  }
+  return { byHandCents, dayNotProvedCents: receipts.reduce((sum, { toPost, proved, amountCents }) => sum + (toPost && !proved ? amountCents : 0), 0) };
 }
 
 /** The bank refund notes Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
@@ -262,15 +267,14 @@ export async function postBookingHistory(tx: Tx, bookingId: string, context: Tri
     if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
     if (!(error instanceof BackPostRollback) || error.outcome.kind !== "CANNOT_POST") throw error;
     const { reason, detail, integrity, coverage, disagreements, staleAcknowledgements } = error.outcome;
-    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => figure(`${entry.identity ?? entry.class ?? "Signed-off"} difference (expected is what was signed off)`, entry.cents, cents)));
+    const signedOff = staleAcknowledgements.flatMap((entry) => entry.foundCents.map((cents) => figure(`${acknowledgementName(entry)} difference (expected is what was signed off)`, entry.cents, cents)));
     return inLastingNames(tx, bookingId, known, leftOut(bookingId, reason, [detail, ...coverage, ...integrity].join("; "), figures, [...(error.figure ? [error.figure] : []), ...disagreements, ...signedOff]));
   }
 
-  const said = { dayNotProvedCents: 0, byHandCents: 0 };
+  let said = { dayNotProvedCents: 0, byHandCents: 0 };
   if (paymentId !== null) {
     try {
-      Object.assign(said, await postReceiptHistory(tx, context, { bookingId, paymentId }));
-      Object.assign(said, await postMoneyBackHistory(tx, context.journal, { bookingId, paymentId }));
+      said = await postCashHistory(tx, context, { bookingId, paymentId });
     } catch (error) {
       if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
       if (!(error instanceof HistoryDateUnknown)) throw error;
