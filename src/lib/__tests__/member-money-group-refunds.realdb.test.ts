@@ -31,6 +31,7 @@ import {
 import { cleanHistories, historyNames, postHistoryEdit, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
+import { groupProjection, lookAtGroup } from "./support/member-money-group-trial";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
@@ -494,6 +495,123 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
         expect(await receiptsOf(group)).toEqual([
           { eventKey: `group-receipt:${group.settlement}`, day: "2026-07-05", cash: [["BANK", GROUP_CHILD_CENTS]], credits: [[joiner, GROUP_CHILD_CENTS]] }]);
         expect(await handBack(joiner)).toMatchObject({ funded: BACK, paid: BACK, reserved: 0 });
+      });
+    });
+
+    /**
+     * #4521 (Ledger M9): what reads the group once it is paid again. Its settlement names only the second payment, so the
+     * nightly census, the back-post, the paid-place reader and the trial run must each tell the first payment's joiners by
+     * the one rule (`paidByEarlierGroupPayment`).
+     */
+    describe("the group read after it is paid again", () => {
+      interface Twice { group: GroupHistory; joiner: string; second: string }
+      /** The group paid again for one new joiner, looked at while the second payment is asked for and not made, then once it is. */
+      async function paidTwice(by: "card" | "bank", key: string, looks: { asked?: (at: Twice) => Promise<void>; paid: (at: Twice) => Promise<void> }, beforeLedger?: string) {
+        const code = `M6B${key.toUpperCase()}`;
+        const group = await refundedCardGroup(key, code, beforeLedger);
+        const joiner = await join(code, JOINER);
+        try {
+          if (by === "card") {
+            const second = `${group.pi}_second`;
+            stripeRaceHooks.customer = async () => ({ id: "cus_m6b" });
+            stripeRaceHooks.create = async (input) => ({ id: second, client_secret: `${second}_secret`, amount: input.amountCents, status: "requires_payment_method" });
+            const { applyGroupSettlementSucceeded, createGroupSettlementIntent } = await import("@/lib/group-settlement");
+            expect(await createGroupSettlementIntent(code, names.memberId)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
+            await looks.asked?.({ group, joiner, second });
+            vi.setSystemTime(new Date("2026-07-03T00:00:00.000Z"));
+            expect(await applyGroupSettlementSucceeded({ id: second, amount: GROUP_CHILD_CENTS, latest_charge: { refunded: false } as Stripe.Charge }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
+            await looks.paid({ group, joiner, second });
+          } else {
+            await withBankTransfer(async (bank) => {
+              const second = await bank.invoice(group, code, GROUP_CHILD_CENTS);
+              await looks.asked?.({ group, joiner, second });
+              vi.setSystemTime(new Date("2026-07-03T00:00:00.000Z"));
+              expect(await bank.reported(second, GROUP_CHILD_CENTS)).toMatchObject({ settledGroupSettlements: 1 });
+              await looks.paid({ group, joiner, second });
+            });
+          }
+        } finally {
+          await cancelJoiner(joiner);
+        }
+      }
+      /** What the live readers say of these bookings: the nightly census, the back-post's dry run and, for a new joiner, the paid place. */
+      async function readers(ids: readonly string[]) {
+        const { evaluateWithJournal, readBookingLedgerCensusRow } = await import("@/lib/booking-ledger-projection-census-store");
+        const { runBookingLedgerBackPost } = await import("@/lib/booking-ledger-back-post");
+        const census: string[] = [];
+        for (const id of ids) {
+          const { identities, integrity } = evaluateWithJournal((await db.$transaction((tx) => readBookingLedgerCensusRow(tx, id, { handBacks: true })))!);
+          census.push(...integrity.map(({ kind, detail }) => `${kind}: ${detail}`), ...identities.filter((identity) => identity.status === "DISAGREE").map(({ identity, deltaCents }) => `${identity} ${deltaCents}`));
+        }
+        const backPost = (await runBookingLedgerBackPost({ client: db, apply: false, bookingIds: ids })).outcomes.map((outcome) => (outcome.kind === "CANNOT_POST" ? `${outcome.reason}: ${outcome.detail}` : outcome.kind));
+        return { census, backPost: [...new Set(backPost)] };
+      }
+      const paidPlace = async (id: string) => (await import("@/lib/booking-cash-evidence")).readBookingCashCover(db, id);
+      const strip = (g: GroupHistory, children = g.children) => stripGroupLines(db, { ...g, children });
+      const first = { cents: 2 * GROUP_CHILD_CENTS, by: "card", which: "earlier" };
+
+      it.each(["card", "bank"] as const)("MUTATION: by card, then by %s: every reader is right while it is asked for and once it is paid, and the trial rebuilds the second payment only", async (by) => {
+        await paidTwice(by, `read${by}`, {
+          asked: async ({ group, joiner }) => {
+            expect(await readers(group.children)).toEqual({ census: [], backPost: ["NOTHING_TO_POST"] });
+            expect(await paidPlace(joiner)).toEqual({ kind: "organiser_pays" });
+            // The new joiner is nobody's yet, so the group is the first payment's two.
+            const live = await groupProjection(db, group.settlement);
+            const { outcome, journal } = await lookAtGroup(db, group.settlement);
+            expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_ALREADY_POSTED", payments: [first, { cents: GROUP_CHILD_CENTS, which: "not paid yet" }], joiners: group.children.map((bookingId) => ({ bookingId })) });
+            expect(journal).toEqual(live);
+          },
+          paid: async ({ group, joiner, second }) => {
+            const ids = [...group.children, joiner];
+            expect(await readers(ids)).toEqual({ census: [], backPost: ["NOTHING_TO_POST"] });
+            expect(await paidPlace(joiner)).toEqual({ kind: "covered" });
+            const live = await groupProjection(db, group.settlement);
+            const payments = [first, { cents: GROUP_CHILD_CENTS, by: by === "card" ? "card" : "bank transfer", which: "current" }];
+            expect((await lookAtGroup(db, group.settlement)).outcome).toMatchObject({ kind: "GROUP_ALREADY_POSTED", payments });
+
+            // Only the second payment's receipt is missing: its own key, its own day, and the first left alone.
+            await strip(group, [joiner]);
+            const rebuilt = await lookAtGroup(db, group.settlement);
+            expect(rebuilt.outcome, JSON.stringify(rebuilt.outcome)).toMatchObject({ kind: "GROUP_READY", payments });
+            expect(rebuilt.journal.balances).toEqual(live.balances);
+            expect(rebuilt.journal.debts).toEqual(live.debts);
+            expect(rebuilt.journal.days).toMatchObject({ [`group-receipt:${group.settlement}`]: "2026-07-01", [`group-receipt:${group.settlement}:${by === "card" ? "stripe" : "xero"}:${second}`]: "2026-07-03" });
+
+            // Neither is there: no door can post the first now, so nothing of the group is posted.
+            await strip(group);
+            expect((await lookAtGroup(db, group.settlement)).outcome).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "GROUP_PAID_AGAIN",
+              detail: `paid $90.00 by card, refunded, then $45.00 by ${by === "card" ? "card" : "bank transfer"}. The $90.00 payment is not in the journal` });
+          },
+        });
+      });
+
+      it.each(["card", "bank"] as const)("MUTATION: only the second payment, by %s, was journalled and holds the plain key: it is matched to the second, and the first is listed", async (by) => {
+        await paidTwice(by, `only${by}`, {
+          paid: async ({ group, joiner, second }) => {
+            const held = await receiptsOf(group);
+            expect(held.map(({ eventKey, credits }) => [eventKey, credits])).toEqual([[`group-receipt:${group.settlement}`, [[joiner, GROUP_CHILD_CENTS]]]]);
+            const { readSettlementGroupReceipts } = await import("@/lib/member-money/internal/stripe-clearing-read");
+            expect((await readSettlementGroupReceipts(db, group.settlement)).map(({ payment }) => payment)).toEqual([by === "card" ? { kind: "CARD", intent: second } : { kind: "BANK", invoice: second }]);
+            expect((await lookAtGroup(db, group.settlement)).outcome).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "GROUP_PAID_AGAIN", payments: [first, { cents: GROUP_CHILD_CENTS, which: "current" }], joiner: null });
+          },
+        }, "2026-05-20T00:00:00.000Z");
+      });
+
+      it("a refund out of the first payment that Stripe fails after the second: owed once, on its own joiner, in the census and in the trial", async () => {
+        await paidTwice("card", "failread", {
+          paid: async ({ group, joiner }) => {
+            const [child] = group.children as [string];
+            const debt = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: child } });
+            const row = await db.paymentRefund.findFirstOrThrow({ where: { payment: { bookingId: child } } });
+            const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
+            expect(await recordRefusedCardRefund({ id: row.stripeRefundId, amount: row.amountCents, currency: "nzd", status: "failed", created: Math.floor(Date.now() / 1000), payment_intent: group.pi, metadata: { organiserChildRefundKey: debt.idempotencyKey } } as unknown as Stripe.Refund)).toBe("recorded");
+            expect(await readers([...group.children, joiner])).toEqual({ census: [], backPost: ["NOTHING_TO_POST"] });
+            const { outcome } = await lookAtGroup(db, group.settlement);
+            expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_ALREADY_POSTED" });
+            const notes = outcome.kind === "GROUP_LEFT_OUT" ? [] : outcome.joiners.flatMap((each) => each.notes.map((note) => [each.bookingId, note]));
+            expect(notes).toEqual([[child, { kind: "REFUND_STILL_OWED", cents: GROUP_CHILD_CENTS }]]);
+          },
+        });
       });
     });
 
