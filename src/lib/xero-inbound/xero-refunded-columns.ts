@@ -156,13 +156,12 @@ export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardF
  * retried. This is how the held-alert sender (`withHeldFloorAlerts`) already
  * behaves, and a later sync of the note decides the payment again.
  *
- * #3911: a last decision's unconfirmed-paid-status alert goes first. It needs
- * no club format, so a failure to read one never drops it.
+ * #3911: each newly recorded paid-status episode alerts first, even if a later
+ * decision finds its audit row. These alerts need no club format.
  */
 export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[]): Promise<void> {
-  const decided = lastPerPayment(decisions);
-  for (const decision of decided) if (decision.paidStatusAlert) await sendPaidStatusUnconfirmedAlert(decision.paidStatusAlert);
-  const last = decided.filter((decision) => decision.floorAlert || decision.cardFloorAlert);
+  for (const decision of decisions) if (decision.paidStatusAlert) await sendPaidStatusUnconfirmedAlert(decision.paidStatusAlert);
+  const last = lastPerPayment(decisions).filter((decision) => decision.floorAlert || decision.cardFloorAlert);
   if (last.length === 0) return;
   try {
     const format = await getClubFormat();
