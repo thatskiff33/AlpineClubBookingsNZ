@@ -390,8 +390,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         paymentRecoveryOperation: {
           findUnique: vi.fn().mockResolvedValue(null),
           // ALP-1433: the debt names the payment the settlement is on now.
-          findFirst: vi.fn().mockResolvedValue({ paymentIntentId: SETTLEMENT.stripePaymentIntentId }),
-          findMany: vi.fn().mockResolvedValue([{ paymentId: "payment_child", amountCents: 2_000 }]),
+          findMany: vi.fn().mockResolvedValue([{ id: "debt", paymentId: "payment_child", paymentIntentId: SETTLEMENT.stripePaymentIntentId, idempotencyKey: "organiser_child_refund_edit", createdAt: new Date("2026-06-01T00:00:00.000Z"), amountCents: 2_000 }]),
         },
         // $50 of the combined payment already refunded, all of it this joiner's.
         paymentRefund: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: 5_000 } }) },
