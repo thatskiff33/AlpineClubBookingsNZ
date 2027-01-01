@@ -303,7 +303,7 @@ function deriveGroupChildCover(snapshot: BookingCashSnapshot): BookingCashCover 
   if (plan?.kind !== "plan") return unknown("organiser-share-unproven");
   const rowProblem = rowEvidenceProblem(payment.transactions);
   if (rowProblem) return unknown(rowProblem);
-  // The share is the mirror's `amountCents`; refunds above it are not this child's money.
+  // The payment holds the share and any extras paid later (`joinerShareCents`); refunds above that total are not this child's money.
   if (refundsUnproven(payment)) return unknown("refunds-unproven");
   if (owedNetOfHeldCash(snapshot) <= 0) return { kind: "covered" };
   // A rise after the settle on a child paid by bank transfer is invoiced to

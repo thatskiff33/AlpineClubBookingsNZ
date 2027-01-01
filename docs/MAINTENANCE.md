@@ -3574,8 +3574,8 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 
 **Days.** Each amount takes the day its own record says. A card payment takes
 Stripe's stored record. With none stored, the payment that settled the booking
-takes the event that recorded it paid, and any other payment takes its row's own
-day. A note names every amount whose day is not proved. That includes each bank
+takes the event that recorded it paid, a group's payment takes the day the app
+marked the group paid, and any other payment takes its row's own day. A note names every amount whose day is not proved. That includes each bank
 transfer Xero reported and each payment that came in with an imported booking,
 because the app kept when it was told, not when the money arrived. Fetch Stripe's records before the backup is taken
 (`pnpm run member-money:stripe-evidence --since`) to have fewer of those.

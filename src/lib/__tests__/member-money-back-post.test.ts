@@ -36,7 +36,7 @@ import { BOOKING_IMPORT_PAID_REASON, MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND, MANU
 import { CANCELLED_BOOKING_LATE_CAPTURE_REASON } from "@/lib/cancellation-settled-money";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { handBackWithdrawal } from "@/lib/manual-refund-task-hand-back-population";
-import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MemberMoneyPlanError, memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
 import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import { runMemberMoneyTrial } from "@/lib/member-money-back-post";
@@ -366,6 +366,18 @@ describe("one booking's whole history", () => {
     const { t } = await withTask({ status: "COMPLETED" });
     expect(t.db.rows("memberMoneyEvent", { eventKey: keys.handBackPaid("task") })).toEqual([]);
     expect((await withTask({ status: "DISMISSED", completedAt: null })).outcome).toMatchObject({ kind: "LEFT_OUT", reason: "DATE_UNKNOWN", detail: "nothing stored says when hand-back task was completed" });
+  });
+
+  it("MUTATION: a refund the app held is money the club owed, never an appeal's goodwill (ALP-1230)", async () => {
+    const goodwillOf = async (requestId: string) => {
+      const t = oldBooking(10_000);
+      t.paid("bank", 20_000, MARCH, { kind: "BANK_RECEIPT", intent: null });
+      t.task("task", { status: "OPEN", amountCents: 10_000, occurrenceKey: refundRequestHandBackOccurrenceKey(requestId), completedAt: null, completedByMemberId: null });
+      await t.run();
+      return t.db.rows("memberMoneyLine", { account: "GOODWILL" }).length;
+    };
+    expect(await goodwillOf("held_booking_1")).toBe(0);
+    expect(await goodwillOf("appeal")).toBeGreaterThan(0);
   });
 
   it("a withdrawn hand-back says why in the live doors' own words", async () => {

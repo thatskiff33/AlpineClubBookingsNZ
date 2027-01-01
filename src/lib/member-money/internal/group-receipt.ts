@@ -75,7 +75,7 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
     [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, [GROUP_RECEIPT_INVOICE_EVIDENCE_KEY]: fact.xeroInvoiceId };
   // The provider's payment date travels with the call. Without one the receipt takes the settle's own time, never the
   // settlement's paidAt: the live settle writes that after this door, so there it is an earlier payment's. M9's history
-  // (#4521) passes the paidAt of a settlement it has read as paid.
+  // (#4521) passes the day Stripe's stored record gives, or the paidAt of a settlement it has read as paid.
   const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? null;
   const clock = at ? receiptFactContext(context, at) : context;
   const source = { kind: "PROVIDER_FACT" as const, id: settlement.id, version: eventKey };

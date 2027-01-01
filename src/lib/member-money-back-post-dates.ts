@@ -106,16 +106,24 @@ export class HistoryDateUnknown extends Error {}
 /** A settle writes its payment's row and its event together, each with its own clock reading. */
 const SAME_SETTLE_MS = 60_000;
 
+/** When Stripe's own stored records say it took each of these card payments, by payment intent; one with none stored is not in it. */
+export async function readStripeCaptureTimes(tx: Tx, intents: readonly string[]): Promise<ReadonlyMap<string, Date>> {
+  const evidence = intents.length === 0 ? [] : await tx.stripeBalanceTransactionEvidence.findMany({
+    where: { type: { in: [...STRIPE_TRANSACTION_TYPES.capture] }, paymentIntentId: { in: [...intents] } },
+    orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
+    select: { paymentIntentId: true, stripeCreatedAt: true },
+  });
+  const times = new Map<string, Date>();
+  for (const { paymentIntentId, stripeCreatedAt } of evidence) if (paymentIntentId && !times.has(paymentIntentId)) times.set(paymentIntentId, stripeCreatedAt);
+  return times;
+}
+
 /** Each row of money the payment took, oldest first, a tie broken by the ledger's own row order. */
 export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: string): Promise<ReceiptDate[]> {
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     select: { id: true, kind: true, status: true, amountCents: true, stripePaymentIntentId: true, reason: true, createdAt: true } });
   const intents = rows.flatMap((row) => row.stripePaymentIntentId ?? []);
-  const evidence = intents.length === 0 ? [] : await tx.stripeBalanceTransactionEvidence.findMany({
-    where: { type: { in: [...STRIPE_TRANSACTION_TYPES.capture] }, paymentIntentId: { in: intents } },
-    orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
-    select: { paymentIntentId: true, stripeCreatedAt: true },
-  });
+  const takenByStripe = await readStripeCaptureTimes(tx, intents);
   const events = await readBookingEvents(tx, bookingId);
   const { amountCents: paidCents, settledByTransactionId, manuallyMarkedPaidAt } = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { amountCents: true, settledByTransactionId: true, manuallyMarkedPaidAt: true } });
   const reversals = events.filter(isManualSettlementReversalEvent);
@@ -143,7 +151,7 @@ export async function readReceiptDates(tx: Tx, bookingId: string, paymentId: str
   return taken.map((row) => {
     const own = linesOf(row);
     const takings = own.filter((line) => line.reversesLineId === null);
-    const stripe = evidence.find((entry) => entry.paymentIntentId !== null && entry.paymentIntentId === row.stripePaymentIntentId)?.stripeCreatedAt;
+    const stripe = row.stripePaymentIntentId ? takenByStripe.get(row.stripePaymentIntentId) : undefined;
     const settled = settledOn(row);
     const receivedAt = stripe ?? settled?.occurredAt ?? row.createdAt;
     const reversedAt = reversals.find((event) => event.occurredAt >= receivedAt)?.occurredAt ?? null;

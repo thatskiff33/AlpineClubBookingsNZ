@@ -250,6 +250,45 @@ async function sameBothWays(g: GroupHistory) {
     }, 60_000);
   });
 
+  describe("a joiner whose place is free", () => {
+    /** As the create leaves one: $0.00 confirmed at once, by the app's own payment row and confirmation lines. */
+    async function joinFree(g: GroupHistory, joiner: string): Promise<void> {
+      const { createZeroPriceConfirmationPayment } = await import("@/lib/booking-zero-price-payment");
+      const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      const journal = await resolveBookingMoneyPostingContext();
+      await prisma.bookingGuestNight.updateMany({ where: { bookingGuest: { bookingId: joiner } }, data: { priceCents: 0 } });
+      await prisma.bookingGuest.updateMany({ where: { bookingId: joiner }, data: { priceCents: 0 } });
+      await prisma.groupBookingSettlement.update({ where: { id: g.settlement }, data: { amountCents: GROUP_CHILD_CENTS * (g.children.length - 1) } });
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await createZeroPriceConfirmationPayment(tx, { bookingId: joiner, creditAppliedCents: 0 });
+        await tx.booking.update({ where: { id: joiner }, data: { status: "PAID", totalPriceCents: 0, finalPriceCents: 0 } });
+        await tx.bookingEvent.create({ data: { bookingId: joiner, type: "MEMBER_PAID", occurredAt: new Date() } });
+        await postStoredBookingConfirmationLedgerLines(tx, joiner, journal);
+      });
+    }
+
+    it("is ready with the group the organiser paid for, live and from its records alone", async () => {
+      const g = groupHistory(PREFIX, "free", "STRIPE", 2);
+      await createGroupHistory(prisma, NAMES, g);
+      await joinFree(g, g.children[1]!);
+      await settleGroupHistory(g, GROUP_CHILD_CENTS);
+      const { outcome } = await sameBothWays(g);
+      expect(moneyOf(outcome, g.children[1]!)).toMatchObject({ chargeCents: 0, receiptCents: 0, leftOwingCents: 0 });
+    }, 60_000);
+
+    it("does not turn a payment that came too late for anyone into a group that does not add up", async () => {
+      const g = groupHistory(PREFIX, "free-late", "STRIPE", 2);
+      await createGroupHistory(prisma, NAMES, g);
+      await joinFree(g, g.children[1]!);
+      const { markGroupSettlementIntentRefunded } = await import("@/lib/group-settlement");
+      expect(await markGroupSettlementIntentRefunded(g.pi!)).toEqual({ outcome: "recorded" });
+      const { outcome } = await look(g);
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_ALREADY_POSTED", payments: [{ which: "paid for nobody" }], joiners: [{ bookingId: g.children[1] }] });
+    }, 60_000);
+  });
+
   describe("the run", () => {
     it("the same group whichever joiner is asked for, and one still to be paid for is an ordinary booking", async () => {
       const g = await settled("asked");

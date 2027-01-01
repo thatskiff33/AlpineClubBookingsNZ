@@ -775,6 +775,21 @@ describe("#4521: a group paid again after its card payment went back whole", () 
     expect(plan("new-joiner")).toMatchObject({ kind: "plan", postings: [{ bookingId: "new-joiner", unitCents: 4_500 }] });
   });
 
+  it("MUTATION: a payment that does not add up is no fault of a joiner whose place is free, and still is of one it was for", () => {
+    const sibling = (id: string, amountCents: number) => ({ id, lodgeId: "l1", payment: { amountCents, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: [] });
+    const plan = (id: string, amountCents: number) => planGroupChildLines({
+      child: { id, lodgeId: "l1", status: "PAID", cancelledWithoutSnapshot: false },
+      payment: { status: "SUCCEEDED", source: "STRIPE", amountCents, refundedAmountCents: 0 },
+      settlement: { id: "gs1", source: "STRIPE", amountCents: 9_000, stripePaymentIntentId: "pi-late", refundPlan: null, refundPaidByBank: false },
+      siblings: [sibling("free", 0), sibling("paying", 4_500)],
+      perChildCommittedRefundCents: null,
+      handBacks: { openEditRefundHandBackCents: 0, completedRefundRequestHandBackCents: 0, completedOtherMirrorWritesCents: 0 },
+      appealRefunds: { recordedCents: 0, committedCents: 0 },
+    });
+    expect(plan("free", 0)).toMatchObject({ kind: "plan", postings: [] });
+    expect(plan("paying", 4_500)).toMatchObject({ kind: "refuse", reason: "GROUP_SHARES_DO_NOT_RECONCILE" });
+  });
+
   it("MUTATION: a joiner's own cancellation whose card refund Stripe fails later agrees: the $45.00 is owed once, and was planned whole", () => {
     expect(disagreeing(earlierJoiner("made"))).toEqual([]);
     expect(disagreeing(earlierJoiner("failed later"))).toEqual([]);
@@ -811,5 +826,7 @@ describe("#4521: a group paid again after its card payment went back whole", () 
     expect(unpostedSettlements(withExtra()).count).toBe(0);
     const unposted = withExtra();
     expect(unpostedSettlements({ ...unposted, lines: unposted.lines.filter((line) => line.anchorId !== "extra") })).toMatchObject({ capturedCents: 1_000, count: 1 });
+    // A share the settlement never posted is still named as one the back-post has to add.
+    expect(unpostedSettlements({ ...unposted, lines: unposted.lines.filter((line) => line.anchorId === "extra") })).toMatchObject({ capturedCents: 4_500, count: 1 });
   });
 });

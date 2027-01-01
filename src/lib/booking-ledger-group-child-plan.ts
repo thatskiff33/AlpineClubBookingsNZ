@@ -325,7 +325,8 @@ export function planGroupChildLines(input: {
   if (!isPaidBySettlement(payment, settlement) || (own && paidByEarlierGroupPayment(settlement, own.paymentRecoveryOperations))) return null;
   const paid = currentPaymentShares(settlement, input.siblings);
   const shares = planGroupSettlementShareLines({ settlement, children: paid });
-  if (!shares.reconciles) {
+  // A joiner whose place is free has no part in the payment, so one that is unpaid, or paid for nobody, says nothing of theirs (#4521).
+  if (!shares.reconciles && paid.find((share) => share.bookingId === child.id)?.shareCents !== 0) {
     return {
       kind: "refuse",
       reason: "GROUP_SHARES_DO_NOT_RECONCILE",

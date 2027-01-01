@@ -20,7 +20,7 @@ import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
-import { captureKey, creditKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
+import { captureKey, creditKey, groupSettlementShareKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { reviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { settlementChainWalker } from "@/lib/booking-ledger-settlement-posting";
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
@@ -257,12 +257,13 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
  * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`). Not the row that
- * mirrors a group joiner's share: the settlement's own line holds that money.
+ * rule, the settlement sync posts from (`planSettlementLines`). The row
+ * that mirrors a group joiner's share is posted where the settlement's own share line is.
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
-  const captures = capturedTransactions(row).filter((txn) => txn.reason !== ORGANISER_SHARE_RECEIPT_REASON && walk(captureKey(txn.id)).live === null);
+  const shareKey = row.groupSettlement ? groupSettlementShareKey(row.groupSettlement.id, row.booking.id) : null;
+  const captures = capturedTransactions(row).filter((txn) => walk(txn.reason === ORGANISER_SHARE_RECEIPT_REASON && shareKey ? shareKey : captureKey(txn.id)).live === null);
   const refunds = row.refunds.filter(
     (refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0 && walk(refundKey(refund.id)).live === null,
   );

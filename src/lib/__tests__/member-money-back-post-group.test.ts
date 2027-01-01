@@ -67,7 +67,10 @@ function paidGroup(source: "STRIPE" | "INTERNET_BANKING" = "STRIPE") {
     const debtor = { kind: "MEMBER" as const, memberId: `member-${id}` };
     const nights = { account: "BOOKING_REVENUE" as const, booking: at, chargeIdentity: `booking:${id}:nights`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} };
     const posted = (eventKey: string) => db.rows("memberMoneyEvent", { eventKey }).length > 0;
-    if (!posted(keys.bookingCharge(id))) {
+    if (sold === 0 && !posted(keys.bookingCharge(id))) {
+      // A free place's R01 is an explicit zero event (`planBookingChargeEvent`).
+      await postMemberMoneyEvent(tx, memberMoneyTestContext({ effectiveAt: MAY.toISOString() }), { kind: "ZERO", eventKey: keys.bookingCharge(id), origin: "APP", source: { kind: "BOOKING", id, version: "1" }, reason: "R01" });
+    } else if (!posted(keys.bookingCharge(id))) {
       await postMemberMoneyEvent(tx, memberMoneyTestContext({ effectiveAt: MAY.toISOString() }), { kind: "CHARGE", eventKey: keys.bookingCharge(id), origin: "APP", source: { kind: "BOOKING", id, version: "1" }, reason: "R01",
         obligations: [{ key: keys.bookingCharge(id), kind: "CHARGE", debtor, faceCents: sold, evidence: {} }],
         legs: [
@@ -138,6 +141,14 @@ function paidGroup(source: "STRIPE" | "INTERNET_BANKING" = "STRIPE") {
   return t;
 }
 
+/** Dan joined at $0.00, which confirms at once with a $0.00 payment of the default source (`booking-zero-price-payment.ts`). */
+function freeJoiner(t: ReturnType<typeof paidGroup>) {
+  t.db.seed("booking", { id: "dan", lodgeId: "lodge", memberId: "member-dan", createdAt: MAY, finalPriceCents: 0, status: "PAID", organiserSettled: true, parentBookingId: "organiser" });
+  t.db.seed("payment", { id: "dan-pay", bookingId: "dan", source: "STRIPE", status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0 });
+  t.charges.set("dan", { sold: 0, now: 0 });
+  return t;
+}
+
 const moneyOf = (outcome: TrialGroupOutcome, id: string) => (outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "GROUP_NOTHING_PAID_FOR" ? undefined : outcome.joiners.find((joiner) => joiner.bookingId === id));
 
 beforeEach(() => {
@@ -183,6 +194,18 @@ describe("one payment for the whole group", () => {
     refusal = new Error("the journal does not balance");
     expect(await postGroupHistory(tx, SETTLEMENT, context)).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "JOURNAL_REFUSED", joiner: null,
       detail: "the database's own money checks refuse it at the final save: the journal does not balance" });
+  });
+
+  it("MUTATION: a card payment is dated by Stripe's stored record of it, not by the day the app was told", async () => {
+    const t = paidGroup().join("ana", 4_500);
+    t.db.seed("stripeBalanceTransactionEvidence", { id: "txn", type: "charge", amountCents: 4_500, currency: "nzd", paymentIntentId: "pi_first", stripeCreatedAt: new Date("2026-05-18T01:00:00.000Z") });
+    expect(await t.run()).toMatchObject({ kind: "GROUP_READY" });
+    expect(t.days()).toMatchObject({ [receiptKey]: "2026-05-18", [keys.groupCollect(SETTLEMENT, "ana")]: "2026-05-18" });
+  });
+
+  it("a joiner whose place is free is ready with the group that was paid for", async () => {
+    const outcome = await freeJoiner(paidGroup().join("ana", 4_500)).run();
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_READY", joiners: [{ bookingId: "ana" }, { bookingId: "dan", money: { chargeCents: 0, receiptCents: 0, leftOwingCents: 0 } }] });
   });
 
   it("no stored paid day, shares that do not add up, and a payment with no joiner left are each left out", async () => {
@@ -319,6 +342,16 @@ describe("a group paid, given back whole and paid again", () => {
     const outcome = await t.run();
     expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_READY", payments: [{ cents: 9_000, which: "earlier" }, { cents: 4_500, by: "card", which: "paid for nobody" }] });
     expect(t.receipts()).toEqual([receiptKey]);
+    // A joiner whose place is free was not what that payment was for.
+    expect(await freeJoiner(t).run()).toMatchObject({ payments: [{ cents: 9_000, which: "earlier" }, { cents: 4_500, which: "paid for nobody" }], kind: "GROUP_READY" });
+  });
+
+  it("MUTATION: the only payment made too late, with one joiner whose place is free: nothing of it is wrong", async () => {
+    const t = freeJoiner(paidGroup());
+    Object.assign(t.settlement, { amountCents: 9_000, status: "REFUNDED", paidAt: null });
+    const outcome = await t.run();
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_READY", payments: [{ cents: 9_000, which: "paid for nobody" }], joiners: [{ bookingId: "dan" }] });
+    expect(t.receipts()).toEqual([]);
   });
 
   it("the only payment made too late for anyone and given back: nothing to post; with a paid day of its own it is left out", async () => {

@@ -54,7 +54,7 @@ import {
   type HeldMoney,
   type TrialContext,
 } from "@/lib/member-money-back-post-booking";
-import { HistoryDateUnknown } from "@/lib/member-money-back-post-dates";
+import { HistoryDateUnknown, readStripeCaptureTimes } from "@/lib/member-money-back-post-dates";
 import type { TrialGroupJoiner, TrialGroupJudged, TrialGroupLeftOut, TrialGroupOutcome, TrialGroupPayment } from "@/lib/member-money-back-post-group-report";
 import { GroupHandBackNotRecorded, postGroupHandBackHistory } from "@/lib/member-money-back-post-refunds";
 import type { TrialGap, TrialLeftOut, TrialNote, TrialRefusal } from "@/lib/member-money-back-post-report";
@@ -113,8 +113,8 @@ async function readGroup(tx: Tx, settlementId: string): Promise<Group> {
   const intents = [...new Set(debts.map((debt) => debt.paymentIntentId))].filter((intent) => before.some((joiner) => cardPaymentNamedByDebts(joiner.paymentRecoveryOperations) === intent));
   const earlier = new Map(intents.map((intent) => [intent, before.filter((joiner) => cardPaymentNamedByDebts(joiner.paymentRecoveryOperations) === intent)]));
   // A card payment made too late is given back whole, and only marks the settlement refunded
-  // (`markGroupSettlementIntentRefunded`): it has no joiner, and any paid date there is an earlier payment's.
-  const settledNothing = settlement.status === "REFUNDED" && (settlement.paidAt === null || earlier.size > 0) && currentPaymentShares(settlement, joiners).length === 0;
+  // (`markGroupSettlementIntentRefunded`): it paid for no joiner but one whose place is free, and any paid date there is an earlier payment's.
+  const settledNothing = settlement.status === "REFUNDED" && (settlement.paidAt === null || earlier.size > 0) && !currentPaymentShares(settlement, joiners).some((share) => share.shareCents > 0);
   const isPaid = isCapturedPaymentStatus(settlement.status) && !settledNothing;
   return { settlement, joiners, earlier, isPaid, payments: [
     ...[...earlier.values()].map((paidFor): TrialGroupPayment => ({ cents: paidFor.reduce((sum, joiner) => sum + joinerShareCents(joiner.payment!), 0), by: "card", which: "earlier" })),
@@ -152,7 +152,10 @@ async function postReceipt(tx: Tx, context: TrialContext, { settlement, joiners,
   if (!isPaid) return false;
   if (!settlement.paidAt) throw new GroupLeftOut("DATE_UNKNOWN", "nothing stored says when the organiser paid");
   const { postings } = planGroupSettlementShareLines({ settlement, children: currentPaymentShares(settlement, joiners) });
-  return postGroupSettlementReceipt(tx, context.journal, settlement, postings, settlement.paidAt, "hold");
+  // `paidAt` is when the app was told. Stripe's stored record of the charge comes first, as the live settle dates it and as an ordinary booking's does.
+  const intent = settlement.source === "STRIPE" ? settlement.stripePaymentIntentId : null;
+  const takenAt = intent ? (await readStripeCaptureTimes(tx, [intent])).get(intent) : undefined;
+  return postGroupSettlementReceipt(tx, context.journal, settlement, postings, takenAt ?? settlement.paidAt, "hold");
 }
 
 /** What the organiser's payment did for a joiner, off the old ledger's own share line. */

@@ -1166,12 +1166,13 @@ the steps above. What is the group's own:
   payment can be followed by another, so an earlier payment's joiners all have a
   refund debt naming it.
 - **The receipt** of the payment the settlement is on now posts through the live
-  door, dated `paidAt`, and no share is collected until the refunds are in. An
+  door, dated by Stripe's stored record of the charge, or `paidAt` where there is
+  none, and no share is collected until the refunds are in. An
   earlier payment has no door that could post it. Its receipt must be in the
   journal already, told by its own cash leg and never by its key. Otherwise the
   group is left out (`GROUP_PAID_AGAIN`).
 - **A card payment made too late for anyone** is given back whole and leaves the
-  settlement `REFUNDED` with no joiner. It has no receipt to post, and the group
+  settlement `REFUNDED` with no joiner, or only ones whose place is free. It has no receipt to post, and the group
   is judged on its earlier payment, or has nothing to post.
 - **A card refund** names no debt: the app kept its row with no key. A joiner's
   closed debts and recorded refunds on one card payment are paired only where

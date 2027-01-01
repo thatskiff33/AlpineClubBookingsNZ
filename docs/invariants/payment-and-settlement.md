@@ -5845,13 +5845,12 @@ A booking cancelled before invoicing (ALP-1294):
 
 ## INV-PAY-195
 
-**Related: `INV-PAY-114`** (the refund), **`INV-PAY-153`** (its bank close) and
-**`INV-MONEY-058`** (the journal's receipts).
+**Related: `INV-PAY-114`**, **`INV-PAY-153`**, **`INV-MONEY-058`**.
 
 - **A group joiner's card refund comes out of the payment its debt names, also
-  after a later payment has replaced that one on the settlement** (ALP-1424),
-  such as when Stripe fails a refund out of the first. Nothing is ever taken from
-  the later one.
+  after a later payment has replaced it on the settlement**. A group refunded in
+  full can be paid again, and Stripe can still fail an earlier refund. Nothing
+  comes from the later one.
 - **One proof that the payment settled the group**
   (`findGroupCardPaymentOfChild`), for the send, its record and the bank close,
   on the first that holds:
@@ -5865,7 +5864,8 @@ A booking cancelled before invoicing (ALP-1294):
 - **The cap before a send** (`assertGroupCardPaymentCoversDebts`): refunds made,
   debts owed and bank closes on that payment are no more than it took. Over it,
   nothing is reserved or sent and the debt stays owed. Nor is a debt closed since
-  its claim sent. The record counts refunds only. A bank close is not capped here.
+  its claim sent. The record counts refunds only. A bank close is not capped here,
+  or a refused debt would have no way out.
 - **The settlement's status follows its current payment only.**
 - **One rule for which payment paid for a joiner** (`paidByEarlierGroupPayment`,
   #4521): an earlier one if their oldest refund debt names a card payment the

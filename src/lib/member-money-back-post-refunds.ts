@@ -33,7 +33,7 @@ import { handBackKey } from "@/lib/booking-ledger-posting-keys";
 import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { handBackWithdrawal, postsHandBackDebt } from "@/lib/manual-refund-task-hand-back-population";
-import { closeKeysOf, isCardRefundPaidAnotherWayTask, isRefundRequestHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
+import { closeKeysOf, isCardRefundPaidAnotherWayTask, isAppealHandBackTask, paidAnotherWayUnpaidCents } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackTasksWhere, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
 import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
 import { memberMoneyEventKeys, reconcileMadeRefundReservations } from "@/lib/member-money";
@@ -244,7 +244,7 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
     if (!postsHandBackDebt(task) || amountCents <= 0) continue;
     const asCredit = task.settledAsCreditId !== null;
     if (task.status === "COMPLETED" && !asCredit && paidCents <= 0) continue;
-    const concession = isRefundRequestHandBackTask(task);
+    const concession = isAppealHandBackTask(task);
     // One its door paid or closed out with no debt to answer stays so, as the live ledger holds it.
     if (!(await dealtWithLive(tx, memberMoneyEventKeys.refundObligation("hand-back", task.id), [memberMoneyEventKeys.handBackPaid(task.id), memberMoneyEventKeys.refundCloseOut(task.id)]))) {
       await postHandBackObligation(tx, on(task.createdAt), { bookingId, taskId: task.id, amountCents, origin: "APP", debtorRead: "booking-row", ...(concession ? { concession } : {}) });
@@ -421,7 +421,7 @@ export async function readRecordsNotInJournal(tx: Tx, input: { bookingId: string
   }
   for (const task of tasks.filter((each) => each.status === "DISMISSED")) {
     if (task.lateCaptureApprovalIntentId && held?.keeps.get(task.lateCaptureApprovalIntentId) === false) missing(`Late card payment the club kept, on task ${task.id}`, task.amountCents ?? 0);
-    const kept = task.dismissalOutcome === "CLUB_KEEPS" && postsHandBackDebt(task) && !isRefundRequestHandBackTask(task);
+    const kept = task.dismissalOutcome === "CLUB_KEEPS" && postsHandBackDebt(task) && !isAppealHandBackTask(task);
     if (kept && !(await journalEventStands(tx, memberMoneyEventKeys.refundCloseOut(task.id)))) missing(`Hand-back the member declined, on task ${task.id}`, task.amountCents ?? 0);
   }
   for (const task of tasks.filter((each) => each.status === "OPEN" && postsHandBackDebt(each))) {
