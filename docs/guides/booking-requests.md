@@ -517,7 +517,8 @@ then Save or Cancel.
    are kept with the booking. If you correct the request or choose another contact, the
    question goes away and you are asked again when you approve. If somebody else corrects
    the request first, nothing is approved, and it has to be priced again. A reason given
-   for other nights never counts: you are shown the new ones. A lodge set to **Allowed, no adult needed** is never asked
+   for other nights never counts: you are shown the new ones. A guest you linked to a member
+   counts by the age on the member's record, not the age on the request. A lodge set to **Allowed, no adult needed** is never asked
    ([Booking Policies](booking-policies.md)). The request form normally shows the dates to
    the person asking, and tells them they can still send it. Requests sent before this was
    added were not shown them.
@@ -538,8 +539,9 @@ then Save or Cancel.
    many more) with their dates, and stays until you close it. None of them is
    cancelled or moved, so sort them out with the people involved. The school's
    own booking is never listed. The message is also a warning if a school child has a
-   night with no adult. That should not happen, because a school request always has a
-   teacher. The booking is still confirmed, but the group cannot check in until an
+   night with no adult. That is rare, because a school request always has a teacher: it
+   usually means the teacher is linked to a member whose own record says they are a child
+   or youth. The booking is still confirmed, but the group cannot check in until an
    officer decides the review in **Approvals**. If the check for other bookings fails, the
    message says so: open the booking to see any that overlap. A member's
    whole-lodge approval gives the same warning.

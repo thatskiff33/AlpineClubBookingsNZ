@@ -1250,6 +1250,11 @@ compliant indefinitely.
   their consent. An adult is any ADULT guest who has agreed to come (D-12, #3770),
   member or not. Nights are read as `INV-HOST-005` reads them, never the departure
   day.
+- **A guest linked to a member is judged by the member's recorded age**, not the one on
+  the guest row, at every door that reads a saved booking (ALP-1436). The two differ when
+  an officer links a request's guest, or the member's age changes later. The row's age and
+  price are never changed for it. A member marked NOT_APPLICABLE has no age, so the row's
+  is used. Each read must load `member`, or `SupervisionGuest` does not type-check.
 - **The party is the booking and the other half of a split one**, by bed
   placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
   a Group Trip joiner (`INV-HOST-060`), even once merged into the organiser's account. An adult on any other booking does not count for
@@ -1399,13 +1404,14 @@ compliant indefinitely.
   with no adult on the party: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the names and
   nights. It is judged once the booking's guests are written, held beds or not, and before
   any payment or link, so a question rolls everything back. The reason comes back with the
-  nights it was given for (`INV-HOST-057`); for others it is asked again. It is recorded as the
+  nights it was given for (`INV-HOST-057`), in any order; for others it is asked again. It is recorded as the
   officer's approval, with an audit entry, in the approval's transaction. With no gap, a
   reason sent is ignored.
 - **Approving a school request asks nothing** and always goes through (`INV-HOST-020`).
-  Submitting, correcting and naming adults all keep a teacher on the party, so only a
-  damaged or hand-edited request has a gap. Its review then opens by itself with an
-  automatic reason and blocks check-in, and the approving officer is told the nights.
+  Submitting, correcting and naming adults all keep a teacher on the party, so a gap means
+  the teacher was linked to a child or youth member (`INV-HOST-055`), or the request was
+  damaged or edited by hand. Its review then opens by itself with an automatic reason and blocks
+  check-in, and the approving officer is told the nights.
 - **A member's whole-lodge request** has only adult placeholders, so it is not judged here.
 - **The choice at the moment of approval decides.** A request already turned into a
   booking is never judged by approving it again.

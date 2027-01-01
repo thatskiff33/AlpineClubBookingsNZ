@@ -8,9 +8,13 @@
   reason. Nothing is saved and no payment link is sent until they do. The reason and their
   name are kept with the booking. An AI app that approves requests is asked the same way.
 
-  A school request is approved as before, because it always has a teacher. If a saved one
-  has somehow lost its adults, the booking is still confirmed, and the officer is warned
-  that someone must decide it in **Approvals** before check-in.
+  A guest the officer linked to a member is judged by the age on the member's record, not
+  the age typed on the request. This now holds on every booking, so the later checks agree
+  with the approval. No price changes.
+
+  A school request is approved as before, because it always has a teacher. If that teacher
+  is linked to a child or youth member, the booking is still confirmed, and the officer is
+  warned that someone must decide it in **Approvals** before check-in.
 
   Adults in other bookings do not count for children yet (ALP-1386). Requests already
   turned into bookings are not asked about again, and nothing changes at a lodge set to

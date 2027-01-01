@@ -1,8 +1,9 @@
 /**
  * The children's rule when an officer approves a booking request (`INV-HOST-061`,
  * ALP-1436). A public request stops until the officer says why a child may stay a
- * night with no adult. A school request always goes through: its review opens by
- * itself and keeps the group from checking in until an officer decides it.
+ * night with no adult. A school request always goes through. It has a gap only when its
+ * teacher is linked to a child or youth member, or it was edited by hand: its review then
+ * opens by itself and keeps the group from checking in until an officer decides it.
  *
  * It has no rule of its own (`INV-SSOT`). Both are called inside the approval's
  * transaction, under its locks, once the booking's guests are written and before its

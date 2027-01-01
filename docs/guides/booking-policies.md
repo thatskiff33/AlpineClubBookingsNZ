@@ -248,7 +248,9 @@ non-member guests. A lodge may override one and inherit the others.
    - **Allowed, no adult needed** turns the rule off. A review already open stays
      open for you to decide.
 
-   Any adult counts, member or not, as long as they have agreed to come. An adult
+   Any adult counts, member or not, as long as they have agreed to come. A guest linked
+   to a member counts by the age on the member's record, not the age typed on the booking
+   or request. An adult
    on another booking does not count for children yet, even where it counts for
    non-member guests. Changing the setting never re-opens a booking already paid
    or approved. Saving the card for another reason leaves this choice as it was,
@@ -287,7 +289,9 @@ non-member guests. A lodge may override one and inherit the others.
    **Public booking requests are asked about when you approve them.** The request form
    shows the dates to the person asking, and they can still send it. When you approve, you
    see each child's name and nights, and give a reason before the booking is made. A
-   school request never asks you: it always has a teacher.
+   school request never asks you, because it always has a teacher. If that teacher is
+   linked to a member recorded as a child or youth, the booking is still made and waits in **Approvals**
+   before check-in.
 
    When an invited adult agrees to come, nights they cover come off the review by
    themselves, except on a booking still waiting for you before payment.

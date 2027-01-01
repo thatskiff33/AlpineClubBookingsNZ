@@ -15,7 +15,10 @@ over the first few days.
 
 If the club does not want this, open **Admin → Booking Policies → Adult Member Hosting**,
 click **Edit**, set **Children without an adult** to **Allowed, no adult needed**, and
-save.
+save. This turns the rule off for every booking, not only requests. A lodge with its own setting
+does not follow the club's, so choose it under **Rules for** and change it there too. If the club has
+never saved this card, also choose **Exception capacity handling** (either answer), or
+**Save Hosting Policy** stays greyed out.
 
 ## How to check it worked
 

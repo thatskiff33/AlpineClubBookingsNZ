@@ -848,8 +848,9 @@ describe("approveSchoolBookingRequest", () => {
   });
 
   /**
-   * `INV-HOST-061`. Submitting and correcting both need a teacher, so only a damaged or
-   * hand-edited request gets here with no adult on its guest list.
+   * `INV-HOST-061`. Submitting and correcting both need a teacher, so a party gets here
+   * with no adult only when its teacher is linked to a child or youth member
+   * (`children-need-an-adult-requests.realdb.test.ts`), or it was edited by hand.
    */
   describe("a stored party with no adult (ALP-1436)", () => {
     const KIDS_ONLY = [{ firstName: "School Child", lastName: "1", ageTier: "CHILD" }];
