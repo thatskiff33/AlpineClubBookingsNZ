@@ -120,6 +120,17 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     await h.nothingWaiting();
   });
 
+  it("MUTATION: none is needed loses to a number another officer gave since the row was read", async () => {
+    const asRead = await refusedInvoice();
+    byHand(20_000);
+    const { nameInvoiceOnRowWhere } = await import("@/lib/xero-booking-invoice-mark");
+    expect(await nameInvoiceOnRowWhere(h.prisma, { id: asRead.id }, { requestPayload: asRead.requestPayload, invoice: { invoiceId: h.fake.snapshot().invoices[0]!.invoiceID, invoiceNumber: await h.invoiceNumber() }, by: "officer" })).toBe(true);
+    const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+    expect(await claimResolvedInXeroMark({ id: asRead.id, resolvedAt: new Date(), reason: "None needed", resolvedById: h.OFFICER, asRead: asRead.updatedAt })).toBe(false);
+    await h.retry(asRead.id);
+    expect((await bookingPayment()).xeroInvoiceId).toBe(h.fake.snapshot().invoices[0]!.invoiceID);
+  });
+
   it("MUTATION: a change's extra invoice Xero refused is linked by its number, and its payment is matched", async () => {
     await h.internetBankingBooking(20_000);
     await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
