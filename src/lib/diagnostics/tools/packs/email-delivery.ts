@@ -111,6 +111,7 @@ const NAMED_TEMPLATES: ReadonlySet<string> = new Set<EmailAuditTemplateName>([
   "waitlist-confirmation",
   "waitlist-offer",
   "waitlist-offer-expired",
+  "waitlist-offer-blocked",
   "waitlist-place-restored",
   "member-guest-added",
   "member-guest-consent-request",

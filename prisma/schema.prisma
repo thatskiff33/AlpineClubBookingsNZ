@@ -2395,6 +2395,7 @@ model Booking {
   otherLodge                  OtherLodge?                     @relation(fields: [otherLodgeId], references: [id], onDelete: Restrict)
   waitlistOfferedLodge        Lodge?                          @relation("BookingWaitlistOfferedLodge", fields: [waitlistOfferedLodgeId], references: [id], onDelete: SetNull)
   waitlistAlternateLodges     BookingWaitlistAlternateLodge[]
+  waitlistRefusalReceipts     WaitlistRefusalReceipt[]
   createdBy                   Member?                         @relation("BookingsCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   deletedBy                   Member?                         @relation("BookingsDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
   adminReviewedBy             Member?                         @relation("BookingsAdminReviewed", fields: [adminReviewedById], references: [id], onDelete: SetNull)
@@ -4572,6 +4573,28 @@ model BookingWaitlistAlternateLodge {
   @@index([lodgeId])
 }
 
+// ALP-1447 (`INV-CAP-047`): the record that a waiting member is owed, or was
+// sent, the one email saying this lodge cannot offer them a place for this
+// reason. The unique key is what makes it once: the row stays for the booking's
+// life, through the rule being lifted and brought back. Written only by
+// `recordWaitlistRefusalNotices`, with its `OwedNotice`, in the transaction that
+// skipped the entry or returned it to the waitlist. `refusalCode` is a
+// `WaitlistRefusalCode`, kept as text so a release can add a rule the release
+// draining beside it does not know.
+model WaitlistRefusalReceipt {
+  id             String   @id @default(cuid())
+  bookingId      String
+  offeredLodgeId String
+  refusalCode    String
+  createdAt      DateTime @default(now())
+
+  booking      Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  offeredLodge Lodge   @relation(fields: [offeredLodgeId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, offeredLodgeId, refusalCode])
+  @@index([offeredLodgeId])
+}
+
 // ---------------------------------------------------------------------------
 // Minimum Stay Policies
 // ---------------------------------------------------------------------------
@@ -6284,6 +6307,7 @@ model Lodge {
   promoCodes               PromoCodeLodge[]
   waitlistOfferedBookings  Booking[]                       @relation("BookingWaitlistOfferedLodge")
   waitlistAlternateEntries BookingWaitlistAlternateLodge[] @relation("WaitlistAlternateLodge")
+  waitlistRefusalReceipts  WaitlistRefusalReceipt[]
   workPartyEvents          WorkPartyEvent[]
   instructions             LodgeInstruction[]
   bookingRequests          BookingRequest[]

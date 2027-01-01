@@ -28,3 +28,13 @@ export function emailPlainTextFromHtml(html: string): string {
   }
   return text;
 }
+
+/**
+ * Whether an email's text holds this sentence whole, however its lines wrap. The
+ * retry job's "still wanted?" checks ask it, to tell whether a stored copy still
+ * says what would be said now.
+ */
+export function emailHtmlSays(html: string, sentence: string): boolean {
+  const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  return inOneLine(emailPlainTextFromHtml(html)).includes(inOneLine(sentence));
+}

@@ -61,6 +61,7 @@ const OPERATIONAL_BOOKING_RELATIONS: Readonly<Record<string, { onDelete: string;
   "BedAllocation.bookingId": { onDelete: "Cascade", reason: "bed placement" },
   "ChoreAssignment.bookingId": { onDelete: "Cascade", reason: "chore roster" },
   "BookingWaitlistAlternateLodge.bookingId": { onDelete: "Cascade", reason: "waitlist preference" },
+  "WaitlistRefusalReceipt.bookingId": { onDelete: "Cascade", reason: "waitlist notice receipt" },
   "HostingCoverageIncident.bookingId": { onDelete: "Cascade", reason: "hosting review work item" },
   "EditReviewChargeRaiseClaim.bookingModificationId": { onDelete: "Cascade", reason: "idempotency claim for a review task" },
   "BookingChangeRequest.linkedModificationId": { onDelete: "SetNull", reason: "request pointer to the change it made" },

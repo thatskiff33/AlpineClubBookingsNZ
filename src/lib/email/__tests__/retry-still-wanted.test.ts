@@ -13,7 +13,7 @@ vi.mock("@/lib/lodge-full-cancellation-notices", () => ({ lodgeFullCancelledEmai
 
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "@/lib/email/complaint-alert-template";
-import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE } from "@/lib/email/owed-notice-templates";
+import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, WAITLIST_OFFER_BLOCKED_TEMPLATE } from "@/lib/email/owed-notice-templates";
 import { emailStillWanted, STILL_WANTED_TEMPLATE_NAMES } from "@/lib/email/retry-still-wanted";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 
@@ -24,8 +24,8 @@ beforeEach(() => {
 });
 
 describe("emailStillWanted", () => {
-  it("registers the waitlist offer email, the complaint alert (#5568), a silent edit's payment request and a lodge-full cancellation, by their template constants, and only them (round 4, item 5; ALP-1069; ALP-1376)", () => {
-    expect(STILL_WANTED_TEMPLATE_NAMES).toEqual([WAITLIST_OFFER_TEMPLATE_NAME, EMAIL_COMPLAINT_TEMPLATE_NAME, BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, BOOKING_LODGE_FULL_CANCELLED_TEMPLATE]);
+  it("registers the waitlist offer email, the complaint alert (#5568), a silent edit's payment request, a lodge-full cancellation and a waitlist refusal, by their template constants, and only them (round 4, item 5; ALP-1069; ALP-1376; ALP-1447)", () => {
+    expect(STILL_WANTED_TEMPLATE_NAMES).toEqual([WAITLIST_OFFER_TEMPLATE_NAME, EMAIL_COMPLAINT_TEMPLATE_NAME, BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, WAITLIST_OFFER_BLOCKED_TEMPLATE]);
   });
 
   it("asks the payment request's own check, and only that one, with the row's id, booking and age", async () => {

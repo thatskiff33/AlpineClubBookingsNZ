@@ -1,6 +1,6 @@
 /**
- * Waitlist emails: joining the queue, an offer, an offer that lapsed, and a
- * place handed back.
+ * Waitlist emails: joining the queue, an offer, an offer that lapsed, a lodge
+ * that cannot make one, and a place handed back.
  *
  * The family boundary is `src/lib/email/waitlist.ts`.
  */
@@ -18,6 +18,8 @@ import {
 } from "./layout";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { WAITLIST_BLOCKED_HEADING, waitlistOtherLodgesNote } from "@/lib/email-message-waitlist-blocked";
+import { WAITLIST_REFUSAL_NEXT_STEP } from "@/lib/waitlist-refusal-wording";
 
 // ---- Waitlist templates ----
 
@@ -126,6 +128,27 @@ export function waitlistOfferExpiredTemplate(
       { label: "Your Position", value: "#" + String(position) },
     ])}
     ${paragraph("A place that is not taken up is offered to the next person on the waitlist, so this one may go to someone behind you. You keep your place in the queue, and we'll email you again if a place opens up for you.")}
+    ${button("View Booking", BASE_URL + "/bookings")}
+  `);
+}
+
+/** ALP-1447 (`INV-CAP-047`): one lodge cannot offer a waiting member a place, and why. */
+export function waitlistOfferBlockedTemplate({ firstName, lodgeName, lodgeRefusalNote, checkIn, checkOut }: {
+  firstName: string;
+  lodgeName: string;
+  lodgeRefusalNote: string;
+  checkIn: Date;
+  checkOut: Date;
+}): string {
+  return layout(`
+    ${heading(WAITLIST_BLOCKED_HEADING)}
+    ${paragraph(`Hi ${escapeHtml(firstName)}, ${escapeHtml(lodgeRefusalNote)}`)}
+    ${paragraph(WAITLIST_REFUSAL_NEXT_STEP)}
+    ${infoTable([
+      { label: "Check-in", value: emailCalendarDay(checkIn) },
+      { label: "Check-out", value: emailCalendarDay(checkOut) },
+    ])}
+    ${paragraph(escapeHtml(waitlistOtherLodgesNote(lodgeName)))}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);
 }

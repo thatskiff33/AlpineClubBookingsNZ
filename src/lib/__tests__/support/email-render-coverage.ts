@@ -294,5 +294,6 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "waitlist-confirmation": "waitlistConfirmationTemplate",
   "waitlist-offer": "waitlistOfferTemplate",
   "waitlist-offer-expired": "waitlistOfferExpiredTemplate",
+  "waitlist-offer-blocked": "waitlistOfferBlockedTemplate",
   "waitlist-place-restored": "waitlistPlaceRestoredTemplate",
 };

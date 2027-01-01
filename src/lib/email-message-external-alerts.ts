@@ -9,7 +9,9 @@
  * dashboard refund matched by itself (#5535,
  * `email-message-dashboard-refund-matched-alert.ts`) and the member's and
  * officers' notices of a booking cancelled because the lodge was full when its
- * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`). Each one's
+ * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`), and the
+ * waiting member's notice that a lodge cannot offer them a place (ALP-1447,
+ * `email-message-waitlist-blocked.ts`). Each one's
  * entries are defined once, in its own module; this one only combines them, so
  * `email-message-registry.ts` and `email-message-audit-defaults.ts`, both past
  * their size budgets, import one thing and spread each kind of entry once.
@@ -57,6 +59,12 @@ import {
   OWED_NOTICE_ALERT_TRIGGERS,
 } from "@/lib/email-message-owed-notice-triggers";
 import {
+  WAITLIST_BLOCKED_DEFAULTS,
+  WAITLIST_BLOCKED_REQUIRED_TOKENS,
+  WAITLIST_BLOCKED_TOKENS,
+  WAITLIST_BLOCKED_TRIGGERS,
+} from "@/lib/email-message-waitlist-blocked";
+import {
   EMAIL_WITHHELD_ALERT_DEFAULTS,
   EMAIL_WITHHELD_ALERT_REQUIRED_TOKENS,
   EMAIL_WITHHELD_ALERT_TOKENS,
@@ -73,6 +81,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS,
   ...LODGE_FULL_NOTICE_DEFAULTS,
   ...REVIEW_WAITING_DEFAULTS,
+  ...WAITLIST_BLOCKED_DEFAULTS,
 } as const;
 
 /** Tokens an edited body must keep, for the registry's `REQUIRED_TEMPLATE_TOKENS`. */
@@ -84,6 +93,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_REQUIRED_TOKENS,
   ...LODGE_FULL_NOTICE_REQUIRED_TOKENS,
   ...REVIEW_WAITING_REQUIRED_TOKENS,
+  ...WAITLIST_BLOCKED_REQUIRED_TOKENS,
 };
 
 /** When each alert goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -96,6 +106,7 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   ...LODGE_FULL_NOTICE_TRIGGERS,
   ...REVIEW_WAITING_TRIGGERS,
+  ...WAITLIST_BLOCKED_TRIGGERS,
 };
 
 /** Tokens these alerts add to the registry's approved list. */
@@ -106,6 +117,7 @@ export const EXTERNAL_ALERT_TOKENS = [
   ...DASHBOARD_REFUND_MATCHED_ALERT_TOKENS,
   ...LODGE_FULL_NOTICE_TOKENS,
   ...REVIEW_WAITING_TOKENS,
+  ...WAITLIST_BLOCKED_TOKENS,
 ] as const;
 
 /** The preview sample for one of these alerts' tokens, or undefined for any other token. */

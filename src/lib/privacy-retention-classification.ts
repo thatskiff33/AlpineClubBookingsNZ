@@ -108,6 +108,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   BookingPeriod: "non-personal",
   BookingDefaults: "non-personal",
   BookingWaitlistAlternateLodge: "personal",
+  WaitlistRefusalReceipt: "personal",
   MinimumStayPolicy: "non-personal",
   AdultMemberHostingPolicy: "non-personal",
   WaitlistMinimumStayPolicy: "non-personal",
