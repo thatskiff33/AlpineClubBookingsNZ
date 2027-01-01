@@ -87,7 +87,7 @@ vi.mock("@/lib/xero-error-alert", () => ({
 const mockFeeToInvoice = vi.hoisted(() => vi.fn());
 const mockStamp = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/joining-fee-invoice", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/joining-fee-invoice")>()), joiningFeeToInvoice: mockFeeToInvoice, stampJoiningFeeInvoice: mockStamp,
+  ...((await importOriginal()) as typeof import("@/lib/joining-fee-invoice")), joiningFeeToInvoice: mockFeeToInvoice, stampJoiningFeeInvoice: mockStamp,
 }));
 
 import logger from "@/lib/logger";

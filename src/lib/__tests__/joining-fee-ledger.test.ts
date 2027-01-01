@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: (_, key) => h.held.db.client[key] }) }));
 vi.mock("@/lib/logger", () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/member-money/doors", async (original) => ({ ...await original<typeof import("@/lib/member-money/doors")>(), resolveSubscriptionMoneyPostingContext: h.journal }));
+vi.mock("@/lib/member-money/doors", async (original) => ({ ...((await original()) as typeof import("@/lib/member-money/doors")), resolveSubscriptionMoneyPostingContext: h.journal }));
 vi.mock("@/lib/xero-mappings", () => ({ getJoiningFeeTerms: h.terms }));
 vi.mock("@/lib/xero-api-client", () => ({ callXeroApi: (call: () => unknown) => call(), getAuthenticatedXeroClient: async () => ({ tenantId: "t", xero: { accountingApi: { getInvoice: h.getInvoice } } }) }));
 vi.mock("@/lib/xero-operation-outbox", () => ({ enqueueXeroEntranceFeeInvoiceOperation: h.enqueue }));
