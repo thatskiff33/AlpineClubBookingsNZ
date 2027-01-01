@@ -926,6 +926,7 @@ describe("subscription billing actions", () => {
     scopeMemberIds: null,
     totalCents: 18_000,
     confirmationToken: TOKEN,
+    uncheckedForOtherInvoices: 1,
     entries: [
       {
         key: "entry-1",
