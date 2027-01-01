@@ -19,6 +19,7 @@ import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
 import { planToCut } from "@/lib/card-refund-part-repaid";
 import { spareMayPay, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
+import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 
@@ -80,7 +81,8 @@ export async function readSpareOnDebt(
   const debts = spareMayPay(payment, operation.id) ? await readDebtsTakenTogether(tx, operation) : null;
   if (!debts?.payment.recoveryOperations.some((row) => row.id === operation.id)) return null;
   const falls = centsFallingOn(debts, operation.id);
-  return { cents: [...falls.values()].reduce((sum, cents) => sum + cents, 0), refundIds: [...falls.keys()], paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
+  const centsByRefund = new Map([...debts.payment.refunds].sort(compareRecordedCardRefunds).flatMap(({ stripeRefundId: id }) => (falls.has(id) ? [[id, falls.get(id)!] as const] : [])));
+  return { cents: [...falls.values()].reduce((sum, cents) => sum + cents, 0), centsByRefund, paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
 }
 
 /** How much of what a row owes that may already have paid: only what the owed figure, capped at what the payment still holds, does not leave out. */

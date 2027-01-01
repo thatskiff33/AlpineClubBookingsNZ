@@ -961,7 +961,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     const named = (over = {}) => deadOperation({ id: "named", idempotencyKey: "card_refund_named", amountCents: 8_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], lastError: asks(["re_hand", "re_two"]), ...over });
     const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[], failed = [] as string[], paidByAnAnswer = true } = {}) => paidAnotherWayRefusal(
       { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [["re_hand", status], ...failed.map((id) => [id, "failed"])].map(([stripeRefundId, is]) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents: cents, status: is, createdAt: new Date(), stripeCreatedAt: new Date() })) } as never,
-      operation as never, owed, [charge], { cents: 2_000, refundIds: [], paidByAnAnswer });
+      operation as never, owed, [charge], { cents: 2_000, centsByRefund: new Map(), paidByAnAnswer });
     const waiting = { ...own, lastError: asks(["re_hand", "re_two"]) };
 
     it("MUTATION: refuses a bank payment while a question is open, and only for what is over", () => {

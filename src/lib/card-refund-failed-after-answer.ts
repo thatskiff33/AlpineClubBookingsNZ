@@ -18,6 +18,10 @@
  * ALP-1286: a bank close left the refund's cents out of what the bank paid, whether or not an officer has said what the refund was for, and
  * whatever they have said since. So those are owed again too, once, on that same row, less whatever still pays them (`closedCountingOn`,
  * `raised-counted-at-close`). Not for the app's own refund: the row that sent it says what it paid (`findOwner`).
+ *
+ * ALP-1347: what an answer, a mark and a close say of one refund need not be all its failure leaves unpaid: the close can have counted
+ * another in its place, or the payment held too little to ask the bank for more. So once all of that is decided, whatever of a hand-made
+ * refund the open rows do not owe again is listed for each closed card refund now short of it (`shortOfClosedRows`).
  */
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
@@ -32,7 +36,8 @@ import { closedRowsMadeFor, debtsOfShort, shortOnceFailed, shortSinceBankClose }
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { debtsUnpaidSinceClose } from "@/lib/card-refund-told-since-close";
-import { cardRefundPaymentBeforeFailure, cardRefundSliceFilledBy, CARD_REFUND_OPERATION_WHERE, isCountedCardRefund, isOpenCardRefundOperationStatus, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { cardRefundPaymentBeforeFailure, cardRefundSliceFilledBy, CARD_REFUND_OPERATION_WHERE, isCountedCardRefund, isOpenCardRefundOperationStatus, openRowsOwingMore, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isUnmadeSlice, parseRefundAllocationPlan, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { onOwnKeys } from "@/lib/refund-slice-retry-key";
@@ -111,8 +116,14 @@ export function failedAfterAnswer(
 export const owedAgainByDebt = (paid: readonly { row: Pick<AnsweredDebtRow, "id">; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[]): RefundAllocationSlice[] =>
   onOwnKeys(paid.map(({ row, slice, debt }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id, ...debt })));
 
+/** What the payment's card refunds are marked with this refund for, as a row raised for it would owe it. */
+export async function slicesMarkedWith(tx: Prisma.TransactionClient, paymentId: string, stripeRefundId: string): Promise<RefundAllocationSlice[]> {
+  const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+  return owedAgainByDebt(rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice }))));
+}
+
 /** The payment's card refunds and recorded refunds as they stand now that this refund has failed. */
-async function paymentSinceFailure<P extends { id: string }>(tx: Prisma.TransactionClient, payment: P, answersBefore: readonly CardRefundLiveAnswerRow[], recoveryOperations: PaymentRecoveryOperation[], stripeRefundId: string) {
+async function paymentSinceFailure<P extends { id: string }>(tx: Prisma.TransactionClient, payment: P, answersBefore: readonly CardRefundLiveAnswerRow[], recoveryOperations: PaymentRecoveryOperation[], stripeRefundId?: string) {
   const recorded = await tx.paymentRefund.findMany({
     where: { paymentId: payment.id },
     orderBy: RECORDED_CARD_REFUND_ORDER_BY,
@@ -221,6 +232,18 @@ async function closedCountingOn(tx: Prisma.TransactionClient, rows: readonly Pay
   return filled.filter((row) => bankCloses.has(row.id));
 }
 
+const countedAtItsClose = (row: { allocationPlan: unknown }) => (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose);
+
+/**
+ * `INV-SSOT`: the cents a closed row is short of. A bank close that named what it counted says it all in cents. Otherwise it is what nothing
+ * explains of the row, less what other refunds an officer named it for have left, which pay there first. `owesItsMarks`: a refund whose
+ * marks there the caller owes again by themselves.
+ */
+function centsShortOf(payment: Parameters<typeof shortSinceBankClose>[0], row: PaymentRecoveryOperation, closes: Parameters<typeof shortSinceBankClose>[2], owesItsMarks?: string): number {
+  const short = countedAtItsClose(row) ? shortSinceBankClose(payment, row, closes, owesItsMarks) : null;
+  return Math.max(0, short?.cents ?? othersNamedFor(payment, row).reduce((left, other) => left - other.cents, centsClosedUnexplained(payment, row, closes)));
+}
+
 /** `failedAfterAnswer` as the failed-later writer asks it, in its transaction and under its Payment row lock; null too where a row owes the failure already. */
 export async function readFailedAfterAnswer(
   tx: Prisma.TransactionClient,
@@ -247,12 +270,42 @@ export async function readFailedAfterAnswer(
   if (closed.length === 0) return failedAfterAnswer(recoveryOperations, answersBefore, refund);
   const closes = { carriedTo: await cardRefundCarriedTo(tx, recoveryOperations), ...(await readCardRefundBankCloses(tx, closed.map(({ id }) => id))) };
   const closedShort = closed.map((row) => {
-    // Another refund named for the same row still pays there first, so only what it leaves is owed again. A close that named what it counted says it all in cents.
-    const short = (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose) ? shortSinceBankClose(since, row, closes, refund.stripeRefundId) : null;
-    const cents = short?.cents ?? othersNamedFor(since, row).reduce((left, other) => left - other.cents, centsClosedUnexplained(since, row, closes));
-    return { rowId: row.id, cents: Math.max(0, cents), debts: debtsUnpaidSinceClose(since, row, refund.stripeRefundId, before) };
+    return { rowId: row.id, cents: centsShortOf(since, row, closes, refund.stripeRefundId), debts: debtsUnpaidSinceClose(since, row, refund.stripeRefundId, before) };
   });
   return failedAfterAnswer(recoveryOperations, answersBefore, refund, closedShort);
+}
+
+/** The payment as its rows and recorded refunds stand now, for `shortOfClosedRows`. `answers`: those live before the refund it asks about failed. */
+export async function paymentAsItStands(tx: Prisma.TransactionClient, paymentId: string, answers: readonly CardRefundLiveAnswerRow[]) {
+  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { id: true, status: true, amountCents: true, refundedAmountCents: true } });
+  const rows: PaymentRecoveryOperation[] = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+  return paymentSinceFailure(tx, payment, answers, rows);
+}
+
+/**
+ * ALP-1347: THE ONE RULE FOR WHAT A HAND-MADE REFUND'S FAILURE LEAVES ON NO LIST. Asked last, once its own decision is made. Whatever of its
+ * amount the open rows do not owe more of than `before` that decision is owed for each closed card refund short of it now, oldest first,
+ * and never more than the refund was. A row a bank payment closed is asked what it is short of. One with no plan that nothing says a bank
+ * closed is asked only what this failure took from it: its amount is for a whole card payment, and nothing else says what was paid. One
+ * with a plan that no bank closed says by its marks what it lost, which the decision has read.
+ */
+export async function shortOfClosedRows(
+  tx: Prisma.TransactionClient, before: Awaited<ReturnType<typeof paymentAsItStands>>, refund: FailedRefund,
+): Promise<RefundAllocationSlice[]> {
+  const since = await paymentAsItStands(tx, before.id, before.dashboardRefundAnswers);
+  const counted = { ...before, ...cardRefundPaymentBeforeFailure(before, refund.stripeRefundId), recoveryOperations: before.recoveryOperations };
+  let left = refund.amountCents - openRowsOwingMore(counted, since).reduce((cents, each) => cents + each.cents, 0);
+  const closed = since.recoveryOperations.filter((row) => !isOpenCardRefundOperationStatus(row.status));
+  if (left <= 0 || closed.length === 0) return [];
+  const closes = { carriedTo: await cardRefundCarriedTo(tx, since.recoveryOperations), ...(await readCardRefundBankCloses(tx, closed.map(({ id }) => id))) };
+  return owedAgainByDebt(closed.flatMap((row) => {
+    const isBankClosed = closes.bankCloses.has(row.id);
+    if (!isBankClosed && parseRefundAllocationPlan(row.allocationPlan) !== null) return [];
+    const short = centsShortOf(since, row, closes) - (isBankClosed ? 0 : centsShortOf(counted, row, closes));
+    const cents = Math.max(0, Math.min(left, short));
+    left -= cents;
+    return debtsOfShort(cents, debtsUnpaidSinceClose(since, row, refund.stripeRefundId)).map(({ amountCents, debt }) => ({ row, slice: { paymentTransactionId: refund.paymentTransactionId, amountCents }, debt }));
+  }));
 }
 
 /**
@@ -286,12 +339,12 @@ export const isAppsOwnRefund = (refund: ReportedRefund, bookingId: string) => re
 /**
  * The refunds one delivery reports failed, in the order each is decided. One a bank close counted on owes only what no other failure here
  * owes of that debt, and one an officer named a debt for only what neither does (`readFailedAfterAnswer`). So the app's own come first,
- * then those made by hand, then those an officer named a debt for.
+ * then those made by hand, then those an officer named a debt for. Alike in that, by refund id, so the same failures always give the same rows.
  */
 export async function inDecisionOrder<S extends { refund: ReportedRefund }>(tx: Prisma.TransactionClient, paymentId: string, seen: readonly S[]): Promise<S[]> {
   if (seen.length < 2) return [...seen];
   const named = debtsNamedByAnswers(await liveDashboardAnswersOf(tx, paymentId));
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true } });
   const place = ({ refund }: S) => (named.has(refund.id) ? 2 : payment && isAppsOwnRefund(refund, payment.bookingId) ? 0 : 1);
-  return [...seen].sort((left, right) => place(left) - place(right));
+  return [...seen].sort((left, right) => place(left) - place(right) || compareOrdinal(left.refund.id, right.refund.id));
 }

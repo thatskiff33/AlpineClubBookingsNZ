@@ -258,7 +258,7 @@ function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<
  * answer can still say one of these was for another debt: what it has left over is then this row's first, and holds no later one.
  */
 export const refundsBesideBankClose = (payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">, spare: SpareOnDebt | null): string[] =>
-  [...(spare?.refundIds ?? []), ...refundsCountedUnmarked(payment, operation).values()];
+  [...(spare?.centsByRefund.keys() ?? []), ...refundsCountedUnmarked(payment, operation).values()];
 
 /**
  * ALP-1203 (`INV-PAY-190`): the plan a bank payment closes the row with, naming the refund the owed figure counts on each slice that no
