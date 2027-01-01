@@ -17,10 +17,6 @@ function: src/lib/booking-guest-acceptance-reprice.ts#repriceBookingAfterGuestAc
 lines: 357
 reason: one call as the transaction's last write, and the written row it is given.
 
-file: src/lib/booking-guest-removal-service.ts
-lines: 1146
-reason: the officer's email choice, the result's new field and one call as the last write.
-
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
 lines: 811
 reason: the call needs who is leaving, which only this function works out.
