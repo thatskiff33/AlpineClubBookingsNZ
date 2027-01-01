@@ -1,6 +1,6 @@
 /**
- * #5407: the real-database set-up clears the global alert windows before every
- * realdb test. Pinned with fakes; no PostgreSQL here.
+ * #5407: the real-database set-up clears the global alert windows, and the day's
+ * count of Xero calls, before every realdb test. Pinned with fakes; no PostgreSQL here.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -58,16 +58,20 @@ describe("resetRealdbGlobalAlertWindows (#5407)", () => {
     expect(REALDB_GLOBAL_ALERT_KEYS).toContain(XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY);
   });
 
-  it("deletes the global keys before every test on one connection per file", async () => {
+  it("deletes the global keys and the day's Xero calls before every test on one connection per file", async () => {
     const { hooks, queries, counts } = harness();
+    const cleared = [
+      { text: 'DELETE FROM "AlertCooldown" WHERE "key" = ANY($1)', values: [[XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY]] },
+      { text: 'DELETE FROM "XeroApiUsageDaily"', values: [] },
+    ];
 
     await hooks.beforeEach!();
     await hooks.beforeEach!();
     await hooks.afterAll!();
 
     expect(queries).toEqual([
-      { text: 'DELETE FROM "AlertCooldown" WHERE "key" = ANY($1)', values: [[XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY]] },
-      { text: 'DELETE FROM "AlertCooldown" WHERE "key" = ANY($1)', values: [[XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY]] },
+      ...cleared,
+      ...cleared,
     ]);
     expect(counts()).toEqual({ connects: 1, ends: 1 });
   });
@@ -92,7 +96,10 @@ describe("resetRealdbGlobalAlertWindows (#5407)", () => {
   });
 
   it("leaves a database without the table alone, and fails on any other error", async () => {
-    await expect(harness({ failWith: { code: "42P01" } }).hooks.beforeEach!()).resolves.toBeUndefined();
+    const bare = harness({ failWith: { code: "42P01" } });
+    await expect(bare.hooks.beforeEach!()).resolves.toBeUndefined();
+    // One missing table does not leave the other uncleared.
+    expect(bare.queries).toHaveLength(2);
     await expect(harness({ failWith: { code: "57P01" } }).hooks.beforeEach!()).rejects.toThrow("db");
   });
 
