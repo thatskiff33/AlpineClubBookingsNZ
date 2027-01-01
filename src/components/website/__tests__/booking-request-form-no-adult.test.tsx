@@ -80,16 +80,16 @@ it("takes the nights away as soon as the party changes, before the next answer",
   expect(box()).toBeNull();
 });
 
-it("ignores an answer about an earlier party that arrives late", async () => {
+it.each([[[], NIGHTS], [NIGHTS, []]])("ignores an answer about an earlier party that arrives late (now %j, late %j)", async (now, earlier) => {
   await childAlone();
   const late = quotes.at(-1)!;
   fill("guest-0-ageTier", "ADULT");
   await wait();
   const current = quotes.at(-1)!;
   expect(current).not.toBe(late);
-  await current.resolve({ uncoveredNights: [] });
-  await late.resolve({ uncoveredNights: NIGHTS });
-  expect(box()).toBeNull();
+  await current.resolve({ uncoveredNights: now });
+  await late.resolve({ uncoveredNights: earlier });
+  expect(box() !== null).toBe(now.length > 0);
 });
 
 it.each([["refused", false, {}], ["from a server that does not send the nights", true, { showPricing: false }]] as const)("shows nothing when the answer is %s", async (_what, ok, body) => {
