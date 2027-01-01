@@ -812,7 +812,7 @@ const censusOf = async (chargeIds: string[]) => {
     const journal = await doors.resolveSubscriptionMoneyPostingContext();
     const approve = (memberId: string, amountCents: number | null = null) => db.$transaction(async (tx) => {
       const resolved = await joining.resolveJoiningFeeCharge(memberId, { store: tx, amountCents, seasonYear: SEASON, asOf });
-      await joining.postJoiningFeeCharge(tx, journal, { memberId, fee: resolved, actorMemberId: officer });
+      await joining.postJoiningFeeCharge(tx, journal, { memberId, fee: resolved, actorMemberId: officer, source: "APPROVAL", seasonYear: SEASON, asOf });
       return resolved.kind;
     });
     expect([await approve(joiner), await balance(joiner)]).toEqual(["owed", 2_300]);
