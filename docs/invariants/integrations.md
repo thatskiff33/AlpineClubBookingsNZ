@@ -1607,9 +1607,9 @@ Xero forgets a key in 6 minutes. One maybe landed is never resent.
   a Retry settles. Refused: a number naming another
   booking or membership fee; a group's invoice (void, Retry); entrance
   fees, subscriptions, age-group credits (Retry looks first).
-- **One named invoice per booking.** Any run links it. Retry remembers
-  unanswered sends: accept any such total, or the current one.
-- **Booking cancelled:** closed only once Xero shows no invoice.
+- **One named invoice per booking;** any run links it. Retry keeps
+  unanswered totals: accept those, or today's.
+- **Booking cancelled:** closed only once Xero shows none.
 - **Finance's task commits with the link** (`INV-PAY-194`).
 - **A repeated allocation looks first.**
 - **Card payments.** The credit-release sweep repeats none. A booking invoice's
@@ -1617,7 +1617,7 @@ Xero forgets a key in 6 minutes. One maybe landed is never resent.
   finance; links its payment once read back live.
 - **Not held:** updates, voids, removals; creates that look first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
-- **Limits.** Death before sending or contact failure can hold too.
+- **Limits.** Death before sending, contact failure: can hold.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
 `xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
