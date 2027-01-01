@@ -64,11 +64,11 @@ lines: 633
 reason: the preview's held sentence at the two places the dialog says what is refunded.
 
 function: src/lib/booking-batch-modification-service.ts#modifyBookingBatch
-lines: 1746
+lines: 1741
 reason: the held amount this door carries from the shared settlement to its email, and the call that tells the officers after its commit.
 
 function: src/lib/booking-date-modification-service.ts#modifyBookingDates
-lines: 1103
+lines: 1099
 reason: the held amount this door carries to its email.
 
 function: src/lib/booking-guest-acceptance-reprice.ts#repriceBookingAfterGuestAcceptance
