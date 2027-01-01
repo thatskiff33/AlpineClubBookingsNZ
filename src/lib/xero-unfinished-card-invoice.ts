@@ -79,7 +79,7 @@ export function repairFailureFields(error: unknown, mayBeInXero: boolean): Retur
 
 const stoppedRetry = (failure: { lastErrorMessage: string }) => ` The last Retry stopped here: ${failure.lastErrorMessage}`;
 
-/** `unproven`: of the card payment's cents, and nothing shows the app sent it as that ({@link raiseUnprovenCardPaymentTask}). */
+/** `unproven`: of the card payment's cents, and nothing shows the app sent it as that ({@link closingOnRepairPayment}). */
 type RepairPayment = { paymentId: string; amountCents: number; reference?: string; unproven?: boolean; extraLinks?: LinkedInvoice["extraLinks"] };
 type LiveXeroPayment = XeroPayment & { paymentID: string };
 
@@ -146,19 +146,21 @@ export function confirmRepairPayment(localModel: string | null, repair: { invoic
   };
 }
 
-/** What a Retry that closed on such a payment says. */
+/** What a Retry that closed on an unproven payment says. */
 export const UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE =
-  "The invoice in Xero already holds a payment of this amount, so the app recorded no other and closed the operation. It could not prove that it is this card payment: a new review operation in Xero Operations asks someone to check.";
+  "The invoice in Xero already holds a payment of this amount, so the app recorded no other and closed the operation. It could not prove that it is this card payment: a review operation in Xero Operations asks someone to check.";
 
 /**
- * ALP-1312: asks finance to check the payment a Retry is about to close on, where
- * nothing shows it is the card payment. Raised before the row closes, so a row is
- * never closed on one with nobody told; a Retry that runs again raises no second.
+ * ALP-1312: before a Retry closes on a payment already in Xero, asks finance to
+ * check it where nothing shows it is the card payment, so no row closes on one
+ * with nobody told; a Retry that runs again raises no second task. Returns what
+ * the Retry says once closed.
  */
-export async function raiseUnprovenCardPaymentTask(localPaymentId: string, xeroInvoiceId: string, recorded: RepairPayment, createdByMemberId?: string): Promise<void> {
-  if (!recorded.unproven) return;
+export async function closingOnRepairPayment(localPaymentId: string, xeroInvoiceId: string, recorded: RepairPayment, createdByMemberId?: string): Promise<string> {
+  if (!recorded.unproven) return "The payment was already recorded in Xero; closed the operation without paying again.";
   const { bookingId } = await prisma.payment.findUniqueOrThrow({ where: { id: localPaymentId }, select: { bookingId: true } });
   await raisePrimaryInvoiceReviewTask({ kind: "UNPROVEN_CARD_PAYMENT", bookingId, xeroInvoiceId, gapCents: recorded.amountCents, figures: { xeroPaymentId: recorded.paymentId }, createdByMemberId });
+  return UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE;
 }
 
 /** The roles of the other writers that pay a primary invoice under a capture's own `Stripe <intent>` reference. */

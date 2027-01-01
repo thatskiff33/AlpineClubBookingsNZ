@@ -75,7 +75,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, confirmRepairPayment, findRepairPayment, raiseUnprovenCardPaymentTask, repairFailureFields, resumeUnfinishedCardInvoice, UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE } from "@/lib/xero-unfinished-card-invoice";
+import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, closingOnRepairPayment, confirmRepairPayment, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -1518,10 +1518,9 @@ export async function retryXeroSyncOperation(
           }
           const recorded = await findRepairPayment(operation, repair);
           if (recorded) {
-            await raiseUnprovenCardPaymentTask(operation.localId!, repair.invoiceId, recorded, createdByMemberId);
             const result = await close(
               { payment: { paymentID: recorded.paymentId, amount: recorded.amountCents / 100 } },
-              recorded.unproven ? UNPROVEN_CARD_PAYMENT_CLOSED_MESSAGE : "The payment was already recorded in Xero; closed the operation without paying again.",
+              await closingOnRepairPayment(operation.localId!, repair.invoiceId, recorded, createdByMemberId),
               "The payment is already recorded in Xero; retry once to close this operation.",
               recorded.extraLinks,
             );
@@ -1533,8 +1532,7 @@ export async function retryXeroSyncOperation(
           const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued ?? undefined);
           if (gapSkip) return close(gapSkip.paymentOutcome, gapSkip.message); // #4494: overlaps the credit-release sweep's share.
           const paymentId = await xero.createXeroPaymentForInvoice({
-            localModel: operation.localModel!,
-            localId: operation.localId!,
+            localModel: operation.localModel!, localId: operation.localId!,
             invoiceId: repair.invoiceId,
             amountCents: repair.amountCents,
             idempotencyKey: repair.idempotencyKey,

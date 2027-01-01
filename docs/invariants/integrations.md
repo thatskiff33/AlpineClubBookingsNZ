@@ -1589,32 +1589,29 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 ### INV-INT-058
 
 Xero requests end at a time limit. A write ended so may have landed, and Xero
-forgets its key in 6 minutes. The app never raises it again: either answer ends
+forgets its key in 6 minutes. Never raised again: either answer ends
 with one document.
 
 - **Unanswered is never a refusal.** The operation fails under
   `XERO_WRITE_UNANSWERED`. A read carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
-  unsent, and never speaks for the document. A payment's other refund notes and
-  a group's replacement invoice wait PENDING. The self-heal, Retry all and
-  booking repair never repeat it, nor a PARTIAL row whose later payment or
+  unsent, never speaking for the document. A payment's other refund notes and
+  a group's replacement invoice wait PENDING. Self-heal, Retry all and
+  booking repair never repeat it, nor a PARTIAL row whose payment or
   allocation went unanswered. A later run or officer settles it.
 - **Officers are told once** per money document (`INV-INT-042`).
-- **There: Resolve asks which.** A booking's invoice is named by number; its
-  Retry links it. An extra invoice takes its number or
+- **There: Resolve asks which.** A booking's invoice is named by number, one
+  the app made on its row; Retry links it. An extra invoice takes its number or
   "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
-  whose reference names another booking or membership fee; a group's invoice
-  (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
+  naming another booking or membership fee; a group's invoice
+  (void, then Retry); entrance fees, subscriptions, age-group credits (Retry
   looks first).
-- **An invoice the app made** is named on its row; a Retry links it.
 - **Finance's task commits with the link:** booking cancelled
   (`INV-PAY-194`), or unexplained money on it.
-- **An allocation sent again looks first,** and records one there.
-- **Card payments.** The credit-release sweep sends none again, nor a dead
-  worker's, and alerts daily.
-  A booking invoice's Retry looks first, by reference. One known by its amount
-  alone closes the row with a finance task; none is sent. A payment it sends is
-  linked only once read back, live at those cents.
+- **An allocation sent again looks first,** recording one there.
+- **Card payments.** The credit-release sweep repeats none, nor a dead
+  worker's, alerting daily. A booking invoice's Retry looks first, by reference; a match by amount alone
+  closes it, with a finance task. It links what it sends once read back live.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
 - **Limits.** A dropped connection, a 5xx or, elsewhere, a dead worker is not

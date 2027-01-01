@@ -37,7 +37,7 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest:
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: mocks.raiseTask }));
 
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
-import { confirmRepairPayment, findRepairPayment, raiseUnprovenCardPaymentTask, repairFailureFields } from "@/lib/xero-unfinished-card-invoice";
+import { confirmRepairPayment, findRepairPayment, closingOnRepairPayment, repairFailureFields } from "@/lib/xero-unfinished-card-invoice";
 
 const CENTS = 5_997;
 const repair = { invoiceId: "inv_1", linkRole: "INVOICE_PAYMENT", amountCents: CENTS, reference: "Club invoice payment pay_1", idempotencyKey: "payment:pay_1:invoice-payment:v1" };
@@ -119,7 +119,7 @@ describe("what a Retry closes on", () => {
     mocks.links.mockResolvedValue([link("xpay_bank")]);
     const found = await findRepairPayment(operation, repair);
     expect(found).toMatchObject({ paymentId: "xpay_ours", amountCents: CENTS, reference: "Stripe pi_card" });
-    await raiseUnprovenCardPaymentTask("pay_1", "inv_1", found!);
+    await closingOnRepairPayment("pay_1", "inv_1", found!);
     expect(mocks.raiseTask).not.toHaveBeenCalled();
   });
 
@@ -128,7 +128,7 @@ describe("what a Retry closes on", () => {
     mocks.links.mockResolvedValue([link("xpay_bank")]);
     const found = await findRepairPayment(operation, repair);
     expect(found).toEqual({ paymentId: "xpay_bank", amountCents: CENTS, unproven: true });
-    await raiseUnprovenCardPaymentTask("pay_1", "inv_1", found!, "officer");
+    await closingOnRepairPayment("pay_1", "inv_1", found!, "officer");
     expect(mocks.raiseTask).toHaveBeenCalledExactlyOnceWith({ kind: "UNPROVEN_CARD_PAYMENT", bookingId: "book_1", xeroInvoiceId: "inv_1", gapCents: CENTS, figures: { xeroPaymentId: "xpay_bank" }, createdByMemberId: "officer" });
   });
 
