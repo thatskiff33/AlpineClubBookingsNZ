@@ -3083,7 +3083,7 @@ describe("processQueuedXeroOutboxOperations", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           id: { not: "op_stale_copy" },
-          correlationKey: "payment:payment_1:refund-credit-note:5000:v2",
+          correlationKey: { in: ["payment:payment_1:refund-credit-note:5000:v2"] },
           manuallyResolvedAt: { gt: queuedAt },
         }),
       })

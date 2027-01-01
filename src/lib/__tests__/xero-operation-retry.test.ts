@@ -1258,6 +1258,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_9", 4500, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
     });
   });
@@ -1276,6 +1277,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_9", 4500, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
       memberCreditId: "credit_9",
     });
@@ -1776,6 +1778,7 @@ describe("retryXeroSyncOperation", () => {
 
     expect(mocks.createUnappliedXeroCreditNote).toHaveBeenCalledWith("pay_123", 2345, CLUB_FORMAT_TEST, {
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
       repairExistingLink: true,
     });
   });
@@ -2696,6 +2699,7 @@ describe("retryXeroSyncOperation", () => {
       refundAmountCents: 3750,
       bookingModificationId: "mod_account",
       createdByMemberId: "admin_1",
+      retryOfOperationId: "op_123",
     });
     expect(mocks.createXeroCreditNoteForModification).not.toHaveBeenCalled();
   });
@@ -4331,7 +4335,7 @@ describe("retryXeroSyncOperation", () => {
         expect.objectContaining({
           where: expect.objectContaining({
             id: { not: "op_123" },
-            correlationKey: "membership-charge:charge_1:invoice-and-email:v1",
+            correlationKey: { in: ["membership-charge:charge_1:invoice-and-email:v1"] },
             manuallyResolvedAt: { gt: queuedAt },
           }),
         }),

@@ -26,6 +26,7 @@ import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox
 import { xeroRefusedOperation } from "@/lib/xero-error-shape";
 import { readRefundNoteLinks, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { oldestFirst } from "@/lib/row-order";
 import { asRecord, readString } from "@/lib/xero-json";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
@@ -296,9 +297,9 @@ export async function readLateCaptureCardNotes(
       ...lateCaptureCardNoteRowsWhere(paymentId),
       requestPayload: { path: ["paymentIntentId"], equals: paymentIntentId },
     },
-    select: { id: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true, queueType: true },
+    select: { id: true, createdAt: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true, queueType: true },
   });
-  const rows = (found ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId);
+  const rows = (found ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId).sort(oldestFirst);
   const caps = rows.some((note) => note.xeroObjectId) ? askedCapOfVoidedNotes(await readRefundNoteLinks(paymentId, db)) : new Map<string, number>();
   const groupOf = refundNoteRetryGroups(rows);
   // A group holding any note with no cap - a live one, say - counts in full.

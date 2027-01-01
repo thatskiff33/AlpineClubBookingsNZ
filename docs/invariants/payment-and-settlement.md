@@ -1033,7 +1033,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 - **A late capture's card note counts once in what Xero holds** (#4051). An
   officer's retry runs a FAILED note again on a new row, which names its
-  original (`retryOfOperationId`) or shares its key; the two are one retry
+  original (`retryOfOperationId`), else shares its key; the two are one retry
   group (`refundNoteRetryGroups`). The card-note reader
   (`readLateCaptureCardNotesInXero`) and the payment's resolved coverage
   (`readResolvedRefundCreditNoteCoverage`), which the refund-note caps read,
@@ -5812,24 +5812,23 @@ Officers are told of automatic answers, can undo them (#5535).
 A booking cancelled before invoicing (ALP-1294):
 
 - **The cancel settled no captured money: no invoice**, a change fee included.
-  Asked before the contact is made and before the send, never of a row that
-  names its invoice.
+  Asked before the contact and the send, never of a row that names its invoice.
+  One maybe in Xero is looked for first (`INV-INT-058`).
 - **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
   money captured": a capture kept after the cancel has its own invoice. A group
-  organiser's cancel records none, so a joiner's captured payment counts.
+  organiser's records none, so a joiner's captured payment counts.
 - **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
   kept credit from the member's notes, raising only the missing amount
   (`INV-PAY-024`).
 - **Inbound sync moves no cancelled booking's credit**, alerting only on cuts or
   rises above the kept total. The daily check quiets once told.
-- **Otherwise it is raised, and never emailed.** Its card payment is the net
-  capture plus each refund a note of its own takes back out
+- **Otherwise it is raised, never emailed.** Its card payment is the net capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
   capture stay off.
 - **Link or Retry queues missing notes.** Refusals go to the treasurer.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
-  difference is billed. What is due is the treasurer's task, and so is card
-  money the invoice was too small to hold.
+  difference is billed. What is due is the treasurer's task, as is card
+  money the invoice cannot hold.
 - **A cancel after the link**: a shortfall (`INV-PAY-136`) with no invoice yet
   is not billed. Card money for it with no receipt is the treasurer's task.
 - **Limits:** an officer-named invoice keeps the net card figure (ALP-1375); a

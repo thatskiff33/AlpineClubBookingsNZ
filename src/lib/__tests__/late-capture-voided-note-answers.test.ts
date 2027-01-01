@@ -25,8 +25,8 @@ function store(links: Link[], rows: Row[]) {
     },
     xeroSyncOperation: {
       findMany: async () =>
-        rows.map(({ id, noteId, cents, status = "SUCCEEDED", retryOf, lastErrorCode = null }) => ({
-          id, status, lastErrorCode, xeroObjectId: noteId ?? null, manuallyResolvedAt: null, correlationKey: id,
+        rows.map(({ id, noteId, cents, status = "SUCCEEDED", retryOf, lastErrorCode = null }, index) => ({
+          id, createdAt: new Date(Date.UTC(2026, 5, 20, 0, index)), status, lastErrorCode, xeroObjectId: noteId ?? null, manuallyResolvedAt: null, correlationKey: id,
           queueType: retryOf ? null : "REFUND_CREDIT_NOTE",
           requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: cents, paymentIntentId: INTENT, refundMethod: "card", ...(retryOf ? { retryOfOperationId: retryOf } : {}) },
         })),
