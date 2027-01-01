@@ -224,9 +224,9 @@ the club will let them know. They asked for nothing, so it is not an appeal.
 Another refund can change while this one is on hold. If Stripe fails an older card
 refund, for example, that money is owed to the card again. The page then says how
 much is left, such as "Only $20.00 of the $70.00 on hold can be refunded now", and
-**Same refund** pays $20.00. If a refund made by hand in Stripe is still waiting to
-be matched, the page offers no payment until it is: answer it on
-[Stuck States](stuck-states.md) if it is listed there.
+**Same refund** pays $20.00. If an officer has still to say
+what a refund made by hand in Stripe paid, the page offers no payment until they
+have: answer that on [Stuck States](stuck-states.md) first.
 
 If the request names several credit notes, one answer covers them all. Where one
 is only paperwork and another is a real second refund, neither button is right:

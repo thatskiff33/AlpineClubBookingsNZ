@@ -17,7 +17,7 @@ const store = (answered: boolean | null, source = answered ? "officer" : "automa
       source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 20_000,
       recoveryOperations: [{ id: "op", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "booking_modification_refund_x", amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "card", amountCents: 5_000 }], paymentTransactionId: null, createdAt: raisedAt, succeededAt: null }],
       refunds: answered === null ? [] : [{ stripeRefundId: "re_hand", paymentTransactionId: "card", amountCents: 3_000, status: "succeeded", createdAt: refundMadeAt, stripeCreatedAt: refundMadeAt }],
-      dashboardRefundAnswers: answered === null ? [] : [{ stripeRefundId: "re_hand", answered, source, paymentRecoveryOperationId: null, sliceIndex: null }],
+      dashboardRefundAnswers: answered === null || source === "nobody asked" ? [] : [{ stripeRefundId: "re_hand", answered, source, paymentRecoveryOperationId: null, sliceIndex: null }],
     }),
   },
 }) as never;
@@ -34,6 +34,8 @@ it("MUTATION: waits for the answer to a hand-made Stripe refund only where it de
   await expect(refused(false, 2_000, 2_000)).resolves.toMatchObject({ waitsForStripe: true });
   await expect(refused(false, 7_000, 7_000)).resolves.toBeNull();
   await expect(refused(true, 2_000, 2_000)).resolves.toBeNull();
+  // Nobody has been asked about it, so there is no answer to wait for.
+  await expect(refuseHeldApproval(store(false, "nobody asked"), { paymentId: "pay-1", heldCents: 7_000, ceilingCents: 2_000, approvedCents: 2_000 })).resolves.toBeNull();
   // Made before the card refund was owed, it can't have paid it.
   await expect(refuseHeldApproval(store(false, "automatic", new Date("2026-06-19T00:00:00.000Z")), { paymentId: "pay-1", heldCents: 7_000, ceilingCents: 2_000, approvedCents: 2_000 })).resolves.toBeNull();
   // An officer who undid its match has said it did not pay that debt.

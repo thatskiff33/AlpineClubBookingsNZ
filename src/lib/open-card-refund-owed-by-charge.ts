@@ -91,20 +91,20 @@ export function owedBesideSetAsideRefundsByTransaction(payment: CardRefundOwedPa
 }
 
 /**
- * ALP-1230 (`INV-PAY-196`): what refunds nobody has answered for took off a charge that still owes one: counted there, made
- * since an open debt on the charge was raised, paying no slice by its mark or its amount, and with no answer recorded. Such
- * a refund, made by hand in Stripe, may have paid part of that debt, so the rest of it is not certain to be owed. By charge.
+ * ALP-1230 (`INV-PAY-196`): what hand-made Stripe refunds an officer has been asked about, and has not answered for, took
+ * off a charge that still owes one: counted there, made since an open debt on the charge was raised, and paying no slice by
+ * its mark or its amount. It may have paid part of that debt, so the rest is not certain to be owed. A question an Undo left
+ * is not one: that officer has said it did not pay. Nor is a refund nobody has been asked about. By charge.
  */
 export function unansweredRefundCentsByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
   const placedCents = new Map<string, number>();
   const { operations } = attributeRecordedRefunds(payment, ({ stripeRefundId }, _operation, _slice, cents) => placedCents.set(stripeRefundId, (placedCents.get(stripeRefundId) ?? 0) + cents));
   const owing = operations.filter(({ operation }) => isOpenCardRefundOperationStatus(operation.status) && holdsCardPlanCash(operation));
-  const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  const answered = new Set(payment.dashboardRefundAnswers.flatMap((answer) => (answer.answered ? [answer.stripeRefundId] : [])));
+  const asked = new Set(payment.dashboardRefundAnswers.flatMap((answer) => (answer.answered || answer.source === "undo" ? [] : [answer.stripeRefundId])));
   const unanswered = new Map<string, number>();
   for (const refund of payment.refunds) {
     const { paymentTransactionId: chargeId, stripeRefundId } = refund;
-    if (chargeId === null || !isCountedCardRefund(refund) || answered.has(stripeRefundId) || byMarkOnly.has(stripeRefundId)) continue;
+    if (chargeId === null || !isCountedCardRefund(refund) || !asked.has(stripeRefundId)) continue;
     if (!owing.some(({ operation, slices }) => operationWindowTakes(operation, refund) && slices.some((slice) => slice.paymentTransactionId === chargeId && unsentSliceCents(slice) > 0))) continue;
     const leftCents = Math.max(0, refund.amountCents - (placedCents.get(stripeRefundId) ?? 0));
     if (leftCents > 0) unanswered.set(chargeId, (unanswered.get(chargeId) ?? 0) + leftCents);

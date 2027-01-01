@@ -12,3 +12,6 @@
   list every refund the app has on record, and ask whether the member has had one, by bank transfer or in cash, that is not in the list. The member is told it is on hold while
   the club checks, and gets the answer by email. Where an officer already pays the refund by hand, the
   refund task says what to check first.
+
+  If another refund on the booking changes while one is on hold, for example because Stripe fails an older
+  card refund, the page says how much of the hold is left to refund and pays that amount.

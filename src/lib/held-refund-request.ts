@@ -64,7 +64,7 @@ export const heldRefundPayableCents = (heldCents: number, ceilingCents: number):
 
 /** Why less than the whole cannot be paid yet: the answer to that Stripe refund decides how much is left. */
 export const HELD_REFUND_WAITS_FOR_STRIPE =
-  "A refund made in Stripe on this booking has not been matched to the card refund it may have paid. Answer it in Stuck States if it is listed there, or wait for the app to match it. That decides how much of this can be refunded.";
+  "A refund made in Stripe on this booking may have paid part of a card refund the club still owes. Say what it paid in Stuck States first. That decides how much of this can be refunded.";
 
 /** Why either answer is refused once a later cancel or edit has added to the request. */
 export const heldRefundAmountMovedMessage = (amount: string): string =>
