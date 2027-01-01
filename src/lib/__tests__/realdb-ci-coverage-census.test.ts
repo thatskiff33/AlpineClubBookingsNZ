@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest";
 import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
 import {
   QUARANTINE_FILE,
+  UNMEASURED_FILE_SECONDS,
   dealRealdbShards,
   readQuarantine,
   realdbFilesForShard,
   realdbFilesToRun,
 } from "../../../scripts/ci/realdb-files.mjs";
-import { REALDB_FILE_SECONDS, REALDB_OTHER_FILE_SECONDS } from "../../../scripts/ci/realdb-file-seconds.mjs";
+import { REALDB_FILE_SECONDS } from "../../../scripts/ci/realdb-file-seconds.mjs";
 import { jobBlock, stepBlock, VERIFY_GATE } from "./helpers/ci-workflow";
 import { importedTestFiles } from "./helpers/imported-test-files";
 import { ONE_COMMIT_CHECKOUT, oneCommitCheckoutProblems } from "./helpers/one-commit-checkout";
@@ -110,23 +111,23 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(misplacedFiles([a, b, c], { ...placed, quarantine: [c, gone] })).toEqual(["gone: not on disk, quarantine"]);
   });
 
-  it("measures only files a shard runs, and spreads the slow ones evenly (ALP-1321)", () => {
-    // MUTATION: a misspelt or deleted file's entry in REALDB_FILE_SECONDS is named by the first
-    // check, an entry of 5 seconds by the second; `card-refund-earlier-key` at 2220 fails the third.
-    const listed = new Set(realdbFilesToRun());
+  it("has a time for every file a shard runs and for no other, and deals the shards level (ALP-1321, ALP-1461)", () => {
+    // MUTATION: a new file, or one whose entry is removed, is named by the first check; a misspelt
+    // or deleted file's entry by the second; `card-refund-earlier-key` at 2220 fails the third.
+    const listed = realdbFilesToRun();
     expect(
-      Object.keys(REALDB_FILE_SECONDS).filter((file) => !listed.has(file)),
+      listed.filter((file) => !(REALDB_FILE_SECONDS[file] > 0)),
+      "No time in scripts/ci/realdb-file-seconds.mjs for these files, so a shard could fill up unseen: run each on its own against a throwaway database (docs/TESTING.md) and add the seconds Vitest prints for it",
+    ).toEqual([]);
+    expect(
+      Object.keys(REALDB_FILE_SECONDS).filter((file) => !listed.includes(file)),
       "scripts/ci/realdb-file-seconds.mjs times a file no shard runs: rename or drop its entry",
     ).toEqual([]);
-    expect(
-      Object.entries(REALDB_FILE_SECONDS).filter(([, s]) => !(s > REALDB_OTHER_FILE_SECONDS)),
-      `An entry no slower than the ${REALDB_OTHER_FILE_SECONDS} seconds every other file counts as: drop it`,
-    ).toEqual([]);
-    const totals = dealRealdbShards([...listed], SHARD_COUNT).map(({ seconds }) => seconds);
+    const totals = dealRealdbShards(listed, SHARD_COUNT).map(({ seconds }) => seconds);
     expect(
       Math.max(...totals) - Math.min(...totals),
-      `Expected seconds per shard: ${totals.join(", ")}. The small files no longer even the shards out: one file is slower than a whole shard's share, so make it faster or split it.`,
-    ).toBeLessThanOrEqual(REALDB_OTHER_FILE_SECONDS);
+      `Expected seconds per shard: ${totals.join(", ")}. The other files no longer even the shards out: one file is slower than a whole shard's share, so make it faster or split it.`,
+    ).toBeLessThanOrEqual(UNMEASURED_FILE_SECONDS);
   }, CENSUS_TIMEOUT_MS);
 
   it("never runs a realdb suite by importing it into another file (#5679)", () => {
@@ -155,15 +156,15 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(job).toContain("pnpm exec prisma migrate deploy");
     // As one job: 9m02s in PR CI (#4476), 16-18m on main by 8 Nov 2026, 32-35m
     // by 25 Nov, and a 36.5-minute test step on 2 Dec 2026. #5670 split it
-    // into four shards of roughly a quarter each; 25 leaves about twice a
-    // shard's expected time, and stays under the test shards' 45, so the
-    // shard gate's wait is unchanged.
+    // into shards (five since ALP-1461); 25 leaves room over a shard's expected
+    // time for a slow runner, and stays under the test shards' 45, so the shard
+    // gate's wait is unchanged.
     expect(job).toMatch(/\n {4}timeout-minutes: 25\n/);
   });
 
   it("is a matrix of shards, each with its own database, whose count is held to one number (#5670)", () => {
     expect(LABEL, `the ${JOB} job's name is "<label> (${SHARD}/<count>)"`).toBe("Real-PostgreSQL suites");
-    expect(SHARD_COUNT).toBe(4);
+    expect(SHARD_COUNT).toBe(5);
     expect(parsedJob.strategy?.["fail-fast"]).toBe("false");
     expect(parsedJob.strategy?.matrix?.shard?.map(Number)).toEqual(
       Array.from({ length: SHARD_COUNT }, (_, i) => i + 1),
@@ -244,8 +245,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
 
   it("gates the merge only through verify's same-attempt poll, never `needs:` (#4907)", () => {
     // Owner decision, 11 Nov 2026 (option B): `verify` polls every shard of
-    // this job by its display name (#5670: `--matrix <label>`, each of
-    // `--count` shards) and fails on anything but success. A `needs:` edge
+    // this job by its display name (#5670: `--matrix <label>/<count>`) and fails on anything but success. A `needs:` edge
     // would let a skip here pass a required check, and a job-level `if:` or
     // `needs:` on this job could skip it; the poll is the one sanctioned
     // reference. `require-test-shards.test.mjs` proves the poll's behaviour.
@@ -258,9 +258,8 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
       .split("\n")
       .filter((line) => line.includes(VERIFY_GATE));
     expect(poll, "verify has exactly one gate poll").toHaveLength(1);
-    // The poll's shard count matching the matrix's is pinned, with the gate's
-    // behaviour, in `require-test-shards.test.mjs`.
-    expect(poll[0]).toContain(`--matrix "${LABEL}"`);
+    // The gate's behaviour is pinned in `require-test-shards.test.mjs`.
+    expect(poll[0]).toContain(`--matrix "${LABEL}/${SHARD_COUNT}"`);
 
     for (const file of readdirSync(workflowDir).filter((f) => /\.ya?ml$/.test(f))) {
       const text = readFileSync(join(workflowDir, file), "utf8");
