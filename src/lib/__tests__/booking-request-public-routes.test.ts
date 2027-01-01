@@ -123,6 +123,9 @@ vi.mock("@/lib/prisma", () => ({
         updatedAt: new Date("2026-01-01T00:00:00.000Z"),
       }),
     },
+    // No saved row is the built-in choice, "Officer approval" (`INV-HOST-054`).
+    adultMemberHostingPolicy: { findMany: vi.fn().mockResolvedValue([]) },
+    lodge: { findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }) },
   },
 }));
 const mockApplyRateLimit = vi.fn();
@@ -148,6 +151,7 @@ import {
   calculateIndicativeNonMemberPriceCents,
   BookingRequestError,
 } from "@/lib/booking-request";
+import { prisma } from "@/lib/prisma";
 import { PaymentLinkError } from "@/lib/payment-link";
 import { getPaymentLinkContext } from "@/lib/payment-link-context";
 import { reissuePaymentLinkForToken } from "@/lib/payment-link-reissue";
@@ -570,14 +574,14 @@ describe("POST /api/booking-requests/quote", () => {
     expect(mockedGetSettings).not.toHaveBeenCalled();
   });
 
-  it("returns no price when pricing visibility is off, without parsing the body", async () => {
+  it("returns no price when pricing visibility is off", async () => {
     mockedGetSettings.mockResolvedValue({ showPricingToNonMembers: false, quoteResponseTtlDays: 14, quoteReminderLeadDays: 3, attendeeConfirmationLeadDays: 14, attendeeConfirmationReminderDays: 3 });
 
     const res = await quoteRequest({ checkIn: "2026-08-01", checkOut: "2026-08-03", guests: [VALID_GUEST] });
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ showPricing: false, indicativePriceCents: null });
+    expect(body).toEqual({ showPricing: false, indicativePriceCents: null, uncoveredNights: [] });
     expect(mockedCalculateIndicative).not.toHaveBeenCalled();
   });
 
@@ -589,7 +593,25 @@ describe("POST /api/booking-requests/quote", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ showPricing: true, indicativePriceCents: 24000 });
+    expect(body).toEqual({ showPricing: true, indicativePriceCents: 24000, uncoveredNights: [] });
+  });
+
+  // `INV-HOST-061`
+  it.each([true, false])("answers the nights a child has no adult, as dates only, with prices shown: %s", async (showPricingToNonMembers) => {
+    mockedGetSettings.mockResolvedValue({ showPricingToNonMembers, quoteResponseTtlDays: 14, quoteReminderLeadDays: 3, attendeeConfirmationLeadDays: 14, attendeeConfirmationReminderDays: 3 });
+    mockedCalculateIndicative.mockResolvedValue(24000);
+    const kid = { firstName: "Mia", lastName: "Reid", ageTier: "CHILD" };
+    const stay = { checkIn: "2026-08-01", checkOut: "2026-08-03" };
+
+    const alone = await (await quoteRequest({ ...stay, guests: [kid] })).json();
+    expect(alone).toMatchObject({ showPricing: showPricingToNonMembers, uncoveredNights: ["2026-08-01", "2026-08-02"] });
+    expect(JSON.stringify(alone)).not.toMatch(/Mia|Reid/);
+    expect(await (await quoteRequest({ ...stay, guests: [VALID_GUEST, kid] })).json()).toMatchObject({ uncoveredNights: [] });
+
+    vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockResolvedValueOnce([
+      { id: "club", scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", capacityMode: "NO_HOLD", version: 1, supervisionMode: "DISABLED" },
+    ] as never);
+    expect(await (await quoteRequest({ ...stay, guests: [kid] })).json()).toMatchObject({ uncoveredNights: [] });
   });
 
   it("rejects check-out on or before check-in when pricing is on", async () => {
@@ -621,7 +643,7 @@ describe("POST /api/booking-requests/quote", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ showPricing: true, indicativePriceCents: 18000 });
+    expect(body).toEqual({ showPricing: true, indicativePriceCents: 18000, uncoveredNights: [] });
     expect(mockedCalculateIndicative).toHaveBeenCalledWith(
       expect.objectContaining({ lodgeId: "lodge-2" })
     );

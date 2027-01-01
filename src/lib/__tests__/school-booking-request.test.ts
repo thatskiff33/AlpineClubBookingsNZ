@@ -315,6 +315,7 @@ import { calculateBookingPrice } from "@/lib/policies/pricing";
 import { generateHutLeaderPin, hashHutLeaderPin } from "@/lib/lodge-pin-session";
 import logger from "@/lib/logger";
 
+import { readsWrittenBooking } from "./support/written-booking-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   fenceMemberFindMany,
@@ -843,6 +844,53 @@ describe("approveSchoolBookingRequest", () => {
     vi.mocked(prisma.bookingRequest.update).mockResolvedValue({} as never);
     // Default to no member-night conflict; individual tests override to reject.
     mockedAssertNoConflicts.mockResolvedValue(undefined);
+    vi.mocked(prisma.booking.findUniqueOrThrow).mockImplementation(readsWrittenBooking(vi.mocked(prisma.booking.create)) as never);
+  });
+
+  /**
+   * `INV-HOST-061`. Submitting and correcting both need a teacher, so only a damaged or
+   * hand-edited request gets here with no adult on its guest list.
+   */
+  describe("a stored party with no adult (ALP-1436)", () => {
+    const KIDS_ONLY = [{ firstName: "School Child", lastName: "1", ageTier: "CHILD" }];
+    const NIGHTS = ["2026-08-01", "2026-08-02"];
+    const approve = () => approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" });
+    const reviewWrites = () =>
+      vi.mocked(prisma.booking.updateMany).mock.calls.filter(([{ data }]) => "adminReviewStatus" in data).map(([{ data }]) => data);
+
+    it("goes through, opens the review with a reason the site writes, and answers the nights", async () => {
+      mockedFindUnique.mockResolvedValue(schoolRequest({ guests: KIDS_ONLY }) as never);
+      await expect(approve()).resolves.toMatchObject({ type: "approved", bookingId: "booking-1", adultSupervisionReviewNights: NIGHTS });
+      expect(reviewWrites()).toEqual([
+        expect.objectContaining({
+          requiresAdminReview: true,
+          adminReviewStatus: "PENDING",
+          memberReviewJustification: expect.stringMatching(/^Automatic: this school request was approved with no adult/),
+        }),
+      ]);
+      // Nothing parks it: it is confirmed and invoiced as any other.
+      expect(vi.mocked(prisma.booking.create).mock.calls[0]![0].data).toMatchObject({ status: BookingStatus.CONFIRMED });
+      expect(reviewWrites()[0]).not.toHaveProperty("status");
+      expect(prisma.payment.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, object, boolean]>([
+      ["a teacher is staying", {}, false],
+      ["the lodge allows it", { guests: KIDS_ONLY }, true],
+    ])("opens nothing when %s", async (_what, over, allowed) => {
+      mockedFindUnique.mockResolvedValue(schoolRequest(over) as never);
+      if (allowed) {
+        vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockResolvedValue([
+          { id: "club", scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", capacityMode: "NO_HOLD", version: 1, supervisionMode: "DISABLED" },
+        ] as never);
+      }
+      try {
+        await expect(approve()).resolves.toMatchObject({ type: "approved", adultSupervisionReviewNights: [] });
+      } finally {
+        vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockResolvedValue([]);
+      }
+      expect(reviewWrites()).toEqual([]);
+    });
   });
 
   it("refuses school conversion while an accepted adult still has no name", async () => {

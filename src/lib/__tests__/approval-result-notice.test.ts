@@ -26,6 +26,7 @@ const school = (over: Partial<Answer<"SCHOOL">> = {}): Answer<"SCHOOL"> => ({
   teacherCount: 1,
   teacherHutLeaderAssignmentsCreated: true,
   alreadyConverted: false,
+  adultSupervisionReviewNights: [],
   exclusiveHoldConflicts: [],
   ...over,
 });
@@ -110,6 +111,16 @@ describe("approvalResultNotice (ALP-1143)", () => {
       expect(notice(answer).tone).toBe("warning");
       expect(notice(answer).message).toContain("could not be checked. Open the booking to see any that overlap.");
     }
+  });
+
+  it("warns which nights a school child has no adult, and where an officer decides them (INV-HOST-061)", () => {
+    const words = "A child has no adult on 1 Aug 2026 and 2 Aug 2026. An officer must decide this in Approvals before check-in.";
+    const nights = { adultSupervisionReviewNights: ["2026-08-01", "2026-08-02"] };
+    expect(notice(school(nights))).toEqual({
+      tone: "warning",
+      message: `School booking confirmed. ${words} Teacher hut-leader assignments were created. Check invoice progress and email delivery.`,
+    });
+    expect(notice(school({ ...nights, exclusiveHoldConflicts: OVERLAPS })).message).toContain(`held for this group. ${words} ${OVERLAP_WORDS}`);
   });
 
   it("says only that a school booking was already confirmed when the approval is a repeat", () => {

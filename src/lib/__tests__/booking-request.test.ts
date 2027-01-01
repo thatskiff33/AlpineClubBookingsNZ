@@ -51,6 +51,7 @@ vi.mock("@/lib/prisma", () => ({
     booking: {
       create: vi.fn(),
       findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(),
       updateMany: vi.fn(),
@@ -106,6 +107,7 @@ vi.mock("@/lib/email", () => ({
 
 vi.mock("@/lib/audit", () => ({
   logAudit: vi.fn(),
+  createAuditLog: vi.fn(),
 }));
 
 // #2576 §9 widened this module's import graph: the path under test now reaches the
@@ -197,7 +199,7 @@ import {
   sendBookingRequestDeclinedEmail,
   sendAdminOwnerSubstitutionAlert,
 } from "@/lib/email";
-import { logAudit } from "@/lib/audit";
+import { createAuditLog, logAudit } from "@/lib/audit";
 import { cancelBooking } from "@/lib/booking-cancel";
 import {
   acquireLodgeCapacityLock,
@@ -229,6 +231,8 @@ import {
 import { resolveRequestBookingHoldUntil } from "@/lib/booking-request-hold";
 import logger from "@/lib/logger";
 import { loadMemberGuestAddPolicy } from "@/lib/member-guest-add-policy";
+import type { SupervisionAnswer } from "@/lib/adult-supervision-answer";
+import { readsWrittenBooking } from "./support/written-booking-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   fenceMemberFindMany,
@@ -1647,6 +1651,7 @@ describe("approveBookingRequest", () => {
     vi.mocked(prisma.lodge.findFirst).mockResolvedValue({ id: "lodge-1" } as never);
     // Default to no member-night conflict; individual tests override to reject.
     mockedAssertNoConflicts.mockResolvedValue(undefined);
+    vi.mocked(prisma.booking.findUniqueOrThrow).mockImplementation(readsWrittenBooking(vi.mocked(prisma.booking.create)) as never);
   });
 
   it("throws 404 when the request does not exist", async () => {
@@ -2082,6 +2087,131 @@ describe("approveBookingRequest", () => {
     ).resolves.toMatchObject({ type: "approved", bookingId: "booking-1" });
     const bookingRowLocks = vi.mocked(prisma.$executeRaw).mock.calls.filter(([strings]) => isHeldBookingRowLock(strings));
     expect(bookingRowLocks).toEqual([]);
+  });
+
+  /**
+   * `INV-HOST-061`. The rule, the comparison and what the review records are the real
+   * ones. That a question keeps nothing is shown on PostgreSQL; here, that the approval
+   * stops before any payment or link is written.
+   */
+  describe("a child's night with no adult (ALP-1436)", () => {
+    const KID = { firstName: "Mia", lastName: "Reid", ageTier: "CHILD" };
+    const DAD = { firstName: "Tom", lastName: "Reid", ageTier: "ADULT" };
+    const NIGHTS = ["2026-08-01", "2026-08-02"];
+    const SHOWN = [{ name: "Mia Reid", nights: NIGHTS }];
+    const FINE = "Their aunt has the next bunk room.";
+
+    function arrangeFresh(guests: object[] = [KID]) {
+      vi.mocked(prisma.booking.updateMany).mockResolvedValue({ count: 1 } as never);
+      mockedFindUnique.mockResolvedValue(baseRequest({ status: BookingRequestStatus.PRICED, priceCents: 12000, guests }) as never);
+      mockedUpdateMany.mockResolvedValue({ count: 1 } as never);
+      mockedCheckCapacity.mockResolvedValue({ available: true, minAvailable: 5, nightDetails: [] } as never);
+      vi.mocked(prisma.member.create).mockResolvedValue({ id: "member-1" } as never);
+      vi.mocked(prisma.booking.create).mockResolvedValue({ id: "booking-1" } as never);
+      vi.mocked(prisma.payment.create).mockResolvedValue({} as never);
+      vi.mocked(prisma.paymentLink.create).mockResolvedValue({} as never);
+      vi.mocked(prisma.bookingRequest.update).mockResolvedValue({} as never);
+    }
+    const approve = (supervision?: SupervisionAnswer) =>
+      approveBookingRequest({ requestId: "req-1", adminMemberId: "admin-1", supervision });
+    const reviewWrites = () =>
+      vi.mocked(prisma.booking.updateMany).mock.calls.filter(([{ data }]) => "adminReviewStatus" in data).map(([{ data }]) => data);
+    const nothingAfterTheQuestion = () => {
+      expect(reviewWrites()).toEqual([]);
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(prisma.paymentLink.create).not.toHaveBeenCalled();
+      expect(mockedSendApproved).not.toHaveBeenCalled();
+      expect(mockedLogAudit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    };
+
+    it("asks the officer which child and which nights, before any payment or link", async () => {
+      arrangeFresh();
+      await expect(approve()).rejects.toMatchObject({
+        status: 409,
+        question: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", adultSupervision: { nights: NIGHTS, children: SHOWN } },
+      });
+      nothingAfterTheQuestion();
+    });
+
+    it("goes on with a reason for those nights, and records it as the officer's approval", async () => {
+      arrangeFresh();
+      await expect(approve({ adultSupervisionReason: FINE, adultSupervisionShown: SHOWN })).resolves.toMatchObject({ type: "approved", priceCents: 12000 });
+      expect(reviewWrites()).toEqual([
+        expect.objectContaining({ requiresAdminReview: true, adminReviewStatus: "APPROVED", adminReviewNotes: FINE, adminReviewedById: "admin-1" }),
+      ]);
+      expect(createAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "booking.review.approve", memberId: "admin-1", targetId: "booking-1", details: FINE, metadata: { decision: "APPROVED", decidedNights: NIGHTS } }),
+        prisma,
+      );
+      expect(prisma.payment.create).toHaveBeenCalledTimes(1);
+      expect(prisma.paymentLink.create).toHaveBeenCalledTimes(1);
+      expect(mockedSendApproved).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, SupervisionAnswer]>([
+      ["other nights", { adultSupervisionReason: FINE, adultSupervisionShown: [{ name: "Mia Reid", nights: [NIGHTS[0]!] }] }],
+      ["another child", { adultSupervisionReason: FINE, adultSupervisionShown: [{ name: "Ben Reid", nights: NIGHTS }] }],
+      ["no nights at all", { adultSupervisionReason: FINE }],
+    ])("asks again when the reason was given for %s", async (_what, answer) => {
+      arrangeFresh();
+      await expect(approve(answer)).rejects.toMatchObject({ status: 409, question: { error: expect.stringContaining("have changed") } });
+      nothingAfterTheQuestion();
+    });
+
+    it("judges the party a held booking ends up with", async () => {
+      mockedFindUnique.mockResolvedValue(
+        baseRequest({ status: BookingRequestStatus.PRICED, priceCents: 12000, guests: [KID], heldBookingId: "held-1", lodgeId: "lodge-1" }) as never,
+      );
+      mockedUpdateMany.mockResolvedValue({ count: 1 } as never);
+      mockedCheckCapacity.mockResolvedValue({ available: true, minAvailable: 5, nightDetails: [] } as never);
+      mockedBookingFindUnique
+        .mockResolvedValueOnce({ lodgeId: "lodge-1" } as never)
+        .mockResolvedValueOnce({ id: "held-1", lodgeId: "lodge-1", memberId: "held-member", status: BookingStatus.AWAITING_REVIEW } as never);
+      vi.mocked(prisma.member.findUnique).mockResolvedValue({ id: "held-member", canLogin: false, role: "NON_MEMBER", archivedAt: null, active: true } as never);
+      vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([{ id: "g1" }] as never);
+      vi.mocked(prisma.bookingGuest.update).mockResolvedValue({} as never);
+      vi.mocked(prisma.booking.updateMany).mockResolvedValue({ count: 1 } as never);
+      vi.mocked(prisma.booking.findUniqueOrThrow).mockImplementation(readsWrittenBooking(vi.mocked(prisma.booking.create), [
+        { ...KID, id: "g1", consentStatus: null, stayStart: null, stayEnd: null, nights: NIGHTS.map((night) => ({ stayDate: new Date(`${night}T00:00:00.000Z`) })) },
+      ]) as never);
+
+      await expect(approve()).rejects.toMatchObject({ status: 409, question: { adultSupervision: { children: SHOWN } } });
+      nothingAfterTheQuestion();
+      // Judged once the held booking has its new guests, never before.
+      expect(vi.mocked(prisma.bookingGuest.update).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(prisma.booking.findUniqueOrThrow).mock.invocationCallOrder[0]!,
+      );
+    });
+
+    it.each<[string, object[], boolean]>([
+      ["an adult is staying too", [DAD, KID], false],
+      ["the lodge allows it", [KID], true],
+    ])("asks nothing, and ignores a reason, when %s", async (_what, guests, allowed) => {
+      arrangeFresh(guests);
+      if (allowed) {
+        vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockResolvedValue([
+          { id: "club", scopeKey: "club-wide", lodgeId: null, mode: "DISABLED", capacityMode: "NO_HOLD", version: 1, supervisionMode: "DISABLED" },
+        ] as never);
+      }
+      try {
+        await expect(approve({ adultSupervisionReason: FINE, adultSupervisionShown: SHOWN })).resolves.toMatchObject({ type: "approved" });
+      } finally {
+        vi.mocked(prisma.adultMemberHostingPolicy.findMany).mockResolvedValue([]);
+      }
+      expect(reviewWrites()).toEqual([]);
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("never judges a request that is already a booking", async () => {
+      arrangeFresh();
+      mockedFindUnique.mockResolvedValue(
+        baseRequest({ status: BookingRequestStatus.PRICED, priceCents: 12000, guests: [KID], convertedBookingId: "booking-1", convertedMemberId: "member-1" }) as never,
+      );
+      await expect(approve()).resolves.toMatchObject({ type: "approved", bookingId: "booking-1" });
+      expect(prisma.booking.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(reviewWrites()).toEqual([]);
+    });
   });
 
   describe("held branch re-checks capacity for the new guest list (#3817 review)", () => {
