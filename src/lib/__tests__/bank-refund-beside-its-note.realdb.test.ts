@@ -247,7 +247,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     expect((await readOpenCardRefundDebt(prisma, paymentId)).cardRefundOwedCents).toBe(11_000);
   });
 
-  it.each([2_000, 0])("MUTATION: $50 owed by card again leaves %i cents payable by bank", async (left) => {
+  it.each([2_000, 0])("MUTATION: 5,000 cents owed by card again leave %i cents payable by bank", async (left) => {
     const { paymentId } = b;
     await prisma.paymentTransaction.update({ where: { id: `${b.id}-txn` }, data: { amountCents: 20_000 } });
     const card = await prisma.paymentTransaction.create({ data: { paymentId, kind: "ADDITIONAL", source: "STRIPE", status: "PARTIALLY_REFUNDED", stripePaymentIntentId: `pi_${b.id}`, amountCents: 20_000, refundedAmountCents: 7_000 } });

@@ -5400,7 +5400,6 @@ Officers are told of automatic answers, can undo them (#5535).
 - `refund-answer:<id>` journals it through the slice's reservation; Undo
   reverses both once.
 - Both lock the Payment row; an officer's, `lock(1)` first.
-- A webhook that could not record either fails at its end, so Stripe re-sends it.
 - Pinned by `card-refund-dashboard-answer.test.ts` and siblings.
 
 ## INV-PAY-177

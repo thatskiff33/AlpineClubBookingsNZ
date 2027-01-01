@@ -15,6 +15,7 @@ import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundEdit
 import { resolveBookingNarrative, type NarrativeEvent } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bookingCancelledTemplate } from "@/lib/email-templates/booking";
+import { heldRefundApproved } from "@/lib/held-refund-request";
 import { heldRefundSummary, latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -90,6 +91,11 @@ describe("the booking page", () => {
     expect(heldRefundEditNote("$70.25", "the member")).toContain("The club will let the member know.");
     expect(heldRefundSentence("$200.00", "the member")).toBe("$200.00 is on hold while the club checks whether it has already been refunded to the member. The club will let the member know.");
   });
+});
+
+it("MUTATION: approved at $0 it is closed, never a refund on its way; any other approved amount is paid", () => {
+  expect(heldRefundApproved(0)).toEqual({ title: "Held refund closed", detail: expect.stringContaining("None of it is paid from here") });
+  for (const cents of [2_000, null]) expect(heldRefundApproved(cents)).toEqual({ title: "Held refund approved", detail: expect.stringContaining("refunds it by bank transfer") });
 });
 
 it("MUTATION: is never read as the member's latest appeal", () => {

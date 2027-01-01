@@ -11615,7 +11615,13 @@ against the matrix. No advisory key is added, and no order changes
   payment under the `Payment` row it already holds, before its fold
   (`countNotesBeforeCancel`), which can also lower it where a refund listed since
   has put a counted note in doubt, so those cents end on the rows and no appeal can be
-  approved for them. A group cancel does not. A dismissal decides a live
+  approved for them. A group cancel does not. The Stripe refund webhook records a
+  refund made by hand in one transaction and asks what it was for in the next.
+  Where the second fails, the delivery fails once the refund's note and alerts
+  are done, so Stripe sends the event again and the question is asked
+  (`handleChargeRefunded`). Limit: a cancel that lands between the two sets the
+  whole card debt aside, as nothing yet says the refund may have paid part of it.
+  A dismissal decides a live
   booking's total again in its own transaction, under its `lock(1)` and the
   `Payment` row (`countNotesOfDismissedHandBack`), and a reopen does after its
   claim and before its audit row, under its `lock(1)`, booking row where it takes

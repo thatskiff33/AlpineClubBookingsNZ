@@ -16,7 +16,7 @@ lines: 1050
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 file: src/app/api/admin/refund-requests/[id]/route.ts
-lines: 734
+lines: 735
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 file: src/app/api/bookings/[id]/guests/[guestId]/route.ts
@@ -52,7 +52,7 @@ lines: 852
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 function: src/app/api/admin/refund-requests/[id]/route.ts#PUT
-lines: 666
+lines: 667
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
@@ -102,3 +102,7 @@ reason: the one line that shows that list beside the task's reason.
 file: src/lib/payment-transactions.ts
 lines: 1979
 reason: one call and its comment. The recount has to run where the failure of a card refund has just been put on record, inside this transaction and under its Payment row.
+
+file: src/lib/stripe-webhook-service.ts
+lines: 1672
+reason: the refund handler keeps the failure of its own question and throws it once the note and the alerts are done. Both ends are in that one handler.

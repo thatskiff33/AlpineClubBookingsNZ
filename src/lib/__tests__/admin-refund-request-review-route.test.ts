@@ -649,6 +649,16 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
         expect(heldMocks.emailHeldRefundAnswer).toHaveBeenCalledWith(expect.objectContaining({ cents: 2000, answer: "still_owed" }), expect.anything());
       });
 
+      it("MUTATION: a member's own appeal is still never approved at $0", async () => {
+        mocks.refundRequestFindUnique.mockResolvedValue(approvedRefundRequest());
+        const appeal = await PUT(
+          new NextRequest("http://localhost/api/admin/refund-requests/refund_request_1", { method: "PUT", headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify({ status: "APPROVED", approvedAmountCents: 0 }) }),
+          { params: Promise.resolve({ id: "refund_request_1" }) },
+        );
+        expect(appeal.status).toBe(400);
+        expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
+      });
+
       it("MUTATION: closes at $0 as the same refund where nothing is left of it: no task, and the member is told none is paid", async () => {
         // $0 is not the amount while any of it can still be paid, and no answer without an amount is taken.
         expect((await answer({ status: "APPROVED", approvedAmountCents: 0 })).status).toBe(409);
