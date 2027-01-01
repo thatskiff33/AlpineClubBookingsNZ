@@ -11,8 +11,10 @@ import {
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
+  XERO_CARD_PAYMENT_GONE_CODE,
   XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
+import { CARD_PAYMENT_NOT_CHECKED_MESSAGE } from "@/lib/xero-card-payment-not-confirmed";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
 import { BOOKING_INVOICE_OWN_WORDS, KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
@@ -80,6 +82,8 @@ export type XeroFailureKind =
   | "REVERSAL_NOT_RECORDED"
   | "INVOICE_STOPPED"
   | "INVOICE_WORTH_GAP"
+  | "CARD_PAYMENT_GONE"
+  | "CARD_PAYMENT_NOT_CHECKED"
   | "SECOND_LIVE_INVOICE"
   | "VOIDED_BILL_PART_COVERED"
   | "PERIOD_LOCKED"
@@ -456,12 +460,22 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         known(
           "INVOICE_WORTH_GAP",
           code === PRIMARY_INVOICE_REVIEW_CODES.UNMATCHED_CASH ? "A payment on this booking's first Xero invoice needs checking."
+          : code === PRIMARY_INVOICE_REVIEW_CODES.UNPROVEN_CARD_PAYMENT ? "A payment the app took as this booking's card payment needs checking."
           : code === PRIMARY_INVOICE_REVIEW_CODES.REFUND_NOTE_REFUSED ? "A refund of this cancelled booking has no credit note in Xero."
           : code === PRIMARY_INVOICE_REVIEW_CODES.CARD_MONEY_LEFT_OFF ? "Some of this cancelled booking's card money is not on its first Xero invoice." : `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
           ownMessage(message),
           FOLLOW_OWN_MESSAGE,
         ),
       );
+    }
+    // ALP-1312: likewise, and the row can be retried. The payment's own row can outlast the invoice's.
+    const ifInvoiceClosed = input.entityType === "PAYMENT" ? " If that operation has closed, use “Resolve (fixed in Xero)” on this one." : "";
+    if (code === XERO_CARD_PAYMENT_GONE_CODE) {
+      return done(known("CARD_PAYMENT_GONE", "Xero answered with a card payment that is no longer on the invoice.", ownMessage(message), `Wait ten minutes, then press Retry in background on the invoice's own operation.${ifInvoiceClosed}`));
+    }
+    // Not through `done`: its steps for an unanswered write send the officer to Xero before a Retry, which looks there itself.
+    if (message.includes(CARD_PAYMENT_NOT_CHECKED_MESSAGE)) {
+      return { ...known("CARD_PAYMENT_NOT_CHECKED", "Xero accepted the card payment, but the app could not check it is on the invoice.", ownMessage(message), `Press Retry in background on the invoice's own operation. Do not record the payment in Xero by hand first.${ifInvoiceClosed}`), technicalDetail };
     }
     // ALP-1343: likewise.
     if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {
