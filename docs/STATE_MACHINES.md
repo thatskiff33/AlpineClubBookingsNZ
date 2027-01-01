@@ -1482,8 +1482,10 @@ that the move fulfils (date-only request whose named dates equal the applied
 values).
 
 **Persisted capacity override (#1771).** Every over-capacity admission stamps
-`Booking.capacityOverriddenAt` + `capacityOverriddenByMemberId` (immutable, set
-only when the override fires, never cleared on cancel). The payment-time and
+`Booking.capacityOverriddenAt` + `capacityOverriddenByMemberId`. A later edit
+keeps, renews or clears it by
+[what it did about the beds](CAPACITY_MODEL.md#persisted-capacity-override-1771);
+a cancel never clears it. The payment-time and
 settlement capacity re-checks — `markBookingPaymentSucceeded`, payment links,
 `cron-confirm-pending`, `charge-saved-method`, `switch-to-internet-banking`, the
 Internet Banking invoice-paid reconcile, and group settlement — ask
