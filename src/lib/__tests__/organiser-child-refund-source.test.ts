@@ -1,5 +1,5 @@
 /**
- * ALP-1424 (`INV-PAY-114`): the one rule for "this card payment settled this group", and the cap on a refund sent out
+ * ALP-1424 (`INV-PAY-195`): the one rule for "this card payment settled this group", and the cap on a refund sent out
  * of it, over a fake transaction whose rows are filtered as the queries ask. `member-money-group-refunds.realdb.test.ts`
  * proves the send and the close on PostgreSQL.
  */
@@ -10,6 +10,8 @@ import { groupCardReceiptKeyPrefix } from "@/lib/member-money/internal/keys";
 import { ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX, ORGANISER_CHILD_REFUND_KEY_PREFIX } from "@/lib/payment-recovery-keys";
 
 vi.mock("server-only", () => ({}));
+
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const A = "pi_first";
 const B = "pi_second";
@@ -163,7 +165,7 @@ describe("reading Stripe for the proof", () => {
 
 describe("the cap before a refund is sent out of a group card payment", () => {
   const THIS = debt("this");
-  const check = () => assertGroupCardPaymentCoversDebts(THIS, BOOKING, null);
+  const check = () => assertGroupCardPaymentCoversDebts(THIS, BOOKING, null, CLUB_FORMAT_TEST);
 
   // $90.00 was taken and this refund is $45.00, so $45.00 is the most that may already be spoken for.
   it.each([
@@ -176,7 +178,7 @@ describe("the cap before a refund is sent out of a group card payment", () => {
     await expect(check()).resolves.toBeUndefined();
     rows.debts = [THIS];
     speakFor(4_501);
-    await expect(check()).rejects.toThrow("9001 cents are refunded, owed or paid by bank out of a group card payment that took 9000");
+    await expect(check()).rejects.toThrow("$90.01 is refunded, owed or paid by bank out of a group card payment that took $90.00");
   });
 
   it("counts nothing of the later payment's", async () => {
@@ -190,8 +192,8 @@ describe("the cap before a refund is sent out of a group card payment", () => {
   it("holds for a payment only Stripe proves, and refuses one nothing proves", async () => {
     rows.receipts = [];
     rows.debts = [THIS];
-    await expect(assertGroupCardPaymentCoversDebts(THIS, BOOKING, intentOf({ amount_received: 4_500 }))).resolves.toBeUndefined();
-    await expect(assertGroupCardPaymentCoversDebts(THIS, BOOKING, intentOf({ amount_received: 4_499 }))).rejects.toThrow("4500 cents");
+    await expect(assertGroupCardPaymentCoversDebts(THIS, BOOKING, intentOf({ amount_received: 4_500 }), CLUB_FORMAT_TEST)).resolves.toBeUndefined();
+    await expect(assertGroupCardPaymentCoversDebts(THIS, BOOKING, intentOf({ amount_received: 4_499 }), CLUB_FORMAT_TEST)).rejects.toThrow("$45.00 is refunded");
     await expect(check()).rejects.toThrow("does not match its group's combined card payment");
   });
 });

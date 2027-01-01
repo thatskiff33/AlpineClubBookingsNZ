@@ -34,13 +34,7 @@ import {
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed, organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
 import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import { findProviderRefundForKey, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
-import {
-  assertGroupCardPaymentCoversDebts,
-  readGroupCardPaymentEvidence,
-  requireGroupCardPaymentOfChild,
-  type GroupCardPayment,
-  type GroupCardPaymentEvidence,
-} from "@/lib/organiser-child-refund-source";
+import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, type GroupCardPayment, type GroupCardPaymentEvidence } from "@/lib/organiser-child-refund-source";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -235,7 +229,7 @@ export async function processOrganiserChildRefundOperation(
   // send follows; a live match is recorded and not sent again.
   let refund: Stripe.Refund | null = await findProviderRefundForKey(stripe, operation.paymentIntentId, key);
   if (!refund) {
-    await assertGroupCardPaymentCoversDebts(operation, payment.booking, evidence);
+    await assertGroupCardPaymentCoversDebts(operation, payment.booking, evidence, format);
     await reserveGroupCardRefundAttempt(journal, operation);
     refund = await stripe.processRefund({
       paymentIntentId: operation.paymentIntentId,

@@ -1,5 +1,5 @@
 /**
- * ALP-1424 (`INV-PAY-114`, `INV-SSOT`): WHICH CARD PAYMENT OF A GROUP A JOINER'S REFUND COMES OUT OF. The refund row
+ * ALP-1424 (`INV-PAY-195`, `INV-SSOT`): WHICH CARD PAYMENT OF A GROUP A JOINER'S REFUND COMES OUT OF. The refund row
  * names it, and the settlement's own pointer cannot prove it: a group refunded in full can be paid again, and the
  * pointer then names the later payment while Stripe can still fail a refund out of the earlier one. The send, its
  * record and the "Paid another way" close all ask here, so a refund always comes out of its own payment.
@@ -8,6 +8,7 @@ import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 
 import { readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
+import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementOfOrganiserWhere } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
@@ -15,6 +16,7 @@ import { committedCents } from "@/lib/organiser-child-refund";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
+import { formatCents } from "@/lib/utils";
 
 type Db = Prisma.TransactionClient;
 type JoinerBooking = { organiserSettled: boolean; parentBookingId: string | null };
@@ -115,6 +117,7 @@ export async function assertGroupCardPaymentCoversDebts(
   operation: { id: string; paymentId: string; paymentIntentId: string },
   booking: JoinerBooking,
   evidence: GroupCardPaymentEvidence | null,
+  format: ClubFormat,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -123,7 +126,7 @@ export async function assertGroupCardPaymentCoversDebts(
     const spokenForCents = recordedCents + owedCents + (await bankClosedCents(tx, operation.paymentIntentId));
     if (spokenForCents > payment.capturedCents) {
       throw new Error(
-        `Organiser child refund ${operation.id} was not sent: ${spokenForCents} cents are refunded, owed or paid by bank out of a group card payment that took ${payment.capturedCents}`,
+        `Organiser child refund ${operation.id} was not sent: ${formatCents(spokenForCents, format)} is refunded, owed or paid by bank out of a group card payment that took ${formatCents(payment.capturedCents, format)}`,
       );
     }
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);

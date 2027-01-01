@@ -889,7 +889,7 @@ describe("the executor reads Stripe before every send", () => {
 
     it("sends nothing when more is owed out of the payment than it took", async () => {
       state.owed = [dead(), dead({ id: "op-2", amountCents: 1 })];
-      await expect(send()).rejects.toThrow("9001 cents are refunded, owed or paid by bank");
+      await expect(send()).rejects.toThrow("$90.01 is refunded, owed or paid by bank");
       nothingMoved();
     });
 
