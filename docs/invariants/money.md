@@ -1519,9 +1519,9 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
   amount or date.
 - **A voided charge that holds a payment is never replaced.** The new bill then
   posts nothing, and the census names it.
-- **A voided bill is not paid by an invoice credited in full** (PAID in Xero): a
-  season row with no live charge never goes on one, whether or not Xero lists
-  the void (`hasReleasedVoidedBill`).
+- **A voided bill is not paid by an invoice credited in full**, listed or
+  not. One known only by a fee code replaces it only where the bill was known no
+  better (`findSeasonInvoice`).
 - **Older charges post nothing.** A charge from before M7 is back-posted by M9
   (#4521); no later event invents or catches it up.
 

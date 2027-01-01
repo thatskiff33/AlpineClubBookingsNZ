@@ -54,7 +54,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: mocks.coverageFindFirst,
       updateMany: mocks.coverageUpdateMany,
     },
-    membershipSubscriptionCharge: { findUnique: vi.fn(async () => null), updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
+    membershipSubscriptionCharge: { findUnique: vi.fn(async () => null), updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
     // #5190 PR 3: the sweep maps top-up invoices to their adjustments; none here.
     memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(async () => []) },
     // #5190: the sync reads the liability rule strictly; no row is NOT_CHOSEN.
@@ -114,6 +114,7 @@ import {
   flushMemberSubscriptionHistory,
   refreshAllMembershipStatuses,
 } from "@/lib/xero-membership-sync";
+import type { readReleasedVoidedBills } from "@/lib/subscription-cover-facts";
 import { lockSubscriptionCharges, reverseSubscriptionManualReceipt } from "./support/subscription-doors-double";
 
 describe("membership charge reconciliation", () => {
@@ -493,13 +494,20 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
   const CREDITED = { status: Invoice.StatusEnum.PAID, total: 300, amountCredited: 300 };
   /** Charges the app raised: the invoice id saved on each, if it was, and the reference it gave. */
   let ownCharges: (string | { id: string | null; reference: string })[] = [];
+  /** The row's own bills that were voided and let go of it, as each charge keeps them (ALP-1445). */
+  type VoidedBill = Awaited<ReturnType<typeof readReleasedVoidedBills>>[number];
+  let voidedBills: VoidedBill[] = [];
+  const component = (xeroAccountCode: string, xeroItemCode: string | null = null, description = "Adult 2026") => ({ chargedAmountCents: 11_500, xeroAccountCode, xeroItemCode, description });
+  const voidedBill = (over: Partial<VoidedBill> = {}): VoidedBill => ({ xeroInvoiceId: "own", seasonYear: YEAR, coveredMonths: 12, chargedAmountCents: 11_500,
+    membershipTypeName: "Adult", subscriptionCategoryName: null, xeroAccountCode: "203", xeroItemCode: null, components: [component("203")], ...over });
 
   beforeEach(async () => {
     vi.clearAllMocks();
     ownCharges = [];
+    voidedBills = [];
     const { prisma } = await import("@/lib/prisma");
-    vi.mocked(prisma.membershipSubscriptionCharge.findMany).mockImplementation((async ({ where }: { where: { ageUpAdjustment?: unknown; OR: [{ xeroInvoiceId: { in: string[] } }, { invoiceReference: { in: string[] } }] } }) =>
-      where.ageUpAdjustment ? [] : ownCharges.map((charge) => (typeof charge === "string" ? { xeroInvoiceId: charge, invoiceReference: `of-${charge}` } : { xeroInvoiceId: charge.id, invoiceReference: charge.reference }))
+    vi.mocked(prisma.membershipSubscriptionCharge.findMany).mockImplementation((async ({ where }: { where: { status?: string; ageUpAdjustment?: unknown; OR: [{ xeroInvoiceId: { in: string[] } }, { invoiceReference: { in: string[] } }] } }) =>
+      where.status === "VOIDED" ? voidedBills : where.ageUpAdjustment ? [] : ownCharges.map((charge) => (typeof charge === "string" ? { xeroInvoiceId: charge, invoiceReference: `of-${charge}` } : { xeroInvoiceId: charge.id, invoiceReference: charge.reference }))
         .filter((charge) => where.OR[0].xeroInvoiceId.in.includes(charge.xeroInvoiceId ?? "") || where.OR[1].invoiceReference.in.includes(charge.invoiceReference))) as never);
     mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: "sams-contact" });
     mocks.startOperation.mockResolvedValue({ id: "operation-1" });
@@ -517,6 +525,19 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
   async function checked(...invoices: Invoice[]) {
     mocks.getInvoices.mockResolvedValue({ body: { invoices } });
     return checkMembershipStatus("sam", YEAR, { yearEndMonth: 3 });
+  }
+
+  /** The club's fee schedule also marks a subscription by a code its hut fees share. */
+  async function withSharedFeeCode(run: () => Promise<void>, textFallbackEnabled = false) {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue({ useFeeScheduleItemCodes: true, textFallbackEnabled } as never);
+    const codes = vi.spyOn(await import("@/lib/xero-mappings"), "getSubscriptionItemCodes").mockResolvedValue(["SHARED"]);
+    try {
+      await run();
+    } finally {
+      codes.mockRestore();
+      vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue(null);
+    }
   }
 
   it("links the live invoice raised later, not the voided one before it on the contact", async () => {
@@ -570,14 +591,7 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
   });
 
   describe("when the app voided a bill of his that Xero does not list, being dated outside the season (ALP-1445)", () => {
-    beforeEach(async () => {
-      const { prisma } = await import("@/lib/prisma");
-      vi.mocked(prisma.membershipSubscriptionCharge.count).mockResolvedValue(1);
-    });
-    afterEach(async () => {
-      const { prisma } = await import("@/lib/prisma");
-      vi.mocked(prisma.membershipSubscriptionCharge.count).mockResolvedValue(0);
-    });
+    beforeEach(() => { voidedBills = [voidedBill()]; });
 
     it.each([["the row names nothing", null], ["the row names it", "family"]])("an invoice credited in full is not his: %s", async (_name, named) => {
       const { prisma } = await import("@/lib/prisma");
@@ -587,22 +601,11 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
       // The row leaves whatever it named.
       expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "NOT_INVOICED", xeroInvoiceId: null }) }));
       // His own bill, voided in Xero and let go of: not another member's, one never in Xero, or one still held.
-      expect(prisma.membershipSubscriptionCharge.count).toHaveBeenCalledExactlyOnceWith({
-        where: { status: "VOIDED", appOnly: false, coverage: { some: { subscriptionId: "row", releasedAt: { not: null } } } } });
+      expect(prisma.membershipSubscriptionCharge.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { status: "VOIDED", appOnly: false, coverage: { some: { subscriptionId: "row", releasedAt: { not: null } } } } }));
+      // No more is asked of Xero than before: the one list.
+      expect([mocks.getInvoices.mock.calls.length, mocks.getInvoice.mock.calls.length]).toEqual([1, 0]);
     });
-
-    /** The club's fee schedule also marks a subscription by a code its hut fees share. */
-    async function withSharedFeeCode(run: () => Promise<void>) {
-      const { prisma } = await import("@/lib/prisma");
-      vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue({ useFeeScheduleItemCodes: true, textFallbackEnabled: false } as never);
-      const codes = vi.spyOn(await import("@/lib/xero-mappings"), "getSubscriptionItemCodes").mockResolvedValue(["SHARED"]);
-      try {
-        await run();
-      } finally {
-        codes.mockRestore();
-        vi.mocked(prisma.membershipLockoutSettings.findUnique).mockResolvedValue(null);
-      }
-    }
 
     it("a paid invoice known only by its fee code still reads as it always did beside a credited booking invoice, which was never a subscription", () => withSharedFeeCode(async () => {
       const paid = listed("by-code", { status: Invoice.StatusEnum.PAID, lineItems: line("301", "SHARED") });
@@ -619,6 +622,39 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
         expect(await checked(listed("hut", { ...CREDITED, lineItems: line("301", "SHARED") }))).toEqual({ status: "NOT_INVOICED" });
       });
       expect(await checked(listed("nothing", { status: Invoice.StatusEnum.PAID, total: 0, amountCredited: 0 }))).toEqual({ status: "NOT_INVOICED" });
+    });
+
+    describe("the one raised again is known only by its fee code: it is his where his voided bill was known no better", () => {
+      const CREDITED_WRONG = { ...CREDITED, total: 115, amountCredited: 115 };
+      const again = (status = Invoice.StatusEnum.PAID) => listed("again", { status, lineItems: line("205", "SHARED") });
+      const byCode = (over: Partial<VoidedBill> = {}) => voidedBill({ xeroAccountCode: "205", xeroItemCode: "SHARED", components: [component("205", "SHARED")], ...over });
+
+      it.each<[string, "his" | "not his", VoidedBill[]]>([
+        ["by its fee code", "his", [byCode()]],
+        ["by the usual account", "not his", [byCode({ components: [component("205", "SHARED"), component("203")] })]],
+        ["by the words on it", "not his", [byCode({ components: [component("205", "SHARED", "Member subscription 2026")] })]],
+        ["by its fee code, with no lines kept apart", "his", [byCode({ components: [] })]],
+        ["by the usual account, with no lines kept apart", "not his", [byCode({ xeroAccountCode: "203", components: [] })]],
+        ["by the category it was billed for, with no lines kept apart", "not his", [byCode({ membershipTypeName: null, subscriptionCategoryName: "Couple subscription", components: [] })]],
+        ["by its fee code, and an earlier one by the usual account", "not his", [byCode(), voidedBill({ xeroInvoiceId: "earlier" })]],
+      ])("voided bill known %s: %s", (_name, whose, bills) => withSharedFeeCode(async () => {
+        voidedBills = bills;
+        for (const [status, reads] of [[Invoice.StatusEnum.PAID, "PAID"], [Invoice.StatusEnum.AUTHORISED, "UNPAID"]] as const) {
+          for (const order of [[listed("wrong", CREDITED_WRONG), again(status)], [again(status), listed("wrong", CREDITED_WRONG)]]) {
+            const answer = await checked(...order);
+            if (whose === "his") expect(answer).toMatchObject({ status: reads, xeroInvoiceId: "again" });
+            else expect(answer).toEqual({ status: "NOT_INVOICED" });
+          }
+        }
+      }, true));
+
+      it("as Xero lists the void, where it does, not as the charge kept it", () => withSharedFeeCode(async () => {
+        voidedBills = [voidedBill()];
+        const recoded = listed("own", { ...VOIDED, lineItems: line("205", "SHARED") });
+        expect(await checked(recoded, listed("wrong", CREDITED_WRONG), again())).toMatchObject({ status: "PAID", xeroInvoiceId: "again" });
+        voidedBills = [byCode()];
+        expect(await checked(listed("own", VOIDED), listed("wrong", CREDITED_WRONG), again())).toEqual({ status: "NOT_INVOICED" });
+      }));
     });
 
     it("gives way to a live one", async () => {
@@ -723,6 +759,14 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
       }
       expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
     });
+
+    it("the check that finds the void answers as every later one does, though the bill is dated before the season: a paid invoice known only by a shared fee code is his only where the voided bill was known no better", () => withSharedFeeCode(async () => {
+      const shared = listed("by-code", { status: Invoice.StatusEnum.PAID, lineItems: line("301", "SHARED") });
+      for (const [code, reads] of [["203", "NOT_INVOICED"], ["205", "PAID"]] as const) {
+        mocks.getInvoice.mockResolvedValue({ body: { invoices: [listed("own", { ...VOIDED, date: "2026-03-20", lineItems: line(code, "SHARED") })] } });
+        expect(await checked(listed("family", CREDITED), shared)).toMatchObject({ status: reads });
+      }
+    }));
 
     it("lists nothing for a member with no contact, whose list would be the whole club's", async () => {
       mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: null });

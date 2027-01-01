@@ -7,5 +7,7 @@
   bill: Sam reads as not invoiced and can be billed again. A $0 invoice beside a
   voided bill is treated the same way. With no voided bill for the season nothing
   changes, and an invoice paid by an overpayment or prepayment still counts as paid.
+  If the voided bill was known only by the fee's own code, one raised again by hand with
+  that code is still found, paid or not, so nobody is billed twice.
   A member already marked paid this way stays so until their own next check, so there is
   one check to make after upgrading: see [Subscriptions](../docs/guides/subscriptions.md).

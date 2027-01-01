@@ -22,12 +22,18 @@ type Db = Pick<Prisma.TransactionClient | PrismaClient, "memberSubscription" | "
 export const VOIDED_XERO_BILL = { status: "VOIDED", appOnly: false } as const satisfies Prisma.MembershipSubscriptionChargeWhereInput;
 
 /**
- * ALP-1445: whether a bill for this season row was voided in Xero and let go of it. Xero's
- * list of the season's invoices leaves that void out when the bill is dated outside the
- * season, so the membership check asks here as well.
+ * ALP-1445: the bills for this season row that were voided in Xero and let go of it, and
+ * what their invoices said. Xero's list of the season's invoices leaves such a void out
+ * when the bill is dated outside the season, so the membership check asks here as well.
  */
-export async function hasReleasedVoidedBill(db: Pick<Db, "membershipSubscriptionCharge">, rowId: string): Promise<boolean> {
-  return (await db.membershipSubscriptionCharge.count({ where: { ...VOIDED_XERO_BILL, coverage: { some: { subscriptionId: rowId, releasedAt: { not: null } } } } })) > 0;
+export async function readReleasedVoidedBills(db: Pick<Db, "membershipSubscriptionCharge">, rowId: string) {
+  return db.membershipSubscriptionCharge.findMany({
+    where: { ...VOIDED_XERO_BILL, coverage: { some: { subscriptionId: rowId, releasedAt: { not: null } } } },
+    select: {
+      xeroInvoiceId: true, seasonYear: true, coveredMonths: true, chargedAmountCents: true, membershipTypeName: true, subscriptionCategoryName: true, xeroAccountCode: true, xeroItemCode: true,
+      components: { select: { chargedAmountCents: true, xeroAccountCode: true, xeroItemCode: true, description: true } },
+    },
+  });
 }
 
 /** Which of these invoices the app recorded as something else, such as a joining fee. */
