@@ -45,6 +45,10 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4519 (M7): the subscription charge a door reads its recipient and components from.
   membershipSubscriptionCharge: ["id", "recipientMemberId"],
   membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
+  // ALP-1394: a joining fee's row, and the member and Xero operation its invoice is traced through (`joining-fee-memory-db.ts`).
+  memberJoiningFeeCharge: ["id", "memberId", "chargedCents", "source", "chargedAt", "createdByMemberId", "xeroInvoiceId", "invoiceReadAt"],
+  member: ["id"],
+  xeroSyncOperation: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "responsePayload"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext", "dismissalOutcome", "completedByMemberId"],
@@ -52,13 +56,14 @@ const COLUMNS: Record<string, readonly string[]> = {
   bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
   bookingModification: ["id", "bookingId", "createdAt"],
   memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
-  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "role"],
+  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */
 const DEFAULTS: Record<string, Row> = {
   paymentRecoveryOperation: { status: "PENDING" },
   manualRefundTask: { status: "OPEN" },
+  xeroObjectLink: { active: true },
 };
 
 const one = (model: string, local: string, foreign = "id"): Relation => ({ model, many: false, local, foreign });
@@ -66,7 +71,7 @@ const many = (model: string, foreign: string, local = "id"): Relation => ({ mode
 const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyEvent: { journal: { model: "memberMoneyJournal", many: false, local: "id", foreign: "eventId" } },
   memberMoneyJournal: { event: one("memberMoneyEvent", "eventId"), reversedBy: { model: "memberMoneyJournal", many: false, local: "id", foreign: "reversesJournalId" },
-    sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
+    sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId"), obligations: many("memberMoneyObligation", "journalId") },
   membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
   memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
@@ -100,6 +105,7 @@ const UNIQUE: Record<string, readonly (readonly string[])[]> = {
   memberMoneyRefundReservationRelease: [["reservationId"]],
   paymentRefund: [["stripeRefundId"]],
   paymentTransaction: [["stripePaymentIntentId"]],
+  memberJoiningFeeCharge: [["id"], ["xeroInvoiceId"]],
 };
 
 export class MemberMoneyMemoryDb {
@@ -125,7 +131,7 @@ export class MemberMoneyMemoryDb {
         const savepoint = /^(ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT|SAVEPOINT) (\w+)$/.exec(text);
         if (savepoint) { this.savepoint(savepoint[1]!, savepoint[2]!); return 0; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.
-        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`) && !text.includes(`FROM "MembershipSubscriptionCharge"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
+        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`) && !text.includes(`FROM "MembershipSubscriptionCharge"`) && !text.includes(`FROM "MemberJoiningFeeCharge"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
         return 1;
       },
       $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
@@ -203,7 +209,11 @@ export class MemberMoneyMemoryDb {
     const order = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Order[];
     /** The column an order names, through its to-one relations, and its direction. */
     const read = (from: string, row: Row | null, o: Order): [string | number, "asc" | "desc"] => {
-      const [k, dir] = Object.entries(o)[0]!;
+      const [k, spec] = Object.entries(o)[0]!;
+      // `{ sort: "asc", nulls: "first" }`, the one such order a writer here uses (ALP-1394).
+      const nullsFirst = typeof spec === "object" && spec.sort === "asc" && spec.nulls === ("first" as string);
+      if (nullsFirst && row?.[k] === null) return [-Infinity, "asc"];
+      const dir = nullsFirst ? "asc" : spec;
       if (typeof dir === "object") { const relation = RELATIONS[from]![k]!; return read(relation.model, row && this.related(row, relation) as Row | null, dir); }
       const v = row?.[k];
       return [(v instanceof Date ? v.getTime() : v) as string | number, dir];

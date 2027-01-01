@@ -31,3 +31,8 @@ export const restoreClearedVoidedCharge = vi.fn(async (_tx: unknown, _journal: u
 /** ALP-1396: what the journal holds for each voided charge. None, unless a suite says. */
 export const voidedChargeBooks = vi.fn(async (_db: unknown, _chargeIds: readonly string[]) => new Map<string, { state: "owed" | "cleared"; holdsPayment: boolean }>());
 export const waiveSubscriptionCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => 0);
+/** ALP-1394: a joining fee's row lock, and its Xero payments. */
+export const lockJoiningFeeCharges = vi.fn(async (_tx: unknown, _feeIds: readonly string[]) => undefined);
+export const postJoiningFeeXeroReceipt = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => true);
+export const reverseJoiningFeeXeroReceipt = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => true);
+export const reverseJoiningFeeXeroReceiptsOfVoid = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => false);

@@ -32,10 +32,11 @@ export async function privacyRetentionSelection(settings: PrivacyRetentionSettin
   };
 }
 
-/** #4519: cash recorded on one of their subscription charges that pays nothing, held for them until it is sorted out. */
+/** #4519, ALP-1394: cash recorded on one of their subscription charges or joining fees that pays nothing, held for them until it is sorted out. */
 async function holdsSubscriptionCash(db: RetentionDb, memberId: string): Promise<boolean> {
   const charges = await db.membershipSubscriptionCharge.findMany({ where: { recipientMemberId: memberId }, select: { id: true } });
-  return (await readSubscriptionHeldCents(db, charges.map((charge) => charge.id))).size > 0;
+  const fees = await db.memberJoiningFeeCharge.findMany({ where: { memberId }, select: { id: true } });
+  return (await readSubscriptionHeldCents(db, [...charges, ...fees].map((charge) => charge.id))).size > 0;
 }
 
 /** Block on present obligations, never on settled financial history. */

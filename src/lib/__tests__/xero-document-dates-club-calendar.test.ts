@@ -110,6 +110,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     bookingModification: { findUnique: mocks.bookingModificationFindUnique },
     member: { findUnique: mocks.memberFindUnique },
+    // ALP-1394: no joining fee on record, so the invoice itself is what is dated.
+    memberJoiningFeeCharge: { findUnique: async () => null, findMany: async () => [] },
+    memberMoneyEvent: { findMany: async () => [] },
     // An entrance fee works out its legacy reference before the contact step
     // (`xero-entrance-fee-invoices.ts`); these adult members are in no family.
     familyGroupMember: { findMany: async () => [] },

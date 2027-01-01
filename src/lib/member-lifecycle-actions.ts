@@ -412,6 +412,12 @@ const MEMBER_DELETE_BLOCKER_SPECS: readonly BlockerSpec[] = [
       }),
   },
   {
+    // ALP-1394: MemberJoiningFeeCharge.memberId is a RESTRICT FK too. A row saying the member was exempt holds no money, and goes with them.
+    code: "joining_fee_charge",
+    label: "A joining fee is recorded for this member.",
+    query: (db, memberId) => db.memberJoiningFeeCharge.count({ where: { memberId, chargedCents: { not: null } } }),
+  },
+  {
     code: "promo_redemptions",
     label: "Promo redemptions exist.",
     query: (db, memberId) => {
@@ -1333,6 +1339,7 @@ export async function reviewMemberDeleteRequest({
     const orphanedByDelete = await readFamilyLinkOrphans(tx, request.memberId);
     orphanedByHardDelete = orphanedByDelete;
 
+    await tx.memberJoiningFeeCharge.deleteMany({ where: { memberId: request.memberId, chargedCents: null } });
     await tx.member.delete({ where: { id: request.memberId } });
 
     if (orphanedByDelete.emailInheritors.length > 0) {

@@ -67,7 +67,7 @@ const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock
   },
   joiningFeeMock: {
     resolveJoiningFeeCharge: vi.fn(async () => ({ kind: "owed", feeAmountCents: 2_300, category: "ADULT", itemCode: null })),
-    postJoiningFeeCharge: vi.fn(async () => undefined),
+    postJoiningFeeCharge: vi.fn(async (_tx: unknown, _journal: unknown, input: { fee: unknown }) => input.fee),
   },
   subscriptionBillingMock: {
     queueApprovedMembershipSubscriptionCharges: vi.fn().mockResolvedValue({ chargeIds: ["charge-1"], exceptionCount: 0 }),
@@ -875,7 +875,7 @@ describe("membership nomination workflow", () => {
       store: tx,
     });
     expect(joiningFeeMock.resolveJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith("member-1", { store: tx, amountCents: null, seasonYear: 2026, asOf: new Date("2026-07-01T00:00:00.000Z") });
-    expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: "member-1", fee: JOINING_FEE, actorMemberId: "admin-1" });
+    expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: "member-1", fee: JOINING_FEE, actorMemberId: "admin-1", source: "APPROVAL", seasonYear: expect.any(Number), asOf: expect.any(Date) });
     expect(sendMembershipApplicationApprovedEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         email: "jane@test.com",
@@ -1221,7 +1221,7 @@ describe("membership nomination workflow", () => {
       );
       expect(result.warnings).not.toContain("0 membership subscription billing exceptions require Finance review");
       // #4519: owed all the same, in the approval's own transaction.
-      expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: expect.any(String), fee: JOINING_FEE, actorMemberId: "admin-1" });
+      expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, { memberId: expect.any(String), fee: JOINING_FEE, actorMemberId: "admin-1", source: "APPROVAL", seasonYear: expect.any(Number), asOf: expect.any(Date) });
       expect(enqueueXeroEntranceFeeInvoiceOperation).not.toHaveBeenCalled();
       expect(xeroOutboxMock.processQueuedXeroOutboxOperations).not.toHaveBeenCalled();
       expect(logAudit).toHaveBeenCalledWith(
