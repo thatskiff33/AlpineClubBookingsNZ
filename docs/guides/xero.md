@@ -1587,9 +1587,8 @@ which one it is. Until you do, the app cannot match the member's payment to it,
 and a booking whose beds are held for a bank transfer is cancelled when the hold
 runs out, even if the member has paid.
 
-1. Make the invoice in Xero, for the member's own contact and for the exact amount
-   the box in step 3 shows. Approve it. Where the app stopped before it built an
-   invoice, the box shows no amount: use what the booking is worth now.
+1. Make the invoice in Xero, for the member's own contact and for exactly what the
+   booking is worth now, before any account credit on it. Approve it.
 2. Straight away, before you wait for any payment, open **Xero Operations** and
    find the failed operation.
 3. Press **Resolve (fixed in Xero)** and give the invoice's number. The app checks

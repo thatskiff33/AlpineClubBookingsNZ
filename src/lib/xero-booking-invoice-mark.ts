@@ -26,12 +26,12 @@ export type InvoiceNamedBy = "officer" | "app";
 /** On the row's stored request once its invoice is named. The row's own object fields say which. */
 const NAMED_BY_KEYS = { officer: "invoiceNamedByOfficer", app: "invoiceNamedByApp" } as const satisfies Record<InvoiceNamedBy, string>;
 
-/** What an officer's invoice was checked against where the row stored no request: the app never got as far as building one (ALP-1295). */
+/** What an officer's invoice was checked against where the app's own request raised nothing: what the booking was worth then (ALP-1295). */
 const CHECKED_CENTS_KEY = "namedInvoiceCheckedCents";
 /** The officer had marked the row non-replayable. Naming the invoice lifts that, since its run then only reads it; forgetting the invoice puts it back (ALP-1295). */
 const WAS_NON_REPLAYABLE_KEY = "nonReplayableBeforeNamed";
 
-/** The cents an officer's invoice was checked against, where no stored line says; else null. */
+/** The cents an officer's invoice was checked against, where that is not what the stored request asked for; else null. */
 export function namedInvoiceCheckedCents(requestPayload: unknown): number | null {
   const cents = asRecord(requestPayload)?.[CHECKED_CENTS_KEY];
   return typeof cents === "number" ? cents : null;

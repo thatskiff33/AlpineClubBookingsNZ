@@ -437,7 +437,7 @@ export interface XeroOperation {
   reversalReplacedByInvoiceNumber: string | null
   /** ALP-1198, ALP-1295: the app has no record of this failed invoice: what Resolve asks about it. */
   resolveInvoiceAsk: ResolveInvoiceAsk | null
-  /** ALP-1198: what that invoice must be for; null where the app stopped before it built the invoice. */
+  /** ALP-1198: what that invoice must be for; null where that is what the booking is worth now. */
   resolveInvoiceAmountCents: number | null
 }
 

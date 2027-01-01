@@ -13,7 +13,7 @@ import "server-only";
 import type { ResolveAnswer, ResolveAnswerInput, ResolveAudit } from "@/lib/xero-resolve-answer";
 import { auditResolveAnswer, refusedAnswer } from "@/lib/xero-resolve-answer";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
-import { answerBookingInvoiceResolve, askedInvoice, bookingInvoiceAsk } from "@/lib/xero-resolve-booking-invoice";
+import { answerBookingInvoiceResolve, askedInvoice, bookingInvoiceAsk, sentInvoiceCents } from "@/lib/xero-resolve-booking-invoice";
 import { answerExtraInvoiceResolve, asksWhereExtraInvoiceIs } from "@/lib/xero-resolve-extra-invoice";
 import { RESOLVE_INVOICE_NOT_ASKED_MESSAGE, bookingInvoiceAlreadyNamedMessage, type ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy";
 import type { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
@@ -33,7 +33,7 @@ export async function answerInvoiceResolve(input: Input, audit: ResolveAudit): P
   }, audit);
 }
 
-/** What the Xero operations panel needs before an officer presses Resolve: which invoice the row asks for, for how much, or why Resolve is refused. */
+/** What the Xero operations panel needs before an officer presses Resolve: which invoice the row asks for, for how much (null: what the booking is worth now), or why Resolve is refused. */
 export function resolveInvoicePrompt(row: Parameters<typeof bookingInvoiceAsk>[0] & Parameters<typeof asksWhereExtraInvoiceIs>[0] & { xeroObjectNumber: string | null }): {
   resolveInvoiceAsk: ResolveInvoiceAsk | null;
   resolveInvoiceAmountCents: number | null;
@@ -43,7 +43,6 @@ export function resolveInvoicePrompt(row: Parameters<typeof bookingInvoiceAsk>[0
   const none = { resolveInvoiceAsk: null, resolveInvoiceAmountCents: null };
   if (ask === "retry") return { ...none, resolveRefusal: bookingInvoiceAlreadyNamedMessage(row.xeroObjectNumber) };
   if (ask === null && !asksWhereExtraInvoiceIs(row)) return none;
-  // Null where the run stopped before it built the invoice: Resolve then reads what the booking is worth (`expectedInvoice`).
-  const cents = askedInvoice(row.requestPayload)?.cents ?? supplementaryInvoiceBilledCents(row.requestPayload);
+  const cents = ask === null ? (askedInvoice(row.requestPayload)?.cents ?? supplementaryInvoiceBilledCents(row.requestPayload)) : sentInvoiceCents(row);
   return { resolveInvoiceAsk: ask ?? "extra", resolveInvoiceAmountCents: cents };
 }

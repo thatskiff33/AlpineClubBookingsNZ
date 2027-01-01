@@ -103,17 +103,26 @@ const SETTLED_ANOTHER_WAY_SELECT = {
 const settledAnotherWay = (payment: Prisma.PaymentGetPayload<{ select: typeof SETTLED_ANOTHER_WAY_SELECT }>): boolean =>
   bookingHasExternalSettlement({ payment, importRow: payment.booking.importRow }) || paidByOrganiserInternetBanking({ ...payment.booking, payment });
 
-/** What a row that stored no request keeps of the booking its invoice was checked against, as a create's stored request would. */
+/** What a row whose request raised nothing keeps of the booking its invoice was checked against, as a create's stored request would. */
 type BuiltNow = { checkedCents: number; [MARKED_EDITS_AT_BUILD_KEY]: string[] };
 
-/** What the invoice must come to: what the stored request asked for or, where the run never got as far as building one, what the booking is worth now. */
+/**
+ * The cents an invoice Xero may have must come to: what was sent for it. Null
+ * where nothing was made, so the booking may have changed since: the invoice
+ * is then checked against what the booking is worth now, as a Retry would bill.
+ */
+export const sentInvoiceCents = (row: InvoiceRow): number | null => (createMayBeInXero(row) ? (askedInvoice(row.requestPayload)?.cents ?? null) : null);
+
+/** What the invoice must come to ({@link sentInvoiceCents}), and the contact the app sent, if it got so far. */
 async function expectedInvoice(operation: XeroSyncOperation, bookingId: string): Promise<{ cents: number; contactId: string | null; now: BuiltNow | null }> {
   const asked = askedInvoice(operation.requestPayload);
-  if (asked) return { ...asked, now: null };
+  const contactId = asked?.contactId ?? null;
+  const sentCents = sentInvoiceCents(operation);
+  if (sentCents !== null) return { cents: sentCents, contactId, now: null };
   const { booking, markedModificationIdsAtBuild } = await readBookingForPrimaryInvoice(bookingId);
   if (!booking?.payment) throw new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
   const cents = bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents });
-  return { cents, contactId: null, now: { checkedCents: cents, markedModificationIdsAtBuild } };
+  return { cents, contactId, now: { checkedCents: cents, markedModificationIdsAtBuild } };
 }
 
 type Input = ResolveAnswerInput<{ invoiceNumber?: string; billedAnotherWay?: true }> & { beside: Awaited<ReturnType<typeof readAttemptsBeside>> };
@@ -196,7 +205,7 @@ async function nameInvoiceOnRow({ operation, paymentId, invoice, readAt, now, no
     await lockPaymentForRefundedTotal(tx, paymentId);
     const changed = () => new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
     const row = await tx.xeroSyncOperation.findUnique({ where: { id: operation.id } });
-    if (!row || row.updatedAt.getTime() !== operation.updatedAt.getTime() ) throw changed();
+    if (!row || row.updatedAt.getTime() !== operation.updatedAt.getTime()) throw changed();
     if (await findRetryRunningOrSince(operation.id, readAt, tx)) throw changed();
     if (await findQueuedLiveCopy(row, tx)) throw new ManualBookingPaymentError(QUEUED_LIVE_COPY_REFUSAL, 409);
     const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: SETTLED_ANOTHER_WAY_SELECT });

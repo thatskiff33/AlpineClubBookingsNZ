@@ -209,18 +209,23 @@ describe("a booking's own invoice", () => {
 describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
   const claimOf = () => m.prisma.xeroSyncOperation.updateMany.mock.calls[0]![0];
   const use = (operation: XeroSyncOperation) => (m.prisma.xeroSyncOperation.findUnique.mockResolvedValue(operation), operation);
-  beforeEach(() => m.claimMark.mockResolvedValue(true));
+  beforeEach(() => {
+    m.claimMark.mockResolvedValue(true);
+    m.worth.mockResolvedValue({ booking: { finalPriceCents: 19_000, payment: { changeFeeCents: 1_000 } }, markedModificationIdsAtBuild: ["edit_1"] });
+  });
 
   it("MUTATION: a bare mark is refused, and the number of the invoice made by hand is named on the row", async () => {
     expect(await answer(refusedRow())).toEqual(refused(400, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES["booking-or-none"]));
     nothingWritten();
     expect(await answer(use(refusedRow()), { invoiceNumber: "INV-0042" })).toMatchObject({ message: bookingInvoiceBeingLinkedMessage("INV-0042") });
     expect(claimOf().data).toMatchObject({ xeroObjectId: "inv-1", requestPayload: requestPayloadNamingInvoice(REQUEST) });
+    // The booking has changed since the refused request, which raised nothing: a Retry would bill what it is worth now.
+    m.worth.mockResolvedValue({ booking: { finalPriceCents: 15_000, payment: { changeFeeCents: 0 } }, markedModificationIdsAtBuild: [] });
+    expect(await answer(refusedRow(), { invoiceNumber: "INV-0042" })).toEqual(refused(409, /200\.00 in Xero, not .*150\.00/));
     expect(m.claimMark).not.toHaveBeenCalled();
   });
 
   it("MUTATION: where no request was stored it must come to the booking's worth now, kept on the row with the edits already billed", async () => {
-    m.worth.mockResolvedValue({ booking: { finalPriceCents: 19_000, payment: { changeFeeCents: 1_000 } }, markedModificationIdsAtBuild: ["edit_1"] });
     const queued = use(refusedRow({ requestPayload: QUEUED }));
     inXero(found({ total: 190 }));
     expect(await answer(queued, { invoiceNumber: "INV-0042" })).toEqual(refused(409, /190\.00 in Xero, not .*200\.00, so it does not bill this booking/));
@@ -399,7 +404,7 @@ describe("what the operations list says before anything is typed", () => {
     ["one marked non-replayable, which has no Retry to settle it (ALP-1295)", row({ replayable: false }), { resolveInvoiceAsk: "booking-or-none", resolveInvoiceAmountCents: 20_000 }],
     ["one resolved already", row({ manuallyResolvedAt: READ_AT }), none],
     ["another invoice of the same payment", row({ correlationKey: "payment:pay_1:reversal:v1" }), none],
-    ["a failure Xero answered", refusedRow(), { resolveInvoiceAsk: "booking-or-none", resolveInvoiceAmountCents: 20_000 }],
+    ["a failure Xero answered, for what the booking is worth now", refusedRow(), { resolveInvoiceAsk: "booking-or-none", resolveInvoiceAmountCents: null }],
     ["an extra invoice Xero refused", extra({ lastErrorCode: "400" }), { resolveInvoiceAsk: "extra", resolveInvoiceAmountCents: 20_000 }],
     ["an older one Xero answered with its own error", row({ lastErrorCode: "503", responsePayload: { response: { statusCode: 503 } } }), { resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000 }],
   ])("%s", (_name, operation, prompt) => expect(resolveInvoicePrompt(operation)).toEqual(prompt));

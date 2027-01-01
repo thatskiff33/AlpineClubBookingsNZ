@@ -43,7 +43,7 @@ export interface NamedBookingInvoice {
   operationId: string;
   invoiceId: string;
   invoiceNumber: string | null;
-  /** What the invoice was checked against: what the stored request asked for or, where none was stored, what the booking was worth then. */
+  /** What the invoice was checked against: what the stored request asked for or, where that raised nothing, what the booking was worth then. */
   askedCents: number;
   /** The edits already marked as settled against the primary invoice when that request was built; it stores them only where there were some. */
   markedModificationIdsAtBuild: readonly string[];
