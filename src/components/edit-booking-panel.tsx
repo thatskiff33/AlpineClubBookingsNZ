@@ -1887,7 +1887,7 @@ export function EditBookingPanel({
             <Button
               onClick={handleSaveClick}
               disabled={
-                (gridActive ? !quoteIsFor(modificationPayloadJson) : !modificationPayloadJson) ||
+                (gridActive ? !quoteIsFor(modificationPayloadJson) : !hasChanges) ||
                 // #4533: said by the finished-stay card above, never silent.
                 finishedStayLocked ||
                 saving ||
