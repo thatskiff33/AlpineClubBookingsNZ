@@ -3079,9 +3079,13 @@ only one goes. The limits are at the end of this section.
     cap use: the larger of the payment's stored total and its refund rows, so
     one refund is never counted twice, plus all that lost card disputes took from
     A, once: the part an open hand-back has still to give up to the loss is
-    counted there, as owed, and not again (`lostToDisputesCents`). All $400 lost:
-    nothing held, B gives back $350. $370 lost after A was cancelled: $350 of it
-    is A's own refund, so $30 is held and B gives back $380. That A's own refunded total cannot show
+    counted there, as owed, and not again (`lostToDisputesCents`). A loss comes off
+    A's own price first, then off what the club kept of A's price cuts, and off the
+    note's money last, whether A is cancelled yet or not. So B gives back the same
+    whichever goes first, and A's cancellation recounts nothing. Up to $350 lost:
+    the $50 is still held and B gives back $400. $370 lost: $30 is held, B gives
+    back $380. All $400 lost: nothing is held, B gives back $350. Each way $750 goes
+    out once A is cancelled too. That A's own refunded total cannot show
     the note, because Stripe refunded nothing for it, moves nothing and claims
     nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
@@ -3179,15 +3183,14 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
   Dismissed because a lost dispute already gave the cardholder the $50, the note
   still counts nowhere, so B gives back $400 and $800 goes out.
-- **A card dispute lost after B is finished.** B cancelled first gave back $400,
-  rightly then. The bank then takes all $400 of A's card payment: $800 out of
-  $750. Nothing can be taken back from a finished cancellation. A dispute still
-  open counts nothing, so wait for its result before cancelling B.
-- **Part of a card dispute lost while A is live.** It counts as a card refund
-  does. $20 lost leaves $30 held, so B cancelled first gives back $380. A
-  cancelled later owes $350 less the $20, so $730 goes out of $750 and B's member
-  is $20 short. With A cancelled first the $20 comes off A's refund and B gives
-  back $400.
+- **More than A's own price lost after B is finished.** B cancelled first gave
+  back $400, rightly then, and nothing can be taken back from a finished
+  cancellation. A loss of up to $350 then comes off A's own refund and $750 goes
+  out. Above that it does not fit: $770 goes out at $370 lost, $800 at $400. A
+  dispute still open counts nothing, so wait for its result before cancelling B.
+- **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
+  full $400. A's member has had the $20 from the bank and still has the booking,
+  so the $20 is between the club and A's member. The app does not ask for it.
 - **A group organiser's disputed card payment.** It is one payment for several
   bookings, and its dispute names no joiner's payment, so none of it counts on a
   joiner's booking A. Before cancelling B, check the organiser's payment.

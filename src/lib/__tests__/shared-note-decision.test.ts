@@ -449,29 +449,123 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect((await centsOf()).b).toBe(15_000);
   });
 
-  describe("a card dispute on A, lost for $50 unless told: all of it has gone back, once", () => {
+  describe("a lost card dispute on A comes off A's own price first, whether A is cancelled or not", () => {
     const EDIT_KEY = editRefundHandBackOccurrenceKey("another-edit");
     const task = (row: Row) => db.tasks.push({
-      id: "task", paymentId: "pay-a", status: "OPEN", createdAt: new Date(0), kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, partPaymentReviewPaymentId: null, reason: "x", dismissalOutcome: null, raisedAmountCents: 5_000, ...row,
+      id: "task", paymentId: "pay-a", status: "OPEN", createdAt: new Date(0), kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: EDIT_KEY, partPaymentReviewPaymentId: null, reason: "x", dismissalOutcome: null, raisedAmountCents: 5_000, ...row,
     });
-    it.each([
-      { label: "MUTATION: no hand-back at all", b: 5_000 },
-      { label: "only $20 lost", lostCents: 2_000, b: 2_000 },
-      { label: "a hand-back reduced by it", row: { amountCents: 0 }, b: 5_000 },
-      { label: "a hand-back dismissed for it", row: { status: "DISMISSED", amountCents: 5_000 }, b: 5_000 },
-      { label: "a hand-back the member declined, which took no lost cents", row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 5_000 },
-      { label: "MUTATION: $20 lost, and an edit's $30 hand-back still to give it up: the $20 is in the $30 owed", lostCents: 2_000, row: { occurrenceKey: EDIT_KEY, amountCents: 3_000, raisedAmountCents: 3_000 }, owedCents: 3_000, b: 3_000 },
-      { label: "the same once it has given it up", lostCents: 2_000, row: { occurrenceKey: EDIT_KEY, amountCents: 1_000, raisedAmountCents: 3_000 }, owedCents: 1_000, b: 3_000 },
-      { label: "MUTATION: won since, the money is the club's again", status: "WON", row: { status: "DISMISSED", amountCents: 5_000 }, b: 0 },
-      { label: "still open, nothing has gone back", status: "OPEN", b: 0 },
-    ])("$label: B counts $b", async ({ status = "LOST", lostCents = 5_000, row, owedCents = 0, b }) => {
-      db.payments.push(pay("a", "STRIPE"), pay("b"));
+    const lose = (amountCents: number, status = "LOST") => db.disputes.push({ bookingId: "booking-a", stripeDisputeId: `dp-${db.disputes.length}`, status, amountCents, paymentId: "pay-a" });
+    /** A paid $400 (some of it credit), was cut by $50, and its note of `noteCents` pays B. */
+    const shared = ({ cents = PAID, credit = 0, capped = true, noteCents = 5_000 } = {}) => {
+      const a = { ...pay("a", "STRIPE"), amountCents: cents, creditAppliedCents: credit };
+      db.payments.push(a, pay("b"));
+      db.appliedCents = credit;
+      db.capped = capped;
       editNote("a");
-      allocate("a", "inv-b", 5_000);
-      db.disputes.push({ bookingId: "booking-a", stripeDisputeId: "dp", status, amountCents: lostCents, paymentId: "pay-a" });
-      db.notOwnedCents = owedCents;
+      allocate("a", "inv-b", noteCents);
+      return a;
+    };
+    const countedOnB = async () => (await centsOf()).b;
+    /** A's own cancellation by hand: its $350 (or `cents`) still owed, the $50 kept beyond the policy. */
+    const cancelA = (a: ReturnType<typeof shared>, cents = 35_000) => {
+      a.booking.status = "CANCELLED";
+      db.cancelled = { paidAmountCents: a.amountCents, ledger: { keptCents: 5_000, policyKeptCents: 0, appliedCreditCents: 0, creditRestoredCents: 0 } };
+      db.ownHandBackCents = cents;
+      task({ id: "own", occurrenceKey: null, amountCents: cents, raisedAmountCents: cents });
+    };
+
+    // MUTATION: take the unapplied part in `returnedCents` too (the loss off the note first) and the live rows to $350 fail.
+    // MUTATION: leave the unapplied part out of `readCardAnchorHeldCents` and the $370 and $400 rows read $0.
+    it.each([
+      { lostCents: 2_000, b: 0 }, { lostCents: 5_000, b: 0 }, { lostCents: 10_000, b: 0 }, { lostCents: 35_000, b: 0 },
+      { lostCents: 37_000, b: 2_000 }, { lostCents: PAID, b: 5_000 },
+    ])("$lostCents cents lost: B counts $b, before A is cancelled, after it, and when A's refund by hand is given up to it", async ({ lostCents, b }) => {
+      const a = shared();
+      lose(lostCents);
+      expect(await countedOnB()).toBe(b);
+      cancelA(a);
+      expect(await countedOnB()).toBe(b);
+      const own = db.tasks[0]!;
+      if (lostCents < 35_000) own.amountCents = 35_000 - lostCents;
+      else own.status = "DISMISSED";
+      db.ownHandBackCents = Math.max(0, 35_000 - lostCents);
+      expect(await countedOnB()).toBe(b);
+    });
+
+    it("MUTATION: A cancelled under the recount, which read it live: its new hand-back was not counted as owed, so takes none of the loss with it", async () => {
+      // MUTATION: drop `(cancelled || isEditRefundHandBackTask(task))` in `lostToDisputesCents` and B reads $0.
+      const a = shared();
+      lose(PAID);
+      cancelA(a);
+      a.booking.status = "CONFIRMED";
+      expect(await countedOnB()).toBe(5_000);
+    });
+
+    it.each([
+      { label: "20 dollars lost", lostCents: 2_000, b: 0 },
+      { label: "370 dollars lost", lostCents: 37_000, b: 2_000 },
+    ].flatMap((row) => [{ ...row, keptCents: 0, split: "all to go back" }, { ...row, keptCents: 2_500, split: "half kept by the policy" }]))(
+      "MUTATION: $label, then a second 50 dollar cut by hand, $split: B counts $b before it, while it is owed, and once it gave up the loss",
+      async ({ lostCents, keptCents, b }) => {
+        // MUTATION: take the policy's share off after the loss (`Math.min(...) - kept`) and $370 with half kept reads $45 once cut.
+        const a = shared();
+        lose(lostCents);
+        expect(await countedOnB()).toBe(b);
+        const owed = 5_000 - keptCents;
+        a.booking.finalPriceCents -= 5_000;
+        db.edits.push({ id: "edit-a-second", bookingId: "booking-a", newData: { policyRetainedAmountCents: keptCents } });
+        task({ amountCents: owed, raisedAmountCents: owed });
+        db.notOwnedCents = owed;
+        expect(await countedOnB()).toBe(b);
+        const taken = Math.min(owed, lostCents);
+        if (taken === owed) db.tasks[0]!.status = "DISMISSED";
+        else db.tasks[0]!.amountCents = owed - taken;
+        db.notOwnedCents = owed - taken;
+        expect(await countedOnB()).toBe(b);
+      },
+    );
+
+    it.each([
+      { lostCents: 2_000, b: 0 }, { lostCents: 37_000, b: 0 }, { lostCents: PAID, b: 2_500 },
+    ])("the note's own cut half kept by the policy, $lostCents cents lost: the club's 25 dollars go before the note's, so B counts $b, A live or cancelled", async ({ lostCents, b }) => {
+      const a = shared({ noteCents: 2_500 });
+      db.edits[0]!.newData = { policyRetainedAmountCents: 2_500 };
+      lose(lostCents);
+      expect(await countedOnB()).toBe(b);
+      cancelA(a);
+      expect(await countedOnB()).toBe(b);
+    });
+
+    it.each([
+      { cut: "through #3809: its credit holds the $50", capped: true, b: 0 },
+      { cut: "before #3809: its cancellation pays all its credit out", capped: false, b: 5_000 },
+    ])("300 dollars by card, all lost, and 100 credit, cut $cut: B counts $b", async ({ capped, b }) => {
+      shared({ cents: 30_000, credit: 10_000, capped });
+      lose(30_000);
+      expect(await countedOnB()).toBe(b);
+    });
+
+    it("MUTATION: the same with a second $50 paid back by hand before the loss: the bank took that $50 again, so nothing is held", async () => {
+      // $300 to the bank, $50 by hand and the $50 of credit A gets back: $400 of A's, so B has only its own $350.
+      // MUTATION: keep `cardLeftCents` from going below 0 and B reads $0, then gives back $400: $800.
+      const a = shared({ cents: 30_000, credit: 10_000 });
+      a.booking.finalPriceCents -= 5_000;
+      returned("pay-a", 5_000);
+      lose(30_000);
+      expect(await countedOnB()).toBe(5_000);
+    });
+
+    it.each([
+      { label: "a hand-back the member declined took no lost cents: still A's price first", lostCents: 5_000, row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 0 },
+      { label: "and a deep loss is counted whole beside it", lostCents: 37_000, row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 2_000 },
+      // MUTATION: drop the `Math.min` with the whole loss from the applied part and this reads $50.
+      { label: "MUTATION: won since, a hand-back dismissed for it gives nothing up", status: "WON", lostCents: PAID, row: { status: "DISMISSED", amountCents: 5_000 }, b: 0 },
+      { label: "still open, nothing has gone back", status: "OPEN", lostCents: PAID, row: null, b: 0 },
+    ])("$label: B counts $b", async ({ status, lostCents, row, b }) => {
+      shared();
+      lose(lostCents, status);
       if (row) task(row);
-      expect((await centsOf()).b).toBe(b);
+      expect(await countedOnB()).toBe(b);
     });
   });
 

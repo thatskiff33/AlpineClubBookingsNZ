@@ -517,12 +517,12 @@ let prisma: PrismaClient;
   });
 
   /** An edit's refund the treasurer sends by hand (a dispute holds the card), open. */
-  const promiseByHand = async (editId: string) => {
+  const promiseByHand = async (editId: string, cents = NOTE_CENTS) => {
     const { editRefundHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
     return prisma.manualRefundTask.create({
       data: {
         bookingId: A.booking, paymentId: A.payment, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: editRefundHandBackOccurrenceKey(editId),
-        amountCents: NOTE_CENTS, raisedAmountCents: NOTE_CENTS, status: "OPEN", reason: "test",
+        amountCents: cents, raisedAmountCents: cents, status: "OPEN", reason: "test",
       },
     });
   };
@@ -633,6 +633,37 @@ let prisma: PrismaClient;
       await xeroNote(A.cancelNote, CARD, [[A.invoice, CARD]]);
       expect(await cancel(B)).toBe(b);
     });
+
+    describe.each([
+      { label: "before #3809, its credit uncapped", capped: false, aCredit: CREDIT, owed: CARD, b: 35_000 },
+      { label: "through #3809", capped: true, aCredit: 5_000, owed: CARD, b: PAID_CENTS },
+    ])("cut $label, and the bank takes back all 300 dollars of its card", ({ capped, aCredit, owed, b }) => {
+      it.each([["B then A", false], ["A then B", true]] as const)("%s: 750 dollars in all", async (_order, aFirst) => {
+        await creditA(capped);
+        await recordDispute(CARD, "lost");
+        const cancelA = async () => {
+          expect(await cancelAndSettleA(CARD, owed)).toBe(0);
+          expect(await givenBack(A)).toEqual({ card: 0, credit: aCredit });
+        };
+        if (aFirst) await cancelA();
+        expect(await cancel(B)).toBe(b);
+        if (!aFirst) await cancelA();
+        expect(CARD + aCredit + b).toBe(75_000);
+      });
+    });
+
+    it("MUTATION: a second $50 cut paid back by hand before all $300 is lost: the bank took that $50 again, so B gives back $350, $750 in all", async () => {
+      // MUTATION: keep `cardLeftCents` from going below 0 in `readCardAnchorHeldCents` and B gives back $400: $800.
+      await creditA(true);
+      const second = `${A.edit}-second`;
+      await postHistoryEdit(prisma, NAMES, A.booking, second, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
+      await closeTask((await promiseByHand(second)).id, "completed");
+      await recordDispute(CARD, "lost");
+      expect(await cancel(B)).toBe(A_FINAL_CENTS);
+      expect(await cancelAndSettleA(CARD, CARD - NOTE_CENTS)).toBe(0);
+      expect(await givenBack(A)).toEqual({ card: 0, credit: NOTE_CENTS });
+      expect(NOTE_CENTS + CARD + A_FINAL_CENTS + NOTE_CENTS).toBe(75_000);
+    });
   });
 
   describe("A cut to $350, then raised to $400 again with the extra $50 unpaid", () => {
@@ -740,13 +771,13 @@ let prisma: PrismaClient;
     await recordStripeDispute(dispute, event, CLUB_FORMAT_TEST);
   }
 
-  /** A cancelled while its card is disputed: nothing goes back on the card, and its $350 waits for the treasurer. */
-  async function cancelDisputedA() {
+  /** A cancelled while its card is disputed: nothing goes back on the card, and its $350 (unless told) waits for the treasurer. */
+  async function cancelDisputedA(owedCents = A_FINAL_CENTS) {
     const { cancelBooking } = await import("@/lib/booking-cancel");
     expect(await cancelBooking(A.booking, NAMES.memberId, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card"))
       .toMatchObject({ status: 200, data: { refundMethod: "manual", refundDisputed: true } });
     const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: A.booking, status: "OPEN" } });
-    expect(task.amountCents).toBe(A_FINAL_CENTS);
+    expect(task.amountCents).toBe(owedCents);
     return task;
   }
 
@@ -757,10 +788,10 @@ let prisma: PrismaClient;
   }
 
   /** The officer takes `lostCents` off A's hand-back. The door recounts nothing: owed falls by what gone back rises, so a recount finds the same. */
-  async function reduceHandBack(taskId: string, lostCents: number) {
+  async function reduceHandBack(taskId: string, lostCents: number, owedCents = A_FINAL_CENTS) {
     const { reduceDisputedHandBack } = await import("@/lib/manual-refund-task-dispute-reduction");
-    expect(await reduceDisputedHandBack({ taskId, actingMemberId: NAMES.officerId, expectedAmountCents: A_FINAL_CENTS, expectedReducedByCents: lostCents }))
-      .toMatchObject({ stillOwedCents: A_FINAL_CENTS - lostCents });
+    expect(await reduceDisputedHandBack({ taskId, actingMemberId: NAMES.officerId, expectedAmountCents: owedCents, expectedReducedByCents: lostCents }))
+      .toMatchObject({ stillOwedCents: owedCents - lostCents });
     const before = await refunded(B);
     await recountB();
     expect(await refunded(B)).toBe(before);
@@ -827,21 +858,99 @@ let prisma: PrismaClient;
     expect(await cancel(B)).toBe(38_000);
   });
 
-  it("THE LIMIT, a $20 loss while A is live: as a $20 card refund would, it leaves $30 for the note, so B cancelled first gives back $380", async () => {
-    await sharedNote({ a: "card", b: "bank" });
-    await recordDispute(2_000, "lost");
-    expect(await cancel(B)).toBe(38_000);
+  /** A cancelled while disputed, and its refund by hand then settled as the officer may: less the loss and paid, or all of it lost. Returns what went back by hand. */
+  async function cancelAndSettleA(lostCents: number, owedCents = A_FINAL_CENTS) {
+    const task = await cancelDisputedA(owedCents);
+    if (lostCents >= owedCents) {
+      await dismissAsLost(task.id);
+      return 0;
+    }
+    if (lostCents > 0) await reduceHandBack(task.id, lostCents, owedCents);
+    await closeTask(task.id, "completed");
+    return owedCents - lostCents;
+  }
+
+  // A loss comes off A's own price first, live or cancelled, so B gives back the same whichever goes first. No recount runs at
+  // A's cancellation: what A holds does not change there. MUTATION: take the loss off the note first (the unapplied part counted
+  // in `returnedCents`) and the first four rows pay $730 or $700.
+  describe.each([
+    { lostCents: 2_000, b: PAID_CENTS },
+    { lostCents: 5_000, b: PAID_CENTS },
+    { lostCents: 10_000, b: PAID_CENTS },
+    { lostCents: 35_000, b: PAID_CENTS },
+    { lostCents: 37_000, b: 38_000 },
+    { lostCents: PAID_CENTS, b: A_FINAL_CENTS },
+  ])("$lostCents cents of A's card lost", ({ lostCents, b }) => {
+    it.each([["B then A", false], ["A then B", true]] as const)("%s: B gives back what it should, 750 dollars in all", async (_label, aFirst) => {
+      await sharedNote({ a: "card", b: "bank" });
+      await recordDispute(lostCents, "lost");
+      expect(await refunded(B)).toBe(PAID_CENTS - b);
+      let byHand = aFirst ? await cancelAndSettleA(lostCents) : 0;
+      expect(await cancel(B)).toBe(b);
+      if (!aFirst) byHand = await cancelAndSettleA(lostCents);
+      expect(await givenBack(A)).toEqual({ card: 0, credit: 0 });
+      expect(lostCents + b + byHand).toBe(75_000);
+    });
   });
 
-  it("MUTATION: the same $20, A cancelled first: it comes off A's hand-back instead, so B gives back $400, $750 in all", async () => {
-    // MUTATION: drop the recount in `booking-cancel.ts` and B still shows the $20, so gives back $380.
+  it.each([["B then A", false], ["A then B", true]] as const)("MUTATION: a 50 dollar cut half kept by the policy, 370 lost, %s: the loss takes the club's 25 before the note's, so B gives back 400", async (_label, aFirst) => {
+    // MUTATION: take the policy's share off after the loss and B gives back $380, $20 short.
+    await invoiced(A, "card");
+    await paid(A, "card");
+    await cutA("card", { cutCents: NOTE_CENTS, noteCents: 2_500 });
+    await noteReachesB("bank", 2_500);
+    await recordDispute(37_000, "lost");
+    if (aFirst) await cancelAndSettleA(37_000);
+    expect(await cancel(B)).toBe(PAID_CENTS);
+    if (!aFirst) expect(await cancelAndSettleA(37_000)).toBe(0);
+    // $370 + $400 of the $775 that came in: the club keeps $5 of its $25.
+  });
+
+  it.each([
+    { lostCents: 2_000, backCents: NOTE_CENTS, b: PAID_CENTS },
+    { lostCents: 37_000, backCents: NOTE_CENTS, b: 38_000 },
+    { lostCents: 37_000, backCents: 2_500, b: 38_000 },
+  ])("MUTATION: $lostCents cents lost, then a second 50 dollar cut with $backCents owed by hand: B stays at the same figure, and a recount finds it", async ({ lostCents, backCents, b }) => {
+    await sharedNote({ a: "card", b: "bank" });
+    await recordDispute(lostCents, "lost");
+    const second = `${A.edit}-second`;
+    await postHistoryEdit(prisma, NAMES, A.booking, second, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
+    await recordKept(second, NOTE_CENTS - backCents);
+    const task = await promiseByHand(second, backCents);
+    const same = async () => {
+      const before = await refunded(B);
+      await recountB();
+      expect([before, await refunded(B)]).toEqual([PAID_CENTS - b, PAID_CENTS - b]);
+    };
+    await same();
+    const byHand = Math.max(0, backCents - lostCents);
+    if (byHand === 0) await dismissAsLost(task.id);
+    else {
+      await reduceHandBack(task.id, lostCents, backCents);
+      await closeTask(task.id, "completed");
+    }
+    await same();
+    expect(await cancel(B)).toBe(b);
+    expect(lostCents + byHand + b + (await cancelAndSettleA(Math.max(0, lostCents - backCents), 30_000))).toBe(75_000);
+  });
+
+  it("A never cancelled: after a $20 loss B still gives back $400, so the $20 is between the club and A's member", async () => {
     await sharedNote({ a: "card", b: "bank" });
     await recordDispute(2_000, "lost");
-    expect(await refunded(B)).toBe(2_000);
-    const task = await cancelDisputedA();
-    expect(await refunded(B)).toBe(0);
-    await reduceHandBack(task.id, 2_000);
     expect(await cancel(B)).toBe(PAID_CENTS);
+    expect(await refunded(A)).toBe(0);
+    expect(await prisma.manualRefundTask.count({ where: { bookingId: A.booking } })).toBe(0);
+  });
+
+  it.each([
+    { lostCents: A_FINAL_CENTS, out: 75_000 },
+    { lostCents: 37_000, out: 77_000 },
+    { lostCents: PAID_CENTS, out: 80_000 },
+  ])("THE LIMIT, $lostCents cents lost after B was cancelled: B's 400 dollars cannot be taken back, so $out cents go out", async ({ lostCents, out }) => {
+    await sharedNote({ a: "card", b: "bank" });
+    expect(await cancel(B)).toBe(PAID_CENTS);
+    await recordDispute(lostCents, "lost");
+    expect(lostCents + PAID_CENTS + (await cancelAndSettleA(lostCents))).toBe(out);
   });
 
   it("MUTATION: a $100 loss within A's $350 hand-back counts once, before and after it is taken off: B gives back $400", async () => {

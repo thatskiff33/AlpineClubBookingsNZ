@@ -4662,26 +4662,27 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
 alert nobody received answers 500).
 
 - **A disputed capture is never refunded, nor credited by a cancel or an
-  edit** (#4911, #5061). While its dispute (chargeback) is OPEN or LOST, no
-  card refund issues, and no paid cancel or price-lowering edit credits the
-  account. A WON dispute, or one closed with no funds taken, holds nothing.
+  edit** (#4911, #5061). While its dispute is OPEN or LOST, no
+  card refund issues, no paid cancel or price-lowering edit credits the
+  account. One WON, or closed with no funds taken, holds nothing.
 - **One read**, `disputedCaptureCents` (`stripe-dispute-hold.ts`):
   `processRefund` before every Stripe call, a refund before reserving, a paid
   cancel in its claim, an edit in `applyPaymentAdjustments`.
 - **Handed to the treasurer.** A paid cancel, or an edit's whole reduction,
   raises one `CANCELLED_BOOKING_HAND_BACK` task naming the dispute, and tells
-  the member. An officer review refuses account credit.
+  the member. An officer review refuses credit.
 - **A refused refund stops**: its recovery row goes to the treasurer at once
   (`unretryableRecoveryCause`); a late capture's is held, never redelivered.
 - **One record per dispute**, merged under its row lock: replays change
   nothing, older events never overwrite newer, closed never reopens.
-- **Finance alerts**, unmuteable, once ever: open, close, and a LOST dispute
-  later WON (reverse the Xero loss; the hand-backs it touched).
-- **No money moves**: no refund, credit, `Payment` total or Xero posting
-  (the treasurer's, by hand: `DEPLOYMENT.md`). Its one journal effect is a
-  hand-back's R05: withdrawn when an officer dismisses or reduces it for a
-  LOST dispute, posted again when an officer reopens it, or the app on a
-  late WIN (#5197; a reduction is only named).
+- **Finance alerts**, unmuteable, once ever: open, close, and LOST
+  then WON (reverse the Xero loss; the hand-backs it touched).
+- **No money moves**: no refund, credit, own `Payment` total or Xero posting
+  (by hand: `DEPLOYMENT.md`). A booking sharing its credit note is recounted
+  (`INV-PAY-126`). One journal effect, a hand-back's R05: withdrawn when
+  an officer dismisses or reduces it for a LOST dispute, posted again when an
+  officer, or the app on a late WIN, reopens it (#5197; a reduction is only
+  named).
 - Limits: a dispute recorded after a cancel's or edit's read is unseen; a
   joiner's reduction owed to the organiser's card is refused only at
   `processRefund`; a task raised before a win stays with the treasurer.

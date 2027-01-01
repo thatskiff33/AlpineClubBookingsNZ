@@ -10,8 +10,13 @@
  * gone back nor is owed to the member or the club at A's price, less what the
  * policy kept of A's price cuts (`bookingEditPolicyKeptCents`), which is the
  * club's: A cut by $50 at 50% gives $25 back, the club keeps $25, and the $25
- * note has nothing held for it once that $25 is back. Money a lost card dispute
- * took has gone back too, all of it, once (`lostToDisputesCents`).
+ * note has nothing held for it once that $25 is back.
+ *
+ * Money a lost card dispute took has gone back too, all of it, once
+ * (`lostToDisputesCents`). It comes off A's own price first, whether A is
+ * cancelled yet or not, so B's share is the same whichever goes first: $20 of
+ * A's $400 lost leaves the $50 held, $370 leaves $30. Until a refund by hand
+ * gives a loss up it only caps what is held at the money A has left.
  *
  * - **A not cancelled**: that figure as cancelling A now would freeze it, from
  *   the cancellation's own money (`paidCancellationMoney`, `INV-SSOT`), which
@@ -44,7 +49,7 @@ import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
-import { disputeLossAvailableToTask, isDisputeLossHandBack, lostCentsOnPayment, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
+import { disputeLossAvailableToTask, isDisputeLossHandBack, lossAppliedOnPayment, lostCentsOnPayment, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import { CANCELLATION_HAND_BACK_WHERE, isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -71,14 +76,22 @@ export async function readCardAnchorHeldCents(store: Prisma.TransactionClient, a
   const appliedCreditCents = await deriveBookingAppliedCreditCents(anchor.bookingId, store);
   const tieredCreditCents = cancelTieredAppliedCreditCents(anchor, appliedCreditCents);
   const credit = { appliedCreditCents, tieredCreditCents };
-  const keptBeyondPriceCents =
+  const { beyondPriceCents, creditLeftCents } =
     anchor.booking.status === BookingStatus.CANCELLED ? await cancelledHeldCents(store, anchor, owed, credit) : await liveHeldCents(store, anchor, owed, credit);
   // Taken off once: neither figure above leaves it out, for card money or for credit still applied above the new price.
-  return Math.max(0, keptBeyondPriceCents - (await bookingEditPolicyKeptCents(anchor.bookingId, store)));
+  const heldCents = beyondPriceCents - (await bookingEditPolicyKeptCents(anchor.bookingId, store));
+  // Never more than A has left: only a loss no hand-back gave up brings that lower. After the policy's share, which was
+  // part of A's price, so the loss takes that before the note's money. The card money may be below 0 (the bank took what
+  // had been paid back by hand already), and then the credit left makes it good.
+  const cardLeftCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents - owed.unappliedLossCents;
+  return Math.max(0, Math.min(heldCents, cardLeftCents + creditLeftCents));
 }
 
-type GoneOrOwed = { returnedCents: number; notOwnedCents: number };
+/** `unappliedLossCents`: lost to a card dispute, and neither given up by a refund by hand nor within one still owed. */
+type GoneOrOwed = { returnedCents: number; notOwnedCents: number; unappliedLossCents: number };
 type AppliedCredit = { appliedCreditCents: number; tieredCreditCents: number };
+/** What A has beyond its price before a loss no hand-back gave up, and the applied credit A still has that no cancellation gives back. */
+type Held = { beyondPriceCents: number; creditLeftCents: number };
 
 /**
  * What has gone back and what is owed back already, as the cancellation counts
@@ -97,28 +110,33 @@ async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAncho
   const returnedCents = byOrganiserCard
     ? (await organiserChildCancelBasis(store, anchor.booking, payment)).committedRefundCents
     : await organiserChildRefundedCents(store, payment);
-  return { returnedCents: returnedCents + (await lostToDisputesCents(store, anchor)), notOwnedCents };
+  const lost = await lostToDisputesCents(store, anchor);
+  return { returnedCents: returnedCents + lost.appliedCents, notOwnedCents, unappliedLossCents: lost.unappliedCents };
 }
 
 /**
- * What lost card disputes took from A (#4516): the bank gave it to the
- * cardholder, so all of it has gone back though no refund records it. Less the
- * part an open hand-back counted in `notOwnedCents` has still to give up to it
- * (`disputeLossAvailableToTask`): the same cents, already counted there as owed.
- * So lowering or dismissing that task moves nothing here: what is owed falls by
- * exactly what this rises. A late win takes the loss away.
+ * What lost card disputes took from A (#4516), each cent once, in two parts.
+ * Applied: taken off a refund by hand, so gone back in its place. Unapplied:
+ * the rest, less the part an open hand-back counted in `notOwnedCents` has
+ * still to give up (`disputeLossAvailableToTask`), which is there already as
+ * owed. So lowering or dismissing that task moves nothing here: what is owed
+ * falls by exactly what the applied part rises. A late win takes both away.
  */
-async function lostToDisputesCents(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<number> {
+async function lostToDisputesCents(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<{ appliedCents: number; unappliedCents: number }> {
   const context = await readHandBackDisputeContext(store, { bookingId: anchor.bookingId, paymentId: anchor.id });
+  const lostCents = lostCentsOnPayment(anchor.id, context.disputes);
+  const appliedCents = Math.min(lostCents, lossAppliedOnPayment(anchor.id, context.paymentTasks));
+  // A's own cancellation's hand-back is in `notOwnedCents` only where A read as cancelled. One raised since that read
+  // (a cancel committing under this recount, which holds no lock) must not take the loss with it.
   const cancelled = anchor.booking.status === BookingStatus.CANCELLED;
   const countedAsOwedCents = context.paymentTasks
     .filter((task) => task.status === "OPEN" && isDisputeLossHandBack(task) && (cancelled || isEditRefundHandBackTask(task)))
     .reduce((sum, task) => sum + Math.min(task.amountCents ?? 0, disputeLossAvailableToTask(task, context)), 0);
-  return lostCentsOnPayment(anchor.id, context.disputes) - countedAsOwedCents;
+  return { appliedCents, unappliedCents: lostCents - appliedCents - countedAsOwedCents };
 }
 
 /** What cancelling A now would keep beyond the policy, as its claim would freeze it; the policy's own tier changes nothing here. */
-async function liveHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, owed: GoneOrOwed, credit: AppliedCredit): Promise<number> {
+async function liveHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, owed: GoneOrOwed, credit: AppliedCredit): Promise<Held> {
   const money = paidCancellationMoney({
     payment: { amountCents: anchor.amountCents, refundedAmountCents: owed.returnedCents, changeFeeCents: anchor.changeFeeCents, creditAppliedCents: credit.tieredCreditCents },
     openNonCancellationHandBackCents: owed.notOwnedCents,
@@ -131,10 +149,10 @@ async function liveHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor
     capAppliedCredit: await bookingReducedThroughCreditGiveBack(anchor.bookingId, store),
   });
   // Not `appliedCreditBeyondMirrorCents`: credit the payment does not count is owed back by hand (`INV-PAY-024`).
-  return money.paidAboveRefundableCents + money.appliedCreditAboveRefundableCents;
+  return { beyondPriceCents: money.paidAboveRefundableCents + money.appliedCreditAboveRefundableCents, creditLeftCents: money.appliedCreditAboveRefundableCents };
 }
 
-async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, owed: GoneOrOwed, credit: AppliedCredit): Promise<number> {
+async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, owed: GoneOrOwed, credit: AppliedCredit): Promise<Held> {
   const event = await store.bookingEvent.findFirst({
     where: { bookingId: anchor.bookingId, type: BookingEventType.CANCELLED, ...NOT_A_SETTLEMENT_MARKER_WHERE },
     orderBy: { occurredAt: "desc" },
@@ -142,12 +160,13 @@ async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardA
   });
   const snapshot = parseCancelledEventSnapshot(event?.snapshot);
   const beyondMirrorCents = snapshot?.appliedCreditCents == null ? 0 : credit.appliedCreditCents - credit.tieredCreditCents;
-  const creditStillKeptCents = (snapshot?.appliedCreditCents ?? 0) - (snapshot?.creditRestoredCents ?? 0) - beyondMirrorCents;
-  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents + creditStillKeptCents;
-  if (!snapshot) return stillThereCents;
+  const creditLeftCents = (snapshot?.appliedCreditCents ?? 0) - (snapshot?.creditRestoredCents ?? 0) - beyondMirrorCents;
+  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents + creditLeftCents;
+  const held = (beyondPriceCents: number): Held => ({ beyondPriceCents, creditLeftCents });
+  if (!snapshot) return held(stillThereCents);
   if (snapshot.keptCents !== null && snapshot.policyKeptCents !== null) {
-    return Math.min(stillThereCents, snapshot.keptCents - snapshot.policyKeptCents - beyondMirrorCents);
+    return held(Math.min(stillThereCents, snapshot.keptCents - snapshot.policyKeptCents - beyondMirrorCents));
   }
-  if (snapshot.paidAmountCents === null) return stillThereCents;
-  return Math.min(stillThereCents, snapshot.paidAmountCents - anchor.booking.finalPriceCents - anchor.changeFeeCents);
+  if (snapshot.paidAmountCents === null) return held(stillThereCents);
+  return held(Math.min(stillThereCents, snapshot.paidAmountCents - anchor.booking.finalPriceCents - anchor.changeFeeCents));
 }

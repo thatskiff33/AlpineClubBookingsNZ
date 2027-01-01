@@ -8,7 +8,6 @@ import { stripComments } from "./support/strip-comments";
 // MUTATION: delete any one call and its line fails.
 const CALLS: Record<string, number> = {
   "src/lib/stripe-dispute.ts": 1, // a card dispute recorded lost, or won, a late win included
-  "src/lib/booking-cancel.ts": 1, // a cancelled card booking with a dispute open or lost
   "src/lib/payment-transactions.ts": 1, // every Stripe refund recorded, or seen failing later
   "src/lib/organiser-child-refund-executor.ts": 2, // a joiner's refund to the organiser's card, made and failed later
   "src/lib/group-cancel.ts": 2, // each joiner once cancelled; an old whole-group refund's joiners

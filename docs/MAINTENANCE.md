@@ -4476,12 +4476,14 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
      dismiss it because a lost card dispute already gave the cardholder the $50, B
      still gives back $400, $800 in all: take it to the owner first.
    - **A card dispute on A.** The app counts all the bank took once the dispute is
-     lost, and gives it back to A if Stripe later reports it won. Three cases are
-     left. While the dispute is open nothing counts, so wait for its result before
-     cancelling B. If B was already cancelled, its $400 cannot be taken back. If
-     only part was lost ($20, say) and A is not cancelled, B cancelled first gives
-     back $380, and its member is $20 short if A is cancelled later: cancel A first
-     where both are to be cancelled.
+     lost, and gives it back to A if Stripe later reports it won. The loss comes off
+     A's own $350 first and the note's $50 last, so it does not matter which booking
+     is cancelled first. Two cases are left. While the dispute is open nothing
+     counts, so wait for its result before cancelling B: if B was already cancelled,
+     its $400 cannot be taken back, and a loss above $350 then pays out too much
+     ($770 if $370 was lost, $800 if all $400 was). And if A is never cancelled, a
+     $20 loss still lets B have its full $400, so the $20 is between the club and A's
+     member.
    - **A is a joiner whose place a group organiser paid for by card, and the bank
      took that payment back.** The app cannot tell whose share was lost, so none of
      it counts on A, and B can give back money that has already gone.
