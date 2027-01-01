@@ -127,6 +127,7 @@ beforeEach(() => {
   m.prisma.payment.findUnique.mockResolvedValue(payment());
   m.prisma.payment.findUniqueOrThrow.mockResolvedValue(payment());
   m.prisma.xeroSyncOperation.findUnique.mockImplementation(async () => row());
+  m.prisma.xeroSyncOperation.findMany.mockResolvedValue([]);
   m.prisma.xeroSyncOperation.updateMany.mockImplementation(async () => (m.order.push("claim"), { count: 1 }));
   for (const table of [m.prisma.payment, m.prisma.xeroSyncOperation, m.prisma.xeroObjectLink, m.prisma.paymentTransaction, m.prisma.memberSubscription]) table.findFirst.mockResolvedValue(null);
   m.prisma.membershipSubscriptionCharge.findMany.mockResolvedValue([]);
@@ -215,6 +216,27 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
     m.worth.mockResolvedValue({ booking: { finalPriceCents: 19_000, payment: { changeFeeCents: 1_000 } }, markedModificationIdsAtBuild: ["edit_1"] });
   });
 
+  it.each([200, 240, 230])("after a refused Retry only the first or current amount is accepted: $%i", async (total) => {
+    const operation = stored(refusedRow({ requestPayload: { invoices: [{ lineItems: [{ quantity: 1, unitAmount: 240 }] }], createSending: { earlierSendUnanswered: true, cents: 20_000, billedChangeIds: ["first"] } } }));
+    expect(resolveInvoicePrompt(operation)).toMatchObject({ resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000 });
+    m.worth.mockResolvedValue({ booking: { finalPriceCents: 23_000, payment: { changeFeeCents: 1_000 } }, markedModificationIdsAtBuild: ["now"] });
+    inXero(found({ total }));
+    const result = await answer(operation, { invoiceNumber: "INV-0042" });
+    if (total === 230) {
+      expect(result).toEqual(refused(409, /200\.00 or .*240\.00/));
+      nothingWritten();
+      return;
+    }
+    expect(result).toMatchObject({ metadata: { amountCents: total * 100 } });
+    expect(claimOf().data.requestPayload).toMatchObject({ markedModificationIdsAtBuild: total === 200 ? ["first"] : ["now"] });
+  });
+
+  it.each(["inv-1", "inv-2"])("another row already names the booking invoice: %s", async (invoiceId) => {
+    m.prisma.xeroSyncOperation.findMany.mockResolvedValue([row({ id: "other", xeroObjectId: invoiceId, xeroObjectNumber: "INV-1", requestPayload: requestPayloadNamingInvoice(REQUEST) as never })]);
+    expect(await answer(stored(refusedRow()), { invoiceNumber: "INV-0042" })).toEqual(refused(409, bookingInvoiceAlreadyNamedMessage("INV-1")));
+    nothingWritten();
+  });
+
   it("MUTATION: a bare mark is refused, and the number of the invoice made by hand is named on the row", async () => {
     expect(await answer(refusedRow())).toEqual(refused(400, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES["booking-or-none"]));
     nothingWritten();
@@ -236,7 +258,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
     const named = { ...queued, ...claimOf().data } as XeroSyncOperation;
     expect(named.requestPayload).toMatchObject(QUEUED);
     m.prisma.xeroSyncOperation.findMany.mockResolvedValue([named]);
-    expect(await readNamedBookingInvoice("booking_1")).toMatchObject({ namedBy: "officer", askedCents: 20_000, markedModificationIdsAtBuild: ["edit_1"] });
+    expect(await readNamedBookingInvoice("booking_1")).toMatchObject({ namedBy: "officer", askedCents: 20_000, checkedFeeCents: 1_000, markedModificationIdsAtBuild: ["edit_1"] });
   });
 
   it("MUTATION: a non-replayable row takes the number, which lifts the mark so that its run can link the invoice", async () => {
@@ -252,6 +274,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
 
     it("MUTATION: takes that one's number, and refuses another's while it stands", async () => {
       knownIs("AUTHORISED");
+      m.prisma.xeroSyncOperation.findMany.mockResolvedValue([named()]);
       inXero(found({ invoiceID: "inv-known", invoiceNumber: "INV-0007" }));
       expect(await answer(named(), { invoiceNumber: "INV-0007" })).toMatchObject({ metadata: { invoiceId: "inv-known" } });
       m.prisma.xeroSyncOperation.updateMany.mockClear();
@@ -318,7 +341,7 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
 
 describe("a named invoice voided before its link (ALP-1295)", () => {
   it.each([[true, /marked non-replayable, so the app makes no other/, { replayable: false }], [false, /Press Retry in background/, {}]] as const)("MUTATION: non-replayable before it was named: %s", async (nonReplayable, says, restored) => {
-    const requestPayload = requestPayloadNamingInvoice(requestWithOfficerCheck(QUEUED, { checkedCents: 20_000, nonReplayable }));
+    const requestPayload = requestPayloadNamingInvoice(requestWithOfficerCheck(QUEUED, { checkedCents: 20_000, checkedFeeCents: 2_500, nonReplayable }));
     m.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ requestPayload });
     const xero = { accountingApi: { getInvoice: async () => ({ body: { invoices: [{ invoiceID: "inv-1", status: "VOIDED" }] } }) } } as never;
     const named = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, checkedCents: 20_000, markedModificationIdsAtBuild: [] } as const;
@@ -444,6 +467,7 @@ describe("what the operations list says before anything is typed", () => {
     ["an extra invoice that stored no request, which may be billed another way", extra({ requestPayload: null }), { resolveInvoiceAsk: "extra", resolveInvoiceAmountCents: null }],
     ["an extra invoice that was only queued", extra({ requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "edit_1", priceDiffCents: 9_000, changeFeeCents: 500 } }), { resolveInvoiceAsk: "extra", resolveInvoiceAmountCents: 9_500 }],
     ["a booking's invoice that stored none", row({ requestPayload: null }), { resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: null }],
+    ["a Retry whose first send stored no lines", refusedRow({ requestPayload: { ...REQUEST, createSending: { earlierSendUnanswered: true, cents: null } } }), { resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: null }],
     ["one already named", row({ xeroObjectId: "inv-1", xeroObjectNumber: null, requestPayload: requestPayloadNamingInvoice(REQUEST) as never }), { ...none, resolveRefusal: bookingInvoiceAlreadyNamedMessage(null) }],
     ["one marked non-replayable, which has no Retry to settle it (ALP-1295)", row({ replayable: false }), { resolveInvoiceAsk: "booking-or-none", resolveInvoiceAmountCents: 20_000 }],
     ["one resolved already", row({ manuallyResolvedAt: READ_AT }), none],

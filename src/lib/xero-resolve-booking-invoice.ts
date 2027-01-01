@@ -24,7 +24,7 @@ import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { readPaymentHandMadeNoteExpectation } from "@/lib/bank-refund-void-answer";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingHasExternalSettlement } from "@/lib/booking-external-settlement";
-import { bookingWorthCents } from "@/lib/booking-payment-state";
+import { bookingWorthCents, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -66,6 +66,8 @@ import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { markResolvedInXero } from "@/lib/xero-resolve-mark";
 import type { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 import { createMayBeInXero } from "@/lib/xero-unanswered-write";
+import { earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts";
+import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
 
 type InvoiceRow = Pick<XeroSyncOperation, "entityType" | "operationType" | "localModel" | "localId" | "correlationKey" | "status" | "queueType" | "lastErrorCode" | "manuallyResolvedAt" | "xeroObjectId" | "requestPayload"> & { replayable?: boolean; responsePayload?: unknown };
 
@@ -109,7 +111,7 @@ const settledAnotherWay = (payment: Prisma.PaymentGetPayload<{ select: typeof SE
   bookingHasExternalSettlement({ payment, importRow: payment.booking.importRow }) || paidByOrganiserInternetBanking({ ...payment.booking, payment });
 
 /** What a row whose request raised nothing keeps of the booking its invoice was checked against, as a create's stored request would. */
-type BuiltNow = { checkedCents: number; [MARKED_EDITS_AT_BUILD_KEY]: string[] };
+type BuiltNow = { checkedCents: number; checkedFeeCents: number | null; [MARKED_EDITS_AT_BUILD_KEY]: string[] };
 
 /**
  * The cents an invoice Xero has or may have must come to: what was sent for it,
@@ -117,19 +119,25 @@ type BuiltNow = { checkedCents: number; [MARKED_EDITS_AT_BUILD_KEY]: string[] };
  * booking may have changed since: the invoice is then checked against what the
  * booking is worth now.
  */
-export const sentInvoiceCents = (row: InvoiceRow): number | null =>
-  namesItsInvoice(row) || createMayBeInXero(row) ? (namedInvoiceCheckedCents(row.requestPayload) ?? askedInvoice(row.requestPayload)?.cents ?? null) : null;
+export function sentInvoiceCents(row: InvoiceRow): number | null {
+  if (!namesItsInvoice(row) && !createMayBeInXero(row)) return null;
+  const earlier = earlierBookingSend(row.requestPayload);
+  return namedInvoiceCheckedCents(row.requestPayload) ?? (earlier ? earlier.cents : askedInvoice(row.requestPayload)?.cents ?? null);
+}
 
 /** What the invoice must come to ({@link sentInvoiceCents}), and the contact the app sent, if it got so far. */
-async function expectedInvoice(operation: XeroSyncOperation, bookingId: string, knownIsVoided: boolean): Promise<{ cents: number; contactId: string | null; now: BuiltNow | null }> {
+async function expectedInvoice(operation: XeroSyncOperation, bookingId: string, knownIsVoided: boolean): Promise<{ cents: number; contactId: string | null; now: BuiltNow | null; first?: BuiltNow }> {
   const asked = askedInvoice(operation.requestPayload);
   const contactId = asked?.contactId ?? null;
   const sentCents = knownIsVoided ? null : sentInvoiceCents(operation);
-  if (sentCents !== null) return { cents: sentCents, contactId, now: null };
+  const earlier = earlierBookingSend(operation.requestPayload);
+  if (sentCents !== null && (!earlier || namesItsInvoice(operation))) return { cents: sentCents, contactId, now: null };
   const { booking, markedModificationIdsAtBuild } = await readBookingForPrimaryInvoice(bookingId);
   if (!booking?.payment) throw new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
   const cents = bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents });
-  return { cents, contactId, now: { checkedCents: cents, markedModificationIdsAtBuild } };
+  const now = { checkedCents: cents, checkedFeeCents: recordedChangeFeeCents(booking.payment), markedModificationIdsAtBuild };
+  const first = earlier && sentCents !== null ? { checkedCents: sentCents, checkedFeeCents: null, markedModificationIdsAtBuild: earlier.billedChangeIds } : undefined;
+  return { cents: sentCents ?? cents, contactId, now, first };
 }
 
 /** Whether the invoice a row names was voided or deleted in Xero, so that another may stand in its place. */
@@ -188,11 +196,13 @@ async function resolveBookingInvoice(input: Input): Promise<ResolveAnswer | null
       contactIds: [expected.contactId, owner?.ownerXeroContactId],
       noContact: "neither what the app sent nor the booking's owner has a Xero contact to check it against.",
       expectedAmountCents: expected.cents,
+      currentWorthCents: expected.now?.checkedCents,
       workflow: "resolveBookingInvoice",
       format,
     });
     if (known !== null && !knownIsVoided && invoice.invoiceId !== known) return refusedAnswer(409, bookingInvoiceIsAnotherMessage(operation.xeroObjectNumber));
-    await nameInvoiceOnRow({ operation, paymentId: payment.id, invoice, readAt, now: expected.now, notOwed });
+    const now = invoice.amountCents === expected.now?.checkedCents ? expected.now : expected.first ?? null;
+    await nameInvoiceOnRow({ operation, paymentId: payment.id, invoice, readAt, now, notOwed });
     const linking = await startLinking(operation.id, resolvedById, format);
     return {
       message: linking ? bookingInvoiceBeingLinkedMessage(invoice.invoiceNumber) : bookingInvoiceLinkWaitsMessage(invoice.invoiceNumber),
@@ -228,12 +238,14 @@ async function nameInvoiceOnRow({ operation, paymentId, invoice, readAt, now, no
     if (!row || row.updatedAt.getTime() !== operation.updatedAt.getTime()) throw changed();
     if (await findRetryRunningOrSince(operation.id, readAt, tx)) throw changed();
     if (await findQueuedLiveCopy(row, tx)) throw new ManualBookingPaymentError(QUEUED_LIVE_COPY_REFUSAL, 409);
-    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: SETTLED_ANOTHER_WAY_SELECT });
+    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { ...SETTLED_ANOTHER_WAY_SELECT, bookingId: true } });
     if (payment.xeroInvoiceId) throw changed();
     // Marked paid while Xero was read: the counterpart, `assertNoXeroInvoiceEvidence`, refuses a mark once this row names its invoice.
     if (settledAnotherWay(payment)) throw new ManualBookingPaymentError(notOwed, 409);
+    const named = await readNamedBookingInvoice(payment.bookingId, tx);
+    if (named && named.operationId !== row.id) throw new ManualBookingPaymentError(bookingInvoiceAlreadyNamedMessage(named.invoiceNumber), 409);
     if (await handMadeInvoiceUsedElsewhere(tx, operation.id, invoice.invoiceId)) throw new ManualBookingPaymentError(invoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
-    const requestPayload = requestWithOfficerCheck(now ? { ...asRecord(row.requestPayload), [MARKED_EDITS_AT_BUILD_KEY]: now[MARKED_EDITS_AT_BUILD_KEY] } : row.requestPayload, { checkedCents: now?.checkedCents ?? null, nonReplayable: !row.replayable });
+    const requestPayload = requestWithOfficerCheck(now ? { ...asRecord(row.requestPayload), [MARKED_EDITS_AT_BUILD_KEY]: now[MARKED_EDITS_AT_BUILD_KEY] } : row.requestPayload, { checkedCents: now?.checkedCents ?? null, checkedFeeCents: now?.checkedFeeCents, nonReplayable: !row.replayable });
     const claim = { id: row.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: null };
     if (!(await nameInvoiceOnRowWhere(tx, claim, { requestPayload, invoice, by: "officer" }))) throw changed();
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);

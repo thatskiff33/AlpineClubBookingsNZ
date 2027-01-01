@@ -9,8 +9,12 @@ import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
 import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { groupSettlementInvoiceCreateRowsWhere } from "@/lib/xero-group-settlement-invoice-outbox";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
-import { asRecord, storedResponseLeavesDoubt } from "@/lib/xero-json";
+import { asRecord, storedInvoiceRequestLines, storedResponseLeavesDoubt } from "@/lib/xero-json";
+import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { markedEditsAtBuild } from "@/lib/xero-primary-invoice-fee-at-link";
+import { sanitizeForJson } from "@/lib/xero-sync";
 import { namesItsInvoice } from "@/lib/xero-booking-invoice-mark";
+import { CREATE_SENDING_KEY, earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts";
 import { endedWithoutAnAnswer, ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
 import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
@@ -54,7 +58,7 @@ const LOOKS_IN_XERO_FIRST: readonly (string | null)[] = [
   ...STRIPE_XERO_QUEUE_TYPES,
 ];
 
-type WriteOutcome = Pick<XeroSyncOperation, "status" | "operationType" | "queueType" | "lastErrorCode" | "manuallyResolvedAt">;
+type WriteOutcome = Pick<XeroSyncOperation, "status" | "operationType" | "queueType" | "lastErrorCode" | "manuallyResolvedAt"> & { requestPayload?: unknown; localModel?: string | null };
 
 /** Something this row sent to make in Xero was ended without an answer, and no officer has resolved it: the document (FAILED), or a step after one Xero made (PARTIAL). */
 export function isUnansweredCreatingRow(row: Omit<WriteOutcome, "queueType">): boolean {
@@ -78,7 +82,8 @@ export function isUnansweredXeroCreate(row: WriteOutcome): boolean {
  * nothing may repeat that step until somebody has looked.
  */
 export function mayRepeatAnUnansweredWrite(row: WriteOutcome): boolean {
-  return isUnansweredCreatingRow(row) && !LOOKS_IN_XERO_FIRST.includes(row.queueType);
+  const earlier = row.localModel === "Payment" && row.status === "FAILED" && row.operationType === "CREATE" && row.manuallyResolvedAt === null && earlierBookingSend(row.requestPayload) !== null;
+  return (isUnansweredCreatingRow(row) || earlier) && !LOOKS_IN_XERO_FIRST.includes(row.queueType);
 }
 
 /**
@@ -98,13 +103,27 @@ export function endedInDoubtBeforeCodes(row: Omit<WriteOutcome, "queueType"> & P
 
 /**
  * THE QUESTION "MAY XERO HAVE WHAT THIS FAILED CREATE SENT?" (`INV-SSOT-001`):
- * ended without an answer, or so before such an ending had a code. False where
+ * an unanswered send, even before codes or a later failed Retry. False where
  * Xero refused it, it never left the app, or the row names what Xero made.
  * Resolve asks it: of a group's invoice, and to decide whether an officer may
  * say that a booking has no invoice (ALP-1295).
  */
 export const createMayBeInXero = (row: WriteOutcome & Parameters<typeof endedInDoubtBeforeCodes>[0]): boolean =>
   (row.xeroObjectId === null && isUnansweredXeroCreate(row)) || endedInDoubtBeforeCodes(row);
+
+export function bookingInvoiceRetryClaim(operation: XeroSyncOperation) {
+  const { storedLines } = storedInvoiceRequestLines(operation.requestPayload);
+  const createSending = createMayBeInXero(operation) ? earlierBookingSend(operation.requestPayload) ?? {
+    earlierSendUnanswered: true,
+    cents: storedLines && invoiceLineItemsTotalCents(storedLines),
+    billedChangeIds: [...(markedEditsAtBuild(operation.requestPayload) ?? [])],
+  } : undefined;
+  return {
+    updatedAt: operation.updatedAt,
+    requestPayload: createSending && sanitizeForJson({ ...asRecord(operation.requestPayload), [CREATE_SENDING_KEY]: createSending }),
+    createSending,
+  };
+}
 
 /**
  * Why a group's combined invoice Xero never answered for cannot be resolved by
@@ -156,7 +175,10 @@ export async function firstUnsettledUnansweredCreate(
   sentAs?: { id: string; correlationKey: string | null },
 ): Promise<{ id: string; group: ReadonlySet<string> } | null> {
   const found = await db.xeroSyncOperation.findFirst({
-    where: { AND: [rowsWhere, { status: "FAILED", lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] }, manuallyResolvedAt: null }] },
+    where: { AND: [rowsWhere, { status: "FAILED", manuallyResolvedAt: null, OR: [
+      { lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] } },
+      { requestPayload: { path: [CREATE_SENDING_KEY, "earlierSendUnanswered"], equals: true } },
+    ] }] },
     select: { id: true },
   });
   if (!found) return null;

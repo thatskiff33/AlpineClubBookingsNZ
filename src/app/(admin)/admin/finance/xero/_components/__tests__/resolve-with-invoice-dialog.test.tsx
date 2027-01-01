@@ -54,6 +54,11 @@ afterEach(() => {
 })
 
 describe("a failed invoice's resolve dialog (ALP-1198, ALP-1295)", () => {
+  it("offers both amounts after a failed Retry of an unanswered send", async () => {
+    press(row({ resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000, requestPayload: { createSending: { earlierSendUnanswered: true } } }))
+    expect((await screen.findByRole("dialog")).textContent).toContain("$200.00 or what the booking is worth now")
+  })
+
   it("MUTATION: asks for a booking invoice's number alone, says the amount it must be for, and sends the number", async () => {
     const { fetchMock, sent } = answering({ ok: true, message: "Recorded" }, 200)
     press(row({ resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000 }))

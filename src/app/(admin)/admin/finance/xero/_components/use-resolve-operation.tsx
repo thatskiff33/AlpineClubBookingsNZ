@@ -6,6 +6,7 @@ import type { ActionFailure } from "@/hooks/use-action-failure"
 import { useClubFormat } from "@/components/club-format-provider"
 import { formatCents } from "@/lib/utils"
 import { RESOLVE_INVOICE_QUESTIONS, resolveInvoiceChoices, resolveInvoiceNumberHelp } from "@/lib/xero-resolve-invoice-copy"
+import { earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts"
 import { postJson } from "./api"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
 import { useResolveWithInvoiceDialog } from "./resolve-with-invoice-dialog"
@@ -98,7 +99,7 @@ export function useResolveOperation(input: {
     const ask = operation.resolveInvoiceAsk
     if (ask) {
       const amount = operation.resolveInvoiceAmountCents === null ? null : formatCents(operation.resolveInvoiceAmountCents, clubFormat)
-      const numberHelp = resolveInvoiceNumberHelp(ask, amount)
+      const numberHelp = resolveInvoiceNumberHelp(ask, amount, ask !== "extra" && !operation.xeroObjectId && !!earlierBookingSend(operation.requestPayload))
       const choices = resolveInvoiceChoices(ask, numberHelp)
       openResolveWithInvoice({
         title: RESOLVE_INVOICE_QUESTIONS[ask].title,

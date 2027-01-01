@@ -78,8 +78,8 @@ export const RESOLVE_INVOICE_QUESTIONS: Record<ResolveInvoiceAsk, { title: strin
 };
 
 /** What the invoice must be. */
-export const resolveInvoiceNumberHelp = (ask: ResolveInvoiceAsk, amount: string | null) =>
-  `${amount ? `It must be for exactly ${amount}, and approved or paid.` : RESOLVE_INVOICE_QUESTIONS[ask].numberHelpWithoutAmount} The app checks its ${HAND_MADE_DOCUMENT_CHECKS}.`;
+export const resolveInvoiceNumberHelp = (ask: ResolveInvoiceAsk, amount: string | null, acceptsCurrentWorth = false) =>
+  `${amount ? `It must be for exactly ${amount}${acceptsCurrentWorth ? " or what the booking is worth now" : ""}, and approved or paid.` : RESOLVE_INVOICE_QUESTIONS[ask].numberHelpWithoutAmount} The app checks its ${HAND_MADE_DOCUMENT_CHECKS}.`;
 
 /** The answers to choose between, or undefined where only the number is taken. */
 export function resolveInvoiceChoices(ask: ResolveInvoiceAsk, numberHelp: string) {

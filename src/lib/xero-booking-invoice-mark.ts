@@ -28,6 +28,12 @@ const NAMED_BY_KEYS = { officer: "invoiceNamedByOfficer", app: "invoiceNamedByAp
 
 /** What an officer's invoice was checked against where the app's own request raised nothing: what the booking was worth then (ALP-1295). */
 const CHECKED_CENTS_KEY = "namedInvoiceCheckedCents";
+const CHECKED_FEE_KEY = "namedInvoiceCheckedFeeCents";
+
+export function namedInvoiceCheckedFeeCents(requestPayload: unknown): number | null {
+  const fee = asRecord(requestPayload)?.[CHECKED_FEE_KEY];
+  return typeof fee === "number" ? fee : null;
+}
 /** The officer had marked the row non-replayable. Naming the invoice lifts that, since its run then only reads it; forgetting the invoice puts it back (ALP-1295). */
 const WAS_NON_REPLAYABLE_KEY = "nonReplayableBeforeNamed";
 
@@ -41,10 +47,11 @@ export function namedInvoiceCheckedCents(requestPayload: unknown): number | null
 export const wasNonReplayable = (requestPayload: unknown): boolean => asRecord(requestPayload)?.[WAS_NON_REPLAYABLE_KEY] === true;
 
 /** A stored request with what an officer's answer adds to it. */
-export function requestWithOfficerCheck(requestPayload: unknown, check: { checkedCents: number | null; nonReplayable: boolean }): Record<string, unknown> {
+export function requestWithOfficerCheck(requestPayload: unknown, check: { checkedCents: number | null; checkedFeeCents?: number | null; nonReplayable: boolean }): Record<string, unknown> {
   return {
     ...asRecord(requestPayload),
     ...(check.checkedCents === null ? {} : { [CHECKED_CENTS_KEY]: check.checkedCents }),
+    ...(check.checkedFeeCents == null ? {} : { [CHECKED_FEE_KEY]: check.checkedFeeCents }),
     ...(check.nonReplayable ? { [WAS_NON_REPLAYABLE_KEY]: true } : {}),
   };
 }
@@ -79,7 +86,7 @@ export async function nameInvoiceOnRowWhere(
 export function requestWithoutInvoiceMark(requestPayload: unknown, by: readonly InvoiceNamedBy[]): Record<string, unknown> {
   const request = { ...asRecord(requestPayload) };
   for (const who of by) delete request[NAMED_BY_KEYS[who]];
-  if (by.includes("officer")) for (const key of [CHECKED_CENTS_KEY, WAS_NON_REPLAYABLE_KEY]) delete request[key];
+  if (by.includes("officer")) for (const key of [CHECKED_CENTS_KEY, CHECKED_FEE_KEY, WAS_NON_REPLAYABLE_KEY]) delete request[key];
   return request;
 }
 

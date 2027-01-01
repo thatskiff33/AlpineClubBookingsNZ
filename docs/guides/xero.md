@@ -1594,7 +1594,7 @@ runs out, even if the member has paid.
 
 1. Make the invoice in Xero, for the member's own contact and for exactly what the
    booking is worth now, before any account credit on it. Approve it. Where the
-   box in step 3 shows an amount, the invoice must be for that amount instead.
+   box in step 3 shows an amount, use that amount unless it offers both.
 2. Straight away, before you wait for any payment, open **Xero Operations** and
    find the failed operation.
 3. Press **Resolve (fixed in Xero)** and give the invoice's number. The app checks
@@ -1609,6 +1609,20 @@ the app does not offer that answer, because the invoice may be there: give its
 number, or press **Retry in background**. An operation marked non-replayable has no
 Retry, so it takes either answer. A number lifts that mark, because the app then
 only reads your invoice and sends none.
+
+**If Retry failed too**, look for the first invoice in Xero even if the latest
+error says the app could not connect. When the app remembers the unanswered
+send, it accepts either the original total or the booking's worth now. Give the
+number of the invoice that stands. The app works out the difference from that
+invoice. If another operation already names it, finish linking it with **Retry
+in background** on that operation. If two invoices stand, ask the treasurer to
+check both and their payments before doing anything else.
+
+An older Retry may have replaced the only record of the first send. The app
+then checks the latest request and answer alone. If it refuses the right number
+because the booking changed, do not remove a payment, void the invoice, choose
+**No invoice is needed** or retry. Ask the treasurer to check what was billed
+and paid before the hold expires.
 
 **If you resolved one before this was released** (ALP-1295). The app asked only for
 a reason, so it does not know which invoice you made, and the number cannot be

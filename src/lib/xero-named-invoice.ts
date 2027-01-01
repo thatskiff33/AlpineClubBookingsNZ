@@ -24,7 +24,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi } from "@/lib/xero-api-client";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { invoiceNamedBy, namedInvoiceCheckedCents, requestWithoutInvoiceMark, wasNonReplayable, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
+import { invoiceNamedBy, namedInvoiceCheckedCents, namedInvoiceCheckedFeeCents, requestWithoutInvoiceMark, wasNonReplayable, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
 import { keptCreditLeftToAllocateCents } from "@/lib/xero-cancelled-booking-credit";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
@@ -47,6 +47,7 @@ export interface NamedBookingInvoice {
   askedCents: number;
   /** That worth, where it is what the invoice was checked against; else null. */
   checkedCents: number | null;
+  checkedFeeCents?: number | null;
   /** The edits already marked as settled against the primary invoice when that request was built; it stores them only where there were some. */
   markedModificationIdsAtBuild: readonly string[];
 }
@@ -62,7 +63,7 @@ export async function readNamedBookingInvoice(bookingId: string, db: Pick<Prisma
     const namedBy = invoiceNamedBy(row);
     if (!namedBy || row.xeroObjectId === null) continue;
     const checkedCents = namedInvoiceCheckedCents(row.requestPayload);
-    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, checkedCents, askedCents: checkedCents ?? invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
+    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, checkedCents, checkedFeeCents: namedInvoiceCheckedFeeCents(row.requestPayload), askedCents: checkedCents ?? invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
   }
   return null;
 }

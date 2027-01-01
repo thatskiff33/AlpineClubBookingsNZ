@@ -52,7 +52,7 @@ import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero, findUnrecor
 
 const REQUEST = { invoices: [{ lineItems: [{ quantity: 2, unitAmount: 100 }], lineAmountTypes: "Inclusive" }] };
 const requestPayloadNamingInvoice = (request: object, by: InvoiceNamedBy = "officer") => requestNamingInvoice(request, by);
-const NAMED: NamedBookingInvoice = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, checkedCents: null, markedModificationIdsAtBuild: [] };
+const NAMED: NamedBookingInvoice = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, checkedCents: null, checkedFeeCents: null, markedModificationIdsAtBuild: [] };
 const xero = { accountingApi: { getInvoice: m.getInvoice } } as unknown as XeroClient;
 
 beforeEach(() => vi.resetAllMocks());

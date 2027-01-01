@@ -115,18 +115,28 @@ export const supplementaryRetryFields = (retry: SupplementaryRetryRecord) => ({ 
 /** The queued row a retry's own row says it replays; null for any other row. */
 export const replayedRequestId = (requestPayload: unknown): string | null => readString(asRecord(asRecord(requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.sourceId);
 
+function sendFigures(stamp: Record<string, unknown>) {
+  return { earlierSendUnanswered: stamp.earlierSendUnanswered === true, cents: readNumber(stamp.cents), billedChangeIds: stringsOf(stamp.billedChangeIds) ?? [] };
+}
+
+export function earlierBookingSend(requestPayload: unknown) {
+  const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
+  const figures = stamp && sendFigures(stamp);
+  return figures?.earlierSendUnanswered ? figures : null;
+}
+
 export function readCreateSendingStamp(requestPayload: unknown): CreateSendingStamp | null {
   const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
   if (!stamp) return null;
+  const figures = sendFigures(stamp);
   return {
     claimStartedAt: readString(stamp.claimStartedAt),
     sentAt: readString(stamp.sentAt),
     firstSentAt: readString(stamp.firstSentAt),
     keyFirstUsedAt: readString(stamp.keyFirstUsedAt),
-    earlierSendUnanswered: stamp.earlierSendUnanswered === true,
+    ...figures,
     key: readString(stamp.key) ?? "",
-    cents: readNumber(stamp.cents) ?? 0,
-    billedChangeIds: stringsOf(stamp.billedChangeIds) ?? [],
+    cents: figures.cents ?? 0,
   };
 }
 

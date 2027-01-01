@@ -12871,12 +12871,17 @@ Resolve on a failed booking invoice checks the invoice in Xero first, outside an
 transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
 then takes `lock(1)`, then the Payment row, and re-reads the row, a retry running
 or since the read, a copy of the invoice queued or running on a row of its own, the
-payment's invoice and whether anything else here records that invoice. A copy
+payment's invoice, any number named on another row for this booking and whether
+anything else here records that invoice. A copy
 queued after that look reads the named invoice before it sends, several Xero and
 database reads after its claim. Each refuses with a 409 that writes nothing. The guarded claim
 (id, status, `updatedAt`, not resolved) writes the invoice on the row, lifts a
 non-replayable mark, whose run now only reads, and nothing else: the row's own Retry is queued after the commit, and its worker writes the
-link as it does for any booking invoice. Its counterpart is the mark-paid door
+link as it does for any booking invoice. Retry checks `updatedAt` when claiming
+the row and keeps the first unanswered send before looking up the contact.
+During deployment an old worker can forget a voided or deleted invoice without
+restoring the non-replayable mark. Check Xero and restore that mark before any
+Retry, including Retry Active Failed. Its counterpart is the mark-paid door
 (`settleBookingPaymentInTransaction`), which holds the same `lock(1)`: whichever commits
 first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse

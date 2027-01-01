@@ -75,10 +75,11 @@ export function primaryInvoiceBilledFee(
   xeroInvoiceId: string,
   lineItems: ReadonlyArray<LineItem>,
   handMadeTotalCents?: number | null,
+  checkedFeeCents?: number | null,
 ): PrimaryInvoiceBilledFee {
   return {
     xeroInvoiceId,
-    billedChangeFeeCents: billedChangeFeeCents(lineItems),
+    billedChangeFeeCents: checkedFeeCents ?? billedChangeFeeCents(lineItems),
     billedTotalCents: handMadeTotalCents ?? invoiceLineItemsTotalCents(lineItems),
   };
 }

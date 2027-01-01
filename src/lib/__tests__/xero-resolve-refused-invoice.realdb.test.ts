@@ -11,7 +11,7 @@
  * Ordinary Vitest runs skip the whole file. It owns its `race-1295-` rows.
  */
 import { describe, expect, it, vi } from "vitest";
-import { RESOLVE_BOOKING_INVOICE_NONE_MESSAGE, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES, bookingInvoiceIsAnotherMessage } from "@/lib/xero-resolve-invoice-copy";
+import { RESOLVE_BOOKING_INVOICE_NONE_MESSAGE, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES, bookingInvoiceAlreadyNamedMessage, bookingInvoiceIsAnotherMessage } from "@/lib/xero-resolve-invoice-copy";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -56,6 +56,83 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     expect(await expiryRuns()).toMatchObject({ released: 0 });
     await isPaidOn(invoiceId);
     expect(h.invoiceCents()).toEqual([20_000]);
+  });
+
+  async function refusedRetry(outcome: "made" | "never-arrived") {
+    await h.internetBankingBooking(20_000);
+    h.xero.loseNext("createInvoices", outcome);
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    await h.runInto("time-out");
+    const original = await h.unansweredRow();
+    await h.priceChanges(24_000);
+    h.xero.loseNext("createInvoices", "never-arrived", 0, "400");
+    await h.retry(original.id);
+    expect(h.xero.allLost()).toBe(true);
+    expect(await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({ status: "FAILED", lastErrorCode: "400" });
+    return original.id;
+  }
+
+  it("a refused Retry cannot close an unanswered invoice as not needed", async () => {
+    const id = await refusedRetry("made");
+    expect(await h.resolve(id, undefined, { billedAnotherWay: true })).toMatchObject({ status: 400 });
+  });
+
+  it("a refused Retry keeps the first paid invoice and bills only the increase", async () => {
+    const id = await refusedRetry("made");
+    const invoice = h.fake.snapshot().invoices[0]!;
+    await h.memberPays(invoice.invoiceID, 20_000);
+    expect(await h.resolve(id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+    await h.runWorkers();
+    expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: invoice.invoiceID });
+    expect(await h.prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: h.PAYMENT, kind: "PRIMARY" } })).toMatchObject({ xeroInvoiceId: invoice.invoiceID, status: "SUCCEEDED", amountCents: 20_000 });
+    expect(h.invoiceCents()).toEqual([20_000, 4_000]);
+  });
+
+  it("a refused Retry also accepts a replacement for the current worth", async () => {
+    const id = await refusedRetry("never-arrived");
+    const invoiceId = byHand(24_000);
+    expect(await h.resolve(id, await h.invoiceNumber())).toMatchObject({ status: 200 });
+    await h.runWorkers();
+    expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: invoiceId });
+    expect(h.invoiceCents()).toEqual([24_000]);
+  });
+
+  async function failLink(id: string, number: string) {
+    h.xero.loseNext("getInvoice", "never-arrived", 0, "503");
+    expect(await h.resolve(id, number)).toMatchObject({ status: 200 });
+    await h.runInto("503");
+    expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: null });
+  }
+
+  it("two refused rows cannot name two invoices while the first link waits", async () => {
+    const first = await refusedInvoice();
+    await h.reprice(24_000);
+    h.xero.loseNext("createInvoices", "never-arrived", 0, "400");
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    await h.runInto("400");
+    const second = await failedRow();
+    expect(second.id).not.toBe(first.id);
+    byHand(24_000);
+    const number = await h.invoiceNumber();
+    await failLink(first.id, number);
+    h.fake.createInvoice("second", h.contact(), 24_000);
+    for (const offered of [await h.invoiceNumber(), number]) {
+      expect(await h.resolve(second.id, offered)).toEqual({ status: 409, said: bookingInvoiceAlreadyNamedMessage(number) });
+    }
+  });
+
+  it("a single line covering a change fee leaves only the later price increase", async () => {
+    const first = await refusedInvoice();
+    await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { changeFeeCents: 2_500 } });
+    byHand(22_500);
+    await failLink(first.id, await h.invoiceNumber());
+    await returnLinesFromXero([{ quantity: 1, unitAmount: 225 }]);
+    await h.priceChanges(21_000);
+    if (!(await bookingPayment()).xeroInvoiceId) await h.retry(first.id);
+    await h.runWorkers();
+    expect(h.invoiceCents()).toEqual([22_500, 1_000]);
+    const extra = await h.prisma.xeroSyncOperation.findFirstOrThrow({ where: { ...h.ours(), queueType: "SUPPLEMENTARY_INVOICE" } });
+    expect(extra.requestPayload).toMatchObject({ priceDiffCents: 1_000, changeFeeCents: 0 });
   });
 
   it("a member who paid before Resolve is pressed is matched by it", async () => {
@@ -129,15 +206,7 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     await h.nothingWaiting();
   });
 
-  it.each([
-    ["typed with its GST apart from its prices", 20_000, [{ quantity: 1, unitAmount: 173.91 }]],
-    ["typed with a discount", 20_000, [{ quantity: 1, unitAmount: 250, discountRate: 20 }]],
-    ["for a booking whose own lines do not add up to its worth", 21_000, undefined],
-  ])("MUTATION: one %s bills its total: the treasurer is asked nothing", async (_name, cents, lineItems) => {
-    const refused = await refusedInvoice();
-    await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { totalPriceCents: cents, finalPriceCents: cents } });
-    const invoiceId = byHand(cents);
-    const number = await h.invoiceNumber();
+  async function returnLinesFromXero(lineItems: object[] | undefined) {
     const { setXeroClientForTests } = await import("@/lib/xero-test-client-override");
     const { xero, tenantId } = h.xero.session;
     const api = new Proxy(xero.accountingApi, {
@@ -151,6 +220,18 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
       },
     });
     setXeroClientForTests({ tenantId, xero: new Proxy(xero, { get: (client, name, receiver) => (name === "accountingApi" ? api : Reflect.get(client, name, receiver)) }) });
+  }
+
+  it.each([
+    ["typed with its GST apart from its prices", 20_000, [{ quantity: 1, unitAmount: 173.91 }]],
+    ["typed with a discount", 20_000, [{ quantity: 1, unitAmount: 250, discountRate: 20 }]],
+    ["for a booking whose own lines do not add up to its worth", 21_000, undefined],
+  ])("MUTATION: one %s bills its total: the treasurer is asked nothing", async (_name, cents, lineItems) => {
+    const refused = await refusedInvoice();
+    await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { totalPriceCents: cents, finalPriceCents: cents } });
+    const invoiceId = byHand(cents);
+    const number = await h.invoiceNumber();
+    await returnLinesFromXero(lineItems);
     expect(await h.resolve(refused.id, number)).toMatchObject({ status: 200 });
     await h.runWorkers();
     expect((await bookingPayment()).xeroInvoiceId).toBe(invoiceId);
