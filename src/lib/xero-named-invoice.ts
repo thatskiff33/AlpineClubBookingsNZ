@@ -45,6 +45,8 @@ export interface NamedBookingInvoice {
   invoiceNumber: string | null;
   /** What the invoice was checked against: what the stored request asked for or, where that raised nothing, what the booking was worth then. */
   askedCents: number;
+  /** That worth, where it is what the invoice was checked against; else null. */
+  checkedCents: number | null;
   /** The edits already marked as settled against the primary invoice when that request was built; it stores them only where there were some. */
   markedModificationIdsAtBuild: readonly string[];
 }
@@ -59,7 +61,8 @@ export async function readNamedBookingInvoice(bookingId: string, db: Pick<Prisma
   for (const row of rows) {
     const namedBy = invoiceNamedBy(row);
     if (!namedBy || row.xeroObjectId === null) continue;
-    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, askedCents: namedInvoiceCheckedCents(row.requestPayload) ?? invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
+    const checkedCents = namedInvoiceCheckedCents(row.requestPayload);
+    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, checkedCents, askedCents: checkedCents ?? invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
   }
   return null;
 }

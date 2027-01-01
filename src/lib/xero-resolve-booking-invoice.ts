@@ -36,9 +36,12 @@ import { prisma } from "@/lib/prisma";
 import { scheduleAfterResponse } from "@/lib/schedule-after-response";
 import { isXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { handMadeInvoiceUsedElsewhere, verifyHandMadeInvoice, type VerifiedHandMadeInvoice } from "@/lib/xero-hand-made-invoice";
+import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
+import { xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { readXeroInvoice } from "@/lib/xero-invoice-balance";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
-import { nameInvoiceOnRowWhere, namesItsInvoice, requestWithOfficerCheck } from "@/lib/xero-booking-invoice-mark";
+import { namedInvoiceCheckedCents, nameInvoiceOnRowWhere, namesItsInvoice, requestWithOfficerCheck } from "@/lib/xero-booking-invoice-mark";
 import { enqueueXeroSyncOperationRetry, processQueuedXeroOperationRetries } from "@/lib/xero-operation-queue";
 import { findQueuedLiveCopy, findRetryRunningOrSince, QUEUED_LIVE_COPY_REFUSAL, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
 import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
@@ -53,6 +56,7 @@ import {
   bookingInvoiceAlreadyLinkedMessage,
   bookingInvoiceAlreadyNamedMessage,
   bookingInvoiceBeingLinkedMessage,
+  bookingInvoiceIsAnotherMessage,
   bookingInvoiceLinkWaitsMessage,
   invoiceUsedElsewhereMessage,
   type ResolveInvoiceAsk,
@@ -74,7 +78,8 @@ const isBookingInvoiceCreate = (row: InvoiceRow): row is InvoiceRow & { localId:
  * invoice's number, or, once given, only a Retry. Where Xero may have one
  * (`createMayBeInXero`) "none is needed" is not taken: a Retry settles that. One
  * marked non-replayable has no Retry, so it takes either answer, and a number
- * lifts the mark, since its run then sends nothing. Null for any other row.
+ * lifts the mark, since its run then sends nothing; where the row names an
+ * invoice already, only that one's while it stands. Null for any other row.
  */
 export function bookingInvoiceAsk(row: InvoiceRow): Exclude<ResolveInvoiceAsk, "extra"> | "retry" | null {
   if (row.status !== "FAILED" || row.manuallyResolvedAt !== null || !isBookingInvoiceCreate(row)) return null;
@@ -107,22 +112,33 @@ const settledAnotherWay = (payment: Prisma.PaymentGetPayload<{ select: typeof SE
 type BuiltNow = { checkedCents: number; [MARKED_EDITS_AT_BUILD_KEY]: string[] };
 
 /**
- * The cents an invoice Xero may have must come to: what was sent for it. Null
- * where nothing was made, so the booking may have changed since: the invoice
- * is then checked against what the booking is worth now, as a Retry would bill.
+ * The cents an invoice Xero has or may have must come to: what was sent for it,
+ * or what an officer's was checked against. Null where nothing was made, so the
+ * booking may have changed since: the invoice is then checked against what the
+ * booking is worth now.
  */
-export const sentInvoiceCents = (row: InvoiceRow): number | null => (createMayBeInXero(row) ? (askedInvoice(row.requestPayload)?.cents ?? null) : null);
+export const sentInvoiceCents = (row: InvoiceRow): number | null =>
+  namesItsInvoice(row) || createMayBeInXero(row) ? (namedInvoiceCheckedCents(row.requestPayload) ?? askedInvoice(row.requestPayload)?.cents ?? null) : null;
 
 /** What the invoice must come to ({@link sentInvoiceCents}), and the contact the app sent, if it got so far. */
-async function expectedInvoice(operation: XeroSyncOperation, bookingId: string): Promise<{ cents: number; contactId: string | null; now: BuiltNow | null }> {
+async function expectedInvoice(operation: XeroSyncOperation, bookingId: string, knownIsVoided: boolean): Promise<{ cents: number; contactId: string | null; now: BuiltNow | null }> {
   const asked = askedInvoice(operation.requestPayload);
   const contactId = asked?.contactId ?? null;
-  const sentCents = sentInvoiceCents(operation);
+  const sentCents = knownIsVoided ? null : sentInvoiceCents(operation);
   if (sentCents !== null) return { cents: sentCents, contactId, now: null };
   const { booking, markedModificationIdsAtBuild } = await readBookingForPrimaryInvoice(bookingId);
   if (!booking?.payment) throw new ManualBookingPaymentError(RESOLVE_INVOICE_CHANGED_MESSAGE, 409);
   const cents = bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents });
   return { cents, contactId, now: { checkedCents: cents, markedModificationIdsAtBuild } };
+}
+
+/** Whether the invoice a row names was voided or deleted in Xero, so that another may stand in its place. */
+async function isVoidedInXero(invoiceId: string): Promise<boolean> {
+  const { status } = await readXeroInvoice(invoiceId).catch((error: unknown) => {
+    logger.error({ err: error, invoiceId }, "Could not read the invoice a booking's failed operation names (ALP-1295)");
+    throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "invoice"), 409);
+  });
+  return cancelledInvoiceStatus(status) !== null;
 }
 
 type Input = ResolveAnswerInput<{ invoiceNumber?: string; billedAnotherWay?: true }> & { beside: Awaited<ReturnType<typeof readAttemptsBeside>> };
@@ -159,7 +175,10 @@ async function resolveBookingInvoice(input: Input): Promise<ResolveAnswer | null
   if (precheck) return refusedAnswer(409, precheck);
   try {
     const format = await clubFormatValues();
-    const expected = await expectedInvoice(operation, payment.bookingId);
+    // Non-replayable, and it names its invoice: while that one stands, another would leave it live in Xero with nothing here to say so.
+    const known = namesItsInvoice(operation) ? operation.xeroObjectId : null;
+    const knownIsVoided = known !== null && (await isVoidedInXero(known));
+    const expected = await expectedInvoice(operation, payment.bookingId, knownIsVoided);
     const owner = await readPaymentHandMadeNoteExpectation(payment.id);
     const invoice = await verifyHandMadeInvoice({
       number,
@@ -172,6 +191,7 @@ async function resolveBookingInvoice(input: Input): Promise<ResolveAnswer | null
       workflow: "resolveBookingInvoice",
       format,
     });
+    if (known !== null && !knownIsVoided && invoice.invoiceId !== known) return refusedAnswer(409, bookingInvoiceIsAnotherMessage(operation.xeroObjectNumber));
     await nameInvoiceOnRow({ operation, paymentId: payment.id, invoice, readAt, now: expected.now, notOwed });
     const linking = await startLinking(operation.id, resolvedById, format);
     return {

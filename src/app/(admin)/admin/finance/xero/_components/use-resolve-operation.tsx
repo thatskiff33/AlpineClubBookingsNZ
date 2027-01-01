@@ -102,7 +102,7 @@ export function useResolveOperation(input: {
       const choices = resolveInvoiceChoices(ask, numberHelp)
       openResolveWithInvoice({
         title: RESOLVE_INVOICE_QUESTIONS[ask].title,
-        description: RESOLVE_INVOICE_QUESTIONS[ask].context(amount),
+        description: RESOLVE_INVOICE_QUESTIONS[ask].context(amount, operation.xeroObjectNumber),
         ...(choices ? { choices } : { numberHelp }),
         submitLabel: "Record the answer",
         submit: ({ number, reason }) => send(operation.id, number === null ? { billedAnotherWay: true, reason } : { invoiceNumber: number, reason }),

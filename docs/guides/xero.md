@@ -1588,7 +1588,8 @@ and a booking whose beds are held for a bank transfer is cancelled when the hold
 runs out, even if the member has paid.
 
 1. Make the invoice in Xero, for the member's own contact and for exactly what the
-   booking is worth now, before any account credit on it. Approve it.
+   booking is worth now, before any account credit on it. Approve it. Where the
+   box in step 3 shows an amount, the invoice must be for that amount instead.
 2. Straight away, before you wait for any payment, open **Xero Operations** and
    find the failed operation.
 3. Press **Resolve (fixed in Xero)** and give the invoice's number. The app checks
@@ -1596,7 +1597,9 @@ runs out, even if the member has paid.
 
 If the booking needs no invoice, or was billed another way, choose **No invoice is
 needed, or it was billed another way**. The app then matches no payment in Xero to
-the booking, and a bank transfer hold still runs out. Where Xero never answered,
+the booking, and a bank transfer hold still runs out. If **Xero Operations** lists
+another failed invoice for the same booking, resolve that one the same way, and do
+not press **Retry** or **Retry Active Failed** first: either would send it. Where Xero never answered,
 the app does not offer that answer, because the invoice may be there: give its
 number, or press **Retry in background**. An operation marked non-replayable has no
 Retry, so it takes either answer. A number lifts that mark, because the app then

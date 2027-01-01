@@ -11,7 +11,7 @@
  * Ordinary Vitest runs skip the whole file. It owns its `race-1295-` rows.
  */
 import { describe, expect, it, vi } from "vitest";
-import { RESOLVE_BOOKING_INVOICE_NONE_MESSAGE, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES } from "@/lib/xero-resolve-invoice-copy";
+import { RESOLVE_BOOKING_INVOICE_NONE_MESSAGE, RESOLVE_INVOICE_ANSWER_REQUIRED_MESSAGES, bookingInvoiceIsAnotherMessage } from "@/lib/xero-resolve-invoice-copy";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -107,6 +107,55 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     await h.memberPays(second, 20_000);
     await isPaidOn(second);
     expect(h.invoiceCents()).toEqual([20_000]);
+  });
+
+  it("MUTATION: non-replayable, and naming an invoice that stands: another number is refused until that one is voided", async () => {
+    const refused = await refusedInvoice();
+    const known = byHand(20_000);
+    const knownNumber = await h.invoiceNumber();
+    const { nameInvoiceOnRowWhere } = await import("@/lib/xero-booking-invoice-mark");
+    await nameInvoiceOnRowWhere(h.prisma, { id: refused.id }, { requestPayload: refused.requestPayload, invoice: { invoiceId: known, invoiceNumber: knownNumber }, by: "app" });
+    await h.markNonReplayable(refused.id);
+    const other = h.fake.createInvoice("other", h.contact(), 20_000).invoiceID;
+    const otherNumber = await h.invoiceNumber();
+    expect(await h.resolve(refused.id, otherNumber)).toEqual({ status: 409, said: bookingInvoiceIsAnotherMessage(knownNumber) });
+    // What it was sent for, whatever the booking is worth by now.
+    await h.reprice(24_000);
+    expect(await h.resolve(refused.id, otherNumber)).toEqual({ status: 409, said: bookingInvoiceIsAnotherMessage(knownNumber) });
+    await h.reprice(20_000);
+    h.fake.voidInvoice(known);
+    expect(await h.resolve(refused.id, otherNumber)).toMatchObject({ status: 200 });
+    expect((await bookingPayment()).xeroInvoiceId).toBe(other);
+    await h.nothingWaiting();
+  });
+
+  it.each([
+    ["typed with its GST apart from its prices", 20_000, [{ quantity: 1, unitAmount: 173.91 }]],
+    ["typed with a discount", 20_000, [{ quantity: 1, unitAmount: 250, discountRate: 20 }]],
+    ["for a booking whose own lines do not add up to its worth", 21_000, undefined],
+  ])("MUTATION: one %s bills its total: the treasurer is asked nothing", async (_name, cents, lineItems) => {
+    const refused = await refusedInvoice();
+    await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { totalPriceCents: cents, finalPriceCents: cents } });
+    const invoiceId = byHand(cents);
+    const number = await h.invoiceNumber();
+    const { setXeroClientForTests } = await import("@/lib/xero-test-client-override");
+    const { xero, tenantId } = h.xero.session;
+    const api = new Proxy(xero.accountingApi, {
+      get(target, name, receiver) {
+        const method: unknown = Reflect.get(target, name, receiver);
+        if (name !== "getInvoice" || typeof method !== "function") return method;
+        return async (...args: unknown[]) => {
+          const answer = (await Reflect.apply(method, target, args)) as { body: { invoices: object[] } };
+          return { ...answer, body: { invoices: answer.body.invoices.map((invoice) => ({ ...invoice, ...(lineItems ? { lineItems } : {}) })) } };
+        };
+      },
+    });
+    setXeroClientForTests({ tenantId, xero: new Proxy(xero, { get: (client, name, receiver) => (name === "accountingApi" ? api : Reflect.get(client, name, receiver)) }) });
+    expect(await h.resolve(refused.id, number)).toMatchObject({ status: 200 });
+    await h.runWorkers();
+    expect((await bookingPayment()).xeroInvoiceId).toBe(invoiceId);
+    expect(await h.prisma.xeroSyncOperation.count({ where: { ...h.ours(), entityType: "REVIEW" } })).toBe(0);
+    expect(h.invoiceCents()).toEqual([cents]);
   });
 
   it("no invoice is needed: the row closes, links nothing, and the app raises none by itself", async () => {
