@@ -13,7 +13,7 @@ import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
 import { OWED_BOOKING_NOTICE_SELECT, owedNoticeOwnerName } from "@/lib/booking-notice-unsent-alert";
-import type { ReviewWaitingCause } from "@/lib/email-message-review-waiting";
+import { reviewWaitingCauseOf, type ReviewWaitingCause } from "@/lib/email-message-review-waiting";
 import { sendAdminBookingReviewWaitingAlert } from "@/lib/email/booking-review-waiting";
 import logger from "@/lib/logger";
 import {
@@ -27,6 +27,7 @@ import { OWED_MEMBER_NOTICE_SWEEP_AFTER_MS } from "@/lib/owed-notice/member-emai
 import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { recordOwedNoticesIfKeyable, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { writtenReviewReason } from "@/lib/review-reason-label";
 
 const KIND = "booking-review-waiting-officers" satisfies OwedNoticeKind;
 
@@ -79,8 +80,7 @@ const REVIEW_WAITING: OwedNoticeDeliverer<WaitingBooking> = {
   stillOwed: async (booking) => noLongerWaits(booking) ?? true,
   sendBy: (_booking, marker) => owedOfficerAlertSendBy(marker),
   deliver: (booking, marker, { job }) => {
-    const payload = marker.payload as { cause?: unknown } | null;
-    const cause: ReviewWaitingCause = payload?.cause === "member-sent" ? "member-sent" : "hold-stopped";
+    const cause = reviewWaitingCauseOf(marker.payload);
     return owedOfficerAlertOutcome("email about a booking waiting for a decision", { bookingId: booking.id, job }, () =>
       sendAdminBookingReviewWaitingAlert({
         cause,
@@ -91,7 +91,7 @@ const REVIEW_WAITING: OwedNoticeDeliverer<WaitingBooking> = {
         checkOut: booking.checkOut,
         guestCount: booking.guests.length,
         reviewReason: booking.adminReviewReason ?? "",
-        memberReason: cause === "member-sent" ? booking.memberReviewJustification : null,
+        memberReason: writtenReviewReason(booking.memberReviewJustification),
       }),
     );
   },

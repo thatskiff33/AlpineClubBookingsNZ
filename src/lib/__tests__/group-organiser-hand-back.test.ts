@@ -411,7 +411,7 @@ describe("resendUnsentGroupOrganiserHandBackAlerts (the reaper's task-keyed retr
     expect(await resendUnsentGroupOrganiserHandBackAlerts(cutoff, CLUB_FORMAT_TEST)).toBe(0);
 
     expect(mocks.bookingCount).toHaveBeenCalledWith({
-      where: { parentBookingId: "org-1", organiserSettled: true, deletedAt: null, status: { in: ["PAYMENT_PENDING", "CONFIRMED", "PAID"] } },
+      where: { parentBookingId: "org-1", organiserSettled: true, deletedAt: null, status: { in: ["AWAITING_REVIEW", "PAYMENT_PENDING", "CONFIRMED", "PAID"] } },
     });
     expect(mocks.prismaTaskFindMany).toHaveBeenCalledTimes(1);
   });

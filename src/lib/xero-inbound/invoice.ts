@@ -11,12 +11,11 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
-import {
-  buildSubscriptionInvoiceMatchOptions,
-  checkMembershipStatus,
-  hasStrongSubscriptionInvoiceMatch,
-} from "@/lib/xero-membership-sync";
-import { OTHER_SUBSCRIPTION_INVOICE_ROLE, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { checkMembershipStatus } from "@/lib/xero-membership-sync";
+import { buildSubscriptionInvoiceMatchOptions, hasStrongSubscriptionInvoiceMatch } from "@/lib/xero-subscription-invoice-match";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
+import { retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { settleVoidedChargesOnInvoice } from "@/lib/subscription-void-cover-settle";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledSupplementaryInvoiceStamp } from "@/lib/xero-cancelled-invoice-status";
@@ -279,6 +278,9 @@ export async function reconcileXeroInvoice(
       }
     }
   }
+
+  // ALP-1396: this invoice may cover a member whose own bill was voided, or have stopped covering them.
+  await settleVoidedChargesOnInvoice(invoice.invoiceID);
 
   await writeXeroInboundAuditLogs({
     source: "xero-inbound-invoice",

@@ -43,6 +43,27 @@ export const OFFICER_NIGHTS_CHANGED_QUESTION =
 export const MEMBER_CONFIRM_QUESTION =
   "A child on this booking stays with no adult who has agreed to come, so it cannot be confirmed yet. Edit the booking so an adult stays every night a child does, or say why and send it to an officer.";
 
+/** The same question to a member joining a group, who has saved nothing yet. */
+export const MEMBER_JOIN_QUESTION =
+  "A child you are adding stays with no adult who has agreed to come. Nothing has been booked. Add an adult who is coming too, or say why and send it to an officer.";
+
+/** What a member gets when their reason arrives and every night has an adult after all. */
+export const MEMBER_JOIN_NIGHTS_COVERED =
+  "Every night now has an adult, so no officer needs to look at this. Nothing was sent or booked. You can join as usual.";
+
+/** Someone signing up with no login: which dates, never whose (`INV-HOST-060`). */
+export const PUBLIC_JOIN_QUESTION =
+  "A child in your party has no adult staying on some nights. Nothing has been sent. Change who is coming, or go on and an officer will look at it.";
+
+/** The dates a public sign-up asks about, or null when the reply is not that question. */
+export function uncoveredNightsAsked(status: number | null, body: unknown): string[] | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { code, adultSupervision } = body as { code?: unknown; adultSupervision?: { nights?: unknown } | null };
+  if (status !== 409 || code !== ADULT_SUPERVISION_CONFIRM_REQUIRED) return null;
+  const nights = adultSupervision?.nights;
+  return Array.isArray(nights) ? nights.filter((night): night is string => typeof night === "string") : [];
+}
+
 /**
  * The question answered before a child is booked, or a booking confirmed, on a
  * night with no adult (`INV-HOST-054`, `INV-HOST-058`): which children, which

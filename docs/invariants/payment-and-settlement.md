@@ -1033,7 +1033,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 - **A late capture's card note counts once in what Xero holds** (#4051). An
   officer's retry runs a FAILED note again on a new row, which names its
-  original (`retryOfOperationId`) or shares its key; the two are one retry
+  original (`retryOfOperationId`), else shares its key; the two are one retry
   group (`refundNoteRetryGroups`). The card-note reader
   (`readLateCaptureCardNotesInXero`) and the payment's resolved coverage
   (`readResolvedRefundCreditNoteCoverage`), which the refund-note caps read,
@@ -1586,7 +1586,8 @@ one, check the other.
     else one row per Stripe refund owes it. A retry failing too, a refund no
     open row owes that Stripe created before the cutoff migration, or one whose
     row closed "Paid another way" (`INV-PAY-142`) is raised dead; one naming no
-    booking only alerts and is audited. Refunded twice: `INV-PAY-185`.
+    booking only alerts and is audited. Exceptions: `INV-PAY-185`,
+    `INV-PAY-190`.
   - **Paid another way** queues a Stripe reversal for the cents a card note
     still covers, and a bank note for the whole close (`INV-PAY-151`).
   - **Inbound recount**: `INV-PAY-155`.
@@ -2347,9 +2348,10 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **The record waits for Stripe.** The `PaymentRefund` (no transaction),
     mirror, Xero refund note, settlement status and close commit in one
     `lock(1)` transaction; the edit door raises no modification note. Every
-    attempt first finds Stripe's refund by key.
+    attempt first finds Stripe's refund by key, on its own payment
+    (`INV-PAY-195`).
   - **What has gone back** is the larger of the mirror and the child's
-    refund rows (`organiserChildRefundedCents`). A cancellation, organiser's or joiner's,
+    refund rows (`organiserChildRefundedCents`). Any cancellation
     tiers what remains less refunds owed through `cancelRefundableBaseCents`
     ([INV-PAY-018]); the organiser's freezes `{ perChildRefunds }`. A joiner's
     cancel after a reduction takes the paid path; behind the group's it (and
@@ -4594,7 +4596,8 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   (`group_settlement_refund_recovery_*`). No Nothing left owed, no part close.
 - **Paid another way** (`closeGroupCardRefundPaidAnotherWay`; finance:edit, a
   note) reads the organiser's PaymentIntent first, outside it. Unreadable,
-  or a moved intent or settlement under the lock: 409, no writes.
+  or a moved intent or settlement under the lock: 409, no writes. Its payment:
+  `INV-PAY-195`.
   - Per-joiner: a live refund under the row's key is recorded by the
     executor's record step; nobody is paid again. A live unkeyed refund of the
     same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
@@ -5701,8 +5704,8 @@ Officers are told of automatic answers, can undo them (#5535).
 **Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
 
 - **An officer's answer about a hand-made Stripe refund settles every card refund
-  held on it** (owner, 27-28 Dec 2026): the named debt with its
-  balance, then others once, oldest first (`planAnswer`).
+  held on it** (owner, 27-28 Dec 2026): the named debt, then others once, oldest
+  first (`planAnswer`).
 - **None fall (goodwill):** sent whole, old key, even beside a failed refund if
   `stoppedOnlyToAsk`. **All:** closed. **Part:** the slice is cut (`cutFrom`),
   the rest sent, keyed by its cents.
@@ -5710,29 +5713,30 @@ Officers are told of automatic answers, can undo them (#5535).
   answering pays more; else it warns once per cent, and omitted cents
   use it.
 - **A bank close** names the refund counted on each unmarked slice
-  (`countedAtClose`): the bank never paid it. Others fill by amount only
-  what the row's known refunds leave unpaid (`slicesClosedToOthers`).
+  (`countedAtClose`). Others fill only what its known refunds leave
+  unpaid (`slicesClosedToOthers`).
 - **A debt raised after the refund** is named only while held on it, or after
   an Undo.
 - **A refund closed debts used up** can't be named for one still owing.
 - **One refund of all a raised row owes** pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** 30 minutes from the runner's last try; none if the whole went.
-- **Stripe is read first.** Unreadable, no sending answer is recorded.
-  A row that can't be retried stays held; none closes with its rest unsent.
+- **A rest waits** 30 minutes from the last try; none if the whole went.
+- **Stripe is read first.** Unreadable, no sending answer.
+  A row past retrying stays held; none closes with its rest unsent.
 - **The rest** is in totals, history, email, Xero.
-- **Undo** puts the slice back whole unless its rest may have gone
-  (`restNotUndoable`).
-- **Failing later:** goodwill owes nothing; a counted one is owed again once, by
-  debt on one row, less other answered refunds' spare.
+- **Undo** puts the slice back whole unless its rest may have gone.
+- **Failing later:** a counted one is owed again once, by debt on one row, less
+  other answered refunds' spare. So is what a bank close left to it, less what
+  pays that now, by cents (`shortSinceBankClose`).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - A whole refund reported late is told, not stopped.
+  - A late whole refund is told, not stopped.
   - Not for organisers' cards.
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
+  `card-refund-failed-after-bank-close.realdb.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
 
 ## INV-PAY-192
@@ -5810,24 +5814,23 @@ Officers are told of automatic answers, can undo them (#5535).
 A booking cancelled before invoicing (ALP-1294):
 
 - **The cancel settled no captured money: no invoice**, a change fee included.
-  Asked before the contact is made and before the send, never of a row that
-  names its invoice.
+  Asked before the contact and the send, never of a row that names its invoice.
+  One maybe in Xero is looked for first (`INV-INT-058`).
 - **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
   money captured": a capture kept after the cancel has its own invoice. A group
-  organiser's cancel records none, so a joiner's captured payment counts.
+  organiser's records none, so a joiner's captured payment counts.
 - **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
   kept credit from the member's notes, raising only the missing amount
   (`INV-PAY-024`).
 - **Inbound sync moves no cancelled booking's credit**, alerting only on cuts or
   rises above the kept total. The daily check quiets once told.
-- **Otherwise it is raised, and never emailed.** Its card payment is the net
-  capture plus each refund a note of its own takes back out
+- **Otherwise it is raised, never emailed.** Its card payment is the net capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
   capture stay off.
 - **Link or Retry queues missing notes.** Refusals go to the treasurer.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
-  difference is billed. What is due is the treasurer's task, and so is card
-  money the invoice was too small to hold.
+  difference is billed. What is due is the treasurer's task, as is card
+  money the invoice cannot hold.
 - **A cancel after the link**: a shortfall (`INV-PAY-136`) with no invoice yet
   is not billed. Card money for it with no receipt is the treasurer's task.
 - **Limits:** an officer-named invoice keeps the net card figure (ALP-1375); a
@@ -5837,6 +5840,35 @@ A booking cancelled before invoicing (ALP-1294):
 - Tests: `cancelled-booking-invoice.realdb.test.ts`, `xero-inbound-applied-credit-repair.test.ts`,
   `xero-cancelled-booking-credit.test.ts`, `xero-cancelled-credit-told.test.ts`,
   `primary-invoice-edit-race.realdb.test.ts`.
+
+## INV-PAY-195
+
+**Related: `INV-PAY-114`** (the refund), **`INV-PAY-153`** (its bank close) and
+**`INV-MONEY-058`** (the journal's receipts).
+
+- **A group joiner's card refund comes out of the payment its debt names, also
+  after a later payment has replaced that one on the settlement** (ALP-1424). A
+  group refunded in full can be paid again, and Stripe can still fail a refund
+  out of the earlier payment. Nothing is ever taken from the later one.
+- **One proof that the payment settled the group**
+  (`findGroupCardPaymentOfChild`), for the send, its record and the bank close,
+  on the first that holds:
+  1. the settlement is on it now;
+  2. one of the settlement's receipts names it on its own cash leg;
+  3. Stripe's copy succeeded, carries this group's id, and the journal does not
+     hold it as settling nothing. For a payment older than its receipts.
+- Otherwise the refund is refused. Stripe is read before any transaction, only
+  when 1 and 2 fail; unreadable, nothing is written. The proof is repeated under
+  `lock(1)` on the same read.
+- **The cap before a send** (`assertGroupCardPaymentCoversDebts`): refunds made,
+  debts owed and bank closes on that payment are no more than it took. Over it,
+  nothing is reserved or sent and the debt stays owed. Nor is a debt closed since
+  the sender claimed it. The record counts refunds only, since that money has
+  moved. A bank close is not capped here, or a debt the send refuses would have no
+  way out.
+- **The settlement's status follows its current payment only.**
+- Proven by `organiser-child-refund-source.test.ts`,
+  `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.
 
 ## INV-PAY-196
 

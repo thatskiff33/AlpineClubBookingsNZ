@@ -52,6 +52,7 @@ import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import { requestIsOtherLodgeRateElectionOnly } from "@/lib/booking-other-lodge-rate";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -138,7 +139,7 @@ import { loadCancellationPolicy } from "@/lib/cancellation";
 import { calculateFullReductionSettlementOptions, fullReductionLockedReads, refundableCashForModification } from "@/lib/booking-modify-settlement-options";
 import { buildIdentityOnlyPricing } from "@/lib/booking-identity-only-pricing";
 import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
-import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkipsBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
+import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkippedBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { postModificationLedgerLines } from "@/lib/booking-ledger-modification-sync";
 import { computeModificationPricing } from "@/lib/booking-modification-pricing";
@@ -1152,7 +1153,7 @@ export async function modifyBookingBatch({
           // borrows ADMIN only for the reviewed minimum-stay override) prices
           // the party under the family boundary it was actually planned under.
           skipAuthorization: guestPlan.guestAuthorizationIsAdmin,
-          skipBookingLifecycleRules: dates.skipBookingLifecycleRules || workPartyCorrectionSkipsBedCheck(officerWorkPartyCorrection, booking.status), // Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: no bed claimed on a booking already holding its beds
+          skippedBedCheck: dates.skipBookingLifecycleRules ? "status-holds-no-beds" : workPartyCorrectionSkippedBedCheck(officerWorkPartyCorrection, booking.status), // Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: no bed claimed on a booking already holding its beds
           // Multi-lodge: season rates are resolved for the booking's lodge.
           seasonRateData: await loadActiveSeasonRates(tx, bookingLodgeId),
           // Issue #1668: over-capacity warns-and-confirms under admin override.
@@ -1167,7 +1168,7 @@ export async function modifyBookingBatch({
         });
 
     // Whether an admin confirmed an overbooking to make this edit fit.
-    const capacityOverridden = pricingResult.capacityOverridden;
+    const capacityOverridden = pricingResult.bedCheck === "overbooked";
 
     /**
      * Whether the promotion figures are stubbed HERE: a price-preserving echo
@@ -1553,6 +1554,9 @@ export async function modifyBookingBatch({
 
     // The added guests' rows are written by now, so the evidence names them by id.
     const reviewColumns = await settledSupervisionReviewData(tx, { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, guestPlan.reviewUpdate, booking.guests);
+    // Persisted capacity override (#1771): what the bed check answered, or why
+    // there was none, decides whether an earlier approval still stands.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(pricingResult.bedCheck, actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1570,15 +1574,7 @@ export async function modifyBookingBatch({
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
         ...reviewColumns,
-        // Persisted capacity override (#1771): calculateModifiedPricing checked
-        // capacity against the new nights/guests, so RECONCILE the marker —
-        // stamp when admitted over capacity behind a confirm, CLEAR a prior
-        // stamp when the change fits, so a stale flag can't suppress a
-        // legitimate cancel later. A price-preserving edit moved no guest or night
-        // and re-checked nothing, so the approval still stands (ALP-1282).
-        ...(pricePreservingModification
-          ? {}
-          : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
+        capacityOverriddenAt, capacityOverriddenByMemberId,
         // #2266: the stored credit election (#2265). A conditional spread so
         // an edit that carried no credit input leaves the column untouched.
         ...(creditElectionCentsUpdate !== undefined

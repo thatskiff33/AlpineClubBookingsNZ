@@ -172,7 +172,7 @@ type ReserveInput = {
  * whose refund is recorded closes in the SAME transaction (step 3 above), so
  * nothing is counted twice.
  */
-async function committedCents(db: Db, paymentIntentId: string, childPaymentId: string) {
+export async function committedCents(db: Db, paymentIntentId: string, childPaymentId: string) {
   const [recorded, owed] = await Promise.all([
     db.paymentRefund.aggregate({
       where: { stripePaymentIntentId: paymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },

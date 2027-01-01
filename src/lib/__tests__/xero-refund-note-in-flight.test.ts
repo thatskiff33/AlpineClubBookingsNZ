@@ -213,7 +213,7 @@ describe("#4688 the unrecorded-note fence", () => {
       await expect(passUnrecordedRefundNoteFence("payment_1", claim)).resolves.toBe("closed");
       expect((mocks.findFirst.mock.calls[0]![0] as { where: unknown }).where).toEqual({
         id: { not: "op_copy" },
-        correlationKey: copy.correlationKey,
+        correlationKey: { in: [copy.correlationKey] },
         entityType: "CREDIT_NOTE",
         operationType: "CREATE",
         manuallyResolvedAt: { gt: copy.createdAt },

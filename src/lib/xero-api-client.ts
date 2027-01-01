@@ -37,10 +37,10 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
-import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
+import { earlierXeroTries } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
-import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
+import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS, xeroWriteGotNoAnswer } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -390,6 +390,11 @@ function throwIfXeroTransientOutageActive(): void {
   }
 }
 
+/** Whether a call made now would be refused here, before it is sent: Xero's daily limit is spent, or it is resting after an outage. */
+export function xeroCallsArePaused(): boolean {
+  return getRemainingXeroDailyLimitSeconds() > 0 || getRemainingXeroTransientOutageSeconds() > 0;
+}
+
 function rememberXeroDailyLimit(retryAfterSec: number): void {
   const clampedRetryAfterSec = Math.max(0, retryAfterSec);
   const nextLimitUntilMs = Date.now() + clampedRetryAfterSec * 1000;
@@ -676,14 +681,13 @@ export async function withXeroRetry<T>(
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
 
   let lastError: unknown;
-  // #5473 review: a refusal after a retried 5xx or timeout is marked (`markXeroErrorAfterUnansweredTry`).
-  let earlierTryUnanswered = false;
-  const afterEarlierTries = (error: unknown) => (earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error);
+  const tries = earlierXeroTries(); // #5473 review, ALP-1270: the error thrown says what an earlier try left in doubt.
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await withXeroRequestTimeLimit(XERO_REQUEST_TIME_LIMIT_MS, fn);
     } catch (err: unknown) {
       lastError = err;
+      tries.met(err);
       const statusCode = getXeroErrorStatusCode(err);
 
       if (statusCode === 429) {
@@ -711,7 +715,7 @@ export async function withXeroRetry<T>(
         if (rateLimitProblem === "day") {
           const retryAfterSec = parsedRetryAfterSec;
           rememberXeroDailyLimit(retryAfterSec);
-          throw afterEarlierTries(new XeroDailyLimitError(retryAfterSec, false));
+          throw tries.mark(new XeroDailyLimitError(retryAfterSec, false));
         }
 
         // Minute/app limit — retry if we have attempts left
@@ -725,7 +729,7 @@ export async function withXeroRetry<T>(
           continue;
         }
 
-        throw afterEarlierTries(err);
+        throw tries.mark(err);
       }
 
       if (isRetryableXeroTransientStatus(statusCode)) {
@@ -735,18 +739,18 @@ export async function withXeroRetry<T>(
             { context, attempt: attempt + 1, maxRetries: maxTransientRetries, waitSec, statusCode },
             "Xero transient API failure, retrying after backoff"
           );
-          earlierTryUnanswered = true;
+          tries.repeatsUnanswered();
           await throttle(waitSec * 1000);
           continue;
         }
 
-        if (armTransientBreaker) {
-          rememberXeroTransientOutage(getXeroTransientCooldownSeconds(err));
-        }
+        if (armTransientBreaker) rememberXeroTransientOutage(getXeroTransientCooldownSeconds(err));
         throw err;
       }
 
-      throw afterEarlierTries(err);
+      // ALP-1270: counts like a 5xx, or every queued document would go out into the same outage and be held.
+      if (armTransientBreaker && xeroWriteGotNoAnswer(err)) rememberXeroTransientOutage(XERO_TRANSIENT_FAILURE_COOLDOWN_SEC);
+      throw tries.mark(err);
     }
   }
   throw lastError;

@@ -675,6 +675,7 @@ describe("list_booking_reviews", () => {
             uncoveredNights: [{ name: "Mia Reid", nights: ["2026-07-10", "2026-07-11"] }],
             hostingNights: [{ name: "Vic Visitor", nights: ["2026-07-10"] }],
             hostingPending: true,
+            reasonRequired: true,
           },
           reviewReasons: expect.arrayContaining([expect.any(String)]),
         },

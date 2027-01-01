@@ -22,19 +22,32 @@ export const SPLIT_GUEST_CHILD_WHERE = {
   groupBookingJoin: { is: null },
 } as const satisfies Prisma.BookingWhereInput;
 
-/** The same rule as {@link SPLIT_GUEST_CHILD_WHERE}, for a row already loaded. */
-export function isSplitGuestChild(booking: {
+type SplitGuestRow = {
   parentBookingId: string | null;
-  status: BookingStatus;
   hasNonMembers: boolean;
   groupBookingJoin: { id: string } | null;
-}): boolean {
+};
+
+/**
+ * Whether a booking is the non-member half of a split booking (#738) in ANY
+ * status, paid and cancelled included, and not a #796 group joiner. Whether it is
+ * still provisional is {@link isSplitGuestChild}.
+ */
+export function isSplitGuestHalf(booking: SplitGuestRow): boolean {
   return (
     booking.parentBookingId !== null &&
-    booking.status === SPLIT_GUEST_CHILD_WHERE.status &&
     booking.hasNonMembers === SPLIT_GUEST_CHILD_WHERE.hasNonMembers &&
     booking.groupBookingJoin === null
   );
+}
+
+/**
+ * The same rule as {@link SPLIT_GUEST_CHILD_WHERE}, for a row already loaded: a
+ * {@link isSplitGuestHalf} that is still provisional, so it holds no beds and
+ * nothing has been charged for it.
+ */
+export function isSplitGuestChild(booking: SplitGuestRow & { status: BookingStatus }): boolean {
+  return booking.status === SPLIT_GUEST_CHILD_WHERE.status && isSplitGuestHalf(booking);
 }
 
 /**

@@ -170,6 +170,8 @@ files=(
   # ALP-1203: an officer's answer about a hand-made refund closes, releases or part sends the card refunds held on it, once.
   src/lib/__tests__/card-refund-part-repaid.realdb.test.ts
   src/lib/__tests__/card-refund-late-whole-webhook.realdb.test.ts
+  # ALP-1286: a hand-made refund a bank payment's close had counted on fails: what the close left to it is owed again, once.
+  src/lib/__tests__/card-refund-failed-after-bank-close.realdb.test.ts
   # ALP-1203: equal halves keep distinct retry keys after an immediate refusal or a later failure with a lost reply.
   src/lib/__tests__/card-refund-equal-halves-retry.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
@@ -225,6 +227,8 @@ files=(
   src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
   # ALP-1385: a draft, a hold or a saved-card charge stops for a child's night with no adult, an invited adult's yes clears it, and each raced.
   src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts
+  # ALP-1405: a member and someone with no login join a group with a child's night and no adult: beds held, nothing paid before an officer approves, an old payment link stopped, and each raced.
+  src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
 )

@@ -11,6 +11,7 @@ import {
   postManualSubscriptionReceiptWhenSettled,
   reverseManualSubscriptionReceipts,
 } from "@/lib/subscription-journal-postings";
+import { settleVoidedChargesOfRow } from "@/lib/subscription-void-cover-settle";
 import { prisma } from "@/lib/prisma";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
@@ -21,8 +22,8 @@ import { clubFormatValues } from "@/lib/club-format-server";
 /**
  * E14 (#1944): audited manual mark-paid / mark-unpaid for a member subscription,
  * for clubs that do not use the Xero invoicing pipeline (or one-off cash
- * payments). This NEVER calls Xero and NEVER creates or voids an invoice — it
- * only writes the local MemberSubscription status plus provenance columns and an
+ * payments). This NEVER writes to Xero and NEVER creates or voids an invoice (after
+ * its commit it may read one, ALP-1396) — it only writes the local MemberSubscription status plus provenance columns and an
  * audit-log entry recording the acting admin.
  *
  * Marking paid sets status = PAID with provenance (manuallyMarkedPaidAt / by /
@@ -479,6 +480,9 @@ export async function applyManualSubscriptionPayment(
   });
 
   await settleHostingCoverageAfterCommit({ limit: 50 });
+  // ALP-1396: a mark brings back a voided bill's debt that another invoice had cleared,
+  // so this cash has something to pay; an unmark may let it be cleared again.
+  await settleVoidedChargesOfRow({ id: input.subscriptionId });
 
   // #2260: dispatched only on the paid path, and only when the admin chose it.
   // A send failure must never undo or 500 the committed money state — but it

@@ -21,10 +21,8 @@ import {
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { redactSensitiveRecord } from "@/lib/redact-sensitive-json";
-import {
-  findSubscriptionInvoice,
-  shouldBackfillMembershipStatus,
-} from "@/lib/xero-membership-sync";
+import { shouldBackfillMembershipStatus } from "@/lib/xero-membership-sync";
+import { findSubscriptionInvoice } from "@/lib/xero-subscription-invoice-match";
 import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-status";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoices";
 import { retryXeroWriteWithContactRepair } from "@/lib/xero-contacts";

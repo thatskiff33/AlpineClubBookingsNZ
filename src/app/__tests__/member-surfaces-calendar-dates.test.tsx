@@ -227,6 +227,7 @@ describe("calendar dates on the member and public surfaces (CT-4, #2870)", () =>
           {
             id: "child-1",
             status: "PENDING",
+            isProvisional: true,
             guestCount: 2,
             finalPriceCents: 12_000,
             moneyReconciliation: {

@@ -75,6 +75,8 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
+import { settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
 import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -108,7 +110,6 @@ export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
 // allocations were all already linked) - or, below, a credit note allocation.
 export const REPAIR_RESET_NOT_CLOSED_MESSAGE = "This operation was reset while the repair ran, so it was not closed. Retry it once to close it.";
 export const MODIFICATION_NOTE_REPAIR_CLAIM_LOST_MESSAGE = "The credit note allocation was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
-import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { NOTE_ALLOCATION_ROLE, readBookingClearingNoteRetryInput, recordedClearingTargets, RedactedClearingPlanError, unallocatedClearingTargets, type ClearingAllocationTarget } from "@/lib/xero-clearing-allocations";
 import {
   recordedRefundNoteOutcome,
@@ -1365,8 +1366,8 @@ export async function retryXeroSyncOperation(
   if (!retryMeta.supported) {
     throw unsupportedRetryError(operation, retryMeta.reason);
   }
-  if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
-
+  const settledRefusal = await settledNoteRetryRefusal(operation); // Asked again as it runs.
+  if (settledRefusal) throw new XeroOperationRetryError(settledRefusal, 409);
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);
   if (organiserExtra) {
     await requeueOutboxRowForRetry(operation, { ...organiserExtra }, ["FAILED", "PARTIAL"], "organiser invoice adjustment");
@@ -1865,7 +1866,7 @@ export async function retryXeroSyncOperation(
 
       await xero.createUnappliedXeroCreditNote(operation.localId!, retryInput.amountCents, format, {
         createdByMemberId,
-        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, // #4685
+        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, retryOfOperationId: operation.id, // #4685, ALP-1270
       });
       return { message: "Retried Xero account-credit note creation." };
     }
@@ -1920,13 +1921,9 @@ export async function retryXeroSyncOperation(
 
       // An account-credit settlement must be rebuilt as an UNAPPLIED credit
       // note, never applied against the invoice — the member already holds
-      // the matching spendable credit locally. Discriminate via the queued
-      // payload, falling back to the enqueue-time queueType column when a
-      // prior execution overwrote the payload (#1354 decision 2).
-      const isAccountCredit =
-        queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE ||
-        (!queuedPayload &&
-          operation.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE);
+      // the matching spendable credit locally. A Retry's own row from before
+      // ALP-1270 says so in its key alone (#1354 decision 2).
+      const isAccountCredit = getOperationQueueTypeHint(operation) === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE;
       if (isAccountCredit) {
         const paymentId =
           queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE
@@ -1949,7 +1946,7 @@ export async function retryXeroSyncOperation(
           bookingModificationId: operation.localId!,
           // #3791: a review task's share rebuilds its own task-scoped key.
           reviewTaskId: retriedReviewTaskId,
-          createdByMemberId,
+          createdByMemberId, retryOfOperationId: operation.id, // ALP-1270
           format,
         });
         return { message: "Retried Xero modification account-credit note creation." };

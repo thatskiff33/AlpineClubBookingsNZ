@@ -31,6 +31,7 @@ describe("which rows ask for the number of the note behind a member's credit", (
     { name: "an approved grant", asked: grant, record: { backs: "grant", localModel: "MemberCredit", localId: "credit_1", amountCents: 4_000, paymentId: null } },
     { name: "a booking's credit with no note of its own", asked: remainder, record: { backs: "remainder", localId: "pay_1", role: "APPLIED_CREDIT_REMAINDER_NOTE", amountCents: 2_550, paymentId: "pay_1" } },
     { name: "a cancellation", asked: cancellation, record: { backs: "cancellation", localId: "pay_1", amountCents: 20_000, paymentId: "pay_1", memberCreditId: "credit_2" } },
+    { name: "an edit's Retry from before ALP-1270, whose key alone says what it is", asked: row({ localModel: "BookingModification", localId: "edit_1", correlationKey: "booking-mod:edit_1:mod-unapplied-credit-note:3000:v1", requestPayload: { creditNotes: [{}], refundAmountCents: 3_000 } }), record: { backs: "edit", localId: "edit_1", amountCents: 3_000, paymentId: null, ownForReview: false } },
     { name: "an edit", asked: edit, record: { backs: "edit", localId: "edit_1", amountCents: 3_000, paymentId: "pay_1", ownForReview: false } },
   ])("$name: asked for its own cents, and the screen says it backs a credit", ({ asked, record }) => {
     expect(memberCreditNoteRecord(asked)).toMatchObject(record);

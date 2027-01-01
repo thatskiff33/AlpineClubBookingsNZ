@@ -9,6 +9,7 @@ import {
   isGroupSettlementBoundToInvoice,
 } from "@/lib/group-settlement-invoice-binding";
 import { buildGroupSettlementPaymentReference } from "@/lib/booking-payment-methods";
+import { isSplitGuestChild, isSplitGuestHalf } from "@/lib/split-guest-children";
 import type { NonMemberGuestChild } from "@/app/(authenticated)/bookings/_components/non-member-guests-section";
 import type { OrganiserGroupState } from "@/components/group-booking/organiser-group-booking-card";
 import type { BookingDetailRecord } from "./load-booking-detail";
@@ -43,20 +44,17 @@ export function resolveBookingDetailLinkedParty({
   // #796 group joiners also link via parentBookingId but are presented by the
   // organiser group card, not as "your provisional non-member guests" — and
   // the guest-payment-link affordance below must match the send route's
-  // filter (PENDING + hasNonMembers + no join row) so the button never
-  // renders for children the route would refuse.
-  const linkedProvisionalChildren = booking.linkedBookings.filter(
-    (linked) =>
-      linked.status === "PENDING" &&
-      linked.hasNonMembers &&
-      !linked.groupBookingJoin
-  );
+  // filter (the same shared rule) so the button never renders for children
+  // the route would refuse.
+  const linkedProvisionalChildren = booking.linkedBookings.filter(isSplitGuestChild);
   const provisionalChildGuestCount = linkedProvisionalChildren.reduce(
     (total, linked) => total + linked.guests.length,
     0
   );
   const hasProvisionalChildren = provisionalChildGuestCount > 0;
-  const isProvisionalChild = Boolean(booking.parentBooking);
+  // ALP-1372: never a group joiner's own booking, nor guests since paid for,
+  // confirmed or cancelled: the banner says no beds are held and nothing is charged.
+  const isProvisionalChild = isSplitGuestChild(booking);
   // #1975: the "Your non-member guests" section lists every genuine #738 split
   // child regardless of status (a cancelled or bumped child must still be
   // visible to the member paying for the party), unlike linkedProvisionalChildren
@@ -66,13 +64,14 @@ export function resolveBookingDetailLinkedParty({
   const parentCheckInDate = formatDateOnly(booking.checkIn);
   const parentCheckOutDate = formatDateOnly(booking.checkOut);
   const nonMemberGuestChildren: NonMemberGuestChild[] = booking.linkedBookings
-    .filter((linked) => linked.hasNonMembers && !linked.groupBookingJoin)
+    .filter(isSplitGuestHalf)
     .map((linked) => {
       const childCheckIn = formatDateOnly(linked.checkIn);
       const childCheckOut = formatDateOnly(linked.checkOut);
       return {
         id: linked.id,
         status: linked.status,
+        isProvisional: isSplitGuestChild(linked),
         guestCount: linked.guests.length,
         finalPriceCents: linked.finalPriceCents,
         // #3278: a split child is ANOTHER BOOKING, and this section renders to

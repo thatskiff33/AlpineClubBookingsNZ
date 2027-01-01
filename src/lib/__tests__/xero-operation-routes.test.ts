@@ -1057,7 +1057,7 @@ describe("Xero operation admin retry routes", () => {
       manuallyResolvedAt: null,
     });
     mocks.xeroOperationFindFirst.mockImplementation(async (args: { where: Record<string, unknown> }) =>
-      args.where.correlationKey === "payment:pay_1:refund-credit-note:5000:v2" &&
+      (args.where.correlationKey as { in?: string[] }).in?.includes("payment:pay_1:refund-credit-note:5000:v2") &&
       (args.where.status as { in: string[] }).in.includes("PENDING")
         ? { id: "op_live_copy" }
         : null

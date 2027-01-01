@@ -249,7 +249,7 @@ it again: it shows under **Refunds owed**, the officers are emailed once, and it
 is asked for again as a new request. Where it was the cancellation's own card
 refund, the member's booking page stops saying that amount was refunded and says where
 the new request stands: on its way, refunded again, waiting on the club, or
-paid back another way (#4166). Four kinds are not asked for again, and are
+paid back another way (#4166). Five kinds are not asked for again, and are
 listed here under **Card refunds Stripe gave up on** straight away, for you to
 pay the member another way and close:
 
@@ -269,7 +269,36 @@ pay the member another way and close:
   [the written repair](#card-refunds-that-ask-for-a-developer);
 - a refund whose debt another refund may already have paid (#5535) - the row says
   "Another refund on this booking may already have paid the member what it was
-  for". See below.
+  for". See below;
+- a refund made by hand in Stripe that a **Paid another way** close had counted on
+  (ALP-1286). See the next part.
+
+**A bank payment closed a card refund, and the Stripe refund it counted on fails**
+(ALP-1286). For example: a member was owed $90.00, someone refunded $70.00 by hand in
+the Stripe dashboard, and you paid the other $20.00 by bank and closed the card refund.
+If Stripe then fails the $70.00, the member has only had $20.00. The app lists the
+$70.00 here and emails the officers. It does not send it. This happens whether or not
+anyone has said what the hand-made refund was for.
+
+1. Check whether the member has already had the money.
+2. If not, pay it by bank transfer.
+3. Record it with **Paid another way**.
+
+If a bank transfer has already paid it, go to step 3. If a card refund has, do not use
+**Paid another way**: tell whoever looks after the site. Never make a new refund in
+Stripe. If the app's own refund of the same money landed after you closed the card
+refund, that one still pays the member, so nothing is listed unless it fails too. If it
+lands only once the row is listed here, the row stays: that is what step 1 is for.
+
+The list shows the amount and the buttons. These steps are in the email, not on the
+row. Another card refund of the same amount on this booking keeps its own buttons
+beside this row, before and after you settle it: they are different money. The
+exceptions are a card refund that replaced a payment, and one closed before this
+release: the app cannot say which debt their row owes, so the other's buttons stay off.
+
+You may see one amount listed for a check though nothing is owed. If the bank paid part
+of a card refund, and the app's own late refund of that same part then fails, the app
+lists it: the bank transfer may have been meant to pay it. Check before you pay.
 
 **One card refund paid twice, and one of the two fails** (#5535). Stripe can make
 the app's refund while its reply is lost, and an officer then refunds the same
@@ -335,8 +364,8 @@ report lists it as refund coverage above the refunded total, for you to correct
 in Xero.
 
 A refund the app did not make for the booking - one made by hand in the Stripe
-dashboard, or an older group refund - that fails is not asked for again and is
-not counted under Refunds owed. The officers are emailed with its Stripe refund
+dashboard, or an older group refund - that fails is not asked for again. Unless a
+card refund here had counted on it (above), it is not under Refunds owed either. The officers are emailed with its Stripe refund
 id, and the [audit log](audit-log.md) records it under **Payment**. Find it in
 the Stripe dashboard: if the member is still owed, pay them another way and
 record it - never with a new refund in the Stripe dashboard. If an officer
@@ -993,7 +1022,9 @@ could pay the member more than they are owed:
   match with a Stripe refund;
 - a refund Stripe failed later is on the same payment, whether it is still
   owed or has since been sent again. The two may be the same money, so **Paid
-  another way** is not offered either, and the row says why (#4492). If you have already
+  another way** is not offered either, and the row says why (#4492). Not where
+  that one is listed for what a bank payment left out of another card refund
+  (ALP-1286): both then keep their buttons. If you have already
   paid the member, do not pay it a second time because it is still listed: tell
   whoever looks after the site. One case is different: a refund the app stopped only to
   ask about ([below](#a-card-refund-on-hold-for-a-refund-made-by-hand)). The app still

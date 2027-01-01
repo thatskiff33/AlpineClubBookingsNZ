@@ -1776,6 +1776,28 @@ const unanswered = async (debt: Debt) => {
   });
 
   // INV-PAY-190 (ALP-1203): the officer's answer settles the held card refund, and the journal follows each slice it marks and the rest the app sends.
+  // ALP-1286: $50.00 of the $80.00 was refunded by hand, the bank paid the other $30.00, and the $50.00 then failed.
+  it("MUTATION: paying by bank what a bank close had left to a hand-made refund nobody answered for settles the card refund it was first owed on", async () => {
+    const debt = await owedCardRefund({ status: "PENDING", attempts: 0, paidCents: 20_000 });
+    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "PROCESSING", allocationPlan: [5_000, 3_000].map((amountCents) => ({ paymentTransactionId: debt.row.id, amountCents })) } });
+    const hand = (status: string) => ({ ...listed(debt, status), amount: 5_000 });
+    await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [hand("succeeded")] });
+    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "FAILED", attempts: 5 } });
+    await closeAnotherWay(debt, 3_000);
+    await statusSync.recordRefusedCardRefund(hand("failed") as never);
+    const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${debt.refundId}` } });
+    /** What the journal says the club owes the member, by account. */
+    const balances = async () => {
+      const lines = await db.memberMoneyLine.findMany({ where: { bookingId: debt.id, account: { in: ["REFUND_PAYABLE", "MEMBER_RECEIVABLE"] } }, orderBy: { id: "asc" }, select: { account: true, side: true, amountCents: true } });
+      const of = (account: string) => lines.reduce((cents, line) => (line.account === account ? cents + (line.side === "CREDIT" ? line.amountCents : -line.amountCents) : cents), 0);
+      return { payable: of("REFUND_PAYABLE"), receivable: of("MEMBER_RECEIVABLE") };
+    };
+    expect([await balances(), await appOwes(debt)]).toEqual([{ payable: 5_000, receivable: 0 }, 5_000]);
+    await closeAnotherWay({ ...debt, operationId: raised.id }, 5_000);
+    expect([await balances(), await appOwes(debt), await census(debt)]).toEqual([{ payable: 0, receivable: 0 }, 0, []]);
+    expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+  });
+
   describe("a hand-made refund an officer says repaid part of a debt, or several", () => {
     const HAND = 5_000;
     const REST = OWED - HAND;

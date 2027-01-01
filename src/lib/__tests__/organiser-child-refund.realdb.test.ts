@@ -205,6 +205,10 @@ function fakeStripe() {
       }
       return refund;
     },
+    /** No case here needs Stripe's copy of the payment: the settlement or its receipt proves it (ALP-1424). */
+    async getPaymentIntent(id: string): Promise<never> {
+      throw new Error(`Stripe was asked for ${id}`);
+    },
     async listRefundsForPaymentIntent(paymentIntentId: string) {
       return [...byKey.values()].filter((refund) => refund.payment_intent === paymentIntentId).map(live);
     },
@@ -883,7 +887,8 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         const debt = await reserveFor(target, `${P}-o-mod-1`, 2_000);
 
         // The barrier, as in the race above: a session holds lock(1) until
-        // both writers queue behind it.
+        // both writers queue behind it. It takes the key as Stripe answers, after
+        // the send's own cap has taken and released it (ALP-1424).
         let holderPid = 0;
         let releaseHolder!: () => void;
         const held = new Promise<void>((resolve) => {
@@ -893,7 +898,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         const locked = new Promise<void>((resolve) => {
           signalLocked = resolve;
         });
-        const holder = prisma.$transaction(
+        const hold = () => prisma.$transaction(
           async (tx) => {
             const rows = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
             holderPid = rows[0]?.pid ?? 0;
@@ -903,12 +908,20 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           },
           { timeout: 20_000 },
         );
-        await locked;
+        let holder: Promise<void> | undefined;
+        const send = stripe.processRefund.bind(stripe);
+        const answered = vi.spyOn(stripe, "processRefund").mockImplementationOnce(async (input) => {
+          const refund = await send(input);
+          holder = hold();
+          await locked;
+          return refund;
+        });
         let recorded: Promise<string> | undefined;
         let webhook: Promise<string> | undefined;
         try {
           // The executor has Stripe's `succeeded` answer and waits to record it.
           recorded = run(debt!.id);
+          await Promise.race([locked, recorded]);
           await untilQueuedBehind(holderPid, 1);
           const refundId = stripe.byKey.get(debt!.idempotencyKey)!.id;
           // Stripe then fails it, and the webhook sees no row yet: it takes the
@@ -921,6 +934,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           // Released even when the queue never forms, so no later proof waits on it.
           releaseHolder();
           await holder;
+          answered.mockRestore();
         }
         const refundId = await recorded!;
         expect(await webhook!).toBe("recorded");
