@@ -274,6 +274,38 @@ async function fixture({ sendRest = true, superseded = false, loseReply = false 
     expect(made.asked).toEqual([]);
   });
 
+  it("MUTATION (ALP-1230): a delivery that could not ask what a hand-made refund was for fails, and Stripe's next one asks, repeating no note, refund or alert", async () => {
+    const made = await fixture({ sendRest: false });
+    await giveUp(made);
+    vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
+    // $20.00 more by hand in Stripe, part of the $30.00 still owed: the app has to ask. The whole arrives with it, which is warned about.
+    const second = { ...made.hand, id: `re_${made.id}_second`, amount: 2_000 } as Stripe.Refund;
+    made.refunds.push(second, made.whole);
+    const event = { id: `${made.id}-event-retried`, type: "charge.refunded", data: { object: {
+      id: `${made.id}-charge`, payment_intent: made.hand.payment_intent, amount_refunded: HAND + 2_000 + OWED, refunds: { data: made.refunds },
+    } } } as Stripe.Event;
+    const store = await import("@/lib/card-refund-dashboard-answer-store");
+    vi.spyOn(store, "settleListedDashboardRefunds").mockRejectedValueOnce(new Error("The Payment row was busy"));
+    const notes = () => db.xeroSyncOperation.findMany({ where: { localId: made.paymentId }, orderBy: { id: "asc" }, select: { id: true, correlationKey: true } });
+    const recorded = () => db.paymentRefund.findMany({ where: { paymentId: made.paymentId }, orderBy: { stripeRefundId: "asc" }, select: { stripeRefundId: true, amountCents: true } });
+    const asks = () => db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: second.id, answered: false, undoneAt: null } });
+    const before = await notes();
+
+    expect(await webhook.processStripeWebhookEvent(event)).toMatchObject({ init: { status: 500 } });
+    const [noted, refunded] = [await notes(), await recorded()];
+    expect(noted.length).toBeGreaterThan(before.length);
+    expect(refunded.map(({ amountCents }) => amountCents).sort()).toEqual([2_000, HAND, OWED].sort());
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    expect(await asks()).toBe(0);
+
+    expect(await webhook.processStripeWebhookEvent(event)).toMatchObject({ body: { received: true } });
+    expect(await asks()).toBe(1);
+    expect(await notes()).toEqual(noted);
+    expect(await recorded()).toEqual(refunded);
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    expect(made.asked).toEqual([]);
+  });
+
   it("does not confuse an unrelated refund for the old whole request", async () => {
     const made = await fixture();
     made.whole.metadata = { [REFUND_SLICE_KEY_METADATA]: "some-other-refund-request" };

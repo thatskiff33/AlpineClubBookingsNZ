@@ -1,5 +1,6 @@
 import {
   waitlistConfirmationTemplate,
+  waitlistOfferBlockedTemplate,
   waitlistOfferExpiredTemplate,
   waitlistOfferTemplate,
   waitlistPlaceRestoredTemplate,
@@ -18,6 +19,7 @@ import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-
 import type { ClubFormat } from "@/lib/club-format";
 import { departedGuestsNote, waitlistNightsPassedNote, waitlistMembersAskedAgainNote, waitlistReviewNote } from "@/lib/waitlist-nights-passed-wording";
 import type { CalendarDate } from "@/lib/club-time";
+import { WAITLIST_OFFER_BLOCKED_TEMPLATE } from "./owed-notice-templates";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "./waitlist-offer-template";
 
 // ---- Waitlist emails ----
@@ -185,6 +187,44 @@ export async function sendWaitlistOfferExpiredEmail(
       position,
     },
     lodgeId,
+    idempotencyKey: bookingContext.idempotencyKey,
+  });
+}
+
+/**
+ * ALP-1447 (`INV-CAP-047`): tell a waiting member which lodge cannot offer them a
+ * place, and why. Sent for the owed notice (`waitlist-refusal-notices.ts`), whose
+ * key makes it one email per booking, lodge and reason. It carries the booking's
+ * own lodge's identity and names the lodge it is about.
+ */
+export async function sendWaitlistOfferBlockedEmail(
+  bookingContext: KeyedBookingEmailSource,
+  data: {
+    email: string;
+    firstName: string;
+    /** The lodge that cannot offer a place, and `waitlistRefusalNote`'s sentence about it. */
+    lodgeName: string;
+    lodgeRefusalNote: string;
+    checkIn: Date;
+    checkOut: Date;
+    /** The booking's own lodge. */
+    lodgeId: string;
+  },
+): Promise<EmailSendOutcome> {
+  return sendEmail({
+    to: data.email,
+    subject: `Your waitlist place at ${data.lodgeName} - ${EMAIL_DEFAULT_LODGE_NAME}`,
+    html: await renderEmailHtml(() => waitlistOfferBlockedTemplate(data)),
+    bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
+    templateName: WAITLIST_OFFER_BLOCKED_TEMPLATE,
+    templateData: {
+      firstName: data.firstName,
+      lodgeName: data.lodgeName,
+      lodgeRefusalNote: data.lodgeRefusalNote,
+      checkIn: emailCalendarDay(data.checkIn),
+      checkOut: emailCalendarDay(data.checkOut),
+    },
+    lodgeId: data.lodgeId,
     idempotencyKey: bookingContext.idempotencyKey,
   });
 }

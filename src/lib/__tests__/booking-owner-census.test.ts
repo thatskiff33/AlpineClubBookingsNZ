@@ -653,7 +653,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/bookings/[id]/arrival-time/route.ts::bookingOwner(booking).memberId !== user.id &&#1",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#0",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#1",
-  "src/app/api/bookings/[id]/cancel-preview/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !officerReach) {#0",
+  "src/app/api/bookings/[id]/cancel-preview/route.ts::const ownBooking = bookingOwner(booking).memberId === session.user.id;#0",
   "src/app/api/bookings/[id]/change-requests/quote/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#1",
@@ -1081,6 +1081,11 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // `Prisma.validator<Prisma.BookingSelect>()` and passed as `select` to
   // `booking.findUnique`; Booking declares `organisation`.
   "src/lib/waitlist-offer-window-restart.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1447: inside `NOTICE_SELECT`, what a waitlist refusal notice reads again.
+  // Verified by hand: written through
+  // `Prisma.validator<Prisma.WaitlistRefusalReceiptSelect>()` under its `booking`
+  // relation; Booking declares `organisation`.
+  "src/lib/waitlist-refusal-notices.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-booking-repair-types.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-inbound/settlement-conflicts.ts::include: { booking: { include: { member: true, organisation: { select: { name: true, email: true } } } } };#0",
   // #5528: a type position (`Prisma.BookingGetPayload`), compile-checked against Booking.

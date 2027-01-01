@@ -16,6 +16,8 @@ import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
+import { heldRefundSentence } from "@/lib/booking-modified-email-copy"
+import { HELD_REFUND_CLOSED_TITLE, HELD_REFUND_TITLE, heldRefundApproved, isHeldRefundRequestId } from "@/lib/held-refund-request"
 import { ORGANISER_CARD_APPEAL_CEILING_NOTE } from "@/lib/group-organiser-paid"
 import {
   appealCardRefundOwedMemberNote,
@@ -25,6 +27,10 @@ import {
 
 /** The page tells its reader to look here for an appeal, so a list that did not load must not read as none. */
 const APPEALS_NOT_LOADED = "We could not load the refund appeals already made for this booking."
+
+/** ALP-1230: how the list words a refund the app held. */
+const heldBadge = (status: "PENDING" | "APPROVED" | "REJECTED", approvedCents: number | null) =>
+  status === "APPROVED" ? heldRefundApproved(approvedCents).title : status === "PENDING" ? HELD_REFUND_TITLE : HELD_REFUND_CLOSED_TITLE
 
 /** The appeal form's card-refund line (one form per page). */
 const CARD_REFUND_NOTE_ID = "refund-appeal-card-refund-note"
@@ -139,6 +145,8 @@ export function RefundAppealButton({
 
   const isPending = (request: { status: string }) => request.status === "PENDING"
   const hasPending = existingRequests.some(isPending) || (listFailed && Boolean(pageAppeals?.some(isPending)))
+  // ALP-1230 (`INV-PAY-196`): the app's own request, which the member never made, waits on the club.
+  const heldPending = existingRequests.find((request) => isPending(request) && isHeldRefundRequestId(request.id))
   const canAppeal = maxRefundableCents > 0
   // The maximum can reach zero while the form is open: the form and its error close, and stay closed if it rises again.
   // Only as it changes, so the answer to an appeal sent just before is still shown.
@@ -218,11 +226,12 @@ export function RefundAppealButton({
   }
 
   if (loading) return null
+  const onlyHeld = existingRequests.length > 0 && existingRequests.every((request) => isHeldRefundRequestId(request.id))
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle ref={heading} tabIndex={-1} headingLevel={2}>Refund Appeal</CardTitle>
+        <CardTitle ref={heading} tabIndex={-1} headingLevel={2}>{onlyHeld ? "Refund" : "Refund Appeal"}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {existingRequests.length > 0 && (
@@ -239,7 +248,7 @@ export function RefundAppealButton({
                         : "destructive"
                     }
                   >
-                    {humanizeStatus(req.status)}
+                    {isHeldRefundRequestId(req.id) ? heldBadge(req.status, req.approvedAmountCents) : humanizeStatus(req.status)}
                   </Badge>
                   <span className="text-xs text-muted-foreground">
                     {formatAppealStamp(req.createdAt)}
@@ -295,7 +304,10 @@ export function RefundAppealButton({
           <p className="text-sm text-muted-foreground">{cardRefundNote}</p>
         )}
 
-        {hasPending && (
+        {heldPending && (
+          <p className="text-sm text-muted-foreground">{heldRefundSentence(formatCents(heldPending.requestedAmountCents ?? 0, format), audience === "admin" ? "the member" : "you")}</p>
+        )}
+        {hasPending && !heldPending && (
           <p className="text-sm text-muted-foreground">
             Your refund appeal is pending review. We&apos;ll notify you once it&apos;s been processed.
           </p>

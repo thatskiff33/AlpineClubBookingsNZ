@@ -289,7 +289,7 @@ export const ADMIN_WORK_QUEUES: readonly AdminWorkQueue[] = [
       title: `${adminLink("refund-requests").label}: pending review`,
       describe: (counts) =>
         `${joinNonZero([
-          [counts.refundAppeals, "refund appeal"],
+          [counts.refundAppeals, "refund request"],
           [counts.creditApprovals, "manual credit approval"],
         ])} waiting for admin review.`,
     },

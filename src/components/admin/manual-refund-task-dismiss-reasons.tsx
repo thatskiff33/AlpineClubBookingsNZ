@@ -43,7 +43,7 @@ export function ManualRefundTaskDismissReasons({
   canEdit,
   onDone,
 }: {
-  task: { id: string; amountCents: number | null; memberName: string; dismissReasons?: HandBackDismissReason[]; refundRequestHandBack?: boolean };
+  task: { id: string; amountCents: number | null; memberName: string; dismissReasons?: HandBackDismissReason[]; refundRequestHandBack?: boolean; heldRefundHandBack?: boolean };
   /** The finance area's edit access, as `ViewOnlyActionButton` takes it (unknown while it loads). */
   canEdit: boolean | undefined;
   onDone: () => Promise<void> | void;
@@ -57,7 +57,7 @@ export function ManualRefundTaskDismissReasons({
   const [note, setNote] = useState("");
   const reasons = task.dismissReasons ?? [];
   // #5740: an approved appeal's refund the member declined is cancelled, not kept, so that one choice reads differently.
-  const declined = memberDeclinedWords(task.refundRequestHandBack === true);
+  const declined = memberDeclinedWords(task.refundRequestHandBack === true && task.heldRefundHandBack !== true);
   if (reasons.length === 0) return null;
 
   function start() {

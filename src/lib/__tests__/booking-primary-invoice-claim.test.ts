@@ -1,6 +1,8 @@
 import logger from "@/lib/logger";
 
 // ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+// ALP-1230: no credit note stands beside these payments' rows.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
   (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
@@ -34,6 +36,7 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
  * invoice. An edit that read a link writes as before and claims nothing.
  */
 const payment = {
+  findUnique: vi.fn(async () => null),
   update: vi.fn(async () => ({})),
   updateMany: vi.fn(async () => ({ count: 1 })),
 };
@@ -46,6 +49,7 @@ const tx = {
   groupBooking: { findUnique: groupBookingFindUnique },
   memberCredit: { groupBy: memberCreditGroupBy },
   payment,
+  refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
   manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
   paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
 } as unknown as Parameters<typeof applyPaymentAdjustments>[0];

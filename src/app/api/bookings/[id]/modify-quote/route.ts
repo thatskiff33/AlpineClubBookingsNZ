@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { buildShiftPreviewResponse } from "@/lib/booking-shift-preview";
 import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
-import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
+import { editRefundHeldCents, readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import {
@@ -2217,7 +2217,7 @@ export async function POST(
   // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
   // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ; (#5516) with the
   // split, and (#3809) what saving would give back of the applied credit.
-  const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub });
+  const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub, advice: true });
 
   // A child's nights with no adult that this edit would open (`INV-HOST-056`): the
   // member gives a reason before saving, and an officer sees what they approve.
@@ -2259,7 +2259,7 @@ export async function POST(
     // ask, and what is left of that ask afterwards (0: nothing left to pay).
     unpaidAskOffsetCents: reduction.offsetCents,
     askLeftCents: reduction.askLeftCents,
-    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents,
+    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents, heldRefundCents: await editRefundHeldCents(prisma, { booking, reduction, todayAtClub, untiered: false }),
     // #2266: create-flow parity (api/bookings/quote/route.ts) — the member's
     // live balance so the edit panel can offer credit against the new price.
     availableCreditCents,

@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ owed: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mocks.owed }));
-vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: async () => 0 }));
+vi.mock("@/lib/open-non-cancellation-hand-backs", () => ({ openNonCancellationHandBackCents: async () => 0 }));
 
 import type { Prisma } from "@prisma/client";
 import { primaryInvoiceGapPayload, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";

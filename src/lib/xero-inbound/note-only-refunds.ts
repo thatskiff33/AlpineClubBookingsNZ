@@ -36,6 +36,7 @@ import {
 } from "@/lib/xero-refund-note-status";
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
+import { readFailedLaterCardRefunds } from "@/lib/xero-inbound/failed-card-refund-recount";
 import { noCashModificationNoteIds, readModificationNoteCash } from "@/lib/xero-inbound/account-credit-modification-notes";
 
 export type NoteOnlyRefunds = {
@@ -98,8 +99,40 @@ async function firstOpenHandBackAt(tx: Tx, paymentId: string, namedTaskIds: Read
   return raised.reduce<Date | null>((first, at) => (first === null || at < first ? at : first), null);
 }
 
+/** A standing refund note that names no hand-back: its cents, null where they cannot be read, and since when it is on record. */
+export type UnnamedRefundNote = {
+  /** The note's id in Xero, or null for one an officer resolved by hand with no live link of its own. */
+  linkedNoteId: string | null;
+  number: string | null;
+  cents: number | null;
+  since: Date | null;
+  /** Whether a row of the app's raised it; false for one typed into Xero, which a row may since have closed against. */
+  raisedByApp: boolean;
+};
+
+export type NoteOnlyReading = NoteOnlyRefunds & {
+  /**
+   * Every standing note that names no hand-back, before any doubt leaves one out. With them, each note typed into Xero that
+   * a card refund's row closed against, where Stripe failed a card refund later: it may be that money sent by bank instead.
+   * `cents` never holds one of those, as nothing proves it.
+   */
+  unnamed: UnnamedRefundNote[];
+  /** The doubt that is about every unnamed note, since nothing says which one it is about. */
+  aboutEveryNote: Extract<LateCashNoteRefundDoubt, "may-be-recorded" | "hold-released"> | null;
+  /** The notes whose raising row says they were a card refund's, voided ones too, with the refund it names, if any. */
+  cardNotes: Array<{ cardRefundId: string | null; cents: number | null }>;
+  /** Notes that name nothing and no longer stand (voided, retired or set aside). */
+  fallenNotes: Array<{ cents: number | null; since: Date }>;
+};
+
 /** What the payment gave back that only its refund notes record, and the first reason any of it is not proved. */
 export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<NoteOnlyRefunds> {
+  const { cents, doubt } = await readUnnamedRefundNotes(tx, paymentId);
+  return { cents, doubt };
+}
+
+/** The one reading (`INV-SSOT-001`) behind the answer above and the one beside a live payment's own rows (`note-only-beside-rows.ts`). */
+export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise<NoteOnlyReading> {
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { bookingId: true, internetBankingHoldReleasedAt: true } });
   const links = await readRefundNoteLinks(paymentId, tx);
   const { live } = refundNoteIdSetsOf(links);
@@ -117,16 +150,30 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
   const named = new Set(rows.flatMap((row) => (hasNote(row) ? (handBackNamedInPayload(row.requestPayload) ?? []) : [])));
   const notesCountedByHand = new Set(rows.flatMap((row) => (countedByHand.has(row.id) && row.xeroObjectId ? [row.xeroObjectId] : [])));
 
-  /** Each standing note that names no hand-back: its cents, null where they cannot be read, and since when it is on record. */
-  let unnamed: Array<{ cents: number | null; since: Date | null }> = [];
+  const everyUnnamed: UnnamedRefundNote[] = [];
+  const cardNotes: NoteOnlyReading["cardNotes"] = [];
+  const fallenNotes: NoteOnlyReading["fallenNotes"] = [];
+  const typedBesideFailure: UnnamedRefundNote[] = [];
   for (const link of links) {
+    const row = await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx);
+    const raisedByApp = row !== null && !isCoveredByExistingNoteRow(row);
+    const typedForCard = !raisedByApp && isCardRefundRow(row) && live.has(link.xeroObjectId) && !asRecord(link.metadata)?.handBackTaskId;
+    if (typedForCard && (await readFailedLaterCardRefunds([paymentId], tx)).length > 0) {
+      typedBesideFailure.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });
+      doubts.add("may-be-recorded");
+      continue;
+    }
     const taskId = await noteHandBackTaskId(tx, paymentId, link);
     if (taskId !== null) {
       named.add(taskId);
       continue;
     }
-    if (isCardRefundRow(await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx))) continue;
-    if (live.has(link.xeroObjectId)) unnamed.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
+    if (isCardRefundRow(row)) {
+      cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(row!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) });
+      continue;
+    }
+    if (!live.has(link.xeroObjectId)) fallenNotes.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
+    if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
     // Another note took its place as the payment's one note: its own refund, or a second note for the same one.
@@ -137,9 +184,10 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
     // Counted above: a link switched off between the two reads would count it twice.
     if (row?.xeroObjectId && live.has(row.xeroObjectId)) continue;
     if (isCardRefundRow(row) || counted.refundRequestId !== null || handBackNamedInPayload(row?.requestPayload) !== null) continue;
-    unnamed.push({ cents: counted.amountCents, since: row?.manuallyResolvedAt ?? null });
+    everyUnnamed.push({ linkedNoteId: null, number: null, cents: counted.amountCents, since: row?.manuallyResolvedAt ?? null, raisedByApp: false });
   }
 
+  let unnamed = everyUnnamed;
   const openSince = unnamed.length > 0 ? await firstOpenHandBackAt(tx, paymentId, named) : null;
   if (openSince !== null) {
     const before = unnamed.filter(({ since }) => since !== null && since < openSince);
@@ -150,11 +198,17 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
   if (await hasPaidEditRefundNote(tx, payment.bookingId)) doubts.add("edit-refund");
   let cents = unnamed.reduce((sum, one) => sum + Math.max(0, one.cents ?? 0), 0);
   // These two put every unnamed note in doubt, since nothing says which one it is about.
+  let aboutEveryNote: NoteOnlyReading["aboutEveryNote"] = null;
+  if (everyUnnamed.length + typedBesideFailure.length > 0) {
+    if (payment.internetBankingHoldReleasedAt) aboutEveryNote = "hold-released";
+    if (await mayBeRecordedAlready(tx, paymentId, named)) aboutEveryNote = "may-be-recorded";
+  }
   if (unnamed.length > 0) {
     if (payment.internetBankingHoldReleasedAt) doubts.add("hold-released");
-    const mayBeRecorded = await mayBeRecordedAlready(tx, paymentId, named);
-    if (mayBeRecorded) doubts.add("may-be-recorded");
-    if (mayBeRecorded || doubts.has("hold-released")) cents = 0;
+    if (aboutEveryNote !== null) {
+      doubts.add(aboutEveryNote);
+      cents = 0;
+    }
   }
-  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null };
+  return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null, unnamed: [...everyUnnamed, ...typedBesideFailure], aboutEveryNote, cardNotes, fallenNotes };
 }

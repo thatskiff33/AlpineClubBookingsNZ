@@ -1,4 +1,5 @@
 import type { WaitlistOfferBlock } from "@/lib/waitlist-offer-blocked";
+import { WAITLIST_REFUSAL_NEXT_STEP } from "@/lib/waitlist-refusal-wording";
 
 /**
  * Why a waiting booking gets no offer at some or all of its lodges
@@ -30,7 +31,7 @@ export function WaitlistOfferNotes({
       <p>
         {officer
           ? "The member keeps their place in the queue. A booking officer can change the dates or the party for them."
-          : "You keep your place in the queue. To change your dates or your party, ask a booking officer."}
+          : WAITLIST_REFUSAL_NEXT_STEP}
       </p>
     </div>
   );

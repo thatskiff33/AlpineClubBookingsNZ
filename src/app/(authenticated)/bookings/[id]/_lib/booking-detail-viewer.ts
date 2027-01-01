@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
+import { cancelledCardWhose } from "@/lib/cancel-hand-back-words";
 import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import type { auth } from "@/lib/auth";
 import type { RefusalAudience } from "@/hooks/refused-write";
@@ -101,6 +102,7 @@ export function resolveBookingDetailViewer({
   // note, so narrowing it for money narrows those as well.
   const canSeeOwnerCredit = canManageBooking || nonOwnerAdminViewer;
   return {
+    refundWhose: cancelledCardWhose(bookingOwner(booking).memberId, session.user.id),
     isAdmin,
     viewerAuthorizationRole,
     isBookingOwner,

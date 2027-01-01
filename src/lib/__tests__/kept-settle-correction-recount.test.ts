@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   sendOwedNotices: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroObjectLink: { findFirst: mocks.linkFindFirst, findMany: mocks.linkFindMany } } }));
 vi.mock("@/lib/logger", () => ({ default: { error: mocks.loggerError, warn: mocks.loggerWarn, info: vi.fn() } }));
 vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({ repairRefundedPaymentBusinessState: mocks.repair }));

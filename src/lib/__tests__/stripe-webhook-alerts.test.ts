@@ -1272,6 +1272,23 @@ describe("Stripe webhook Xero alerting", () => {
     );
   });
 
+  it("MUTATION: retries a failed dashboard answer after queuing the note, without repeating the note, refund or alert", async () => {
+    mockConstructWebhookEvent.mockReturnValue({ id: "evt_retry_answer", type: "charge.refunded", data: { object: { id: "ch_retry", payment_intent: "pi_retry", amount_refunded: 9_000 } } });
+    mockListRefundsForCharge.mockResolvedValue([]);
+    const sync = { paymentId: "payment-3", transactionId: "txn-3", newlyCountedRefundIds: [], payment: { id: "payment-3", amountCents: 40_000, refundedAmountCents: 9_000 } };
+    mockSyncRefundsFromStripeCharge.mockResolvedValueOnce({ ...sync, refundDeltaCents: 9_000 }).mockResolvedValueOnce({ ...sync, refundDeltaCents: 0 });
+    mockIsXeroConnected.mockResolvedValue(false);
+    mockSettleListedDashboardRefunds.mockRejectedValueOnce(new Error("answer failed")).mockResolvedValueOnce({ matchedAnswerIds: ["ans-retry"] });
+    expect((await POST(makeRequest())).status).toBe(500);
+    expect(mockProcessedWebhookDeleteMany).toHaveBeenCalledOnce();
+    expect(mockEnqueueXeroRefundCreditNoteOperation).toHaveBeenCalledOnce();
+    expect((await POST(makeRequest())).status).toBe(200);
+    expect(mockEnqueueXeroRefundCreditNoteOperation).toHaveBeenCalledOnce();
+    expect(mockSendDashboardRefundMatchedAlerts.mock.calls).toEqual([[["ans-retry"]]]);
+    expect(mockProcessRefund).not.toHaveBeenCalled();
+    expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+  });
+
   // #5535: a mail provider that hangs must not keep the refund's note out of Xero's queue.
   it.each([
     ["with a note to queue", 3_800, 1],

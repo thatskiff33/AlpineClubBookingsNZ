@@ -57,6 +57,8 @@ import { BankRefundFollowUpAnswerChoice } from "@/components/admin/bank-refund-v
 import { BANK_REFUND_VOID_NOTES_ENDED, RETIRED_NOTE_NO_NEW_NOTE, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
+import { RefundsOnRecord } from "@/components/admin/refunds-on-record";
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 
 const NOTE_MAX_LENGTH = MANUAL_PAYMENT_NOTE_MAX;
@@ -89,6 +91,7 @@ interface ManualRefundTask {
   editRefundHandBack?: boolean;
   /** #3827 (D-3813-7): an approved appeal's refund, by bank transfer. Optional, as above. */
   refundRequestHandBack?: boolean;
+  heldRefundHandBack?: boolean;
   paidToGroupOrganiser?: boolean; // #3949: either of those two, paid back to the group organiser
   /** #4042: an organiser's Internet Banking group cancel, repaid to the organiser. Optional, as above. */
   groupOrganiserHandBack?: boolean;
@@ -116,6 +119,8 @@ interface ManualRefundTask {
    * cancel, and the invoice's cash then. Optional, as above.
    */
   partPaymentReviewXeroPaid?: { reportedAt: string; cashCents: number } | null;
+  /** ALP-1230: the refunds its payer compares with the bank first. Optional, as above. */
+  refundsOnRecord?: RefundOnRecord[] | null;
   reason: string;
   createdAt: string;
   memberName: string;
@@ -719,8 +724,8 @@ export function ManualRefundTaskQueue() {
                 className="text-sm text-muted-foreground"
                 data-testid="manual-refund-task-refund-request-intro"
               >
-                Some of these are refund appeals the club approved on bookings
-                that were not paid by card. There is no card to refund, so the
+                Some of these are refunds the club approved, a member&apos;s appeal
+                or a refund that was on hold, on bookings that were not paid by card. There is no card to refund, so the
                 club sends the approved amount by bank transfer; the member has
                 been told it is coming. Mark a refund as paid back once the
                 money has actually gone.
@@ -882,6 +887,7 @@ export function ManualRefundTaskQueue() {
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground">{task.reason}</p>
+                      {task.refundsOnRecord ? <RefundsOnRecord refunds={task.refundsOnRecord} format={format} /> : null}
                       {task.setAside ? (
                         <p className="text-xs text-muted-foreground" data-testid="manual-refund-task-set-aside">
                           {setAsideLine({ on: clubTime.instantDate(new Date(task.setAside.at)), byName: task.setAside.byName, note: task.setAside.note })}

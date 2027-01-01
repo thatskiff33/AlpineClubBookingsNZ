@@ -52,7 +52,7 @@ import { cancelledPaymentOnRecordNarrative, paymentOnRecordSentence, whatHappene
 import type { BookingAmountOwed } from "@/lib/booking-payment-state";
 import { noPaymentCancellationWording } from "@/lib/payment-status-display";
 import { buildCancelledPostPaymentNarrative, capacityRacePaidEvent, REBOOK_NEXT_STEP, type FailedLaterCardRefund, type PaidAnotherWayClose } from "@/lib/booking-narrative-cancelled-post-payment";
-import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
+import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 import { isPaidLikeBookingStatus, isRealStayBookingStatus } from "@/lib/booking-status";
 import { balanceOwingNarrative, narrativeStayConfirmed, organiserPaysNarrative, paymentUnconfirmedNarrative } from "@/lib/booking-narrative-cash-cover";

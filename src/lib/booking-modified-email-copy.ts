@@ -35,6 +35,49 @@ export function organiserCardRefundPendingSentence(amount: string): string {
 }
 
 /**
+ * ALP-1230 (`INV-PAY-196`): a bank transfer refund held while an officer says
+ * whether a Xero credit note is for a refund already made. ONE sentence for the
+ * cancel dialog and its answer, the cancelled and edited emails, the booking
+ * page and the AI app. Never beside "refunded in full" or "no refund applies".
+ */
+export function heldRefundSentence(amount: string, to: HeldRefundRecipient = "you"): string {
+  return `${amount} is on hold while the club checks whether it has already been refunded to ${to}. The club will let ${to} know.`;
+}
+
+export const heldRefundEditNote = (amount: string, to: HeldRefundRecipient = "you"): string =>
+  `${amount} will be on hold while the club checks whether it has already been refunded. The club will let ${to} know.`;
+
+/** The recipient in the words above, from whose booking the reader's own is (`cancelledCardWhose`). */
+export const heldRefundRecipientOf = (whose: OwnCardWhose): HeldRefundRecipient =>
+  whose === "your" ? "you" : whose === "the member's" ? "the member" : "the organisation";
+
+/** Whose refund it is, to its reader: the booker, or an officer or a linked guest reading about the booker. */
+export type HeldRefundRecipient = "you" | "the member" | "the organisation" | "the person who booked";
+
+/** What became of it once an officer answered: still owed, then paid, declined by the member or closed; nothing left of it to pay; or already refunded. */
+export type HeldRefundAnswered = "still_owed" | "paid" | "declined" | "closed" | "nothing_left" | "already_refunded";
+
+/** For a linked guest, once answered: what became of the money is the owner's to read. */
+export const heldRefundAnsweredForGuest = (amount: string): string => `The club has finished checking the ${amount} that was on hold.`;
+
+export function heldRefundAnsweredSentence(amount: string, answer: HeldRefundAnswered): string {
+  switch (answer) {
+    case "still_owed":
+      return `The club has checked, and ${amount} is still owed to you. The club will refund ${amount} to you by bank transfer.`;
+    case "paid":
+      return `The club checked the ${amount} that was on hold, and it has been refunded to you.`;
+    case "declined":
+      return `The club checked the ${amount} that was on hold, and it was still owed to you. You declined it, so the club has kept it.`;
+    case "closed":
+      return `The club checked the ${amount} that was on hold and closed it, so nothing more is being refunded.`;
+    case "nothing_left":
+      return `The club has checked the ${amount} that was on hold. It is not being paid by bank transfer, because the rest of your payment has been refunded, or is being refunded, another way.`;
+    case "already_refunded":
+      return `The club has checked, and the ${amount} that was on hold had already been refunded to you, so there is nothing more to pay.`;
+  }
+}
+
+/**
  * #3653, #3973: a joiner cancelling behind the group organiser's cancellation,
  * which already carries this booking's refund to the organiser's card as its
  * own debt. `refunded` is that debt's own status (`SUCCEEDED`). The cancel, its
@@ -246,7 +289,13 @@ export function bookingCancelledRefundSentence(
   amount: string,
   refundMethod: BookingCancelledRefundMethod,
   shortfall?: OwnCardShortfallParts,
+  /** ALP-1230 (`INV-PAY-196`): the amount on hold, or null: said beside a refund, and never beside "no refund". */
+  heldAmount: string | null = null,
 ): string {
+  if (heldAmount !== null) {
+    const paid = refundCents > 0 ? `${bookingCancelledRefundSentence(refundCents, amount, refundMethod, shortfall)} ` : "";
+    return `${paid}${heldRefundSentence(heldAmount)}`;
+  }
   if (refundCents <= 0) return "No refund was applicable based on the cancellation policy.";
   const restCents = shortfall ? shortfall.bankCents + shortfall.checkCents : 0;
   if (shortfall && restCents > 0 && (refundMethod === "card" || refundMethod === "card_pending")) {
