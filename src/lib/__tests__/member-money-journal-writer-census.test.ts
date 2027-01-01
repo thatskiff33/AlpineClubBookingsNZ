@@ -66,6 +66,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the recovery runner stops a card refund row whose reservation was refused (a pure error test)",
     importOnly: true,
   },
+  // ALP-1424: whether an earlier card payment settled the joiner's group, and what it took, from its own receipt.
+  "src/lib/organiser-child-refund-source.ts": {
+    reason: "a joiner's refund proves the group card payment it comes out of (`groupCardReceiptCents`, `supersededGroupCaptureStands`, read-only)",
+    importOnly: true,
+  },
   // ALP-1051: a redelivery whose slice key already holds an open reservation finishes its first send unchecked.
   "src/lib/late-capture-free-cash.ts": {
     reason: "a late capture's free-cash read skips a replay whose Stripe key holds an open reservation (`isRefundReservationOpen`, read-only)",
