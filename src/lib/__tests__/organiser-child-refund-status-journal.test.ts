@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const h = vi.hoisted(() => ({
   calls: [] as string[],
+  alert: vi.fn(),
   journal: { inactive: "unusable-currency" as const, detail: "test" },
   postCash: vi.fn(),
   recordEntry: vi.fn(),
@@ -25,14 +26,15 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
 }));
 vi.mock("@/lib/booking-ledger-settlement-sync", () => ({ syncBookingLedgerSettlements: vi.fn(async () => undefined) }));
 vi.mock("@/lib/card-refund-void-settle", () => ({ settleNoneNeededAfterFailure: vi.fn(async () => undefined) }));
-vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({})) }));
+vi.mock("@/lib/club-format-settings", async () => ({ getClubFormat: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST }));
+vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: h.alert }));
 
 const tx = {
   $executeRaw: vi.fn(async () => { h.calls.push("lock(1)"); return 1; }),
   paymentRefund: { findUnique: vi.fn(async () => h.known.value) },
   payment: {
     findUniqueOrThrow: vi.fn(async () => ({
-      id: "pay-child", status: "REFUNDED", amountCents: 4_500, refundedAmountCents: 4_500, booking: { organiserSettled: true, parentBookingId: null },
+      id: "pay-child", bookingId: "child-1", status: "REFUNDED", amountCents: 4_500, refundedAmountCents: 4_500, booking: { organiserSettled: true, parentBookingId: null },
     })),
     update: vi.fn(async () => ({})),
   },
@@ -69,6 +71,11 @@ describe("M6b: a joiner's refund Stripe failed, in the journal", () => {
   it("a refund that names no debt is still reversed, with no reservation to name", async () => {
     await recordOrganiserChildRefundStatus(row, failed({}));
     expect(h.postCash).toHaveBeenCalledExactlyOnceWith(tx, h.journal, { paymentId: "pay-child", attemptKeys: new Map() });
+    expect(h.alert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      key: "organiser-child-refund-failed-no-debt:re_1",
+      alert: expect.objectContaining({ kind: "payment-recovery", bookingId: "child-1", paymentIntentId: "pi_org", amountCents: 4_500,
+        errorMessage: expect.stringContaining("Do not also approve a refund request") }),
+    }));
   });
 
   it("a refusal that came before the refund's row frees the reservation, and takes nothing back", async () => {

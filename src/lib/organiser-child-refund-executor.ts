@@ -21,6 +21,7 @@ import { SETTLE_NOT_IN_DASHBOARD } from "@/lib/card-refund-failed-later-copy";
 import { settleNoneNeededAfterFailure } from "@/lib/card-refund-void-settle";
 import { daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
 import type { CalendarDate } from "@/lib/club-time";
+import { sendReplayableAdminAlertOnceEver } from "@/lib/admin-alert-once-replayable";
 import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
@@ -333,7 +334,7 @@ export async function finishRecordedOrganiserChildRefund(input: {
 
 /**
  * What `recordOrganiserChildRefundStatus` did with the debt a failed refund
- * had paid. Decided inside its transaction, logged (and, for `dead`, alerted)
+ * had paid. Decided inside its transaction, logged and, when needed, alerted
  * after the commit.
  */
 type FailedRefundDebtOutcome =
@@ -342,7 +343,7 @@ type FailedRefundDebtOutcome =
   /** A refusal that arrived before the refund's own row: written refused, nothing reversed. */
   | { kind: "refused-before-its-row" }
   /** The refund names no debt's key, so nothing here can be owed again. */
-  | { kind: "no-debt-key" }
+  | { kind: "no-debt-key"; bookingId: string }
   /** `INV-PAY-142`: the bank transfer paid the debt, so it stays closed. */
   | { kind: "paid-another-way" }
   /** Its first late failure: owed again, with a fresh retry budget. */
@@ -410,9 +411,8 @@ export async function recordOrganiserChildRefundStatus(
 ): Promise<number> {
   const metadataKey = refund.metadata?.organiserChildRefundKey ?? null;
   const key = metadataKey && isOrganiserChildRefundKey(metadataKey) ? metadataKey : null;
-  // Only the dead route's alert reads it. Resolved before the transaction and
-  // its locks (#3565), and only for a refusal that names a debt.
-  const format = key && isRefusedRefundStatus(refund.status) ? await getClubFormat() : null;
+  // The two alerts' amounts. Resolved before the transaction and its locks (#3565).
+  const format = isRefusedRefundStatus(refund.status) ? await getClubFormat() : null;
   const journal = await resolveBookingMoneyPostingContext();
   const attemptKeys = new Map(key ? [[refund.id, key]] : []);
   const { reversedCents, debt } = await prisma.$transaction(async (tx) => {
@@ -429,7 +429,7 @@ export async function recordOrganiserChildRefundStatus(
     if (!known && !options.refusedBeforeItsRow) return NOTHING_TAKEN_BACK;
     const current = await tx.payment.findUniqueOrThrow({
       where: { id: row.paymentId },
-      select: { id: true, status: true, amountCents: true, refundedAmountCents: true, booking: { select: { organiserSettled: true, parentBookingId: true } } },
+      select: { id: true, bookingId: true, status: true, amountCents: true, refundedAmountCents: true, booking: { select: { organiserSettled: true, parentBookingId: true } } },
     });
     if (!isOrganiserChildRefundRow(known ?? { paymentTransactionId: null }, current.booking)) return NOTHING_TAKEN_BACK;
     if (!known) {
@@ -482,7 +482,7 @@ export async function recordOrganiserChildRefundStatus(
     const taken = { reversedCents: entry.reversedCents };
     // Without its debt's key nothing says which debt this refund paid: it is
     // taken back out above, and nothing is owed again here.
-    if (!key || !format) return { ...taken, debt: { kind: "no-debt-key" } as const };
+    if (!key || !format) return { ...taken, debt: { kind: "no-debt-key", bookingId: current.bookingId } as const };
     const owed = await tx.paymentRecoveryOperation.findUnique({ where: { idempotencyKey: key } });
     if (!owed) return { ...taken, debt: { kind: "left", status: null } as const };
     // `INV-PAY-142`: a debt closed "Paid another way" was paid by bank
@@ -566,6 +566,17 @@ export async function recordOrganiserChildRefundStatus(
       break;
     case "no-debt-key":
       logger.error(logged, "An organiser child refund Stripe had accepted then failed; it is taken back out. It names no refund debt, so nothing is owed again here (#3653)");
+      if (format) await sendReplayableAdminAlertOnceEver({
+        key: `organiser-child-refund-failed-no-debt:${refund.id}`,
+        label: "failed group joiner refund without a debt key",
+        context: logged,
+        alert: {
+          kind: "payment-recovery", bookingId: debt.bookingId, amountCents: reversedCents,
+          paymentIntentId: row.stripePaymentIntentId ?? "",
+          errorMessage: `Stripe accepted refund ${refund.id} of ${formatCents(reversedCents, format)} for booking ${debt.bookingId} but later reported it ${refund.status}. No money went back to the group organiser. The app cannot tell which refund this was and will not send it again. Check the payment in Stripe. If the money is still owed, pay the organiser by bank transfer and keep a note. Do not also approve a refund request for the same money.`,
+        },
+        format,
+      });
       break;
     case "paid-another-way":
       logger.error(logged, 'An organiser child refund Stripe had accepted then failed; its debt was closed "Paid another way", so it is not sent again (INV-PAY-142)');
