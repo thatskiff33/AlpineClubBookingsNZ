@@ -28,6 +28,7 @@ import {
 import { bookingInvoicePdfResponse } from "../_lib/booking-invoice-pdf-response";
 import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import { BookingInvoiceNotAvailableError } from "@/lib/booking-invoice";
+import type { RecordedBookingGst } from "@/lib/booking-invoice-access";
 import { createAuditLog } from "@/lib/audit";
 import { readBookingCreditNotes } from "@/lib/booking-credit-notes";
 import { getClubIdentity } from "@/lib/club-identity-settings";
@@ -102,6 +103,8 @@ const noSupplementary = {
   hasAnySupplementaryInvoice: vi.fn(async () => false),
   creditNotes: vi.fn(async () => [CREDIT_NOTE]),
   generatedInvoiceTax: taxIs(NO_RECORDED_STATUS),
+  gstNumber: vi.fn(async (): Promise<string | null> => "12-345-678"),
+  recordedGst: vi.fn(async (): Promise<RecordedBookingGst> => ({ kind: "GST", gstCents: 2_609 })),
 };
 const XERO_ON = { xeroIntegration: true };
 const XERO_OFF = { xeroIntegration: false };
@@ -114,6 +117,8 @@ const noXeroDocuments = {
   hasAnySupplementaryInvoice: vi.fn(async () => false),
   creditNotes: vi.fn(async () => []),
   generatedInvoiceTax: taxIs(NO_RECORDED_STATUS),
+  gstNumber: vi.fn(async (): Promise<string | null> => "12-345-678"),
+  recordedGst: vi.fn(async (): Promise<RecordedBookingGst> => ({ kind: "GST", gstCents: 2_609 })),
 };
 
 function offer(b: never, id = OWNER_ID, role = "USER", modules = XERO_ON, deps: typeof noSupplementary = noSupplementary) {
@@ -159,7 +164,7 @@ describe("resolveBookingInvoiceOffer: the one rule for the button and the route"
   });
 
   it("offers the app's generated document while the club's Xero module is off, never Xero's invoice (slice 2)", async () => {
-    expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, noXeroDocuments)).toEqual({ kind: "GENERATED", notYetApproved: false });
+    expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, noXeroDocuments)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
     // It looks for Xero documents left from when the module was on.
     expect(noXeroDocuments.hasAnySupplementaryInvoice).toHaveBeenCalledWith("ckbooking1234567");
   });
@@ -168,16 +173,16 @@ describe("resolveBookingInvoiceOffer: the one rule for the button and the route"
     const off = (b: never, id = OWNER_ID, role = "USER") => offer(b, id, role, XERO_OFF, noXeroDocuments);
     expect(await off(offBooking(), "guest-1")).toEqual({ kind: "NONE" });
     expect(await off(offBooking(), "content-1", "ADMIN_CONTENT")).toEqual({ kind: "NONE" });
-    expect(await off(offBooking(), "officer-1", "ADMIN_BOOKINGS")).toEqual({ kind: "GENERATED", notYetApproved: false });
+    expect(await off(offBooking(), "officer-1", "ADMIN_BOOKINGS")).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
     expect(await off(offBooking({ status: "CANCELLED" }))).toEqual({ kind: "NONE" });
-    expect(await off(offBooking({ status: "AWAITING_REVIEW" }))).toEqual({ kind: "GENERATED", notYetApproved: true });
+    expect(await off(offBooking({ status: "AWAITING_REVIEW" }))).toEqual({ kind: "GENERATED", notYetApproved: true, taxInvoice: null });
     const organiserPaid = offBooking({ organiserSettled: true, parentBookingId: "organiser-booking" }, { source: "STRIPE" });
     expect(await off(organiserPaid)).toEqual({ kind: "NONE" });
   });
 
   it("with Xero off, offers the organiser's own booking in an organiser-pays group", async () => {
     const organiser = offBooking({ groupBookingAsOrganiser: { paymentMode: "ORGANISER_PAYS" } });
-    expect(await offer(organiser, OWNER_ID, "USER", XERO_OFF, noXeroDocuments)).toEqual({ kind: "GENERATED", notYetApproved: false });
+    expect(await offer(organiser, OWNER_ID, "USER", XERO_OFF, noXeroDocuments)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
   });
 
   it("with Xero off, points a booking that already has Xero documents at the club, never a second Invoice", async () => {
@@ -197,7 +202,7 @@ describe("resolveBookingInvoiceOffer: the one rule for the button and the route"
 
     it("offers the generated Invoice to a club that never recorded a status", async () => {
       const tax = withTax(taxIs(NO_RECORDED_STATUS));
-      expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, tax)).toEqual({ kind: "GENERATED", notYetApproved: false });
+      expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, tax)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
       expect(tax.generatedInvoiceTax).toHaveBeenCalledWith("ckbooking1234567");
     });
 
@@ -205,15 +210,54 @@ describe("resolveBookingInvoiceOffer: the one rule for the button and the route"
       expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, withTax(taxIs(RECORDED_NOT_REGISTERED)))).toEqual({
         kind: "GENERATED",
         notYetApproved: false,
+        taxInvoice: null,
       });
     });
 
-    it("points a booking in a recorded GST-registered period at the club, in the reader's voice", async () => {
-      const tax = withTax(taxIs(RECORDED_REGISTERED));
-      const ask = { kind: "ASK_CLUB", staffViewer: false, reason: "REGISTERED_TAX_PERIOD" };
-      expect(await offer(offBooking(), OWNER_ID, "USER", XERO_OFF, tax)).toEqual(ask);
-      expect(await offer(offBooking({ status: "AWAITING_REVIEW" }), OWNER_ID, "USER", XERO_OFF, tax)).toEqual(ask);
-      expect(await offer(offBooking(), "officer-1", "ADMIN_BOOKINGS", XERO_OFF, tax)).toEqual({ ...ask, staffViewer: true });
+    describe("in a recorded GST-registered period (#5291)", () => {
+      const registered = (over: Partial<typeof noXeroDocuments> = {}) => ({ ...withTax(taxIs(RECORDED_REGISTERED)), ...over });
+      const off = (deps: typeof noXeroDocuments, b = offBooking(), id = OWNER_ID, role = "USER") => offer(b, id, role, XERO_OFF, deps);
+      const taxInvoice = { gstNumber: "12-345-678", gstCents: 2_609 };
+
+      it("offers a Tax invoice with the club's GST number and the recorded GST", async () => {
+        const deps = registered();
+        expect(await off(deps)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice });
+        expect(deps.recordedGst).toHaveBeenCalledWith({ bookingId: "ckbooking1234567", stayCents: 20_000, feeCents: 0 });
+        expect(await off(deps, offBooking({ status: "AWAITING_REVIEW" }))).toEqual({ kind: "GENERATED", notYetApproved: true, taxInvoice });
+        await off(deps, offBooking({}, { changeFeeCents: 2_500 }));
+        expect(deps.recordedGst).toHaveBeenLastCalledWith({ bookingId: "ckbooking1234567", stayCents: 20_000, feeCents: 2_500 });
+      });
+
+      it("offers no document without a GST number, and does not ask the journal", async () => {
+        const deps = registered({ gstNumber: vi.fn(async () => null) });
+        const ask = { kind: "ASK_CLUB", staffViewer: false, reason: "GST_NUMBER_MISSING" };
+        expect(await off(deps)).toEqual(ask);
+        expect(await off(deps, offBooking(), "officer-1", "ADMIN_BOOKINGS")).toEqual({ ...ask, staffViewer: true });
+        expect(deps.recordedGst).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["NOT_CHARGED", "GST_NOT_RECORDED"],
+        ["DIFFERS", "GST_DIFFERS"],
+      ] as const)("offers no document when the recorded GST is %s", async (kind, reason) => {
+        const deps = registered({ recordedGst: vi.fn(async () => ({ kind })) });
+        expect(await off(deps)).toEqual({ kind: "ASK_CLUB", staffViewer: false, reason });
+      });
+
+      it("refuses when the number or the journal cannot be read, never as not set or not charged", async () => {
+        const fail = async () => { throw new Error("database is down"); };
+        await expect(off(registered({ gstNumber: vi.fn(fail) }))).rejects.toBeInstanceOf(BookingInvoiceSettingsUnavailableError);
+        await expect(off(registered({ recordedGst: vi.fn(fail) }))).rejects.toBeInstanceOf(BookingInvoiceSettingsUnavailableError);
+      });
+
+      it("reads neither for a booking in no recorded period, or one recorded as not registered", async () => {
+        for (const period of [NO_RECORDED_STATUS, RECORDED_NOT_REGISTERED]) {
+          const deps = withTax(taxIs(period));
+          expect(await off(deps)).toMatchObject({ taxInvoice: null });
+          expect(deps.gstNumber).not.toHaveBeenCalled();
+          expect(deps.recordedGst).not.toHaveBeenCalled();
+        }
+      });
     });
 
     it("refuses when the schedule cannot be read, never counting it as no recorded status", async () => {
@@ -315,7 +359,7 @@ const STATEMENT_RENDER = {
 
 const GENERATED_RENDER = {
   body: Buffer.from("%PDF-1.3 generated"),
-  data: { documentDate: "1 July 2026", totalCents: 20_000 },
+  data: { title: "Invoice", documentDate: "1 July 2026", totalCents: 20_000 },
   balanceCents: 5_000,
 };
 
@@ -596,7 +640,7 @@ describe("prepareBookingInvoiceDownload", () => {
       const d = off();
       const result = await prepareBookingInvoiceDownload("ckbooking1234567", session("officer-1", "ADMIN_BOOKINGS"), INVOICE, request, d);
       expect(result).toEqual({ kind: "PDF", body: GENERATED_RENDER.body, fileName: "tac-invoice-CKBOOKIN.pdf" });
-      expect(d.renderGenerated).toHaveBeenCalledWith(expect.objectContaining({ id: "ckbooking1234567" }), { kind: "GENERATED", notYetApproved: false });
+      expect(d.renderGenerated).toHaveBeenCalledWith(expect.objectContaining({ id: "ckbooking1234567" }), { kind: "GENERATED", notYetApproved: false, taxInvoice: null });
       expect(d.xeroConnected).not.toHaveBeenCalled();
       expect(d.fetchXeroInvoicePdf).not.toHaveBeenCalled();
       expect(chargeBookingLimit).toHaveBeenCalledTimes(1);
@@ -610,6 +654,7 @@ describe("prepareBookingInvoiceDownload", () => {
         metadata: {
           bookingId: "ckbooking1234567",
           source: "GENERATED",
+          documentTitle: "Invoice",
           notYetApproved: false,
           documentDate: "1 July 2026",
           totalCents: 20_000,
@@ -625,7 +670,7 @@ describe("prepareBookingInvoiceDownload", () => {
     it("marks a booking awaiting review as not yet approved, in the document and the audit row", async () => {
       const d = off({ loadBooking: vi.fn(async () => offBooking({ status: "AWAITING_REVIEW" })) });
       await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d);
-      expect(d.renderGenerated).toHaveBeenCalledWith(expect.anything(), { kind: "GENERATED", notYetApproved: true });
+      expect(d.renderGenerated).toHaveBeenCalledWith(expect.anything(), { kind: "GENERATED", notYetApproved: true, taxInvoice: null });
       expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ notYetApproved: true }) }));
     });
 
@@ -653,10 +698,24 @@ describe("prepareBookingInvoiceDownload", () => {
       expect(createAuditLog).not.toHaveBeenCalled();
     });
 
-    it("refuses a booking in a recorded GST-registered period as not found, before any limit, render or audit", async () => {
+    it("serves a Tax invoice, and audits its title, GST number and GST (#5291)", async () => {
+      const taxInvoice = { gstNumber: "12-345-678", gstCents: 2_609 };
       const d = off({
         offer: (input: Parameters<typeof resolveBookingInvoiceOffer>[0]) =>
           resolveBookingInvoiceOffer(input, { ...noXeroDocuments, generatedInvoiceTax: taxIs(RECORDED_REGISTERED) }),
+        renderGenerated: vi.fn(async () => ({ ...GENERATED_RENDER, data: { ...GENERATED_RENDER.data, title: "Tax invoice" } })),
+      });
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d)).toMatchObject({ kind: "PDF" });
+      expect(d.renderGenerated).toHaveBeenCalledWith(expect.anything(), { kind: "GENERATED", notYetApproved: false, taxInvoice });
+      expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        metadata: expect.objectContaining({ source: "GENERATED", documentTitle: "Tax invoice", ...taxInvoice, totalCents: 20_000 }),
+      }));
+    });
+
+    it("refuses a registered-period booking with no GST number as not found, before any limit, render or audit", async () => {
+      const d = off({
+        offer: (input: Parameters<typeof resolveBookingInvoiceOffer>[0]) =>
+          resolveBookingInvoiceOffer(input, { ...noXeroDocuments, generatedInvoiceTax: taxIs(RECORDED_REGISTERED), gstNumber: vi.fn(async () => null) }),
       });
       expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d)).toEqual({ kind: "NOT_FOUND" });
       expect(d.renderGenerated).not.toHaveBeenCalled();

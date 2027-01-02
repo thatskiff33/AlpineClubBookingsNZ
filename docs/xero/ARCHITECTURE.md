@@ -5518,18 +5518,22 @@ page and all three routes, so none can serve what the page does not offer.
   note) gets `ASK_CLUB` with reason `XERO_DOCUMENTS` instead, never a second
   "Invoice". The flags are read strictly (`loadEffectiveModuleFlagsStrict`): a
   failed read offers nothing.
-- **A recorded GST-registered period** (owner decision, 20 Nov 2026). The
-  document is titled "Invoice" and prints no tax wording. A booking whose tax
-  anchor (`readBookingTaxAnchorInstant`: when it was made, or for a group place
-  its organiser's booking) falls in a GST-registered period the club recorded
-  gets `ASK_CLUB` with reason `REGISTERED_TAX_PERIOD` instead, until the "Tax
-  invoice" form and the club GST number setting exist (#5291). The period comes
-  from the one schedule (`resolveAnchoredClubTax` in
-  `xero-tax-anchors.ts`); a club that never recorded a status (the code
-  baseline an absent `"default"` row stands for, `clubTaxPeriodIsRecorded`) or
-  a period recorded as not registered gets the document. The schedule is read
-  strictly: a failed read offers nothing and the download answers 503. See
-  `src/lib/booking-invoice.ts`.
+- **A recorded GST-registered period** (#5291, owner decision, 15 Nov 2026). The
+  tax anchor (`readBookingTaxAnchorInstant`: when the booking was made, or for a
+  group place its organiser's booking) picks the form, from the one schedule
+  (`resolveAnchoredClubTax` in `xero-tax-anchors.ts`). A club that never recorded
+  a status (the code baseline an absent `"default"` row stands for,
+  `clubTaxPeriodIsRecorded`), or a period recorded as not registered, gets the
+  "Invoice" with no GST wording. A recorded registered period gets the "Tax
+  invoice": the club's GST number (`readClubGstNumber`) and "GST included", the
+  sum of the live tax on the booking's posted charge legs
+  (`readBookingInvoiceGst`), never split again from the total. That read takes
+  the same whole-component match as the Xero invoice
+  (`coverBookingInvoiceLines`). Otherwise the booking gets `ASK_CLUB`:
+  `GST_NUMBER_MISSING`, `GST_NOT_RECORDED` (no posted charge, as before
+  confirmation) or `GST_DIFFERS` (the legs do not carry the document's cents, or
+  carry no tax code). Every one of these reads is strict: a failed read offers
+  nothing and the download answers 503. See `src/lib/booking-invoice.ts`.
 - **The statement** (#5292, which contributor relays on PR #5201, 17 Nov 2026,
   and #5066, 20 Nov 2026, put the statement into; what it holds is the lane's
   choice from the ALP-758 plan, not an owner decision). Beside Xero's invoice (`XERO_INVOICE` only), the page

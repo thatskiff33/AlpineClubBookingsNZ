@@ -428,6 +428,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/card-refund-row-hold.ts::auditHeldCardRefund#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.resend-held"},
   "src/lib/card-refund-void-answer.ts::answerVoidedCardRefundNote.answered#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.void-answered"},
   "src/lib/club-format-write.ts::writeClubFormat#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_FORMAT_UPDATED"},
+  "src/lib/club-gst-number-settings.ts::writeClubGstNumber#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_GST_NUMBER_SAVED"},
   "src/lib/club-tax-settings-write.ts::deleteClubTaxPeriod#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_TAX_PERIOD_DELETED"},
   "src/lib/club-tax-settings-write.ts::saveClubTaxPeriod#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_TAX_PERIOD_SAVED"},
   "src/lib/config-transfer/apply.ts::applyConfigImport#0": {"category":"admin","sink":"createAuditLog","action":"configuration.imported"},

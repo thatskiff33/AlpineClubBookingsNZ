@@ -6829,6 +6829,24 @@ model ClubTaxSettings {
   @@index([updatedByMemberId])
 }
 
+// The club's GST number (#5291), printed on the "Tax invoice" the app makes for a
+// booking in a recorded GST-registered period while the Xero module is off. One
+// club-wide value, edited with finance edit, and its own table on purpose: a
+// "default" ClubTaxSettings row would record a GST status the club never gave
+// (clubTaxPeriodIsRecorded), and ClubIdentitySettings is edited with content
+// rights and travels in config transfer. An absent row and a NULL number both
+// mean "not set". Format rule: src/lib/club-gst-number.ts; the one writer:
+// src/lib/club-gst-number-settings.ts.
+model ClubGstNumberSettings {
+  id                String   @id @default("default")
+  gstNumber         String?
+  updatedByMemberId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+
+  @@index([updatedByMemberId])
+}
+
 // The club's tax categories mapped to its own Xero organisation's tax rates
 // (#5209; INV-CONFIG-007). Sales tax on income is NOT stored here: it is the
 // dated ClubTaxSettings schedule above, so the enum has no income value and the

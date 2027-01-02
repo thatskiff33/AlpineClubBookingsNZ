@@ -163,6 +163,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   ClubTimeSettings: "personal",
   ClubFormatSettings: "personal",
   ClubTaxSettings: "personal", // #4632: each period records the Full Admin who scheduled it (updatedByMemberId).
+  ClubGstNumberSettings: "personal", // #5291: records the finance officer who last saved it (updatedByMemberId).
   XeroTaxCategoryMapping: "personal", // #5209: each mapping records the Full Admin who last chose it (updatedByMemberId).
   XeroTaxOverrideMismatch: "personal", // #5208: records the finance officer who cleared it (clearedByMemberId) and their note.
   LoginSecuritySetting: "personal",

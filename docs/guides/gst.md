@@ -4,11 +4,11 @@ Audience: Operator
 
 ## What it is
 
-The club's GST registration history, one dated period at a time. Each period
-says whether the club was GST-registered, at what rate, and, for a registered
-period, how often it filed GST returns and on which accounting basis. Find it
-at **Admin → Finance → GST** (`/admin/finance/gst`). The page is there whether
-or not the Xero module is on.
+The club's GST registration history, one dated period at a time, and its
+[GST number](#gst-number). Each period says whether the club was GST-registered,
+at what rate, and, for a registered period, how often it filed GST returns and
+on which accounting basis. Find both at **Admin → Finance → GST**
+(`/admin/finance/gst`). The page is there whether or not the Xero module is on.
 
 The app records the GST in each price from the period in force when the
 booking, subscription or entrance fee was made. The member-money journal, every
@@ -22,9 +22,10 @@ does not calculate GST from them.
 
 - Any admin with finance view can see the history.
 - Only a Full Admin can add, edit or delete a period. Other officers see the
-  page read-only, with a note saying so.
-- Every save and delete is in the [audit log](audit-log.md), with the period
-  before and after.
+  periods read-only, with a note saying so.
+- Any admin with finance edit can change the [GST number](#gst-number).
+- Every save and delete is in the [audit log](audit-log.md), with the period or
+  number before and after.
 
 ## The table
 
@@ -72,6 +73,46 @@ would leave.
 
 Choose **Delete** on any row but the first. The period before it then runs on
 in its place, under the same date rules as a save.
+
+## GST number
+
+The **GST number** card holds one number for the whole club. The app prints it
+on the tax invoices it makes itself, which it does only while the Xero module is
+off. Xero's own documents do not use it.
+
+1. Choose **Edit** and type the number as the club writes it: up to 30
+   letters, digits, spaces, dots, dashes or slashes, with at least one digit.
+   The app does not check it against any country's format, so check it yourself.
+2. Choose **Save**. To remove it, clear the box and save.
+
+There is one number, not one for each period. A document downloaded after you
+change it shows the new number, even for an older booking. Setting a number does
+not record the club as GST-registered; the periods do that.
+
+## Invoices the app makes while Xero is off
+
+The booking page's **Download invoice** button gives one of these, by the period
+in force when the booking was made:
+
+| The period | What is downloaded |
+| --- | --- |
+| The club never recorded one, or recorded it as not registered | **Invoice**, with no GST number and no GST wording |
+| Recorded as GST-registered | **Tax invoice**, with the club's GST number and the **GST included** in the total |
+
+The GST on a tax invoice is the amount in the club's own member-money records
+for that booking, to the cent. The app does not work it out again from the
+total.
+
+When a tax invoice cannot be made, the member is asked to contact the club for a
+copy, and an officer sees the reason on the booking page:
+
+| The officer's note says | What to do |
+| --- | --- |
+| The club's GST number is not set | Set it on this page |
+| The booking has no recorded GST amount yet | The app has not recorded the booking's charge: for example, a card booking is not paid yet, the booking is awaiting review, or it was made before the app kept these records. Provide the document from the club's own records |
+| The recorded GST does not match the booking's price | Check the booking's charges, and provide the document from the club's own records until they agree |
+
+Ask the club's adviser to confirm the document shows everything the club needs.
 
 ## Xero
 

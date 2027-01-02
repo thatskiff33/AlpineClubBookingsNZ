@@ -43,12 +43,15 @@ export type BookingCreditNote = {
  *   from when the module was on, so no generated "Invoice" is made beside
  *   them; `EXTRA_CHARGE` when an extra charge was raised (asked or since
  *   withdrawn), which the generated document's figures do not cover;
- *   `REGISTERED_TAX_PERIOD` when the booking falls in a GST-registered period
- *   the club recorded (`generatedInvoiceWaitsOnTaxPeriod`).
+ *   and, for a booking in a GST-registered period the club recorded, why its
+ *   "Tax invoice" cannot be made (`taxInvoiceOnOffer`): `GST_NUMBER_MISSING`,
+ *   `GST_NOT_RECORDED` (the journal holds no charge for it) or `GST_DIFFERS`
+ *   (the journal's charge is not what the document would bill).
  * - `GENERATED` (Xero off only): the Download invoice button, for the app's own
  *   document (`buildBookingInvoiceData`), marked "Not yet approved" on a
- *   booking awaiting review (`notYetApproved`). Its account lines ride beside
- *   it as for `XERO_INVOICE`, with no credit notes.
+ *   booking awaiting review (`notYetApproved`). `taxInvoice` carries the GST
+ *   number and recorded GST of a "Tax invoice"; null is the plain "Invoice".
+ *   Its account lines ride beside it as for `XERO_INVOICE`, with no credit notes.
  *
  * THE ONE RULE for the buttons, `GET /api/bookings/[id]/invoice` and
  * `GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]` (`INV-SSOT`):
@@ -60,10 +63,16 @@ export type BookingInvoiceOffer =
   | { kind: "NONE" }
   | { kind: "XERO_INVOICE"; invoiceNumber: string | null; creditNotes: BookingCreditNote[] }
   | { kind: "ASK_CLUB"; staffViewer: boolean; reason?: BookingInvoiceAskClubReason }
-  | { kind: "GENERATED"; notYetApproved: boolean };
+  | { kind: "GENERATED"; notYetApproved: boolean; taxInvoice: BookingTaxInvoice | null };
+
+/** What a "Tax invoice" prints beyond the plain "Invoice" (#5291, owner decision of 15 Nov 2026). */
+export type BookingTaxInvoice = { gstNumber: string; gstCents: number };
 
 /** Why a Xero-off booking is pointed at the club instead of a generated document. */
-export type BookingInvoiceAskClubReason = "XERO_DOCUMENTS" | "EXTRA_CHARGE" | "REGISTERED_TAX_PERIOD";
+export type BookingInvoiceAskClubReason = "XERO_DOCUMENTS" | "EXTRA_CHARGE" | TaxInvoiceRefusal;
+
+/** Why a booking in a recorded GST-registered period has no "Tax invoice" (#5291). */
+type TaxInvoiceRefusal = "GST_NUMBER_MISSING" | "GST_NOT_RECORDED" | "GST_DIFFERS";
 
 /**
  * The page-only account lines beside a `XERO_INVOICE` or `GENERATED` offer: the summary from
@@ -161,13 +170,14 @@ type GeneratedOfferBooking = BookingInvoiceLineSource & {
  *   which have their own pay link. The download refuses both. Other Xero
  *   documents (supplementary invoices, credit notes) and the booking's tax
  *   period need a read, so `resolveBookingInvoiceOffer` asks after this says
- *   GENERATED (`generatedInvoiceWaitsOnTaxPeriod`).
+ *   GENERATED. This answer carries no `taxInvoice`, so a caller cannot offer
+ *   the document before the period has been asked.
  */
 export function generatedBookingInvoiceOnOffer(input: {
   viewer: { canSeeOwnerCredit: boolean; nonOwnerAdminViewer: boolean };
   booking: GeneratedOfferBooking;
   xeroModuleOn: boolean;
-}): Extract<BookingInvoiceOffer, { kind: "GENERATED" | "ASK_CLUB" }> | null {
+}): { kind: "GENERATED"; notYetApproved: boolean } | Extract<BookingInvoiceOffer, { kind: "ASK_CLUB" }> | null {
   const { viewer, booking } = input;
   if (!viewer.canSeeOwnerCredit) return null;
   if (input.xeroModuleOn) return null;
@@ -190,13 +200,30 @@ export function generatedBookingInvoiceOnOffer(input: {
 export type GeneratedInvoiceTaxPeriod = { recorded: boolean; registered: boolean };
 
 /**
- * Owner decision of 20 Nov 2026 on #5066: the generated document is titled
- * "Invoice" and carries no tax wording, so it is not made for a booking whose
- * period the club recorded as GST-registered; that booking gets the
- * ask-the-club line until the "Tax invoice" form and the club GST number
- * setting exist (#5291). A club that never recorded a status, and a period it
- * recorded as not registered, get the document.
+ * Whether the generated document for a booking in this period is a "Tax
+ * invoice" (#5291, owner decision of 15 Nov 2026 on #5066): only when the club
+ * recorded the period, and recorded it as GST-registered. A club that never
+ * recorded a status, and a period it recorded as not registered, get the plain
+ * "Invoice" with no GST wording.
  */
-export function generatedInvoiceWaitsOnTaxPeriod(tax: GeneratedInvoiceTaxPeriod): boolean {
+export function generatedInvoiceIsTaxInvoice(tax: GeneratedInvoiceTaxPeriod): boolean {
   return tax.recorded && tax.registered;
+}
+
+/** The GST the journal recorded for a booking's charge (`readBookingInvoiceGst`), or why there is none to print. */
+export type RecordedBookingGst = { kind: "GST"; gstCents: number } | { kind: "NOT_CHARGED" } | { kind: "DIFFERS" };
+
+/**
+ * What a "Tax invoice" prints, or why none is made: it needs the club's GST
+ * number and a recorded GST amount. `gst` is null when there is no number, so
+ * the journal was not asked.
+ */
+export function taxInvoiceOnOffer(
+  gstNumber: string | null,
+  gst: RecordedBookingGst | null,
+): { taxInvoice: BookingTaxInvoice } | { refused: TaxInvoiceRefusal } {
+  if (gstNumber === null) return { refused: "GST_NUMBER_MISSING" };
+  if (gst === null || gst.kind === "NOT_CHARGED") return { refused: "GST_NOT_RECORDED" };
+  if (gst.kind === "DIFFERS") return { refused: "GST_DIFFERS" };
+  return { taxInvoice: { gstNumber, gstCents: gst.gstCents } };
 }

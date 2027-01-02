@@ -113,9 +113,9 @@ describe("buildBookingDetailEditorData carries the invoice offer", () => {
 
   it("with Xero off, carries the generated offer and the same summary the PDF prints, with no Xero notice", async () => {
     mocks.modules.mockResolvedValue({ xeroIntegration: false });
-    mocks.offer.mockResolvedValue({ kind: "GENERATED", notYetApproved: false });
+    mocks.offer.mockResolvedValue({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
     const data = await buildBookingDetailEditorData(input);
-    expect(data.invoiceOffer).toEqual({ kind: "GENERATED", notYetApproved: false });
+    expect(data.invoiceOffer).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
     expect(data.invoiceAccount).toEqual({
       summary: { totalCents: 1000, changeFeeCents: 0, creditAppliedCents: 0, paidCents: 0, keptCents: 0, balanceCents: 1000, balanceWhen: "NOW" },
       invoiceUpdateNotice: null,

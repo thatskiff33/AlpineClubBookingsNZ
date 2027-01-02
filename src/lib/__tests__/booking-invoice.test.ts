@@ -68,6 +68,7 @@ function input(overrides: Partial<BookingInvoiceInput> = {}): BookingInvoiceInpu
     lodgeName: "Summit Lodge",
     summary: summary(),
     notYetApproved: false,
+    taxInvoice: null,
     documentDate: formatClubDate(requireCalendarDate("2026-07-01"), FORMAT),
     format: FORMAT,
     ageTierLabels: new Map([["ADULT", "Adult"]]),
@@ -230,6 +231,35 @@ describe("renderBookingInvoicePdf", () => {
     expect(content).not.toContain("Booking Officer");
     expect(content).not.toMatch(/direct credit|Account number|bank/i);
     expect(content).not.toContain(BOOKING_INVOICE_NOT_YET_APPROVED.toUpperCase());
+  });
+
+  describe("a Tax invoice (#5291, owner decision of 15 Nov 2026)", () => {
+    const taxInvoice = { gstNumber: "12-345-678", gstCents: 1_174 };
+    const render = (overrides: Partial<BookingInvoiceInput> = {}) =>
+      pdfText(renderBookingInvoicePdf(buildBookingInvoiceData(input({ taxInvoice, ...overrides })), FORMAT));
+
+    it("prints its title, the GST number, and the GST it was given under the total", () => {
+      const content = render();
+      for (const expected of ["(Tax invoice)", "(GST number:)", "(12-345-678)", "(GST included)", "($11.74)"]) expect(content).toContain(expected);
+      expect(content).not.toContain("(Invoice)");
+      expect(content.indexOf("Total \\(NZD\\)")).toBeLessThan(content.indexOf("(GST included)"));
+      expect(content.indexOf("(GST included)")).toBeLessThan(content.indexOf("(Account credit applied)"));
+      expect(content).toMatch(/Alpine Sports Club Incorporated . Tax invoice/);
+    });
+
+    it("prints the recorded GST even when it is not what the total would split to, and zero as zero", () => {
+      expect(render({ taxInvoice: { ...taxInvoice, gstCents: 1_173 } })).toContain("($11.73)");
+      expect(render({ taxInvoice: { ...taxInvoice, gstCents: 0 } })).toMatch(/\(GST included\)[\s\S]*?\(\$0\.00\)/);
+    });
+
+    it("keeps the longest number clear of its label and the supplier column", () => {
+      const content = render({ taxInvoice: { gstNumber: "W1".repeat(15), gstCents: 1_174 } });
+      const x = (text: RegExp) => Number(new RegExp(`([\\d.]+) [\\d.]+ Td\\n\\(${text.source}`).exec(content)?.[1]);
+      const mm = (points: number) => (points * 25.4) / 72;
+      expect(mm(x(/GST number:/))).toBeGreaterThan(118);
+      expect(mm(x(/W1W1/))).toBeGreaterThan(mm(x(/GST number:/)) + 20);
+      expect(content).not.toContain("W1".repeat(15));
+    });
   });
 
   it("marks a booking awaiting review Not yet approved, prominently and in every page's footer", () => {

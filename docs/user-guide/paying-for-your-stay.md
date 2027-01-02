@@ -184,7 +184,11 @@ Your booking page still has a **Download invoice** button, and it saves an
 invoice the app makes from your booking:
 
 - titled **Invoice**, from the club's legal name and postal address (set by
-  the club under Club identity), with the lodge named as the place of stay;
+  the club under Club identity), with the lodge named as the place of stay. If
+  the club has recorded that it was GST-registered when the booking was made
+  (for a place in a group, when the organiser's booking was made), it is titled
+  **Tax invoice** and also shows the club's GST number and the GST included in
+  the total;
 - the date you downloaded it and your booking reference (there is no invoice
   number);
 - one line per guest for each run of nights at one price, one line per promo
@@ -197,7 +201,8 @@ invoice the app makes from your booking:
 It has no bank details or payment instructions; pay the way your booking page
 shows. A booking the club has not approved yet (for example a school group
 awaiting review) gets an invoice marked **Not yet approved**: nothing is
-payable until the club approves it.
+payable until the club approves it. One that should get a **Tax invoice** may
+have none until then (see below).
 
 There is no invoice for a cancelled, draft or waitlisted booking, a place your
 group organiser pays for, or a booking with a night whose price the club is
@@ -208,9 +213,10 @@ to contact the club for a copy of the invoice when:
 - the booking already has an invoice in the club's accounts (from before the
   club stopped using Xero);
 - an extra charge has been raised on the booking, even one later withdrawn; or
-- the club has recorded that it was GST-registered when the booking was made
-  (for a place in a group, when the organiser's booking was made). The app
-  does not make the invoice for those bookings yet.
+- the booking should get a **Tax invoice**, but the club has not set its GST
+  number or the app has no matching GST amount recorded for the booking. That
+  is so for a card booking until it is paid, and usually for a booking still
+  awaiting review.
 
 Downloads count towards the same limits as above.
 

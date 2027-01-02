@@ -202,7 +202,7 @@ There are eleven, and each one belongs to exactly one AI Diagnostics area:
 
 | Category | What records there | Who can correlate it in AI Diagnostics |
 | --- | --- | --- |
-| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, the club's GST periods, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
+| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, the club's GST periods and GST number, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
 | `security` | Credentials, password and magic-link policy, PIN login, sign-in problems, AI Diagnostics use itself, and **sending a member a password reset or a setup invite**. Bulk role changes used to record here and are now `admin`, with the member-page equivalent | Support only |
 | `system` | Setup, backups, platform-level events | Support only |
 | `booking` | Member-facing and automatic booking events, **and the booking rules themselves** — booking policies, booking periods, age tiers, seasons and promotional codes | Support **+ Bookings** |
@@ -801,8 +801,10 @@ one entry in the **Booking** category: `booking.invoice.downloaded`,
   the same `booking.invoice.downloaded` entry, summarised "Booking invoice
   generated and downloaded", with `source` `GENERATED` and what was issued:
   the document's date (`documentDate`), its total and balance in cents
-  (`totalCents`, `balanceCents`) and whether it was marked Not yet approved
-  (`notYetApproved`). The document has no number and is not stored, so this
+  (`totalCents`, `balanceCents`), whether it was marked Not yet approved
+  (`notYetApproved`) and its title (`documentTitle`). A Tax invoice (#5291) also
+  records the GST number and the GST printed on it (`gstNumber`, `gstCents`).
+  The document has no number and is not stored, so this
   entry is the club's record of what it sent.
 - **The statement** (#5292), offered beside Xero's invoice only, records
   `booking.statement.downloaded`, summarised "Booking statement generated and

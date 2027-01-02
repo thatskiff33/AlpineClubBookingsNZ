@@ -76,7 +76,7 @@ export function BookingDocumentDownloadButton({
 /**
  * The ask-the-club line for each reason (`BookingInvoiceOffer`), in the reader's
  * voice (#1289). `FURTHER_INVOICE` is the Xero club's case (no `reason`); the
- * others are a Xero-off club's (#5066 slice 2). The extra-charge and tax-period
+ * others are a Xero-off club's (#5066 slice 2). The extra-charge and GST
  * member lines say only where to get a copy, since an extra charge may since
  * have been withdrawn; the staff lines say why.
  */
@@ -93,9 +93,17 @@ const ASK_CLUB_LINE: Readonly<Record<BookingInvoiceAskClubReason | "FURTHER_INVO
     member: "Please ask the club for a copy of this booking's invoice.",
     staff: "An extra charge has been raised on this booking, so no invoice is generated for it here. Check the booking's payments.",
   },
-  REGISTERED_TAX_PERIOD: {
+  GST_NUMBER_MISSING: {
     member: "Please ask the club for a copy of this booking's invoice.",
-    staff: "This booking falls in a period the club recorded as GST-registered, so no invoice is generated for it here yet. Provide one from the club's own records.",
+    staff: "No tax invoice can be made for this booking until the club's GST number is set. Set it under Finance, GST.",
+  },
+  GST_NOT_RECORDED: {
+    member: "Please ask the club for a copy of this booking's invoice.",
+    staff: "This booking has no recorded GST amount yet, so no tax invoice is made for it here.",
+  },
+  GST_DIFFERS: {
+    member: "Please ask the club for a copy of this booking's invoice.",
+    staff: "This booking's recorded GST does not match its price, so no tax invoice is made for it here. Check the booking's charges.",
   },
 };
 
