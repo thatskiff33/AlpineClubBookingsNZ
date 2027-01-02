@@ -5677,7 +5677,7 @@ Officers are told of automatic answers, can undo them (#5535).
   could still mint, a dismissed follow-up, or another note's follow-up that may
   be the same refund when the records cannot hold both, or passing what was
   paid. A note naming its paid hand-back stands beside an older unnamed note
-  unless maybe a copy.
+  unless possibly its copy.
 - **Open bank hand-backs** refuse when refunds and promises pass what was
   paid, naming the last queued (raised, put back), or when one, not an edit's,
   was queued since and the records cannot hold the refund (always for a refund
