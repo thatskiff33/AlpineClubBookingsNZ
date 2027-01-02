@@ -27,9 +27,11 @@ Then set the filter to failed again. For a listed note that still fails, read th
   put back, or put on another booking.
 
 If the new version is already running and nobody made the list, set the filter to processed instead.
-For each credit note event since the deploy, open the note in Xero to find its member, then look at
-the Account Credit card on that member's page. A line "Xero allocation reconciliation for booking"
-dated since the deploy is money this change gave back: check nobody had given it by hand as well.
+The panel lists events by the time they were created, and a retried event keeps its old one, so go by
+the Processed time. For each credit note event processed since the deploy, however old it is, open the
+note in Xero to find its member, then look at the Account Credit card on that member's page. A line
+"Xero allocation reconciliation for booking" dated since the deploy is money this change gave back:
+check nobody had given it by hand as well.
 
 ## How to check it worked
 
