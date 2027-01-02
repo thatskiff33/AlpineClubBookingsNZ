@@ -16,7 +16,8 @@ import { appliedObligationsOfEvents, cardRefundAppliedObligations } from "./refu
 import { planFailedLaterRefundReversal, planRefundNote, type RefundExportComponent, type RefundExportPlan, type RefundExportProblem } from "./refund-note-plan";
 import { planRefundNotePayment } from "./refund-payment-plan";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
-import { isCoverageRaceLostTwice, LIVE_COVER_MANIFEST, retryLostCoverageRace, writeExportManifest } from "./store";
+import { LIVE_COVER_MANIFEST } from "./live-export-cover";
+import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * A REFUND NOTE'S, ITS PAYMENT'S AND A FAILED-LATER REFUND REVERSAL'S EXPORT

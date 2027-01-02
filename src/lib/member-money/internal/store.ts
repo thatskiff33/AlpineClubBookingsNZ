@@ -16,6 +16,7 @@ import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
+import { LIVE_COVER_MANIFEST } from "./live-export-cover";
 import { prepareMemberApplications } from "./member-applications";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -526,14 +527,6 @@ const INVOICE_COVERAGE_ROLES: readonly MemberMoneyExportDocumentRole[] = ["PRIMA
 function coverageRoleGroup(role: MemberMoneyExportDocumentRole): MemberMoneyExportDocumentRole[] {
   return INVOICE_COVERAGE_ROLES.includes(role) ? [...INVOICE_COVERAGE_ROLES] : [role];
 }
-
-/**
- * Cover that is LIVE: no release ends its manifest's coverage. The one
- * condition every "is this already covered?" read puts on the covering manifest
- * (`INV-SSOT`, #5724). A read that leaves it out takes cover already ended for
- * cover that stands, and leaves the replacement document's debt uncovered.
- */
-export const LIVE_COVER_MANIFEST = { release: { is: null } } as const satisfies Prisma.MemberMoneyExportManifestWhereInput;
 
 /**
  * The generation a new coverage row of `role` takes: one after the highest

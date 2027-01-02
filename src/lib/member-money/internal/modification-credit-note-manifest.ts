@@ -14,7 +14,8 @@ import {
 } from "./modification-credit-note-plan";
 import { readItemisedShareSliceEvents, readReviewClosure, readSupplementarySliceEvent } from "./supplementary-invoice-manifest";
 import { confirmBilledSliceDocument, type SliceEvent } from "./supplementary-invoice-plan";
-import { isCoverageRaceLostTwice, LIVE_COVER_MANIFEST, retryLostCoverageRace, writeExportManifest } from "./store";
+import { LIVE_COVER_MANIFEST } from "./live-export-cover";
+import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * AN EDIT'S CREDIT NOTE'S EXPORT MANIFEST, FOR THE SENDER (#4525, Ledger M13;
