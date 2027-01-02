@@ -1036,7 +1036,8 @@ describe("retryXeroSyncOperation", () => {
     });
   });
 
-  it("carries a queued refund method into the replay (INV-PAY-101)", async () => {
+  // `toHaveBeenCalledWith` on the whole options object: a row with no stored wording gains none (#5739).
+  it("carries a queued refund method into the replay, and adds no wording the row never had (INV-PAY-101)", async () => {
     mocks.findUniqueOperation.mockResolvedValue(
       makeOperation({
         entityType: "CREDIT_NOTE",

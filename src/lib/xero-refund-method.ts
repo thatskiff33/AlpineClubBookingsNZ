@@ -209,6 +209,17 @@ export function readRefundNoteWording(
     : undefined;
 }
 
+/**
+ * #5739 (`INV-PAY-116`): what a refund note for money the club handed back
+ * itself is told. Always the internet-banking method, which decides the
+ * settlement; the officer's "In cash" answer adds the words and nothing else.
+ */
+export function handBackNoteMethod(
+  inCash: boolean,
+): { refundMethod: "internet-banking"; noteWording?: RefundNoteWording } {
+  return { refundMethod: "internet-banking", ...(inCash ? { noteWording: "cash" as const } : {}) };
+}
+
 function describeCreditDocumentWording(wording: CreditDocumentWording): string {
   if (wording === "unpaid-invoice-clearing") return UNPAID_INVOICE_CLEARING_WORDING;
   if (wording === "unpaid-balance-clearing") return UNPAID_BALANCE_CLEARING_WORDING;

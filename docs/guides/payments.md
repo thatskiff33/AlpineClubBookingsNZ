@@ -251,9 +251,12 @@ member is told the club will arrange their refund.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
      back** records it, with the same Xero note where Mark paid back queues
-     one, so use it for a payment the treasurer already made. A known limit
-     (#5739): when a cancellation's own refund was handed back in cash, the
-     Xero note it queues is still worded as a bank transfer.
+     one, so use it for a payment the treasurer already made. When you say a
+     cancellation's refund went back in cash, its Xero note reads *Refunded in
+     cash* (#5739). Only the words change: the note is still paid from the
+     account set as **Bank Transfer Refunds Account**, or left unpaid in Xero
+     when none is set. A note already queued or sent keeps its words, and an
+     approved appeal's refund note always reads as a bank transfer.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a

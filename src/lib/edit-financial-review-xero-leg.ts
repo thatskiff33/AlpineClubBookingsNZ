@@ -13,7 +13,7 @@ import {
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { isCancelCardShortfallTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack } from "@/lib/manual-refund-task-settlement-rules";
 import { cancellationHandBackNotedOnItsOwnRecord } from "@/lib/bank-hand-back-refund-note";
-import type { RefundMethod } from "@/lib/xero-refund-method";
+import { handBackNoteMethod, type RefundMethod } from "@/lib/xero-refund-method";
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -44,10 +44,10 @@ export function refundMethodForEditReviewRoute(
 }
 
 /**
- * #3536 / #3935 (`INV-PAY-116`): the officer said this hand-back went back in
- * cash. Words only - the route still settles as the internet-banking method -
- * and read once for both notes a review can raise: the modification note, and
- * on a since-cancelled booking the cancellation's refund note.
+ * #3536 / #3935 / #5739 (`INV-PAY-116`): the officer said this hand-back went
+ * back in cash. Words only - it still settles as the internet-banking method -
+ * and read once for every note: a review's modification note or cancelled-booking
+ * refund note, a cancellation's own hand-back, and its card-shortfall bank part.
  */
 function handedBackInCash(route: EditReviewSettlementRoute | null): boolean {
   return route?.kind === "local-allocation" && route.handedBackInCash === true;
@@ -124,7 +124,7 @@ function enqueueCancelledReviewRefundNote(
     createdByMemberId: actingMemberId,
     // #3935: the officer's "In cash" answer words this note too; nothing else moves.
     ...(refundMethodForEditReviewRoute(route) === "internet-banking"
-      ? { refundMethod: "internet-banking" as const, ...(handedBackInCash(route) ? { noteWording: "cash" as const } : {}) }
+      ? handBackNoteMethod(handedBackInCash(route))
       : { refundMethod: "card" as const }),
     reviewTaskId: taskId,
     ...(store ? { store } : {}),
@@ -153,7 +153,7 @@ export async function queueCancelledBookingHandBackNoteInTransaction({
   if (await releaseOrganiserExtraRefundNotes(store, task.id)) return; // #4299: its reserved organiser notes are its note
   const invoiceId = cancelledBookingRefundInvoiceId(task);
   if (isCancelCardShortfallTask(task)) {
-    if (invoiceId !== null && route?.kind === "local-allocation" && route.refundCents > 0) await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, refundMethod: "internet-banking", paidAnotherWayTaskId: task.id, store });
+    if (invoiceId !== null && route?.kind === "local-allocation" && route.refundCents > 0) await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, ...handBackNoteMethod(handedBackInCash(route)), paidAnotherWayTaskId: task.id, store });
     return;
   }
   const noted = cancelledReviewRefundNoteRoute(route, invoiceId);
@@ -175,7 +175,7 @@ export async function queueCancelledBookingHandBackNoteInTransaction({
   ) {
     // The payload names the hand-back it records (#4162, `INV-ADDPAY-042`); a later one is keyed and sized on its own task (#4287, `INV-ADDPAY-043`).
     const ownRecord = (await cancellationHandBackNotedOnItsOwnRecord(store, route.paymentId, task.id)) ? { paidAnotherWayTaskId: task.id } : {};
-    await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, refundMethod: "internet-banking", handBackTaskId: task.id, ...ownRecord, store });
+    await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, ...handBackNoteMethod(handedBackInCash(route)), handBackTaskId: task.id, ...ownRecord, store });
   }
 }
 

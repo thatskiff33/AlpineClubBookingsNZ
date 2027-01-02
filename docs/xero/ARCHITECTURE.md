@@ -1318,8 +1318,9 @@ judge that from the payment's own links, active or not, as the pointer adoption
 does; its other checks read the active links (ALP-922). The row of a per-refund note records its
 watermark and `perDelta` mark too, so a retry of an inline row the operator's
 retry created is still a per-refund run. A `CANCELLED_BOOKING_HAND_BACK`'s own
-note is queued inside its completion transaction, as the review's hand-back is.
-The
+note is queued inside its completion transaction, as the review's hand-back is,
+and takes the same cash words, as does a card shortfall's bank part (#5739,
+`INV-PAY-116`). The
 applied-credit part given back beside it takes no document: like the
 cancellation's own restore it is a noteless credit row, minted a note when spent
 (#2717), so the member's Xero credit lags the app's by exactly those rows until

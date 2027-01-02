@@ -23,8 +23,8 @@ import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
  *   after the commit, and no more (review LOW 8): a cancellation's own hand-back on a booking with a Xero invoice,
  *   the payment's refund credit note (`queueCancelledBookingHandBackNoteInTransaction`); an approved appeal's bank
  *   part, its request's own note (`queueRefundRequestCreditNoteInTransaction`); an edit's refund, nothing (its edit
- *   already queued the credit note); a booking with no Xero invoice, nothing. A follow-up about this answer's Xero
- *   record is tracked as #5739 and is not built here. The officer records a transfer already made.
+ *   already queued the credit note); a booking with no Xero invoice, nothing. A cancellation's note reads *Refunded in
+ *   cash* when the officer says cash (#5739, `INV-PAY-116`). The officer records a payment already made.
  * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
  *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim. An
  *   approved appeal's bank part the member declined is withdrawn with its goodwill, never closed out (#5740).
