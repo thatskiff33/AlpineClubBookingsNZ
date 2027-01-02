@@ -2236,7 +2236,7 @@ async function writePaidCancellationRoute(
     // #4516 (M4d): the hand-back's refund debt, beside the task, under this claim's lock(1).
     await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: refundAmountCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
   } else if (branch === "credit") {
-    await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: cardPlanHeldBack.byTransaction }); // #4866, ALP-1048: past cash open card refunds owe
+    await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, journal, heldBackByTransaction: cardPlanHeldBack.byTransaction }); // #4866, ALP-1048: past cash open card refunds owe
     // #3369: a refund AS CREDIT credits a member's account, and an
     // organisation has none. `cancelRefundDisposition` never answers credit for
     // a booking one owns (ALP-1161: by hand, or to its card), so this throw is a

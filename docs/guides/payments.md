@@ -410,7 +410,9 @@ Once a change's refund task has been raised on such a booking, a later card
 payment is counted beside the first one, and marking the task paid back still
 works. Where no change's refund task came first, a cancellation's refund task
 on such a booking is one to check before paying: the money is recorded only
-when it is marked paid back, so dismissing it records nothing.
+when it is marked paid back, so dismissing it records nothing. If the member
+chooses account credit on cancellation, the app records the original payment
+and gives the credit straight away.
 Three limits remain:
 
 - A refund task raised before this release, and a cancellation's task to
@@ -426,10 +428,8 @@ Three limits remain:
   that later payment as paid, so it offers too small a refund on a later
   change ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
   Check any refund on such a booking against Xero before paying it.
-- Cancelling such a booking with the refund as account credit is refused
-  ([#5661](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5661)),
-  and so is settling an edit review on it as account credit. Refund it by bank
-  transfer instead.
+- Settling an edit review on such a booking as account credit is still
+  refused. Refund it by bank transfer instead.
 
 **A task raised before this release may already have been paid.** Until now
 this guide said to pay such a task and leave it open. Check the task's note,

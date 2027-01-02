@@ -1,0 +1,1 @@
+- Members can now take account credit when cancelling a booking marked paid by card even if the app has no Stripe record of the payment.

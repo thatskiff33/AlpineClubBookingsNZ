@@ -275,10 +275,9 @@ async function markPaidBack(review?: { note: string; confirmedAmountCents: numbe
   return task.id;
 }
 
-/** #5290 review (N4): the booking cancelled by an officer through the real paid cancel, asking for a card refund. */
-async function cancel(): Promise<void> {
+async function cancel(method: "card" | "credit" = "card"): Promise<void> {
   const { cancelBooking } = await import("@/lib/booking-cancel");
-  expect(await cancelBooking(BOOKING, OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).toMatchObject({ status: 200 });
+  expect(await cancelBooking(BOOKING, OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, method)).toMatchObject({ status: 200 });
 }
 
 /**
@@ -523,6 +522,36 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId: BOOKING, type: "REFUND_BOOKING_MODIFICATION" } })).toBe(0);
       expect(await expectJournalAndDebtsAgree()).toEqual([]);
     });
+  });
+
+  it.each([true, false].flatMap((journaled) => [
+    { journaled, percentage: 100, credit: 20_000 },
+    { journaled, percentage: 75, credit: 15_000 },
+  ]))("cancel for credit without a Stripe record: $percentage%, journal $journaled", async ({ journaled, percentage, credit }) => {
+    await seed("NO_STRIPE_RECORD", { journaled });
+    const policy = { lodgeId: LODGE };
+    await prisma.cancellationPolicy.updateMany({ where: policy, data: { creditRefundPercentage: percentage } });
+    try {
+      await cancel("credit");
+    } finally {
+      await prisma.cancellationPolicy.updateMany({ where: policy, data: { creditRefundPercentage: 100 } });
+    }
+    expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: credit });
+    expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { source: true, stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
+      .toEqual([{ source: "STRIPE", stripePaymentIntentId: null, amountCents: 20_000, refundedAmountCents: credit }]);
+    expect(await prisma.memberCredit.findMany({ where: { memberId: OWNER, sourceBookingId: BOOKING }, select: { amountCents: true } }))
+      .toEqual([{ amountCents: credit }]);
+    expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING } })).toBe(0);
+    if (!journaled) {
+      expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
+      return;
+    }
+    expect(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } }))
+      .toEqual([{ amountCents: 20_000 }]);
+    const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
+    expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
+    expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT)))
+      .toMatchObject([{ kind: "OVER_COLLECTED", cents: credit }]);
   });
 
   // #5290: the treasurer can close that hand-back once the member is paid, whatever ledger rows the payment has.

@@ -308,7 +308,7 @@ export function holdsIntentlessCardCapture(
  * hand-back's raise calls it, so a card captured before the close lands beside the money it records instead of
  * replacing it in the recount (`reconcilePaymentAggregates` derives the amount from captured rows). The allocator
  * calls it at the close of a task with no row (one raised before this release, or a cancellation's part to check,
- * which may be dismissed) and for an edit taken as account credit. The receipt books in Stripe clearing and
+ * which may be dismissed) and for an edit or cancellation taken as account credit. The receipt books in Stripe clearing and
  * collects what the charge still owes.
  */
 export async function seedUnevidencedCardCapture(
@@ -1916,7 +1916,7 @@ export async function applyLocalRefundAllocation({
   /**
    * #5290 (`INV-PAY-171`): present, a payment whose booking has no card to refund and no captured rows first gets
    * its intentless row with its receipt (`seedUnevidencedCardCapture`: the close of a task with no row, one raised
-   * before this release or a cancellation's part to check, and an edit taken as account credit), and a payment
+   * before this release or a cancellation's part to check, and an edit or cancellation taken as account credit), and a payment
    * already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
    */
   journal?: BookingJournalContext;
