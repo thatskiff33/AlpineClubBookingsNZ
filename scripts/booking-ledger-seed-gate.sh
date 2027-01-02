@@ -76,8 +76,8 @@ member_money_trial() {
     exit 1
   fi
   set +e
-  # It runs only where the installation is declared a copy, as this throwaway database is.
-  APP_ENVIRONMENT_ROLE=non-production pnpm run --silent member-money:back-post --json > "$work/$1.txt" 2>&1
+  # It runs only where the installation is declared a copy and the database is named, as this throwaway one is.
+  APP_ENVIRONMENT_ROLE=non-production pnpm run --silent member-money:back-post --json --copy-database "${url##*@}" > "$work/$1.txt" 2>&1
   status=$?
   set -e
   if (( status != 2 )); then

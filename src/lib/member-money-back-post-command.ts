@@ -32,6 +32,7 @@ import { formatCents } from "@/lib/utils";
 const USAGE = `Usage:
   pnpm run member-money:back-post [--booking <id> ...] [--member <id> ...] [--limit <n>] [--acknowledged <file.json>] [--json]
                                   [--read-xero <file.json>] [--season <year>]
+                                  [--copy-database <host>:<port>/<database>]
 
   A trial run: each old booking's money is posted into the member-money journal,
   checked, and rolled back. NOTHING IS SAVED, and there is no option that saves.
@@ -42,7 +43,8 @@ const USAGE = `Usage:
   RUN IT ON A RESTORED COPY, NEVER THE LIVE SITE. It takes the club-wide booking
   lock about once a booking, so on the live site members' payments would wait. It
   is refused unless the installation is declared a copy
-  (APP_ENVIRONMENT_ROLE=non-production).
+  (APP_ENVIRONMENT_ROLE=non-production), and asks for the database by name when
+  no settings file names one.
 
   --booking <id>  This booking only; repeat for several. A joiner the organiser
                   paid for runs the whole group, and one with account credit on
@@ -68,6 +70,9 @@ const USAGE = `Usage:
                   --booking alone and --limit try no bills or fees, so they
                   cannot be used with --read-xero, nor with --season.
                   --acknowledged is for bookings, so not with --season.
+  --copy-database <host>:<port>/<database>
+                  The copy's own database, which DATABASE_URL has to be. Needed
+                  where no .env here names one, as in a container.
   --json          Print the whole result as JSON after the report. Its "locks"
                   part is how long each transaction held the lock, and is the only
                   part that differs between two runs.
@@ -75,11 +80,11 @@ const USAGE = `Usage:
 
   Exit status: 0 nothing needs a person; 2 a booking, a group, a member's credit,
   or an old subscription bill or joining fee is left out or waits for a later
-  part, a booking that is no sale received and gave back different amounts, or a
+  part, a bill or fee has a note to look in Xero, a booking that is no sale received and gave back different amounts, or a
   sign-off in the --acknowledged file matches nothing any more; 1 the run itself
   failed.`;
 
-type Options = { json: boolean; bookingIds: string[]; memberIds: string[]; limit: number | null; acknowledged: string | null; readXero: string | null; season: number | null };
+type Options = { json: boolean; bookingIds: string[]; memberIds: string[]; limit: number | null; acknowledged: string | null; readXero: string | null; season: number | null; copyDatabase: string | null };
 
 /** Bookings, and the account credit tied to them: every run but one of a season's bills. */
 const triesBookings = (options: Options) => options.season === null;
@@ -87,7 +92,7 @@ const triesBookings = (options: Options) => options.season === null;
 const triesMembership = (options: Options) => options.limit === null && (options.bookingIds.length === 0 || options.memberIds.length > 0);
 
 function parseArgs(argv: readonly string[]): Options | "help" {
-  const options: Options = { json: false, bookingIds: [], memberIds: [], limit: null, acknowledged: null, readXero: null, season: null };
+  const options: Options = { json: false, bookingIds: [], memberIds: [], limit: null, acknowledged: null, readXero: null, season: null, copyDatabase: null };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]!;
     if (arg === "--help" || arg === "-h") return "help";
@@ -96,6 +101,7 @@ function parseArgs(argv: readonly string[]): Options | "help" {
     else if (arg === "--member" && argv[index + 1]) options.memberIds.push(argv[(index += 1)]!);
     else if (arg === "--acknowledged" && argv[index + 1]) options.acknowledged = argv[(index += 1)]!;
     else if (arg === "--read-xero" && argv[index + 1]) options.readXero = argv[(index += 1)]!;
+    else if (arg === "--copy-database" && argv[index + 1]) options.copyDatabase = argv[(index += 1)]!;
     else if (arg === "--season" && argv[index + 1]) {
       const season = Number(argv[(index += 1)]);
       if (!Number.isInteger(season) || season < 1900) throw new Error("--season needs a year, such as 2025");
@@ -140,7 +146,7 @@ export async function trialRunCommand(args: {
     return 0;
   }
   print(describeBackPostTarget(args.databaseUrl, { apply: false, confirmDatabase: null }));
-  await refuseUnlessCopy(args.databaseUrl, readSiteSettings(args.folder));
+  await refuseUnlessCopy({ databaseUrl: args.databaseUrl, settings: readSiteSettings(args.folder), copyDatabase: options.copyDatabase });
   print("For a restored copy only: this takes the club-wide booking lock about once a booking. Nothing is saved.\n");
   const format = await getClubFormat();
   const money = (cents: number) => formatCents(cents, format);
@@ -162,6 +168,7 @@ export async function trialRunCommand(args: {
     onOutcome: (outcome) => formatMembershipOutcome(outcome, money).forEach(print),
   });
   if (membership) print(`\n${formatMembershipSummary(membership, money)}\n${formatTrialLocks(membership.locks)}`);
+  if (membership && options.memberIds.length > 0) print("Only a whole run, without --member, shows an old joining fee or bill left under a record that is gone, such as one merged into a member named here.");
   if (options.json) print(JSON.stringify({ ...trial, membership }, null, 2));
   return (trial && trialNeedsAttention(trial)) || (membership && membershipNeedsAttention(membership)) ? 2 : 0;
 }

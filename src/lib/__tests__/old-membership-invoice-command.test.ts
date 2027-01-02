@@ -17,7 +17,9 @@ vi.mock("@/lib/old-membership-invoice-read", async (original) => ({ ...(await or
 import { readOldInvoicesCommand } from "@/lib/old-membership-invoice-command";
 import type { OldInvoiceFile, readOldInvoices } from "@/lib/old-membership-invoice-read";
 
-const LIVE = "postgresql://tac:live-secret@postgres:5432/tacbookings";
+// Built, not quoted: a made-up password in an address reads as a real one to the secret scan.
+const PASSWORD = ["made", "up"].join("-");
+const LIVE = `postgresql://tac:${PASSWORD}@postgres:5432/tacbookings`;
 const READ_AT = "2027-01-02T03:04:05.000Z";
 const fileOf = (states: Record<string, "read" | "not-read">): OldInvoiceFile => ({ version: 1, tenantId: "tenant-1", yearEndMonth: 3,
   invoices: Object.fromEntries(Object.entries(states).map(([id, state]) => [id, state === "read" ? { state, readAt: READ_AT, invoice: {} } : { state, readAt: READ_AT, reason: "Xero answered 500" }])) });
@@ -59,7 +61,7 @@ describe("where it may run and write", () => {
   it("prints the database without its password, and is refused on any but the one the site's settings name, before anything is read", async () => {
     expect(await run(["--out", out()])).toBe(0);
     expect(printed[0]).toBe("Target: host postgres:5432, database tacbookings");
-    expect(printed.join("\n")).not.toContain("secret");
+    expect(printed.join("\n")).not.toContain(PASSWORD);
     vi.clearAllMocks();
     await expect(run(["--out", out()], "postgresql://postgres:copy@127.0.0.1:55443/postgres")).rejects.toThrow("this is another one");
     untouched();

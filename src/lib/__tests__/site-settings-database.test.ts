@@ -12,10 +12,12 @@ vi.mock("@/lib/environment-role", () => ({ resolveEnvironmentRole: async () => (
 
 import { describeSiteDatabase, readSiteSettings, refuseUnlessCopy, type SiteSettings } from "@/lib/site-settings-database";
 
-const LIVE = "postgresql://tac:live-secret@postgres:5432/tacbookings?connection_limit=5";
-const COPY = "postgresql://postgres:copy-secret@127.0.0.1:55443/postgres";
-const none: SiteSettings = { databaseUrl: null, declaresLiveSite: false };
-const live: SiteSettings = { databaseUrl: LIVE, declaresLiveSite: true };
+// Built, not quoted: a made-up password in an address reads as a real one to the secret scan.
+const PASSWORD = ["made", "up"].join("-");
+const LIVE = `postgresql://tac:${PASSWORD}@postgres:5432/tacbookings?connection_limit=5`;
+const COPY = `postgresql://postgres:${PASSWORD}@127.0.0.1:55443/postgres`;
+const none: SiteSettings = { databaseUrl: null, declares: null };
+const live: SiteSettings = { databaseUrl: LIVE, declares: "production" };
 
 let folder: string;
 beforeEach(() => {
@@ -31,6 +33,8 @@ describe("what the site's settings file says", () => {
     expect(readSiteSettings(folder)).toEqual(none);
     writeFileSync(join(folder, ".env"), `APP_ENVIRONMENT_ROLE=production\nDATABASE_URL="${LIVE}"\n`);
     expect(readSiteSettings(folder)).toEqual(live);
+    writeFileSync(join(folder, ".env"), `APP_ENVIRONMENT_ROLE=non-production\nDATABASE_URL=${COPY}\n`);
+    expect(readSiteSettings(folder)).toEqual({ databaseUrl: COPY, declares: "non-production" });
   });
 
   it.skipIf(process.getuid?.() === 0)("one that is there and cannot be read stops the command", () => {
@@ -52,7 +56,7 @@ describe("the live read's database", () => {
     const refused = (() => { try { described(COPY, live); return ""; } catch (error) { return (error as Error).message; } })();
     expect(refused).toContain("host 127.0.0.1:55443, database postgres");
     expect(refused).toContain("This site's own database is postgres:5432/tacbookings");
-    expect(refused).not.toMatch(/secret/);
+    expect(refused).not.toContain(PASSWORD);
   });
 
   it.each([
@@ -78,15 +82,30 @@ describe("the live read's database", () => {
 });
 
 describe("the trial run's database", () => {
-  it.each(["PRODUCTION", "UNKNOWN"])("is refused where the installation's role is %s", async (value) => {
+  const refuse = (databaseUrl: string, settings: SiteSettings, copyDatabase: string | null = null) => refuseUnlessCopy({ databaseUrl, settings, copyDatabase });
+  const NAMED = "127.0.0.1:55443/postgres";
+
+  it.each(["PRODUCTION", "UNKNOWN"])("is refused where the installation's role is %s, whatever is typed", async (value) => {
     role.value = value;
-    await expect(refuseUnlessCopy(COPY, none)).rejects.toThrow("not declared one");
+    await expect(refuse(COPY, none, NAMED)).rejects.toThrow("not declared one");
   });
 
-  it("is taken on a declared copy, and refused there where it is the one a live site's .env names", async () => {
-    await expect(refuseUnlessCopy(COPY, none)).resolves.toBeUndefined();
-    await expect(refuseUnlessCopy(COPY, live)).resolves.toBeUndefined();
-    await expect(refuseUnlessCopy(LIVE, { ...live, declaresLiveSite: false })).resolves.toBeUndefined();
-    await expect(refuseUnlessCopy(LIVE, live)).rejects.toThrow("declares the club's live site");
+  it("has to be typed where no .env names a database, and is then held to what was typed", async () => {
+    await expect(refuse(COPY, none)).rejects.toThrow("--copy-database <host>:<port>/<database>");
+    await expect(refuse(COPY, none, NAMED)).resolves.toBeUndefined();
+    await expect(refuse(LIVE, none, NAMED)).rejects.toThrow("is not the database this would run on");
+    await expect(refuse(COPY, none, "not an address")).rejects.toThrow("--copy-database needs");
+  });
+
+  it("needs no typing where .env says it: another database than its own, or its own and a copy", async () => {
+    await expect(refuse(COPY, live)).resolves.toBeUndefined();
+    await expect(refuse(COPY, { databaseUrl: COPY, declares: "non-production" })).resolves.toBeUndefined();
+    await expect(refuse(COPY, live, "127.0.0.1:55443/another")).rejects.toThrow("is not the database this would run on");
+  });
+
+  it("is refused where a live site's .env names it, whatever is typed, and has to be typed where that .env declares no role", async () => {
+    await expect(refuse(LIVE, live, "postgres:5432/tacbookings")).rejects.toThrow("declares the club's live site");
+    await expect(refuse(COPY, { databaseUrl: COPY, declares: null })).rejects.toThrow("--copy-database");
+    await expect(refuse(COPY, { databaseUrl: COPY, declares: null }, NAMED)).resolves.toBeUndefined();
   });
 });

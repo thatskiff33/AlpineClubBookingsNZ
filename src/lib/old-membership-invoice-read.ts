@@ -206,13 +206,14 @@ export async function readOldInvoices(args: {
   if (yearEndMonth === null) throw new Error("Xero did not say which month the club's financial year ends, so nothing was read. Run it again shortly.");
   const file: OldInvoiceFile = { version: 1, tenantId, yearEndMonth, invoices: { ...args.earlier?.invoices } };
   let requests = 0;
-  /** One request: null where the day's share is spent, or Xero says to wait, and the run should stop. */
-  const ask = async <T>(operation: "getInvoices" | "getInvoice", context: string, call: () => Promise<T>): Promise<{ answer: T } | { failed: unknown } | { stop: OldInvoiceRead["stopped"] }> => {
+  const logged = (operation: "getInvoices" | "getInvoice", context: string) => ({ operation, resourceType: "INVOICE", workflow: WORKFLOW, context: `${WORKFLOW}(${context})`, ...DEFERRABLE_XERO_READ });
+  /** One request: `stop` where the day's share is spent, or Xero says to wait. */
+  const ask = async <T>(request: () => Promise<T>): Promise<{ answer: T } | { failed: unknown } | { stop: OldInvoiceRead["stopped"] }> => {
     if (!await xeroDailyBudgetAllowsDeferrableCall()) return { stop: "days-share-spent" };
     await pause();
     try {
       requests += 1;
-      return { answer: await callXeroApi(call, { operation, resourceType: "INVOICE", workflow: WORKFLOW, context: `${WORKFLOW}(${context})`, ...DEFERRABLE_XERO_READ }) };
+      return { answer: await request() };
     } catch (error) {
       return deferrableXeroFailure(error) ? { stop: "xero-said-wait" } : { failed: error };
     }
@@ -223,7 +224,7 @@ export async function readOldInvoices(args: {
   const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 300);
   /** One invoice on its own: the whole of it, as Xero holds it now. */
   const one = async (id: string): Promise<OldInvoiceRead["stopped"] | null> => {
-    const asked = await ask("getInvoice", id, () => xero.accountingApi.getInvoice(tenantId, id));
+    const asked = await ask(() => callXeroApi(() => xero.accountingApi.getInvoice(tenantId, id), logged("getInvoice", id)));
     if ("stop" in asked) return asked.stop;
     if ("failed" in asked) keep(id, getXeroErrorStatusCode(asked.failed) === 404 ? { state: "not-found" } : { state: "not-read", reason: why(asked.failed) });
     else {
@@ -241,7 +242,7 @@ export async function readOldInvoices(args: {
       ({ xero } = session);
     }
     // Paged, so each invoice comes with its lines and payments; forty ids fit one page.
-    const asked = await ask("getInvoices", `${batch.length} from ${batch[0]}`, () => xero.accountingApi.getInvoices(tenantId, undefined, undefined, undefined, [...batch], undefined, undefined, undefined, 1));
+    const asked = await ask(() => callXeroApi(() => xero.accountingApi.getInvoices(tenantId, undefined, undefined, undefined, [...batch], undefined, undefined, undefined, 1), logged("getInvoices", `${batch.length} from ${batch[0]}`)));
     if ("stop" in asked) return { file, stopped: asked.stop, requests };
     const found = "failed" in asked ? [] : asked.answer.body.invoices ?? [];
     const alone: string[] = [];

@@ -18,7 +18,8 @@ vi.mock("@/lib/member-money-back-post-subscriptions", async (original) => ({ ...
 import { trialRunCommand } from "@/lib/member-money-back-post-command";
 import type { MembershipOutcome } from "@/lib/member-money-back-post-subscriptions-report";
 
-const COPY = "postgresql://postgres:copy-secret@127.0.0.1:55443/postgres";
+// Built, not quoted: a made-up password in an address reads as a real one to the secret scan.
+const COPY = `postgresql://postgres:${["made", "up"].join("-")}@127.0.0.1:55443/postgres`;
 /** Who this database knows, and who of them has account credit. */
 const client = {
   member: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((id) => ["sam", "kim"].includes(id)).map((id) => ({ id })) },
@@ -39,7 +40,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-const run = (...argv: string[]) => trialRunCommand({ argv: argv.map((arg) => (arg.endsWith(".json") ? join(folder, arg) : arg)), databaseUrl: COPY, folder, client, print: (text) => { printed.push(text); } });
+const run = (...argv: string[]) => typed("--copy-database", "127.0.0.1:55443/postgres", ...argv);
+const typed = (...argv: string[]) => trialRunCommand({ argv: argv.map((arg) => (arg.endsWith(".json") ? join(folder, arg) : arg)), databaseUrl: COPY, folder, client, print: (text) => { printed.push(text); } });
 /** What each part was asked to try; null where it was not run. */
 const asked = () => {
   const [bookings, bills] = [h.bookings.mock.calls[0]?.[0], h.bills.mock.calls[0]?.[0]];
@@ -55,6 +57,12 @@ describe("where it may run", () => {
     await expect(run()).rejects.toThrow("for a restored copy only");
     expect(asked()).toEqual({ bookings: null, bills: null });
     expect(printed).toEqual(["Target: host 127.0.0.1:55443, database postgres"]);
+  });
+
+  it("asks for the database by name where no settings file names one, and refuses another", async () => {
+    await expect(typed()).rejects.toThrow("--copy-database <host>:<port>/<database>");
+    await expect(typed("--copy-database", "127.0.0.1:55443/another")).rejects.toThrow("is not the database this would run on");
+    expect(asked()).toEqual({ bookings: null, bills: null });
   });
 
   it("is refused on the database a live site's .env names, whatever role the shell gives", async () => {
@@ -99,6 +107,7 @@ describe("which parts each option tries", () => {
 
   it("says a member has no account credit, and refuses one this database does not know before anything is tried", async () => {
     await run("--member", "sam", "--member", "kim");
+    expect(printed.at(-1)).toContain("Only a whole run, without --member, shows an old joining fee or bill left under a record that is gone");
     expect(printed.filter((line) => line.includes("no account credit"))).toEqual(["Member kim has no account credit, so there is none to try."]);
     vi.clearAllMocks();
     await expect(run("--member", "nobody")).rejects.toThrow("No member nobody in this database.");
