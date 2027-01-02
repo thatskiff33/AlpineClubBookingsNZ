@@ -4609,7 +4609,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
     without card notes under `legacyGroupRefundPaidByBank`'s note (plan
     lines `BANK_REFUND`), and a lineless record per joiner
     (`:child:<booking>`). Another live refund: 409.
-  - A saved split that no longer fits is divided: `INV-PAY-197`.
+    A split that no longer fits: `INV-PAY-197`.
   - **Xero** (#5267, 20 Nov): each record takes `INV-PAY-122`'s bank note on
     its joiner's invoice, in-transaction; notes total the bank refund; no
     email. All outcomes audited.
