@@ -33,18 +33,17 @@ import {
 } from "@/lib/subscription-lockout-facts";
 
 /**
- * The ONE place the five booking write paths ask "what does this club's
+ * The ONE place the four booking paths ask "what does this club's
  * subscription-lockout policy say about this party?" (#2543).
  *
- * The five paths are `POST /api/bookings`, `POST /api/bookings/[id]/confirm-draft`,
- * `POST /api/bookings/[id]/modify-quote`, `POST /api/bookings/[id]/guests`, and
- * the group-booking join in `group-booking.ts`. Each keeps its own
- * already-reviewed HARD_BLOCK refusal (they differ in shape — one returns a
+ * The four paths are `POST /api/bookings`, `POST /api/bookings/[id]/confirm-draft`,
+ * `POST /api/bookings/[id]/modify-quote`, and the group-booking join in
+ * `group-booking.ts`. Each keeps its own already-reviewed HARD_BLOCK refusal (they differ in shape — one returns a
  * `NextResponse`, one throws `ApiError`, one throws `GroupBookingError` — and
- * rewriting four working refusals to share a fifth shape would be churn with
+ * rewriting working refusals to share one more shape would be churn with
  * risk and no gain). What they must NOT each own is the NEW behaviour, so
  * everything `NON_MEMBER_PRICING` adds lives here and is called identically from
- * all five.
+ * all of them.
  *
  * Division of labour with the rest of the #2543 stack:
  *
@@ -85,7 +84,7 @@ export interface SubscriptionLockoutParticipant {
   /**
    * NZ date-only lodge nights. A string is accepted (and read as `YYYY-MM-DD`)
    * because the create and group-join paths carry the member's raw request
-   * values this far; parsing it here rather than making five callers convert is
+   * values this far; parsing it here rather than making each caller convert is
    * what keeps them from each inventing their own conversion.
    */
   stayStart?: Date | string | null;
@@ -176,14 +175,14 @@ export interface NonMemberPricingRequirements {
    *
    * WHAT THE COUNTS DISCLOSE, AND TO WHOM. An owner-triggered refusal reads
    * `repricedUnpaidMemberCount: 0`, so it says the trigger was NOT a member of the
-   * party. On ten of the eleven sites that is a fact the recipient already holds,
+   * party. On nine of the ten sites that is a fact the recipient already holds,
    * because the unfinancial member IS the recipient: create, quote, confirm-draft,
-   * modify-quote, guest-add, the modify apply path and both waitlist confirms all
+   * modify-quote, the modify apply path and both waitlist confirms all
    * run for the booking's own owner, an admin is exempt from the whole check, and
    * the group-join gate passes the JOINER as the owner of the booking they are
    * making (`group-booking.ts`), not the group booking's owner.
    *
-   * THE ELEVENTH SITE IS THE EXCEPTION, and it is why the RESPONSE body is
+   * THE TENTH SITE IS THE EXCEPTION, and it is why the RESPONSE body is
    * audience-scoped rather than the violation. `removeBookingGuestInTransaction`
    * lets a member take their OWN guest row off somebody else's booking, so there
    * the refusal can be delivered to a member of another family while the trigger
@@ -341,9 +340,9 @@ function withheldTriggerCount(violation: PolicyExceptionViolation) {
  * confirmed booking with no paid-up adult member on it and nothing to re-check.
  *
  * A PRE-PERSIST PARTY carries the same fact under a different name. The create
- * and guest-add paths hold `memberGuestConsent` — the write
+ * and modify paths hold `memberGuestConsent` — the write
  * `planMemberGuestConsentWrites` is about to make, carrying the PENDING status it
- * will store — so both shapes are read here rather than left to five callers to
+ * will store — so both shapes are read here rather than left to each caller to
  * remember. Absent under BOTH names means present, exactly as #2364 does: a
  * family-scope guest legitimately has no consent row.
  */
@@ -372,7 +371,7 @@ export function toSubscriptionLockoutParticipants<
   }));
 }
 
-/** Accept the date-only shapes the five paths already carry; reject nothing. */
+/** Accept the date-only shapes the callers already carry; reject nothing. */
 function toDateOnly(value: Date | string | null | undefined): Date | null {
   if (value == null) return null;
   if (value instanceof Date) return value;
@@ -410,8 +409,8 @@ function participantNights(
  * `NON_MEMBER_PRICING`. Every caller treats a `null` as "nothing new applies",
  * which is what keeps HARD_BLOCK and NO_BLOCK byte-identical to pre-#2543.
  *
- * `mode` may be passed by a caller that has already resolved it (all five write
- * paths have, to decide whether to run their HARD_BLOCK refusal), so the party
+ * `mode` may be passed by a caller that has already resolved it (every write
+ * path has, to decide whether to run their HARD_BLOCK refusal), so the party
  * is judged against exactly the mode the gate branched on. Resolving it twice
  * inside one request would let an admin's mid-request settings change refuse
  * under one regime and price under the other.

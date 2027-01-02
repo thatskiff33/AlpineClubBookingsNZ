@@ -1,13 +1,14 @@
 /**
- * Real-PostgreSQL proof for #5529, the guest-add door of #5288 (`INV-PAY-163`):
+ * Real-PostgreSQL proof for #5529, the added-guest half of #5288 (`INV-PAY-163`):
  * a guest added to a PAID Internet Banking booking that account credit paid in
  * full, before its primary Xero invoice is linked, is asked for and billed by
  * raising the primary invoice now, with the applied credit allocated against
- * it. Before #5529 the door asked nobody: no card, no invoice, an email with no
+ * it. Before #5529 the edit asked nobody: no card, no invoice, an email with no
  * payment request, and the census (`INV-PAY-047`) said `unasked`.
  *
- * THE EDIT IS THE REAL DOOR: `POST /api/bookings/[id]/guests`, under its real
- * locks and post-lock re-read. The invoice's provider leg is stood in for as
+ * THE EDIT IS THE REAL DOOR: Edit Booking's preview and its save
+ * (`PUT /api/bookings/[id]/modify`), under its real locks and post-lock re-read.
+ * The case was written for a separate guest-add route, removed in #5959. The invoice's provider leg is stood in for as
  * `ib-unlinked-fee-ask.realdb.test.ts` does: the create's own snapshot read and
  * line builder, then the real link save and gap check.
  *
@@ -25,6 +26,7 @@ import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
+import { previewAndAddGuests } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -62,7 +64,6 @@ const IB_ASK = /An additional Internet Banking payment of \$100\.00 is required\
 const BALANCE_ASK = /The amount now due on this booking is \$(\d+)\.(\d\d) by Internet Banking\. This replaces any earlier amount we asked for\./;
 
 let prisma: PrismaClient;
-let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
 let confirmationSync: typeof import("@/lib/booking-ledger-confirmation-sync");
 let ledgerAsk: typeof import("@/lib/additional-payment-ask");
 let snapshot: typeof import("@/lib/xero-primary-invoice-read");
@@ -211,16 +212,12 @@ async function linkInvoice(): Promise<void> {
 
 /** An officer adds one paying non-member guest for the whole stay, through the real route; the member is emailed unless `silent`. */
 async function addPayingGuest({ silent = false } = {}): Promise<{ additionalAmountCents: number; priceDiffCents: number }> {
-  const { NextRequest } = await import("next/server");
   raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: ["ADMIN"], canLogin: true } };
   try {
-    const response = await guestsRoute.POST(
-      new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/guests`, {
-        method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }], ...(silent ? { notifyMember: false } : {}) }),
-        headers: { "content-type": "application/json" },
-      }),
-      { params: Promise.resolve({ id: BOOKING_ID }) },
+    const response = await previewAndAddGuests(
+      BOOKING_ID,
+      [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }],
+      silent ? { notifyMember: false } : {},
     );
     const json = await response.json();
     expect(response.status, JSON.stringify(json)).toBe(200);
@@ -322,7 +319,7 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
     assertSafeRaceDbUrl(RACE_DB_URL, "IB unlinked guest-add ask");
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = (await import("@/lib/prisma")) as unknown as { prisma: PrismaClient });
-    guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+    await import("@/app/api/bookings/[id]/modify/route");
     confirmationSync = await import("@/lib/booking-ledger-confirmation-sync");
     ledgerAsk = await import("@/lib/additional-payment-ask");
     snapshot = await import("@/lib/xero-primary-invoice-read");

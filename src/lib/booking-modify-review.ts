@@ -1,6 +1,6 @@
 /**
  * What a change to a booking writes to its no-adult review (`INV-MOD-013`,
- * `INV-HOST-056`): the one decision, for the batch edit, the guest add and
+ * `INV-HOST-056`): the one decision, for the batch edit, the guest
  * removal, the date change and shift, and the other half of a split booking.
  *
  * It compares the children's uncovered nights before and after the change. Only a
@@ -270,21 +270,21 @@ export function supervisionReviewData(update: SupervisionReviewUpdate) {
   };
 }
 
-const GUEST_ADD_NEEDS_REVIEW_REASON_MESSAGE =
-  "With these guests added, a child would stay a night with no adult who has agreed to come, so an officer needs to look at it. Open Edit Booking, add the guests there and say why. Nothing was changed.";
-
 const DATE_CHANGE_NEEDS_REVIEW_REASON_MESSAGE =
   "On these dates a child would stay a night with no adult who has agreed to come, so an officer needs to look at it. Open Edit Booking, change the dates there and say why. Nothing was changed.";
 
+/** The date door's answer when a review needs the booking's own reason. */
+export const dateChangeReasonNotAskedHere = (err: unknown): unknown =>
+  err instanceof BookingModifyReviewJustificationRequiredError ? new ApiError(DATE_CHANGE_NEEDS_REVIEW_REASON_MESSAGE, 400) : err;
+
 /**
- * For a door with no field for a member's reason, which is what opens a review:
- * the member is refused and pointed at Edit Booking (ALP-1276), and an officer's
- * own change is recorded approved. The booking keeps its status, so a parked one
- * keeps its open review.
+ * For the older date change, which has no field for a member's reason, and a
+ * reason is what opens a review: the member is refused and pointed at Edit
+ * Booking (ALP-1276), and an officer's own change is recorded approved. The
+ * booking keeps its status, so a parked one keeps its open review.
  */
-function resolveWithoutReasonField(
+export function resolveDateChangeReviewFields(
   input: Omit<Parameters<typeof resolveModifyReviewUpdate>[0], "memberReviewJustification" | "door">,
-  message: string,
 ): SupervisionReviewUpdate {
   try {
     const update = resolveModifyReviewUpdate({
@@ -293,25 +293,6 @@ function resolveWithoutReasonField(
     });
     return { ...update, parkForReview: false };
   } catch (err) {
-    throw reasonNotAskedHere(err, message);
+    throw dateChangeReasonNotAskedHere(err);
   }
-}
-
-const reasonNotAskedHere = (err: unknown, message: string): unknown =>
-  err instanceof BookingModifyReviewJustificationRequiredError ? new ApiError(message, 400) : err;
-
-/** The date door's answer when the linked move it runs needs the booking's own reason. */
-export const dateChangeReasonNotAskedHere = (err: unknown): unknown =>
-  reasonNotAskedHere(err, DATE_CHANGE_NEEDS_REVIEW_REASON_MESSAGE);
-
-export function resolveGuestAddReviewFields(
-  input: Parameters<typeof resolveWithoutReasonField>[0],
-): SupervisionReviewUpdate {
-  return resolveWithoutReasonField(input, GUEST_ADD_NEEDS_REVIEW_REASON_MESSAGE);
-}
-
-export function resolveDateChangeReviewFields(
-  input: Parameters<typeof resolveWithoutReasonField>[0],
-): SupervisionReviewUpdate {
-  return resolveWithoutReasonField(input, DATE_CHANGE_NEEDS_REVIEW_REASON_MESSAGE);
 }

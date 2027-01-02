@@ -15,8 +15,9 @@ import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/
  * Banking bills the ORGANISER, once, and asks the joiner for nothing.
  *
  * Driven through the REAL doors on real rows: the batch edit
- * (`modifyBookingBatch`), the date change (`modifyBookingDates`) and the
- * guest-add route (`POST /api/bookings/[id]/guests`). Each increase must leave
+ * (`modifyBookingBatch`), the date change (`modifyBookingDates`) and Edit
+ * Booking's own save with a guest added (`PUT /api/bookings/[id]/modify`).
+ * Each increase must leave
  *  - exactly one queued supplementary invoice for the change, the organiser's
  *    (the edit's own in-transaction queue and its after-commit Xero leg meet on
  *    one anchor);
@@ -34,6 +35,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { previewAndAddGuests } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -66,7 +68,6 @@ let prisma: PrismaClient;
 let batchService: typeof import("@/lib/booking-batch-modification-service");
 let dateService: typeof import("@/lib/booking-date-modification-service");
 let clubTimeServer: typeof import("@/lib/club-time/server");
-let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
 let syncCash: (typeof import("@/lib/organiser-extra-receipt"))["syncOrganiserExtraInvoiceCash"];
 const pendingXeroWork: Promise<unknown>[] = [];
 let restoreXeroQueue: (() => void) | undefined;
@@ -155,7 +156,7 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
       batchService = await import("@/lib/booking-batch-modification-service");
       dateService = await import("@/lib/booking-date-modification-service");
       clubTimeServer = await import("@/lib/club-time/server");
-      guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+      await import("@/app/api/bookings/[id]/modify/route");
       ({ syncOrganiserExtraInvoiceCash: syncCash } = await import("@/lib/organiser-extra-receipt"));
       const xeroQueue = await import("@/lib/xero-booking-edit-settlement");
       const queue = xeroQueue.queueXeroBookingEditSettlement;
@@ -630,16 +631,12 @@ async function expectOrganiserBilledOnce(result: { additionalAmountCents: number
     });
 
     it("guest add: an added guest bills the organiser once and asks the joiner nothing", async () => {
-      const { NextRequest } = await import("next/server");
       raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: ["ADMIN"], canLogin: true } };
       try {
-        const response = await guestsRoute.POST(
-          new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/guests`, {
-            method: "POST",
-            body: JSON.stringify({ guests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }], notifyMember: false }),
-            headers: { "content-type": "application/json" },
-          }),
-          { params: Promise.resolve({ id: BOOKING_ID }) },
+        const response = await previewAndAddGuests(
+          BOOKING_ID,
+          [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }],
+          { notifyMember: false },
         );
         const json = await response.json();
         expect(response.status, JSON.stringify(json)).toBe(200);

@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
-import { canModifyBookingInActiveLifecycle } from "@/lib/booking-edit-policy";
 import {
   hasCapturedPayment,
   hasIssuedPrimaryXeroInvoice,
@@ -34,16 +33,16 @@ vi.mock("@/lib/logger", () => ({
  * nothing fails, nothing is logged, and the shortfall lands on the club's
  * accounts rather than on the member.
  *
- * There are four doors into a booking edit, and until this issue they did not
+ * There were four doors into a booking edit, and until this issue they did not
  * all ask the same way:
  *
  *  - the batch edit      `PUT  /api/bookings/[id]/modify`
  *  - the date change     `PUT  /api/bookings/[id]/modify-dates`
  *  - the guest removal   `DELETE /api/bookings/[id]/guests/[guestId]`
- *  - the guest add       `POST /api/bookings/[id]/guests`
+ *  - the guest add       `POST /api/bookings/[id]/guests` (removed in #5959)
  *
  * The first three reach `hasIssuedPrimaryXeroInvoice` through
- * `applyPaymentAdjustments`. The fourth does its own settlement arithmetic and
+ * `applyPaymentAdjustments`. The fourth did its own settlement arithmetic and
  * re-stated the rule inline, with a status list copied from its own eligibility
  * gate — so it omitted `COMPLETED`, and a finished stay was answered "no
  * invoice" at that door and "invoice issued" at the other three.
@@ -126,11 +125,6 @@ const EDIT_DOORS = [
     settlesThrough: ["src/lib/booking-guest-removal-service.ts"],
   },
   {
-    name: "guest add (POST /api/bookings/[id]/guests)",
-    route: "src/app/api/bookings/[id]/guests/route.ts",
-    settlesThrough: [],
-  },
-  {
     // #3827 (D-3813-4): a guest's acceptance re-prices the booking's promo
     // codes and settles the change through the ordinary edit machinery.
     name: "guest acceptance (POST /api/bookings/[id]/guests/[guestId]/consent)",
@@ -139,7 +133,6 @@ const EDIT_DOORS = [
   },
 ] as const;
 
-const GUEST_ADD_ROUTE = "src/app/api/bookings/[id]/guests/route.ts";
 const SETTLEMENT_MODULE = "src/lib/booking-modify-settlement.ts";
 const BOOKINGS_API_TREE = "src/app/api/bookings";
 
@@ -349,40 +342,6 @@ describe("no edit door states the rule a second time", () => {
     }
   }
 
-  it("the guest-add door reaches the one home directly", () => {
-    const source = read(GUEST_ADD_ROUTE);
-    expect(source).toMatch(
-      /import\s*\{[^}]*\bhasIssuedPrimaryXeroInvoice\b[^}]*\}\s*from\s*"@\/lib\/booking-payment-state"/,
-    );
-    expect(source).toMatch(/hasIssuedPrimaryXeroInvoice\(booking\)/);
-  });
-
-  it("the guest-add door states no booking-status list of its own", () => {
-    // The nit the xeroInvoiceId ban does not cover: the route now asks
-    // `isSettledBookingStatus`, and nothing above would fail if a later edit
-    // pasted ["PAYMENT_PENDING","CONFIRMED","PAID"] back in beside it — the
-    // same defect one predicate over.
-    //
-    // #3245 removed the one exception this pin used to carry. The route's
-    // eligibility gate WAS a status literal, allowed here because it was the
-    // rule's own statement of itself at that door; it is now derived from
-    // `canModifyBookingInActiveLifecycle`, so this file may hold NO status
-    // list at all and the allowance is gone rather than merely unused.
-    const literals = (
-      read(GUEST_ADD_ROUTE).match(/\[[^[\]]*"CONFIRMED"[^[\]]*\]/g) ?? []
-    ).map((literal) => literal.replace(/\s+/g, ""));
-    expect(
-      literals,
-      `The guest-add route states a booking-status list of its own. Which ` +
-        `statuses count as "the payment lifecycle has been entered" is ` +
-        `isSettledBookingStatus in src/lib/booking-payment-state.ts, and which ` +
-        `statuses are editable at all is canModifyBookingInActiveLifecycle in ` +
-        `src/lib/booking-edit-policy.ts (INV-SSOT-001) — call them. #3200's ` +
-        `bug was exactly this: a list copied here from the eligibility gate, ` +
-        `missing COMPLETED. #3245 then removed the gate's own copy.`,
-    ).toEqual([]);
-  });
-
   it("the one home answers a part-refunded card as PAID, at every door", () => {
     // #3244's whole substance in one place. `hasCapturedPayment` is what the
     // other three doors reach through `applyPaymentAdjustments`, and it admits
@@ -400,8 +359,8 @@ describe("no edit door states the rule a second time", () => {
     expect(hasCapturedPayment({ status: "SUCCEEDED", amountCents: 10_000 })).toBe(
       true,
     );
-    // And the guest-add door's own composite is the same shape the settlement
-    // module applies: settled booking status AND a captured card.
+    // And the composite the guest-add door used, until #5959 removed it, is the
+    // same shape the settlement module applies: settled booking status AND a captured card.
     expect(
       isSettledBookingStatus("CONFIRMED") && hasCapturedPayment(partRefunded),
     ).toBe(true);
@@ -466,19 +425,8 @@ describe("no edit door states the rule a second time", () => {
     // rather than `hasCapturedPayment`, whose `amountCents > 0` clause stops a
     // zero-dollar booking (credit, or a 100% promo: `{ amountCents: 0, SUCCEEDED }`)
     // being asked for an added guest's price. #3502 (owner decision, 6 Oct 2026)
-    // named that answer `canAskCardForIncrease` and gave it to the other three
-    // doors through `applyPaymentAdjustments`, so the guest-add door now asks
-    // the helper instead of holding its own copy.
-    const source = read(GUEST_ADD_ROUTE);
-    expect(source).toMatch(
-      /import\s*\{[^}]*\bcanAskCardForIncrease\b[^}]*\}\s*from\s*"@\/lib\/booking-payment-state"/,
-    );
-    expect(source).toMatch(/canAskCardForIncrease\(booking\)/);
-    expect(
-      source,
-      `The guest-add door must not adopt the amount clause without a ` +
-        `decision: it silently stops collecting from zero-dollar bookings.`,
-    ).not.toMatch(/hasCapturedPayment\(/);
+    // named that answer `canAskCardForIncrease` and gave it to every door
+    // through `applyPaymentAdjustments`. #5959 removed the guest-add door.
     const settlement = read("src/lib/booking-modify-settlement.ts");
     expect(
       settlement,
@@ -624,8 +572,9 @@ describe("no edit door states the rule a second time", () => {
   }, CENSUS_TIMEOUT_MS);
 
   it("INV-PAY-120: every door that records a reduction's unpaid-ask offset makes its re-issued ask and its billed offset's note durable in the same transaction (#3954 rounds 4 and 5)", () => {
-    // Round 6: a door that only FOLDS (the guest add, which never reduces)
-    // records its history with NO_UNPAID_ASK_SETTLEMENT and has no offset to follow up.
+    // Round 6: a door that only FOLDS records its history with
+    // NO_UNPAID_ASK_SETTLEMENT and has no offset to follow up. The guest-add route
+    // was the one such door, until #5959 removed it.
     const recorders = filesMentioning(
       sourceFilesUnder("src").filter((file) => file !== "src/lib/unpaid-ask-offset-marker.ts"),
       /\bunpaidAskOffsetHistory\(/,
@@ -636,44 +585,4 @@ describe("no edit door states the rule a second time", () => {
       "INV-PAY-120: call queueEditAskFollowUps once, after the BookingModification row exists, or a process dying after commit loses the re-issued ask, a folded increase, or the credit note for an offset the primary invoice had billed.",
     ).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
-});
-
-describe("why the guest-add correction changes no behaviour today", () => {
-  it("the guest-add door refuses a COMPLETED booking before it settles anything", () => {
-    // #3200, and the reason that fix was safe rather than merely different: the
-    // guest-add route's own eligibility gate admits no finished stay, so the
-    // status the inline copy got wrong never reached it.
-    //
-    // RE-EXPRESSED at #3245, which is outcome (b) the previous version of this
-    // pin anticipated: the gate is no longer a literal in the route, it is a
-    // call to a derivation. The guard is the same guard — a finished stay must
-    // not reach this door's settlement — asserted in the two halves it now has.
-    expect(
-      read(GUEST_ADD_ROUTE),
-      `The guest-add route no longer derives its eligibility gate from the ` +
-        `edit policy. If you WIDENED the gate to admit COMPLETED, that is a ` +
-        `real change and an expected signal, not a bug: the settlement ` +
-        `answers COMPLETED as "invoice issued", which is the correct answer — ` +
-        `bill the difference as a supplementary invoice. Update this test to ` +
-        `say so. DO NOT DELETE IT: it is the only guard keeping a finished ` +
-        `stay out of this door's settlement.`,
-    ).toMatch(
-      /activeLifecycleEditRefusal\(\s*booking\.status,\s*actorRole,?\s*\)/,
-    );
-
-    // And the derivation itself excludes COMPLETED, which is the half that
-    // moved out of the route. Without this the pin above would pass on a
-    // derivation that had quietly started admitting a finished stay.
-    expect(canModifyBookingInActiveLifecycle("COMPLETED", "ADMIN")).toBe(false);
-    expect(canModifyBookingInActiveLifecycle("COMPLETED", "MEMBER")).toBe(false);
-    // The route passes no `includeFinishedStay`, so the override shape — which
-    // DOES admit it — is not reachable from here. Pinned so that flipping the
-    // default would fail rather than silently open the door.
-    expect(
-      canModifyBookingInActiveLifecycle("COMPLETED", "ADMIN", {
-        includeFinishedStay: true,
-      }),
-    ).toBe(true);
-    expect(read(GUEST_ADD_ROUTE)).not.toMatch(/includeFinishedStay/);
-  });
 });

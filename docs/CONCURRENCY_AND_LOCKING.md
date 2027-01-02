@@ -2200,10 +2200,10 @@ Booking or BookingGuest tuple. Guest removal and kiosk departure derive their
 sets from STORED assignment dates rather than an envelope, so they cover
 checkout-day rows without widening: guest removal takes global → lodge → sorted
 stored roster dates before its post-lock re-read and guarded deletion. Member
-guest consent and admin booking-review claims share global → lodge; guest add
-shares the immutable lodge tier. Those common tiers serialize eligibility
-changes with roster validation without making every booking writer enumerate
-every possible roster night.
+guest consent and admin booking-review claims share global → lodge; an edit that
+adds a guest takes both. Those common tiers serialize eligibility changes with
+roster validation without making every booking writer enumerate every possible
+roster night.
 
 **One sorted set per call is not one sorted set per transaction (#3232).**
 `lockRosterDates` sorts the dates it is given, so any two writers that each take
@@ -2421,9 +2421,9 @@ optional trailing `db` as `validateMinimumStay`, under the same one-line rule: *
 caller already inside `prisma.$transaction` MUST pass its own `tx`.** Every
 enforcement site is in that position, because the hosting review is reconciled
 inside the booking write itself — booking create (all three services plus the
-split child), `modifyBookingBatch`, `modifyBookingDates`, `adminShiftBookingDates`,
-the guest-add route, the guest-removal service and the waitlist confirm — and all
-of them hold `pg_advisory_xact_lock(1)` and/or a per-lodge capacity lock while
+split child), `modifyBookingBatch`, `modifyBookingDates`,
+`adminShiftBookingDates`, the guest-removal service and the waitlist confirm — and
+all of them hold `pg_advisory_xact_lock(1)` and/or a per-lodge capacity lock while
 they do it. Reaching for the module client there would check out a second pool
 connection underneath both locks, which is the pool-starvation shape the ordering
 rule at the top of `member-guest-add-policy.ts` forbids.
@@ -2450,8 +2450,8 @@ false in both directions:
 
 - `booking-cancel.ts`'s four claim transactions took `pg_advisory_xact_lock(1)` and
   not `acquireLodgeCapacityLock`;
-- `booking-create.ts` and the guest-add route took `acquireLodgeCapacityLock` and
-  not `pg_advisory_xact_lock(1)`.
+- `booking-create.ts` and the guest-add route (removed in #5959) took
+  `acquireLodgeCapacityLock` and not `pg_advisory_xact_lock(1)`.
 
 Those different keys at READ COMMITTED left the named create-versus-cancel race
 open. #2593 later made the allocation-participating confirmed-create and cancellation
@@ -2753,8 +2753,8 @@ succeed. What was wrong was the wait being unbounded *while holding*: the merge
 transaction still holds the adult-member hosting policy-set advisory key here, and
 its `FOR UPDATE` on up to `HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT` (50) THIRD-PARTY
 owners blocked every FK write naming them, so an uninvolved booking-create or
-guest-add waited behind the tail of a merge, for as long as the merge transaction's
-own `timeout: 120_000` allowed.
+edit adding a guest waited behind the tail of a merge, for as long as the merge
+transaction's own `timeout: 120_000` allowed.
 
 **Since #4855 merge never waits for one of these rows while holding another, and
 since #4876 it never waits for one while holding any row that attempt wrote**
@@ -3058,12 +3058,12 @@ value**:
   `subscriptionLockoutMode`, and it is threaded from every booking write path
   through `createDraftBooking` / `createConfirmedBooking` /
   `createWaitlistedBooking` (shared `BaseInput`), `prepareGuestPlan`,
-  `calculateModifiedPricing`, `removeBookingGuestInTransaction`, the guest-add
-  route, `modify-quote`, the quote route and the waitlist sweep.
+  `calculateModifiedPricing`, `removeBookingGuestInTransaction`,
+  `modify-quote`, the quote route and the waitlist sweep.
 - The pricing gate is reached from inside `booking-create.ts`,
   `booking-modify-plan.ts`, `booking-date-modification-service.ts`,
   `booking-guest-removal-service.ts`, `waitlist-nights-left.ts`, `waitlist-cross-lodge.ts`,
-  `booking-request-shared.ts`, `group-booking.ts` and the guest-add route — every
+  `booking-request-shared.ts` and `group-booking.ts` — every
   one of them holding a per-lodge capacity lock and often `lock(1)` as well. An
   independent settings read there is exactly the second-pool-connection shape the
   hosting rule above forbids, and it applied to EVERY club in EVERY mode, because
@@ -3202,12 +3202,12 @@ above state: **a caller already inside `prisma.$transaction` MUST pass its own `
 The three share a private helper, `getBookingPeriodForDate`, which holds two of
 the reads, so the parameter is threaded through it as well.
 
-**Nine call sites are in that position**, every one of them holding
-`pg_advisory_xact_lock(1)` **and** the per-lodge capacity lock. Six pass `tx`
-directly: the guest-add route, `modifyBookingDates` (two reads),
-`adminShiftBookingDates`, `booking-cancel.ts`'s paid-cancel path, and the
-waitlist confirm. Three are reached indirectly, through helpers that hold no
-transaction opener of their own:
+**Eight call sites are in that position** (nine until #5959 removed the guest-add
+route), every one of them holding `pg_advisory_xact_lock(1)` **and** the per-lodge
+capacity lock. Five pass `tx` directly: `modifyBookingDates` (two reads),
+`adminShiftBookingDates`, `booking-cancel.ts`'s paid-cancel path, and the waitlist
+confirm. Three are reached indirectly, through helpers that hold no transaction
+opener of their own:
 
 - `applyLifecycleTransitions` already takes `tx` as its first parameter and
   passes it on;
@@ -3220,7 +3220,7 @@ transaction opener of their own:
   it. It also turns the caller census into a typecheck rather than a grep.
 
 Hoisting these reads above their transactions was considered and rejected at
-every site. All nine feed the readers a `checkIn` and `lodgeId` taken from a
+every site. All eight feed the readers a `checkIn` and `lodgeId` taken from a
 booking row re-read by `tx.booking.findUnique` **after** both locks, and two of
 them read against `newCheckIn` — a value the transaction is itself computing. A
 hoisted read would resolve the policy against a check-in the transaction is in
@@ -3869,17 +3869,17 @@ mispricing a booking.
 - **Every booking-modification path that may write `currentRedemptions`** takes
   the same protocol via `lockPromoCodeRowsForUpdate` / the reprice wrapper
   `lockAndRefreshPromoCodeUsage` (both `src/lib/promo.ts`), *before* its first
-  cap read and its first `currentRedemptions` write. All four are covered:
-  `booking-modify-plan.ts` (`applyPromoCodeChanges`, the batch-modification
-  path — the only one that can touch **two** codes, so it uses the multi-id
-  form), `/api/bookings/[id]/guests` (adding guests),
-  `booking-date-modification-service.ts` (changing dates) and
-  `booking-guest-removal-service.ts` (removing guests). Each of the four has
-  already taken the per-lodge capacity lock, so the order is again
-  lodge -> promo row. Since #3827 the four share ONE re-price
-  (`repriceBookingPromotions`, `src/lib/booking-promotions.ts`): a booking
-  carrying several codes has every code row locked in one sorted call before the
-  first cap read, then each counter re-read under it; the batch path locks its
+  cap read and its first `currentRedemptions` write. All three are covered (#5959
+  removed the fourth, the guest-add route): `booking-modify-plan.ts`
+  (`applyPromoCodeChanges`, the batch-modification path — the only one that can
+  touch **two** codes, so it uses the multi-id form, and the one that adds
+  guests), `booking-date-modification-service.ts` (changing dates) and
+  `booking-guest-removal-service.ts` (removing guests). Each of the three has
+  already taken the per-lodge capacity lock, so the order is again lodge -> promo
+  row. Since #3827 they share ONE re-price (`repriceBookingPromotions`,
+  `src/lib/booking-promotions.ts`): a booking carrying several codes has every
+  code row locked in one sorted call before the first cap read, then each counter
+  re-read under it; the batch path locks its
   outgoing, kept and incoming codes in one sorted call. A guest's acceptance
   (`booking-guest-acceptance-reprice.ts`) re-prices the same way inside the
   consent transaction, after its `pg_advisory_xact_lock(1)` and lodge lock. The
@@ -3891,7 +3891,7 @@ mispricing a booking.
   `currentRedemptions` under the lock**, because a reprice carries a
   `PromoCode` snapshot loaded with the booking before the locks were taken;
   locking and then deciding against a number read outside the lock would leave
-  the race open. It has **four** call sites, not three: the batch-modification
+  the race open. Every reprice path reaches it: the batch-modification
   path calls it too, on the branch that re-prices a booking whose promo code is
   not changing (there the multi-id lock is already held, so the call is for the
   refreshed counter and its re-lock is a no-op; the swap branch instead re-reads
@@ -3899,7 +3899,7 @@ mispricing a booking.
   against the object the wrapper **returns** — validating the snapshot that went
   in would serialise correctly and still decide on a stale number, so the source
   contract in `src/lib/__tests__/promo-reprice-cap-exclusion.test.ts` pins that
-  threading at all four sites. A promo **swap** touches two promo rows in one
+  threading at every site. A promo **swap** touches two promo rows in one
   transaction (the outgoing code's counter is refunded, the incoming code's is
   charged), so the helper sorts the ids and locks them one statement at a time:
   every caller therefore takes promo row locks in the same global order and two
@@ -5438,10 +5438,10 @@ asserting:
 - **`lodge → Member`-row is not inverted by it.** Merge takes every lodge key at
   the top and the sorted `Member … FOR UPDATE` much later, so when merge is
   holding member rows it is not waiting for any lodge key. A concurrent
-  booking-create or guest-add holds `lock(1)` + its lodge key and then blocks on
-  the FK's `FOR KEY SHARE` against merge's `FOR UPDATE` — one direction only.
-  Widening merge's lodge set changes only *where* that writer stops: at one of
-  merge's lodge keys instead of at the member row. Both are convoys bounded by
+  booking-create or edit adding a guest holds `lock(1)` + its lodge key and then
+  blocks on the FK's `FOR KEY SHARE` against merge's `FOR UPDATE` — one direction
+  only. Widening merge's lodge set changes only *where* that writer stops: at one
+  of merge's lodge keys instead of at the member row. Both are convoys bounded by
   the waiter's own budget, ending in `P2028` with nothing written.
 - **Against #2636/#2627's `DeletionRequest` row lock.** Merge takes no
   `DeletionRequest` row at any point, and the release path
@@ -7253,10 +7253,9 @@ the child's status read under that lock), so the plan it froze cannot also be
 paid by hand. Any price change of such a child - a price difference or a change fee,
 each tested on its own - is refused the same way
 (`refuseOrganiserBankChildPriceChangeInGroupCancel`), in
-`applyPaymentAdjustments` and in the guest-add door, which settles itself, each
-under the door's `lock(1)` with the booking re-read after it, so an
-account-credit choice cannot pay the joiner either. The edit quote asks the
-same function unlocked, as advice.
+`applyPaymentAdjustments`, under the door's `lock(1)` with the booking re-read
+after it, so an account-credit choice cannot pay the joiner either. The edit quote
+asks the same function unlocked, as advice.
 The replay plans nothing for a child the cancel did not claim.
 
 **#3791 adds the per-member credit-ledger lock to that completion, after
@@ -7914,10 +7913,10 @@ and issue exactly one credit.
 
 **Retired by #4344 wave C2.** The pending-review fence (#3032) was a `findFirst`
 on the caller's `tx` inside the booking-edit lock envelope, taking no key of its
-own, in the batch, date, guest-removal and guest-add doors, the acceptance
-re-price and the `modify-quote` preview. Once #4343's clean-up left no OPEN
-`EDIT_FINANCIAL_REVIEW` task, wave C2 removed it. No edit door reads review tasks
-under its locks, and no lock, key or order changed with it.
+own, in the batch, date, guest-removal and (since removed, #5959) guest-add doors,
+the acceptance re-price and the `modify-quote` preview. Once #4343's clean-up left
+no OPEN `EDIT_FINANCIAL_REVIEW` task, wave C2 removed it. No edit door reads
+review tasks under its locks, and no lock, key or order changed with it.
 
 #### Booking soft-delete cancels its PaymentIntents after the commit, never under `lock(1)`
 
@@ -8529,15 +8528,15 @@ none of them a waitlist confirmation.
    an approval now books all of those (`INV-MOD-065`).
 5. The group settlement reaper — a price-blind `CONFIRMED -> PAYMENT_PENDING`
    revert of a never-billed `ORGANISER_PAYS` child.
-6. A guest ADD releasing a free `PENDING` non-member hold
-   (`bookings/[id]/guests/route.ts`), which mints no payment.
+6. The guest-add route releasing a free `PENDING` non-member hold, which minted
+   no payment. #5959 removed that route; rows it left remain.
 
 Two near-misses were checked and **refuted**, and are named so the next reader
 does not re-add them: guest REMOVAL settles the same case to `PAID` (it reaches
 the un-nested settle, because no caller can supply the `ADMIN` actor role its
 skip arm needs), and the guest-add route's own
-`AWAITING_REVIEW -> PAYMENT_PENDING` arm is unreachable, because an earlier
-status gate in the same handler admits only
+`AWAITING_REVIEW -> PAYMENT_PENDING` arm was unreachable, because an earlier
+status gate in the same handler admitted only
 `PENDING`/`PAYMENT_PENDING`/`CONFIRMED`/`PAID`.
 
 So the route requires an UNRESOLVED
@@ -11995,7 +11994,7 @@ every lock. The two are ordered on the **Payment row** alone (`INV-PAY-136`):
   `payment.updateMany where {id, xeroInvoiceId: null}`, carrying the fee
   increment the edit records (else an increment of 0). `applyPaymentAdjustments`
   makes it for the date, batch, guest-removal and acceptance doors (and the
-  finished-stay correction through the batch door); the guests route, the
+  finished-stay correction through the batch door); the
   review price re-base (`booking-review-price-rebase.ts`) and the school
   pending-adult naming (`school-pending-adult-resolution.ts`) make it
   themselves; the re-base claims against the review closure's own read of the

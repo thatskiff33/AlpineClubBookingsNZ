@@ -545,10 +545,10 @@ Prefix `INV-MOD`.
 | `INV-MOD-041` | Every edit door prices; the open-review fence is retired |
 | `INV-MOD-042` | No door parks or freezes money; promotion changes are applied |
 | `INV-MOD-043` | The in-progress promo notice is built even where nothing calls for it |
-| `INV-MOD-044` | The five edit doors, each priced from stored data |
+| `INV-MOD-044` | The four edit doors, each priced from stored data |
 | `INV-MOD-045` | Legacy: an edit now re-writes a blank; two repair acts |
 | `INV-MOD-046` | Legacy: the second act re-apportions within a fixed total |
-| `INV-MOD-047` | It binds every night-price writer, not only the five edit doors |
+| `INV-MOD-047` | It binds every night-price writer, not only the four edit doors |
 | `INV-MOD-048` | Two writers sit outside this rule; neither values a historical night |
 | `INV-MOD-049` | Legacy: a member may pay the pre-edit price during an older review |
 | `INV-MOD-050` | A placeholder link lands whole; an other-club tick is honoured |
@@ -683,7 +683,7 @@ Prefix `INV-LOCKOUT`.
 | `INV-LOCKOUT-010` | Failed mode reads fail the request, never quietly charging member rates |
 | `INV-LOCKOUT-011` | The financial-year reseed is gated on the Xero module, not the mode |
 | `INV-LOCKOUT-012` | Only refusals are mode-gated; unpaid-member-guest lookups still run for the privacy rule |
-| `INV-LOCKOUT-013` | Six mode-gated refusal sites: the five routes plus the modify apply path |
+| `INV-LOCKOUT-013` | Five mode-gated refusal sites: the four routes plus the modify apply path |
 | `INV-LOCKOUT-069` | Payment path has no subscription gate; locked-out members pay on-behalf bookings |
 | `INV-LOCKOUT-070` | Two non-payment edges of that journey: 72-hour draft clock, $0 draft |
 | `INV-LOCKOUT-014` | Paid-up-adult rule applies on removals too; consent decline or expiry exempt |

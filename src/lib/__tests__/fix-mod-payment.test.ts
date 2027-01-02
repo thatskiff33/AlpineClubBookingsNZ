@@ -368,6 +368,7 @@ import {
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { addGuestsInEditBooking } from "./support/edit-booking-add-guests";
 import { ORGANISER_REFUND_DEBT_STATES, primeOrganiserRefundDebt } from "./support/organiser-refund-debt-reread";
 import { expectPrePersistedEditRefund, ownCardRefundPlan, OWN_CARD_REFUND_STATES, primeOwnCardRefund } from "./support/own-card-refund-outcome";
 import { UNSUPPORTED_CHARGE_CURRENCY_MEMBER_BODY } from "@/lib/stripe-charge-currency";
@@ -1648,12 +1649,10 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 });
 
 // ============================================================================
-// POST /api/bookings/[id]/guests — price increase creates additional PI
+// Adding a guest in Edit Booking — price increase creates additional PI
 // ============================================================================
 
-describe("POST /api/bookings/[id]/guests — price increase", () => {
-  let POST: typeof import("@/app/api/bookings/[id]/guests/route").POST;
-
+describe("PUT /api/bookings/[id]/modify adding a guest — price increase (#5959)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mockMemberCount.mockResolvedValue(1);
@@ -1663,8 +1662,6 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
       email: "alice@test.com",
       firstName: "Alice",
     } as any);
-    const mod = await import("@/app/api/bookings/[id]/guests/route");
-    POST = mod.POST;
   });
 
   it("stores the itemised lines behind a guest add, summing to priceDiffCents (#3530)", async () => {
@@ -1727,13 +1724,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     const created = (tx.bookingModification.create as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]?.data;
@@ -1754,7 +1745,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     ]);
   });
 
-  it("MUTATION (round 9): a guest add whose ask a reduction retired is not named as due, and offers no secret", async () => {
+  it("MUTATION (round 9): a guest add whose ask a reduction retired is not named as due", async () => {
     const tx = makeTx(makeBooking());
     mockedAuth.mockResolvedValue(makeSession() as any);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
@@ -1769,18 +1760,12 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.paymentTransaction.findUnique).mockResolvedValueOnce({ status: "FAILED", withdrawnAt: new Date("2026-07-01T00:00:00.000Z") } as never);
 
-    const res = await POST(
-      new NextRequest("http://localhost/api/bookings/bk1/guests", {
-        method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }] }),
-      }),
-      { params: Promise.resolve({ id: "bk1" }) },
-    );
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 10000 }));
-    expect(data.additionalPaymentClientSecret).toBeNull();
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     const { sendBookingModifiedEmail } = await import("@/lib/email");
     expect(sendBookingModifiedEmail).toHaveBeenCalledWith(
       expect.objectContaining({ additionalAmountCents: 0, additionalPaymentMethod: undefined }),
@@ -1801,13 +1786,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const res = await POST(
-      new NextRequest("http://localhost/api/bookings/bk1/guests", {
-        method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }] }),
-      }),
-      { params: Promise.resolve({ id: "bk1" }) },
-    );
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
 
     expect(res.status).toBe(200);
     const { sendBookingModifiedEmail } = await import("@/lib/email");
@@ -1836,13 +1815,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
     const { GROUP_CANCEL_IN_PROGRESS_PRICE_MESSAGE } = await import("@/lib/group-cancel-in-progress");
 
-    const res = await POST(
-      new NextRequest("http://localhost/api/bookings/bk1/guests", {
-        method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }] }),
-      }),
-      { params: Promise.resolve({ id: "bk1" }) },
-    );
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
 
     expect(res.status).toBe(409);
     expect((await res.json()).error).toBe(GROUP_CANCEL_IN_PROGRESS_PRICE_MESSAGE);
@@ -1850,7 +1823,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
   });
 
-  it("creates additional PaymentIntent when adding guest to CONFIRMED booking", async () => {
+  it("creates additional PaymentIntent, its secret left for the payment page, when adding guest to CONFIRMED booking", async () => {
     const booking = makeBooking();
     const tx = makeTx(booking);
     mockedAuth.mockResolvedValue(makeSession() as any);
@@ -1868,18 +1841,12 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);
     expect(data.additionalAmountCents).toBe(10000);
-    expect(data.additionalPaymentClientSecret).toBe("guest_extra_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
 
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1887,7 +1854,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
         metadata: expect.objectContaining({
           bookingId: "bk1",
           type: "modification_additional",
-          reason: "guest_add_price_increase",
+          reason: "batch_modify_price_increase",
         }),
       })
     );
@@ -1930,16 +1897,11 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
   });
 
   /**
-   * #3244: the same booking, part-refunded. Owner decision, 17 Sep 2026 — this
-   * door now asks the shared `hasCapturedPayment`, exactly as the batch edit,
-   * the date change and the guest removal already do through
-   * `applyPaymentAdjustments`.
-   *
-   * BEFORE this issue the door asked `payment.status === "SUCCEEDED"` inline,
-   * so a partly-refunded booking read as never paid HERE and as paid at the
-   * other three doors. It was reachable — `PARTIALLY_REFUNDED` is a payment
-   * status and the eligibility gate reads only the booking status — and the
-   * consequence was that the club collected NOTHING for the added guest.
+   * #3244: the same booking, part-refunded. Owner decision, 17 Sep 2026 — a
+   * partly-refunded booking reads as paid, so the added guest's price is asked
+   * of the card. Written for the guest-add route removed in #5959, which once
+   * read it as never paid and collected NOTHING; Edit Booking is now the only
+   * door that adds a guest, and holds the same answer.
    */
   const partlyRefundedPayment = {
     id: "p1",
@@ -1984,13 +1946,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);
@@ -2003,14 +1959,14 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     // went back with a price cut `finalPriceCents` already carries, so netting
     // it off would under-collect by exactly the refund.
     expect(data.additionalAmountCents).toBe(12500);
-    expect(data.additionalPaymentClientSecret).toBe("guest_extra_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({
         amountCents: 12500,
         metadata: expect.objectContaining({
           bookingId: "bk1",
           type: "modification_additional",
-          reason: "guest_add_price_increase",
+          reason: "batch_modify_price_increase",
         }),
       })
     );
@@ -2021,17 +1977,11 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
    * the changelog's "the figure can differ" sentence true rather than hopeful.
    *
    * A part-refunded booking that ALSO carries an unpaid amount from an earlier
-   * change. Before this issue, such a booking took the Xero arm and was billed
-   * the bare price difference on a supplementary invoice. Now it takes the
-   * Stripe arm, and the ask is sized by `sizeAdditionalAsk`, which carries the
+   * change takes the Stripe arm, and the ask is sized by `sizeAdditionalAsk`, which carries the
    * outstanding amount into the new request — so the member is asked once for
    * both, and the intent that replaces the old one supersedes it rather than
-   * stacking beside it.
-   *
-   * That is the correct shape: two live asks against one payment is how a
-   * member ends up paying twice or paying neither. But it IS a different figure
-   * from the one the old arm produced, and a reviewer reading only the
-   * "collects the difference" summary would not expect it.
+   * stacking beside it: two live asks against one payment is how a member ends
+   * up paying twice or paying neither.
    */
   it("carries an earlier unpaid amount into the new card request (#3244)", async () => {
     const booking = makeBooking({
@@ -2063,13 +2013,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);
@@ -2089,7 +2033,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
   });
 
   /**
-   * #3244 REGRESSION GUARD, and the reason this door asks the STATUS half of
+   * #3244 REGRESSION GUARD, and the reason an increase asks the STATUS half of
    * the captured question rather than the whole of `hasCapturedPayment`.
    *
    * A zero-dollar booking — a stay fully covered by credit or a 100% promo —
@@ -2136,13 +2080,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     mockPaymentUpdate.mockResolvedValue({});
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);
@@ -2150,7 +2088,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     // intent was minted, is what tells "billed by card" from "billed by
     // nobody" — the distinction the first version of this test could not make.
     expect(data.additionalAmountCents).toBe(20000);
-    expect(data.additionalPaymentClientSecret).toBe("guest_extra_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 20000 }),
     );
@@ -2183,13 +2121,7 @@ describe("POST /api/bookings/[id]/guests — price increase", () => {
     } as any);
     mockMemberFindUnique.mockResolvedValue({ active: true, email: "alice@test.com", firstName: "Alice" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     const data = await res.json();
 
     expect(res.status).toBe(200);

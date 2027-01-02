@@ -180,7 +180,7 @@ export const NO_FOLDED_WAITING_ASKS: FoldedWaitingAsks = {
 export const FOLDED_INCREASE_INVOICE_MISSING_SUMMARY =
   "This change's money was asked for on a later change's card request, and no supplementary Xero invoice was raised for it. Raise one for this change, waiting on that later card request.";
 
-/** An edit that set nothing against an unpaid ask - a guest add, which only folds. */
+/** An edit that set nothing against an unpaid ask: an increase, which only folds. */
 export const NO_UNPAID_ASK_SETTLEMENT = {
   hasIssuedXeroInvoice: false,
   xeroRefundAmountCents: 0,

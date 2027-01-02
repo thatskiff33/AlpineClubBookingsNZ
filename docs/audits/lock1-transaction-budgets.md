@@ -187,7 +187,6 @@ the opener's callback.
 | `app/api/admin/refund-requests/[id]/route.ts` | \$transaction | `PUT#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/confirm-draft/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/guests/[guestId]/route.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` | defaults | budget |
-| `app/api/bookings/[id]/guests/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/waitlist-confirm/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/waitlist-confirm/route.ts` | \$transaction | `POST#2` | direct | 5 s / 10 s, named | exception |
 | `app/api/lodge/guests/[date]/depart/route.ts` | \$transaction | `PUT#1` | direct | defaults | budget |

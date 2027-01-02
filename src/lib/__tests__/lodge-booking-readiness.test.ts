@@ -141,13 +141,14 @@ describe("no party-size refusal interpolates a capacity directly (#3407)", () =>
     }
     expect(offenders).toEqual([]);
     // Vacuity guard, over real call sites only (comments stripped, the
-    // definition excluded): the fifteen doors that quote a limit today. This
+    // definition excluded): the fourteen doors that quote a limit today. This
     // issue converted sixteen — fourteen member and officer refusals, the
     // public school form's client-side one, and the group-discount policy's
     // minimum-size check — and its review then deleted one of them, the
     // add-guests payload pre-check, which measured the default lodge before
-    // the booking's own lodge was known.
-    expect(helperCalls).toBeGreaterThanOrEqual(15);
+    // the booking's own lodge was known. #5959 then removed that route, and
+    // its one remaining refusal with it, so fifteen is fourteen.
+    expect(helperCalls).toBeGreaterThanOrEqual(14);
   }, CENSUS_TIMEOUT_MS);
 
   it("would flag the pre-#3407 spelling", () => {

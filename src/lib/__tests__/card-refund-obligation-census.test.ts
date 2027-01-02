@@ -56,11 +56,10 @@ const reservedFirst = (before: string, step: string) => new RegExp(`\\bawait ${s
 
 /**
  * Every production edit that posts its lines (`postModificationLedgerLines`), and whether it passes the edit's card
- * refund for the R05 posted beside them. The two that pass none owe nothing back: a guest added, and an admin date
- * shift, which re-dates each night at its own figure.
+ * refund for the R05 posted beside them. The one that passes none owes nothing back: an admin date shift, which
+ * re-dates each night at its own figure. (The guest-add route was the other, until #5959 removed it.)
  */
 const MODIFICATION_LINE_SITES: Record<string, { withCardRefund: number; withoutCardRefund: number }> = {
-  "src/app/api/bookings/[id]/guests/route.ts": { withCardRefund: 0, withoutCardRefund: 1 }, // guest-add
   "src/lib/booking-batch-modification-service.ts": { withCardRefund: 1, withoutCardRefund: 0 },
   "src/lib/booking-date-modification-service.ts": { withCardRefund: 1, withoutCardRefund: 1 }, // the admin date shift
   "src/lib/booking-guest-acceptance-reprice.ts": { withCardRefund: 1, withoutCardRefund: 0 },

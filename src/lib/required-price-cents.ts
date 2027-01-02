@@ -131,15 +131,14 @@
  *
  * ## Why `writer` is a required argument
  *
- * These throw from five call sites:
+ * These throw from four call sites:
  *
- *   1. the add-guest route (`app/api/bookings/[id]/guests/route.ts`);
- *   2. the booking-create guest writer (`booking-create-guests.ts`);
- *   3. the booking-request capacity hold (`booking-request-quotes.ts`);
- *   4. the shared approval guest writer (`booking-request-shared.ts`), which
+ *   1. the booking-create guest writer (`booking-create-guests.ts`);
+ *   2. the booking-request capacity hold (`booking-request-quotes.ts`);
+ *   3. the shared approval guest writer (`booking-request-shared.ts`), which
  *      all three approval pipelines go through — the public booking request,
  *      the school request and the member whole-lodge request;
- *   5. the waitlist offer reprice (`waitlist-nights-left.ts`).
+ *   4. the waitlist offer reprice (`waitlist-nights-left.ts`).
  *
  * Naming the writer is how an operator reading the error learns WHICH one
  * produced a short vector, which is the whole point of refusing rather than

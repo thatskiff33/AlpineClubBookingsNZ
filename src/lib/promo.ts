@@ -804,9 +804,9 @@ export interface PromoRuleCounts {
  * This function is SYNCHRONOUS, PURE and TRANSACTION-BOUND, which is the whole
  * problem: it cannot resolve the club's timezone itself, and its async boundary
  * `validateAndCalculatePromoDiscount` is called from inside an open interactive
- * transaction by four of its callers — `booking-create-promo.ts`,
- * `booking-date-modification-service.ts`, `booking-guest-removal-service.ts`
- * and `api/bookings/[id]/guests/route.ts`. `INV-LOCK-004` names the club
+ * transaction by three of its callers — `booking-create-promo.ts`,
+ * `booking-date-modification-service.ts` and
+ * `booking-guest-removal-service.ts`. `INV-LOCK-004` names the club
  * timezone as one of only two reads that cannot take a transaction client, so a
  * read down here would have taken a second pooled connection under
  * `pg_advisory_xact_lock(1)` and the per-lodge capacity key AND escaped the
@@ -1580,15 +1580,14 @@ export function promoAdjustmentTargetsFor(params: {
  * silently disabled a redemption cap and a FREE_NIGHTS discount. The two are
  * still not interchangeable: booking creation keys on the promo `code` (and so
  * must also check the affected-row count — see the zero-match note there),
- * while this helper is the id-keyed, lock-only form used by the four
+ * while this helper is the id-keyed, lock-only form used by the three
  * modification paths, which matters more now that a reprice can RELEASE a slot
  * as well as take one.
  *
  * Every path that may write `currentRedemptions` for an existing booking takes
- * it: the batch modification path (`booking-modify-plan.ts`), adding guests
- * (`/api/bookings/[id]/guests`), a date change
+ * it: the batch modification path (`booking-modify-plan.ts`), a date change
  * (`booking-date-modification-service.ts`) and removing guests
- * (`booking-guest-removal-service.ts`). The last three reach it through
+ * (`booking-guest-removal-service.ts`). The last two reach it through
  * `lockAndRefreshPromoCodeUsage` below; the batch path calls this multi-id form
  * directly (it is the only one that can touch TWO codes, in a swap) and then
  * ALSO calls the wrapper on its no-swap reprice branch, where re-locking a row
@@ -1624,8 +1623,8 @@ export async function lockPromoCodeRowsForUpdate(
 }
 
 /**
- * The reprice form of the protocol above, for the four call sites that hold an
- * existing redemption and re-price it in place: adding guests, changing dates,
+ * The reprice form of the protocol above, for the three call sites that hold an
+ * existing redemption and re-price it in place: changing dates,
  * removing guests, and the batch-modification path's own reprice branch (the
  * branch that leaves the promo code as it is — see `booking-modify-plan.ts`,
  * where the swap branch instead takes the multi-id lock above and re-reads the

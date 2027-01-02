@@ -329,9 +329,8 @@ interface PartyPricingParticipant {
  * were therefore charged undiscounted while the same nights bought before the
  * stay began were not — a member adding a sixth person to a party of eight paid
  * one price if the stay started tomorrow and another if it started yesterday
- * (INV-MOD-006). Handing the whole party to one call is what the guest-add route
- * already does for the same reason, and the per-guest slices of the combined
- * breakdown are read straight back out of it here.
+ * (INV-MOD-006). So the whole party is handed to one call, and the per-guest
+ * slices of the combined breakdown are read straight back out of it here.
  *
  * #2736 replaced the older `priceGuestRangeCents(start, end, …)`, which handed
  * `calculateBookingPrice` a bare `[start, end)` envelope and let it expand the
@@ -1261,9 +1260,8 @@ export function buildInProgressGuestRangePlan(
   });
 
   const proposedAddedGuests = addGuests.map((guest, addedIndex) => {
-    // Their slice of the post-edit party pass (#2756), read out by index the way
-    // the guest-add route reads the added guest's slice of its own combined
-    // breakdown: every existing guest comes first, in booking order, then every
+    // Their slice of the post-edit party pass (#2756), read out by index: every
+    // existing guest comes first, in booking order, then every
     // added guest in request order. The per-night amounts are what pricing
     // returned night by night — no average, and the sum is the total by
     // construction (#2744) — and each one now carries the group discount the

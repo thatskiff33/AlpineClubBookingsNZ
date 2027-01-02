@@ -2189,18 +2189,15 @@ the shared `CENSUS_TIMEOUT_MS` (90,000ms) instead; the loops keep 30,000ms.
   carry `CENSUS_TIMEOUT_MS` since #5439. The permission-grid loop reads no files
   and keeps its inline 30,000ms.
 
-Four more carry a budget on one case each since #5407, after lanes on
+Three more carry a budget on one case each since #5407, after lanes on
 that host saw them time out at 5,000ms in batches and pass alone. Measured
 23 November 2026 alone on the same host while other lanes ran, each slow case
 took the time below and every other case in its file under 700ms. The first
-three are route suites whose first case to call the route pays for loading its
+two are route suites whose first case to call the route pays for loading its
 module graph (no module reset, so later cases do not) and carry an inline
-30,000ms; the fourth walks `src/` and carries the shared `CENSUS_TIMEOUT_MS`
+30,000ms; the third walks `src/` and carries the shared `CENSUS_TIMEOUT_MS`
 since #5439.
 
-- [`src/lib/__tests__/guests-add-notify-choice.test.ts`](../src/lib/__tests__/guests-add-notify-choice.test.ts)
-  — "emails the member and records no notify field on a member self-add
-  without the flag", 3,556ms alone.
 - [`src/lib/__tests__/phase8b-booking-mods.test.ts`](../src/lib/__tests__/phase8b-booking-mods.test.ts)
   — "returns 401 for unauthenticated requests", 2,721ms alone; the route's
   import in `beforeEach` took 0ms, so the cost is the handler's first call.

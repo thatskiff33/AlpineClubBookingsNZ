@@ -117,8 +117,7 @@
  *      carried none of the three mitigations, and `modify-quote`'s
  *      unpaid-subscription branch skipped the handler. Both are fixed; the
  *      audited set is now every refusal on `bookings/quote`, `bookings/create`,
- *      `bookings/guests-add`, `bookings/modify-quote`, `bookings/modify` and
- *      `bookings/modify-dates`.
+ *      `bookings/modify-quote`, `bookings/modify` and `bookings/modify-dates`.
  *   4. **"All three collapse" was counting the wrong number.** The membership-type
  *      booking policy refusal is a FOURTH, and nothing collapsed it: it named the
  *      member in its sentence and shipped their id and membership category in a

@@ -39,7 +39,7 @@ import {
  *
  *  - `NO_BLOCK` — no subscription gate at all;
  *  - `HARD_BLOCK` — the historical 403 on the create, confirm-draft, group-join,
- *    guest-add and modify paths. The migration-safe DEFAULT, so no club moved;
+ *    and modify paths. The migration-safe DEFAULT, so no club moved;
  *  - `NON_MEMBER_PRICING` — this module's rule: the unpaid member is repriced,
  *    told why, and the booking must contain a paid-up adult member.
  *
