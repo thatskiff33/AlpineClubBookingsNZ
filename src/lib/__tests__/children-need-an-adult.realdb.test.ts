@@ -68,7 +68,6 @@ let quoteRoute: typeof import("@/app/api/bookings/quote/route");
 let modifyQuoteRoute: typeof import("@/app/api/bookings/[id]/modify-quote/route");
 let modifyRoute: typeof import("@/app/api/bookings/[id]/modify/route");
 let modifyDatesRoute: typeof import("@/app/api/bookings/[id]/modify-dates/route");
-let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
 let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
@@ -272,7 +271,6 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
     modifyQuoteRoute = await import("@/app/api/bookings/[id]/modify-quote/route");
     modifyRoute = await import("@/app/api/bookings/[id]/modify/route");
     modifyDatesRoute = await import("@/app/api/bookings/[id]/modify-dates/route");
-    guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
     removeRoute = await import("@/app/api/bookings/[id]/guests/[guestId]/route");
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
@@ -550,16 +548,16 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultSupervisionEvidence: { uncovered: [{ nights: [MON] }] } });
     });
 
-    it("a child added for nights the adult is away is refused a member; an adult who leaves is never kept", async () => {
+    it("a child added for nights the adult is away needs a member's reason; an adult who leaves is never kept", async () => {
       const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI]], ["ADULT", [SUN]]]);
       await edit(row, stays(row, [[FRI], [FRI], [SUN]]));
-      asMember(row.ownerId);
-      const add = () => guestsRoute.POST(send("POST", { guests: [{ firstName: "Late", lastName: "Child", ageTier: "CHILD", isMember: false }] }), params(row)).then(answer);
-      const refused = await add();
+      const lateChild = { addGuests: [{ firstName: "Late", lastName: "Child", ageTier: "CHILD", isMember: false }] };
+      const refused = await save(row, lateChild);
       expect(refused.http).toBe(400);
-      expect(refused.body.error).toMatch(/Open Edit Booking/);
-      asOfficer();
-      expect((await add()).http).toBe(200);
+      expect(refused.body).toMatchObject({ code: "REVIEW_JUSTIFICATION_REQUIRED" });
+      expect(await prisma.bookingGuest.count({ where: { bookingId: row.id } })).toBe(3);
+      const added = await save(row, lateChild, "OFFICER");
+      expect(added.http, JSON.stringify(added.body)).toBe(200);
       const late = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: row.id, firstName: "Late" } });
       expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: late.id, nights: [SAT] }] } });
 

@@ -336,7 +336,7 @@ export async function chooseEditReviewSettlementRoute({
           paymentId: task.paymentId,
           bookingModificationId: null,
           refundCents: amountCents,
-          creditBackCents: 0, ...(cardShortfall ? { cardShortfall } : {}),
+          creditBackCents: 0, ...(cardShortfall ? { cardShortfall } : {}), ...(handedBackInCash ? { handedBackInCash: true as const } : {}),
         }
       : null;
   }

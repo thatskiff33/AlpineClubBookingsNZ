@@ -272,8 +272,8 @@ vi.mock("@/lib/logger", () => ({
 }));
 // #2104: the batch modify route delegates to modifyBookingBatch; mocked here so
 // the review-justification-required error can be surfaced through the route's
-// catch block without standing up the full batch service. The modify-dates /
-// guests routes exercised elsewhere in this file never touch this service.
+// catch block without standing up the full batch service. Only the guest-add
+// cases put the real service back (#5959).
 vi.mock("@/lib/booking-batch-modification-service", () => ({
   modifyBookingBatch: vi.fn(),
 }));
@@ -303,6 +303,7 @@ import { sendBookingModifiedEmail } from "@/lib/email";
 import { modifyBookingBatch } from "@/lib/booking-batch-modification-service";
 import { BookingModifyReviewJustificationRequiredError } from "@/lib/booking-modify-validation";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { addGuestsInEditBooking } from "./support/edit-booking-add-guests";
 
 const mockedModifyBatch = vi.mocked(modifyBookingBatch);
 
@@ -1516,11 +1517,13 @@ describe("PUT /api/bookings/[id]/modify-dates", () => {
   });
 });
 
-describe("POST /api/bookings/[id]/guests", () => {
-  let POST: typeof import("@/app/api/bookings/[id]/guests/route").POST;
-
+describe("PUT /api/bookings/[id]/modify adding guests (#5959)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    const { modifyBookingBatch: realModifyBookingBatch } = (await vi.importActual(
+      "@/lib/booking-batch-modification-service",
+    )) as typeof import("@/lib/booking-batch-modification-service");
+    mockedModifyBatch.mockImplementation(realModifyBookingBatch);
     mockMemberCount.mockResolvedValue(1);
     mockFindUnique.mockResolvedValue({
       id: "m1",
@@ -1533,28 +1536,12 @@ describe("POST /api/bookings/[id]/guests", () => {
       totalRefundedAmountCents: 0,
     });
     mockUpsertPaymentIntentTransaction.mockResolvedValue(undefined);
-    const mod = await import("@/app/api/bookings/[id]/guests/route");
-    POST = mod.POST;
   });
 
   it("returns 401 for unauthenticated requests", async () => {
     mockedAuth.mockResolvedValue(null as any);
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(401);
-  });
-
-  it("returns 400 for empty guests array", async () => {
-    mockedAuth.mockResolvedValue({ user: { id: "m1", role: "MEMBER", accessRoles: [{ role: "USER" }] } } as any);
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
-    expect(res.status).toBe(400);
   });
 
   it("locks existing guests' stored night prices when adding a guest (#1036)", async () => {
@@ -1600,11 +1587,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       })),
     })) as any);
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(200);
 
     // The full-party reprice carries the existing guests' locks; the new
@@ -1636,11 +1619,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       totalPriceCents: guests.length * 5000,
       guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates: [] })),
     })) as any);
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     return { res, tx };
   }
 
@@ -1653,7 +1632,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       data: { changeFeeCents: { increment: 0 } },
     });
     const created = tx.bookingModification.create.mock.calls.at(-1)?.[0]?.data;
-    expect(created.modificationType).toBe("GUEST_ADD");
+    expect(created.modificationType).toBe("BATCH_MODIFY");
     expect(created.newData).toMatchObject({ primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } });
   });
 
@@ -1676,11 +1655,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       totalPriceCents: guests.length * 5000,
       guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates: [] })),
     })) as any);
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(200);
     expect(tx.payment.updateMany).not.toHaveBeenCalled();
     expect(tx.bookingModification.create.mock.calls.at(-1)?.[0]?.data.newData).not.toHaveProperty("primaryInvoiceSettlement");
@@ -1709,11 +1684,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       guests: guests.map(() => ({ priceCents: 6000, perNightCents: [3000, 3000], nightDates: [] })),
     })) as any);
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(200);
 
     // First Paid, First In (hold disabled): the provisional hold is dropped and
@@ -1748,11 +1719,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       guests: guests.map(() => ({ priceCents: 6000, perNightCents: [3000, 3000], nightDates: [] })),
     })) as any);
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(200);
 
     // Members First, outside the window: stays PENDING with the hold recomputed
@@ -1773,11 +1740,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     tx.bookingRequest.findFirst.mockResolvedValue({ id: "req_1" });
     mockTransaction.mockImplementation((fn: any) => fn(tx));
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Student", ageTier: "CHILD", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Student", ageTier: "CHILD", isMember: false }]);
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toMatchObject({
       error: expect.stringContaining("negotiated booking-request price"),
@@ -1800,12 +1763,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       ageTier: "ADULT",
       isMember: false,
     }));
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests }),
-    });
-
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking(guests);
     const body = await res.json();
 
     expect(res.status).toBe(400);
@@ -1820,11 +1778,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     tx.booking.findUnique.mockResolvedValue(null);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(404);
   });
 
@@ -1833,12 +1787,10 @@ describe("POST /api/bookings/[id]/guests", () => {
     const tx = makeTx(makeBooking());
     mockTransaction.mockImplementation((fn: any) => fn(tx));
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(403);
+    expect(tx.bookingGuest.create).not.toHaveBeenCalled();
+    expect(tx.booking.update).not.toHaveBeenCalled();
   });
 
   it("returns 400 for CANCELLED booking", async () => {
@@ -1846,11 +1798,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     const tx = makeTx(makeBooking({ status: "BUMPED" }));
     mockTransaction.mockImplementation((fn: any) => fn(tx));
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(400);
   });
 
@@ -1860,14 +1808,12 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockTransaction.mockImplementation((fn: any) => fn(tx));
     mockedCheckCapacityForGuestRanges.mockResolvedValue({ available: false, minAvailable: 0, nightDetails: [] });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("Not enough beds");
+    // So an officer's earlier overbooking approval is left as it was (ALP-1384, `INV-LOCKOUT-042`).
+    expect(tx.booking.update).not.toHaveBeenCalled();
   });
 
   it("returns the shared profile-required shape for incomplete linked member additions", async () => {
@@ -1932,21 +1878,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       return [];
     });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [
-          {
-            firstName: "Bob",
-            lastName: "Jones",
-            ageTier: "ADULT",
-            isMember: true,
-            memberId: "guest-member-1",
-          },
-        ],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true, memberId: "guest-member-1" }]);
     const body = await res.json();
 
     expect(res.status).toBe(403);
@@ -2001,21 +1933,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       },
     ]);
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [
-          {
-            firstName: "Bob",
-            lastName: "Jones",
-            ageTier: "ADULT",
-            isMember: true,
-            memberId: "guest-member-1",
-          },
-        ],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true, memberId: "guest-member-1" }]);
     const body = await res.json();
 
     expect(res.status).toBe(409);
@@ -2057,11 +1975,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockedGetHoldDays.mockResolvedValue(7);
     mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.priceDiffCents).toBe(14000);
@@ -2069,7 +1983,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     expect(tx.bookingGuest.create).toHaveBeenCalledOnce();
     expect(tx.bookingModification.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ modificationType: "GUEST_ADD" }),
+        data: expect.objectContaining({ modificationType: "BATCH_MODIFY" }),
       })
     );
   });
@@ -2118,11 +2032,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockedGetHoldDays.mockResolvedValue(7);
     mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: false }]);
 
     expect(res.status).toBe(200);
     expect(mockedCheckCapacityForGuestRanges).toHaveBeenCalledWith(
@@ -2130,9 +2040,10 @@ describe("POST /api/bookings/[id]/guests", () => {
       booking.checkIn,
       booking.checkOut,
       [
-        ...booking.guests,
+        ...booking.guests.map(({ id, memberId, stayStart, stayEnd }) =>
+          expect.objectContaining({ bookingGuestId: id, memberId, stayStart, stayEnd })),
         // A typed guest is no member, said so (#3817: the party's members).
-        { stayStart: booking.checkIn, stayEnd: booking.checkOut, memberId: null },
+        expect.objectContaining({ stayStart: booking.checkIn, stayEnd: booking.checkOut, memberId: null }),
       ],
       "bk1",
       tx
@@ -2156,11 +2067,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockedGetHoldDays.mockResolvedValue(7);
     mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "Manual", lastName: "Guest", ageTier: "ADULT", isMember: true }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Manual", lastName: "Guest", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     // The typed (unlinked) member guest is downgraded to non-member pricing
@@ -2197,11 +2104,7 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockedGetHoldDays.mockResolvedValue(7);
     mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
     // Verify no change fee is calculated (calcChangeFee not called)
     expect(mockedCalcChangeFee).not.toHaveBeenCalled();
@@ -2217,13 +2120,9 @@ describe("POST /api/bookings/[id]/guests", () => {
     mockedGetHoldDays.mockResolvedValue(7);
     mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }] }),
-    });
-    await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }]);
     expect(logAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "booking.modify.guests.add" })
+      expect.objectContaining({ action: "booking.modify.batch" })
     );
     expect(sendBookingModifiedEmail).toHaveBeenCalled();
   });
@@ -2244,11 +2143,7 @@ describe("POST /api/bookings/[id]/guests", () => {
       mockFindUnique.mockResolvedValue({ id: "m1", active: true, email: "a@t.com", firstName: "A" });
       vi.mocked(prisma.manualRefundTask.findMany).mockResolvedValue([OPEN_REVIEW] as never);
 
-      const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-        method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }] }),
-      });
-      const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+      const res = await addGuestsInEditBooking([{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }]);
       expect(res.status).toBe(200);
       expect(tx.bookingGuest.create).toHaveBeenCalled();
       expect(sendBookingModifiedEmail).toHaveBeenCalledTimes(1);

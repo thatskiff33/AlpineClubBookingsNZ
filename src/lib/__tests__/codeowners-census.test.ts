@@ -180,7 +180,7 @@ const MUST_BE_OWNED = [
   "src/lib/member-credit.ts",
   "src/app/api/webhooks/stripe/route.ts",
   "src/app/api/payments/create-payment-intent/route.ts",
-  "src/app/api/bookings/[id]/guests/route.ts",
+  // #5959 removed the guest-add route, and its line in CODEOWNERS with it.
   "src/app/api/bookings/[id]/modify-quote/route.ts",
 ];
 

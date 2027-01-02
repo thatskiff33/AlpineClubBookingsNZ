@@ -2787,7 +2787,7 @@ async function enqueueSameOwnerDependentItems(
  * can remove exact-night attendance already takes the per-lodge capacity lock". That
  * was false in both directions: `booking-cancel.ts`'s claim transactions take
  * `pg_advisory_xact_lock(1)` and never the lodge lock, while `booking-create.ts` and
- * the guest-add route take the lodge lock and never `lock(1)`. Those are different
+ * the guest-add route (removed in #5959) took the lodge lock and never `lock(1)`. Those are different
  * keys at READ COMMITTED over disjoint rows, so a cancel removing the last
  * qualifying adult could interleave with a create that had just read that adult as
  * cover, and the outcome depended on commit order — the exact non-determinism §9

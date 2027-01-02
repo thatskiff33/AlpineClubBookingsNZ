@@ -315,58 +315,13 @@ describe("admin booking copy — consent is not transitive", () => {
 // ---------------------------------------------------------------------------
 
 describe("no policy read inside a booking transaction", () => {
-  const SITES = [
-    {
-      name: "api/bookings/[id]/guests/route.ts",
-      file: "src/app/api/bookings/[id]/guests/route.ts",
-      transactionMarker: "await prisma.$transaction(",
-    },
-    /*
-      #3232 fix round: `booking-batch-modification-service.ts` USED TO BE A SITE
-      HERE, and it is not one any more.
-
-      Once #3232 moved its policy read into the service's one named
-      pre-transaction function, this comparison stopped saying anything about when
-      the read runs: it compared the position of a top-level function DECLARATION
-      against the position of a call inside another one. Measured — moving
-      `prepareBookingBatchModification` textually below `modifyBookingBatch`, which
-      changes no behaviour at all, turned it red; and a read inside a helper
-      declared above but CALLED from inside the transaction would have kept it
-      green.
-
-      The rule is held instead by
-      `lock-bound-club-zone-outside-transaction.test.ts`, which confines this read
-      to the module's named pre-transaction home and is indifferent to where that
-      home is written (it stayed green under the same move), and by the
-      caller-transaction refusal asserted below — the case no positional rule can
-      express, because "above `withOptionalTransaction`" is not "before the
-      transaction" for a caller that supplies one.
-
-      The guests route below keeps its site: there the marker and the
-      `prisma.$transaction(` boundary really are in the same function body.
-    */
-  ];
-
-  for (const site of SITES) {
-    it(`${site.name} reads the policy before it opens its transaction`, () => {
-      const source = readRepoFile(site.file);
-      const policyRead = source.indexOf(
-        (site as { policyReadMarker?: string }).policyReadMarker ??
-          "await loadMemberGuestAddPolicy()",
-      );
-      const transaction = source.indexOf(site.transactionMarker);
-
-      expect(policyRead).toBeGreaterThan(-1);
-      expect(transaction).toBeGreaterThan(-1);
-      expect(policyRead).toBeLessThan(transaction);
-      // And the settings loader is never called from inside these files at all —
-      // it is reached only through the policy read above.
-      expect(source).not.toContain("loadMemberGuestSettings");
-    });
-  }
+  // The guest-add route was the last door this section read by position; #5959
+  // removed it. `lock-bound-club-zone-outside-transaction.test.ts` confines the
+  // batch service's policy read to its named pre-transaction function, which no
+  // positional rule could do (#3232), and the case below holds the rest.
 
   it("the transaction-aware service refuses a caller transaction that did not read it", () => {
-    // #3232, `INV-LOCK-004`, and the rule the positional check above cannot
+    // #3232, `INV-LOCK-004`, and the rule a positional check cannot
     // express. "Before `withOptionalTransaction`" is not "before the transaction"
     // for a caller that SUPPLIES one — that helper runs the body on the caller's
     // `tx`, which already holds the global money key and the per-lodge capacity
@@ -381,19 +336,6 @@ describe("no policy read inside a booking transaction", () => {
     );
   });
 
-  it("the pure planner is the only member-guest call the guests route makes inside its transaction", () => {
-    const source = readRepoFile("src/app/api/bookings/[id]/guests/route.ts");
-    const transaction = source.indexOf("await prisma.$transaction(");
-    const inTransaction = source.slice(transaction);
-
-    expect(inTransaction).toContain("planMemberGuestConsentWrites({");
-    expect(inTransaction).not.toContain("loadMemberGuestAddPolicy");
-    // The sender is loaded lazily and only after the transaction callback has
-    // returned, so the import itself cannot happen under the capacity lock.
-    const send = source.indexOf("noticeMemberGuestRowsAdded({");
-    const transactionEnd = source.indexOf("    });", source.indexOf("bookingModificationId: bookingModification.id"));
-    expect(send).toBeGreaterThan(transactionEnd);
-  });
 });
 
 describe("one module loads the notifiers (ALP-1099)", () => {
@@ -468,7 +410,6 @@ describe("every widened call site also collapses its refusals", () => {
     // #3770: the create route (and both exception doors) resolve through it.
     "src/lib/member-guest-family-first.ts",
     "src/app/api/bookings/quote/route.ts",
-    "src/app/api/bookings/[id]/guests/route.ts",
     "src/app/api/bookings/[id]/modify-quote/route.ts",
     "src/lib/booking-modify-plan.ts",
     "src/lib/admin-booking-copy.ts",
@@ -485,11 +426,11 @@ describe("every widened call site also collapses its refusals", () => {
     });
   }
 
-  it("covers six of the seven call sites, and names the seventh", () => {
-    // Seven call sites; six widen, and group-booking.ts is the one that must not
-    // (MG1-D-a). If this count changes, the census in
+  it("covers five of the six call sites, and names the sixth", () => {
+    // Six call sites since #5959 removed the guest-add route; five widen,
+    // and group-booking.ts is the one that must not (MG1-D-a). If this count changes, the census in
     // member-guest-widening.test.ts and this list have to change together.
-    expect(WIDENED_SITES).toHaveLength(6);
+    expect(WIDENED_SITES).toHaveLength(5);
     const groupBooking = readRepoFile("src/lib/group-booking.ts");
     expect(groupBooking).not.toContain("memberGuestWideningEnabled");
   });
@@ -656,28 +597,5 @@ describe("applyGuestChanges persists the planned consent columns", () => {
       created[0] as unknown as Parameters<typeof classifyMemberGuestConsent>[0],
       OUTSIDER,
     )).toBe("AWAITING_TARGET");
-  });
-});
-
-describe("the add-guests route write", () => {
-  it("spreads the planned consent columns onto the row it creates", () => {
-    // Behaviourally this route needs the whole HTTP + pricing + capacity stack; the
-    // one line that matters is asserted directly instead, next to the create call.
-    const source = readRepoFile("src/app/api/bookings/[id]/guests/route.ts");
-    const create = source.indexOf("tx.bookingGuest.create({");
-    expect(create).toBeGreaterThan(-1);
-    const createBlock = source.slice(create, source.indexOf("createdGuests.push", create));
-    // Pinned by SHAPE rather than by the loop variable's spelling (#2801, which
-    // replaced `normalizedNewGuests[i]` with the iterated guest and broke this
-    // assertion without breaking the rule). It is also STRONGER than the exact
-    // string was: the consent must be spread off the same value the row takes
-    // its name from, which is what a re-indexing could otherwise get wrong —
-    // writing one guest's consent onto another.
-    const consentSpread = createBlock.match(
-      /\.\.\.\((\w+)\.memberGuestConsent \?\? \{\}\)/,
-    );
-    expect(consentSpread).not.toBeNull();
-    const [, plannedGuest] = consentSpread ?? [];
-    expect(createBlock).toContain(`firstName: ${plannedGuest}.firstName`);
   });
 });

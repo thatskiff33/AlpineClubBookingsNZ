@@ -376,9 +376,11 @@ describe("the #2581 historical null-category backfill (INV-OPS-012, INV-PRIV-012
       return counts;
     }, {});
     expect(tally).toEqual({
-      "current-writer": 66,
+      // #5959 removed the guest-add route, the only writer of
+      // `booking.modify.guests.add`: one row moves from here to `history`.
+      "current-writer": 65,
       "current-writer-dynamic": 12,
-      history: 3,
+      history: 4,
       "superseded-writer": 2,
     });
   });

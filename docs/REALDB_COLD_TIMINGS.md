@@ -27,8 +27,8 @@ are in [`TESTING.md`](TESTING.md#realdb-timeout-policy). Issue: #5351.
   `load-volume-seed` and `demo-seed-rerun` were corrected by hand to show
   their own 600 s limit.)
 - **Original result:** 266 files. 264 passed, `booking-ledger-history-seed` skipped
-  (quarantined), and `concurrency-lock-races` could not finish (see below;
-  a re-run with a 6 GiB heap is recorded there).
+  (quarantined), and `concurrency-lock-races` could not finish (it was
+  measured later; see the 3 Jan 2027 bullet below).
   4,521 tests in about 34 minutes; the median file took 5.3 s.
 - **Repeat-run evidence:** the first standalone `xero-sync-now` run on 5 Dec
   measured 6,028 ms for its first test (own limit then: 60 s). The full-run
@@ -41,6 +41,17 @@ are in [`TESTING.md`](TESTING.md#realdb-timeout-policy). Issue: #5351.
 - **After ALP-1321 (29 Dec 2026):** `load-volume-seed` no longer waits five
   minutes for an idle database connection when its seeder ends. The whole file
   took 27 s in a sandbox, not cold; its two rows below are the older figures.
+- **`concurrency-lock-races`, measured 3 Jan 2027 (NZ; 2 Jan UTC), on `main`
+  `af39ee87cc`.** The file as it stood on 5 Dec 2026 (1,956 tests, importing
+  many suites) never finished cold: it ran out of heap, then was stopped by a
+  memory watchdog at 915 tests with none failed. #5679 cut it to its own
+  tests. It now passes cold and alone: 14 tests in 9.4 s, slowest test 0.3 s,
+  slowest hook 7.0 s (its `beforeAll`, which sets its own 60 s limit). This
+  was one run on a shared developer machine in WSL2 with other work running,
+  not a quiet one: Node 24.15.0, PostgreSQL 16.15 (`postgres:16-alpine`) on a
+  loopback port, with `NODE_OPTIONS=--max-old-space-size=6144`. The figure is
+  a single observation, so treat it as one point, not a maximum. No test ran
+  past 80% of its own limit.
 
 <!-- realdb-cold-max test-ms=6028 hook-ms=4823 -->
 
@@ -105,34 +116,6 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
 
 ## Not fully measured here
 
-- **`concurrency-lock-races`, which then imported many suites.** Since #5679
-  it runs only its own tests, so what follows describes the old file; its next
-  row comes from the next full re-measure.
-  - *First run (8 GB sandbox, Node's default heap of about 2 GB):* the test
-    worker ran out of V8 heap after 936 of its 1,956 tests had passed, at
-    145 s, on two runs (`[vitest-pool]: Worker forks emitted error`).
-  - *Re-run, 5 Dec 2026, after merging `main` `05fcbe6395`:* a 4 GiB, 2 vCPU
-    sandbox, PostgreSQL 17, with `NODE_OPTIONS=--max-old-space-size=6144`.
-    No test failed and V8 did not run out of heap. The worker's memory grew
-    steadily to 2.7 GB resident, and the sandbox's anonymous memory to 3.6 GB,
-    after 915 tests in 191 s. A watchdog then stopped the run (`SIGKILL`) to keep
-    the sandbox under its 4 GiB limit, so the reporter wrote no report and
-    this run has no hook times. Finishing needs a machine with more free memory
-    than the roughly 5 GB this growth rate points to.
-  - *Since ALP-1096 (25 Dec 2026):* that growth was finished suites' Prisma
-    clients, which are now released. A full run in an 8 GB sandbox ends with
-    about 0.5 GB of heap and passes with a 1,500 MiB limit, so this file can be
-    measured like any other the next time the table is re-measured.
-  - *Observations, not recorded timings:* no per-test or per-hook file was
-    retained from these attempts. Tests seen during the runs included 10.0 s (own limit 90 s,
-    `adult-member-hosting-queue-merge`), 9.1 s (own 30 s,
-    `bed-allocation-removal-races`), 6.5 s and 6.1 s (own 120 s,
-    `migration-lock-timeout`) and 5.2 s (own 120 s, `booking-ledger-back-post`).
-    A `beforeAll` of `xero-inbound-run-claim` was observed at 3.7 s in the
-    first run. These observations cannot establish maxima. The reporter now
-    appends each finished test and hook to `<out>.live.jsonl`. If the worker
-    dies, the driver includes the partial timings in `<out>`; if the driver
-    dies mid-run, the next invocation saves the sidecar as `<out>.stopped.jsonl`.
 - **`booking-ledger-history-seed`**: quarantined, and it skips without the
   database of its own that `scripts/booking-ledger-seed-gate.sh` gives it.
 - **A whole CI shard, and CI's CPU.** This run is not CI, and neither the
@@ -166,6 +149,12 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
 - 28 Dec 2026 (#5679): that job is gone. The file no longer imports other
   suites and runs in a shard again. The four shards took 9.8 to 15.8 minutes on
   the first run.
+- 1 to 2 Jan 2027 (part C of #5351, read from the GitHub API): the real-database
+  job is now five shards (ALP-1461) with a 25-minute limit. Over six green
+  `main` runs (53203884486, 53213830393, 53220471339, 53227711832,
+  53254266668, 53260377604), the 30 shard jobs took 10.2 to 17.2 minutes, on
+  ubuntu-26.04. The slowest shard seen left 7.8 minutes before the limit.
+  These are actual durations, one run each, and no limit change was needed.
 
 ## Sizing
 
@@ -174,13 +163,15 @@ both tests (6,028 ms) and hooks (4,823 ms). The higher floors are judgement
 calls: **30 s per test** is about five times the Xero maximum; **60 s per
 hook** allows for whole-database setup and the observed CI slowdown. A hung
 test costs 30 s instead of 5 s; a hung hook costs 60 s instead of 10 s.
-With roughly 14 minutes of slack per shard, about 28 consecutive hung tests
-or 14 hung hooks can exhaust the job before Vitest reports them.
+With about 7.8 minutes of slack at the slowest shard seen (17.2 minutes
+against a 25-minute limit; see "What CI has shown"), about 15 consecutive hung
+tests or 7 hung hooks can exhaust the job before Vitest reports them.
 
 `concurrency-lock-races` sets a 15 s describe limit for the trusted induction
 table-lock protocol and explicit 60 s limits on a `beforeAll` and an `afterAll`.
-The policy applies where there is no override; the incomplete runs do not
-establish its headroom for this file.
+The policy applies where there is no override. Measured on 3 Jan 2027 (see
+"The run"), its slowest hook, the `beforeAll`, took 7.0 s against its own 60 s:
+about 12% of the limit, one run.
 
 Explicit limits win even below the policy; a suite needing longer states its
 own limit. The script prints a marker with the measured default-test and raw
@@ -205,7 +196,7 @@ startup included.
 | `src/lib/__tests__/refund-note-manifest-race.realdb.test.ts` | pass | 4.4 | 0.4 (own 120.0) | 0.2 beforeAll | |
 | `src/lib/__tests__/xero-hut-fee-item-code-clear.realdb.test.ts` | pass | 2.3 | 0.4 (own 60.0) | 0.3 beforeAll | |
 | `src/lib/__tests__/load-volume-seed.realdb.test.ts` | pass | 310.1 | 302.3 (own 600.0) | 301.3 beforeAll (load volume seed (#4940)) | hook over 10 s |
-| `src/lib/__tests__/concurrency-lock-races.realdb.test.ts` | fail (stopped, partial) | 191.1 | unknown | unknown | stopped by a memory watchdog at 3.6 GB after 915 of 1,956 tests passed, none failed; see observations under "Not fully measured here" |
+| `src/lib/__tests__/concurrency-lock-races.realdb.test.ts` | pass | 9.4 | 0.3 | 7.0 beforeAll (two-tier lock protocol — real-DB interleavings (#1881)) | measured 3 Jan 2027 on `af39ee87cc` (see "The run") |
 | `src/lib/__tests__/xero-refund-note-record-gaps.realdb.test.ts` | pass | 80.5 | 36.4 (own 120.0) | 2.2 beforeEach (the refund-note create's record checks its note fresh under the Payment row a… |  |
 | `src/lib/__tests__/data-migration-verification.realdb.test.ts` | pass | 56.9 | 0.0 | 55.6 beforeAll (data migrations against a real PostgreSQL (#2418)) | hook over 10 s |
 | `src/lib/__tests__/xero-unrecorded-refund-note-fence.realdb.test.ts` | pass | 38.4 | 37.1 (own 180.0) | 1.8 beforeEach (a refund note Xero made but the app could not record fences the payment's lat… |  |

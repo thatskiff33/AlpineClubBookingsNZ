@@ -524,6 +524,21 @@ describe("the cash refund note (createXeroCreditNote)", () => {
     );
   });
 
+  it("a cash hand-back with NO refund account chosen reads 'Refunded in cash' and is left unsettled, never paid from Stripe (#5739)", async () => {
+    configureBankTransferRefundAccount(null);
+    mocks.paymentFindUnique.mockResolvedValue(paymentRow(PaymentSource.INTERNET_BANKING));
+
+    await createXeroCreditNote(PAYMENT_ID, 5000, { refundMethod: "internet-banking", noteWording: "cash" });
+
+    expect(builtCreditNote().reference).toBe("Refunded in cash - Booking cmbookin");
+    expect(mocks.createPayments).not.toHaveBeenCalled();
+    expect(mocks.getAccountMapping).not.toHaveBeenCalledWith("stripeBankAccount");
+    expect(completion()).toMatchObject({
+      status: "SUCCEEDED",
+      responsePayload: expect.objectContaining({ refundPayment: null, refundPaymentSkipped: true }),
+    });
+  });
+
   it("MUTATION (#3935): a card refund is never worded as cash, even when a payload asks", async () => {
     mocks.paymentFindUnique.mockResolvedValue(paymentRow(PaymentSource.STRIPE));
 

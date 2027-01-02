@@ -231,20 +231,32 @@ export function formatBookingLedgerBackPostReport(run: BookingLedgerBackPostRun,
   return [...run.outcomes.flatMap((outcome) => formatBookingLedgerBackPostOutcome(outcome, run.mode, money)), "", formatBookingLedgerBackPostSummary(run, money)].join("\n");
 }
 
+/** Where a database URL connects, as the driver reads it: a `host` or `port` in its query wins. Never its user or password. */
+function databaseTargetOf(databaseUrl: string): { host: string; port: string; database: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(databaseUrl.trim());
+  } catch {
+    throw new Error("DATABASE_URL is not a database URL.");
+  }
+  const fromQuery = (name: string) => parsed.searchParams.getAll(name).at(-1);
+  return { host: (fromQuery("host") || parsed.hostname).toLowerCase(), port: fromQuery("port") || parsed.port, database: decodeURIComponent(parsed.pathname.replace(/^\//, "")) };
+}
+
+/** `<host>:<port>/<database>`: what two URLs have in common when they are one database, whoever signs in. */
+export function databaseAddressOf(databaseUrl: string): string {
+  const { host, port, database } = databaseTargetOf(databaseUrl);
+  return `${host}:${port || "5432"}/${database}`;
+}
+
 /**
  * The wrong-database fence for `--apply` (#3583's review, L2): the operator
  * names the database they mean, and the run refuses unless `DATABASE_URL`
  * names the same one. Returns what to print, or throws.
  */
 export function describeBackPostTarget(databaseUrl: string, options: { apply: boolean; confirmDatabase: string | null }): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(databaseUrl);
-  } catch {
-    throw new Error("DATABASE_URL is not a database URL.");
-  }
-  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-  const target = `Target: host ${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}, database ${database}`;
+  const { host, port, database } = databaseTargetOf(databaseUrl);
+  const target = `Target: host ${host}${port ? `:${port}` : ""}, database ${database}`;
   if (options.apply && options.confirmDatabase !== database) {
     throw new Error(
       options.confirmDatabase === null

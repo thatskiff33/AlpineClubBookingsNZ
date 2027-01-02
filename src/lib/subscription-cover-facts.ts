@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 export const OTHER_SUBSCRIPTION_INVOICE_ROLE = "OTHER_SUBSCRIPTION_INVOICE";
 
 /** Every link that names an invoice as a season row's subscription. */
-const seasonInvoiceLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION" } as const;
+export const seasonInvoiceLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION" } as const;
 
 /** Every other-invoice link: on a season row, whatever the invoice. */
 export const otherInvoiceLink = { ...seasonInvoiceLink, role: OTHER_SUBSCRIPTION_INVOICE_ROLE } as const;

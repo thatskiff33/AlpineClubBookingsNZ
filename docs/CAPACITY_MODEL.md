@@ -951,14 +951,14 @@ force-confirm (#1668/waitlist), confirm-pending-guests ($0 and priced gates,
 booking's nights are fixed at the moment they run, so the stamp is set once and
 never needs clearing.
 
-The date edits, the batch edit, the guest add and the guest removal instead **reconcile** the
+The date edits, the batch edit and the guest removal instead **reconcile** the
 marker. Each says what it did about the beds (`EditBedCheck`), and
 `capacityOverrideAfterEdit` in `src/lib/booking-capacity-override.ts` turns that
 one answer into what is written (ALP-1384):
 
 | What the edit did about the beds | The stamp | When |
 | --- | --- | --- |
-| Checked them, and the party fits | Cleared | An ordinary date or guest change, including a guest add |
+| Checked them, and the party fits | Cleared | An ordinary date or guest change, including one that adds a guest |
 | Checked them, and an officer confirmed the overbook | Written afresh | A date or batch edit under the admin override |
 | Checked them, still over, and no more are asked for | Left alone | A single-guest removal; in the other edits, one that only takes people or nights off a booking that keeps its beds (ALP-1442) |
 | Did not check: no guest or night moved | Left alone | A price-preserving edit (a corrected name, a saved credit choice, ALP-1282); a work-party correction of a booking whose status holds its beds |

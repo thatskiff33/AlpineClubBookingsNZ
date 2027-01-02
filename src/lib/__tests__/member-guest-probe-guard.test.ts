@@ -553,7 +553,7 @@ describe("MEDIUM-1 — exactly one throttle unit per attempt", () => {
       request: request(),
       actorMemberId: "m-booker",
       error: { crossFamilyMemberIds: ["m-stranger"] },
-      route: "bookings/guests-add",
+      route: "bookings/modify",
       startedAt: startMemberGuestRefusalClock(),
       throttle: "CHARGE_NOW",
     });

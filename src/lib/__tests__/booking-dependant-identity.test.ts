@@ -24,7 +24,6 @@ import {
   declarationsForAddedGuests,
   dependantIdentitySpeaksOnBehalf,
   renamedGuestsForDependantCheck,
-  standaloneAddGuestDependantRefusalMessage,
 } from "@/lib/booking-dependant-identity-doors";
 import { normalizePersonFullName } from "@/lib/person-name-normalization";
 
@@ -541,18 +540,6 @@ describe("what each door says (#3451)", () => {
         dependantIdentityRefusalBody(unresolved, { onBehalf: true, surface: "edit" }),
       ),
     ).toEqual(["code", "error"]);
-  });
-
-  it("names the dependant and points at Edit Booking on the standalone add door", () => {
-    if (!unresolved) throw new Error("expected a refusal");
-    expect(
-      standaloneAddGuestDependantRefusalMessage(unresolved, { onBehalf: false }),
-    ).toBe(
-      "Sam Smith is already known to the club as your dependant, so they cannot be added here as a non-member guest. Open the booking and choose Edit Booking: there they can be added as a member, or you can say the guest is a different person with the same name.",
-    );
-    expect(
-      standaloneAddGuestDependantRefusalMessage(unresolved, { onBehalf: true }),
-    ).toContain("Sam Smith is already known to the club as this member's dependant");
   });
 
   it("recognises exactly the guard's two codes", () => {

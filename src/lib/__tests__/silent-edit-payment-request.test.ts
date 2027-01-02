@@ -347,7 +347,6 @@ describe("the doors that can save an edit without emailing", () => {
   const read = (file: string) => stripComments(fs.readFileSync(path.join(ROOT, file), "utf8"));
   const DATES = "src/lib/booking-date-modification-service.ts";
   const BATCH = "src/lib/booking-batch-modification-service.ts";
-  const ADD = "src/app/api/bookings/[id]/guests/route.ts";
   const REMOVE = "src/app/api/bookings/[id]/guests/[guestId]/route.ts";
   const CONSENT = "src/lib/member-guest-consent-service.ts";
   /** Every guest-acceptance re-price emails the owner, unconditionally. */
@@ -376,14 +375,13 @@ describe("the doors that can save an edit without emailing", () => {
   }
 
   it("a new sender of Booking Modified, or of the request, has to be read against the either/or", () => {
-    expect(filesCalling("sendBookingModifiedEmail")).toEqual([ADD, REMOVE, BATCH, DATES, REPRICE].sort());
-    expect(filesCalling("sendSilentEditPaymentRequest")).toEqual([ADD, REMOVE, BATCH, DATES, CONSENT].sort());
+    expect(filesCalling("sendBookingModifiedEmail")).toEqual([REMOVE, BATCH, DATES, REPRICE].sort());
+    expect(filesCalling("sendSilentEditPaymentRequest")).toEqual([REMOVE, BATCH, DATES, CONSENT].sort());
   }, CENSUS_TIMEOUT_MS);
 
   it.each([
     [DATES, /if \(result\.notifyMember\) \{\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,/],
     [BATCH, /if \(!result\.notifyMember\) \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,[^\n]*\n\s*return;\s*\}/, /sendBookingModifiedEmail\(/],
-    [ADD, /if \(notifyMember !== false\) \{\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,/],
     [REMOVE, /if \(notifyMember\) \{\s*const additionalTerms = additionalAskEmailTerms\(paymentRequestEdit, additionalMint\);\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: paymentRequestEdit, additionalMint,/],
   ])("MUTATION: %s sends Booking Modified or the request, never both and never neither", (file, first, second) => {
     const source = read(file);
@@ -406,14 +404,14 @@ describe("the doors that can save an edit without emailing", () => {
     const REMOVAL_LEG = "src/lib/booking-guest-removal-xero.ts";
     const SETTLEMENT = "src/lib/xero-booking-edit-settlement.ts";
     const callers = filesCalling("queueXeroBookingEditSettlement");
-    expect(callers).toEqual([ADD, BATCH, DATES, REPRICE, REMOVAL_LEG, REVIEW_LEG, SETTLEMENT].sort());
+    expect(callers).toEqual([BATCH, DATES, REPRICE, REMOVAL_LEG, REVIEW_LEG, SETTLEMENT].sort());
     expect(filesCalling("queueGuestRemovalXeroSettlement")).toEqual([REMOVE, CONSENT].sort());
     // The review's leg and a deferred supplementary invoice never hand it over, so they silence nothing.
     const handOver = callers.filter((file) => callsOf(file, "queueXeroBookingEditSettlement").some((call) => call.includes("primaryInvoiceBillsIncrease")));
-    expect(handOver).toEqual([ADD, BATCH, DATES, REPRICE, REMOVAL_LEG].sort());
+    expect(handOver).toEqual([BATCH, DATES, REPRICE, REMOVAL_LEG].sort());
   }, CENSUS_TIMEOUT_MS);
 
-  it.each([DATES, BATCH, ADD])("MUTATION: %s hands Xero the same result's `primaryInvoiceBillsIncrease` as the request reads", (file) => {
+  it.each([DATES, BATCH])("MUTATION: %s hands Xero the same result's `primaryInvoiceBillsIncrease` as the request reads", (file) => {
     const [settlement, ...others] = callsOf(file, "queueXeroBookingEditSettlement");
     expect(others).toEqual([]);
     expect(settlement).toMatch(/primaryInvoiceBillsIncrease: result\.primaryInvoiceBillsIncrease,/);

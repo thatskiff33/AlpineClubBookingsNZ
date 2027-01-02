@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { cancellationAllocationLinkWhere, MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE, RECORDED_ALLOCATION } from "@/lib/membership-cancellation-credit-links";
 import { Contact, type Contacts, type CreditNote } from "xero-node";
 import { getManagedGroupUniverse } from "@/lib/xero-member-grouping";
 import { buildMembershipCancellationApprovalBlockedMessage } from "@/lib/membership-cancellation-blocker-messages";
@@ -48,8 +48,6 @@ import { seasonYearsLabel } from "@/lib/season-label";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
 const MEMBERSHIP_CANCELLATION_CREDIT_ROLE = "MEMBERSHIP_CANCELLATION_CREDIT_NOTE";
-const MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE =
-  "MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION";
 const MEMBERSHIP_CANCELLATION_CONTACT_ROLE = "MEMBERSHIP_CANCELLATION_CONTACT";
 
 /**
@@ -328,18 +326,13 @@ async function findStrandedSubscriptionInvoice(subscription: {
  */
 async function recordedCancellationAllocation(subscriptionId: string, participantId: string): Promise<{ invoiceId: string; creditedCents: number } | null> {
   const link = await prisma.xeroObjectLink.findFirst({
-    where: {
-      localModel: "MemberSubscription", localId: subscriptionId, xeroObjectType: "ALLOCATION", active: true,
-      role: MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE, metadata: { path: ["participantId"], equals: participantId },
-    },
+    where: { ...cancellationAllocationLinkWhere, localId: subscriptionId, metadata: { path: ["participantId"], equals: participantId } },
     orderBy: { createdAt: "asc" },
     select: { metadata: true },
   });
   const recorded = RECORDED_ALLOCATION.safeParse(link?.metadata);
   return recorded.success ? { invoiceId: recorded.data.invoiceId, creditedCents: recorded.data.amountCents } : null;
 }
-
-const RECORDED_ALLOCATION = z.object({ invoiceId: z.string().min(1), amountCents: z.number().int().positive() });
 
 export async function createXeroMembershipCancellationCreditNote(
   params: {

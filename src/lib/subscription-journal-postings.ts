@@ -32,7 +32,7 @@ export const SUBSCRIPTION_CHARGE_JOURNAL_SELECT = {
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
 
 /** Voided charges that covered these members' season: what a new bill for them replaces, found by subscription, never by amount or date. */
-const voidedChargesOf = (db: Pick<Tx, "membershipSubscriptionCharge">, subscription: Prisma.MemberSubscriptionWhereInput) =>
+export const voidedChargesOf = (db: Pick<Tx, "membershipSubscriptionCharge">, subscription: Prisma.MemberSubscriptionWhereInput) =>
   db.membershipSubscriptionCharge.findMany({
     where: { status: "VOIDED", coverage: { some: { releasedAt: { not: null }, subscription } } },
     orderBy: { id: "asc" }, select: { id: true },

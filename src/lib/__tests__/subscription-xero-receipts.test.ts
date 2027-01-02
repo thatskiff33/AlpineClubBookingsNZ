@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice, Payment } from "xero-node";
 
 /** #4519 (Ledger M7, `INV-MONEY-061`): which doors one read of a charge's invoice reaches, and in what order. */
-const mocks = vi.hoisted(() => ({ charge: vi.fn(), links: vi.fn(), tx: { tx: true } }));
+const mocks = vi.hoisted(() => {
+  const links = vi.fn();
+  return { charge: vi.fn(), links, tx: { xeroObjectLink: { findMany: links } } };
+});
 vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   membershipSubscriptionCharge: { findUnique: mocks.charge }, xeroObjectLink: { findMany: mocks.links },
@@ -44,6 +47,14 @@ describe("recordSubscriptionInvoicePayments (#4519)", () => {
     await read([pay("stale", 50)], status);
     expect(reverseSubscriptionXeroReceiptsOfVoid.mock.calls.map((call) => call[2])).toEqual([{ chargeId: "c", invoiceId: "inv" }, { chargeId: "c", invoiceId: "inv" }]);
     expect(postSubscriptionXeroReceipt).not.toHaveBeenCalled();
+  });
+
+  it("a payment confirmed deleted while the charge's row was waited for is not recorded: what the app holds is read again under the row", async () => {
+    mocks.links.mockResolvedValueOnce([]);
+    mocks.links.mockResolvedValueOnce([{ xeroObjectId: "gone-since" }]);
+    await read([pay("new", 115)]);
+    expect(order(lockSubscriptionCharges)).toBeLessThan(mocks.links.mock.invocationCallOrder[1]!);
+    expect(reverseSubscriptionXeroReceipt.mock.calls.map((call) => (call[2] as { paymentId: string }).paymentId)).toEqual(["gone-since"]);
   });
 
   it("does nothing for an invoice no charge names, or a live one with no payment to read", async () => {

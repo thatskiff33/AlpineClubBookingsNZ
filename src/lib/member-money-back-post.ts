@@ -137,7 +137,7 @@ async function readPaidGroups(client: Pick<PrismaClient, "groupBookingSettlement
 }
 
 /** The members with any account credit, or those of `among` who have some, by id. */
-async function readMembersWithCredit(client: Pick<PrismaClient, "memberCredit">, among: readonly string[] | null): Promise<string[]> {
+export async function readMembersWithCredit(client: Pick<PrismaClient, "memberCredit">, among: readonly string[] | null): Promise<string[]> {
   return (await client.memberCredit.findMany({ where: among ? { memberId: { in: [...among] } } : {}, distinct: ["memberId"], orderBy: { memberId: "asc" }, select: { memberId: true } })).map((row) => row.memberId);
 }
 

@@ -582,13 +582,13 @@ let outbox: typeof import("@/lib/xero-operation-outbox");
     }
 
     /** A `CANCELLED_BOOKING_HAND_BACK` (#3529) of `cents`, completed through the REAL resolver. */
-    async function completeCancellationHandBack(cents: number) {
+    async function completeCancellationHandBack(cents: number, handedBackInCash?: boolean) {
       const task = await prisma.manualRefundTask.create({
         data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: cents, raisedAmountCents: cents, reason: "race 3880 cancellation hand-back" },
       });
       await resolveManualRefundTask({
         taskId: task.id, resolution: "completed", note: null, actingMemberId: MEMBER_ID,
-        confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null,
+        confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null, handedBackInCash,
       }, CLUB_FORMAT_TEST);
       return task.id;
     }
@@ -628,6 +628,28 @@ let outbox: typeof import("@/lib/xero-operation-outbox");
         confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null,
       }, CLUB_FORMAT_TEST);
       expect((await refundNotes()).map((note) => [note.cents, note.refundMethod])).toEqual([[5_000, "internet-banking"]]);
+    });
+
+    it("#5739: a hand-back paid in cash commits one note worded as cash, and leaves the note already in Xero for an earlier one as it was", async () => {
+      await paid(BANK);
+      await cancelAt(TIERS[1]!.rule);
+      await withFakeXero({}, async () => {
+        await completeCancellationHandBack(5_000);
+        const first = await refundNoteRow(false);
+        expect(await processOnly(first.id)).toMatchObject({ succeeded: 1 });
+        const sentRow = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: first.id } });
+        expect(sentRow.status).toBe("SUCCEEDED");
+        expect(sentRow.requestPayload).not.toHaveProperty("noteWording");
+        const sentLinks = await prisma.xeroObjectLink.findMany({ where: { localId: PAYMENT_ID } });
+
+        const cashTaskId = await completeCancellationHandBack(2_500, true);
+
+        const added = await prisma.xeroSyncOperation.findMany({ where: { localId: PAYMENT_ID, queueType: "REFUND_CREDIT_NOTE", id: { not: first.id } } });
+        expect(added).toHaveLength(1);
+        expect(added[0]!.requestPayload).toMatchObject({ refundAmountCents: 2_500, refundMethod: "internet-banking", noteWording: "cash", handBackTaskId: cashTaskId });
+        expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: first.id } })).toEqual(sentRow);
+        expect(await prisma.xeroObjectLink.findMany({ where: { localId: PAYMENT_ID } })).toEqual(sentLinks);
+      });
     });
 
     /**

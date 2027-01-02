@@ -340,8 +340,8 @@ describe("review finding source/schema contracts", () => {
   // that does all three in the right order.
   //
   // Two of the routes did not make it. `bookings/[id]/modify` carried NONE of the
-  // mitigations at all (its docblock listed four routes; there are six), and
-  // `modify-quote`'s unpaid-subscription catch answered directly, so that refusal
+  // mitigations at all (its docblock listed four routes; there were six, until
+  // #5959 removed the guest-add route), and `modify-quote`'s unpaid-subscription catch answered directly, so that refusal
   // wrote no audit row and reported its own longer, uncapped duration — which put
   // "subscription unpaid" back on a stopwatch, the exact distinction D-8 removes.
   // Both are the kind of omission that is invisible in behaviour tests, because
@@ -351,11 +351,10 @@ describe("review finding source/schema contracts", () => {
       "src/app/api/bookings/quote/route.ts",
       "src/app/api/bookings/route.ts",
       "src/app/api/bookings/[id]/modify-quote/route.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "src/app/api/bookings/[id]/modify/route.ts",
       "src/app/api/bookings/[id]/modify-dates/route.ts",
     ];
-    // Which side charges the throttle unit. The three that resolve members inside
+    // Which side charges the throttle unit. The two that resolve members inside
     // their own transaction cannot spend it on the way in (a counter write is a
     // second connection under the per-lodge capacity lock), so they spend it on
     // the way out; the rest spend it at the boundary hook, before a single member
@@ -476,10 +475,6 @@ describe("review finding source/schema contracts", () => {
       [
         "src/app/api/admin/booking-requests/[id]/link-conflicts/route.ts",
         "admin-only surface; an officer is entitled to the detail",
-      ],
-      [
-        "src/app/api/bookings/[id]/guests/route.ts",
-        "passes ONLY the guests being added, every beyond-family one of which already carries the marker from planMemberGuestConsentWrites",
       ],
       [
         "src/app/api/bookings/quote/route.ts",
@@ -730,14 +725,6 @@ describe("review finding source/schema contracts", () => {
         "export async function notifyMemberGuestsHoldReleased"
       )
     ).toContain("assertNoBookingMemberNightConflicts");
-
-    assertLockBeforeGuard(
-      sliceFrom(
-        readRepoFile("src/app/api/bookings/[id]/guests/route.ts"),
-        "export async function POST"
-      ),
-      "guests route POST (member self-add)"
-    );
   });
 
   it("keeps the modify pipeline's advisory lock ahead of its delegated person-night guard", () => {
@@ -1440,11 +1427,9 @@ describe("review finding source/schema contracts", () => {
     const modifyDatesRoute = readRepoFile(
       "src/app/api/bookings/[id]/modify-dates/route.ts"
     );
-    const guestsRoute = readRepoFile("src/app/api/bookings/[id]/guests/route.ts");
 
     expect(modifyRoute).not.toContain("Date.now()");
     expect(modifyDatesRoute).not.toContain("Date.now()");
-    expect(guestsRoute).not.toContain("Date.now()");
   });
 
   it("persists executed Stripe refunds as first-class records instead of only cumulative totals", () => {

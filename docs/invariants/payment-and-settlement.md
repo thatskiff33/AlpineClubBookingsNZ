@@ -1865,7 +1865,7 @@ refunded total it corrects).
   `Payment` write (`writeEditOnPayment`, `updateMany where
   {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the date,
   batch, guest-removal and acceptance doors (`applyPaymentAdjustments`), the
-  guests route, the review re-base (against the closure's own read) and school
+  review re-base (against the closure's own read) and school
   naming. Doors mark their history row.
 - **Measured.** The create reads booking and marked edits in one
   REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one
@@ -2607,7 +2607,7 @@ total at apply).
   owner wording, 20 September 2026). Three refund wordings head the line
   description and reference: *Refund against original credit card*, *Refund
   requested via internet banking*, *Account Credit*; a fourth, [INV-PAY-017]'s
-  unpaid-invoice clearing, names no refund. Their one home is
+  unpaid-invoice clearing, names no refund. Home:
   `src/lib/xero-refund-method.ts`, censused over `src/lib`.
 - **The method travels with the decision.** The cancel path's `refundMethod`,
   the edit-review route (`refundMethodForEditReviewRoute`: card → card,
@@ -2633,7 +2633,7 @@ total at apply).
   a refund note** (`INV-ADDPAY-043`) against the invoice's id,
   never `hasIssuedPrimaryXeroInvoice` (false here); a cash settlement
   (#2262) has none. Cancellation policy is untouched (D2,
-  #3527). Pinned by
+  #3527). Cash words: [INV-PAY-116]. Pinned by
   `xero-refund-method-documents.test.ts`, `manual-refund-task.test.ts`,
   `xero-operation-retry.test.ts`,
   `edit-financial-review-cancelled-refund-xero.realdb.test.ts`.
@@ -2649,16 +2649,16 @@ total at apply).
   *Invoice correction — nothing refunded*. An edit-review refund paid back by
   hand (the `local-allocation` route) is worded *Refunded in cash* only when
   the officer resolving it says so: its modification note, or on a
-  since-cancelled booking its refund note (#3935). The app never infers cash
+  since-cancelled booking its refund note (#3935). So are a cancellation's own
+  hand-back and a card shortfall's bank part (#5739). The app never infers cash
   from "marked paid by hand", which covers bank transfers recorded outside
   Xero; unanswered, the note keeps the bank-transfer wording. The settle
   screen asks only where that route applies; the completion re-chooses it under
   its lock. The applied-credit remainder and membership
   cancellation notes keep their own wordings.
 - **Neither is a refund method, and neither moves a settlement.** A
-  modification note is allocated against the original invoice; a refund note's
-  settling payment keeps the bank-transfer account and reference. A cash
-  hand-back keeps the internet-banking method.
+  modification note is allocated against the original invoice; a refund note
+  keeps the internet-banking method, settling account and reference.
 - **The wording travels with the decision.** It rides as `noteWording` beside
   the method in the outbox payload, read by `readModificationNoteWording` (a
   refund note: `readRefundNoteWording`, cash only beside internet banking, so a
@@ -2667,8 +2667,8 @@ total at apply).
   wording. A row without the field keeps its old wording. A caller's own
   method, a Stripe refund, or a paid or unstated payment status is never an
   invoice correction.
-- Home: `src/lib/xero-refund-method.ts`, censused over `src/lib` with the other
-  wordings. Pinned by `xero-booking-edit-settlement.test.ts`,
+- Home: `src/lib/xero-refund-method.ts`, censused over `src/lib`. Pinned by
+  `xero-booking-edit-settlement.test.ts`,
   `xero-refund-method-documents.test.ts`, `manual-refund-task.test.ts`,
   `xero-operation-retry.test.ts`, `xero-booking-repair.test.ts`,
   `xero-operation-outbox.test.ts`, `xero-operation-outbox-payload.test.ts`,

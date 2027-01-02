@@ -447,7 +447,7 @@ and the resolved contact's address, else the request's.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed
 lists inside the prompt window surface on the stuck-state dashboard. Standard
-edit paths (batch modify, date change, guest add, single-guest removal, and the
+edit paths (batch modify, date change, single-guest removal, and the
 modify-quote preview) refuse such bookings; the change is made by re-pricing or
 a revised quote from the booking request. The one exception (#1099) is
 identity-only edits: guest name fixes never run the pricing engine (stored

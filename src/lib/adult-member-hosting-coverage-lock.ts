@@ -15,7 +15,7 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
  *
  *  - `booking-cancel.ts`'s four claim transactions took `pg_advisory_xact_lock(1)`
  *    and not `acquireLodgeCapacityLock`;
- *  - `booking-create.ts` and the guest-add route took `acquireLodgeCapacityLock`
+ *  - `booking-create.ts` and the guest-add route (removed in #5959) took `acquireLodgeCapacityLock`
  *    and not `pg_advisory_xact_lock(1)`.
  *
  * Those keys were different at READ COMMITTED over disjoint rows, so the named

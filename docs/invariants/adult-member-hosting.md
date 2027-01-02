@@ -163,7 +163,7 @@ the door can do.
 **Re-evaluation.** The reconciler derives everything from live rows and is
 idempotent, so it runs at the end of every booking path that can change the
 party: create (draft, confirmed, waitlisted, and the split child), batch modify,
-date modify, admin date shift, guest add, guest removal and waitlist confirm —
+date modify, admin date shift, guest removal and waitlist confirm —
 each inside its own transaction, with the caller's `tx`. It also runs on every
 path that CREATES a whole party without going through `booking-create.ts`: the
 public booking-request approval and its held-booking conversion, the
@@ -535,7 +535,7 @@ compliant indefinitely.
   An earlier design argued no new lock was needed because coverage is same-lodge by
   definition, so the per-lodge capacity lock already serialised both sides. That was
   false in both directions at the time: cancellation and booking writers did not all
-  share one key. The direct guest-add route now composes global → lodge, but the
+  share one key. An edit that adds a guest composes global → lodge, but the
   booking-request capacity hold remains a lodge-only active linked-guest writer; the
   shared subject/linked-member row protocol above closes every standing-change edge.
   The invariant itself is per-owner, so the key is the owner; it is taken by the evaluator, the

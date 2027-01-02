@@ -516,8 +516,8 @@ export type HistoricalNullActionMapping = {
  *     `promo.update -> booking` was checked against the taxonomy rather than
  *     accepted from the table: `APPLIED_AUDIT_CATEGORIES` records the decision
  *     (#2581 decision 4, a promotional code is a booking-eligibility rule).
- *  3. REPOSITORY HISTORY, for the three `COMMITTEE_MEMBER_*` actions that
- *     nothing writes any more (`git log -S`).
+ *  3. REPOSITORY HISTORY, for the three `COMMITTEE_MEMBER_*` actions and
+ *     `booking.modify.guests.add`, which nothing writes any more (`git log -S`).
  *
  * NOTHING IS MAPPED BY PREFIX, FOLDER OR ACTOR, and nothing falls back to
  * `admin`/`system`. Every `admin` row below is `admin` because its current or
@@ -665,7 +665,11 @@ export const HISTORICAL_NULL_CATEGORY_MAP_2581: Readonly<
   },
   "booking.modify.guests.add": {
     category: "booking", rowsMeasured: 1,
-    evidence: { kind: "current-writer" }, memberBoundary: "none",
+    evidence: {
+      kind: "history", commit: "d5c570845ebf1c314dba360a3eefe17dfed90f89",
+      note: "writer removed with the guest-add route (#5959); Edit Booking records an added guest as booking.modify.batch",
+    },
+    memberBoundary: "none",
   },
   "booking.modify.guests.remove": {
     category: "booking", rowsMeasured: 1,

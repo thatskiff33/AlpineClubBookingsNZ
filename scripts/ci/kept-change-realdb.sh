@@ -64,7 +64,7 @@ files=(
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts
-  # #5529: the guest-add door asks for it the same way.
+  # #5529: an edit that adds a guest asks for it the same way.
   src/lib/__tests__/ib-unlinked-guest-add-ask.realdb.test.ts
   src/lib/__tests__/price-preserving-edit-preview-save.realdb.test.ts
   src/lib/__tests__/edit-quoted-figures.realdb.test.ts
@@ -249,6 +249,8 @@ files=(
   src/lib/__tests__/unpaid-free-stay.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
+  # #4521 (ALP-1421): old subscription bills and joining fees copied in by the trial run equal the same history lived through the doors, and nothing is saved.
+  src/lib/__tests__/member-money-back-post-subscriptions.realdb.test.ts
 )
 
 listed=${#files[@]}

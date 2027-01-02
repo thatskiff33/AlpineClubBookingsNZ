@@ -198,12 +198,11 @@ records). Three facets, not three statements of one rule (#2707, owner decision
 
 - **Reading `currentRedemptions` for a cap check requires the row lock, and a
   read under it.** Every path that may write the counter for an existing
-  booking — `booking-modify-plan.ts`, the add-guests route,
-  `booking-date-modification-service.ts`,
+  booking — `booking-modify-plan.ts`, `booking-date-modification-service.ts`,
   `booking-guest-removal-service.ts` — takes the `FOR UPDATE` promo row lock
   before its first cap read, and re-reads the counter under that lock, because
   the `PromoCode` snapshot it carries was loaded with the booking, before the
-  locks. All four reprice call sites do that re-read through
+  locks. Every reprice call site does that re-read through
   `lockAndRefreshPromoCodeUsage` (including `booking-modify-plan.ts` on its
   no-swap reprice branch; its swap branch re-reads the whole promo row under
   the same lock instead), and each must then validate against the object the
@@ -213,7 +212,7 @@ records). Three facets, not three statements of one rule (#2707, owner decision
 ## INV-MONEY-024
 
 - **A reprice narrows a promotion's coverage; it never refuses the edit
-  (#2390).** On the four reprice paths (and the edit preview, which must match
+  (#2390).** On the reprice paths (and the edit preview, which must match
   them) the cap question is "who does this code still cover?", not "may this
   booking use it?". Members already holding a **beneficial** allocation on the
   booking being repriced are counted first and kept unconditionally — even
@@ -1529,8 +1528,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
 - **A voided bill is not paid by an invoice credited in full**, listed or
   not. Beside one, an invoice known only by fee code replaces it only if the
   bill was known no better (`findSeasonInvoice`).
-- **Older charges post nothing.** A charge from before M7 is back-posted by M9
-  (#4521); no later event invents or catches it up.
+- **Older charges post nothing.** M9 (#4521) copies a charge from before M7 in,
+  oldest first (`postSeasonHistory`); no later event invents it.
 
 A club whose journal is paused for its currency posts none of this, and billing
 goes on.

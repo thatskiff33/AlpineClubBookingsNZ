@@ -362,14 +362,14 @@ export function editSkipsBookingLifecycle(status: string, role: string): boolean
 /**
  * #3245 (epic #2797): "IS THIS BOOKING STILL EDITABLE AT ALL?" HAS ONE HOME.
  *
- * Three doors — the guest add, the guest removal and the date change — do not
- * admit the whole of {@link canModifyBookingStatusForRole}. They settle money
+ * Two doors — the guest removal and the date change — do not admit the whole of {@link canModifyBookingStatusForRole}. They settle money
  * and move capacity the moment they are taken, with no lifecycle-skipping admin
  * path, so they want the intersection of "editable for this role" with "this
  * edit runs the real lifecycle" ({@link usesActiveBookingEditLifecycle}), and a
  * finished stay excluded.
  *
- * Until this issue each of the three wrote that intersection out as its own
+ * Until this issue each of them, and the guest-add route (removed in #5959),
+ * wrote that intersection out as its own
  * `["PENDING", "PAYMENT_PENDING", "CONFIRMED", "PAID"]`. The lists agreed, but
  * agreement by coincidence is not one home: a change to the rule had to be made
  * in four places and would have been made in three, and the next door written

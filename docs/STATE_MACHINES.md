@@ -39,7 +39,7 @@ It holds no capacity (automatic allocation may still give it provisional beds, a
 for any unpaid booking, and a booking that holds its place takes them first) and
 takes no new payment, no edit settles it at $0, and the
 confirm-pending job skips it, until an officer decides. A later date change or
-guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
+added guest still recalculates its hold as for any unpaid booking, and a `DRAFT`
 still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
 decides leaves the Approvals tab, its review stays `PENDING`, and neither
 decision can be made on it (`INV-MOD-057`). Approval keeps the status too, and the next step then checks for room
