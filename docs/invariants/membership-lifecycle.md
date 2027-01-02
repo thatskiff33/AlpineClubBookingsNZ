@@ -1079,8 +1079,9 @@ The four powers over a non-login member, and how #2284 settled each
 ## INV-LIFE-074
 
 - **Adding them to a booking (S2, owner decision: notify, module-independent).**
-  A family-scope add now tells the added member — directly if they hold a login,
-  otherwise the group's login-holding adults — reusing
+  A family-scope add, when the booking is made or in Edit Booking, now tells the
+  added member — directly if they hold a login, otherwise the group's
+  login-holding adults — reusing
   `familyAdultDelegateResolver.resolveNotificationRecipients`
   (`src/lib/member-guest-delegate.ts`), the same rule MG2 already ships. It is
   the missing half of #2250 self-removal: you can only take yourself off a

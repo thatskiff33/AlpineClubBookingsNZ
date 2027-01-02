@@ -222,7 +222,7 @@ leaking raw trigger text to the client.
 ## INV-MOD-005
 
 Nightly prices lock at booking time: every edit path — batch modify, date
-change, guest add, single-guest removal, and the modify-quote preview — prices
+change, single-guest removal, and the modify-quote preview — prices
 only the changed guests/nights at current season rates. A night a guest
 already bought keeps the price stored on its `BookingGuestNight` row, so a
 season-rate change between booking and edit never rolls into unchanged nights
@@ -261,9 +261,9 @@ bought, and the discount applies only to newly priced nights — a guest added
 to a qualifying party, or nights a date change adds. Eligibility is per night
 and per party size on that night: a partial-stay guest's absent nights do not
 count toward the minimum. The modify-quote preview prices with the same
-config so previews match what the mutating paths charge. The guest-add route
-therefore prices the whole post-add party in one pass — the added guest's
-stored price and night rows are their slice of the combined breakdown.
+config so previews match what the mutating paths charge. An edit that adds a guest
+therefore prices the whole post-add party in one pass — the added guest's stored
+price and night rows are their slice of the combined breakdown.
 **Every edit path means the in-progress planner too** (#2756): it priced each
 guest alone with no config, so the party size the rule saw was always one and a
 night an edit to a stay already under way BOUGHT carried no discount while the
@@ -279,11 +279,12 @@ either direction.
 path had been failing that half in silence** (#2756). `summerOnly` is `true` by
 `prisma/schema.prisma`'s default, by `DEFAULT_GROUP_DISCOUNT_SETTING` and by the
 admin section's own default, so `isGroupDiscountApplicable` tests
-`findSeasonForDate(night, seasons)?.type === "SUMMER"` for the configuration a real
-club is most likely in. `SeasonRateData.type` is optional, and all five edit paths
-— the modify quote, the modify apply's `loadActiveSeasonRates`, the guest-add
-route, the date-modification service and the guest-removal service — hand-rolled a
-four-key season literal that omitted it, while every creation path mapped through
+`findSeasonForDate(night, seasons)?.type === "SUMMER"` for the configuration a
+real club is most likely in. `SeasonRateData.type` is optional, and every edit
+path — the modify quote, the modify apply's `loadActiveSeasonRates`, the guest-add
+route #5959 removed, the date-modification service and the guest-removal service —
+hand-rolled a four-key season literal that omitted it, while every creation path
+mapped through
 `toSeasonRateData` and carried it. So a default-configured club had its booking
 discounted when it was made and **every later edit priced at the full rate**,
 whichever planner ran: the parity this invariant asserts was false in exactly the
@@ -476,10 +477,10 @@ every edit path (#2770, owner decision on #2756, 10 Aug 2026).
 not to a code path — and `toEditTimeGroupDiscountConfig` in
 `src/lib/policies/booking-route-decisions.ts` is the only place it is applied.
 Every edit path resolves its config there and nowhere else: the ordinary planner
-(`calculateModifiedPricing`), the date-modification service, the guest-add
-route, the single-guest-removal service, the modify-quote preview — whose answer
-must be the one the save path then charges (#1095) — and the promo-code validator
-when it is previewing an edit rather than a first purchase. **The in-progress
+(`calculateModifiedPricing`), the date-modification service, the
+single-guest-removal service, the modify-quote preview — whose answer must be the
+one the save path then charges (#1095) — and the promo-code validator when it is
+previewing an edit rather than a first purchase. **The in-progress
 planner is covered by those same resolutions rather than by a sixth one**: since
 #2756 both `calculateModifiedPricing` and the modify-quote route read the setting
 ONCE and hand that one gated value to `buildInProgressGuestRangePlan` and to the
@@ -610,7 +611,7 @@ Every priced guest stores a `BookingGuest.rateMembershipTypeId` snapshot — the
 type whose rows priced it (the resolved type, never the per-night discount
 substitution). Xero line building reads the snapshot to pick the hut-fee item
 code. The snapshot is **not** write-once: modify/reprice flows (waitlist offer
-reprice, date change, guest add/removal) recompute and overwrite it for
+reprice, date change, guest removal) recompute and overwrite it for
 repriced guests alongside `priceCents`; a guest who **keeps any locked night** keeps
 both its price and their stale snapshot untouched
 (`rateSnapshotUpdateForRepricedGuest`, applied on the batch-modify, date-change and
@@ -708,7 +709,7 @@ Parking a booking that holds no beds needs room
 draft (`createDraftBooking`), or one sent to an officer (`INV-HOST-058`), stays DRAFT
 and still expires, and someone leaving
 (self-removal, decline, lapse) is never refused: the review opens PENDING, status
-and hold stay. A guest add never parks (`resolveGuestAddReviewFields`).
+and hold stay.
 Under review an unpaid booking takes no new payment, parked or not,
 nor credit change (`openReviewBlocksNewPayment`; not unpaid CONFIRMED, #1100). A card
 payment already taken settles the parked booking to PAID, beds kept, review left
@@ -724,7 +725,7 @@ the $0 payment, PAID, its ledger lines. No pay door takes $0.
 - **An officer approves its review**: parked in AWAITING_REVIEW, or left
   PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`, ALP-1407).
 - **An edit leaves it free**: a hold whose last non-member goes, or one
-  PAYMENT_PENDING, by any edit but a guest add, or an invited adult's yes.
+  PAYMENT_PENDING, by any edit, or an invited adult's yes.
   A child's night with no adult opens a review instead (`INV-HOST-058`).
 - **No room** refuses an owner's or officer's edit, never someone leaving or
   accepting. A hold waits for the job, and a PAYMENT_PENDING booking is cancelled,
@@ -872,7 +873,7 @@ guest or night an edit removes (owner decision 28 Dec 2026,
 [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 The same change must produce the same booking state regardless of which endpoint made
 it. That includes who is asked for an increase: every door (batch edit, date
-change, guest add, guest removal) asks `canAskCardForIncrease`, so a booking
+change, guest removal) asks `canAskCardForIncrease`, so a booking
 paid wholly with credit (a $0 captured payment) is asked by card for the extra,
 whether or not Xero is connected (#3502, owner decision 6 Oct 2026).
 
@@ -1056,9 +1057,8 @@ member. A night with no recoverable stored price is credited at its
 `valueStrandNights` value, neither at today's rate nor clamped (INV-MOD-028).
 
 **The group discount applies to what the edit buys, counted per night
-(#2756).** The plan prices the whole party in one pass per window, as the
-guest-add route does; each guest's amounts are their slice of the combined
-breakdown.
+(#2756).** The plan prices the whole party in one pass per window; each guest's
+amounts are their slice of the combined breakdown.
 
 - The **post-edit** pass, over the nights each guest ends up holding, prices
   everything the edit buys: an added guest's window and an extension's new
@@ -1474,9 +1474,7 @@ peculiar to each:
   honoured like any other deliberate reprice. The preview runs the same plan over
   the same night sets, so it quotes exactly what the save moves;
 - **the date change**, `modifyBookingDates`
-  (`src/lib/booking-date-modification-service.ts`) (#3166);
-- **the guest-add route**, `POST /api/bookings/[id]/guests` (#3166). The guests it
-  adds are priced at current rates; existing guests keep their values.
+  (`src/lib/booking-date-modification-service.ts`) (#3166).
 
 A guest's acceptance re-price (#3827) values every strand the same way and no
 longer skips a booking whose strands it could not read.
@@ -1635,7 +1633,7 @@ edits, preview against save), `booking-guest-removal-exact-credit.test.ts`,
 censuses in `in-progress-edit-sold-price-census.test.ts`. The other doors are
 pinned where each lives: the pre-check-in edit in `batch-modify-payment.test.ts`,
 its preview in `phase2-guest-subscription.test.ts`, the date change in
-`fix-mod-payment.test.ts`, the guest add in `guests-add-notify-choice.test.ts`
+`fix-mod-payment.test.ts`, an added guest in `partial-stay-edit-pricing.test.ts`
 and the acceptance re-price in `guest-acceptance-reprice-settlement.test.ts`.
 Against a real server, `edit-auto-pricing-doors.realdb.test.ts` drives the
 removal, date, batch and in-progress doors and the ledger reversal.

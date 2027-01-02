@@ -51,36 +51,6 @@ export function dependantIdentitySpeaksOnBehalf(params: {
 }
 
 /**
- * What the STANDALONE add-guests route says instead of asking (#3451, owner
- * decision 1 Oct 2026, option C).
- *
- * `POST /api/bookings/[id]/guests` has no screen behind it and no way to carry
- * an answer, so it refuses — but names the dependant as somebody the club
- * already knows, and points at the place the question can be answered: the
- * booking's edit panel, which adds them on the member path or takes the
- * "different person" answer. The names are the BOOKER'S OWN dependants whose
- * names were just typed, so nothing is said about anybody outside that set.
- */
-export function standaloneAddGuestDependantRefusalMessage(
-  refusal: DependantIdentityRefusal,
-  options: { onBehalf: boolean },
-): string {
-  const names = [
-    ...new Set(
-      refusal.collisions.flatMap((collision) =>
-        collision.dependants.map(
-          (dependant) => `${dependant.firstName} ${dependant.lastName}`,
-        ),
-      ),
-    ),
-  ];
-  const named = names.length > 0 ? names.join(" and ") : "A guest you added";
-  const whose = options.onBehalf ? "this member's" : "your";
-  const verb = names.length > 1 ? "are" : "is";
-  return `${named} ${verb} already known to the club as ${whose} dependant, so they cannot be added here as a non-member guest. Open the booking and choose Edit Booking: there they can be added as a member, or you can say the guest is a different person with the same name.`;
-}
-
-/**
  * The HTTP body every door that ASKS the question answers a refusal with — the
  * create route and the edit panel's two doors (#3451).
  *

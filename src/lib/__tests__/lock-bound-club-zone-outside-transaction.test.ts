@@ -115,11 +115,10 @@ const RESOLVERS = {
     // opens its transaction and threads it into every decision inside: the
     // cancellation refund tier (`daysUntilDate`), the late-notice change fee,
     // the reduction refund's settlement tier, and the promotion's validity
-    // window. Two of the five open no transaction at all and are covered by the
+    // window. Two of the four open no transaction at all and are covered by the
     // "still reads" and "right reader" rules only.
     "src/app/api/bookings/[id]/cancel-preview/route.ts",
     "src/app/api/bookings/[id]/modify-quote/route.ts",
-    "src/app/api/bookings/[id]/guests/route.ts",
     "src/app/api/promo-codes/validate/route.ts",
     "src/lib/booking-date-modification-service.ts",
     // The PERSON-NIGHT guard's doors (#3123 review). `findBookingMemberNight-

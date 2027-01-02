@@ -98,9 +98,7 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-guest-acceptance-reprice.ts|computed:lifecycle.newStatus{?}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the zero-dollar auto-pay confirms" },
   "src/lib/booking-guest-removal-service.ts|computed:lifecycle.newStatus{?}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the zero-dollar auto-pay confirms" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|computed:nextStatus{AWAITING_REVIEW,PAID,PAYMENT_PENDING}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "PAID only for a $0 booking, which confirms (#4738); otherwise AWAITING_REVIEW or PAYMENT_PENDING" },
-  "src/app/api/bookings/[id]/guests/route.ts|computed:holdAdjustedStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "unchanged, or PENDING to PAYMENT_PENDING" },
   // `supervisionReviewData` and `newBookingReviewData` name the review columns one by one, so no status can ride along (ALP-1353).
-  "src/app/api/bookings/[id]/guests/route.ts|spread:await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests){?}|1": { kind: "NO_SALE_STATUS", why: "the same write's review columns from resolveGuestAddReviewFields (pinned by awaiting-review-release-one-writer.test.ts)" },
   "src/lib/booking-batch-modification-service.ts|spread:reviewColumns{?}|1": { kind: "NO_SALE_STATUS", why: "the batch edit's review columns" },
   "src/lib/booking-date-modification-service.ts|spread:supervisionReviewData(reviewUpdate){?}|1": { kind: "NO_SALE_STATUS", why: "the date change's review columns" },
   "src/lib/booking-guest-removal-service.ts|spread:supervisionReviewData(reviewUpdate){?}|1": { kind: "NO_SALE_STATUS", why: "the removal's review columns" },

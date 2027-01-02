@@ -502,13 +502,6 @@ const ASK_MINTING_DOORS: readonly {
   builtWith: string;
 }[] = [
   {
-    // Settles for itself, so it calls the one home directly (#3340 fix round).
-    door: "src/app/api/bookings/[id]/guests/route.ts",
-    sizedIn: "src/app/api/bookings/[id]/guests/route.ts",
-    reachedBy: "sizeAdditionalAsk",
-    builtWith: "sizeAdditionalAsk",
-  },
-  {
     door: "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
     sizedIn: "src/lib/booking-modify-settlement.ts",
     reachedBy: "@/lib/booking-guest-removal-service",
@@ -609,37 +602,6 @@ describe("every ask-minting door routes through the sizing rule (INV-PAY-047)", 
         "constructor from @/lib/additional-payment-ask. The review-charge " +
         "exemption was closed by #3371 and no replacement was reviewed.",
     ).toEqual([]);
-  });
-
-  /*
-    The guest-add door carries TWO arms over one variable, and they must stay
-    different figures. The Stripe ask folds in the superseded balance because
-    minting retires it; the Xero arm reads what Xero bills from
-    `xeroBilledIncrease` - this edit alone on a SUPPLEMENTARY INVOICE, which
-    supersedes nothing, or (#5529, `INV-PAY-163`) what an unlinked primary
-    invoice will show as due. Fold a Stripe balance into either and the club
-    invoices the same money twice.
-  */
-  it("keeps the guest-add door's Stripe and Xero arms separately sized", () => {
-    const source = read("src/app/api/bookings/[id]/guests/route.ts");
-    expect(
-      source,
-      "INV-PAY-047: the guest-add door's STRIPE arm must size through " +
-        "sizeAdditionalAsk (#3340, #3371).",
-    ).toMatch(
-      // #3954 round 6: the fold that joins it is recorded first, then sized in.
-      /if \(hasSucceededPayment && priceDiffCents > 0\) \{\s*(?:\/\/[^\n]*\n\s*)*foldedWaitingAsks = await foldWaitingAsks\(tx, booking\);\s*additionalAsk = sizeAdditionalAsk\(\{/,
-    );
-    expect(
-      source,
-      "INV-MONEY / INV-INT: the guest-add door's XERO arm asks what Xero bills " +
-        "(xeroBilledIncrease, #5529). Folding a superseded Stripe balance into an " +
-        "invoice invoices the same money twice.",
-    ).toMatch(
-      // #4299: less the part billed to the organiser, which is still this edit's delta.
-      /\} else if \(xeroAdditionalAmountCents > 0\) \{\s*additionalAmountCents = xeroAdditionalAmountCents - billedToOrganiserCents;/,
-    );
-    expect(source).toMatch(/= await xeroBilledIncrease\(tx, booking, \{ netAmountCents: priceDiffCents,/);
   });
 
   it("keeps the sizing rule itself in one module (INV-SSOT-001)", () => {

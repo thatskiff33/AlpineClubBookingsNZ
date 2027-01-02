@@ -74,9 +74,9 @@ export async function PUT(
 ) {
   // #2388 / MG3 (#2308). This route is a member-facing member-guest ADD path —
   // `addGuests` is in its schema above and any authenticated member reaches it —
-  // so it owes the same three mitigations as the quote and guest-add routes: the
-  // refusal is throttled, audited, and held to the timing floor. It carried none
-  // of them until the privacy review found it (H2).
+  // so it owes the same three mitigations as the quote routes: the refusal is
+  // throttled, audited, and held to the timing floor. It carried none of them
+  // until the privacy review found it (H2).
   //
   // It reads a MONOTONIC clock, never the wall clock:
   // `review-findings-contracts.test.ts` forbids a wall-clock read in this file
@@ -278,8 +278,7 @@ export async function PUT(
       );
     }
     if (err instanceof BookingGuestValidationError) {
-      // #2388, refusal path only — the same shape `api/bookings/[id]/guests`
-      // uses, and for the same reason: this route resolves its members INSIDE
+      // #2388, refusal path only: this route resolves its members INSIDE
       // `prisma.$transaction` while holding the per-lodge capacity lock, so the
       // throttle cannot be spent on the way in without taking a second
       // connection under that lock. Spending it here still counts every probe,

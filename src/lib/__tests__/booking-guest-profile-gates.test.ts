@@ -265,25 +265,6 @@ describe("booking profile gate route integration", () => {
     expect(source).toContain("getBookingGuestValidationErrorResponse(error)");
   });
 
-  it("add-guests route validates linked member profiles before writing guests", () => {
-    const source = readRepoFile("src/app/api/bookings/[id]/guests/route.ts");
-    const gateIndex = source.indexOf("await assertLinkedBookingMembersCanBeBooked");
-    // MG2 (#2307) feeds the normalised guests straight into
-    // `planMemberGuestConsentWrites`, so the assignment is now
-    // `normalizedNewGuests = consentPlan.guests`. The invariant this asserts is
-    // unchanged and is what matters: normalisation happens AFTER the gate.
-    const normalizeIndex = source.indexOf(
-      "normalizeBookingGuestInputs(newGuests, linkedMembers)",
-      gateIndex
-    );
-
-    expect(gateIndex).toBeGreaterThan(-1);
-    expect(normalizeIndex).toBeGreaterThan(gateIndex);
-    expect(gateIndex).toBeLessThan(source.indexOf("tx.bookingGuest.create"));
-    expect(source).toContain("getBookingGuestValidationErrorResponse(err)");
-    expect(source).toContain("onBehalfOfMemberId:");
-  });
-
   it("batch modify route validates linked member profiles before pricing and writing guests", () => {
     const helperSource = readRepoFile("src/lib/booking-modify-plan.ts");
     const routeSource = readRepoFile("src/app/api/bookings/[id]/modify/route.ts");

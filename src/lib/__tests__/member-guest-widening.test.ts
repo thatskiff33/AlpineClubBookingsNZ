@@ -198,12 +198,6 @@ const CALL_SITES = [
     skipAuthorizationModes: [false, true],
   },
   {
-    name: "api/bookings/[id]/guests/route.ts",
-    file: "src/app/api/bookings/[id]/guests/route.ts",
-    /** `skipAuthorization: isAdmin`. */
-    skipAuthorizationModes: [false, true],
-  },
-  {
     name: "api/bookings/[id]/modify-quote/route.ts",
     file: "src/app/api/bookings/[id]/modify-quote/route.ts",
     /** `skipAuthorization: isAdmin`. */
@@ -264,7 +258,8 @@ const FAMILY_FIRST_CALL_SITES = [
 ] as const;
 
 /** How many of the eight can reach the `skipAuthorization` branch. */
-const CALL_SITES_THAT_CAN_SKIP = 6;
+// #5959 removed the guest-add route, which could skip: six is five.
+const CALL_SITES_THAT_CAN_SKIP = 5;
 
 /** The eight files that call the helper. */
 const CALL_SITE_FILES = CALL_SITES.map((site) => site.file);
@@ -932,15 +927,6 @@ describe("consent columns have exactly one writer", () => {
     // message for the same event.
     "src/app/api/bookings/[id]/guests/[guestId]/route.ts":
       "the guest-removal route reads the removed row's consent state to decide who is owed a withdrawal notice",
-    // --- #2543's paid-up-adult requirement on the guests route. A READER
-    // through the shared D-12 predicate: a newly added adult member guest
-    // only satisfies the requirement once their invite is accepted, so the
-    // route reads `consentStatus` for the adds it is about to persist. It
-    // composes no consent shape and writes no consent column — the write
-    // plan still comes from `buildMemberGuestConsentWrite` via the shared
-    // add policy, exactly as before this lane.
-    "src/app/api/bookings/[id]/guests/route.ts":
-      "the guest-add route reads consent presence so a pending invite cannot stand in as the paid-up adult member",
     // --- #2550's naming-reminder sweep. A READER through the shared D-12
     // predicate only: the emailed headcount filters the party on
     // `OPERATIONALLY_PRESENT_GUEST_WHERE` so a pending or lapsed member-guest

@@ -1865,7 +1865,7 @@ refunded total it corrects).
   `Payment` write (`writeEditOnPayment`, `updateMany where
   {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the date,
   batch, guest-removal and acceptance doors (`applyPaymentAdjustments`), the
-  guests route, the review re-base (against the closure's own read) and school
+  review re-base (against the closure's own read) and school
   naming. Doors mark their history row.
 - **Measured.** The create reads booking and marked edits in one
   REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one

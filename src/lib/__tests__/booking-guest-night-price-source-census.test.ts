@@ -25,10 +25,6 @@ const REQUIRED_WRITER_SHAPES = new Map<string, RegExp[]>([
     [/bookingGuestNight\.create\([\s\S]*?data:\s*\{[\s\S]*?priceSource:\s*"SOLD"/],
   ],
   [
-    "src/app/api/bookings/[id]/guests/route.ts",
-    [/nights:\s*\{\s*create:\s*\(priced\.nightDates[\s\S]*?priceSource:\s*"SOLD"/],
-  ],
-  [
     "src/lib/booking-create-guests.ts",
     [/nights:\s*\{\s*create:\s*nightDates\.map[\s\S]*?priceSource:\s*"SOLD"/],
   ],
@@ -104,7 +100,7 @@ const REQUIRED_WRITER_SITE_COUNTS = new Map<
   ["src/lib/school-pending-adult-resolution.ts", { direct: 1, nested: 0 }],
   ["e2e/setup/seed-second-lodge.ts", { direct: 1, nested: 0 }],
   ["prisma/demo-seed-writers.ts", { direct: 1, nested: 0 }],
-  ["src/app/api/bookings/[id]/guests/route.ts", { direct: 0, nested: 1 }],
+  // #5959 removed the guest-add route and its one nested write.
   ["src/lib/booking-create-guests.ts", { direct: 0, nested: 1 }],
   ["src/lib/booking-date-modification-service.ts", { direct: 2, nested: 0 }],
   ["src/lib/booking-modify-plan.ts", { direct: 1, nested: 0 }],

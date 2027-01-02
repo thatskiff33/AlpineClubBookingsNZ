@@ -2622,7 +2622,7 @@ Because it derives everything from live rows and is idempotent, every booking
 path that can change the party simply calls it at the end of its own transaction:
 create (draft, confirmed, waitlisted, and the #738 split child, which borrows its
 parent's adults as host-only participants), batch modify, date modify, admin date
-shift, guest add, guest removal and waitlist confirm, plus every path that
+shift, guest removal and waitlist confirm, plus every path that
 creates a whole party of its own — the booking-request approval and its
 held-booking conversion, the quote-time hold, the school and member whole-lodge
 approvals, and the verified non-member group joiner. A hazard clears the moment
@@ -3637,7 +3637,7 @@ key replays the original refund instead of being rejected as an
 `idempotency_error` for mismatched parameters.
 
 Additional PaymentIntent creation has the same durable safety net (#1096): every
-price-increasing edit path (batch modify, date change, guest add, single-guest
+price-increasing edit path (batch modify, date change, single-guest
 removal) creates the intent through one shared settlement helper, and a
 transient Stripe failure enqueues a `CREATE_ADDITIONAL_PAYMENT_INTENT` recovery
 operation keyed to the booking modification. The worker re-creates the intent

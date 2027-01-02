@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * (`bookingModificationSummaryRows`), so the hand-built HTML email and the
  * admin-editable `{{changeSummary}}` body carry the same line, on every path
  * that sends the email (the officer's finished-stay approval and a member's own
- * edit both go through the batch service; the guest-add route sends it too).
+ * edit both go through the batch service).
  */
 
 const sendEmail = vi.hoisted(() => vi.fn(async () => ({ delivered: true })));

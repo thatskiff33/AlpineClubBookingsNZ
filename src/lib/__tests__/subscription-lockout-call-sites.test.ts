@@ -67,7 +67,7 @@ function sourceFilesNaming(identifier: string): string[] {
   return found.sort();
 }
 
-/** The five paths the issue names, and how each of them refuses. */
+/** The paths the issue names, and how each of them refuses; #5959 removed the fifth, the guest-add route. */
 const WRITE_PATHS = [
   {
     name: "POST /api/bookings (create)",
@@ -80,10 +80,6 @@ const WRITE_PATHS = [
   {
     name: "POST /api/bookings/[id]/modify-quote",
     file: "src/app/api/bookings/[id]/modify-quote/route.ts",
-  },
-  {
-    name: "POST /api/bookings/[id]/guests",
-    file: "src/app/api/bookings/[id]/guests/route.ts",
   },
   {
     name: "group-booking join",
@@ -137,11 +133,6 @@ describe("the HARD_BLOCK refusals are mode-gated, and only the refusals (#2543)"
     [
       "POST /api/bookings/[id]/modify-quote",
       "src/app/api/bookings/[id]/modify-quote/route.ts",
-      "findUnpaidMemberGuestNames(",
-    ],
-    [
-      "POST /api/bookings/[id]/guests",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "findUnpaidMemberGuestNames(",
     ],
     ["group-booking join", "src/lib/group-booking.ts", "findUnpaidMemberGuests("],
@@ -387,58 +378,10 @@ describe("INV-LOCKOUT-070's zero-price bullet states what is true (#2779)", () =
 });
 
 describe("no lockout policy read inside a booking transaction (#2543)", () => {
-  const TRANSACTIONAL_SITES = [
-    {
-      name: "api/bookings/[id]/guests/route.ts",
-      file: "src/app/api/bookings/[id]/guests/route.ts",
-      transactionMarker: "await prisma.$transaction(",
-    },
-  ] as const;
-
-  for (const site of TRANSACTIONAL_SITES) {
-    it(`${site.name} resolves the mode before it opens its transaction`, () => {
-      const source = readRepoFile(site.file);
-      const modeRead = source.indexOf("await resolveSubscriptionLockoutMode()");
-      const transaction = source.indexOf(site.transactionMarker);
-
-      expect(modeRead).toBeGreaterThan(-1);
-      expect(transaction).toBeGreaterThan(-1);
-      expect(modeRead).toBeLessThan(transaction);
-    });
-
-    it(`${site.name} applies D-12 presence to the rows the add is about to create`, () => {
-      // A cross-family member guest is added PENDING. Without this the rule would
-      // be trivially satisfiable: add any paid-up adult member as a guest, and the
-      // invite need never be accepted.
-      //
-      // The mapping is no longer inline. `toSubscriptionLockoutParticipants` reads a
-      // persisted row's `consentStatus` AND a pre-persist row's planned
-      // `memberGuestConsent.consentStatus`, which is exactly the two shapes this
-      // route holds, so both lists go through the one helper. That matters more
-      // than the inline form did: the helper originally read a field name that does
-      // not exist in the schema, every persisted row answered `undefined`, and the
-      // guard was inert while its own unit test stayed green. Asserting the helper
-      // is what is called keeps the two shapes on one code path.
-      const source = readRepoFile(site.file);
-      const call = source.indexOf("evaluateNonMemberPricingRequirements(tx, {");
-      const window = source.slice(call, call + 1600);
-      expect(window).toContain("toSubscriptionLockoutParticipants([");
-      expect(window).toContain("...booking.guests");
-      expect(window).toContain("...normalizedNewGuests");
-    });
-
-    it(`${site.name} passes the transaction client to the in-transaction evaluation`, () => {
-      // Inside the transaction the evaluation must read through `tx`, so its
-      // queries participate in the advisory lock rather than racing it on a second
-      // connection.
-      const source = readRepoFile(site.file);
-      const transaction = source.indexOf(site.transactionMarker);
-      const inTransaction = source.slice(transaction);
-      expect(inTransaction).toContain(
-        "evaluateNonMemberPricingRequirements(tx, {",
-      );
-    });
-  }
+  // The guest-add route was the one door read by position here; #5959 removed it.
+  // The batch edit's mode read is confined to its pre-transaction function by
+  // `lock-bound-club-zone-outside-transaction.test.ts`, and "the modify APPLY path
+  // evaluates the paid-up-adult requirement itself" below holds the `tx` read.
 
   it("the pricing gate uses the peek reader, which cannot reach Xero", () => {
     // `resolveGuestRateMembershipTypes` runs inside booking transactions that hold
@@ -487,26 +430,13 @@ describe("the refusal body is built in one place (#2543)", () => {
   it.each(WRITE_PATHS.map((site) => [site.name, site.file] as const))(
     "%s builds its refusal from the shared helper",
     (name, file) => {
-      // Five paths describing the same refusal five ways is how a member ends up
-      // told they may ask a Booking Officer on four screens and not on the fifth.
+      // Paths describing the same refusal each in their own way is how a member ends
+      // up told they may ask a Booking Officer on some screens and not on the last.
       const source = readRepoFile(file);
       expect(source, name).toContain("buildPaidUpAdultRefusalBody(");
     },
   );
 
-  it("the guests route tests its own error subclass before the shared ApiError branch", () => {
-    // PaidUpAdultMemberRequiredError extends ApiError. Handled in the wrong order,
-    // the generic branch flattens it to a bare sentence and closes the exception
-    // door the refusal promises.
-    const source = readRepoFile("src/app/api/bookings/[id]/guests/route.ts");
-    const subclass = source.indexOf("err instanceof PaidUpAdultMemberRequiredError");
-    const shared = source.indexOf("err instanceof SharedApiError");
-
-    expect(subclass).toBeGreaterThan(-1);
-    if (shared > -1) {
-      expect(subclass).toBeLessThan(shared);
-    }
-  });
 });
 
 describe("the sixth refusal site, and the paths that were missing (#2543)", () => {
@@ -678,11 +608,6 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     [
       "POST /api/bookings/[id]/modify-quote",
       "src/app/api/bookings/[id]/modify-quote/route.ts",
-      "bookingOwner(booking).memberId",
-    ],
-    [
-      "POST /api/bookings/[id]/guests",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "bookingOwner(booking).memberId",
     ],
     [

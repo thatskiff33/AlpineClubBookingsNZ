@@ -169,9 +169,8 @@ export function isSettledOnPaymentSource(booking: Parameters<typeof canAskCardFo
 /**
  * #3502 (`INV-PAY-047`, `INV-MOD-018`): may an edit that RAISES this booking's
  * price ask the member's card for the difference? THE ONE ANSWER, asked by every
- * edit door — the three that settle through `applyPaymentAdjustments`, the
- * guest-add route that settles for itself, and `organiserChildChargeRefusal`, so
- * the quote and the save cannot disagree (`INV-PAY-114`).
+ * edit door — the three that settle through `applyPaymentAdjustments` and
+ * `organiserChildChargeRefusal`, so the quote and the save cannot disagree (`INV-PAY-114`).
  *
  * It is the STATUS half of `hasCapturedPayment` (`isCapturedPaymentStatus`),
  * without the `amountCents > 0` clause, and that omission is the whole point. A

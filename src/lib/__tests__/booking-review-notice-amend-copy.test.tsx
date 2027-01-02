@@ -15,7 +15,7 @@ import { BookingReviewNotices } from "@/app/(authenticated)/bookings/[id]/_compo
  * every edit door refuses (`booking-edit-eligibility-one-home.test.ts`), so
  * "amend the booking to include an adult" is false there; a PAID booking
  * FLAGGED for review can be amended and clears in place
- * (`guests-add-notify-choice.test.ts`), but has already been paid, so
+ * (`partial-stay-edit-pricing.test.ts`), but has already been paid, so
  * "payment cannot be taken" is false there. The component reads
  * `access.canModify` — the page's own edit answer — and the booking status, and
  * each sentence shows only where it is true.

@@ -1369,9 +1369,9 @@ export async function POST(
       bookingOwnerMemberId: bookingOwner(booking).memberId,
       // D-12. `proposedGuestRows` is rebuilt field by field and deliberately
       // carries no consent column, so passing it raw made a PENDING cross-family
-      // adult count as the party's paid-up adult HERE while the guest-add path
-      // correctly excluded them on the same booking — the two disagreed about the
-      // same party. A row already on the booking is judged by its STORED
+      // adult count as the party's paid-up adult HERE while the save correctly
+      // excluded them on the same booking — the two disagreed about the same
+      // party. A row already on the booking is judged by its STORED
       // consentStatus; a row this preview would ADD is judged by whether it is a
       // cross-family member guest, which is exactly the add that lands PENDING.
       participants: guestsForPricing.map((guest) => ({

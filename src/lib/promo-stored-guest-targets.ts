@@ -13,7 +13,7 @@ import { assignedMembersOnlyOwnNights } from "@/lib/promo-guest-scope";
 // One home, per `INV-SSOT-001`. Until #3131 these three functions and the type
 // existed FIVE times over, with nothing connecting them:
 //
-//   src/app/api/bookings/[id]/guests/route.ts
+//   src/app/api/bookings/[id]/guests/route.ts              (removed in #5959)
 //   src/app/api/bookings/[id]/modify-quote/route.ts       (two of the three)
 //   src/lib/booking-date-modification-service.ts
 //   src/lib/booking-guest-removal-service.ts

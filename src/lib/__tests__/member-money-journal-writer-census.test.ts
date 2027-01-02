@@ -333,7 +333,6 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   // #5535 (`INV-PAY-185`): whether another refund still pays a debt whose own refund failed; it reads row slices through the doors, and posts nothing.
   "src/lib/card-refund-debt-still-paid.ts",
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts",
-  "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
   "src/lib/booking-batch-modification-service.ts",
   "src/lib/booking-date-modification-service.ts",

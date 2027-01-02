@@ -10,13 +10,12 @@ import {
  * The three mitigations the owner decided on #2388 (31 Jul 2026), applied to
  * every member-facing booking ADD PATH — and not only to MG3's new find routes.
  *
- * THE SIX PATHS, listed because the list was wrong when it was first written and
+ * THE FIVE PATHS, listed because the list was wrong when it was first written and
  * the omission was a real hole (privacy review of MG3 #2308, finding H2):
  *
  *   * `POST /api/bookings/quote`            — throttled at the boundary hook
  *   * `POST /api/bookings`                  — throttled at the boundary hook
  *   * `POST /api/bookings/[id]/modify-quote`— boundary hook AND whole-party charge
- *   * `POST /api/bookings/[id]/guests`      — charged on the refusal path
  *   * `PUT  /api/bookings/[id]/modify`      — charged on the refusal path
  *   * `PUT  /api/bookings/[id]/modify-dates`— charged on the refusal path
  *
@@ -611,8 +610,8 @@ export async function recordMemberGuestAddRefusal(params: {
  *     it, refused or not, was charged once before a single member row was read.
  *     Nothing more is owed.
  *   * `"CHARGE_NOW"` — the route resolves its members INSIDE a transaction while
- *     holding the per-lodge capacity lock (`bookings/[id]/guests`,
- *     `bookings/[id]/modify`, `bookings/[id]/modify-dates`), where a rate-limit
+ *     holding the per-lodge capacity lock (`bookings/[id]/modify`,
+ *     `bookings/[id]/modify-dates`), where a rate-limit
  *     counter write would take a second connection under that lock. The budget is
  *     spent on the way out instead: the probe is still counted, and the NEXT one
  *     in the run is the one that gets throttled.

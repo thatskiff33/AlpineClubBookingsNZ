@@ -1649,7 +1649,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 });
 
 // ============================================================================
-// POST /api/bookings/[id]/guests — price increase creates additional PI
+// Adding a guest in Edit Booking — price increase creates additional PI
 // ============================================================================
 
 describe("PUT /api/bookings/[id]/modify adding a guest — price increase (#5959)", () => {

@@ -76,8 +76,8 @@ here:
 - **`NO_BLOCK`** — no subscription gate at all; unpaid members book at member
   rates.
 - **`HARD_BLOCK`** — the historical behaviour: 403 `SUBSCRIPTION_REQUIRED` /
-  `GUEST_SUBSCRIPTION_REQUIRED` on the create, confirm-draft, modify-quote,
-  guest-add and group-join paths. **The effective default**, so no club moved.
+  `GUEST_SUBSCRIPTION_REQUIRED` on the create, confirm-draft, modify-quote
+  and group-join paths. **The effective default**, so no club moved.
 - **`NON_MEMBER_PRICING`** — the rule above: the unpaid member is repriced, told
   why, and the booking must carry a paid-up adult member.
 
@@ -210,8 +210,8 @@ family, and that privacy boundary is not the lockout policy's to relax.
 
 ### INV-LOCKOUT-013
 
-**There are SIX mode-gated refusal sites, not five.** The five route-level gates
-(create, confirm-draft, modify-quote, guest-add, group-join) plus `prepareGuestPlan` in
+**There are FIVE mode-gated refusal sites, not four.** The four route-level gates
+(create, confirm-draft, modify-quote, group-join) plus `prepareGuestPlan` in
 `booking-modify-plan.ts` - the APPLY half of the edit flow whose preview is
 `modify-quote`, reached from `modifyBookingBatch` and therefore from
 `POST/PUT /api/bookings/[id]/modify`. Ungated, it hard-blocked an unpaid member guest in
@@ -327,7 +327,7 @@ paid-up adult member on it. The Prisma column is `BookingGuest.consentStatus`;
 `toSubscriptionLockoutParticipants` reads that for a persisted row and the planned
 `memberGuestConsent.consentStatus` for a pre-persist one, so the create path (whose
 `guestInputs` already carry the PENDING columns `planMemberGuestConsentWrites` is about to
-write) and the guest-add path share one mapping instead of each inventing their own. The
+write) and the edit path share one mapping instead of each inventing their own. The
 two PREVIEW surfaces hold no consent row, so they derive the same answer from the three
 facts the writer would use - a cross-family member guest lands PENDING exactly when the
 module is on, the club requires approval, and the actor is a member rather than an admin
@@ -496,12 +496,12 @@ party shape does not reopen a decided review.
 **The FROZEN violation shape is unchanged by the owner trigger; the member-facing
 RESPONSE is audience-scoped instead.** An owner-triggered refusal reads
 `repricedUnpaidMemberCount: 0`, which discloses that the trigger was not a member of
-the party. On ten of the eleven enforcement sites that is a fact the recipient
+the party. On nine of the ten enforcement sites that is a fact the recipient
 already holds, because the unfinancial member IS the person receiving the refusal:
-create, quote, confirm-draft, modify-quote, guest-add, the modify apply path and
+create, quote, confirm-draft, modify-quote, the modify apply path and
 both waitlist confirms all run for the booking's own owner, an admin is exempt from
 the check entirely, and the group-join gate passes the JOINER as the owner of the
-booking being made rather than the group booking's owner. The eleventh is
+booking being made rather than the group booking's owner. The tenth is
 single-guest removal, where a member may take their own guest row off **somebody
 else's** booking — there the refusal can reach a member of another family while the
 trigger is the booking owner's unpaid subscription, which they can see nowhere else

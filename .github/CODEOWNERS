@@ -77,7 +77,6 @@
 /src/app/api/payments/switch-to-internet-banking/route.ts @thatskiff33
 /src/app/api/pay/*/payment-intent/route.ts                @thatskiff33
 /src/app/api/bookings/*/modify-quote/route.ts             @thatskiff33
-/src/app/api/bookings/*/guests/route.ts                   @thatskiff33
 /src/app/api/bookings/*/guests/*/route.ts                 @thatskiff33
 /src/app/api/bookings/*/confirm-modification-payment/route.ts @thatskiff33
 # #4998: the manual refund task routes are named, not globbed, so their tests are not owned (codeowners-census ceiling).

@@ -66,7 +66,7 @@ export async function organiserBankChildPriceChangeRefusal(
 
 /**
  * Throw that refusal (409). Asked once by `applyPaymentAdjustments`, which every edit door and a guest's acceptance
- * settle a price change through, and by the guest-add door, which settles itself.
+ * settle a price change through.
  */
 export async function refuseOrganiserBankChildPriceChangeInGroupCancel(
   store: Pick<Prisma.TransactionClient, "groupBooking">,

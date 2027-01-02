@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { activeLifecycleEditRefusal } from "@/lib/booking-edit-policy";
-import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
+import { resolveModifyReviewUpdate } from "@/lib/booking-modify-review";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -58,9 +58,9 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const SRC_ROOT = path.join(REPO_ROOT, "src");
 
 const OFFICER_REVIEW_ROUTE = "src/app/api/admin/bookings/[id]/review/route.ts";
-const GUEST_ADD_ROUTE = "src/app/api/bookings/[id]/guests/route.ts";
+const EDIT_BOOKING_SERVICE = "src/lib/booking-batch-modification-service.ts";
+// The fourth, the guest-add route, was removed in #5959.
 const FORMER_RELEASE_ARMS = [
-  GUEST_ADD_ROUTE,
   "src/lib/booking-modify-plan.ts",
   "src/lib/booking-guest-removal-service.ts",
   "src/lib/booking-modify-settlement.ts",
@@ -128,7 +128,7 @@ function releaseWritersIn(relative: string, raw: string): string[] {
 }
 
 describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)", () => {
-  it("the guest-add door refuses AWAITING_REVIEW, so the deleted release arm could never have run", () => {
+  it("the older edit doors refuse AWAITING_REVIEW, so the deleted release arms could never have run", () => {
     // The refusal itself is pinned for every role and status by
     // booking-edit-eligibility-one-home.test.ts; this reads it once to name the
     // door the census below leans on.
@@ -137,10 +137,10 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
     }
   });
 
-  it("the guest-add route still clears a flagged review in place, without touching the status", () => {
-    // The clearing lives in `resolveGuestAddReviewFields`, shared with the batch
-    // edit (ALP-1276): an add that clears the rule wipes every review column.
-    type ReviewedBooking = Parameters<typeof resolveGuestAddReviewFields>[0]["booking"];
+  it("Edit Booking still clears a flagged review in place, without the review deciding the status", () => {
+    // The clearing lives in `resolveModifyReviewUpdate` (ALP-1276): an edit that
+    // leaves no gap, such as an added adult, wipes every review column.
+    type ReviewedBooking = Parameters<typeof resolveModifyReviewUpdate>[0]["booking"];
     const flagged: ReviewedBooking = {
       status: BookingStatus.PAID,
       requiresAdminReview: true,
@@ -153,7 +153,7 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
       adminReviewedAt: new Date("2026-06-30T00:00:00.000Z"),
     };
     const fields = (role: Role, booking: ReviewedBooking, nowFlagged: boolean) =>
-      resolveGuestAddReviewFields({
+      resolveModifyReviewUpdate({
         booking, role, actorId: "actor-1", format: CLUB_FORMAT_TEST,
         change: { mode: "ADMIN_REVIEW_REQUIRED", before: [], after: nowFlagged ? GAP : [], heldBefore: [], heldAfter: GAP, coveredByOtherHalf: false },
       });
@@ -177,14 +177,15 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
       expect(Object.keys(answer).sort()).toEqual(Object.keys(cleared).sort());
     }
 
-    // The route writes that answer, and the status it writes last is the
-    // hold-adjusted one, never a review release.
-    const source = stripComments(read(GUEST_ADD_ROUTE));
-    expect(source).toMatch(/const reviewFields = resolveGuestAddReviewFields\(\{[^}]*change: supervision,[^}]*\}\);/);
+    // The save writes that answer beside the status its own lifecycle decided,
+    // never a review release.
+    const source = stripComments(read(EDIT_BOOKING_SERVICE));
+    expect(source).toMatch(/const reviewColumns = await settledSupervisionReviewData\(tx, [^;]*guestPlan\.reviewUpdate, booking\.guests\);/);
     const start = source.indexOf("const updatedBooking = await tx.booking.update({");
-    expect(start, "the route's booking write").toBeGreaterThan(-1);
+    expect(start, "Edit Booking's booking write").toBeGreaterThan(-1);
     const write = source.slice(start, source.indexOf("include:", start));
-    expect(write).toMatch(/\.\.\.\(await settledSupervisionReviewData\(tx, booking, reviewFields, booking\.guests\)\),\s*status: holdAdjustedStatus,\s*\}/);
+    expect(write).toMatch(/status: lifecycle\.newStatus,[\s\S]*\.\.\.reviewColumns,/);
+    expect(source).not.toMatch(/AWAITING_REVIEW/);
     expect(source).not.toMatch(/AWAITING_REVIEW/);
   });
 
