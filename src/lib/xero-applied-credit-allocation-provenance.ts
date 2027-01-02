@@ -38,9 +38,12 @@ export interface NoteAllocationRecord {
    * with no reading, which only checks.
    */
   otherInvoices?: ReadonlyArray<{ invoiceId: string; amountCents: number }>;
-  /** The note's slices on the booking, a deleted one at 0, and whether this call's caller has just changed each. */
-  slices: ReadonlyArray<{ id: string; amountCents: number; changed: boolean }>;
-  /** Whether a slice Xero has never been recorded as holding may be recorded now. */
+  /**
+   * The note's slices on the booking, a deleted one at 0, and whether this call's caller has just changed each.
+   * `created`: the caller has just made the slice, so nothing can have recorded it yet and it is recorded now.
+   */
+  slices: ReadonlyArray<{ id: string; amountCents: number; changed: boolean; created?: boolean }>;
+  /** Whether a slice that was there before and Xero has never been recorded as holding may be recorded now. */
   allowMissing: boolean;
 }
 
@@ -94,7 +97,7 @@ export async function ensureNoteAllocationProvenance(db: ProvenanceDb, record: N
       where: { localModel: "MemberCreditNoteAllocation", localId: slice.id, xeroObjectType: "ALLOCATION", role: APPLIED_CREDIT_ALLOCATION_ROLE, active: true },
       select: { id: true, localId: true, metadata: true },
     });
-    if (activeLinks.length === 0 && !allowMissing) {
+    if (activeLinks.length === 0 && !allowMissing && !slice.created) {
       // `busyWhileCardAllocationUnfinished` reads these words: a card booking's allocation may still be running.
       throw new Error(`Applied-credit allocation slice ${slice.id} has no active Xero provenance`);
     }

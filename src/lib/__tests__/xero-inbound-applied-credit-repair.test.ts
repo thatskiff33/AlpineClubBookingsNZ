@@ -383,7 +383,7 @@ describe("provider-aware inbound applied-credit repair", () => {
   it("MUTATION: only an allocation recorded before Xero was asked can be missing from its answer", async () => {
     const askedAt = new Date("2026-07-01T00:00:00.000Z");
     await repairAccountCreditAllocationBusinessState("cn-1", [], undefined, { askedAt });
-    expect(h.linkFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ active: true, createdAt: { lt: askedAt } }) }));
+    expect(h.linkFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ active: true, updatedAt: { lt: askedAt } }) }));
   });
 
   it("MUTATION: one note on two invoices of one payment is one target: both amounts, recorded against the payment's own invoice", async () => {

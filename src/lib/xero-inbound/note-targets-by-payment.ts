@@ -33,8 +33,9 @@ async function includeDeletedAppliedCreditAllocationTargets(
       role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       active: true,
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
-      // An allocation the app recorded after it asked Xero is not in the answer because it is newer, not because it was removed.
-      ...(askedAt === undefined ? {} : { createdAt: { lt: askedAt } }),
+      // An allocation the app recorded after it asked Xero is not in the answer because it is newer, not because it was
+      // removed. `updatedAt`, not `createdAt`: the same cents allocated again bring the ended link back under its old id.
+      ...(askedAt === undefined ? {} : { updatedAt: { lt: askedAt } }),
     },
     select: { metadata: true },
   });

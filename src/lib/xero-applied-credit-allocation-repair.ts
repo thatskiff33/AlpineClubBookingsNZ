@@ -84,14 +84,14 @@ async function recordProviderTarget(
   });
 
   let created = 0;
-  const written: Array<{ id: string; amountCents: number; changed: boolean }> = [];
+  const written: NoteAllocationRecord["slices"][number][] = [];
   for (const { memberCreditId, current, amountCents } of shares) {
     if (current === null) {
       const { id } = await db.memberCreditNoteAllocation.create({
         data: { memberCreditId, xeroCreditNoteId, appliedToBookingId: bookingId, amountCents },
         select: { id: true, createdAt: true },
       });
-      written.push({ id, amountCents, changed: true });
+      written.push({ id, amountCents, changed: true, created: true });
       created += 1;
       continue;
     }
@@ -102,9 +102,10 @@ async function recordProviderTarget(
   }
   await ensureNoteAllocationProvenance(db, {
     xeroCreditNoteId, invoiceId, otherInvoices: target.otherInvoices, slices: written,
-    // The app writes a minted note's slices before it allocates the note. With no record yet, that
-    // allocation is still running and writes its own: one made here would stand beside it.
-    allowMissing: mintedForBookingId !== bookingId || shares.every((share) => share.current === null),
+    // The app writes a minted note's slices before it allocates the note. A slice of its own booking with no
+    // record yet means that allocation is still running and writes its own: one made here would stand beside it.
+    // A slice this call has just made is always recorded (`created`).
+    allowMissing: mintedForBookingId !== bookingId,
   });
   return created;
 }

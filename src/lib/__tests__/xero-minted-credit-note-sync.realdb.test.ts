@@ -264,7 +264,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await balance()).toBe(8_000);
     });
 
-    it("cancelled with nothing given back, then cut to $60, removed and put back in Xero: no balance moves, and officers hear of each cut once", async () => {
+    it("cancelled with nothing given back, then cut to $60, removed and put back in Xero in two steps: no balance moves, and officers hear of each cut once", async () => {
       const { note, invoice } = await paidWithCredit(credits);
       await h.memberPays(invoice, 12_000);
       await cancel();
@@ -281,6 +281,10 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       reallocate(note, invoice, 0);
       await syncTwice(note);
       expect(await refusals()).toBe(2);
+      // Put back in part, then in full: the rise keeps one slice and makes another beside it.
+      reallocate(note, invoice, 4_000);
+      await syncTwice(note);
+      expect(await slicesOf(note)).toEqual(cut40);
       reallocate(note, invoice, 8_000);
       await syncTwice(note);
       expect(await slicesOf(note)).toEqual(full);

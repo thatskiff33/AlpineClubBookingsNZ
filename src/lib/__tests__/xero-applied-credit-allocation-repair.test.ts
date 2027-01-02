@@ -350,6 +350,20 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
       expect(db.xeroObjectLink.upsert).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: put back in part after a removal, then raised: the slice kept has its record, and the one the rise makes is recorded beside it", async () => {
+      // Removed, and $40 put back: one slice with a link of its own, and no record on the Payment any more.
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([{ ...slice(4000), id: "slice-1", memberCreditId: "lot-1" }]);
+      db.memberCreditNoteAllocation.create.mockResolvedValue({ id: "slice-2", createdAt });
+      db.xeroObjectLink.findMany.mockImplementation(async ({ where }) => (where.localId === "slice-1" ? [activeLink(4000)] : []));
+      free.lots = [
+        { memberCreditId: "lot-1", creditType: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 1000 },
+        { memberCreditId: "lot-2", creditType: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 3000 },
+      ];
+      await expect(sync(8000)).resolves.toBe(1);
+      expect(db.memberCreditNoteAllocation.update).toHaveBeenCalledExactlyOnceWith({ where: { id: "slice-1" }, data: { amountCents: 5000 } });
+      expect(db.xeroObjectLink.upsert.mock.calls.map(([args]) => [args.create.localId, args.create.metadata.rowTargetCents])).toEqual([["slice-1", 5000], ["slice-2", 3000]]);
+    });
+
     it("moved in Xero to another of the member's bookings: recorded on that booking's own new slices", async () => {
       madeForBooking("booking-2");
       links([anchor(8000, { invoiceId: "invoice-2" })]);
