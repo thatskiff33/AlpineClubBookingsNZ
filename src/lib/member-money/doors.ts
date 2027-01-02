@@ -29,7 +29,7 @@ export { CREDIT_ROW_SELECT, creditRowsInUseOrder, lotFacts as readCreditLots, pa
 export { deductionLotWhere as creditDeductionLotWhere } from "./internal/credit-posting";
 export { creditRowClass, type CensusRow as CreditRow, type CreditRowClass } from "./internal/credit-row-class";
 export type { CreditSkipReason, LotFact as CreditLot } from "./internal/credit-skip-rules";
-export { postedCreditCents as readJournalCreditCents } from "./internal/credit-caps";
+export { postedCreditCents as readJournalCreditCents, signedCredit } from "./internal/credit-caps";
 export {
   postMemberCreditDeduction,
   postMemberCreditMergeTransfer,

@@ -41,6 +41,7 @@ import {
   postMemberCreditRestore,
   postMemberCreditWriteDownReversal,
   readCreditLots,
+  signedCredit,
   type CreditDeductionLots,
   type CreditHistory,
   type CreditLot,
@@ -116,7 +117,7 @@ export async function startCreditReplay(tx: Tx, context: TrialContext, rows: rea
     if (event.eventKey === memberMoneyEventKeys.credit(lotId) || event.eventKey === memberMoneyEventKeys.creditRestore(lotId)) continue;
     const days = byLot.get(lotId) ?? new Map<number, number>();
     const at = event.effectiveAt.getTime();
-    byLot.set(lotId, days.set(at, (days.get(at) ?? 0) + (side === "CREDIT" ? amountCents : -amountCents)));
+    byLot.set(lotId, days.set(at, (days.get(at) ?? 0) + signedCredit({ side, amountCents })));
   }
   const liveMoves = new Map([...byLot].map(([lotId, days]) => [lotId, [...days].map(([at, cents]) => ({ at, cents })).sort((left, right) => left.at - right.at)]));
   return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), liveMoves, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
