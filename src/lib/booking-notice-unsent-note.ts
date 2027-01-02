@@ -1,7 +1,8 @@
 /**
  * #5433 PR 4: what the officers' "Booking email not sent" alert says, one
- * sentence per member notice the confirm-pending job owes, and (ALP-1376) one for
- * the notice that a booking was cancelled because the lodge was full. One definition for
+ * sentence per member notice the confirm-pending job owes, one for the notice
+ * that a booking was cancelled because the lodge was full (ALP-1376), and one
+ * for the notice that a booking was cancelled for its owner (#5433, IB). One definition for
  * the hand-built HTML, the sender's `{{unsentNote}}` and the registry's
  * preview, so they cannot drift. A leaf, so the registry can use it without
  * loading a template (template: `email-templates/admin-booking-notice-unsent.ts`).
@@ -19,7 +20,7 @@
  */
 
 /** Which member notice did not reach its owner. */
-export type BookingNoticeUnsent = "request-hold-cancelled" | "split-guest-cancelled" | "split-guest-payment-link" | "saved-card-unusable" | "lodge-full-cancelled" | "lodge-full-guests-cancelled";
+export type BookingNoticeUnsent = "request-hold-cancelled" | "split-guest-cancelled" | "split-guest-payment-link" | "saved-card-unusable" | "lodge-full-cancelled" | "lodge-full-guests-cancelled" | "cancelled-credit";
 
 const DID_NOT_REACH = "(it could not be sent in time, failed, bounced, or the owner has no address that can be emailed), and it will not be sent automatically.";
 
@@ -39,4 +40,6 @@ export const BOOKING_NOTICE_UNSENT_NOTE: Readonly<Record<BookingNoticeUnsent, st
     `This booking was cancelled automatically because the lodge was full when its payment arrived. ${LODGE_FULL_MONEY} The email telling the member did not reach them ${DID_NOT_REACH} Contact them so they know they no longer have a place.`,
   "lodge-full-guests-cancelled":
     `This booking for a member's guests was cancelled automatically because the lodge was full when its payment arrived. The member's own booking was not changed by it. ${LODGE_FULL_MONEY} The email telling the member did not reach them ${DID_NOT_REACH} Contact them so they know their guests no longer have a place.`,
+  "cancelled-credit":
+    `This booking was cancelled without its owner asking. The email telling them so, and of any account credit given back, did not reach them ${DID_NOT_REACH} Open the booking to see where its money stands, and contact them so they know they no longer have a place.`,
 };

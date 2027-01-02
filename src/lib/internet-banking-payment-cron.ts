@@ -18,10 +18,8 @@ import { paymentHasCaptureEvidence } from "@/lib/payment-capture-evidence";
 import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
 import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
-import {
-  sendAdminInternetBankingHoldStartedStayAlert,
-  sendBookingCancelledEmail,
-} from "@/lib/email";
+import { deliverCancelledCreditNotice, recordCancelledCreditNoticeOwed } from "@/lib/cancelled-credit-notice";
+import { sendAdminInternetBankingHoldStartedStayAlert } from "@/lib/email";
 import logger from "@/lib/logger";
 import {
   lockMemberCreditLedger,
@@ -52,6 +50,7 @@ import {
   alertExpiredHold,
   decideExpiredHold,
   drainOwedHoldAlerts,
+  recordReleasedUnreadableAlertOwed,
   selectHoldsToRead,
   takeHoldReadBudget,
   writeInternetBankingHoldAudit,
@@ -90,6 +89,8 @@ function releaseOneHold(
   journal: BookingJournalContext,
   /** #5604: the club's year-end month, likewise resolved once per run. */
   yearEndMonth: number,
+  /** #5433: released because its invoice could not be read in time, so the treasurer is owed an alert. */
+  atUnreadableBound: boolean,
 ) {
   return prisma.$transaction(
     async (tx) => {
@@ -349,10 +350,20 @@ function releaseOneHold(
       // rows, so a refusal here would wedge the hold — and the beds — permanently.
       await reconcileHostingReviewForSystemCancellation(fresh.bookingId, tx, yearEndMonth);
 
+      // #5433 (`INV-INT-004`): what this release owes, recorded with it, because
+      // no later run selects a released hold again. Two primary-key inserts at
+      // most, last, taking no advisory key.
+      if (atUnreadableBound) await recordReleasedUnreadableAlertOwed(tx, fresh.id);
+      const cancelledNotice = await recordCancelledCreditNoticeOwed(tx, {
+        bookingId: fresh.bookingId,
+        figures: { refundCents: 0, creditRestoredCents },
+      });
+
       return {
         type: "released" as const,
         payment: fresh,
         creditRestoredCents,
+        cancelledNotice,
         queueOperationId,
       };
     },
@@ -472,6 +483,7 @@ export async function releaseExpiredInternetBankingHolds(
         format,
         journal,
         (yearEndMonth ??= await refreshFinancialYearConfig()),
+        evidence !== null && decision.action === "release-at-bound",
       );
     } catch (err) {
       // One poisoned candidate must not starve the rest of the queue: its
@@ -508,12 +520,13 @@ export async function releaseExpiredInternetBankingHolds(
       continue;
     }
 
-    const { payment, creditRestoredCents } = transition;
+    const { payment, creditRestoredCents, cancelledNotice } = transition;
     result.released += 1;
     result.bookingIds.push(payment.bookingId);
     result.paymentIds.push(payment.id);
 
-    // #3643: released at the unreadable-invoice bound — the second alert.
+    // #3643: released at the unreadable-invoice bound — the second alert, owed
+    // since the release committed (#5433).
     if (evidence && decision.action === "release-at-bound") {
       await alertExpiredHold(candidate, evidence, "released-unreadable", format);
     }
@@ -565,28 +578,9 @@ export async function releaseExpiredInternetBankingHolds(
       );
     }
 
-    sendBookingCancelledEmail(
-      {
-        bookingId: payment.booking.id,
-        recipientMemberId: bookingOwner(payment.booking).memberId,
-      },
-      bookingOwner(payment.booking).member.email,
-      bookingOwner(payment.booking).member.firstName,
-      payment.booking.checkIn,
-      payment.booking.checkOut,
-      0,
-      format,
-      "credit",
-      creditRestoredCents,
-      payment.booking.lodgeId,
-      // #3792: a hold that expired is not the member's cancel: restored in full.
-      "in-full",
-    ).catch((err) =>
-      logger.error(
-        { err, bookingId: payment.bookingId, paymentId: payment.id },
-        "Failed to email member after expired Internet Banking hold release",
-      ),
-    );
+    // #5433: owed since the release committed, so a stop before here leaves it
+    // to the owed-notice sweep. Awaited, and never throws.
+    await deliverCancelledCreditNotice(payment.booking, cancelledNotice, format, PAYMENTS_CRON_JOB_NAMES.internetBankingHoldRelease);
 
     processWaitlistForDates({
       checkIn: payment.booking.checkIn,

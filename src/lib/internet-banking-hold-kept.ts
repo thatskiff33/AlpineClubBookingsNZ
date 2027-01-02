@@ -13,7 +13,7 @@
  * the clearing note, and its builder reads the invoice and creates nothing when
  * the invoice owes less than the note (`xero-clearing-allocations.ts`).
  */
-import { PaymentSource } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 import {
   ALERT_NOBODY_ELIGIBLE_RETRY_MS,
   ALERT_ONCE_EVER_WINDOW_MS,
@@ -22,6 +22,7 @@ import {
   noteOwedAlertAttempt,
   releaseAlertCooldown,
   settleOwedAlert,
+  writeAlertMarker,
 } from "@/lib/alert-cooldown";
 import { claimAlertCooldownFailOpen } from "@/lib/alert-cooldown-fail-open";
 import { markAlertOwedOrSpool } from "@/lib/admin-alert-spool";
@@ -106,9 +107,11 @@ export function selectHoldsToRead<T>(candidates: T[], now: Date, cap = HOLD_READ
 
 /**
  * Reasons whose subject no later run selects again: the hold was released, or
- * the booking was cancelled. An undelivered alert for one of these is marked
- * OWED and drained by a later run (`drainOwedHoldAlerts`), and is audited on
- * the first attempt regardless of delivery (#3643 delta D4). Every other reason
+ * the booking was cancelled. An undelivered alert for one of these is OWED and
+ * drained by a later run (`drainOwedHoldAlerts`), and is audited on the first
+ * attempt regardless of delivery (#3643 delta D4). The release's own alert is
+ * marked owed inside the release (`recordReleasedUnreadableAlertOwed`, #5433),
+ * the cancelled booking's after a send that did not reach anyone. Every other reason
  * belongs to a hold that stays a candidate, so its claim is given back (a send
  * that threw) or held a day (one that reached nobody), and a later run retries
  * through the ordinary path.
@@ -122,6 +125,39 @@ const OWED_ALERT_PREFIX = "internet-banking-hold-alert-owed:";
 
 function owedAlertKey(reason: InternetBankingHoldKeptReason, paymentId: string): string {
   return `${OWED_ALERT_PREFIX}${reason}:${paymentId}`;
+}
+
+/**
+ * #5433 (`INV-INT-004`): inside the transaction that releases a hold at the
+ * unreadable-invoice bound, record the treasurer's alert as owed, so a stop
+ * between the commit and the send cannot lose it. Stamped a whole retry back,
+ * so the very next run may send it; `alertExpiredHold` clears it once the alert
+ * went. One insert on a primary key that leaves a standing marker alone
+ * (`writeAlertMarker`), under the locks the release already holds.
+ */
+export async function recordReleasedUnreadableAlertOwed(tx: Pick<Prisma.TransactionClient, "alertCooldown">, paymentId: string): Promise<void> {
+  await writeAlertMarker({
+    key: owedAlertKey("released-unreadable", paymentId),
+    now: new Date(Date.now() - ALERT_NOBODY_ELIGIBLE_RETRY_MS),
+    store: tx,
+  });
+}
+
+/**
+ * #5433: what the send after the commit does to the marker the release wrote.
+ * Delivered, muted by the club's rules or with nobody to go to: cleared. Ran
+ * and reached nobody: due again in a day. Threw: left as it is, due on the next
+ * run. Never throws: a marker this cannot touch is sent again, which officers
+ * can receive twice, rather than never.
+ */
+async function settleReleasedUnreadableAlert(hold: ExpiredHoldView, sendOutcome: HoldAlertSendOutcome): Promise<void> {
+  if (sendOutcome === "send-threw") return;
+  const key = owedAlertKey("released-unreadable", hold.id);
+  try {
+    await (sendOutcome === "undelivered" ? noteOwedAlertAttempt({ key }) : settleOwedAlert({ key }));
+  } catch (err) {
+    logger.error({ err, bookingId: hold.bookingId, paymentId: hold.id }, "Failed to clear or defer a released hold alert's owed marker; the next run may send it again");
+  }
 }
 
 /**
@@ -187,8 +223,9 @@ function readOwner(hold: ExpiredHoldView): { memberName: string; memberId: strin
  *    is held for a day (`ALERT_NOBODY_ELIGIBLE_RETRY_MS`, #3635 F1). The
  *    audit entry is written once the alert settles.
  *  - A released hold or a cancelled booking (`AFTER_COMMIT_REASONS`): audited
- *    on the first attempt whatever happened, and an undelivered send is marked
- *    owed for the next run to deliver.
+ *    on the first attempt whatever happened, and an undelivered send is owed
+ *    for a later run to deliver. The released hold's has been owed since the
+ *    release committed (#5433), so a stop before this send is recovered too.
  * A `part-paid` hold the app cannot credit — an organisation's, or a payment
  * Xero could not size — is worded `part-paid-manual` (#3643 delta D5).
  *
@@ -244,7 +281,9 @@ export async function alertExpiredHold(
     sendOutcome === "send-threw" ? "undelivered" : sendOutcome;
   const afterCommit = AFTER_COMMIT_REASONS.has(reason);
 
-  if (outcome === "undelivered") {
+  if (reason === "released-unreadable") {
+    await settleReleasedUnreadableAlert(hold, sendOutcome);
+  } else if (outcome === "undelivered") {
     if (!afterCommit) {
       // #3635 (F1): a send that threw is given back for the next run; one that
       // ran and reached nobody (every address suppressed, a non-production

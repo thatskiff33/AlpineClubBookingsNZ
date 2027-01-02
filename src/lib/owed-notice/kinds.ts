@@ -34,6 +34,8 @@ export const OWED_NOTICE_KINDS = [
   "free-hold-full-officers",
   // ALP-1447: a lodge cannot offer a waiting member a place, and why.
   "waitlist-offer-blocked",
+  // #5433 (IB): a booking cancelled because its Internet Banking hold ran out.
+  "cancelled-credit-member",
 ] as const;
 
 export type OwedNoticeKind = (typeof OWED_NOTICE_KINDS)[number];

@@ -603,7 +603,9 @@ async function handlePaymentIntentFailed(
       include: { member: true, organisation: { select: { name: true, email: true } } },
     });
     if (booking) {
-      sendAdminPaymentFailureAlert({
+      // #5433: awaited, so a stop before it is sent leaves the event's lease
+      // open and Stripe's redelivery runs this handler, and this alert, again.
+      await sendAdminPaymentFailureAlert({
         memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
@@ -1066,7 +1068,8 @@ async function handleChargeRefunded(charge: Stripe.Charge, format: ClubFormat) {
       if (!routed && !(error instanceof RecordedCardRefundNoteEnqueueError)) throw error;
       const xeroErr = error instanceof RecordedCardRefundNoteEnqueueError ? error.cause : error;
       logger.error({ err: xeroErr, paymentId: refundSync.paymentId }, "Failed to queue Xero credit note for payment");
-      notifyXeroSyncError({
+      // #5433: awaited, so the event is answered only once the alert has been tried.
+      await notifyXeroSyncError({
         errorType: "CREDIT_NOTE_CREATION",
         operation: `Queue refund credit note for payment ${refundSync.paymentId}`,
         errorMessage: xeroErr instanceof Error ? xeroErr.message : String(xeroErr),

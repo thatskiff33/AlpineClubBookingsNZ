@@ -74,7 +74,7 @@ import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import { sendEmail, type EmailSendOutcome } from "./core";
 import { BOOKING_CONFIRMED_TEMPLATE_NAME } from "./booking-confirmed-template";
-import { SAVED_CARD_CHARGE_FAILED_TEMPLATE, SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE } from "./owed-notice-templates";
+import { BOOKING_CANCELLED_TEMPLATE, SAVED_CARD_CHARGE_FAILED_TEMPLATE, SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE } from "./owed-notice-templates";
 import {
   bookingOwnerEmailContext,
   type BookingOwnerEmailSource,
@@ -855,8 +855,9 @@ export async function sendBookingGuestsCancelledEmail(
 }
 
 export async function sendBookingCancelledEmail(
-  // Booking this message belongs to (#2258); see sendBookingConfirmedEmail.
-  bookingContext: BookingOwnerEmailSource,
+  // Booking this message belongs to (#2258), and the key only an owed notice
+  // adds (#5433, `cancelled-credit-notice.ts`); see sendBookingConfirmedEmail.
+  bookingContext: BookingOwnerEmailSource & { idempotencyKey?: string },
   email: string,
   firstName: string,
   checkIn: Date,
@@ -883,7 +884,7 @@ export async function sendBookingCancelledEmail(
     bookingId: bookingContext.bookingId,
     recipientMemberId: bookingContext.recipientMemberId,
     deliveryAddress: email,
-    templateName: "booking-cancelled",
+    templateName: BOOKING_CANCELLED_TEMPLATE,
   });
   await sendEmail({
     to: email,
@@ -903,7 +904,7 @@ export async function sendBookingCancelledEmail(
       heldForCheckCents,
     )),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
-    templateName: "booking-cancelled",
+    templateName: BOOKING_CANCELLED_TEMPLATE,
     templateData: {
       firstName,
       checkIn: emailCalendarDay(checkIn),
@@ -925,6 +926,7 @@ export async function sendBookingCancelledEmail(
     },
     attachments: calendar.attachments,
     lodgeId,
+    idempotencyKey: bookingContext.idempotencyKey,
   });
 }
 

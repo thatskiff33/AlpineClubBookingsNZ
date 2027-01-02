@@ -221,18 +221,21 @@ export async function markAlertOwed({
  * writer holds: an `upsert` with an empty `update` reads first and writes
  * after, so a delete landing in between throws P2025 and rolls the caller back.
  * (`markAlertOwed` catches the unique violation instead, which inside a
- * transaction would already have aborted it.)
+ * transaction would already have aborted it.) `replayAlert` stores what to send
+ * again, as it does there (#5433).
  */
 export async function writeAlertMarker({
   key,
   now = new Date(),
+  replayAlert,
   store,
 }: {
   key: string;
   now?: Date;
+  replayAlert?: Prisma.InputJsonValue;
   store: Pick<Prisma.TransactionClient, "alertCooldown">;
 }): Promise<void> {
-  await store.alertCooldown.createMany({ data: [{ key, lastAlertedAt: now }], skipDuplicates: true });
+  await store.alertCooldown.createMany({ data: [{ key, lastAlertedAt: now, ...(replayAlert === undefined ? {} : { replayAlert }) }], skipDuplicates: true });
 }
 
 /**
