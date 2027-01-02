@@ -277,6 +277,7 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
   const paymentWire = (p: Snapshot["payments"][number]) => ({
     PaymentID: p.paymentID, Amount: p.amountCents / 100, Status: p.status,
     ...(p.reference === undefined ? {} : { Reference: p.reference }),
+    ...(p.date === undefined ? {} : { Date: p.date }),
     ...(p.invoiceID !== undefined
       ? { PaymentType: "ACCRECPAYMENT", Invoice: { InvoiceID: p.invoiceID } }
       : { PaymentType: "ARCREDITPAYMENT", CreditNote: { CreditNoteID: p.creditNoteID } }),

@@ -249,6 +249,8 @@ files=(
   src/lib/__tests__/unpaid-free-stay.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
+  # #4521 (ALP-1421): old subscription bills and joining fees copied in by the trial run equal the same history lived through the doors, and nothing is saved.
+  src/lib/__tests__/member-money-back-post-subscriptions.realdb.test.ts
 )
 
 listed=${#files[@]}

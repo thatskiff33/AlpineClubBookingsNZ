@@ -191,6 +191,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the trial run's pure report: outcomes, totals and wording (no read, no write)",
     importOnly: false,
   },
+  // #4521 (M9 part 4a): old joining fees in the trial run, and the list's wording.
+  "src/lib/member-money-back-post-joining-fees.ts": {
+    reason: "the trial run's old joining fee: which fees the journal lacks, its deferred checks, the census of one subject and what it comes to, through the boundary; R19 and R07 post through joining-fee-charge.ts and joining-fee-invoice.ts",
+    importOnly: false,
+  },
+  "src/lib/member-money-back-post-subscriptions-report.ts": {
+    reason: "the pure list of old subscription bills and joining fees: it names the subscription census's note kinds (a type import; no read, no write)",
+    importOnly: false,
+  },
   // #4521 (M9 part 3): a member's account credit. Its rows are posted by `-credit-rows.ts` below.
   "src/lib/member-money-back-post-credit.ts": {
     reason: "the trial run's members: their lots, what the journal holds of their credit, and the balance census under their keys (read-only; no write)",
@@ -268,6 +277,8 @@ const DOORS: Record<string, string> = {
   "src/lib/member-money-back-post-credit-rows.ts": "R09 to R11 and R22 of a member's old account credit, in the trial run that never saves",
   "src/lib/member-money-back-post-group.ts": "R15 of a paid group, in the trial run that never saves",
   "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
+  // #4521 (M9 part 4a): a family's season of old subscription bills through the live doors, always rolled back.
+  "src/lib/member-money-back-post-subscriptions.ts": "R18, R20 and a close for an old subscription bill, and the voided bill a newer one replaced, in the trial run that never saves; its R07, R08 and cover go through subscription-xero-receipts.ts, subscription-journal-postings.ts and subscription-void-cover-settle.ts",
   // #4628 (M3c): through `postPendingBookingJournal`, from the lines the confirmation would post.
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",
   // #4525 (M13): an export manifest, not a journal row, through the same door.

@@ -101,3 +101,11 @@ c6a9e260f79790ea73eb36129b6bf935ab208ec7:src/lib/__tests__/booking-cash-evidence
 
 # ALP-1430 (#6283): a fake inbound event label, now built in the test.
 434f54e06ccf1e6d34bd4fe4fe662fc118d515be:src/lib/__tests__/xero-minted-credit-note-sync.realdb.test.ts:generic-api-key:393
+
+# ALP-1421 (PR #6284): made-up passwords inside made-up database addresses in three
+# unit tests, there to prove a printed address never shows one. Not credentials; the
+# tests now build them rather than quoting them.
+40a57e55defb47b5af6c336146a694c72284ce3e:src/lib/__tests__/member-money-back-post-command.test.ts:acb-connection-string-password:21
+40a57e55defb47b5af6c336146a694c72284ce3e:src/lib/__tests__/old-membership-invoice-command.test.ts:acb-connection-string-password:20
+40a57e55defb47b5af6c336146a694c72284ce3e:src/lib/__tests__/site-settings-database.test.ts:acb-connection-string-password:15
+40a57e55defb47b5af6c336146a694c72284ce3e:src/lib/__tests__/site-settings-database.test.ts:acb-connection-string-password:16

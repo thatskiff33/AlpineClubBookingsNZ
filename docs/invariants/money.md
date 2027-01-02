@@ -1528,8 +1528,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
 - **A voided bill is not paid by an invoice credited in full**, listed or
   not. Beside one, an invoice known only by fee code replaces it only if the
   bill was known no better (`findSeasonInvoice`).
-- **Older charges post nothing.** A charge from before M7 is back-posted by M9
-  (#4521); no later event invents or catches it up.
+- **Older charges post nothing.** M9 (#4521) copies a charge from before M7 in,
+  oldest first (`postSeasonHistory`); no later event invents it.
 
 A club whose journal is paused for its currency posts none of this, and billing
 goes on.

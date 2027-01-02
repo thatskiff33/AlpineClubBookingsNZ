@@ -1120,7 +1120,8 @@ as an automatic downgrade and lose intervening events.
 M9 parts 2 and 3 delivered step B's dry run for bookings (2a), paid groups (2b) and account credit (3):
 `pnpm run member-money:back-post`, in
 [`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
-It always rolls back. Subscriptions and the run that saves are later parts.
+It always rolls back. Part 4a adds old subscription bills and joining fees
+(below). Bills held only in Xero and the run that saves are other parts.
 
 Each booking is one transaction, in this order:
 
@@ -1243,6 +1244,57 @@ that names no credit, where two could have paid it, is listed. Before #1641 a
 card booking with credit on it was charged its full price by card too (the
 owner's open question Q3 on #4521): that booking stays left out, with its credit,
 under the old ledger's own reason, and the run never answers it.
+
+#### Old subscription bills and joining fees
+
+M9 part 4a adds the bills the app made before M7, and the joining fees invoiced
+before it, to the same trial run
+([`MAINTENANCE.md`](../MAINTENANCE.md#old-subscription-bills-and-joining-fees-in-the-trial-run-4521-part-4)).
+A bill of this kind has its `MembershipSubscriptionCharge` row, so R18 posts
+from the frozen row as it does live. What was paid on its invoice is held only
+in Xero (owner decision, 1 Jan 2027: read it from Xero). The read is a separate
+command for the live site (`old-membership-invoice-read.ts`), because a copy
+must never renew the live site's Xero sign-in. It writes a private file, and the
+trial reads only that file. The file also holds the month the club's financial
+year ends, because the cover rule needs it and looking it up can ask Xero.
+
+One family's season is one transaction: every bill joined by a season row both
+covered, or by an age-group change. The order, each entry on its own record's
+day:
+
+1. Each bill's R18, oldest first, with the voided bills it replaces taken out.
+   Where the newer bill was posted live, it found nothing to take out then, so
+   that step is run for it now (`withdrawReplacedVoidedCharges`). Without it a
+   $115.00 bill voided and billed again at $92.00 would be owed at $207.00.
+2. R07 for the payments on each invoice, by the body a live read runs. One dated
+   after the bill was marked paid by hand waits until after step 3, so it is held.
+3. A close as already paid. Then, in the order of their own days, R08 for a
+   payment marked by hand, on the day the last of the family was marked, and R20 for what a cancellation or an age-group change
+   let off.
+4. The cover rule of `INV-MONEY-062`, for every season, from the invoices as
+   read. It is today's answer, so it is dated today.
+5. The deferred checks, then the subscription census of exactly those bills
+   with nothing excused for its age. One fault leaves the whole season out.
+
+A bill is posted only from an invoice the file proves: read, with payments that
+add up to the amount paid, in the club's currency, for the bill's own amount,
+each payment dated, credited by exactly what the app recorded letting off, and
+no older than what this database has recorded of it since (a payment or a void).
+Anything else is listed (`AMOUNT_NOT_HELD`, `INVOICE_AMOUNT_DIFFERS`,
+`CREDITED_IN_XERO`, `PAYMENT_DAY_UNKNOWN`, `LET_OFF_DAY_UNKNOWN`,
+`SETTLED_DAY_UNKNOWN`). A joining fee
+is R19 at the amount its invoice link recorded, on the day the invoice was
+sent, then its invoice's payments or void; a link with no amount is listed
+(`NO_STORED_AMOUNT`), and so are one invoice linked to two members
+(`INVOICE_LINKED_TWICE`), a link a merge or a deletion turned off that no fee
+names (`LINK_TURNED_OFF`), and a live link the member's own fee does not name
+(`NO_FEE_NAMES_IT`). An old exemption carries no money and is not posted.
+
+Left for part 4b (Sekreton ALP-1495): a season row on a Xero invoice no
+bill in the app names, even where the row has since moved to another bill, been
+cleared or been deleted, or marked paid by hand with no bill. The trial counts them
+(`WAITS_FOR_4B`). It asks every season and joining fee link, on or off, so each
+invoice is posted, listed, or already recorded as voided or as something else. The run that saves (part 5) must read Xero afresh first.
 
 ## 9. Bug-scenario acceptance matrix
 

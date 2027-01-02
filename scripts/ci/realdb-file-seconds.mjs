@@ -191,6 +191,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/member-money-back-post-credit-runs.realdb.test.ts": 70,
   "src/lib/__tests__/member-money-back-post-credit.realdb.test.ts": 30,
   "src/lib/__tests__/member-money-back-post-group.realdb.test.ts": 80,
+  "src/lib/__tests__/member-money-back-post-subscriptions.realdb.test.ts": 20,
   "src/lib/__tests__/member-money-back-post.realdb.test.ts": 57,
   "src/lib/__tests__/member-money-card-shortfall-late-refund.realdb.test.ts": 4,
   "src/lib/__tests__/member-money-credit-restore.realdb.test.ts": 1,
