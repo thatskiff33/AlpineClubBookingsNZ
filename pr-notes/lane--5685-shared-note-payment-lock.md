@@ -1,9 +1,6 @@
 ## Plan Deviation
 
-Two, both inside the approved scope:
-
-- **One transaction for a whole reading, not one for each allocation.** On `main` each link has its own transaction, and the plan did not say to change that. Now that the edit's own payment is decided inside it, that would publish a wrong figure in between: a note moved from one invoice to another would read twice its amount on the booking it was raised for until the old link went off. So a live reading's additions and removals for an edit's note go in one transaction. The MOVED race fails without it. A note no edit raised still writes each link alone and takes no Payment row.
-- **The kept-settle fixture gained one option**, so that the other booking's payment id can sort after this one's as well as before it.
+None
 
 ## Concurrency And Lock Impact
 
