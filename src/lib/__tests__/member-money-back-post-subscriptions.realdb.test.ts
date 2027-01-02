@@ -116,7 +116,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
   async function bill(recipient: Member, cents: number[], madeOn: string, options: { covered?: Member[]; invoiced?: boolean; over?: Partial<Prisma.MembershipSubscriptionChargeUncheckedCreateInput> } = {}): Promise<Bill> {
     const total = cents.reduce((sum, one) => sum + one, 0);
     const invoiceId = options.invoiced === false ? null : fake.createInvoice(randomUUID(), recipient.contact, total, `MEMSUB-${randomUUID().slice(0, 6)}`).invoiceID;
-    const made = await fixture.charge(recipient.id, cents, { createdAt: day(madeOn), xeroInvoiceId: invoiceId, status: invoiceId ? "INVOICED" : "QUEUED", ...options.over }, (options.covered ?? [recipient]).map((one) => one.id));
+    const made = await fixture.charge(recipient.id, cents, { createdAt: day(madeOn), xeroInvoiceId: invoiceId, status: invoiceId ? "EMAILED" : "QUEUED", ...options.over }, (options.covered ?? [recipient]).map((one) => one.id));
     return { ...made, id: made.facts.chargeId, invoiceId };
   }
   const voidBill = async (one: Bill) => {
@@ -411,7 +411,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
         const season = await bill(sam, [11_500], "2026-04-10");
         const credit = fake.createCreditNote(randomUUID(), sam.contact, 3_000);
         fake.allocate(randomUUID(), credit.creditNoteID, season.invoiceId!, 3_000);
-        const adjustment = (one: Partial<Prisma.MemberSubscriptionAgeUpAdjustmentUncheckedCreateInput> & { id: string; memberSubscriptionId: string; memberId: string; kind: "CREDIT" | "CHARGE" }) => db.memberSubscriptionAgeUpAdjustment.create({ data: {
+        const adjustment = (one: Partial<Prisma.MemberSubscriptionAgeUpAdjustmentUncheckedCreateInput> & { id: string; memberSubscriptionId: string; memberId: string; kind: "CREDIT" | "TOP_UP" }) => db.memberSubscriptionAgeUpAdjustment.create({ data: {
           seasonYear: 2026, ageUpDate: day("2026-06-01"), fromAgeTier: "YOUTH", toAgeTier: "ADULT", coveredMonths: 6, fromAnnualCents: 11_500, toAnnualCents: 8_500, amountCents: 3_000, description: "Age-group change", seasonChargeId: season.id, ...one } });
         const creditId = `${PREFIX}a-${randomUUID().slice(0, 8)}`;
         await adjustment({ id: creditId, memberSubscriptionId: season.subscriptionIds[0]!, memberId: sam.id, kind: "CREDIT", status: "CREDITED_ON_INVOICE", creditInvoiceId: season.invoiceId, creditInvoiceAmountCents: 3_000, xeroCreditNoteId: credit.creditNoteID });
@@ -421,7 +421,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
         const kimRow = await db.memberSubscription.create({ data: { memberId: kim.id, seasonYear: 2026, status: "UNPAID" } });
         const topUp = await bill(kim, [2_000], "2026-06-04", { covered: [] });
         pay(topUp, 2_000, "2026-06-09");
-        await adjustment({ id: `${PREFIX}a-${randomUUID().slice(0, 8)}`, memberSubscriptionId: kimRow.id, memberId: kim.id, kind: "CHARGE", status: "CHARGED", chargeId: topUp.id });
+        await adjustment({ id: `${PREFIX}a-${randomUUID().slice(0, 8)}`, memberSubscriptionId: kimRow.id, memberId: kim.id, kind: "TOP_UP", status: "PENDING", chargeId: topUp.id });
         return { members: [sam, kim], bills: [season, topUp], creditId };
       }, async ({ bills: [season, topUp], creditId }) => {
         await r18(season!);

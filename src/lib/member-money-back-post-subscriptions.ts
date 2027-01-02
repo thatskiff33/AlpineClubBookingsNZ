@@ -19,10 +19,14 @@ import "server-only";
  *                 twice
  *   2. payments   from the invoices read on the live site (`--read-xero`), by the
  *                 body a live read runs (`recordInvoicePaymentsIn`, R07)
- *   3. the rest   in the order of their own days: a close as already paid (the
- *                 day its members were released), a payment marked by hand (R08,
- *                 the day it was marked), and what a cancellation or an age-group
- *                 change let off (R20, the day its credit was recorded)
+ *   3. the rest   a close as already paid (the day its members were released),
+ *                 first: a mark made before it is then recorded as the cash the
+ *                 close left held, which comes to the same as the mark then the
+ *                 close. Then, in the order of their own days, a payment marked
+ *                 by hand (R08, the day it was marked) and what a cancellation or
+ *                 an age-group change let off (R20, the day its credit was
+ *                 recorded): a mark pays all that is still owed, so which came
+ *                 first decides what it paid
  *   4. cover      a voided bill another invoice covers is cleared, and one no
  *                 longer covered comes back, by the live rule
  *                 (`settleVoidedChargeFromReadIn`), for every season, past and
@@ -148,7 +152,7 @@ class LeftOut extends Error {
 /** The bills changed between the run's read of them and their locks: the transaction is given up, and the run tries once more. */
 class BillsMoved extends Error {}
 
-/** Something that happened to a bill after it was made, on its own day. Payments are not among them: an invoice's are recorded together. */
+/** Something that happened to a bill after it was made, on its own day; `order` 0 is a close. Payments are not among them: an invoice's are recorded together. */
 type Later = { at: Date; order: number; post: (tx: Tx, context: SeasonContext) => Promise<unknown> };
 
 /** What a cancellation credited on these season rows' invoices, once for each leaver: the first record of it, as the live sender reads it. */
@@ -254,7 +258,7 @@ export async function postSeasonHistory(tx: Tx, expected: readonly string[], con
     // 2. Payments on each old bill's invoice, from the file.
     for (const { bill, invoice } of payments) await recordInvoicePaymentsIn(tx, context.journal, bill.id, { tenantId: context.invoices!.tenantId, invoice });
     // 3. What happened since, in the order of its own days.
-    for (const event of later.sort((one, other) => one.at.getTime() - other.at.getTime() || one.order - other.order)) await event.post(tx, context);
+    for (const event of later.sort((one, other) => Number(one.order > 0) - Number(other.order > 0) || one.at.getTime() - other.at.getTime() || one.order - other.order)) await event.post(tx, context);
     // 4. A voided bill another invoice covers, or no longer does. With no file nothing is known, and nothing changes.
     if (context.cover) for (const bill of bills.filter((one) => one.status === "VOIDED")) await settleVoidedChargeFromReadIn(tx, context.journal, bill.id, context.cover);
   } catch (error) {
