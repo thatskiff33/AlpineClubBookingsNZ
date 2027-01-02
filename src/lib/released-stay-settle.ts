@@ -60,6 +60,7 @@ export async function settleReleasedStay(
     journal,
     guestsForPricing: stay.guests,
     skipBookingLifecycleRules: false,
+    booksUnpaidStay: true,
   });
   if (lifecycle.zeroDollarAutoPaid) {
     if (beds) await refuseWithoutBeds(tx, { ...current, status: releasedTo }, beds);
@@ -81,6 +82,11 @@ export async function settleReleasedStay(
 export function isInvoicedOrPaid(payment: WaitlistApprovalBooking["payment"]): boolean {
   return Boolean(payment) &&
     (payment!.source === "INTERNET_BANKING" || payment!.xeroInvoiceId !== null || hasCapturedPayment(payment));
+}
+
+/** Whether a $0 stay is not the approval's or the hold job's to book: a booking request's own, or `isInvoicedOrPaid`. */
+export function settledElsewhere(current: Pick<WaitlistApprovalBooking, "payment" | "originBookingRequest" | "heldForBookingRequest">): boolean {
+  return isInvoicedOrPaid(current.payment) || Boolean(current.originBookingRequest) || Boolean(current.heldForBookingRequest);
 }
 
 /** Booking a stay claims its beds, so refuse when they have gone: the rule of every confirm, on the status it was released to. */

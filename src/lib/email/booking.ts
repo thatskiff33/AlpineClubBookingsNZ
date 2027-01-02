@@ -1498,8 +1498,8 @@ export async function sendBookingModifiedEmail(params: {
    * OPTIONAL, unlike the required flags here, and the difference is not an
    * oversight. This one has exactly ONE caller that can ever have a value - the batch
    * modify service - because it is the only edit door whose request schema
-   * accepts `promoCode`/`removePromoCode` at all. The guest-add, guest-remove
-   * and date-change senders have no promo input to drop, so asking them the
+   * accepts `promoCode`/`removePromoCode` at all. The guest-remove and
+   * date-change senders have no promo input to drop, so asking them the
    * question would be asking them to answer `null` by hand.
    */
   promoChangeNotAppliedNote?: string | null;

@@ -114,8 +114,8 @@ function modificationChangedBookingDates(modification: BookingModificationRecord
  * Read from `newData.addedGuests`, which BOTH writers of a guest-adding
  * modification compose: the batch edit
  * (`booking-batch-modification-service.ts`, on the parked branch as well as the
- * priced one) and the standalone add route (`/api/bookings/[id]/guests`,
- * `modificationType: "GUEST_ADD"`). `modificationType` alone cannot answer it -
+ * priced one) and the guest-add route #5959 removed, whose rows remain
+ * (`modificationType: "GUEST_ADD"`). `modificationType` alone cannot answer it -
  * a batch edit that adds a guest is typed `BATCH_MODIFY` - so the array is the
  * signal and the type is not.
  *

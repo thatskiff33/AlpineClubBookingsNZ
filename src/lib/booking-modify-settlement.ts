@@ -465,6 +465,12 @@ export type LifecycleTransitionResult = {
   newNonMemberHoldUntil: Date | null;
   newStatus: BookingStatus;
   zeroDollarAutoPaid: boolean;
+  /**
+   * ALP-1442 (`INV-MOD-065`): the booking waits for a payment and owes nothing. It is left
+   * waiting here, and the door books it as its last step (`settleFreeHoldAfterEdit`),
+   * which asks for its beds first. False when this call booked it.
+   */
+  owesNothing: boolean;
   supersededPrimaryPaymentIntents: SupersededPrimaryPaymentIntent[];
   // F20 (#1887): account credit still applied to the booking after the reprice,
   // and any over-consumed slice refunded to the member on this modification.
@@ -504,6 +510,7 @@ export async function applyLifecycleTransitions(
     guestsForPricing,
     skipBookingLifecycleRules,
     reviewUpdate,
+    booksUnpaidStay = false,
   }: {
     booking: LoadedBookingForLifecycle;
     bookingId: string;
@@ -521,6 +528,8 @@ export async function applyLifecycleTransitions(
     guestsForPricing: Array<{ isMember: boolean }>;
     skipBookingLifecycleRules: boolean;
     reviewUpdate?: GuestPlan["reviewUpdate"];
+    /** Only the one settle step (`settleReleasedStay`) books a `PAYMENT_PENDING` stay; an edit door never does. */
+    booksUnpaidStay?: boolean;
   },
 ): Promise<LifecycleTransitionResult> {
   const hasNonMembers = !guestsForPricing.every((g) => g.isMember);
@@ -602,9 +611,12 @@ export async function applyLifecycleTransitions(
     appliedCreditCents,
   });
 
+  const nothingLeftToPay = !skipBookingLifecycleRules && !reviewOpen && effectivePriceCents === 0;
+  const unpaidStayOwesNothing = nothingLeftToPay && newStatus === BookingStatus.PAYMENT_PENDING;
+  // An unpaid whole-lodge approval is CONFIRMED, so it has its beds already and is settled here.
   if (
-    !skipBookingLifecycleRules && !reviewOpen && effectivePriceCents === 0 &&
-    (newStatus === BookingStatus.PAYMENT_PENDING || (newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking)))
+    (unpaidStayOwesNothing && booksUnpaidStay) ||
+    (nothingLeftToPay && newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking))
   ) {
     newStatus = BookingStatus.PAID;
     zeroDollarAutoPaid = true;
@@ -676,6 +688,7 @@ export async function applyLifecycleTransitions(
     newNonMemberHoldUntil,
     newStatus,
     zeroDollarAutoPaid,
+    owesNothing: unpaidStayOwesNothing && !zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents,
     appliedCreditCents,
     refundedExcessCreditCents,

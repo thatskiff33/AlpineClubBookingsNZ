@@ -277,13 +277,8 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
       "Confirming a draft moves money and claims capacity in one transaction, so the global tier excludes cancel and settlement while the lodge tier serialises the bed claim.",
     invariant: "INV-LOCK-002",
   },
-  {
-    site: "POST /api/bookings/[id]/guests#1",
-    tier: "GLOBAL",
-    reason:
-      "Adding guests reprices the booking and claims further beds, so it belongs in both cohorts; the subscription-lockout read is deliberately hoisted out so no provider call runs under the locks.",
-    invariant: "INV-LOCK-002",
-  },
+  // #5959 removed the guest-add route, so its one global site is gone; guests
+  // are added by `modifyBookingBatch`, registered below.
   {
     site: "POST /api/bookings/[id]/waitlist-confirm#1",
     tier: "GLOBAL",

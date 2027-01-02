@@ -3,6 +3,7 @@ import { GROUP_ORGANISER_HAND_BACK_WHERE, isGroupOrganiserHandBackTask, readGrou
 import { isJournalHandBackTask, isOrganiserExtraRacedHandBackTask, ORGANISER_EXTRA_RACED_HAND_BACK_WHERE, postsHandBackDebt } from "../../manual-refund-task-hand-back-population";
 import { isLateCaptureAwaitingDecisionTask, openHandBackOwedCents, openTaskOwedCents } from "../../manual-refund-task-settlement-rules";
 import { isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
+import { handBacksKeptAfterVoid } from "../../refund-request-hand-backs";
 import { exactContains, exactPrefix } from "../../prisma-exact-prefix";
 import { eventKeyPrefixOf, GROUP_HAND_BACK_SHARE_SEPARATOR, groupHandBackShareId, memberMoneyEventKeys, taskOfGroupHandBackShareId, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip, refundPayableOpenCents } from "./refund-family";
@@ -32,6 +33,11 @@ import type { HandBackCensusClass } from "./refund-census";
  *   its amount, on the organiser's booking. Its completion then posts no R14, as nobody can say whose money went back.
  * - `KEEP_WITHOUT_EVENT`: a late capture's approval task kept (DISMISSED, `INV-PAY-110`) on or after the era
  *   whose capture holds money but has no live `kept-capture:<intent>`.
+ * - `UNDONE_HAND_BACK_STILL_POSTED` (#4391): a refund request's hand-back with a live R14, whose Xero note was voided,
+ *   its refund taken back out of the payment's records, and its question answered "the club keeps it"
+ *   (`handBacksKeptAfterVoid`). The payment says the money stayed and the journal says it left the bank: nothing posts
+ *   the reversal until M10. While the question is open the journal rightly keeps the cash an officer recorded (design
+ *   section 10, D2), so it is not listed; answered "it has gone", the two agree again.
  *
  * M6b (`INV-MONEY-058`): a group organiser's hand-back owes each joiner's share on the JOINER's booking, so each share
  * is read here as a task of its own (`groupShareTasks`), by `<task>:<booking>`, and judged by the classes above. Shares
@@ -84,6 +90,8 @@ export interface BookingHandBackJournal {
   payments: ReadonlyMap<string, { applied: boolean }>;
   /** Each late capture approval task's capture that holds money, by intent: whether its keep is live. */
   keeps: ReadonlyMap<string, boolean>;
+  /** #4391: each task whose refund was undone by a void and then kept by the club (`handBacksKeptAfterVoid`). */
+  keptAfterVoid: ReadonlySet<string>;
   /** The booking's open refund payable: every refund debt's refund-payable lines, credits less debits. */
   openRefundPayableCents: number;
   /** #5668: whether any one refund debt's own lines on this booking do not net 0. The total above can be 0 while two of them cancel out. */
@@ -271,7 +279,7 @@ export async function readBookingHandBackJournal(db: Db, bookingIds: readonly st
       keeps.set(intent, Boolean((await liveEvent(db, memberMoneyEventKeys.keptCapture(intent)))?.journal));
     }
     const card = cards.get(bookingId);
-    result.set(bookingId, { handBackSince, m6bSince, tasks: judged, debts, payments, keeps, openRefundPayableCents, hasUnsettledRefundDebt,
+    result.set(bookingId, { handBackSince, m6bSince, tasks: judged, debts, payments, keeps, keptAfterVoid: handBacksKeptAfterVoid(own), openRefundPayableCents, hasUnsettledRefundDebt,
       journalCardRefundKeys: card?.keys ?? new Set(), captureReturnDebts, captureReturnsWithRow: card?.captureReturns ?? new Set() });
   }
   return result;
@@ -301,7 +309,7 @@ export function heldCaptureReturnOwedCents(facts: BookingHandBackJournal): numbe
   return openTaskOwedCents(held).lateCaptureCents;
 }
 
-/** The six classes for one booking. Pure: the facts read above in, findings out, in task order. */
+/** The hand-back classes for one booking. Pure: the facts read above in, findings out, in task order. */
 export function classifyHandBacks(bookingId: string, facts: BookingHandBackJournal): HandBackCensusFinding[] {
   const findings: HandBackCensusFinding[] = [];
   const add = (kind: HandBackCensusClass, identity: string, cents: number, detail: string) => findings.push({ bookingId, identity, kind, cents, detail });
@@ -332,6 +340,9 @@ export function classifyHandBacks(bookingId: string, facts: BookingHandBackJourn
     }
     if (paid && !paid.applied && (open !== undefined || inEra(task.createdAt))) {
       add("UNAPPLIED_HAND_BACK", task.id, amount, "its hand-back payment (R14) paid no refund debt, though the task's debt is the journal's");
+    }
+    if (paid && facts.keptAfterVoid.has(task.id)) {
+      add("UNDONE_HAND_BACK_STILL_POSTED", task.id, amount, "its Xero note was voided and the club kept the money, but its hand-back payment (R14) is still live in the journal");
     }
   }
   for (const [taskId, open] of facts.debts) {

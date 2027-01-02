@@ -495,8 +495,8 @@ export class OwnDependantIdentityRefusedError extends Error {
  * `memberPathMemberIds` is the set that RESOLVED when the call follows the
  * member lookup (the approval only), or {@link claimedMemberPathIds} when it
  * precedes one that refuses every unresolved id: the create route, both
- * exception-request doors, `modify-quote`, `modify` and the add-guest route
- * (#3451, #3770) — see there.
+ * exception-request doors, `modify-quote` and `modify` (#3451, #3770) — see
+ * there.
  *
  * The dependant read is skipped entirely for a party that is all member-linked
  * and carries no declaration — the common family booking — so the ordinary path

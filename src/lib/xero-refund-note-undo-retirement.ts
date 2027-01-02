@@ -45,7 +45,7 @@ import {
   type RetirementUndoneBy,
   type StoredRefundNoteLink,
 } from "@/lib/xero-refund-note-retirement-claim";
-import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, refundNoteLinkRole } from "@/lib/xero-refund-note-status";
 import { createPinnedXeroReader, XERO_CONNECTION_CHANGED_MESSAGE } from "@/lib/xero-revived-refund-note-reader";
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 
@@ -104,16 +104,16 @@ const owesRecount = (link: StoredRefundNoteLink) =>
   isPaymentRefundNoteLink(link) && readRetirementUndone(link.metadata)?.recountOwed === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata);
 
 /** The payment and note the officer's button named, read fresh. */
-async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: string; creditNoteId: string; linkId: string | null }> {
+async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: string; creditNoteId: string; linkId: string | null; role: (typeof REFUND_NOTE_LINK_ROLES)[number] }> {
   if ("taskId" in target) {
     const task = await prisma.manualRefundTask.findUnique({ where: { id: target.taskId }, select: { kind: true, occurrenceKey: true, paymentId: true, reviewContext: true } });
     const context = task && isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
     if (!task?.paymentId || !context) throw new XeroSyncNowError("This item is not about a retired credit note.", 404);
-    return { paymentId: task.paymentId, creditNoteId: context.voidedCreditNoteId, linkId: null };
+    return { paymentId: task.paymentId, creditNoteId: context.voidedCreditNoteId, linkId: null, role: refundNoteLinkRole(context.refundRequestId) };
   }
   const link = await prisma.xeroObjectLink.findUnique({ where: { id: target.linkId }, select: { localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, role: true } });
   if (!link || !isPaymentRefundNoteLink(link)) throw new XeroSyncNowError("Refund-note link not found.", 404);
-  return { paymentId: link.localId, creditNoteId: link.xeroObjectId, linkId: target.linkId };
+  return { paymentId: link.localId, creditNoteId: link.xeroObjectId, linkId: target.linkId, role: REFUND_CREDIT_NOTE_LINK_WHERE.role };
 }
 
 /** What still stands of the retirement: its marked links, their payments in lock order, and the open follow-ups about their refund, in id order. */
@@ -266,10 +266,10 @@ export async function undoRefundNoteRetirement(input: { target: UndoRetirementTa
   try {
     await requireConnection();
     await assertTenant(input.confirmedTenantId);
-    const { paymentId: namedPaymentId, creditNoteId, linkId } = await readTarget(input.target);
+    const { paymentId: namedPaymentId, creditNoteId, linkId, role } = await readTarget(input.target);
     const links = await storedRefundNoteLinks(creditNoteId, prisma);
     const retired = links.filter(isStandingRetirement);
-    const named = links.find((row) => (linkId ? row.id === linkId : row.localId === namedPaymentId && isRefundNoteLinkOf(row)));
+    const named = links.find((row) => (linkId ? row.id === linkId : row.localId === namedPaymentId && isRefundNoteLinkOf(row, role)));
     // An undo stopped part way: this payment's note is back, and another payment's is still retired, or back with its
     // recount owed. Go on to that one.
     const goesOn = named !== undefined && !isStandingRetirement(named) && !(retired.length === 0 && owesRecount(named));

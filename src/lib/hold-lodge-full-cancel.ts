@@ -1,7 +1,9 @@
 /**
- * The cancel of a booking on hold that the lodge has no room for, by the hold job
- * (`cron-confirm-pending.ts`): a hold bumped when it falls due, or a free one left on
- * hold (ALP-1431). Each records its own owed notices after it.
+ * The cancel of a booking not yet confirmed that the lodge has no room for. The hold job
+ * (`cron-confirm-pending.ts`): a hold bumped when it falls due, or a free one left on hold
+ * (ALP-1431). And an unpaid booking left with nothing to pay when someone leaves it or
+ * accepts a place on it (ALP-1442, `free-hold-settle.ts`). Each records its own owed
+ * notices after it.
  *
  * Locks (`INV-LOCK-001`): the caller holds `lock(1)` and then the booking's lodge key;
  * the cancel takes the member's credit key after both, before any row.
@@ -14,7 +16,9 @@ import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
+import { failNeverCapturedPayment, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
+import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 
 /**
@@ -38,15 +42,38 @@ async function writeBumpedEvent(
 }
 
 /**
- * Cancel a hold the lodge has no room for, under the caller's locks: the guarded claim,
+ * A card payment started and never finished reads FAILED, as an ordinary cancel leaves it,
+ * unless money was captured on it (ALP-1442). Nothing is queued for Stripe here: the edit
+ * that left nothing to pay has already queued the cancel of each attempt still pending or
+ * processing (`applyLifecycleTransitions`). The Payment row is taken after the member's
+ * credit key, as the cancel door takes it (`INV-LOCK-002`).
+ */
+async function endStartedCardPayment(
+  tx: Prisma.TransactionClient,
+  booking: Pick<Booking, "id" | "organiserSettled" | "parentBookingId">,
+): Promise<void> {
+  const started = await tx.payment.findUnique({ where: { bookingId: booking.id }, select: { id: true } });
+  if (!started) return;
+  await lockPaymentForRefundedTotal(tx, started.id);
+  const payment = await tx.payment.findUniqueOrThrow({
+    where: { id: started.id },
+    select: { id: true, source: true, status: true, refundedAmountCents: true },
+  });
+  await failNeverCapturedPayment(tx, payment.id, await queryPaymentCaptureEvidence({ ...booking, payment }, tx));
+}
+
+/**
+ * Cancel a booking the lodge has no room for, under the caller's locks: the guarded claim,
  * beds, promo codes, payment links, account credit, ledger lines and the BUMPED event,
  * whose time is returned with the account credit given back. Null, and nothing written, when the claim was lost.
  */
 export async function cancelHoldForFullLodge(
   tx: Prisma.TransactionClient,
-  booking: Pick<Booking, "id" | "lodgeId" | "checkIn" | "checkOut"> & Parameters<typeof bookingOwner>[0],
+  booking: Pick<Booking, "id" | "lodgeId" | "checkIn" | "checkOut" | "organiserSettled" | "parentBookingId"> & Parameters<typeof bookingOwner>[0],
   journal: BookingJournalContext,
   event: Parameters<typeof writeBumpedEvent>[2],
+  /** The status the booking has under those locks: the claim is guarded on it. */
+  from: BookingStatus = BookingStatus.PENDING,
 ): Promise<{ cancelledAt: Date; creditRestoredCents: number } | null> {
   // The member's credit key comes before the promo rows released below (`INV-LOCK-002`).
   // An organisation has no credit ledger, so no key.
@@ -54,7 +81,7 @@ export async function cancelHoldForFullLodge(
   if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
 
   const claimed = await tx.booking.updateMany({
-    where: { id: booking.id, status: BookingStatus.PENDING },
+    where: { id: booking.id, status: from },
     data: {
       status: BookingStatus.CANCELLED,
       nonMemberHoldUntil: null,
@@ -62,11 +89,13 @@ export async function cancelHoldForFullLodge(
   });
   if (claimed.count === 0) {
     logger.info(
-      { bookingId: booking.id, job: "confirmPendingBookings" },
+      { bookingId: booking.id, from },
       "Booking already processed by another handler"
     );
     return null;
   }
+  // A hold saves a card and starts no payment; any other unpaid booking may have started one.
+  if (from !== BookingStatus.PENDING) await endStartedCardPayment(tx, booking);
 
   await reconcileBedAllocationsForBookingWithGlobalLockHeld({
     bookingId: booking.id,

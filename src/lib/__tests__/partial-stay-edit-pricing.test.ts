@@ -28,6 +28,7 @@ import { NextRequest } from "next/server";
 const mockTransaction = vi.fn();
 const mockMemberCount = vi.fn();
 const mockMemberFindUnique = vi.fn();
+const mockGlobalLodgeSettingsFindUnique = vi.fn(async (): Promise<{ capacity: number | null }> => ({ capacity: 100 }));
 
 // #3582: an edit's and a review closure's ledger lines are posted by one sync,
 // proved in its own suites and against Postgres; this suite tests what it
@@ -67,9 +68,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     bookingRequest: { findFirst: vi.fn().mockResolvedValue(null) },
     auditLog: { create: vi.fn().mockResolvedValue({}) },
-    // #1982: default lodge capacity is a self-healed DB override (the route's
-    // getDefaultLodgeCapacity guest-count guard reads it off the singleton).
-    lodgeSettings: { findUnique: async () => ({ capacity: 100 }) },
+    // #1982: default lodge capacity is a self-healed DB override. The GLOBAL
+    // client's read is what a default-lodge lookup outside the save reaches; the
+    // save's own is `makeTx`'s, so the two lodges can be told apart (#3407 review).
+    lodgeSettings: { findUnique: () => mockGlobalLodgeSettingsFindUnique() },
   },
 }));
 
@@ -239,11 +241,11 @@ vi.mock("@/lib/booking-events", () => ({
 
 /**
  * #3167: a seam for TRUNCATING the pricing engine's per-night vector for one
- * guest, so the add-guest route's night-row refusal can be reached at all.
+ * guest, so the night-row refusal for an added guest can be reached at all.
  *
  * Null (the default, restored in `beforeEach`) passes the real breakdown
  * straight through, so every other test in this file prices exactly as it did.
- * The partial mock keeps the real module via `importOriginal` — the route also
+ * The partial mock keeps the real module via `importOriginal` — the save also
  * reads `assertMembershipTypeBookingAllowed` and the policy error class from
  * here, and replacing the module outright would take those with it.
  */
@@ -255,7 +257,7 @@ const shortenPricing = vi.hoisted(() => ({
    * breakdown entirely, which is what a producer returning fewer rows than it
    * was given guests would do. `PriceBreakdown` declares no length relation to
    * its input either, so that shape type-checks exactly as the disagreeing pair
-   * does, and this seam is the only way to reach the route's refusal.
+   * does, and this seam is the only way to reach the save's refusal.
    */
   dropGuestIndex: null as number | null,
 }));
@@ -314,6 +316,7 @@ import {
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { addGuestsInEditBooking } from "./support/edit-booking-add-guests";
 import { expectNothingWritten } from "./support/expect-nothing-written";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { MISSING_NIGHTLY_RATE_MESSAGE, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
@@ -614,11 +617,20 @@ function makeTx(
   };
 }
 
+/** What each night of the added guest was sold for, in date order, from the rows the save wrote. */
+function addedGuestNightPrices(tx: ReturnType<typeof makeTx>): number[] {
+  return tx.bookingGuestNight.createMany.mock.calls
+    .flatMap(([args]: any[]) => args.data)
+    .filter((row: any) => row.bookingGuestId === "new-g")
+    .map((row: any) => row.priceCents);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(FIXED_NOW);
   mockMemberCount.mockResolvedValue(1);
+  mockGlobalLodgeSettingsFindUnique.mockResolvedValue({ capacity: 100 });
   mockMemberFindUnique.mockResolvedValue({
     id: "m1",
     active: true,
@@ -643,15 +655,8 @@ describe("guest add prices existing guests over their stored nights (#1093)", ()
     const booking = makeBooking();
     const tx = makeTx(booking);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     // New guest: 4 nights at the current 8000 rate (a member guest without a
@@ -665,15 +670,198 @@ describe("guest add prices existing guests over their stored nights (#1093)", ()
     expect(bookingUpdate.finalPriceCents).toBe(62000);
 
     // The added guest joins the uniform night-row model: one row per night.
-    const createArgs = tx.bookingGuest.create.mock.calls[0][0].data;
-    expect(createArgs.nights.create).toHaveLength(4);
-    expect(createArgs.nights.create.map((n: any) => n.priceCents)).toEqual([8000, 8000, 8000, 8000]);
+    expect(addedGuestNightPrices(tx)).toEqual([8000, 8000, 8000, 8000]);
   });
 });
 
 /**
- * #3167 (epic #2797). This is the sharpest of the three writers the issue
- * names: it puts night rows on an EXISTING booking, alongside rows that already
+ * #4317 (R2, `INV-MOD-028`): a night whose stored price is blank, left behind by
+ * an edit parked before #4317, is valued at what the stored total has left and
+ * locked there, so the existing guest stays where they were and the add costs
+ * exactly the added guest. The case above is its control: the same add on
+ * readable nights comes to the same figures.
+ */
+describe("#4317 adding a guest to a booking with a blank night charges exactly the added guest", () => {
+  it("T1/T8: adds the guest at today's rate and leaves the existing guest at their stored $200", async () => {
+    const booking = makeBooking();
+    (booking.guests[0] as Record<string, unknown>).nights = [
+      night("1", 5000),
+      night("2", 5000),
+      { stayDate: new Date("2026-08-03T00:00:00.000Z"), priceCents: null, priceSource: "UNKNOWN" as const },
+      night("4", 5000),
+    ];
+    const tx = makeTx(booking);
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false }]);
+    expect(res.status).toBe(200);
+
+    expect(tx.bookingGuest.create).toHaveBeenCalledTimes(1);
+    expect(addedGuestNightPrices(tx)).toEqual([8000, 8000, 8000, 8000]);
+    expect(tx.booking.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ totalPriceCents: 30000 + 32000, finalPriceCents: 62000 }),
+      }),
+    );
+    expect((await res.json()).priceDiffCents).toBe(32000);
+  });
+});
+
+/**
+ * #3407 review: the party is measured against the BOOKING's lodge. A check
+ * against the club's default lodge could only refuse wrongly at another one. That
+ * a party above the booking's own lodge is still refused is pinned in
+ * `phase8b-booking-mods.test.ts`.
+ */
+describe("adding guests measures the booking's own lodge only (#3407 review)", () => {
+  it.each([
+    ["unconfigured", null],
+    ["smaller than the add", 1],
+  ])("adds guests at a configured second lodge when the default lodge is %s", async (_label, defaultCapacity) => {
+    mockGlobalLodgeSettingsFindUnique.mockResolvedValue({ capacity: defaultCapacity });
+    // The save's own reads answer by lodge too: `lodge-1` is the club's default.
+    const booking = { ...makeBooking(), lodgeId: "lodge-2" };
+    const tx = makeTx(booking);
+    tx.lodgeSettings = { findUnique: (async ({ where }: { where: { id: string } }) => ({ capacity: where.id === "lodge-2" ? 30 : defaultCapacity })) as never };
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+
+    const res = await addGuestsInEditBooking([
+      { firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false },
+      { firstName: "Cara", lastName: "Jones", ageTier: "ADULT", isMember: false },
+    ]);
+
+    expect(res.status).toBe(200);
+    expect(tx.bookingGuest.create).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** `INV-GUEST-019`, through the door: the plan's own suite is `booking-modify-plan-dependant-identity.test.ts`. */
+describe("adding a typed guest named as the owner's dependant (#3451)", () => {
+  it.each([
+    { reader: "the member", session: { id: "m1", accessRoles: [{ role: "USER" }] }, words: "your dependant" },
+    { reader: "an officer", session: { id: "admin1", accessRoles: [{ role: "ADMIN" }] }, words: "this member's own dependant" },
+  ])("is refused in words for $reader, writing nothing", async ({ session, words }) => {
+    mockedAuth.mockResolvedValue({ user: { ...makeSession().user, ...session } } as any);
+    const tx = makeTx(makeBooking());
+    const memberRows = tx.member.findMany as unknown as (args: unknown) => Promise<unknown>;
+    // The guard's read, and only that one, is the parent-link query.
+    tx.member.findMany = vi.fn(async (args: { where?: { OR?: unknown } }) =>
+      args?.where?.OR ? [{ id: "dep-sam", firstName: "Sam", lastName: "Smith" }] : memberRows(args)) as never;
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+
+    const res = await addGuestsInEditBooking([{ firstName: "sam", lastName: " Smith ", ageTier: "CHILD", isMember: false }]);
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe("DEPENDANT_IDENTITY_UNRESOLVED");
+    expect(body.error).toContain(words);
+    expectNothingWritten(tx);
+  });
+});
+
+/** The adult-supervision review an added guest opens or clears (`INV-MOD-013`), through the real party read. */
+describe("adding a guest and the adult-supervision review (#3500, #3770)", () => {
+  const ADULT = { firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false };
+  const CHILD = { firstName: "Kid", lastName: "Jones", ageTier: "CHILD", isMember: false };
+
+  /** The booking's own two guests as under-18s, each row agreeing with its member. */
+  function bookingOfYouths(overrides: Record<string, unknown> = {}) {
+    const booking = makeBooking(overrides);
+    for (const guest of booking.guests) {
+      guest.ageTier = "YOUTH";
+      Object.assign(guest, { member: { ...hostingMemberRow(guest.memberId), ageTier: "YOUTH" } });
+    }
+    return booking;
+  }
+
+  async function add(booking: ReturnType<typeof makeBooking>, guest: Record<string, unknown>) {
+    const tx = makeTx(booking);
+    // A non-member child rate, so an added child prices.
+    tx.season.findMany.mockResolvedValue([{
+      ...CURRENT_SEASON[0],
+      membershipTypeRates: [
+        ...CURRENT_SEASON[0].membershipTypeRates,
+        { membershipTypeId: "type-nonmember", ageTier: "CHILD", pricePerNightCents: 4000 },
+      ],
+    }]);
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const res = await addGuestsInEditBooking([guest]);
+    const written = tx.booking.update.mock.calls.at(-1)?.[0]?.data as Record<string, unknown> | undefined;
+    return { tx, res, body: await res.json(), written };
+  }
+
+  it("adding an adult to a PAID booking under a pending no-adult review clears the review and keeps the status", async () => {
+    // INV-ADDPAY-003 / INV-MOD-013: a paid booking that tripped the no-adult rule
+    // is FLAGGED, never parked, so meeting the rule wipes the review columns and
+    // leaves PAID alone.
+    const { res, body, written } = await add(
+      bookingOfYouths({
+        requiresAdminReview: true,
+        adminReviewReason: "No adult guest on the booking",
+        adminReviewStatus: "PENDING",
+      }),
+      ADULT,
+    );
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(written).toMatchObject({
+      status: "PAID",
+      requiresAdminReview: false,
+      adminReviewReason: null,
+      adminReviewStatus: null,
+      adminReviewNotes: null,
+      adminReviewedById: null,
+      adminReviewedAt: null,
+    });
+  });
+
+  // #3770, owner decision "only agreed adults count": adding a child to a booking
+  // whose only adult is a member guest from beyond the family who has NOT agreed
+  // yet raises the review, exactly as children alone would.
+  function bookingWithOutsiderAdult(consentStatus: "PENDING" | "CONFIRMED") {
+    const booking = bookingOfYouths();
+    booking.guests.push({
+      ...booking.guests[0],
+      id: "g3",
+      firstName: "Grace",
+      lastName: "Hopper",
+      ageTier: "ADULT",
+      memberId: "member-x",
+      consentStatus,
+      member: hostingMemberRow("member-x"),
+    } as unknown as (typeof booking.guests)[number]);
+    return booking;
+  }
+
+  it("asks a member for a written reason, writing nothing, when the only adult has not agreed yet", async () => {
+    const { tx, res, body } = await add(bookingWithOutsiderAdult("PENDING"), CHILD);
+    expect(res.status).toBe(400);
+    expect(body.code).toBe("REVIEW_JUSTIFICATION_REQUIRED");
+    expect(tx.bookingGuest.create).not.toHaveBeenCalled();
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it("records an officer's own add as approved, naming the officer", async () => {
+    mockedAuth.mockResolvedValue({ user: { ...makeSession().user, id: "admin1", accessRoles: [{ role: "ADMIN" }] } } as any);
+    const { res, body, written } = await add(bookingWithOutsiderAdult("PENDING"), CHILD);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(written).toMatchObject({
+      requiresAdminReview: true,
+      adminReviewStatus: "APPROVED",
+      adminReviewedById: "admin1",
+    });
+    expect(written?.adminReviewedAt).toBeInstanceOf(Date);
+  });
+
+  it("CONTROL: an outsider adult who has agreed still counts", async () => {
+    const { res, body, written } = await add(bookingWithOutsiderAdult("CONFIRMED"), CHILD);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(written).toMatchObject({ requiresAdminReview: false, adminReviewStatus: null });
+  });
+});
+
+/**
+ * #3167 (epic #2797). Adding a guest is the sharpest of the three writers the
+ * issue names: it puts night rows on an EXISTING booking, alongside rows that already
  * carry real sold prices. Under #3031 those rows are read back as sold-price
  * evidence, and a strand whose rows do not reconcile to its guest total sends a
  * later edit to manual review — so a magic zero here does not surface as the
@@ -682,32 +870,23 @@ describe("guest add prices existing guests over their stored nights (#1093)", ()
  * The #3167 census found the old `?? 0` unreachable on every current caller, on
  * a STRUCTURAL invariant rather than a tautology: `calculateBookingPrice` builds
  * `perNightCents` and `nightDates` in one loop that pushes exactly once per
- * iteration, and the route iterates the other half of that same object. Real,
+ * iteration, and the save iterates the other half of that same object. Real,
  * but the breakdown type declares no length relation, so a second producer whose
  * halves disagreed would type-check. The seam above manufactures exactly that
  * producer, which is the only way to reach the guard at all.
  */
-describe("the add-guest route refuses a short per-night vector (#3167)", () => {
+describe("adding a guest refuses a short per-night vector (#3167)", () => {
   it("CONTROL: still writes the engine's real per-night amounts when the vector is complete", async () => {
     const booking = makeBooking();
     const tx = makeTx(booking);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
 
     expect(res.status).toBe(200);
-    const createArgs = tx.bookingGuest.create.mock.calls[0][0].data;
-    expect(createArgs.nights.create.map((n: any) => n.priceCents)).toEqual([8000, 8000, 8000, 8000]);
     // No zero reached a row on the happy path — the assertion the refusal test
     // cannot make for itself.
-    expect(createArgs.nights.create.every((n: any) => n.priceCents > 0)).toBe(true);
+    expect(addedGuestNightPrices(tx)).toEqual([8000, 8000, 8000, 8000]);
   });
 
   it("REFUSAL: writes no guest and no night row when the vector is one short", async () => {
@@ -716,37 +895,30 @@ describe("the add-guest route refuses a short per-night vector (#3167)", () => {
     mockTransaction.mockImplementation((fn: any) => fn(tx));
     // The added guest is appended after the booking's two existing guests.
     shortenPricing.guestIndex = booking.guests.length;
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
 
     // #1888: the raw message never reaches the member, so the refusal is read
     // off the log the route writes before answering.
     expect(res.status).toBe(400);
     const logged = vi.mocked(logger.error).mock.calls.at(-1);
     expect((logged?.[0] as { err: Error }).err.message).toMatch(
-      /No priced amount for the night of .* in the add-guest route \(#3031\)/,
+      /^No priced amount for the night of .* \(#3031\)$/,
     );
 
-    // The refusal happens while the create payload is being BUILT, so nothing
-    // was written at all: no guest row, and no night row carrying a zero.
-    expect(tx.bookingGuest.create).not.toHaveBeenCalled();
+    // Thrown inside the save's transaction while the night rows are being BUILT,
+    // so no row carrying a zero was written and the save rolls back with no total.
+    expect(addedGuestNightPrices(tx)).toEqual([]);
+    expect(tx.booking.update).not.toHaveBeenCalled();
   });
 });
 
 /**
  * #2801 — a MISSING priced guest row, the sibling of the short vector above.
  *
- * The route pairs three things by position: the guest the request added, the
- * `BookingGuest` row it creates, and the breakdown row that priced it. It now
- * carries all three together through one pass and reads the breakdown through a
- * single named refusal, because `PriceBreakdown` declares no length relation to
+ * The save pairs three things by position: the guest the request added, the
+ * `BookingGuest` row it creates, and the breakdown row that priced it. It reads
+ * the breakdown through a named refusal, because `PriceBreakdown` declares no length relation to
  * the guests it was given — so a producer returning one row fewer type-checks
  * cleanly and would otherwise be read past.
  *
@@ -754,9 +926,9 @@ describe("the add-guest route refuses a short per-night vector (#3167)", () => {
  * what the guest is SOLD at and the Xero item code that follows, and the same
  * rows feed the promo allocation. Pairing the wrong row onto a guest sells a
  * stay at somebody else's price; a magic zero sells it for nothing. Neither is
- * an answer this route may give, so it refuses before writing anything.
+ * an answer the save may give, so it refuses before writing anything.
  */
-describe("the add-guest route refuses a missing priced guest row (#3031)", () => {
+describe("adding a guest refuses a missing priced guest row (#3031)", () => {
   it("REFUSAL: writes no guest when the party pass returns no row for the one being added", async () => {
     const booking = makeBooking();
     const tx = makeTx(booking);
@@ -764,24 +936,15 @@ describe("the add-guest route refuses a missing priced guest row (#3031)", () =>
     // The added guest is appended after the booking's existing guests, so its
     // row is the one at that position — and it is the row that goes missing.
     shortenPricing.dropGuestIndex = booking.guests.length;
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [
-          { firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true },
-        ],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
 
     // #1888: the raw message never reaches the member, so the refusal is read
     // off the log the route writes before answering.
     expect(res.status).toBe(400);
     const logged = vi.mocked(logger.error).mock.calls.at(-1);
     expect((logged?.[0] as { err: Error }).err.message).toBe(
-      `The add-guest route has no priced guest at breakdown position ${booking.guests.length} of ${booking.guests.length} (#3031).`,
+      `No priced guest at breakdown position ${booking.guests.length} for the guest being added (#3031).`,
     );
 
     // Refused while the create payload was being built: no guest row, no night
@@ -878,15 +1041,8 @@ describe("group discount on edit-path repricing (#1095)", () => {
     const booking = makeBooking();
     const tx = makeTx(booking, { groupDiscountSetting: QUALIFYING });
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     // The discount is per night and per party size: on Aug 1 and 3 the full
@@ -902,7 +1058,7 @@ describe("group discount on edit-path repricing (#1095)", () => {
 
     const createArgs = tx.bookingGuest.create.mock.calls[0][0].data;
     expect(createArgs.priceCents).toBe(28000);
-    expect(createArgs.nights.create.map((n: any) => n.priceCents)).toEqual([
+    expect(addedGuestNightPrices(tx)).toEqual([
       6000, 8000, 6000, 8000,
     ]);
   });
@@ -917,23 +1073,16 @@ describe("group discount on edit-path repricing (#1095)", () => {
       groupDiscountSetting: { ...QUALIFYING, applyToEdits: false },
     });
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     const createArgs = tx.bookingGuest.create.mock.calls[0][0].data;
     // 4 nights at the undiscounted 8000, where the ON case above paid
     // 6000/8000/6000/8000 = 28000. Strictly dearer, which is what proves the
-    // switch reached this route rather than the plumbing being inert.
+    // switch reached this save rather than the plumbing being inert.
     expect(createArgs.priceCents).toBe(32000);
-    expect(createArgs.nights.create.map((n: any) => n.priceCents)).toEqual([
+    expect(addedGuestNightPrices(tx)).toEqual([
       8000, 8000, 8000, 8000,
     ]);
   });
@@ -944,15 +1093,8 @@ describe("group discount on edit-path repricing (#1095)", () => {
       groupDiscountSetting: { enabled: true, minGroupSize: 5, summerOnly: false },
     });
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({
-        guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }],
-      }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: true }]);
     expect(res.status).toBe(200);
 
     const createArgs = tx.bookingGuest.create.mock.calls[0][0].data;
@@ -1045,13 +1187,8 @@ describe("an edit that meets a guest with no nightly rate (ALP-1138)", () => {
     // The members on the booking have a rate; the non-member being added has none.
     tx.season.findMany.mockResolvedValue(seasonWithRatesFor("type-full"));
     mockTransaction.mockImplementation((fn: any) => fn(tx));
-    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
 
-    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
-      method: "POST",
-      body: JSON.stringify({ guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false }] }),
-    });
-    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+    const res = await addGuestsInEditBooking([{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false }]);
 
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: words });

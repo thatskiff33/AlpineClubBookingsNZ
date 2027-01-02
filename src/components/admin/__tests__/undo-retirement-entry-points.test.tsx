@@ -31,8 +31,8 @@ import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-r
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const ORGANISATION = { organisationName: "Example Club", tenantId: ["tenant", "test"].join("-") };
 
-const panelRow = (retired: boolean): BankRefundVoidToAnswerRow => ({
-  linkId: "link-1", bookingId: "booking-1", bookingReference: "B-1", creditNoteNumber: "CN-0456", amountCents: 12_000, remainingCents: 12_000,
+const panelRow = (retired: boolean, mayAct = true): BankRefundVoidToAnswerRow => ({
+  linkId: "link-1", mayAct, bookingId: "booking-1", bookingReference: "B-1", creditNoteNumber: "CN-0456", amountCents: 12_000, remainingCents: 12_000,
   foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: retired, reason: "no-line", pickableLines: [], partlyCoveredLines: [],
 });
 const followUp = (retired: boolean) => ({
@@ -74,7 +74,7 @@ describe("Undo retirement on the Stuck States list of bank refund notes (#5678)"
   it("undoes a retired note by its link, then says what happened and reloads the list", async () => {
     stubReads(null);
     h.write.mockResolvedValue(json({ message: "Credit note CN-0456 counts again for the $120.00 refund." }));
-    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} writesEnabled />);
+    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} />);
     fireEvent.click(screen.getByRole("button", { name: UNDO }));
     await confirmAndUndo("This note counts again for the $120.00 it refunded, once.");
     await waitFor(() => expect(screen.getByText("Credit note CN-0456 counts again for the $120.00 refund.")).toHaveAttribute("role", "status"));
@@ -85,18 +85,18 @@ describe("Undo retirement on the Stuck States list of bank refund notes (#5678)"
   });
 
   it("is offered even while the list's answers are switched off, since an undo is not an answer", () => {
-    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} writesEnabled={false} />);
+    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true, false)]} />);
     expect(screen.getByRole("button", { name: UNDO })).toBeEnabled();
   });
 
   it("is never offered for a note Xero voided", () => {
-    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(false)]} writesEnabled />);
+    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(false)]} />);
     expect(screen.queryByRole("button", { name: /Undo/ })).not.toBeInTheDocument();
   });
 
   it.each([false, undefined])("is disabled for an officer whose finance edit access is %s", (canEdit) => {
     h.canEdit = canEdit;
-    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} writesEnabled />);
+    render(<BankRefundVoidsToAnswerPanel rows={[panelRow(true)]} />);
     expect(screen.getByRole("button", { name: UNDO })).toBeDisabled();
   });
 });

@@ -26,8 +26,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * sites invoke it with `{ db: tx }` from inside an open interactive transaction
  * holding `pg_advisory_xact_lock(1)`, the per-lodge capacity key and a
  * `FOR UPDATE` lock on the promo row — `booking-create-promo.ts`,
- * `booking-date-modification-service.ts`, `booking-guest-removal-service.ts`
- * and `api/bookings/[id]/guests/route.ts`. `INV-LOCK-004` names the club
+ * `booking-date-modification-service.ts` and
+ * `booking-guest-removal-service.ts`. `INV-LOCK-004` names the club
  * timezone as one of only two reads that cannot take a transaction client, so a
  * `clubTimeSettings.findUnique` in here would take a second pooled connection
  * under those locks AND escape the transaction's own client — the four-way

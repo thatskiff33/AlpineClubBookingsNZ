@@ -283,6 +283,10 @@ than with a screenshot:
    deleted. You **Preview merge**, then type the exact server-issued confirmation
    phrase to execute — it cannot be undone. If a joining fee is charged to either
    member after the preview, so that both have one, the merge is refused: preview again.
+   If the two **Joined Dates** differ, the merge uses the later one as the day the member
+   came back unless either record already shows a return that day or later. When the
+   merge uses a Joined Date this way, the preview warns you. If the member never left,
+   correct or clear that date before you merge to avoid lowering their subscription.
 
 ### Subject access report
 

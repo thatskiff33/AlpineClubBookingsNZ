@@ -22,7 +22,6 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const CLAIM = "src/lib/booking-primary-invoice-claim.ts";
 const SETTLEMENT = "src/lib/booking-modify-settlement.ts";
-const GUESTS_ROUTE = "src/app/api/bookings/[id]/guests/route.ts";
 /** The doors that settle through `applyPaymentAdjustments` and write their own history row. */
 const SETTLEMENT_DOORS = [
   "src/lib/booking-batch-modification-service.ts",
@@ -55,7 +54,7 @@ describe("the edit's claim on the unlinked primary invoice: call sites (#3980)",
   it("the population is real, so the census is not vacuous", () => {
     const files = sourceFiles();
     expect(files.length).toBeGreaterThan(500);
-    for (const file of [CLAIM, SETTLEMENT, GUESTS_ROUTE, ...SETTLEMENT_DOORS]) expect(files).toContain(file);
+    for (const file of [CLAIM, SETTLEMENT, ...SETTLEMENT_DOORS]) expect(files).toContain(file);
   }, CENSUS_TIMEOUT_MS);
 
   it("the claim guards on the link still being unset", () => {
@@ -121,7 +120,6 @@ describe("the edit's claim on the unlinked primary invoice: call sites (#3980)",
     );
     expect(doors).toEqual([
       "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
-      GUESTS_ROUTE,
       "src/lib/booking-batch-modification-service.ts",
       "src/lib/booking-date-modification-service.ts",
       "src/lib/booking-guest-acceptance-reprice.ts",
@@ -144,7 +142,6 @@ describe("the edit's claim on the unlinked primary invoice: call sites (#3980)",
       (file) => file !== CLAIM && /\bwriteEditOnPayment\(/.test(read(file)),
     );
     expect(callers).toEqual([
-      GUESTS_ROUTE,
       "src/lib/booking-modify-settlement.ts",
       "src/lib/booking-review-price-rebase.ts",
       "src/lib/school-pending-adult-resolution.ts",
@@ -158,13 +155,6 @@ describe("the edit's claim on the unlinked primary invoice: call sites (#3980)",
       expect(source, door).toContain("applyPaymentAdjustments(");
       expect(source, door).toMatch(/primaryInvoiceSettlementHistory\((payments|paymentImpact|adjusted)\)/);
     }
-  });
-
-  it("the guests route, which settles for itself, makes the same write and marks its row", () => {
-    const route = read(GUESTS_ROUTE);
-    // #4299 (N3): the same write, no fee, now also told the place settles on its organiser's combined invoice.
-    expect(route).toContain("await writeEditOnPayment(tx, { payment: booking.payment, changeFeeCents: 0, settledAgainstCombinedInvoice: paidByOrganiserInternetBanking(booking) })");
-    expect(route).toContain("primaryInvoiceSettlementHistory({ settledAgainstPrimaryInvoice })");
   });
 
   it("every caller of applyPaymentAdjustments is a door that marks its row", () => {

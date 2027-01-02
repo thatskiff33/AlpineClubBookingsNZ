@@ -122,9 +122,8 @@ export function toGroupDiscountConfig(
  * the club's `applyToEdits` switch is applied (#2770, INV-MOD-026).
  *
  * Every edit path resolves its config here: the ordinary planner
- * (`calculateModifiedPricing`), the date-modification service, the guest-add
- * route, the single-guest-removal service, and the modify-quote preview. There
- * is deliberately no second gate anywhere else. The rule the switch exists to
+ * (`calculateModifiedPricing`), the date-modification service, the
+ * single-guest-removal service, and the modify-quote preview. There is deliberately no second gate anywhere else. The rule the switch exists to
  * protect is that no edit path can price a night differently from another
  * (#2756 was one planner reading a different config from the rest), and one
  * chokepoint is the only shape that keeps that true as paths are added.

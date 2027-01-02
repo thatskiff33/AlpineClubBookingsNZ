@@ -1351,6 +1351,7 @@ async function main() {
           originalTaskId: `${bookingId}-original-hand-back`,
           reversedLineId: `${bookingId}-reversed-line`,
           retiredNotFoundInXero: false,
+          refundRequestId: null,
         }),
       },
     });

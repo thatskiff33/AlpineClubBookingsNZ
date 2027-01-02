@@ -26,14 +26,14 @@ import { getAppBaseUrl } from "@/lib/app-url";
  * The ONE post-commit sender for every member-guest ADD ("+ Add Member Guest",
  * epic #2305, MG2 #2307).
  *
- * Four paths create cross-family guest rows — booking create, the guest-add
- * route, the batch modification, and the admin booking-copy — and each of them
+ * Three paths create cross-family guest rows — booking create, the batch
+ * modification, and the admin booking-copy — and each of them
  * owes the target either a consent request (D-3's ask-first default) or an
  * added-notice (notify-only, or an admin/copy add under MG4-D-a). They share this
  * dispatcher rather than each calling the senders, for three reasons that are all
  * load-bearing:
  *
- *  1. THE RECIPIENT RULE IS NOT OBVIOUS AND MUST NOT BE GUESSED FOUR TIMES.
+ *  1. THE RECIPIENT RULE IS NOT OBVIOUS AND MUST NOT BE GUESSED THREE TIMES.
  *     Owner decision D-9 makes any active member addable, and a large share of a
  *     club's members — children, and adults on a household login — hold no login
  *     of their own. A target with no login is the NORMAL case, so "email the

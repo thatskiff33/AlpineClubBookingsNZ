@@ -17,8 +17,8 @@ import { blankLiterals } from "./support/strip-comments";
 // and `priceDiffCents` bills the member the WHOLE discount back for nothing more
 // than a date shift or an added guest.
 //
-// The four reprice paths are `booking-modify-plan.ts` (batch modification),
-// `/api/bookings/[id]/guests` (adding guests),
+// The three reprice paths are `booking-modify-plan.ts` (batch modification, which
+// also adds guests; #5959 removed the separate guest-add route),
 // `booking-date-modification-service.ts` (changing dates) and
 // `booking-guest-removal-service.ts` (removing guests). Two of them are directly
 // callable and are driven end to end below against the REAL promo module; the
@@ -536,7 +536,7 @@ describe("path 4 — guest removal reprice (booking-guest-removal-service)", () 
 // booking pipeline. What can regress there is the WIRING — dropping the
 // exclusion, dropping the lock, or (the quiet one) keeping both and then
 // validating the stale pre-transaction snapshot anyway — so that is what is
-// pinned. The arithmetic itself is covered above, at the choke point all four
+// pinned. The arithmetic itself is covered above, at the choke point they
 // share, and the two directly-callable paths prove behaviourally that it is the
 // refreshed counter the cap check uses.
 
@@ -576,14 +576,13 @@ function callsOf(source: string, name: string): Array<{ at: number; text: string
   return calls;
 }
 
-// #3827: the four re-price paths no longer call the engine themselves. Each
+// #3827: the re-price paths no longer call the engine themselves. Each
 // hands its booking to the ONE re-price (`repriceBookingPromotions`, in
 // `booking-promotions.ts`), which locks every code, re-reads each counter under
 // the lock and runs the engine once per code with the booking excluded. So the
 // contract is pinned in two halves: every path reaches the shared re-price with
 // its own booking id, and the shared re-price does the three things #2299 asks.
 const REPRICE_CALL_SITES: Array<[string, string]> = [
-  ["adding guests", "src/app/api/bookings/[id]/guests/route.ts"],
   ["changing dates", "src/lib/booking-date-modification-service.ts"],
   ["removing guests", "src/lib/booking-guest-reprice.ts"],
   ["batch modification", "src/lib/booking-modify-plan.ts"],

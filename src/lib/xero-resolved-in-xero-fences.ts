@@ -14,8 +14,9 @@ import {
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
+import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
-import { countsTowardRefundNoteCoverage, refundNoteIdSets } from "@/lib/xero-refund-note-status";
+import { countsTowardRefundNoteCoverage, refundNoteIdSetsWithRequests } from "@/lib/xero-refund-note-status";
 import { sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 
@@ -65,6 +66,8 @@ function toResolved(
  * request's note (`INV-PAY-118`), live or voided, or a row closed as covered
  * by another note. Its key and id are still reported, so the request's own
  * fence holds; its amount is never read, so an unreadable one refuses nothing.
+ * #4391: except that a request's note Xero voided reports no key either, for
+ * the reason above: its fresh note would be fenced, or left unsettled, by it.
  *
  * #4051 case 1: nor does a resolved row naming no note whose original or
  * retry (`refundNoteRetryGroups`) has a note with a live link - active and
@@ -188,7 +191,7 @@ export async function readResolvedRefundCreditNoteCoverage(
   const namesNoNote = (rows ?? []).some((row) => !row.xeroObjectId);
   // #4250 review (concurrency F1): which notes are live and which Xero voided,
   // from ONE read of the payment's refund-note links.
-  const links = noteIds.length > 0 || namesNoNote ? await refundNoteIdSets(paymentId, db) : null;
+  const links = noteIds.length > 0 || namesNoNote ? await refundNoteIdSetsWithRequests(paymentId, db) : null;
   const handResolved = namesNoNote && links ? await handResolvedRetryGroups(paymentId, links.live, db) : null;
   const coverage: ResolvedRefundCreditNoteCoverage = {
     coveredCents: 0,
@@ -210,7 +213,9 @@ export async function readResolvedRefundCreditNoteCoverage(
   for (const row of rows ?? []) {
     const recorded = parsePaymentCreditNoteRetryInput(row);
     // #4051: `cancelled` equals `voided` here - a payment holds one refund-note link per note (unique link key).
-    if (row.xeroObjectId && links?.cancelled.has(row.xeroObjectId)) {
+    // #4391: a refund request's own voided note is asked of its own links, from the same read.
+    const requestNoteVoided = row.xeroObjectId !== null && isRefundRequestNoteOperation(row) && links?.requestCancelled.has(row.xeroObjectId);
+    if (row.xeroObjectId && (requestNoteVoided || links?.cancelled.has(row.xeroObjectId))) {
       if (recorded && recorded.kind !== "refund") continue;
       // #4250 review (money P2): no key - a re-raise's key can equal it.
       unkeyedOperationIds.push(row.id);

@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // modification/cancellation call sites now thread the BOOKING'S lodgeId into
 // loadCancellationPolicy / getNonMemberHoldDays instead of silently resolving
 // the default lodge. Those two shared functions are the choke point for change
-// fees, settlement tiers, and non-member holds on the modify / date-change /
-// guests-add paths. These tests pin that:
+// fees, settlement tiers, and non-member holds on the modify / date-change
+// paths. These tests pin that:
 //   1. when a lodgeId is passed, the lodge's OWN override rows are used and
 //      REPLACE the club-wide rows (never merged — ADR-001 resolved question 3),
 //      and the default-lodge lookup is NOT consulted; and

@@ -78,6 +78,7 @@ function editDoorMember(overrides: Partial<LoadedMember> = {}): LoadedMember {
     detailsConfirmedByMemberId: null,
     onboardingConfirmedAt: null,
     joinedDate: null,
+    rejoinedOn: null,
     lifeMemberDate: null,
     requiresInduction: false,
     hutLeaderEligible: false,

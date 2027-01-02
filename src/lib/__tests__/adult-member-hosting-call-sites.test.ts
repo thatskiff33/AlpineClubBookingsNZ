@@ -867,7 +867,6 @@ describe("every refusing surface answers with something the caller can act on", 
       // uncovered booking could reach PAID deterministically rather than by a race.
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
       "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "src/app/api/bookings/[id]/modify-dates/route.ts",
       "src/app/api/bookings/[id]/modify/route.ts",
       // #3770 (`INV-GUEST-020`): the create route maps the services' refusal to
@@ -980,16 +979,15 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     "src/lib/booking-linked-date-move-preflight.ts";
 
   it("catches the same-owner refusal on every member self-service surface", () => {
-    // The five change classes §6 names that a member can reach: cancelling,
-    // removing a guest, adding guests (which moves the night picture), a date
-    // change and a batch edit. A path that raises it and does not catch it answers
-    // a bare 409 with no list of the member's own affected bookings — which is the
-    // whole content of the message.
+    // The change classes §6 names that a member can reach: cancelling, removing a
+    // guest, a date change, and a batch edit, which also adds guests (#5959
+    // removed the separate guest-add route from these lists). A path that raises
+    // it and does not catch it answers a bare 409 with no list of the member's own
+    // affected bookings — which is the whole content of the message.
     expect(REFUSAL_CATCHERS.filter((file) => file !== REFUSAL_UPGRADER)).toEqual([
       "src/app/api/bookings/[id]/cancel/route.ts",
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
       "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "src/app/api/bookings/[id]/modify-dates/route.ts",
       "src/app/api/bookings/[id]/modify/route.ts",
     ]);
@@ -1280,7 +1278,6 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/app/api/bookings/[id]/cancel/route.ts",
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
       "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
       "src/app/api/bookings/[id]/modify-dates/route.ts",
       "src/app/api/bookings/[id]/modify/route.ts",
     ]);

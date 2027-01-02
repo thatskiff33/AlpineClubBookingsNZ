@@ -307,8 +307,7 @@ leave a stale row here.
   policy-exception requests, at submit and again at approval against the frozen
   answers; and on an existing booking (owner decision 1 Oct 2026, #3451)
   `modify-quote` and `modify`, asking about guests an edit **adds** or
-  **renames** onto a new name, while `POST /api/bookings/[id]/guests` refuses
-  with a pointer to Edit Booking. Untouched guests are not re-asked.
+  **renames** onto a new name. Untouched guests are not re-asked.
 - **The server re-resolves both from authenticated data**, asking before the
   member lookup (after it at approval), which refuses any claimed id that does
   not resolve, so a forged member link, a

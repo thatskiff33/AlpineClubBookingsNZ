@@ -2394,7 +2394,7 @@ describe("#2744 a night is credited back at the price it was sold for", () => {
 // party of eight therefore got the discount if the stay started tomorrow and did
 // not if it started yesterday — same club, same night, same party, and the money
 // ran against the member (INV-MOD-006). The whole party is now priced in one
-// pass per window, the way the guest-add route already does it.
+// pass per window.
 //
 // The cases below are in two halves, and the second is the one that makes the
 // first safe:

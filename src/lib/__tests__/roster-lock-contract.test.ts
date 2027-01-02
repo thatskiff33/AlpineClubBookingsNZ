@@ -230,10 +230,6 @@ describe("roster-date lock source contract (#2586)", () => {
         markers: ["pg_advisory_xact_lock(1)", "acquireLodgeCapacityLock"],
       },
       {
-        file: "src/app/api/bookings/[id]/guests/route.ts",
-        markers: ["acquireLodgeCapacityLock"],
-      },
-      {
         file: "src/lib/member-guest-consent-service.ts",
         markers: ["pg_advisory_xact_lock(1)", "acquireLodgeCapacityLock"],
       },

@@ -656,10 +656,10 @@ function createDependencies(state: {
         findMany: vi.fn().mockImplementation(async ({ where }: any) =>
           where?.occurrenceKey?.in
             ? (state.paidAnotherWayCloses ?? []).filter((close) => where.occurrenceKey.in.includes(close.occurrenceKey))
-            : where?.occurrenceKey?.startsWith === "refund-request-hand-back:" && where?.status === "COMPLETED"
+            : where?.OR?.[0]?.occurrenceKey?.startsWith === "refund-request-hand-back:" && where.OR[0].status === "COMPLETED"
             ? (state.paidBackRefundRequests ?? [])
                 .filter((task) => where.paymentId.in.includes(task.paymentId))
-                .map((task) => ({ paymentId: task.paymentId, amountCents: task.amountCents, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `refund-request-hand-back:${task.refundRequestId ?? "rr_1"}` }))
+                .map((task, index) => ({ id: `task_paid_${index}`, status: "COMPLETED", reviewContext: null, paymentId: task.paymentId, amountCents: task.amountCents, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `refund-request-hand-back:${task.refundRequestId ?? "rr_1"}` }))
             : where?.kind === "CANCELLED_BOOKING_HAND_BACK"
             ? (state.handBackTasks ?? [])
             : where?.partPaymentReviewPaymentId
@@ -11385,7 +11385,7 @@ describe("a refund request's own note never answers for the payment's refund not
       ]);
     });
 
-    it("MUTATION (#4195, #4214): never for a request with a note row of any status - a voided note is the officer's to re-raise", async () => {
+    it("MUTATION (#4195, #4391): never for a request with a note row of any status - a voided note is a person's to re-raise", async () => {
       for (const status of ["SUCCEEDED", "FAILED", "PARTIAL", "PENDING"]) {
         const booking = await run({ operations: [requestNote({ status })], links: [], payment: { refundedAmountCents: 3000 } });
         expect(requestNoteActions(booking.actions)).toEqual([]);
@@ -11477,19 +11477,23 @@ describe("a refund request's own note never answers for the payment's refund not
     expect(noNoteAmount.actions.map((action) => action.type)).not.toContain("QUEUE_REFUND_CREDIT_NOTE");
   });
 
-  // #4195 money lens F1, #4214 (owner decision: the officer re-raises): once
+  // #4195 money lens F1, #4391 (owner decision: a person re-raises): once
   // Xero voided the request's own note and nothing live replaces it, a stale
   // FAILED row gets no Retry, so `--apply` never raises a second live credit
   // beside the one the treasurer may have raised by hand.
-  describe("#4214: a request whose own note Xero voided is the officer's to re-raise", () => {
+  describe("#4391: a request whose own note Xero voided is a person's to re-raise, from the refund list", () => {
     const failedRow = requestNote({ status: "FAILED", xeroObjectId: null, xeroObjectType: null });
     // An earlier inline retry raised cn_request on a row of its own.
     const raisedRow = requestNote({ id: "operation_request_note_retry" });
+    /** The fresh note a person asked for after cn_request was voided, failed. */
+    const freshNote = (overrides: Parameters<typeof requestNote>[0]) =>
+      requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null,
+        requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 3000, refundMethod: "internet-banking", refundRequestId: "rr_1", documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_request"] }, ...overrides });
     const officerDecides = expect.objectContaining({
       code: "BLOCKED_BY_XERO_OPERATION",
       safeToAutoApply: false,
       actions: [],
-      summary: expect.stringContaining("An officer decides whether to raise a fresh note"),
+      summary: expect.stringMatching(/Money to settle, where the treasurer says whether to raise a fresh note, or lists it on Stuck States.*; this tool never raises one\.$/),
     });
 
     it("MUTATION: --apply raises nothing for a stale FAILED row once the request's note is voided", async () => {
@@ -11517,6 +11521,40 @@ describe("a refund request's own note never answers for the payment's refund not
       expect(legacy.findings).toContainEqual(officerDecides);
       const partial = await run({ operations: [requestNote({ status: "PARTIAL" })], links: [], payment: { refundedAmountCents: 3000 } });
       expect(partial.findings).toContainEqual(officerDecides);
+    });
+
+    it("MUTATION (#4391): the fresh note a person asked for, which then failed, keeps its Retry; one from before a later void does not", async () => {
+      const fresh = freshNote({});
+      const retried = await run({ operations: [raisedRow, fresh], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(retried.actions.map((action) => action.key)).toContain("retry:operation_fresh_note");
+      const overtaken = await run({ operations: [raisedRow, requestNote({ id: "operation_second", xeroObjectId: "cn_second" }), fresh], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(overtaken.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
+      expect(overtaken.findings).toContainEqual(officerDecides);
+    });
+
+    it("MUTATION (#4391): a fresh note whose day is locked is never retried by --apply, as a person was told to raise it by hand", async () => {
+      const locked = freshNote({ lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
+      const booking = await run({ operations: [raisedRow, locked], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
+      expect(booking.findings).toContainEqual(expect.objectContaining({ code: "BLOCKED_BY_XERO_OPERATION", safeToAutoApply: false, summary: expect.stringContaining("Look in Xero first: if the note is not there, raise it by hand, then mark the job resolved") }));
+      // Nor the earlier send its Retry left failed, which is the same document.
+      const beside = await run({ operations: [raisedRow, freshNote({}), freshNote({ id: "operation_locked", lastErrorCode: "REFUND_NOTE_DATE_LOCKED" })], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(beside.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
+    });
+
+    it("MUTATION (#4391): once a Retry made the note, nobody is told to raise it by hand: the locked row is to be resolved, and one left part-way keeps its Retry", async () => {
+      const locked = freshNote({ lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
+      const made = (status: string) => freshNote({ id: "operation_made", status, xeroObjectId: "cn_fresh", xeroObjectType: "CREDIT_NOTE",
+        requestPayload: { creditNotes: [], allocation: { invoiceId: "inv_primary", amount: 30 }, refundMethod: "internet-banking", refundRequestId: "rr_1", documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_request"] } });
+      const freshLink = { ...requestLink, id: "link_fresh_note", xeroObjectId: "cn_fresh" };
+      for (const status of ["PARTIAL", "SUCCEEDED"]) {
+        const booking = await run({ operations: [raisedRow, locked, made(status)], links: [freshLink], payment: { refundedAmountCents: 3000 } });
+        const summaries = booking.findings.filter((finding) => finding.code === "BLOCKED_BY_XERO_OPERATION").map((finding) => finding.summary);
+        expect(summaries.join(" ")).not.toMatch(/by hand/);
+        expect(summaries).toContainEqual(expect.stringContaining("Mark this job resolved; do not raise another"));
+        expect(booking.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
+        if (status === "PARTIAL") expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_made", safeToAutoApply: true }));
+      }
     });
 
     it("a live own note leaves the Retry as it was", async () => {

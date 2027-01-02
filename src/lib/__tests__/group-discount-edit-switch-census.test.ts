@@ -226,13 +226,6 @@ const MAPPER_CALL_SITES = [
     what: "the single-guest-removal service. A removal buys nothing, so on a healthy booking every remaining night is locked and the switch cannot move a cent; it is gated with the rest because ONE value per edit is the invariant, and because the legacy no-stored-rows guest INV-MOD-005 names does price at current rates",
   },
   {
-    file: "src/app/api/bookings/[id]/guests/route.ts",
-    kind: "edit",
-    creationCalls: 0,
-    editCalls: 1,
-    what: "the guest-add route — the archetypal later edit",
-  },
-  {
     file: "src/app/api/bookings/[id]/modify-quote/route.ts",
     kind: "edit",
     creationCalls: 0,

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // benefiting keeps their discount; newly-added people are priced normally and
 // told so at the moment of the edit.
 //
-// Before this, all four reprice paths took the promotion's caps as a yes/no
+// Before this, every reprice path took the promotion's caps as a yes/no
 // question. A member who added a guest to a booking on a nearly-full promotion
 // got `application.error`, which each path turns into
 // `deletePromoRedemptionAndAdjustCount` — the discount stripped from EVERYONE on
@@ -260,7 +260,7 @@ describe("validatePromoCodeRules stops refusing once the set has been trimmed", 
   });
 });
 
-// --- The choke point all four reprice paths share ----------------------------
+// --- The choke point every reprice path shares --------------------------------
 
 function promoSubject(
   overrides: Partial<PromoApplicationSubject> = {}
@@ -1399,7 +1399,7 @@ function readSource(relativePath: string) {
 // one `reject`, each in exactly one place.
 const SHARED_REPRICE = "src/lib/booking-promotions.ts";
 const SHARED_REPRICE_SITES: Array<[string, string]> = [
-  ["adding guests", "src/app/api/bookings/[id]/guests/route.ts"],
+  // #5959 removed the guest-add route; "batch modification" adds guests.
   ["changing dates", "src/lib/booking-date-modification-service.ts"],
   ["removing guests", "src/lib/booking-guest-reprice.ts"],
   ["batch modification", "src/lib/booking-modify-plan.ts"],

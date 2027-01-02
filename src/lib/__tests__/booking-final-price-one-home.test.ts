@@ -31,7 +31,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * saying why deriving there would be wrong: `priceDiffCents` is the number every
  * settlement decision reads, and on a parked edit it must be zero because the
  * booking did not move, not because two expressions happened to cancel. #3260
- * measured three; `src/app/api/bookings/[id]/guests/route.ts` became the fourth
+ * measured three; the guest-add route (removed in #5959) became the fourth
  * when #3166 parked the add path, which is why this test counts them from the
  * tree instead of restating a number.
  *
@@ -110,14 +110,13 @@ describe("INV-SSOT-001: one home for a booking's final-price relation", () => {
   }, CENSUS_TIMEOUT_MS);
 
   it("every edit door computes its new final price through the helper, with no parked branch left (#4317)", () => {
-    // These four doors used to compose two halves: one branch called
+    // These doors, and the guest-add route #5959 removed, used to compose two halves: one branch called
     // `bookingFinalPriceCents`, the other wrote `booking.finalPriceCents` back
     // as stored for a parked edit (#3260). #4317 prices every edit, so the
     // parked half is gone and the helper is the whole expression. A stored
     // figure written back here now would be an edit that moved no money it
     // priced.
     const editDoors = [
-      "app/api/bookings/[id]/guests/route.ts",
       "lib/booking-batch-modification-service.ts",
       "lib/booking-date-modification-service.ts",
       "lib/booking-guest-removal-service.ts",

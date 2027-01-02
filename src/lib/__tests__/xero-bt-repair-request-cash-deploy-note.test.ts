@@ -24,7 +24,7 @@ const REPO_ROOT = resolve(__dirname, "../../..");
 function deployNote(): string {
   const doc = readFileSync(resolve(REPO_ROOT, "docs/xero/ARCHITECTURE.md"), "utf8");
   const start = doc.indexOf("**Deploy and rollback note (#4215).**");
-  const end = doc.indexOf("**Re-raising a voided request note is the officer's decision (#4214", start);
+  const end = doc.indexOf("**A voided request note is undone, then asked about once (#4391", start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
   return doc.slice(start, end);

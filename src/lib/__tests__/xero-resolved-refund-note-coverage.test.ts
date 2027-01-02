@@ -17,7 +17,7 @@ import { countsTowardRefundNoteCoverage } from "@/lib/xero-refund-note-status";
 const PAYMENT_ID = "pay-4250";
 const NOTE_ID = "note-n1";
 
-type Link = { xeroObjectId: string; active: boolean; metadata: unknown };
+type Link = { role?: string; xeroObjectId: string; active: boolean; metadata: unknown };
 
 type Row = { id: string; createdAt?: Date; correlationKey: string | null; requestPayload: unknown; xeroObjectId: string | null; responsePayload?: unknown };
 
@@ -244,5 +244,26 @@ describe("#4051 case 1: a resolved original and its retry count once", () => {
 
   it("MUTATION: an original and its retry both resolved naming no note count one amount", async () => {
     expect(await coveredOf([original(), retry({ xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT })], [])).toBe(25_000);
+  });
+});
+
+describe("#4391: a refund request's own voided note reports no key", () => {
+  const request = { ...READABLE, refundRequestId: "rr-1" };
+  const requestLink = (active: boolean, status: string): Link => ({ ...link(active, status), role: "REFUND_REQUEST_CREDIT_NOTE" });
+
+  it("MUTATION: its fresh note, whose settlement asks for its keys, is not taken for the one an officer resolved", async () => {
+    for (const active of [false, true]) {
+      const db = fakeDb(request, [requestLink(active, "VOIDED")]);
+      const coverage = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, db);
+      expect(coverage).toMatchObject({ coveredCents: 0, correlationKeys: [], operationIds: ["row-n1"], unreadableOperationIds: [] });
+      // Both roles' links in the one read.
+      expect((db as unknown as { xeroObjectLink: { findMany: ReturnType<typeof vi.fn> } }).xeroObjectLink.findMany).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("a live one, or one with no link, keeps its key and covers nothing of the payment's", async () => {
+    for (const links of [[requestLink(true, "AUTHORISED")], []]) {
+      await expect(readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(request, links))).resolves.toMatchObject({ coveredCents: 0, correlationKeys: ["key-n1"] });
+    }
   });
 });

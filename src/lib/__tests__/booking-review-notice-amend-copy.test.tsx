@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BookingDetailEditAccess } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-edit-access";
 import type { BookingDetailViewer } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-viewer";
+import { NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 import { BookingReviewNotices } from "@/app/(authenticated)/bookings/[id]/_components/booking-review-notices";
 
 /**
@@ -14,7 +15,7 @@ import { BookingReviewNotices } from "@/app/(authenticated)/bookings/[id]/_compo
  * every edit door refuses (`booking-edit-eligibility-one-home.test.ts`), so
  * "amend the booking to include an adult" is false there; a PAID booking
  * FLAGGED for review can be amended and clears in place
- * (`guests-add-notify-choice.test.ts`), but has already been paid, so
+ * (`partial-stay-edit-pricing.test.ts`), but has already been paid, so
  * "payment cannot be taken" is false there. The component reads
  * `access.canModify` — the page's own edit answer — and the booking status, and
  * each sentence shows only where it is true.
@@ -120,6 +121,15 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
     expect(container.textContent).toContain(NO_PAYMENT);
     expect(container.textContent).toContain(AMEND);
     expect(container.textContent).not.toContain("cannot be changed while it is under review");
+  });
+
+  // ALP-1442: it owes nothing and no child is why, so neither paying nor adding an adult helps.
+  it("a free booking there is no room for is told why, and never to pay or add an adult", () => {
+    const row = booking({ status: "PAYMENT_PENDING", paymentWaitsForReview: true, holdsBeds: false, adminReviewReason: NO_ROOM_REVIEW_REASON });
+    const { container } = render(<BookingReviewNotices booking={row} club={club} viewer={viewer} access={accessWith(true)} />);
+    expect(container.textContent).toContain("no room for everyone on it");
+    expect(container.textContent).toContain("No beds are held for this booking.");
+    for (const untrue of [NO_PAYMENT, AMEND, "it can be paid"]) expect(container.textContent).not.toContain(untrue);
   });
 
   describe("a booking whose review found no room (ALP-1283)", () => {

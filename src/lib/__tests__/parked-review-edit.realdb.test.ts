@@ -28,6 +28,7 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
+import { previewAndAddGuests } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { raceSession } from "./support/race-session-double";
 import { reviewCardKey } from "./support/review-card-key";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
@@ -92,7 +93,6 @@ let linkRoute: typeof import("@/app/api/pay/[token]/payment-intent/route");
 let switchRoute: typeof import("@/app/api/payments/switch-to-internet-banking/route");
 let chargeRoute: typeof import("@/app/api/payments/charge-saved-method/route");
 let confirmRoute: typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
-let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
 let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route");
 let confirmPaymentRoute: typeof import("@/app/api/bookings/[id]/confirm-payment/route");
 let lateJoiner: typeof import("@/lib/group-late-joiner");
@@ -242,8 +242,8 @@ async function payByLink(booking: Seeded) {
   return answer(await linkRoute.POST(send("POST", {}), { params: Promise.resolve({ token }) }));
 }
 const CHILD = { firstName: "Little", lastName: "Late", ageTier: "CHILD" as const, isMember: false };
-/** The guest-add door, as whoever is signed in. */
-const addChild = async (booking: Seeded) => answer(await guestsRoute.POST(send("POST", { guests: [CHILD] }), params(booking)));
+/** Edit Booking's own save with a child added and no reason given, as whoever is signed in. */
+const addChild = async (booking: Seeded) => answer(await previewAndAddGuests(booking.id, [CHILD]));
 /** The guest-removal door, as whoever is signed in. */
 const takeOffAdult = async (booking: Seeded) => {
   const guestId = booking.guests.find((guest) => guest.ageTier === "ADULT")!.id;
@@ -366,7 +366,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     switchRoute = await import("@/app/api/payments/switch-to-internet-banking/route");
     chargeRoute = await import("@/app/api/payments/charge-saved-method/route");
     confirmRoute = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
-    guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+    await import("@/app/api/bookings/[id]/modify/route");
     removeRoute = await import("@/app/api/bookings/[id]/guests/[guestId]/route");
     confirmPaymentRoute = await import("@/app/api/bookings/[id]/confirm-payment/route");
     lateJoiner = await import("@/lib/group-late-joiner");
@@ -727,13 +727,13 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       return booking;
     };
 
-    it("is refused at the guest-add door, and goes through Edit Booking to an officer and then to payment", async () => {
+    it("is refused without the member's reason, and with one goes to an officer and then to payment", async () => {
       const booking = await invitedParty();
       const before = await read(booking);
       asOwner(booking);
       const refused = await addChild(booking);
       expect(refused.http).toBe(400);
-      expect(refused.body.error).toMatch(/Open Edit Booking/);
+      expect(refused.body).toMatchObject({ code: "REVIEW_JUSTIFICATION_REQUIRED" });
       expect(await read(booking)).toEqual(before);
       expect(await prisma.bookingGuest.count({ where: { bookingId: booking.id } })).toBe(2);
 
@@ -1084,7 +1084,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(paid.http, JSON.stringify(paid.body)).toBe(200);
     });
 
-    it.each([["today", TODAY], ["yesterday", BEGUN]])("checked in %s, lodge full: the override asks first, and goes through once confirmed", async (_name, stay) => {
+    it.each([["today", TODAY], ["yesterday", BEGUN]])("checked in %s, lodge full: the override asks before a longer stay, and not before a shorter one", async (_name, stay) => {
       const booking = await stuck(stay);
       await seed([stay[0], stay[1]], { status: "PAID", party: ["ADULT", "ADULT", "ADULT", "ADULT"] });
       const input: BatchModifyInput = { adminOverride: true, pricingMode: "recalculate", checkOut: longer(stay) };
@@ -1093,8 +1093,9 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await officerEdit(booking, { ...input, confirmOverCapacity: true });
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
       const back: BatchModifyInput = { adminOverride: true, pricingMode: "recalculate", checkOut: stay[1] };
-      await expect(officerEdit(booking, back)).rejects.toMatchObject({ name: "OverCapacityConfirmationRequiredError" });
-      await officerEdit(booking, { ...back, confirmOverCapacity: true });
+      // Already let in over the lodge's beds, and asking for no more of them, so nobody is asked again (ALP-1442).
+      await officerEdit(booking, back);
+      expect((await read(booking)).capacityOverriddenAt).not.toBeNull();
       const intent = await mintAndCapture(booking);
       stripe.capture(intent);
       await deliverSucceeded(intent);
@@ -1295,9 +1296,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         bookingId: booking.id, actor: { id: booking.ownerId, role: Role.USER }, ipAddress: "127.0.0.1",
         input: { checkIn: stay[0], checkOut: new Date(day(stay[1]).getTime() + 86_400_000).toISOString().slice(0, 10) },
       })).rejects.toMatchObject({ status: 400 });
-      asOwner(booking);
-      const added = await guestsRoute.POST(send("POST", { guests: [{ firstName: "Late", lastName: "Adult", ageTier: "ADULT", isMember: false }] }), params(booking));
-      expect(added.status).toBe(400);
+      await expect(edit(booking, { addGuests: [{ firstName: "Late", lastName: "Adult", ageTier: "ADULT", isMember: false }] })).rejects.toMatchObject({ status: 400 });
       expect(await read(booking)).toEqual(parked);
       expect(await holdsBeds(booking)).toBe(true);
     });

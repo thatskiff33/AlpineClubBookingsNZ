@@ -7,7 +7,7 @@ import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access
 import type { BoundClubTime } from "@/lib/club-time";
 import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
 import { editSkipsBookingLifecycle } from "@/lib/booking-edit-policy";
-import { reviewReasonLabel } from "@/lib/review-reason-label";
+import { isNoRoomReview, reviewReasonLabel } from "@/lib/review-reason-label";
 
 /**
  * WHO MADE IT AND WHAT WAS ASKED (#2958): the created-on-behalf note, the
@@ -52,6 +52,8 @@ export function BookingReviewNotices({
     !access.canCancel
       ? memberCancelRefusal(booking.status)
       : null;
+  // ALP-1442: this one owes nothing and no child is why, so neither paying nor adding an adult helps.
+  const noRoomReview = isNoRoomReview(booking);
   const endedBeforeReview = booking.adminReviewStatus === "PENDING" && !booking.reviewAwaitsOfficer;
   const amendNeedsRoom =
     !booking.holdsBeds && !editSkipsBookingLifecycle(booking.status, viewer.viewerAuthorizationRole);
@@ -79,7 +81,7 @@ export function BookingReviewNotices({
             </strong>{" "}
             {!endedBeforeReview && (booking.adminReviewReason ?? "This booking needs manual review by an admin.")}
           </p>
-          {booking.reviewAwaitsOfficer &&
+          {booking.reviewAwaitsOfficer && !noRoomReview &&
             (booking.paymentWaitsForReview || access.canModify) && (
               <p>
                 {booking.paymentWaitsForReview &&
@@ -95,8 +97,8 @@ export function BookingReviewNotices({
             )}
           {booking.reviewAwaitsOfficer && booking.paymentWaitsForReview && !booking.holdsBeds && (
             <p data-testid="review-no-beds-notice">
-              <strong>No beds are held for this booking.</strong> Once an admin
-              approves it, it can be paid only if the lodge has room then.
+              <strong>No beds are held for this booking.</strong>{" "}
+              {!noRoomReview && "Once an admin approves it, it can be paid only if the lodge has room then."}
               {booking.status === "DRAFT" && booking.draftExpiresAt && (
                 <>
                   {" "}
