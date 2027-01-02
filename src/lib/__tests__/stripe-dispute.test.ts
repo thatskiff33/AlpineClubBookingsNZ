@@ -49,8 +49,14 @@ vi.mock("@/lib/prisma", () => {
         const row = where.stripeDisputeId ? state.rows.get(where.stripeDisputeId) ?? null : byId(where.id!);
         return row ? { ...row } : null;
       },
-      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
+      updateMany: async ({ where, data }: { where: { id: string; bookingId: null }; data: Record<string, unknown> }) => {
         const row = byId(where.id);
+        if (!row || row.bookingId !== where.bookingId) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      },
+      findUniqueOrThrow: async ({ where }: { where: { id: string; stripeDisputeId?: string } }) => {
+        const row = where.stripeDisputeId ? state.rows.get(where.stripeDisputeId) : byId(where.id);
         if (!row) throw new Error("missing dispute row");
         return { ...row };
       },
@@ -93,7 +99,9 @@ vi.mock("@/lib/prisma", () => {
       findFirst: async ({ where }: { where: { stripePaymentIntentId: string } }) =>
         state.payments.get(where.stripePaymentIntentId) ?? null,
     },
+    paymentRecoveryOperation: { findFirst: async () => null },
     groupBookingSettlement: {
+      findFirst: async () => null,
       findUnique: async ({ where }: { where: { stripePaymentIntentId: string } }) =>
         state.settlements.get(where.stripePaymentIntentId) ?? null,
     },
@@ -341,6 +349,14 @@ describe("recordStripeDispute (#4911)", () => {
 
     expect(stored()).toEqual(expect.objectContaining({ paymentTransactionId: null, paymentId: null, bookingId: "booking_organiser" }));
     expect(sentAlerts()[0]).toEqual(expect.objectContaining({ bookingId: "booking_organiser", bookingOwner: "Olive Organiser" }));
+  });
+
+  it("matches an unplaced dispute again without repeating its opening alert", async () => {
+    await recordStripeDispute(dispute(), event("charge.dispute.created"), CLUB_FORMAT_TEST);
+    state.settlements.set("pi_1", { groupBooking: { organiserBookingId: "organiser" } });
+    await recordStripeDispute(dispute({ status: "lost" }), event("charge.dispute.closed", MINUTE), CLUB_FORMAT_TEST);
+    expect(stored()).toMatchObject({ bookingId: "organiser", status: "LOST" });
+    expect(sentAlerts().map(({ bookingId }) => bookingId)).toEqual(["None - the app has no payment for this charge", "organiser"]);
   });
 
   it("records a dispute on a charge the app does not know with no booking, still alerts, and does not throw", async () => {

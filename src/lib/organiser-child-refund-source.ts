@@ -8,11 +8,12 @@
 import type { PaymentStatus, Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 
+import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import { readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { cardPaymentNamedByDebts, GROUP_CHILD_SIBLING_SELECT, isCurrentGroupCardPayment, JOINER_REFUND_DEBT_SELECT, joinerShareCents } from "@/lib/group-joiner-payment";
-import { groupSettlementOfOrganiserWhere, ORGANISER_PAID_SETTLEMENT_STATUSES } from "@/lib/group-organiser-paid";
+import { groupSettlementOfOrganiserWhere, ORGANISER_PAID_SETTLEMENT_STATUSES, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
 import { committedCents } from "@/lib/organiser-child-refund-committed";
 import { settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
@@ -106,6 +107,22 @@ export async function findEarlierCardPaymentOfChild(
   const own = await readFromOwnRecords(db, booking, paymentIntentId);
   if (!own || own.isCurrent) return null;
   return { paymentIntentId, payment: await findGroupCardPaymentOfChild(db, booking, paymentIntentId, null) };
+}
+
+/** A joiner's booking with the payment the organiser's settle wrote for it. */
+export type PaidJoiner = JoinerBooking & { payment: { id: string; status: string; source: string } | null };
+
+/**
+ * ALP-1455: the card payment that paid for this joiner, by its Stripe id: the earlier one when their refund debt names it, else
+ * the one the settlement is on. Null for a joiner no card payment has paid for yet.
+ */
+export async function cardPaymentIntentOfChild(db: Db, booking: PaidJoiner): Promise<string | null> {
+  const { payment, parentBookingId } = booking;
+  if (!payment || !parentBookingId || !hasCapturedPayment(payment) || !paidByOrganiserCard(booking)) return null;
+  const earlier = await findEarlierCardPaymentOfChild(db, booking, payment.id);
+  if (earlier) return earlier.paymentIntentId;
+  const settlement = await db.groupBookingSettlement.findFirst({ where: groupSettlementOfOrganiserWhere(parentBookingId), select: { source: true, stripePaymentIntentId: true } });
+  return settlement?.source === "STRIPE" ? settlement.stripePaymentIntentId : null;
 }
 
 /**

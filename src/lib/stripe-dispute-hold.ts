@@ -139,6 +139,7 @@ export type DisputeMarker = {
   stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number;
   /** The payment whose capture it disputes; null for a group organiser's settlement (#4516: the hand-back rule counts only its own payment's). */
   paymentId: string | null;
+  stripePaymentIntentId: string | null;
 };
 
 /**
@@ -157,7 +158,7 @@ export async function readDisputesByBookingId(
   if (bookingIds.length === 0) return byBooking;
   const disputes = await db.stripeDispute.findMany({
     where: { bookingId: { in: bookingIds } },
-    select: { bookingId: true, stripeDisputeId: true, status: true, amountCents: true, paymentId: true },
+    select: { bookingId: true, stripeDisputeId: true, status: true, amountCents: true, paymentId: true, stripePaymentIntentId: true },
     orderBy: [{ stripeCreatedAt: "desc" }, { stripeDisputeId: "asc" }],
   });
   for (const { bookingId, ...dispute } of disputes) {

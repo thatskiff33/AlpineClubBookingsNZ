@@ -75,6 +75,7 @@ import {
   type RecordedCardRefundRow,
 } from "@/lib/open-card-refund-owed";
 import { openCardRefundUnsentByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { cardPaymentIntentOfChild } from "@/lib/organiser-child-refund-source";
 import { disputedCaptureCents, paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
 import { supersededCaptureHeldBack, type SupersededCaptureOwnership } from "@/lib/superseded-capture-hold-back";
 import { readSupersededCaptureOwnership } from "@/lib/superseded-intent-ownership";
@@ -501,8 +502,9 @@ export async function readBookingCashCover(
   const group =
     booking.organiserSettled && parentBooking ? await readGroupChildEvidence(tx, booking) : null;
   // A dispute on the organiser's combined capture is recorded against that
-  // intent with no child payment (`readDisputesByBookingId`), so it is read here.
-  const settlementDisputedCents = (await disputedCaptureCents(tx, [group?.settlement?.stripePaymentIntentId])).cents;
+  // intent with no child payment (`readDisputesByBookingId`), so it is read here,
+  // on the card payment that paid for this joiner: the group may be on a later one now (ALP-1455).
+  const settlementDisputedCents = (await disputedCaptureCents(tx, [await cardPaymentIntentOfChild(tx, booking)])).cents;
   return deriveBookingCashCover({
     booking: bookingFields,
     payment,

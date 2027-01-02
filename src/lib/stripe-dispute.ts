@@ -60,6 +60,8 @@ import logger from "@/lib/logger";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
 import { prisma } from "@/lib/prisma";
+import { isEarlierGroupPayment, organiserBookingOfGroupCardPayment } from "@/lib/group-payment-disputes";
+import { getPaymentIntent } from "@/lib/stripe";
 import { getChargePaymentIntentId } from "@/lib/stripe-charge";
 import {
   STRIPE_DISPUTE_NEXT_STEP,
@@ -79,6 +81,9 @@ import {
 
 /** A bounded charge read, as a webhook's other Stripe reads. */
 export const STRIPE_DISPUTE_CHARGE_READ_TIMEOUT_MS = 10_000;
+
+/** Beside the organiser's booking, when the group has moved on from the disputed payment. */
+const EARLIER_GROUP_PAYMENT_NOTE = "the group organiser's booking. This dispute is on an earlier card payment for the group, not on the payment the group is on now";
 
 /** What an absent value reads as in the alert. */
 const NONE = "None";
@@ -207,8 +212,9 @@ async function resolvePaymentIntentId(dispute: Stripe.Dispute): Promise<string |
 
 /**
  * The app's capture for this intent, read only: its transaction, else a
- * pre-ledger payment, else a group organiser's settlement, which names the
- * organiser's booking (its payment is the settlement, not a `Payment`).
+ * pre-ledger payment, else a group organiser's card payment, the current one
+ * or an earlier one, which names the organiser's booking (its payment is the
+ * settlement, not a `Payment`).
  */
 async function matchCapture(
   paymentIntentId: string | null,
@@ -231,18 +237,22 @@ async function matchCapture(
     select: { id: true, bookingId: true },
   });
   if (payment) return { paymentTransactionId: null, paymentId: payment.id, bookingId: payment.bookingId };
-  const settlement = await prisma.groupBookingSettlement.findUnique({
-    where: { stripePaymentIntentId: paymentIntentId },
-    select: { groupBooking: { select: { organiserBookingId: true } } },
-  });
-  return settlement ? { ...none, bookingId: settlement.groupBooking.organiserBookingId } : none;
+  const bookingId = await organiserBookingOfGroupCardPayment(paymentIntentId, (id) => getPaymentIntent(id, { timeoutMs: STRIPE_DISPUTE_CHARGE_READ_TIMEOUT_MS }));
+  return { ...none, bookingId };
 }
 
 /** The stored row for this dispute: the existing one, or the one this delivery inserts. */
 async function claimRecord(dispute: Stripe.Dispute, event: Stripe.Event): Promise<StripeDispute> {
   const where = { stripeDisputeId: dispute.id };
   const existing = await prisma.stripeDispute.findUnique({ where });
-  if (existing) return existing;
+  if (existing) {
+    if (existing.bookingId !== null || !existing.stripePaymentIntentId) return existing;
+    // Recorded with no booking: matched again, for one an older release could not place.
+    const found = await matchCapture(existing.stripePaymentIntentId);
+    if (!found.bookingId) return existing;
+    await prisma.stripeDispute.updateMany({ where: { id: existing.id, bookingId: null }, data: found });
+    return prisma.stripeDispute.findUniqueOrThrow({ where });
+  }
 
   const paymentIntentId = await resolvePaymentIntentId(dispute);
   const match = await matchCapture(paymentIntentId);
@@ -478,13 +488,14 @@ async function alertFields(
 ): Promise<StripeDisputeAlertFields> {
   // The opened alert reports the dispute as open, whatever event raised it.
   const status = stage === "opened" ? StripeDisputeStatus.OPEN : row.status;
+  const earlier = row.bookingId !== null && row.paymentId === null && (await isEarlierGroupPayment(prisma, row.bookingId, row.stripePaymentIntentId));
   return {
     stage,
     outcome: STRIPE_DISPUTE_STATUS_LABEL[status],
     amount: unrecognisedPaymentAmountLabel(row.amountCents, row.currency, format),
     reason: row.reason.replaceAll("_", " "),
     openedAt: emailClubDateTime(row.stripeCreatedAt),
-    bookingId: row.bookingId ?? "None - the app has no payment for this charge",
+    bookingId: row.bookingId === null ? "None - the app has no payment for this charge" : earlier ? `${row.bookingId} - ${EARLIER_GROUP_PAYMENT_NOTE}` : row.bookingId,
     bookingOwner: await bookingOwnerName(row.bookingId),
     disputeId: row.stripeDisputeId,
     paymentIntentId: row.stripePaymentIntentId ?? NONE,

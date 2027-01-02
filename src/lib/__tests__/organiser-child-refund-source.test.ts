@@ -95,6 +95,7 @@ vi.mock("@/lib/prisma", () => {
 import { prisma } from "@/lib/prisma";
 import {
   assertGroupCardPaymentCoversDebts,
+  cardPaymentIntentOfChild,
   findEarlierCardPaymentOfChild,
   findGroupCardPaymentOfChild,
   readGroupCardPaymentEvidence,
@@ -121,6 +122,25 @@ beforeEach(() => {
   rows.bankPaid = {};
   rows.extras = {};
   rows.lockStatements = 0;
+});
+
+describe("which disputed card payment reaches a joiner", () => {
+  const payment = { id: "pay-one", source: "STRIPE", status: "REFUNDED" };
+  const intent = (changes = {}) => cardPaymentIntentOfChild(prisma, { ...BOOKING, payment: { ...payment, ...changes } });
+
+  it("uses the earlier payment for a refunded joiner even before the first receipt", async () => {
+    rows.receipts = [];
+    rows.debts = [debt("one")];
+    expect(await intent()).toBe(A);
+    expect(await intent({ id: "pay-two", status: "SUCCEEDED" })).toBe(B);
+  });
+
+  it("does not give a pending or bank joiner the card dispute", async () => {
+    expect(await intent({ status: "PENDING" })).toBeNull();
+    expect(await intent({ source: "INTERNET_BANKING" })).toBeNull();
+    rows.settlement = { ...rows.settlement, source: "INTERNET_BANKING" };
+    expect(await intent()).toBeNull();
+  });
 });
 
 describe("what the organiser has had back", () => {

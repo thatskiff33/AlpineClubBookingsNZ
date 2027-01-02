@@ -11,7 +11,7 @@ import { bookingHasLiveWaitlistOffer } from "@/lib/booking-no-emails-service";
 import { findUnresolvedWaitlistStrandReport, hasStrandedWaitlistConfirmShape } from "@/lib/waitlist-return-contract";
 import { getBookingProviderMismatches } from "@/lib/booking-provider-mismatches";
 import type { BookingDetailRecord } from "./load-booking-detail";
-import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
+import { readDisputesShownOnBooking } from "@/lib/group-payment-disputes";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailEditAccess } from "./booking-detail-edit-access";
 
@@ -153,7 +153,7 @@ export async function loadBookingDetailAdminTools({
   // including a group organiser's settlement, and how it ended, read from the
   // durable record the dispute webhooks keep. Behind the same gate as the tools card.
   const stripeDisputes = canSeeAdminTools
-    ? ((await readDisputesByBookingId(prisma, [booking.id])).get(booking.id) ?? [])
+    ? await readDisputesShownOnBooking(prisma, booking)
     : [];
 
   /*

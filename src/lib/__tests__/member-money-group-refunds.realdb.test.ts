@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { NextRequest } from "next/server";
 import type Stripe from "stripe";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL } from "@/lib/card-refund-repair-copy";
 import { SUPERSEDED_REFUND_REASON } from "@/lib/group-settlement-refund-alert";
 import { groupSettlementInvoiceVoidKey } from "@/lib/xero-group-settlement-invoice-outbox";
@@ -1015,6 +1015,153 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
         expect(await settlementOf(group)).toMatchObject({ status: "SUCCEEDED", amountCents: GROUP_CHILD_CENTS, stripePaymentIntentId: second });
         expect(await receiptsOf(group)).toHaveLength(2);
         await cancelJoiner(joiner!);
+      });
+
+      describe("group card disputes", () => {
+        const cover = async (id: string) => {
+          const { readBookingCashCover } = await import("@/lib/booking-cash-evidence");
+          return db.$transaction((tx) => readBookingCashCover(tx, id));
+        };
+        const notices = async (id: string) => {
+          const { readDisputesShownOnBooking } = await import("@/lib/group-payment-disputes");
+          const booking = await db.booking.findUniqueOrThrow({ where: { id }, include: { payment: true } });
+          return readDisputesShownOnBooking(db, booking);
+        };
+        const disputed = { kind: "unknown", reason: "disputed" };
+        const covered = { kind: "covered" };
+        const prefix = "dp_m6b_group_";
+        const clearDisputes = async () => {
+          await db.stripeDispute.deleteMany({ where: { stripeDisputeId: { startsWith: prefix } } });
+          await db.alertCooldown.deleteMany({ where: { key: { contains: prefix } } });
+        };
+        beforeAll(clearDisputes);
+        afterAll(clearDisputes);
+        // Ann stays booked at $0.00 in these cases, so each frees its beds for the next: the test lodge is small.
+        afterEach(async () => {
+          await clearDisputes();
+          await db.booking.updateMany({ where: { OR: ["once", "dp"].map((key) => ({ id: { startsWith: `${PREFIX}${key}` } })) }, data: { status: "CANCELLED" } });
+        });
+
+        async function deliver(intent: string, cents: number, status: "needs_response" | "lost" | "won") {
+          const { recordStripeDispute } = await import("@/lib/stripe-dispute");
+          const email = vi.spyOn(await import("@/lib/email"), "sendAdminStripeDisputeAlert").mockResolvedValue("sent");
+          const id = prefix + intent;
+          const created = 1_782_900_000;
+          const opening = status === "needs_response";
+          try {
+            await recordStripeDispute({
+              id, charge: `ch_${id}`, payment_intent: intent, amount: cents, currency: "nzd", reason: "fraudulent", status, created,
+              balance_transactions: [{ net: -cents - 2_500 }, ...(status === "won" ? [{ net: cents }] : [])],
+            } as Stripe.Dispute, {
+              id: `evt_${id}_${status}`, type: opening ? "charge.dispute.created" : "charge.dispute.closed",
+              created: opening ? created : created + 60, livemode: false,
+            } as Stripe.Event, CLUB_FORMAT_TEST);
+            const row = await db.stripeDispute.findUniqueOrThrow({ where: { stripeDisputeId: id } });
+            expect(row).toMatchObject({ amountCents: cents, stripePaymentIntentId: intent, paymentId: null,
+              status: opening ? "OPEN" : status.toUpperCase() });
+            expect(email).toHaveBeenCalledTimes(1);
+            return { row, mail: email.mock.calls[0]![0] };
+          } finally {
+            email.mockRestore();
+          }
+        }
+
+        it.each(["lost", "won"] as const)("a group paid once reaches both joiners: open then %s", async (end) => {
+          const group = groupHistory(PREFIX, `once${end}`, "STRIPE", 2);
+          await createGroupHistory(db, names, group, `M6BONCE${end.toUpperCase()}`);
+          await settleGroupHistory(group);
+          for (const status of ["needs_response", end] as const) {
+            const { row, mail } = await deliver(group.pi!, 9_000, status);
+            expect(row.bookingId).toBe(group.organiser);
+            expect(mail).toMatchObject({ bookingId: group.organiser, amount: "$90.00" });
+            for (const child of group.children) expect(await cover(child)).toEqual(status === "won" ? covered : disputed);
+          }
+        });
+
+        it.each([
+          ["card", "first", "lost"], ["card", "first", "won"], ["bank", "first", "lost"], ["bank", "first", "won"],
+          ["card", "second", "lost"], ["card", "second", "won"],
+        ] as const)("after paying again by %s, only the %s payment's joiners see its dispute: open then %s", async (by, which, end) => {
+          await paidAgain(by, `dp${by}${which}${end}`, async ({ group, joiner, unchanged }) => {
+            const first = which === "first";
+            const intent = first ? group.pi! : `${group.pi}_second`;
+            for (const status of ["needs_response", end] as const) {
+              const { row, mail } = await deliver(intent, first ? 9_000 : 4_500, status);
+              expect(row.bookingId).toBe(group.organiser);
+              expect(mail).toMatchObject({ amount: first ? "$90.00" : "$45.00", bookingId: first
+                ? expect.stringContaining(`${group.organiser} - the group organiser's booking. This dispute is on an earlier card payment`)
+                : group.organiser });
+              const marker = { stripeDisputeId: row.stripeDisputeId, status: row.status };
+              expect(await notices(group.organiser)).toEqual([{ ...marker, on: first ? "earlier-group-payment" : "this-booking" }]);
+              const childNotice = [{ ...marker, on: "organiser-payment" }];
+              for (const child of group.children) expect(await notices(child)).toEqual(first ? childNotice : []);
+              expect(await notices(joiner)).toEqual(first ? [] : childNotice);
+              expect(await cover(group.children[0]!)).toEqual(first && status !== "won" ? disputed : { kind: "unknown", reason: "organiser-share-unproven" });
+              expect(await cover(joiner)).toEqual(!first && status !== "won" ? disputed : covered);
+              await unchanged();
+            }
+          }, undefined, true);
+        });
+
+        it("an open $90 dispute does not reach a new joiner still waiting for the organiser to pay", async () => {
+          const group = await refundedCardGroup("dpmid", "M6BDPMID", undefined, true);
+          const { row } = await deliver(group.pi!, 9_000, "needs_response");
+          expect(row.bookingId).toBe(group.organiser);
+          const joiner = await join("M6BDPMID", JOINER);
+          try {
+            expect(await cover(group.children[0]!)).toEqual(disputed);
+            expect(await cover(joiner)).toEqual({ kind: "organiser_pays" });
+            expect(await notices(joiner)).toEqual([]);
+          } finally {
+            await cancelJoiner(joiner);
+          }
+        });
+
+        it("before the ledger, a failed read writes nothing and a later event can prove an unplaced dispute", async () => {
+          await paidAgain("card", "dpold", async ({ group, joiner }) => {
+            stripeRaceHooks.get = async () => { throw new Error("Stripe unavailable"); };
+            await expect(deliver(group.pi!, 9_000, "needs_response")).rejects.toThrow("Stripe unavailable");
+            expect(await db.stripeDispute.count({ where: { stripePaymentIntentId: group.pi! } })).toBe(0);
+            stripeRaceHooks.get = stripeSays(group, "another-group");
+            const opened = await deliver(group.pi!, 9_000, "needs_response");
+            expect(opened.row.bookingId).toBeNull();
+            expect(opened.mail.bookingId).toMatch(/^None/);
+            stripeRaceHooks.get = stripeSays(group);
+            const closed = await deliver(group.pi!, 9_000, "lost");
+            expect(closed.row).toMatchObject({ id: opened.row.id, bookingId: group.organiser });
+            expect(closed.mail.bookingId).toContain("earlier card payment");
+            expect(await cover(group.children[0]!)).toEqual(disputed);
+            expect(await cover(joiner)).toEqual(covered);
+          }, BEFORE_LEDGER, true);
+        });
+      });
+
+      it.each([undefined, BEFORE_LEDGER])("a keyless failure delivered twice alerts finance once without reopening a debt: %s", async (before) => {
+        await paidAgain("card", before ? "keyold" : "keynew", async ({ group }) => {
+          const bookingId = group.children[0]!;
+          const row = await db.paymentRefund.findFirstOrThrow({ where: { payment: { bookingId }, status: "succeeded" } });
+          await db.alertCooldown.deleteMany({ where: { key: { contains: row.stripeRefundId } } });
+          const email = vi.spyOn(await import("@/lib/email"), "sendAdminPaymentFailureAlert").mockResolvedValue({
+            deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0,
+          });
+          try {
+            const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
+            const failed = { id: row.stripeRefundId, amount: 4_500, currency: "nzd", status: "failed", created: 1_782_900_000,
+              payment_intent: group.pi, metadata: {} } as Stripe.Refund;
+            await recordRefusedCardRefund(failed);
+            await recordRefusedCardRefund(failed);
+            expect(email).toHaveBeenCalledTimes(1);
+            expect(email.mock.calls[0]![0]).toMatchObject({ paymentIntentId: group.pi, amountCents: 4_500,
+              errorMessage: expect.stringContaining(`$45.00 for booking ${bookingId}`) });
+            expect(await db.paymentRecoveryOperation.findMany({ where: { bookingId }, select: { status: true } })).toEqual([{ status: "SUCCEEDED" }]);
+            const booking = await db.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { payment: true } });
+            expect(booking.payment?.refundedAmountCents).toBe(0);
+            const { loadOrganiserCardAppealCeiling } = await import("@/app/(authenticated)/bookings/[id]/_lib/booking-detail-organiser-card-appeal");
+            expect(await loadOrganiserCardAppealCeiling(booking)).toEqual({ ceilingCents: before ? 0 : 4_500, combinedRefundPending: false });
+          } finally {
+            email.mockRestore();
+          }
+        }, before);
       });
 
       describe("a refund appeal once the group has been paid again", () => {
