@@ -39,7 +39,8 @@ import {
 } from "@/lib/xero-error-shape";
 import { earlierXeroTries } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
-import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
+import { assertXeroProviderWriteAllowed, isXeroProviderMutation } from "@/lib/xero-environment-write-gate";
+import { assertXeroModuleOn } from "@/lib/xero-invoicing-guard";
 import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS, xeroWriteGotNoAnswer } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
@@ -626,6 +627,9 @@ export async function callXeroApi<T>(
     `xero-environment-write-gate.ts`.
   */
   await assertXeroProviderWriteAllowed(options.operation);
+  // #5655 (INV-INT-059): nor while the Xero module is off. Asked once per call, never
+  // between this call's own tries, so one already begun finishes and is not left unanswered.
+  if (isXeroProviderMutation(options.operation)) await assertXeroModuleOn();
   const startedAt = Date.now();
   let observedRateLimitCategory: XeroRateLimitCategory = null;
 

@@ -5,6 +5,8 @@ import {
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
 
+import { isXeroModuleOffRefusal, XERO_MODULE_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
+
 export interface XeroApiErrorInfo {
   handled: boolean;
   status: number;
@@ -60,6 +62,11 @@ export function getXeroApiErrorInfo(
     (error.name === "XeroReconnectRequiredError" ||
       error.name === "XeroTokenDecryptError");
   const diagnosticMessage = getFallbackMessage(error, fallbackMessage);
+
+  // #5655 (`INV-INT-059`): refused because the module is off, in its own words.
+  if (isXeroModuleOffRefusal(error)) {
+    return { handled: true, status: 409, clientMessage: XERO_MODULE_OFF_MESSAGE, diagnosticMessage };
+  }
 
   if (isDailyLimit) {
     return {

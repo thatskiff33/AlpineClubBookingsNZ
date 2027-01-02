@@ -5,6 +5,8 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import logger from "@/lib/logger";
 import { findLatestOrganisationContactDetailsOperation } from "@/lib/organisation-xero-contact-details";
 import { requireAdmin } from "@/lib/session-guards";
+import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
+import { XERO_MODULE_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 import { retryXeroSyncOperation, XeroOperationRetryError } from "@/lib/xero-operation-retry";
 
@@ -28,6 +30,11 @@ export async function POST(
   if (!guard.ok) return guard.response;
   const session = guard.session;
   const { id } = await params;
+
+  // #5655: said before the row is looked for, so the answer is the switch, not the row.
+  if (!(await isXeroInvoicingEnabled())) {
+    return NextResponse.json({ error: XERO_MODULE_OFF_MESSAGE }, { status: 409 });
+  }
 
   const latest = await findLatestOrganisationContactDetailsOperation(id);
   if (!latest || latest.status !== "FAILED") {

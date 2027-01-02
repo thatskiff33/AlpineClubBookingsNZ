@@ -1,6 +1,8 @@
 import { createAuditLog } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
+import { XERO_MODULE_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
 import {
   enqueueXeroBookingInvoiceOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
@@ -45,6 +47,11 @@ export async function generateAdminPaymentInvoice(params: {
       { error: "Can only generate invoices for succeeded payments" },
       { status: 400 }
     );
+  }
+
+  // #5655 (`INV-INT-059`): an officer's own button never queues for later unasked.
+  if (!(await isXeroInvoicingEnabled())) {
+    return jsonResult({ error: XERO_MODULE_OFF_MESSAGE }, { status: 409 });
   }
 
   try {

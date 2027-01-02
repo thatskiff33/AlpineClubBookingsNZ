@@ -12,6 +12,7 @@ import {
 import {
   getXeroOperationRetryMeta,
   refuseRetryIfResolvedInXero,
+  refuseRetryWhileXeroModuleOff,
   retryAbandonedItsClaim,
   retryXeroSyncOperation,
   XeroOperationNotReplayableError,
@@ -25,6 +26,8 @@ import type { ClubFormat } from "@/lib/club-format";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { supplementaryInvoiceRetryRefusal } from "@/lib/xero-supplementary-invoice-retry-source";
 import { SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
+import { readXeroSendState, type XeroSendState } from "@/lib/xero-invoicing-guard";
+import { isXeroModuleOffRefusal } from "@/lib/xero-invoicing-off";
 import { xeroSyncErrorText } from "@/lib/xero-sync-error-text";
 import { XeroRefundCreditNoteCoverMovedError, XeroRefundCreditNoteInFlightError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
@@ -85,6 +88,7 @@ export async function enqueueXeroSyncOperationRetry(
   if (!operation) {
     throw new XeroOperationRetryError("Xero operation not found.", 404);
   }
+  await refuseRetryWhileXeroModuleOff(); // #5655 (`INV-INT-059`)
 
   // #3635 (`INV-INT-025`): an operation an officer resolved in Xero is done,
   // so the retry and requeue routes answer 409 rather than queue it.
@@ -180,6 +184,7 @@ export interface ProcessQueuedXeroOperationRetriesResult {
   succeeded: number;
   failed: number;
   skipped: number;
+  heldBy?: Exclude<XeroSendState, "ready">; // #5655: the switch that kept rows waiting; set only when one did
 }
 
 export async function processQueuedXeroOperationRetries(
@@ -188,6 +193,9 @@ export async function processQueuedXeroOperationRetries(
   format: ClubFormat,
 ): Promise<ProcessQueuedXeroOperationRetriesResult> {
   const limit = Math.min(Math.max(options?.limit ?? 10, 1), 50);
+  // #5655 (`INV-INT-059`): the outbox's rule. Queued retries stay PENDING.
+  const heldBy = await readXeroSendState();
+  if (heldBy !== "ready") return { found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0, heldBy };
   const queuedOperations = await prisma.xeroSyncOperation.findMany({
     where: {
       status: "PENDING",
@@ -210,6 +218,11 @@ export async function processQueuedXeroOperationRetries(
   };
 
   for (const queuedOperation of queuedOperations) {
+    const heldNow = await readXeroSendState();
+    if (heldNow !== "ready") {
+      result.heldBy = heldNow;
+      break;
+    }
     // #4373: the claim this REQUEUE row's outcomes are written under (`INV-INT-029`).
     const claimed = await claimQueuedRetryOperation(queuedOperation.id);
     if (!claimed) {
@@ -247,6 +260,16 @@ export async function processQueuedXeroOperationRetries(
 
       result.succeeded += 1;
     } catch (error) {
+      if (isXeroModuleOffRefusal(error)) {
+        // #5655: switched off under this retry. Its next write was refused before
+        // it went, and the original is back where it was, so this row waits too.
+        await prisma.xeroSyncOperation.updateMany({
+          where: { id: queuedOperation.id, ...ownRunningClaim(claimed) },
+          data: { status: "PENDING", startedAt: null },
+        });
+        result.skipped += 1;
+        continue;
+      }
       if (error instanceof XeroOperationResolvedInXeroError) {
         // #3635 (`INV-INT-025`): a retry queued before an officer resolved the
         // operation in Xero. `retryXeroSyncOperation` re-read the row and

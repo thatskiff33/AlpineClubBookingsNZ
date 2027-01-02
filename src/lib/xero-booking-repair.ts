@@ -10,6 +10,7 @@ export type {
   BookingXeroRepairScope,
 } from "./xero-booking-repair-types";
 
+import { assertXeroModuleOn } from "@/lib/xero-invoicing-guard";
 import type {
   BookingXeroRepairPassReport,
   BookingXeroRepairRunReport,
@@ -204,6 +205,8 @@ export async function runBookingXeroRepair(
   if ([...forcedActionKeys].filter((key) => key.startsWith("queue:organiser-historical:")).length > 50) {
     throw new Error("Review and apply at most 50 historical organiser invoices per run.");
   }
+  // #5655 (`INV-INT-059`): applying sends; a dry run only reads, so it still works.
+  if (apply) await assertXeroModuleOn();
   const deps = getDependencies(options?.dependencies);
   const startedAt = new Date();
   const xeroConnectionAvailable = await deps.isXeroConnected().catch(() => false);

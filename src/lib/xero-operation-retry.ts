@@ -1,5 +1,5 @@
 import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
-import { SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
+import { XERO_MODULE_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
 import { readOrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
 import type { XeroContactUpdateData } from "@/lib/xero-contacts";
 import { supplementaryReplayMayRecordPayment } from "@/lib/additional-capture-receipt-gate";
@@ -177,6 +177,19 @@ export class XeroOperationRetryError extends Error {
     this.name = "XeroOperationRetryError";
     this.status = status;
   }
+}
+
+/** #5655: read by name (`isXeroModuleOffRefusal`), so a queued retry it refuses waits rather than fails. */
+class XeroModuleOffRetryError extends XeroOperationRetryError {
+  constructor() {
+    super(XERO_MODULE_OFF_MESSAGE, 409);
+    this.name = "XeroModuleOffError";
+  }
+}
+
+/** #5655 (`INV-INT-059`): every Retry and requeue, whatever the document, while the module is off. */
+export async function refuseRetryWhileXeroModuleOff(): Promise<void> {
+  if (!(await isXeroInvoicingEnabled())) throw new XeroModuleOffRetryError();
 }
 
 /** ALP-1125: a refused Retry of an extra invoice, recorded under its own code so its words are shown whole. */
@@ -1363,6 +1376,7 @@ export async function retryXeroSyncOperation(
     throw new XeroOperationRetryError("Xero operation not found.", 404);
   }
 
+  await refuseRetryWhileXeroModuleOff(); // #5655 (`INV-INT-059`): before anything is requeued or sent.
   refuseRetryIfResolvedInXero(operation);
   if (!operation.replayable) throw new XeroOperationNotReplayableError(400);
   const retryMeta = getXeroOperationRetryMeta(operation);
@@ -1470,11 +1484,6 @@ export async function retryXeroSyncOperation(
   const subscriptionInvoicePayload = subscriptionInvoiceRequeuePayload(operation);
   const subscriptionChargeId = subscriptionInvoiceChargeId(operation);
   if (subscriptionInvoicePayload && subscriptionChargeId && operation.status === "FAILED") {
-    // #4986 (`INV-INT-040`): the route gate already hides Xero Operations while
-    // the module is off; this refuses the requeue itself, in the same words.
-    if (!(await isXeroInvoicingEnabled())) {
-      throw new XeroOperationRetryError(SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE, 409);
-    }
     await refuseSubscriptionInvoiceRetryWithNothingToDo(subscriptionChargeId);
     await requeueOutboxRowForRetry(
       operation,

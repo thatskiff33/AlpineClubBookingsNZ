@@ -28,6 +28,9 @@ import {
 } from "./lib/public-website-paths";
 import { getPublicWebsiteNonce } from "./lib/release-nonce";
 import { getSetupGateState, getSetupInProgressResponse } from "./lib/setup-gate";
+import { getAuthSecret } from "./lib/runtime-config";
+import { readSessionCookie } from "./lib/session-cookie";
+import { XERO_MODULE_OFF_MESSAGE } from "./lib/xero-invoicing-off";
 import { moduleDisabledPageResponse } from "./lib/module-disabled-page";
 import { isInexactAdminPagePath } from "./lib/admin-hubs";
 import {
@@ -682,10 +685,28 @@ export function getFeatureFlagBlockResponse(
     : new NextResponse(null, { status: 400 });
 }
 
-async function getEffectiveModuleBlockResponse(
-  pathname: string,
-  method: string,
-) {
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * #5655 (`INV-INT-059`): an officer's Xero button while the module is off. The
+ * status stays 404 but the body says the module is off, so Retry does not look
+ * like a missing record. Only for a session cookie that decodes: an anonymous
+ * caller still gets the frozen reply, so the module's state stays unreadable
+ * (#2405). The Internet Banking settings sit under this rule too, and send nothing.
+ */
+async function xeroModuleOffButtonResponse(request: NextRequest, flags: FeatureFlags) {
+  const path = normalisePathname(request.nextUrl.pathname);
+  if (!WRITE_METHODS.has(request.method) || !/^\/api\/admin\/(?:xero|members)\//.test(path)) return null;
+  if (getDisabledFeatureForPath(path, flags) !== "xeroIntegration") return null;
+  const secret = getAuthSecret();
+  if (!secret) return null;
+  const session = await readSessionCookie(request.headers.get("cookie"), { secret, requestUrl: request.nextUrl });
+  return session.status === "decoded" ? NextResponse.json({ error: XERO_MODULE_OFF_MESSAGE }, { status: 404 }) : null;
+}
+
+async function getEffectiveModuleBlockResponse(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const { method } = request;
   // An admin page reached only through another spelling of its path is a 404
   // too, before anything decides on that path (`isInexactAdminPagePath`).
   if (isInexactAdminPagePath(pathname)) return moduleDisabledPageResponse(method, isPageShapedPath(normalisePathname(pathname)));
@@ -694,7 +715,10 @@ async function getEffectiveModuleBlockResponse(
   }
 
   const effectiveFlags = await loadEffectiveModuleFlags();
-  return getFeatureFlagBlockResponse(pathname, effectiveFlags, method);
+  return (
+    (await xeroModuleOffButtonResponse(request, effectiveFlags)) ??
+    getFeatureFlagBlockResponse(pathname, effectiveFlags, method)
+  );
 }
 
 export async function proxy(request: NextRequest) {
@@ -866,10 +890,7 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  const featureFlagBlockResponse = await getEffectiveModuleBlockResponse(
-    request.nextUrl.pathname,
-    request.method,
-  );
+  const featureFlagBlockResponse = await getEffectiveModuleBlockResponse(request);
 
   if (featureFlagBlockResponse) {
     featureFlagBlockResponse.headers.set(CSP_HEADER, csp);

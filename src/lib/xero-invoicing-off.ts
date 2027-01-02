@@ -6,6 +6,41 @@
  */
 
 /**
+ * #5655 (`INV-INT-059`): what an officer's own button answers while the module is
+ * off. Nothing is queued and nothing is sent, so it says so rather than doing
+ * nothing quietly.
+ */
+export const XERO_MODULE_OFF_MESSAGE =
+  "The Xero module is off, so nothing was sent to Xero. Turn it on in Modules, then try again.";
+
+/** #5655: the same for "Sync from Xero now", which reads rather than sends. */
+export const XERO_SYNC_MODULE_OFF_MESSAGE =
+  "The Xero module is off, so nothing was read from Xero. Turn it on in Modules, then try again.";
+
+/** #5655: what the health screens say of queued work the switch is holding. */
+export const XERO_WAITING_MODULE_OFF_MESSAGE = "Waiting because the Xero module is off";
+
+/**
+ * A Xero write refused because the module is off. Raised before the request is
+ * built, so it carries the `preHttp` marker `isXeroCooldownRefusal` asks for:
+ * the operation was never attempted and goes back to waiting, not to FAILED.
+ */
+export class XeroModuleOffError extends Error {
+  readonly preHttp = true;
+  readonly status = 409;
+
+  constructor(message: string = XERO_MODULE_OFF_MESSAGE) {
+    super(message);
+    this.name = "XeroModuleOffError";
+  }
+}
+
+/** By name, as `isXeroCooldownRefusal` is: a retry refusal carries it too. */
+export function isXeroModuleOffRefusal(error: unknown): boolean {
+  return error instanceof Error && error.name === "XeroModuleOffError";
+}
+
+/**
  * The refusal of work that can only be done in Xero: retrying a charge's invoice
  * from the Subscriptions page or from Xero Operations. Confirming is not refused
  * (#4519): it bills in the app only.

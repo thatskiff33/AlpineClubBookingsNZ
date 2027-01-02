@@ -54,7 +54,9 @@ export function isXeroCooldownRefusal(error: unknown): boolean {
       by that point, leaving never-attempted operations terminally failed: the
       defect this predicate exists to prevent (#2423 F2).
     */
-    error.name === "XeroContactEnvironmentUnknownError";
+    error.name === "XeroContactEnvironmentUnknownError" ||
+    // #5655 (INV-INT-059): the module was switched off, asked at the same place.
+    error.name === "XeroModuleOffError";
   return (
     isCooldownName && (error as { preHttp?: unknown }).preHttp === true
   );

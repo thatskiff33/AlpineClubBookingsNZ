@@ -3,8 +3,8 @@ import { z } from "zod";
 import { asRecord } from "@/lib/xero-json";
 import { prisma } from "@/lib/prisma";
 import { bookingOwner } from "@/lib/booking-owner";
-import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
-import { isXeroConnected } from "@/lib/xero-token-store";
+import { readXeroSendState } from "@/lib/xero-invoicing-guard";
+import { XERO_SYNC_MODULE_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { reconcileXeroContact } from "@/lib/xero-inbound/contact";
@@ -38,9 +38,9 @@ export function xeroSyncNowRefusal(error: unknown, fallback: string): { message:
 }
 
 export async function requireConnection() {
-  if (!(await isEffectiveModuleEnabled("xeroIntegration")) || !(await isXeroConnected())) {
-    throw new XeroSyncNowError("Xero is not connected.", 409);
-  }
+  const state = await readXeroSendState();
+  if (state === "module-off") throw new XeroSyncNowError(XERO_SYNC_MODULE_OFF_MESSAGE, 409);
+  if (state === "disconnected") throw new XeroSyncNowError("Xero is not connected.", 409);
 }
 
 /**

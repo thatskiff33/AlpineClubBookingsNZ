@@ -81,7 +81,7 @@ import { closeCopyOfHeldDocument } from "@/lib/xero-outbox-held-copy";
 import { scanSpacesTaxCategoriesAwaitingMapping, xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { organisationContactDetailsOrganisationId, XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE } from "@/lib/organisation-contact-details-payload";
 import { syncOrganisationContactDetails } from "@/lib/organisation-xero-contact-details";
-import { isXeroConnected } from "@/lib/xero-token-store";
+import { readXeroSendState, type XeroSendState } from "@/lib/xero-invoicing-guard";
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
 import { countStuckQueuedRequestRows, NAMES_NO_QUEUE_TYPE, OUTBOX_PENDING_WHERE } from "@/lib/xero-stuck-queued-request";
 import { createXeroInvoiceForGroupSettlement } from "@/lib/xero-group-settlement-invoices";
@@ -2045,12 +2045,14 @@ export interface ProcessQueuedXeroOutboxOperationsResult {
   skipped: number;
   cooldownDeferred?: number; // #4375: of `skipped`, refused before any call; set only when non-zero
   unclaimableRequest?: number; // #5228: PENDING rows never scanned, their request naming no queue type (`pnpm run xero:stuck-queued-report`); set only when non-zero
+  heldBy?: Exclude<XeroSendState, "ready">; // #5655: the switch that kept rows waiting; set only when one did
 }
 
 export async function kickQueuedXeroOutboxOperationsIfConnected(options?: {
   limit?: number;
 }) {
-  if (!(await isXeroConnected())) {
+  // #5655 (`INV-INT-059`): the module on AND connected, for every starter.
+  if ((await readXeroSendState()) !== "ready") {
     return null;
   }
 
@@ -2061,6 +2063,9 @@ export async function processQueuedXeroOutboxOperations(options?: {
   limit?: number;
 }): Promise<ProcessQueuedXeroOutboxOperationsResult> {
   const limit = Math.min(Math.max(options?.limit ?? 10, 1), 50);
+  // #5655 (`INV-INT-059`): asked here too, so a direct caller obeys it. Queued rows stay PENDING.
+  const heldBy = await readXeroSendState();
+  if (heldBy !== "ready") return { found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0, heldBy };
   const queuedOperations = await prisma.xeroSyncOperation.findMany({
     // The indexed, immutable `queueType` column (#1271, item 3 of #1208): written
     // once at enqueue and never updated, so it names the row's queue type even
@@ -2095,6 +2100,12 @@ export async function processQueuedXeroOutboxOperations(options?: {
   if (unclaimableRequest > 0) result.unclaimableRequest = unclaimableRequest;
 
   for (const queuedOperation of queuedOperations) {
+    // #5655: switched off (or disconnected) while this batch ran: the rest stay PENDING.
+    const heldNow = await readXeroSendState();
+    if (heldNow !== "ready") {
+      result.heldBy = heldNow;
+      break;
+    }
     // #5228: the claim is built from the row's own column, never from the stored
     // request - a handler may have replaced that with its execution request.
     const queueType = queuedOperation.queueType;
