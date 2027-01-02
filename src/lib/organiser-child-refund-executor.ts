@@ -32,9 +32,9 @@ import {
   planOrganiserCancelChildRefunds,
 } from "@/lib/organiser-child-refund";
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed, organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
-import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
+import { isOrganiserChildRefundRow } from "@/lib/organiser-child-refund-row";
 import { findProviderRefundForKey, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
-import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, type GroupCardPayment } from "@/lib/organiser-child-refund-source";
+import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, settleGroupCardPaymentStatus, type GroupCardPayment } from "@/lib/organiser-child-refund-source";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -46,7 +46,7 @@ import {
   isOrganiserChildRefundKey,
   organiserChildRefundReasonForKey,
 } from "@/lib/payment-recovery-keys";
-import { EXCLUDED_LEDGER_REFUND_STATUSES, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
@@ -155,22 +155,12 @@ export async function recordOrganiserChildRefundInTransaction(
   await syncBookingLedgerSettlements({ paymentId, store: tx });
   // M6b (#4518, `INV-MONEY-058`): R12, paying the debt the sender's key reserved. Keyed by Stripe's refund id.
   await postCardRefundCash(tx, journal, { paymentId, attemptKeys: new Map([[refund.id, operation.idempotencyKey]]) });
-  const combined = await tx.paymentRefund.aggregate({
-    where: { stripePaymentIntentId: operation.paymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
-    _sum: { amountCents: true },
-  });
-  const combinedRefundedCents = combined._sum.amountCents ?? 0;
+  const combinedRefundedCents = await settleGroupCardPaymentStatus(tx, { ...settlement, paymentIntentId: operation.paymentIntentId });
   if (combinedRefundedCents > settlement.capturedCents) {
     throw new Error(
       `Refunds recorded on the combined payment of settlement ${settlement.settlementId} exceed what it captured`,
     );
   }
-  // Only while the settlement is still on this payment: the status is the current payment's, and a refund out of an
-  // earlier one says nothing about it (ALP-1424).
-  await tx.groupBookingSettlement.updateMany({
-    where: { id: settlement.settlementId, stripePaymentIntentId: operation.paymentIntentId, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES] } },
-    data: { status: settlementStatusForRefunds(combinedRefundedCents, settlement.capturedCents) },
-  });
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: input.claimWhere ?? { id: operation.id, status: { not: PaymentRecoveryOperationStatus.SUCCEEDED } },
     data: {
@@ -481,15 +471,10 @@ export async function recordOrganiserChildRefundStatus(
     // M6b (#4518, `INV-MONEY-058`): R13, the failed refund's cash and its answer reversed once: the debt is owed again.
     await postCardRefundCash(tx, journal, { paymentId: current.id, attemptKeys });
     const settlement = await findCombinedCardSettlementForChild(tx, current.booking);
-    if (settlement) {
-      const combined = await tx.paymentRefund.aggregate({
-        where: { stripePaymentIntentId: settlement.stripePaymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
-        _sum: { amountCents: true },
-      });
-      await tx.groupBookingSettlement.updateMany({
-        where: { id: settlement.id, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES, PaymentStatus.REFUNDED] } },
-        data: { status: settlementStatusForRefunds(combined._sum.amountCents ?? 0, settlement.amountCents) },
-      });
+    if (settlement && settlement.stripePaymentIntentId === row.stripePaymentIntentId) {
+      await settleGroupCardPaymentStatus(tx, {
+        settlementId: settlement.id, paymentIntentId: settlement.stripePaymentIntentId, capturedCents: settlement.amountCents,
+      }, [...ORGANISER_PAID_SETTLEMENT_STATUSES, PaymentStatus.REFUNDED]);
     }
     // #6010 (`INV-ADDPAY-069`): a "no credit note is needed" answer may be about the refund that failed, and it must
     // not hold back the one sent again. A busy note rolls all of this back, and the caller tries again.

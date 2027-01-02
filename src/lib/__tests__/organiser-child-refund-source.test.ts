@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { memberMoneyEventKeys as keys } from "@/lib/member-money";
 import { groupCardReceiptKeyPrefix } from "@/lib/member-money/internal/keys";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX, ORGANISER_CHILD_REFUND_KEY_PREFIX } from "@/lib/payment-recovery-keys";
 
 vi.mock("server-only", () => ({}));
@@ -29,8 +30,10 @@ const rows = vi.hoisted(() => ({
   receipts: [] as Receipt[],
   /** Payments the journal recorded as settling nothing, and whether that record has since been reversed. */
   settledNothing: {} as Record<string, "stands" | "reversed">,
-  refunds: [] as { stripePaymentIntentId: string; amountCents: number }[],
+  refunds: [] as { paymentId?: string; stripePaymentIntentId: string; amountCents: number; status?: string }[],
   debts: [] as Debt[],
+  /** Each joiner's payment of $45.00, and what the organiser has paid for them later on an invoice of its own. */
+  extras: {} as Record<string, number>,
   /** What a bank transfer paid of a closed debt, by debt id. */
   bankPaid: {} as Record<string, number>,
   lockStatements: 0,
@@ -40,6 +43,9 @@ vi.mock("@/lib/prisma", () => {
   const db = {
     $executeRaw: async () => { rows.lockStatements += 1; return 1; },
     groupBookingSettlement: {
+      updateMany: async ({ where, data }: { where: WhereInput; data: { status: string } }) => {
+        if (rows.settlement && matchesWhere(rows.settlement, where)) Object.assign(rows.settlement, data);
+      },
       findFirst: async ({ where }: { where: { groupBooking: { organiserBookingId: string } } }) =>
         where.groupBooking.organiserBookingId === "organiser-booking" ? rows.settlement : null,
     },
@@ -50,7 +56,20 @@ vi.mock("@/lib/prisma", () => {
         return entry ? { journal: { id: "j-1", reversedBy: entry[1] === "reversed" ? { id: "r-1" } : null, applications: [], lines: [] } } : null;
       },
     },
+    payment: {
+      findMany: async ({ where }: { where: WhereInput }) => ["one", "two"].map((id) => ({
+        id, amountCents: 4_500 + (rows.extras[id] ?? 0),
+        transactions: rows.extras[id] ? [{ amountCents: rows.extras[id], status: "SUCCEEDED", reason: ORGANISER_EXTRA_RECEIPT_REASON }] : [],
+      })).filter((row) => matchesWhere(row, where)),
+    },
     paymentRefund: {
+      groupBy: async ({ where }: { where: WhereInput }) => {
+        const totals = new Map<string, number>();
+        for (const row of rows.refunds) {
+          if (row.paymentId && matchesWhere(row, where)) totals.set(row.paymentId, (totals.get(row.paymentId) ?? 0) + row.amountCents);
+        }
+        return [...totals].map(([paymentId, amountCents]) => ({ paymentId, _sum: { amountCents } }));
+      },
       aggregate: async ({ where }: { where: { stripePaymentIntentId: string } }) => ({
         _sum: { amountCents: rows.refunds.filter((row) => row.stripePaymentIntentId === where.stripePaymentIntentId).reduce((sum, row) => sum + row.amountCents, 0) },
       }),
@@ -79,6 +98,7 @@ import {
   findEarlierCardPaymentOfChild,
   findGroupCardPaymentOfChild,
   readGroupCardPaymentEvidence,
+  settleGroupCardPaymentStatus,
   type GroupCardPaymentEvidence,
 } from "@/lib/organiser-child-refund-source";
 
@@ -99,7 +119,62 @@ beforeEach(() => {
   rows.refunds = [];
   rows.debts = [];
   rows.bankPaid = {};
+  rows.extras = {};
   rows.lockStatements = 0;
+});
+
+describe("what the organiser has had back", () => {
+  const payment = { settlementId: SETTLEMENT, paymentIntentId: A, capturedCents: 9_000 };
+  const refresh = () => settleGroupCardPaymentStatus(prisma as never, payment);
+
+  beforeEach(() => {
+    rows.settlement = { id: SETTLEMENT, stripePaymentIntentId: A, status: "SUCCEEDED" };
+    rows.debts = [debt("first", { paymentId: "one", status: "SUCCEEDED" }), debt("rest", { paymentId: "one", status: "SUCCEEDED" }),
+      debt("other", { paymentId: "two", status: "SUCCEEDED", paymentIntentId: B }), debt("open", { paymentId: "two" })];
+    rows.bankPaid = { first: 2_000, rest: 2_500, other: 4_500, open: 4_500 };
+    rows.refunds = [{ paymentId: "two", stripePaymentIntentId: B, status: "succeeded", amountCents: 4_500 },
+      { paymentId: "two", stripePaymentIntentId: A, status: "failed", amountCents: 4_500 }];
+  });
+
+  it("counts both bank closes and only this payment's counted refunds to the last cent", async () => {
+    await refresh();
+    expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
+    rows.refunds.push({ paymentId: "two", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_499 });
+    expect(await refresh()).toBe(4_499);
+    expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
+    rows.refunds.push({ paymentId: "two", stripePaymentIntentId: A, status: "succeeded", amountCents: 1 });
+    expect(await refresh()).toBe(4_500);
+    expect(rows.settlement?.status).toBe("REFUNDED");
+  });
+
+  it("never credits a double return to the other joiner", async () => {
+    rows.refunds.push({ paymentId: "one", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_500 });
+    expect(await refresh()).toBe(4_500);
+    expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
+  });
+
+  it("MUTATION: an extra the organiser paid later is no part of the share a bank close gives back", async () => {
+    // Ana's $45.00 went back twice and Ben had $35.00, so $10.00 of Ben's is still held. Read raw, Ana's payment says $55.00.
+    rows.extras = { one: 1_000 };
+    rows.refunds.push({ paymentId: "one", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_500 },
+      { paymentId: "two", stripePaymentIntentId: A, status: "succeeded", amountCents: 3_500 });
+    expect(await refresh()).toBe(8_000);
+    expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
+  });
+
+  it("a card return over one share cannot subtract a cent from recorded card cash", async () => {
+    rows.refunds.push({ paymentId: "one", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_501 },
+      { paymentId: "two", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_499 });
+    expect(await refresh()).toBe(9_000);
+    expect(rows.settlement?.status).toBe("REFUNDED");
+  });
+
+  it.each([[SETTLEMENT, B, "SUCCEEDED"], ["other", A, "SUCCEEDED"], [SETTLEMENT, A, "PENDING"], [SETTLEMENT, A, "REFUNDED"]])(
+    "leaves a different settlement, intent or starting status alone: %s %s %s", async (id, stripePaymentIntentId, status) => {
+      rows.settlement = { id, stripePaymentIntentId, status };
+      await refresh();
+      expect(rows.settlement.status).toBe(status);
+    });
 });
 
 describe("which card payment settled a joiner's group", () => {
