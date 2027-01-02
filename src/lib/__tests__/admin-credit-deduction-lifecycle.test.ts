@@ -121,7 +121,8 @@ describe("the deduction correction worker (#5241)", () => {
 
   it.each([
     ["a missing correction", () => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue(null), /not found/],
-    ["a cancelled correction", () => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), status: "CANCELLED" }), /cancelled/],
+    ["a cancelled correction", () => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), status: "CANCELLED", cancelledAt: seenAt }), /cancelled/],
+    ["a correction ended with its unfinished line given back (#5551)", () => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), status: "COMPLETED", cancelledAt: seenAt }), /cancelled/],
     ["an operation with no key", () => mocks.db.xeroSyncOperation.findUnique.mockResolvedValue({ ...claim, status: "RUNNING", idempotencyKey: null }), /idempotency key/],
   ])("fails the operation for %s", async (_name, arrange, message) => {
     arrange();
@@ -153,11 +154,11 @@ describe("the deduction correction worker (#5241)", () => {
     expect(mocks.db.adminCreditDeductionCorrectionLine.update).not.toHaveBeenCalled();
   });
 
-  it("lifts the fence after an outright Xero refusal while no line completed", async () => {
+  it("lifts the fence after an outright Xero refusal, whether or not another line completed (#5551)", async () => {
     mocks.correct.mockRejectedValue(Object.assign(new Error("Validation"), { statusCode: 400 }));
     await expect(run()).rejects.toThrow("Validation");
     expect(mocks.db.adminCreditDeductionCorrection.updateMany).toHaveBeenCalledWith({
-      where: { id: "correction", status: "RESERVED", providerMutationStartedAt: { not: null }, lines: { none: { completedAt: { not: null } } } },
+      where: { id: "correction", status: "RESERVED", providerMutationStartedAt: { not: null } },
       data: { providerMutationStartedAt: null },
     });
   });
@@ -357,5 +358,54 @@ describe("cancelling a deduction correction (#5241)", () => {
     expect((failure as Error).message).not.toMatch(/retry/i);
     expect(mocks.db.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     expect(mocks.db.memberCredit.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelling the unfinished part of a correction (#5551)", () => {
+  /** 2.00 noteless, 3.00 on a corrected note, 4.00 on one that is not. */
+  const partDone = (second: { completedAt: Date | null } = { completedAt: null }) => ({
+    ...correction(), request: { ...correction().request, amountCents: -900 },
+    lines: [
+      { ...correction().lines[0], completedAt: seenAt, xeroInvoiceId: "invoice" },
+      { ...correction().lines[0], id: "line-2", memberCreditId: "debit-2", xeroCreditNoteId: "note-2", amountCents: 400, ...second },
+    ],
+  });
+  beforeEach(() => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue(partDone()));
+
+  it("reads and restores only the unfinished note, and ends COMPLETED with the cancel recorded", async () => {
+    await expect(cancel()).resolves.toBe("part");
+    expect(mocks.untouched.mock.calls.map(([input]) => input.noteId)).toEqual(["note-2"]);
+    expect(mocks.db.adminCreditDeductionCorrection.updateMany).toHaveBeenCalledWith({
+      where: { id: "correction", status: "RESERVED", providerMutationStartedAt: null },
+      data: { status: "COMPLETED", completedAt: expect.any(Date), cancelledById: "officer", cancelledAt: expect.any(Date) },
+    });
+    expect(mocks.db.memberCredit.create.mock.calls.map(([arg]) => [arg.data.amountCents, arg.data.xeroCreditNoteId])).toEqual([[400, "note-2"]]);
+    expect(mocks.reverse.mock.calls.map(([, , input]) => input.writeDowns)).toEqual([{ memberId: "member", rowIds: ["debit-2"] }]);
+  });
+
+  it("links the corrected note's invoice and tells the member only the cents that stay deducted", async () => {
+    await cancel();
+    expect(mocks.link.mock.calls.map(([link]) => link.xeroObjectId)).toEqual(["invoice"]);
+    const entries = mocks.audit.mock.calls.map(([entry]) => entry);
+    expect(entries.map((entry) => entry.action)).toEqual([
+      "member.credit.deduction.xero_correction.complete", "member.credit.deduction.xero_correction.partial_cancel",
+    ]);
+    expect(entries[0]).toMatchObject({ memberId: "officer", targetId: "member", memberDisclosure: { text: expect.stringContaining("$5.00 deducted") } });
+    expect(entries[1]).toMatchObject({ category: "payment", details: expect.stringContaining("restored $4.00; $5.00 stays deducted"), metadata: { restoredCents: 400, deductedCents: 500 } });
+    expect(entries[1]).not.toHaveProperty("memberDisclosure");
+  });
+
+  it("restores nothing when a run corrected the line after the cancel first read it", async () => {
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValueOnce(partDone()).mockResolvedValue(partDone({ completedAt: seenAt }));
+    await expect(cancel()).rejects.toThrow(/ran while it was being checked/);
+    expect(mocks.db.memberCredit.create).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("refuses when every note is corrected and only the completion is missing", async () => {
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue(partDone({ completedAt: seenAt }));
+    await expect(cancel()).rejects.toThrow(/nothing to restore. Retry it to finish/);
+    expect(mocks.db.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    expect(mocks.db.adminCreditDeductionCorrection.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -60,7 +60,7 @@ const POSTING: PostingSite[] = [
     why: "R11: the noteless part of a deduction, and an own-money withdrawal; each caller posts its own row (below)" },
   { at: `${RESERVE}#reserveNotedCreditDeduction`, creates: { create: 1 }, doors: APPROVAL_DOORS, via: [APPROVAL], why: "R11: an approved deduction's noted and converted-document rows" },
   { at: "src/lib/admin-credit-deduction-cancel.ts#cancelAdminCreditDeductionCorrection", creates: { create: 1 }, doors: { postMemberCreditWriteDownReversal: 1 },
-    why: "R11: a cancelled deduction restored" },
+    why: "R11: a cancelled deduction restored, whole or its unfinished lines (#5551)" },
   { at: "src/lib/member-credit-age-up.ts#postAgeUpCreditLot", creates: { create: 1 }, doors: { postMemberCreditGrant: 1 }, why: "R11: an age-up credit" },
   { at: "src/lib/xero-applied-credit-spent-outside-app.ts#convergeCreditNoteSpentOutsideApp", creates: { create: 2 },
     doors: { postMemberCreditGiveBack: 1, postMemberCreditOutsideSpend: 1 }, why: "R10 and R22: a booking's credit released, then written down as spent in Xero" },

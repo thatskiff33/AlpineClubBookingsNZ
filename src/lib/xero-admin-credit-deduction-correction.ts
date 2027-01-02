@@ -3,21 +3,21 @@ import { prisma } from "@/lib/prisma";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { correctXeroCreditNote } from "@/lib/xero-credit-note-correction";
 import { adminCreditDeductionReference, type AdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
-import { creditDeductedDisclosureText } from "@/lib/admin-credit-deduction-reserve";
+import { recordDeductionCorrectionCompleted } from "@/lib/admin-credit-deduction-completion";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
-import { createAuditLog } from "@/lib/audit";
+import { completeXeroSyncOperation, failXeroSyncOperation } from "@/lib/xero-sync";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 
 /**
  * The fence says "a write may have landed without a reply". Lift it only when this
- * run ended on a definite answer and no line has completed: Xero refused a request
+ * run ended on a definite answer: Xero refused a request
  * outright (a 4xx other than a timeout or rate limit), a call was refused before
  * anything was sent (`preHttp`), or Xero's own state refused the correction before
  * this run wrote anything. Otherwise a correction that can never finish could never
  * be cancelled either. Cancel still reads Xero itself before restoring any cents,
- * and refuses if this operation ran since it looked.
+ * and refuses if this operation ran since it looked. A line already completed does
+ * not hold the fence: cancel leaves it done and restores only the others (#5551).
  */
 async function releaseFenceAfterRefusal(correctionId: string, error: unknown, wroteThisRun: boolean): Promise<void> {
   const status = getXeroErrorStatusCode(error);
@@ -26,7 +26,7 @@ async function releaseFenceAfterRefusal(correctionId: string, error: unknown, wr
   const refusedOnRead = error instanceof Error && error.name === "XeroCreditNoteCorrectionRefusal" && !wroteThisRun;
   if (!refusedByXero && !neverSent && !refusedOnRead) return;
   await prisma.adminCreditDeductionCorrection.updateMany({
-    where: { id: correctionId, status: "RESERVED", providerMutationStartedAt: { not: null }, lines: { none: { completedAt: { not: null } } } },
+    where: { id: correctionId, status: "RESERVED", providerMutationStartedAt: { not: null } },
     data: { providerMutationStartedAt: null },
   }).catch(() => undefined);
 }
@@ -75,7 +75,8 @@ export async function completeAdminCreditDeductionCorrection(input: {
       where: { id: payload.correctionId }, include: { lines: true, request: true },
     });
     if (!correction) throw new Error("Credit deduction correction not found");
-    if (correction.status === "CANCELLED") throw new Error("This credit deduction correction was cancelled");
+    // Set by both ways a cancel ends one: in full, and with its corrected lines kept (COMPLETED, #5551).
+    if (correction.cancelledAt) throw new Error("This credit deduction correction was cancelled");
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperation.id } });
     if (!operation?.idempotencyKey) throw new Error("Credit correction has no durable idempotency key");
     if (operation.status !== "RUNNING" || operation.startedAt?.getTime() !== syncOperation.startedAt?.getTime()) return;
@@ -89,7 +90,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
     });
     // Several notes: ask Xero about every one before the first write. A note that can never be
     // corrected (mixed lines, voided, spent) then fails the correction while cancel can still
-    // restore all of it, not after an earlier note's write has made it uncancellable.
+    // restore all of it, not only the notes still uncorrected when it failed (#5551).
     if (pending.length > 1 && pending.length === correction.lines.length && !correction.providerMutationStartedAt) {
       for (const line of pending) {
         await correctXeroCreditNote({ ...lineInput(line), beforeMutation: async () => { throw new PreflightPassed(); } })
@@ -124,23 +125,11 @@ export async function completeAdminCreditDeductionCorrection(input: {
         data: { status: "COMPLETED", completedAt: new Date() },
       });
       if (claimed.count === 1) {
-        const lines = await tx.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correction.id } });
-        for (const line of lines) {
-          if (line.xeroInvoiceId) await upsertXeroObjectLink({
-            localModel: "AdminCreditDeductionCorrection", localId: correction.id,
-            xeroObjectType: "INVOICE", xeroObjectId: line.xeroInvoiceId,
-            role: "CREDIT_DEDUCTION_CORRECTION",
-          }, { store: tx });
-        }
-        // Read again here (ALP-1236): the approving officer's own record can be merged away during the Xero calls.
-        const approved = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { request: { select: { reviewedById: true } } } });
-        await createAuditLog({
-          action: "member.credit.deduction.xero_correction.complete", category: "payment",
-          entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
-          targetId: owner.memberId, memberId: approved?.request.reviewedById ?? undefined,
-          details: "Approved credit deduction completed in Xero.",
-          memberDisclosure: { visibility: "member-facing", text: creditDeductedDisclosureText(correction.request, format) },
-        }, tx);
+        await recordDeductionCorrectionCompleted(tx, {
+          correctionId: correction.id, requestId: correction.requestId, memberId: owner.memberId, format,
+          lines: await tx.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correction.id } }),
+          deducted: correction.request,
+        });
       }
       return completeXeroSyncOperation(syncOperation, {}, { store: tx });
     });

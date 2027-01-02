@@ -358,28 +358,38 @@ no correction invoice. Cancel checks Xero itself each time.
   void the correction invoice in Xero (its reference starts "Credit
   deduction"), then cancel.
 - **Xero may have been changed and the app could not tell** (a timeout or lost
-  reply), **or one note of several is already corrected:** cancel is refused.
-  Retry until it finishes. A correction cannot be marked resolved.
+  reply): cancel is refused. Retry until it finishes. A correction cannot be
+  marked resolved.
+- **One note of several is already corrected and the rest cannot be:** see
+  [below](#when-only-some-of-the-notes-can-be-corrected).
 - **The member was merged into another member:** the correction moves with the
   credit. Look for it on the surviving member's credit card and retry or cancel
   it there. A cancel already under way when the merge lands is refused, and
   nothing is changed.
 
-**Known limit.** A deduction across notes A and B that has corrected A, where
-B is then changed in Xero (spent, or voided when the app was to bill it back),
-stays held for good: the retry keeps failing with "NOTE_CHANGED_IN_XERO" and
-cancel is refused. The voided-note alert still fires if B was voided. Fix it by
-hand:
+#### When only some of the notes can be corrected
 
-1. Open the failed correction on the [Xero operations list](xero.md) and note
-   which credit note it names and the amount taken from it.
-2. If the note was spent in Xero by mistake, remove that allocation in Xero so
-   the note has the amount free again, then **Retry**. If the app was to void
-   the note, voiding it in Xero and retrying also finishes it.
-3. Otherwise (the note was voided, or its use in Xero must stand) ask a
-   developer to reconcile it, so the member's credit in the app and the note's
-   remaining credit in Xero agree again. The app cannot yet cancel only the
-   unfinished part.
+A deduction across notes A and B may correct A, and then find that B was
+changed in Xero (spent, or voided when the app was to bill it back). The retry
+fails with "NOTE_CHANGED_IN_XERO". The member's credit card shows how much is
+corrected in Xero and how much is still held.
+
+1. If B was spent in Xero by mistake, remove that allocation in Xero so the
+   note has the amount free again, then **Retry**. If the app was to void B,
+   voiding it in Xero and retrying also finishes it.
+2. Otherwise press **Retry** once on the [Xero operations list](xero.md). It
+   fails again, and shows the app that nothing is still on its way to Xero.
+3. Press **Cancel the unfinished part** on the member's credit card. The app
+   checks B in Xero and gives back only the amount it was to take from B. The
+   amount taken from A, and any credit that had no note, stays deducted, and the
+   member is told that smaller amount.
+4. If cancel says Xero already holds part of the correction, void the correction
+   invoice for B in Xero (its reference starts "Credit deduction"), then cancel
+   again.
+
+If B was voided in Xero, the credit given back has no live note behind it. Ask
+the treasurer what the void was for; if the member should not have that credit,
+it still has to be dealt with.
 
 ### Post or reverse opening credits
 
@@ -444,7 +454,7 @@ This is a review queue — its per-review inputs:
 | Admin Notes | Note visible to the member | Optional |
 | Notify choice (approve/reject) | Whether the member is emailed | Recorded in the audit log either way |
 | Approve / Reject (credit) | Action a manual credit adjustment | Two-person rule: the requester cannot approve |
-| Cancel (Waiting for Xero correction) | Stop a deduction's Xero correction and give the credit back | Finance edit; only while Xero holds nothing of the correction |
+| Cancel (Waiting for Xero correction) | Stop a deduction's Xero correction and give the credit back; once a note is corrected, only the unfinished part | Finance edit; only for notes Xero holds nothing of the correction on |
 | Import opening credits | Preview and post a moving-in club's opening credit | Finance edit; one approval; up to 500 rows; a file posts once |
 | Reverse batch | Remove a whole opening-credit batch | Finance edit; a reason is required; refused once any of it is spent |
 

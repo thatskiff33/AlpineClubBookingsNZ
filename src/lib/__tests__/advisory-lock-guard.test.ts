@@ -3196,7 +3196,8 @@ describe("M5c credit writers keep the member credit key before rows, payments an
     const cancel = source("src/lib/admin-credit-deduction-cancel.ts");
     inOrder(cancel, ["assertXeroCreditNoteCorrectionUntouched(", "await resolveBookingMoneyPostingContext()", "prisma.$transaction(",
       "await lockMemberCreditLedger(input.memberId, tx);", "if (held?.memberId !== input.memberId) throw", "tx.xeroSyncOperation.updateMany(",
-      "tx.adminCreditDeductionCorrection.updateMany(", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
+      "if (completedLineIds(held.lines) !== completedLineIds(correction.lines)) throw", "tx.adminCreditDeductionCorrection.updateMany(",
+      "postMemberCreditWriteDownReversal(tx, journal,", "await recordDeductionCorrectionCompleted(tx,"], "deduction cancel");
     const credit = source("src/lib/member-credit.ts");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
     inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",

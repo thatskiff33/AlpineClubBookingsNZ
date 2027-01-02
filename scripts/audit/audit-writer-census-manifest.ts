@@ -1894,7 +1894,7 @@ export const MEMBER_FACING_AUDIT_WRITERS_2695: Readonly<
   // agrees. PUBLISHES: the amount deducted, as money, and the officer's
   // `description`. Not a new disclosure: approval of such a deduction declares
   // none (`auditQueuedDeductionApproval`).
-  "src/lib/xero-admin-credit-deduction-correction.ts::completeAdminCreditDeductionCorrection#0":
+  "src/lib/admin-credit-deduction-completion.ts::recordDeductionCorrectionCompleted#0":
     "member.credit.deduction.xero_correction.complete",
 
   // ─── #2562's member-facing note, preserved rather than widened ──────────────

@@ -216,6 +216,8 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     amountCents: number;
     description: string;
     createdAt: Date;
+    /** #5551: the cents of its notes already corrected in Xero. */
+    correctedCents: number;
   }>;
   ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes;
   ownMoneyDocumentNotice: OwnMoneyDocumentNotice;
@@ -252,7 +254,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     approvalRequest: { createdAt: true, reviewedAt: true },
     receiptStatus: true,
   },
-  pendingCorrections: { id: true, requestId: true, amountCents: true, description: true, createdAt: true },
+  pendingCorrections: { id: true, requestId: true, amountCents: true, description: true, createdAt: true, correctedCents: true },
   pendingRequests: {
     id: true,
     amountCents: true,

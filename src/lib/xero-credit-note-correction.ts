@@ -107,8 +107,10 @@ export async function correctXeroCreditNote(input: XeroCreditNoteCorrectionInput
   const total = exactProviderAmountToCents(note.total);
   const remaining = exactProviderAmountToCents(note.remainingCredit);
   if (input.mode === "VOID") {
-    if (total !== input.cents) throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note total no longer matches the full deduction.");
+    // First, whatever its total: a voided note holds no credit, which is all this line asks for. Cancel cannot
+    // tell whose void it was and refuses it, so refusing a note edited and then voided here would strand the line (#5551).
     if (note.status === CreditNote.StatusEnum.VOIDED) return { xeroInvoiceId: null, xeroAllocationId: null };
+    if (total !== input.cents) throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note total no longer matches the full deduction.");
     if (note.status !== CreditNote.StatusEnum.AUTHORISED || remaining !== total || note.allocations?.some(a => !a.isDeleted) || note.payments?.length) {
       throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note is no longer wholly unused; cancel and request the deduction again.");
     }

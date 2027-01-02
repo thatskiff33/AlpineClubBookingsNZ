@@ -182,6 +182,13 @@ describe("#5241 Xero credit deduction correction", () => {
     expect(fake.snapshot().creditNotes[0]!.status).toBe("AUTHORISED");
   });
 
+  it("finishes a void line on a note edited and then voided in Xero, which cancel cannot release (#5551)", async () => {
+    fake.voidCreditNote(noteId);
+    const beforeMutation = vi.fn();
+    await expect(correctXeroCreditNote({ ...correction(5000, "VOID"), beforeMutation })).resolves.toEqual({ xeroInvoiceId: null, xeroAllocationId: null });
+    expect(beforeMutation).not.toHaveBeenCalled();
+  });
+
   it("refuses an allocation of its invoice for another amount", async () => {
     const invoiceId = await adoptable();
     fake.allocate("short", noteId, invoiceId, 500);

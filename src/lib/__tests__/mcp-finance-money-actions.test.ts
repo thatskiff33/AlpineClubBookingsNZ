@@ -529,7 +529,7 @@ describe("get_member_credits", () => {
     h.getMemberCreditBalance.mockResolvedValue(4_000);
     h.getAdminMemberCreditHistory.mockResolvedValue(HISTORY);
     h.getPendingAdminAdjustmentRequests.mockResolvedValue(PENDING);
-    const corrections = [{ id: "correction-1", requestId: "adj-3", amountCents: -2_500, description: "Granted by mistake", createdAt: "2026-06-30T04:00:00.000Z" }];
+    const corrections = [{ id: "correction-1", requestId: "adj-3", amountCents: -2_500, description: "Granted by mistake", createdAt: "2026-06-30T04:00:00.000Z", correctedCents: 0 }];
     h.getPendingCreditDeductionCorrections.mockResolvedValue(corrections);
     const receiptAccounts = { MEMBER_RECEIPTS_BANK: "090", STRIPE_BANK: null };
     h.ownMoneyReceiptAccountCodes.mockResolvedValue(receiptAccounts);

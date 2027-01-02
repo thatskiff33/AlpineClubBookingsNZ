@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue({ ok: true, session: { user: { id: "officer-1" } } });
   mocks.getClientIp.mockReturnValue("127.0.0.1");
-  mocks.cancel.mockResolvedValue(undefined);
+  mocks.cancel.mockResolvedValue("whole");
 });
 
 describe("cancel credit deduction correction route", () => {
@@ -33,6 +33,11 @@ describe("cancel credit deduction correction route", () => {
     const response = await POST(request(), params);
     expect(response.status).toBe(200);
     expect(mocks.cancel).toHaveBeenCalledWith({ memberId: "member-1", correctionId: "correction-1", adminId: "officer-1", ipAddress: "127.0.0.1" });
+  });
+
+  it.each([["whole", /cancelled and credit restored/], ["part", /already corrected in Xero stays deducted/]])("says what a %s cancel gave back", async (outcome, message) => {
+    mocks.cancel.mockResolvedValue(outcome);
+    expect(await (await POST(request(), params)).json()).toEqual({ success: true, message: expect.stringMatching(message) });
   });
 
   it("shows the refusal when Xero already changed", async () => {

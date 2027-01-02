@@ -678,11 +678,11 @@ cent. It never raises a second credit note.
   retry reads the note and finds the invoice by reference before writing. A
   note changed in Xero, or with mixed lines, fails without a write; several
   are read before the first write.
-- **Cancel only when untouched.** Cancel reads the operation, then Xero: no live
-  invoice with the reference, and a void line's note not voided. Under the lock
-  it claims the operation exactly as read, then the correction, and writes
-  restore rows. The fence (`providerMutationStartedAt`) refuses cancel; it lifts
-  only with no line completed and a definite refusal. Never marked resolved.
+- **Cancel only untouched lines.** Cancel asks Xero about each uncompleted line:
+  no live invoice with the reference, and a void line's note not voided. Under
+  the lock it claims the operation as read, then the correction, and restores
+  those lines. Completed lines stay: COMPLETED with `cancelledAt`. The fence
+  (`providerMutationStartedAt`) refuses cancel; only a definite refusal lifts it.
 - **Readers wait.** The outside-spend mirror, the converge and the flag skip a
   note while its correction is RESERVED (`admin-credit-deduction-note-guard.ts`).
   A note voided by a completed correction raises no alert.

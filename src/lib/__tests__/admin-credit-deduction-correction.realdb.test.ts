@@ -7,6 +7,7 @@
  * a lost reply applies the correction once; and racing writers leave one outcome.
  * ALP-1206: a member merge between the worker's Xero calls moves the correction to
  * the surviving member, and the worker then takes the surviving member's key.
+ * #5551: with one of two notes corrected, a cancel gives back the other's cents only, once.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -579,6 +580,115 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     expect([noteId, secondNoteId]).toContain(voidLine.xeroCreditNoteId);
   });
 
+  /** Runs `work` once, just before the named Xero call is sent, or before the first call of any name once `when` holds. */
+  function beforeXeroCall(name: string | { when: () => Promise<boolean> }, work: () => Promise<void>) {
+    let ran = false;
+    override.setXeroClientForTests({ tenantId: session.tenantId, xero: { accountingApi: new Proxy(session.xero.accountingApi, {
+      get(target, key) {
+        const method = Reflect.get(target, key) as (...args: unknown[]) => Promise<unknown>;
+        if (ran || typeof method !== "function" || (typeof name === "string" && key !== name)) return method;
+        return async (...args: unknown[]) => {
+          if (typeof name === "string" || await name.when()) {
+            ran = true;
+            await work();
+          }
+          return method.apply(target, args);
+        };
+      },
+    }) } as never });
+  }
+
+  describe("partial cancellation (#5551)", () => {
+    async function interrupted(change: "void" | "stop" | "invoice") {
+      const { noteId, lotId } = await seedNotedGrant();
+      const second = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
+        type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
+        contact: { contactID: contactId }, lineAmountTypes: LineAmountTypes.Inclusive,
+        lineItems: [{ description: "Second grant", quantity: 1, unitAmount: 50, accountCode: "400", taxType: "OUTPUT2" }],
+      }] });
+      const secondId = second.body.creditNotes![0]!.creditNoteID!;
+      await db.memberCredit.update({ where: { id: lotId }, data: { amountCents: 5_000 } });
+      await db.memberCredit.createMany({ data: [
+        { memberId: MEMBER, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "Split", xeroCreditNoteId: noteId },
+        ...[1, 2].map(part => ({ memberId: MEMBER, amountCents: 2_500, type: "ADMIN_ADJUSTMENT" as const, description: `Split ${part}`, xeroCreditNoteId: secondId })),
+        { memberId: MEMBER, amountCents: 500, type: "ADMIN_ADJUSTMENT", description: "No note" },
+      ] });
+      const { request } = await approvedDeduction(15_500);
+      const reserved = await correctionOf(request.id);
+      expect(reserved.lines.map(line => line.mode)).toEqual(["INVOICE", "INVOICE"]);
+      beforeXeroCall({ when: async () => (await correctionOf(request.id)).lines.some(line => line.completedAt) }, async () => {
+        const remaining = (await correctionOf(request.id)).lines.find(line => !line.completedAt)!;
+        if (change === "void") fake.voidCreditNote(remaining.xeroCreditNoteId);
+        if (change === "stop") throw Object.assign(new Error("Stopped"), { statusCode: 400 });
+        // Xero raises the second note's invoice but answers with a refusal: a live invoice, no fence, no completed line.
+        if (change === "invoice") session.failAfterApply("createInvoices", { statusCode: 400, body: { Message: "reply lost" } });
+      });
+      await expect(runWorker(reserved.id)).rejects.toThrow(change === "void" ? /NOTE_CHANGED_IN_XERO/ : change === "stop" ? /Stopped/ : undefined);
+      const cancelIt = () => cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: reserved.id, adminId: APPROVER });
+      if (change === "void") {
+        await expect(cancelIt()).rejects.toThrow(/Retry it/);
+        await expect(runWorker(reserved.id)).rejects.toThrow(/NOTE_CHANGED_IN_XERO/);
+      }
+      const current = await correctionOf(request.id);
+      expect(current.providerMutationStartedAt).toBeNull();
+      const done = current.lines.find(line => line.completedAt)!;
+      const pending = current.lines.find(line => !line.completedAt)!;
+      return { cancelIt, done, pending, current };
+    }
+
+    it("restores only the unfinished line once after an external void, retaining the completed invoice and noteless deduction", async () => {
+      const { cancelIt, done, pending, current } = await interrupted("void");
+      const results = await Promise.allSettled([cancelIt(), cancelIt()]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { name: "MemberCreditValidationError" } });
+      await expect(cancelIt()).rejects.toThrow(/already ended/);
+      await expect(runWorker(current.id)).rejects.toThrow(/not claimable/);
+      expect(await correctionOf(current.requestId)).toMatchObject({ status: "COMPLETED", completedAt: expect.any(Date), cancelledAt: expect.any(Date), cancelledById: APPROVER });
+      expect(await db.xeroSyncOperation.findFirst({ where: { localId: current.id } })).toMatchObject({ status: "CANCELLED" });
+      expect(await db.memberCredit.findMany({ where: { memberId: MEMBER, description: { startsWith: "Credit deduction cancelled:" } } })).toMatchObject([{ amountCents: pending.amountCents, xeroCreditNoteId: pending.xeroCreditNoteId }]);
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(pending.amountCents);
+      expect(await freeOnNote(done.xeroCreditNoteId)).toBe(xeroNote(done.xeroCreditNoteId).remainingCreditCents);
+      expect(fake.snapshot().allocations).toMatchObject([{ amountCents: done.amountCents, invoiceID: done.xeroInvoiceId }]);
+      expect(await db.xeroObjectLink.count({ where: { localId: current.id, xeroObjectId: done.xeroInvoiceId! } })).toBe(1);
+      const { noteHasOpenDeductionCorrection } = await import("@/lib/admin-credit-deduction-note-guard");
+      expect(await noteHasOpenDeductionCorrection(db, pending.xeroCreditNoteId)).toBe(false);
+      const { readAdditionalSubjectRecords } = await import("@/lib/subject-access-export-additional");
+      const exported = await readAdditionalSubjectRecords(MEMBER);
+      expect(exported.AdminCreditDeductionCorrection).toMatchObject([{ status: "COMPLETED", cancelledAt: expect.any(Date) }]);
+      expect(exported.AdminCreditDeductionCorrectionLine).toContainEqual(expect.objectContaining({ amountCents: pending.amountCents, completedAt: null }));
+      expect(await db.auditLog.findMany({ where: { entityId: current.requestId, action: "member.credit.deduction.xero_correction.partial_cancel" } })).toMatchObject([{ category: "payment", metadata: expect.objectContaining({ restoredCents: pending.amountCents }) }]);
+    });
+
+    it("loses to a retry finishing the other note during the cancellation read", async () => {
+      const { cancelIt, current } = await interrupted("stop");
+      beforeXeroCall("getInvoices", () => runWorker(current.id));
+      await expect(cancelIt()).rejects.toThrow();
+      expect(fake.snapshot().allocations).toHaveLength(2);
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(0);
+      expect((await correctionOf(current.requestId)).cancelledAt).toBeNull();
+    });
+
+    it("gives back an unfinished line whose note is still good, and a later run of its operation asks Xero nothing", async () => {
+      const { cancelIt, done, pending, current } = await interrupted("stop");
+      await expect(cancelIt()).resolves.toBe("part");
+      for (const line of [done, pending]) expect(await freeOnNote(line.xeroCreditNoteId)).toBe(xeroNote(line.xeroCreditNoteId).remainingCreditCents);
+      await db.xeroSyncOperation.updateMany({ where: { localId: current.id }, data: { status: "PENDING", completedAt: null } });
+      let asked = false;
+      beforeXeroCall({ when: async () => true }, async () => { asked = true; });
+      await expect(runWorker(current.id)).rejects.toThrow(/was cancelled/);
+      expect(asked).toBe(false);
+      expect(fake.snapshot().allocations).toHaveLength(1);
+    });
+
+    it("refuses a live unfinished invoice until voided, then agrees with Xero on both notes", async () => {
+      const { cancelIt, done, pending } = await interrupted("invoice");
+      await expect(cancelIt()).rejects.toThrow(/void its correction invoice/);
+      fake.voidInvoice(fake.snapshot().invoices.find(invoice => invoice.invoiceID !== done.xeroInvoiceId)!.invoiceID);
+      await cancelIt();
+      for (const line of [done, pending]) expect(await freeOnNote(line.xeroCreditNoteId)).toBe(xeroNote(line.xeroCreditNoteId).remainingCreditCents);
+    });
+  });
+
   describe("against a member merge (ALP-1206)", () => {
     const COMPLETE = "member.credit.deduction.xero_correction.complete";
 
@@ -593,24 +703,6 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     /** The officer's preview of merging MEMBER into SURVIVOR; the returned call runs that merge, which deletes MEMBER. */
     const previewedMerge = () => previewMerge(SURVIVOR, MEMBER, APPROVER);
     const mergeIntoSurvivor = async () => { await (await previewedMerge())(); };
-
-    /** Runs `work` once, just before the named Xero call is sent, or before the first call of any name once `when` holds. */
-    function beforeXeroCall(name: string | { when: () => Promise<boolean> }, work: () => Promise<void>) {
-      let ran = false;
-      override.setXeroClientForTests({ tenantId: session.tenantId, xero: { accountingApi: new Proxy(session.xero.accountingApi, {
-        get(target, key) {
-          const method = Reflect.get(target, key) as (...args: unknown[]) => Promise<unknown>;
-          if (ran || typeof method !== "function" || (typeof name === "string" && key !== name)) return method;
-          return async (...args: unknown[]) => {
-            if (typeof name === "string" || await name.when()) {
-              ran = true;
-              await work();
-            }
-            return method.apply(target, args);
-          };
-        },
-      }) } as never });
-    }
 
     type Holder = Awaited<ReturnType<typeof holdInAnotherSession>>;
     /** Another writer of the surviving member's credit. It holds their key and nothing else. */

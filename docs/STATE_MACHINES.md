@@ -3968,24 +3968,30 @@ with a Xero credit note; deductions of noteless credit alone have none.
 deduction approved -> RESERVED (write-down rows hold the cents; one ADMIN_CREDIT_DEDUCTION_CORRECTION queued)
 RESERVED -> COMPLETED   every line voided or billed back in Xero; member-facing notice written
 RESERVED -> RESERVED    a Xero failure; the operation is FAILED and only Retry or Cancel moves it
-RESERVED -> CANCELLED   officer cancel, only while Xero holds nothing of the correction; restore rows give the cents back
+RESERVED -> CANCELLED   officer cancel with no line completed, only while Xero holds nothing of the correction; restore rows give the cents back
+RESERVED -> COMPLETED (part)   officer cancel with a line completed; restore rows give back only the other lines' cents (#5551)
 ```
 
 Every transition is a status-guarded `updateMany` under the credit-ledger lock
 of the member who holds the correction when the lock is taken: after a member
 merge the worker moves to the surviving member's lock, and a cancel under way
 is refused (ALP-1206). `providerMutationStartedAt` records that a Xero write may
-have landed; while set, cancel is refused. A failed run clears it only when no
-line has completed and the run ended on a definite answer: Xero refused a
+have landed; while set, cancel is refused. A failed run clears it only when
+the run ended on a definite answer: Xero refused a
 request outright, a call was refused before anything was sent, or Xero's own
 state refused the correction before that run wrote. Cancel claims the
 operation's row exactly as it read it before asking Xero (status, `startedAt`
 and `updatedAt`), so a run in between refuses the cancel. The operation can be
-retried or cancelled, never marked resolved. Once one line of several has
-completed, the correction can only be retried.
-Known limit (owner decision, 28 Nov 2026): if a later note is then changed in
-Xero so it can never be corrected, the correction stays `RESERVED` for good;
-the voided-note alert still fires. The officer guide has the manual steps.
+retried or cancelled, never marked resolved.
+
+"Partially completed" is derived, not a status: `COMPLETED` with `cancelledAt`
+and `cancelledById` set. Each of its lines with no `completedAt` had its cents
+restored; completed lines and noteless cents stay deducted. Cancel asks Xero
+only about the unfinished lines, and under the lock refuses if the completed
+set changed since it first read them. Member notice and invoice links are
+written as for a full completion, for the cents that stay deducted. Readers of
+`COMPLETED` alone stay right, because each restored line's write-down row nets
+against its restore row.
 
 ### A member's own money receipt (#5527)
 

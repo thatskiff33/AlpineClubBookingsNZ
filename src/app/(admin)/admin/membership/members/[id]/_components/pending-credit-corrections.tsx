@@ -4,12 +4,13 @@ import Link from "next/link"
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { useClubFormat } from "@/components/club-format-provider"
 import { adminHref } from "@/lib/admin-hubs"
-import { formatSignedCents } from "@/lib/utils"
+import { formatCents, formatSignedCents } from "@/lib/utils"
 import type { PendingCreditDeductionCorrectionItem } from "../_types"
 
 /**
  * #5241: approved deductions whose Xero correction is still running. The cents are
  * held off the balance; Cancel restores them only while Xero holds nothing of the correction.
+ * #5551: once some of its credit notes are corrected, Cancel restores the other notes' part only.
  */
 export function PendingCreditCorrections({
   corrections,
@@ -28,12 +29,20 @@ export function PendingCreditCorrections({
     <div className="mb-4 rounded-md border border-warning-6 bg-warning-3 p-4">
       <p className="text-sm font-medium text-warning-11">Waiting for Xero correction</p>
       <p className="mb-3 text-xs text-warning-11">
-        These approved deductions are reserved and cannot be spent. Cancel restores the credit only if Xero has not changed.
+        These approved deductions are reserved and cannot be spent. Cancel restores only credit that Xero has not already corrected.
       </p>
       <ul className="space-y-3">
         {corrections.map((correction) => (
           <li key={correction.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span>{formatSignedCents(correction.amountCents, format)}: {correction.description}</span>
+            <div>
+              <p>{formatSignedCents(correction.amountCents, format)}: {correction.description}</p>
+              {correction.correctedCents > 0 && (
+                <p className="text-xs text-warning-11">
+                  {formatCents(correction.correctedCents, format)} corrected in Xero, {formatCents(-correction.amountCents - correction.correctedCents, format)} still held.
+                  {" "}If a retry cannot finish it, cancel the unfinished part.
+                </p>
+              )}
+            </div>
             <ViewOnlyActionButton
               canEdit={canEdit}
               size="sm"
@@ -41,7 +50,7 @@ export function PendingCreditCorrections({
               disabled={cancellingCorrectionId !== null}
               onClick={() => onCancel(correction.id)}
             >
-              {cancellingCorrectionId === correction.id ? "Checking Xero..." : "Cancel correction"}
+              {cancellingCorrectionId === correction.id ? "Checking Xero..." : correction.correctedCents > 0 ? "Cancel the unfinished part" : "Cancel correction"}
             </ViewOnlyActionButton>
           </li>
         ))}

@@ -187,7 +187,8 @@ export function useMemberCredits(id: string) {
     try {
       const res = await fetch(`/api/admin/members/${id}/credits/corrections/${correctionId}`, { method: "POST" });
       if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to cancel Xero correction");
-      toast.success("Xero correction cancelled and credit restored");
+      const data: { message: string } = await res.json();
+      toast.success(data.message);
       await fetchCredits();
     } catch (err) {
       setAdjustmentError(saveErrorMessage(err, "Failed to cancel Xero correction"));
