@@ -829,8 +829,8 @@ differences (#4391):
 
 - The fresh credit note, and its refund payment in Xero, are dated **the same day
   as the voided note**, not today. If that day is in a period Xero has locked, the
-  job fails on **Xero Operations** and says so: raise the note in Xero by hand,
-  then mark the job resolved. The app does not track a note raised this way, so if
+  job fails on **Xero Operations** and says so. Look in Xero first: if the note is
+  not there, raise it by hand, then mark the job resolved. The app does not track a note raised this way, so if
   it is voided later, nothing comes back to this list.
 - Until you answer, the request and the member's own booking page show the amount
   as still to be refunded. If the club keeps it, they show it was not refunded.

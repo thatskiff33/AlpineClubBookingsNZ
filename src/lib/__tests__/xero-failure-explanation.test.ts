@@ -179,9 +179,9 @@ describe("explainXeroFailure: codes the app names itself", () => {
     expect(failure).toBeInstanceOf(RefundNoteDateLockedError);
     const { lastErrorCode, lastErrorMessage } = xeroSyncErrorFields(failure);
     expect(lastErrorCode).toBe("REFUND_NOTE_DATE_LOCKED");
-    expect(lastErrorMessage).toMatch(/its date, 2026-03-14, is in a locked period.*Raise the credit note by hand in Xero/);
+    expect(lastErrorMessage).toMatch(/its date, 2026-03-14, is in a locked period.*Look in Xero first: if the note is not there, raise the credit note by hand in Xero/);
     const explained = explainXeroFailure({ code: lastErrorCode, message: lastErrorMessage, entityType: "CREDIT_NOTE" });
-    expect(explained).toMatchObject({ kind: "PERIOD_LOCKED", nextStep: expect.stringContaining("Raise the credit note by hand in Xero") });
+    expect(explained).toMatchObject({ kind: "PERIOD_LOCKED", nextStep: expect.stringContaining("Look in Xero first: if the note is not there, raise it by hand") });
     expect(explained.nextStep).not.toContain("which date to use");
     // Any other refusal, or a note with no date of its own to keep, is Xero's own error unchanged.
     expect(refundNoteCreateFailure(refused, null)).toBe(refused);
