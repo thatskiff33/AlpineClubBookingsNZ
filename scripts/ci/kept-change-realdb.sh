@@ -235,6 +235,8 @@ files=(
   src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts
   # ALP-1405: a member and someone with no login join a group with a child's night and no adult: beds held, nothing paid before an officer approves, an old payment link stopped, and each raced.
   src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts
+  # ALP-1295: an invoice Xero refused and an officer made by hand is linked by Resolve, so its payment is matched and the hold's expiry cancels nothing.
+  src/lib/__tests__/xero-resolve-refused-invoice.realdb.test.ts
   # ALP-1436: an officer approves a public or school request with a child's night and no adult: a question that keeps nothing, the reason kept with the booking, and each raced.
   src/lib/__tests__/children-need-an-adult-requests.realdb.test.ts
   # ALP-1431: a hold or an approved booking with nothing to pay, booked or cancelled, and the writers that meet on it.

@@ -12,7 +12,7 @@ import { ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX, ORGANISER_CHILD_REFUND_KEY_PRE
 vi.mock("server-only", () => ({}));
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import { firstGroupDebt, type GroupCardPaymentRows } from "./support/group-card-payment-fake";
+import type { GroupCardPaymentRows } from "./support/group-card-payment-fake";
 import { matchesWhere, type WhereInput } from "./support/prisma-where";
 
 const A = "pi_first";
@@ -61,7 +61,6 @@ vi.mock("@/lib/prisma", () => {
         if (!row) throw new Error(`no debt ${where.id}`);
         return row;
       },
-      findFirst: async (query: Parameters<typeof firstGroupDebt>[1]) => firstGroupDebt(rows.debts, query),
       findMany: async ({ where }: { where: WhereInput }) => rows.debts.filter((row) => matchesWhere(row, where)),
     },
     manualRefundTask: {

@@ -146,42 +146,50 @@ export type BackPostRunContext = {
 // ---------------------------------------------------------------------------
 
 /**
- * Global `lock(1)` → the lodge key → every member credit-ledger key the
- * booking's credit rows name (sorted, so two lockers cannot deadlock) → the
- * payment row → the booking row. Returns false where the booking is gone.
- * `onGlobalLock` is told the moment the global key is held, for a caller that
- * reports how long it was (#4521).
+ * Global `lock(1)` → every lodge key, sorted → every member credit-ledger key
+ * the bookings' owners and credit rows name (sorted, so two lockers cannot
+ * deadlock) → the payment rows → the booking rows, each in id order. Returns
+ * the bookings that are there, and holds all of them.
+ *
+ * `readIds` is asked only once the global key is held, because which joiners a
+ * group's organiser paid for can change until then (#4521). `onGlobalLock` is
+ * told the moment that key is held, for a caller that reports how long it was.
  */
-export async function lockBookingForBackPost(tx: Tx, bookingId: string, onGlobalLock?: () => void): Promise<boolean> {
+export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<readonly string[]>, onGlobalLock?: () => void): Promise<string[]> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
   onGlobalLock?.();
   // Every later wait in this transaction happens while the global key is held,
-  // so it is bounded: a booking whose rows another writer holds for longer is
+  // so it is bounded: bookings whose rows another writer holds for longer are
   // rolled back and listed for a re-run (`LOCK_TIMEOUT`), never left blocking
-  // every settle behind it. `lock(1)` itself waits as every poster's does.
+  // every settle behind them. `lock(1)` itself waits as every poster's does.
   await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
   // The lodge never changes for a booking; read once, under lock(1).
-  const lodge = await tx.booking.findUnique({ where: { id: bookingId }, select: { lodgeId: true } });
-  if (!lodge) return false;
-  await acquireLodgeCapacityLock(tx, lodge.lodgeId);
-  // The owner is read only under the lodge key, which member merge holds when
+  const found = await tx.booking.findMany({ where: { id: { in: [...(await readIds())] } }, orderBy: { id: "asc" }, select: { id: true, lodgeId: true } });
+  if (found.length === 0) return [];
+  const ids = found.map((booking) => booking.id);
+  for (const lodgeId of [...new Set(found.map((booking) => booking.lodgeId))].sort()) await acquireLodgeCapacityLock(tx, lodgeId);
+  // The owners are read only under the lodge keys, which member merge holds when
   // it re-points a booking's owner (the settle path's order since #3792).
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
+  const bookings = await tx.booking.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" }, select: { memberId: true } });
   const creditMembers = await tx.memberCredit.findMany({
-    where: bookingsCreditRowsWhere([bookingId]),
+    where: bookingsCreditRowsWhere(ids),
     select: { memberId: true },
     distinct: ["memberId"],
   });
-  const owner = bookingOwner(booking).memberId;
-  await lockMemberCreditLedgers([...(owner ? [owner] : []), ...creditMembers.map((row) => row.memberId)], tx);
-  // The payment row before the booking row, as the card-refund writer takes it
+  await lockMemberCreditLedgers([...bookings.flatMap((booking) => bookingOwner(booking).memberId ?? []), ...creditMembers.map((row) => row.memberId)], tx);
+  // The payment rows before the booking rows, as the card-refund writer takes them
   // (`lockPaymentForRefundedTotal`) — the one settlement writer that reaches the
   // ledger without lock(1) — and NO KEY UPDATE on both, so a ledger line's
   // foreign-key share lock on the booking is not refused. Booking-first with
   // FOR UPDATE deadlocked against a live card refund on real PostgreSQL.
-  await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "bookingId" = ${bookingId} FOR NO KEY UPDATE`;
-  await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ${bookingId} FOR NO KEY UPDATE`;
-  return true;
+  await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "bookingId" = ANY(${ids}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  return ids;
+}
+
+/** {@link lockBookingsForBackPost} for one booking. Returns false where it is gone. */
+export async function lockBookingForBackPost(tx: Tx, bookingId: string, onGlobalLock?: () => void): Promise<boolean> {
+  return (await lockBookingsForBackPost(tx, async () => [bookingId], onGlobalLock)).length > 0;
 }
 
 // ---------------------------------------------------------------------------

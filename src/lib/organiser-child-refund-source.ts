@@ -11,6 +11,7 @@ import type Stripe from "stripe";
 import { readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { cardPaymentNamedByDebts, isCurrentGroupCardPayment, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
 import { groupSettlementOfOrganiserWhere } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
 import { committedCents } from "@/lib/organiser-child-refund-committed";
@@ -40,7 +41,7 @@ async function readFromOwnRecords(db: Db, booking: JoinerBooking, paymentIntentI
     select: { id: true, groupBookingId: true, source: true, stripePaymentIntentId: true, amountCents: true },
   });
   if (!settlement) return null;
-  const isCurrent = settlement.source === "STRIPE" && settlement.stripePaymentIntentId === paymentIntentId;
+  const isCurrent = isCurrentGroupCardPayment(settlement, paymentIntentId);
   const capturedCents = isCurrent ? settlement.amountCents : await groupCardReceiptCents(db, settlement.id, paymentIntentId);
   return { settlement, isCurrent, capturedCents };
 }
@@ -88,7 +89,7 @@ export async function findGroupCardPaymentOfChild(
  * ALP-1433: the EARLIER card payment that paid for this joiner, once the group has been paid again; null while the
  * settlement is still on the payment that did, or when the joiner has no refund debt to name one. A group is payable
  * again only after every joiner on the earlier payment had their whole share back, so each of those has a debt, and
- * their oldest names the payment. `payment` is null when the app's own rows do not prove it: nothing may then be sized
+ * their oldest names the payment (`cardPaymentNamedByDebts`). `payment` is null when the app's own rows do not prove it: nothing may then be sized
  * from it, and Stripe is not asked, because pages read this too.
  */
 export async function findEarlierCardPaymentOfChild(
@@ -96,18 +97,13 @@ export async function findEarlierCardPaymentOfChild(
   booking: JoinerBooking,
   paymentId: string,
 ): Promise<{ paymentIntentId: string; payment: GroupCardPayment | null } | null> {
-  const oldest = await db.paymentRecoveryOperation.findFirst({
-    where: { paymentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { paymentIntentId: true },
-  });
-  if (!oldest) return null;
-  const own = await readFromOwnRecords(db, booking, oldest.paymentIntentId);
+  const paymentIntentId = cardPaymentNamedByDebts(
+    await db.paymentRecoveryOperation.findMany({ where: { paymentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE }, select: JOINER_REFUND_DEBT_SELECT }),
+  );
+  if (!paymentIntentId) return null;
+  const own = await readFromOwnRecords(db, booking, paymentIntentId);
   if (!own || own.isCurrent) return null;
-  return {
-    paymentIntentId: oldest.paymentIntentId,
-    payment: await findGroupCardPaymentOfChild(db, booking, oldest.paymentIntentId, null),
-  };
+  return { paymentIntentId, payment: await findGroupCardPaymentOfChild(db, booking, paymentIntentId, null) };
 }
 
 /**

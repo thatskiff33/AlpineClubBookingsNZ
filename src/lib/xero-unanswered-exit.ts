@@ -6,6 +6,7 @@
  */
 
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
+import type { ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy";
 
 /** The fields of an operation row the steps depend on. */
 export interface UnansweredCreateRow {
@@ -19,7 +20,9 @@ export interface UnansweredCreateRow {
   /** Resolve asks for the credit note's number (`resolveCreditNotePrompt`). */
   resolveAsksCreditNoteNumber?: boolean;
   /** Which invoice Resolve asks about (`resolveInvoicePrompt`). */
-  resolveInvoiceAsk?: "booking" | "extra" | null;
+  resolveInvoiceAsk?: ResolveInvoiceAsk | null;
+  /** Xero may have what an earlier send of this row made, whatever its latest error says (`createMayBeInXero`, asked by the server). */
+  mayBeInXero?: boolean;
   /** Why Resolve would be refused, which says what to do instead. */
   resolveRefusal?: string | null;
 }

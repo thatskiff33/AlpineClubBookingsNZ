@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { groupSettlementPopulationIds, memberMoneyEventKeys as keys, postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { readSettlementGroupReceipts } from "@/lib/member-money/internal/stripe-clearing-read";
 import { GROUP_TEST_CONTEXT as context, GROUP_TEST_INVOICE as INVOICE, GROUP_TEST_LODGE as LODGE, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal as setup } from "./support/member-money-group-fixture";
 
@@ -317,8 +318,13 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
 
     /** A settled group whose settle posted no receipt, and the refunds Stripe made out of a payment. */
     const unreceipted = (kind: "CARD_CAPTURE" | "BANK_RECEIPT" = "CARD_CAPTURE") => setup({ a: { cents: 6_000, kind }, b: { cents: 4_000, kind } });
-    const refund = (g: Awaited<ReturnType<typeof setup>>, child: string, cents: number, intent: string | null) => g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`,
-      stripeRefundId: `re_${child}`, stripePaymentIntentId: intent, amountCents: cents, status: "succeeded", stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+    const refund = (g: Awaited<ReturnType<typeof setup>>, child: string, cents: number, intent: string | null) => {
+      g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`,
+        stripeRefundId: `re_${child}`, stripePaymentIntentId: intent, amountCents: cents, status: "succeeded", stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+      // The debt it paid, which says what payment it came out of: a refund of the joiner's own card has none.
+      if (intent && intent !== "pi_own") g.db.seed("paymentRecoveryOperation", { id: `debt-${child}`, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", bookingId: child, paymentId: `${child}-payment`, paymentIntentId: intent, amountCents: cents,
+        idempotencyKey: buildOrganiserChildCancellationRefundKey(SETTLEMENT, child), createdAt: new Date("2026-06-25T00:00:00.000Z") });
+    };
 
     it("MUTATION: a group paid once with a share line missing is listed at what it paid, and its refunds are not over it", async () => {
       const g = await unreceipted();

@@ -239,7 +239,7 @@ the opener's callback.
 | `lib/booking-exception-execution.ts` | \$transaction | `acquireGlobalBookingLock#1` | `acquireGlobalBookingLock` | defaults | budget |
 | `lib/booking-exception-request-service.ts` | \$transaction | `acquireGlobalBookingLock#1` | `acquireGlobalBookingLock` | defaults | budget |
 | `lib/booking-exception-request-service.ts` | \$transaction | `acquireGlobalBookingLock#1` | `acquireGlobalBookingLock` | defaults | budget |
-| `lib/booking-ledger-back-post.ts` | \$transaction | `lockBookingForBackPost#1` | `lockBookingForBackPost` → `backPostBooking` | 30 s / 120 s | exception |
+| `lib/booking-ledger-back-post.ts` | \$transaction | `lockBookingsForBackPost#1` | `lockBookingForBackPost` → `backPostBooking` | 30 s / 120 s | exception |
 | `lib/booking-linked-date-move-service.ts` | \$transaction | `runLinkedDateMove#1` | direct | shared budget | alias |
 | `lib/booking-linked-date-move-service.ts` | \$transaction | `runLinkedDateMove#1` | `modifyBookingBatch` (primary leg) | shared budget | alias |
 | `lib/booking-linked-date-move-service.ts` | \$transaction | `runLinkedDateMove#1` | `modifyBookingBatch` (second leg) | shared budget | alias |
@@ -293,7 +293,7 @@ the opener's callback.
 | `lib/member-guest-consent-service.ts` | \$transaction | `expireMemberGuestConsent#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
-| `lib/member-money-back-post.ts` | \$transaction | `lockBookingForBackPost#1` | `lockBookingForBackPost` → `backPostBooking` | shared budget (new in #4521; always rolls back) | budget |
+| `lib/member-money-back-post.ts` | \$transaction | `lockBookingsForBackPost#1` | `lockBookingForBackPost` → `postBookingHistory`, or `lockBookingsForBackPost` → `postGroupHistory` | shared budget (new in #4521; always rolls back) | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/membership-cancellation-admin.ts` | \$transaction | `reviewMembershipCancellationParticipant#1` | direct | defaults (#4519) | budget |

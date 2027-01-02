@@ -1777,8 +1777,8 @@ same changes, and a WAITING_PAYMENT one refuses it too. A key not free in time
 answers 503. No new key and no new raw site.
 
 **A mark that names an invoice takes `lock(1)` first** (ALP-1198, `INV-INT-058`,
-site `markSupplementaryInvoiceAttempt#1`). Resolve on an extra invoice Xero never
-answered for records the invoice the officer found, and one invoice is recorded
+site `markSupplementaryInvoiceAttempt#1`). Resolve on a failed extra
+invoice records the invoice the officer found, and one invoice is recorded
 once, whatever it bills. The other answers that name one, a booking's
 (`nameInvoiceOnRow`) and a failed refund's reversal
 (`claimResolveSayingReversal`), hold `lock(1)`, so this mark takes it before step
@@ -3651,7 +3651,8 @@ mispricing a booking.
 #### Booking-ledger back-post (#3583)
 
 - **Booking-ledger back-post** — `src/lib/booking-ledger-back-post.ts`
-  (`lockBookingForBackPost`, #3583): the operator back-post posts a historical
+  (`lockBookingsForBackPost`, #3583; `lockBookingForBackPost` is it for one
+  booking): the operator back-post posts a historical
   booking's ledger lines on a live database, one booking per transaction. It
   takes `pg_advisory_xact_lock(1)` (the key every settle, cancel, edit and
   closure posts under), then `SET LOCAL lock_timeout = '5s'` so no later wait
@@ -3679,19 +3680,29 @@ mispricing a booking.
 #### Member-money trial run (#4521)
 
 - **Member-money trial run** — `src/lib/member-money-back-post.ts`
-  (`postBookingHistory`, #4521, Ledger M9 part 2a): an operator command that
-  posts one old booking's whole money history into the journal, judges it and
-  always throws its rollback, one booking per transaction. It adds no key and no
+  (`postBookingHistory`, and `postGroupHistory` in `-group.ts`; #4521, Ledger
+  M9 part 2): an operator command that posts one old booking's, or one paid
+  group's, whole money history into the journal, judges it and always throws
+  its rollback, one booking or group per transaction. It adds no key and no
   order (`INV-LOCK-001` to `INV-LOCK-003`): every lock is taken by
-  `lockBookingForBackPost`, above, so global, lodge, sorted members, Payment
+  `lockBookingsForBackPost`, above, so global, lodge, sorted members, Payment
   row, booking row, with the same five-second limit on each wait after the
-  first. The doors it then calls re-take the Payment and booking rows it
+  first. A group takes them for the organiser's booking and every joiner paid
+  for together: every lodge key sorted, then every member key sorted, then every
+  Payment row and then every booking row, each in id order in one statement.
+  Which joiners those are is read only once the global key is held, as the settle
+  and the cancel change it under that key. A joiner whose organiser pays between
+  the run's list and its locks is found under them and tried with the whole
+  group; one paid for after the group was tried is listed to run again
+  (`PAID_DURING_THE_RUN`). The doors it then calls re-take the Payment and booking rows it
   already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
-  250 ms between bookings. It saves nothing, but it holds the global key for as
+  250 ms between them. It saves nothing, but it holds the global key for as
   long as a real post would, so it is for a restored copy only. It runs
   `SET CONSTRAINTS ALL IMMEDIATE` after its last posting, because the journal's
   deferred checks wait for a commit that never comes. Raced against a live card
-  refund and a live cancel in `member-money-back-post.realdb.test.ts`.
+  refund and a live cancel in `member-money-back-post.realdb.test.ts`, and a
+  group against a live settle, a joiner's refund and an organiser cancel in
+  `member-money-back-post-group.realdb.test.ts`.
 
 #### Kept late-capture task row (#3635)
 
@@ -12954,19 +12965,28 @@ lock, and there is no new advisory key. Registered site
 `lockMemberCreditNoteRecord#1`, the one helper both take their locks through.
 Proven against real PostgreSQL by `xero-unanswered-answers.realdb.test.ts`.
 
-**The booking invoice an officer names (ALP-1198, `INV-INT-058`).** Resolve on a
-booking invoice Xero never answered for checks the invoice in Xero first, outside
-any transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
+**The booking invoice an officer names (ALP-1198, ALP-1295, `INV-INT-058`).**
+Resolve on a failed booking invoice checks the invoice in Xero first, outside any
+transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
 then takes `lock(1)`, then the Payment row, and re-reads the row, a retry running
-or since the read, the payment's invoice and whether anything else here records
-that invoice. Each refuses with a 409 that writes nothing. The guarded claim
-(id, status, `updatedAt`, not resolved) writes the invoice on the row and nothing
-else: the row's own Retry is queued after the commit, and its worker writes the
-link as it does for any booking invoice. Its counterpart is the mark-paid door
+or since the read, a copy of the invoice queued or running on a row of its own, the
+payment's invoice, any number named on another row for this booking and whether
+anything else here records that invoice. A copy
+queued after that look reads the named invoice before it sends, several Xero and
+database reads after its claim. Each refuses with a 409 that writes nothing. The guarded claim
+(id, status, `updatedAt`, not resolved) writes the invoice on the row, lifts a
+non-replayable mark, whose run now only reads, and nothing else: the row's own Retry is queued after the commit, and its worker writes the
+link as it does for any booking invoice. Retry checks `updatedAt` when claiming
+the row and keeps every unanswered send before looking up the contact.
+During deployment an old worker can forget a voided or deleted invoice without
+restoring the non-replayable mark. Check Xero and restore that mark before any
+Retry, including Retry Active Failed. Its counterpart is the mark-paid door
 (`settleBookingPaymentInTransaction`), which holds the same `lock(1)`: whichever commits
 first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
-that, while an invoice is named and not linked. No new advisory key. Registered
+that, while an invoice is named and not linked. "No invoice is needed" takes no
+lock: its mark is guarded on the row's `updatedAt` too, so an invoice another
+officer has just named wins. No new advisory key. Registered
 site `nameInvoiceOnRow#1`. The worker's save of that link
 (`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for
 every booking invoice since ALP-1294, as a create can still be running when its
