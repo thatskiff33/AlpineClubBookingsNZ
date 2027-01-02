@@ -177,13 +177,8 @@ export function itWordsAFullAdminWrite({
   });
 }
 
-/**
- * The 401 both member search routes send an admin without Membership view, and
- * anyone whose sign-in lapsed (#5347): both causes are named, and the raw word
- * "Unauthorized" is not.
- */
 export function itWordsARefusedMemberSearch({ submit }: Pick<FailedWriteCase, "submit">): void {
-  it("names both causes of the member search's 401, never the raw word", async () => {
+  it("says the sign-in has expired for the member search's 401, never the raw word", async () => {
     await submit(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
 
     expect(await screen.findAllByText(MEMBER_SEARCH_UNAUTHORISED_REASON)).not.toHaveLength(0);

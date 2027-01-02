@@ -254,13 +254,22 @@ export const AGE_UP_SETTLE_IN_XERO_CODE = "AGE_UP_SETTLE_IN_XERO";
  */
 export const AGE_UP_CHECK_JOINED_DATE_CODE = "AGE_UP_CHECK_JOINED_DATE";
 
+/**
+ * ALP-1462 (`INV-MONEY-064`): the preview's warning that a member it bills has
+ * another invoice in Xero for the season that the app did not count as their
+ * subscription (`subscription-uncounted-invoice.ts`). Only a person can say what
+ * it was for, so it never withholds: see {@link exceptionWithholds}.
+ */
+export const UNCOUNTED_XERO_INVOICE_CODE = "UNCOUNTED_XERO_INVOICE";
+
 /** True for a preview exception that warns about a charge confirming still invoices. */
 export function isInvoicingPreviewWarning(code: string): boolean {
   return (
     code === CLOSED_FAMILY_PARTLY_REVERSED_CODE ||
     code === CLOSED_FAMILY_REBILL_BESIDE_INVOICE_CODE ||
     code === AGE_UP_SETTLE_IN_XERO_CODE ||
-    code === AGE_UP_CHECK_JOINED_DATE_CODE
+    code === AGE_UP_CHECK_JOINED_DATE_CODE ||
+    code === UNCOUNTED_XERO_INVOICE_CODE
   );
 }
 
@@ -275,6 +284,23 @@ export function isInvoicingPreviewWarning(code: string): boolean {
  */
 export function confirmWithholdsInvoicingWarnings(source: MembershipSubscriptionChargeSource): boolean {
   return source === "NEW_MEMBER_APPROVAL";
+}
+
+/**
+ * Whether a confirm from `source` holds back the invoice an exception names, and so
+ * stores it OPEN for Finance and counts it. An invoicing warning is held back only
+ * where no officer saw it ({@link confirmWithholdsInvoicingWarnings}). An uncounted
+ * Xero invoice never is, from either source: it can be a hut fee, and holding a new
+ * member's first bill over one would be the block it must never be.
+ */
+export function exceptionWithholds(code: string, source: MembershipSubscriptionChargeSource): boolean {
+  if (code === UNCOUNTED_XERO_INVOICE_CODE) return false;
+  return !isInvoicingPreviewWarning(code) || confirmWithholdsInvoicingWarnings(source);
+}
+
+/** How many of a preview's exceptions a confirm from `source` withholds an invoice for. */
+export function countWithheldExceptions(exceptions: readonly { code: string }[], source: MembershipSubscriptionChargeSource): number {
+  return exceptions.filter((item) => exceptionWithholds(item.code, source)).length;
 }
 
 /** Appended to a withheld warning's persisted message, for Finance. */

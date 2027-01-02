@@ -542,7 +542,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // this page already loaded carry the actor's and subject's names for this
     // audience, so the same name is repeated down the table. A neutral chip
     // beside it protects nothing and only makes the filter unreadable.
-    membersLookupDefault = { kind: "status", status: 401 };
+    membersLookupDefault = { kind: "status", status: 403 };
     auditEntries = [SYSTEM_ROW, OTHER_MEMBER_ROW, JANE_ACTOR_ROW];
     openAt({ memberId: JANE.id });
 
@@ -558,7 +558,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 
   it("keeps the neutral label when the lookup is refused and no row names the member", async () => {
-    membersLookupDefault = { kind: "status", status: 401 };
+    membersLookupDefault = { kind: "status", status: 403 };
     auditEntries = [SYSTEM_ROW, OTHER_MEMBER_ROW];
     openAt({ memberId: JANE.id });
 
@@ -571,7 +571,7 @@ describe("admin audit log member filter URL (#2733)", () => {
   });
 
   it("falls back to the audit rows when the lookup returns no member at all", async () => {
-    // A distinct branch from the 401: the reader may read the roll, and the roll
+    // A distinct branch from the 403: the reader may read the roll, and the roll
     // has nothing under this id (purged, or an id that never existed). One ask,
     // no retry, and the subject side of the row fallback answers.
     membersLookupDefault = { kind: "ok", members: [] };

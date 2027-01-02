@@ -322,13 +322,11 @@ export default function SubscriptionsPage() {
       );
       if (res.ok) {
         const data = await res.json();
-        setSyncMessage({
-          type: "success",
-          text:
-            mode === "incremental"
-              ? `Incremental sync checked ${data.checked} members (${data.updated} updated)`
-              : `Backfill repair checked ${data.checked} members (${data.updated} updated)`,
-        });
+        const counts = `${mode === "incremental" ? "Incremental sync" : "Backfill repair"} checked ${data.checked} members (${data.updated} updated)`;
+        // ALP-1462: Xero's daily limit stops a run part way, and that answers as a success with an error counted.
+        setSyncMessage(data.errors > 0
+          ? { type: "error", text: `${counts}, with ${data.errors} ${data.errors === 1 ? "error" : "errors"}. Some members may not have been checked. Run it again, or the next day if Xero's daily limit was reached.` }
+          : { type: "success", text: counts });
         fetchData();
       } else {
         setSyncMessage({ type: "error", text: await financeWriteSentence(res, "Sync failed") });

@@ -8,14 +8,6 @@ import { adminRosterMonthStatusQuerySchema } from "@/lib/admin-lodge-schemas/hut
 import { ADMIN_ROSTER_MONTH_STATUS_CONNECTION_SHAPE } from "@/lib/connection-shapes/lodge-hut-leaders"
 import { connectionJson } from "@/lib/mcp-connection-request"
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
-}
-
 /**
  * GET /api/admin/roster/status?month=YYYY-MM[&lodgeId=]
  * Returns the per-date roster colour status for one calendar month, powering
@@ -31,7 +23,6 @@ const adminGuardOptions = {
  */
 export async function GET(req: NextRequest) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "lodge", level: "view" },
   })
   if (!guard.ok) return guard.response

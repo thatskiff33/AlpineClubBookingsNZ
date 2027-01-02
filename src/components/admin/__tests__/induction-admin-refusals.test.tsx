@@ -285,7 +285,7 @@ describe("a refused member search", () => {
   });
 
   it.each([
-    ["the 401 the route sends an admin without access", () => Response.json({ error: "Unauthorized" }, { status: 401 }), MEMBER_SEARCH_UNAUTHORISED_REASON],
+    ["the 401 a lapsed sign-in gets", () => Response.json({ error: "Unauthorized" }, { status: 401 }), MEMBER_SEARCH_UNAUTHORISED_REASON],
     ["a 200 that is not JSON", () => new Response("<html></html>", { status: 200 }), "Failed to search members"],
   ])("words %s", async (_name, answer, expected) => {
     stubFetch(refusesSearch, answer);

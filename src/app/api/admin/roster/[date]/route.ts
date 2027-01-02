@@ -24,13 +24,6 @@ import logger from "@/lib/logger"
 // so the AI app roster actions offer the same fields (ALP-722). The app's
 // read leaves out `regenerate`; it regenerates with `regenerate_chore_roster`.
 
-function unauthorizedResponse() {
-  return NextResponse.json(
-    { code: "ROSTER_UNAUTHORIZED", error: "Roster access requires an administrator account. Sign in and try again." },
-    { status: 401 },
-  )
-}
-
 function rosterWriteForbiddenResponse() {
   return NextResponse.json(
     {
@@ -40,10 +33,6 @@ function rosterWriteForbiddenResponse() {
     },
     { status: 403 },
   )
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
 }
 
 // Lodge scope for the roster (multi-lodge phase 7 retrofit): an explicit
@@ -95,7 +84,6 @@ export async function GET(
 ) {
   try {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "lodge", level: "view" },
   })
   if (!guard.ok) return guard.response

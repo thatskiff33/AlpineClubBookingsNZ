@@ -30,6 +30,7 @@ import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { billingExceptionsFor } from "./support/whole-club-billing-exceptions";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -678,6 +679,154 @@ const { balance, live, collected } = fixture;
           expect([await rowOf(sam), await balance(sam.id), await live(chargeId)]).toEqual([expect.objectContaining({ status: "NOT_INVOICED", xeroInvoiceId: null }), 11_500, 11_500]);
         }
       });
+    });
+  });
+
+  // ALP-1462 (`INV-MONEY-064`): found by the money review of ALP-1445, on PostgreSQL.
+  describe("an invoice the app did not count, where the fee has its own code and Item code matching is left off", () => {
+    const feeCodes = (codes: { xeroAccountCode: string | null; xeroItemCode: string | null }) => db.membershipAnnualFeeComponent.updateMany({ where: { membershipAnnualFeeId: FEE }, data: codes });
+    beforeEach(() => feeCodes({ xeroAccountCode: "205", xeroItemCode: "FULL" }));
+    afterEach(() => feeCodes({ xeroAccountCode: null, xeroItemCode: null }));
+
+    const previewOf = (...members: Member[]) => billing.buildSubscriptionBillingPreview({ seasonYear: SEASON, decisionDate: DECISION, memberIds: members.map(({ id }) => id), yearEndMonth: 3, xeroInvoicingOff: false });
+    const warningsFor = (sam: Member, preview: Awaited<ReturnType<typeof previewOf>>) => billingExceptionsFor(preview, (id) => id === sam.id);
+    const listOf = async (sam: Member) => (await db.memberSubscription.findUniqueOrThrow({ where: { memberId_seasonYear: { memberId: sam.id, seasonYear: SEASON } }, select: { uncountedXeroInvoices: true } })).uncountedXeroInvoices;
+    /** Raised by hand with only the fee's own account and code, and paid. */
+    async function paidThird(sam: Member) {
+      const id = await byHand(sam.contact, 115, { reference: "Adult 2026", accountCode: "205", itemCode: "FULL" });
+      fake.payInvoice(`pays:${id}`, id, 11_500);
+      // The fake numbers an invoice by its id.
+      return { id, stored: [{ id, number: id, totalCents: 11_500, partCredited: false, paid: true }] };
+    }
+    /** His $115 from the app voided, a $115 on the usual account credited in full, and a third one paid, all found by one check. */
+    async function paidTwice() {
+      const { sam, raise } = await billedSam();
+      const { own } = await raise();
+      creditInFull(sam, await byHand(sam.contact, 115), 11_500);
+      const third = await paidThird(sam);
+      fake.voidInvoice(own);
+      expect(await check(sam)).toEqual({ status: "NOT_INVOICED" });
+      return { sam, third };
+    }
+    async function pointsItOutAndStillBills(sam: Member, third: Awaited<ReturnType<typeof paidThird>>) {
+      expect(await listOf(sam)).toEqual(third.stored);
+      const asked = (["getInvoices", "getInvoice"] as const).map((method) => vi.spyOn(transport.xero.accountingApi, method));
+      const preview = await previewOf(sam);
+      expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      const warnings = warningsFor(sam, preview);
+      expect(warnings.map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
+      expect(warnings[0]!.message).toContain(`did not count as a subscription: ${third.id} for $115.00, paid. Look at it in Xero before you confirm.`);
+      expect(preview.uncheckedForOtherInvoices).toBe(0);
+      const { chargeIds } = await bill([sam]);
+      expect(chargeIds).toHaveLength(1);
+      expect(await live(chargeIds[0]!)).toBe(11_500);
+      expect(await db.membershipBillingException.count({ where: { memberId: sam.id } })).toBe(0);
+    }
+
+    it("a third $115 paid on the fee's own code is pointed out, and confirming still bills", async () => {
+      const { sam, third } = await paidTwice();
+      await pointsItOutAndStillBills(sam, third);
+    });
+
+    it("so is one with no voided or credited invoice beside it, for a member with no season row", async () => {
+      const sam = await payingMember();
+      const third = await paidThird(sam);
+      expect((await previewOf(sam)).uncheckedForOtherInvoices).toBe(1);
+      await check(sam);
+      await pointsItOutAndStillBills(sam, third);
+    });
+
+    it("billed on an old not-required row, he is named as one who could not be checked, and the repair count stays at nothing", async () => {
+      const sam = await payingMember();
+      await paidThird(sam);
+      await db.memberSubscription.create({ data: { memberId: sam.id, seasonYear: SEASON, status: "NOT_REQUIRED" } });
+      const preview = await previewOf(sam);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      expect([preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)]).toEqual([0, [sam.id]]);
+    });
+
+    /** A $115 bill raised by hand, and the third one paid: no season row, and nobody has checked him. */
+    async function handBilled() {
+      const sam = await payingMember();
+      return { sam, billed: await byHand(sam.contact, 115), third: await paidThird(sam) };
+    }
+    const repair = async () => { await clearCursor(); await sync.refreshAllMembershipStatuses(SEASON, { includeBackfillCandidates: true, yearEndMonth: 3 }); };
+    const lookedAt = async (sam: Member) => {
+      const preview = await previewOf(sam);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      return [preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)];
+    };
+    const rows = (sam: Member) => db.memberSubscription.count({ where: { memberId: sam.id } });
+
+    it("with a voided bill and no season row, he is counted until Repair has run, then named and not counted, and still has no row", async () => {
+      const { sam, billed } = await handBilled();
+      fake.voidInvoice(billed);
+      expect(await lookedAt(sam)).toEqual([1, []]);
+      for (let run = 1; run <= 2; run += 1) {
+        await repair();
+        expect([await lookedAt(sam), await rows(sam)]).toEqual([[0, [sam.id]], 0]);
+      }
+      // On another Xero contact since, nobody has checked that one yet.
+      const moved = fake.createContact(`${sam.id}-moved`, `${sam.id}-moved`).contactID;
+      await db.member.update({ where: { id: sam.id }, data: { xeroContactId: moved } });
+      expect(await lookedAt(sam)).toEqual([1, []]);
+    });
+
+    it("named so, the paid invoice moved to the usual account is found by Incremental Sync, and he is not billed again", async () => {
+      const { sam, billed, third } = await handBilled();
+      fake.voidInvoice(billed);
+      await check(sam);
+      expect(await lookedAt(sam)).toEqual([0, [sam.id]]);
+      // Moved in Xero: every later list shows its line on the usual account.
+      const { getInvoices } = transport.xero.accountingApi;
+      transport.xero.accountingApi.getInvoices = (async (...args: Parameters<typeof getInvoices>) => {
+        const listed = await getInvoices(...args);
+        for (const invoice of listed.body.invoices ?? []) if (invoice.invoiceID === third.id) invoice.lineItems![0]!.accountCode = "203";
+        return listed;
+      }) as typeof getInvoices;
+      await clearCursor();
+      await refresh();
+      expect(await rowOf(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: third.id });
+      const preview = await previewOf(sam);
+      expect([preview.entries, preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices]).toEqual([[], 0, []]);
+    });
+
+    it("marked paid, he is not offered, and an unmark brings the warning back", async () => {
+      const { sam } = await paidTwice();
+      const { id } = await rowOf(sam);
+      await mark(id, "paid");
+      const paid = await previewOf(sam);
+      expect([paid.entries, warningsFor(sam, paid), paid.uncheckedForOtherInvoices]).toEqual([[], [], 0]);
+      await mark(id, "unpaid");
+      expect(warningsFor(sam, await previewOf(sam)).map(({ code }) => code)).toEqual(["UNCOUNTED_XERO_INVOICE"]);
+    });
+
+    it("voided in Xero, the next check clears it", async () => {
+      const { sam, third } = await paidTwice();
+      (fake as unknown as { invoices: Map<string, { status: string }> }).invoices.get(third.id)!.status = "VOIDED";
+      await check(sam);
+      expect([await listOf(sam), warningsFor(sam, await previewOf(sam))]).toEqual([[], []]);
+    });
+
+    it("counted, the column empties", async () => {
+      const { sam } = await paidTwice();
+      const counted = await byHand(sam.contact, 115);
+      await check(sam);
+      expect([(await rowOf(sam)).xeroInvoiceId, await listOf(sam)]).toEqual([counted, null]);
+    });
+
+    it("a mark landing mid-check is kept", async () => {
+      const { sam, third } = await paidTwice();
+      const { id } = await rowOf(sam);
+      const { getInvoices } = transport.xero.accountingApi;
+      transport.xero.accountingApi.getInvoices = (async (...args: Parameters<typeof getInvoices>) => {
+        const listed = await getInvoices(...args);
+        await mark(id, "paid");
+        return { ...listed, body: { ...listed.body, invoices: [] } };
+      }) as typeof getInvoices;
+      expect(await check(sam)).toMatchObject({ status: "PAID" });
+      expect([(await rowOf(sam)).status, await listOf(sam)]).toEqual(["PAID", third.stored]);
     });
   });
 

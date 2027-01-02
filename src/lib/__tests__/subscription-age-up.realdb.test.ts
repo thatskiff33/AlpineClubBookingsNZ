@@ -30,6 +30,8 @@
  * 9. A PART-SEASON CHARGE DATED FROM THE MEMBER'S FIRST SEASON RECORD is known
  *    again by the next run, which raises no false warning (ALP-1344); a charge
  *    their corrected birthday no longer explains still warns.
+ * 10. A VOIDED INVOICE RELEASED FOR A MEMBER WITH NO SEASON ROW adds them none, so
+ *    the day they are billed from, and their bill, stay as they were (ALP-1462).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
@@ -970,6 +972,36 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       await expect(
         prisma.memberSubscriptionAgeUpAdjustment.create({ data: { ...data, seasonChargeId: `${PREFIX}missing-charge` } }),
       ).rejects.toThrow(/seasonChargeId_fkey|Foreign key constraint/);
+    });
+
+    it("releasing a voided invoice for a member with no season row leaves their preview the same to the cent (ALP-1462)", async () => {
+      await seedLeftoverMember();
+      const memberId = `${PREFIX}no-row`;
+      await createMember(memberId, "CHILD", new Date(`${2026 - youthFrom}-05-10T00:00:00.000Z`));
+      await prisma.member.update({ where: { id: memberId }, data: { xeroContactId: `${PREFIX}contact`, createdAt: new Date("2015-05-01T00:00:00.000Z") } });
+      const full = await prisma.membershipType.findUniqueOrThrow({ where: { key: "FULL" }, select: { id: true } });
+      await prisma.membershipAnnualFee.create({
+        data: {
+          id: FULL_CHILD_FEE_ID, membershipTypeId: full.id, ageTier: "CHILD", amountCents: 12_000, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), components: { create: [{ label: "Subscription", amountCents: 12_000, prorate: true }] },
+        },
+      });
+      const billed = async () => {
+        const { entries, totalCents, uncheckedForOtherInvoices } = await wholeClubPreview();
+        return { cents: entries.map((entry) => entry.chargedAmountCents), totalCents, uncheckedForOtherInvoices };
+      };
+      const before = await billed();
+      // Eleven months, May to March, of a 12000c fee.
+      expect(before).toEqual({ cents: [11_000], totalCents: 11_000, uncheckedForOtherInvoices: 1 });
+
+      const { releaseVoidedSubscriptionInvoice } = await import("@/lib/xero-membership-sync");
+      await releaseVoidedSubscriptionInvoice(
+        { subscriptionId: null, memberId, seasonYear: SEASON_YEAR, voidedInvoiceId: `${PREFIX}voided`, leftInvoiceId: null },
+        [{ id: `${PREFIX}other`, number: "INV-0003", totalCents: 11_500, partCredited: false, paid: true }],
+      );
+
+      expect(await billed()).toEqual(before);
+      expect(await prisma.memberSubscription.count({ where: { memberId } })).toBe(0);
     });
 
     it("a member approved after their in-season birthday is billed from joining, not from the birthday", async () => {
