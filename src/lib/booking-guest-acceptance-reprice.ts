@@ -22,15 +22,11 @@ import {
   reserveModificationRefundDebts,
   type BookingModificationPaymentContext,
 } from "@/lib/booking-modification-settlement";
-import {
-  applyLifecycleTransitions,
-  applyPaymentAdjustments,
-  isQuotePricedBooking,
-} from "@/lib/booking-modify";
+import { applyLifecycleTransitions, applyPaymentAdjustments, isQuotePricedBooking } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
 import { bookingOwner } from "@/lib/booking-owner";
-import { finishFreeHold, settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
+import { bookedAtZero, finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import {
   canAskCardForIncrease,
@@ -54,10 +50,7 @@ import { fullReductionReturnRoute } from "@/lib/booking-guest-acceptance-return-
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import logger from "@/lib/logger";
-import {
-  clampAppliedCreditToBookingPrice,
-  lockBookingOwnerCreditLedger,
-} from "@/lib/member-credit";
+import { clampAppliedCreditToBookingPrice, lockBookingOwnerCreditLedger } from "@/lib/member-credit";
 import { recordBookingNightAdjustments } from "@/lib/night-adjustment-write";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
@@ -520,8 +513,7 @@ export async function repriceBookingAfterGuestAcceptance(
   });
 
   const { freeHold } = await settleFreeHoldAfterEdit(tx, updatedBooking, {
-    format, journal, today: dateOnlyInstantOf(todayAtClub), actorMemberId: params.actorMemberId, notifyMember: true, refuseWithoutBeds: false,
-    ...(lifecycle.owesNothing ? { leftFree: { bedsAsked: false } } : {}),
+    format, journal, today: dateOnlyInstantOf(todayAtClub), actorMemberId: params.actorMemberId, notifyMember: true, refuseWithoutBeds: false, leftFree: leftFreeBy(lifecycle, null),
   });
 
   return {
@@ -644,7 +636,7 @@ export async function settleGuestAcceptanceRepriceAfterCommit(params: {
     refundAmountCents: reprice.refundAmountCents,
     accountCreditAmountCents: reprice.accountCreditAmountCents,
     settlementMethod: reprice.settlementMethod,
-    zeroDollarAutoPaid: reprice.zeroDollarAutoPaid,
+    zeroDollarAutoPaid: bookedAtZero(reprice),
     stripeRefundId: refund.stripeRefundId ?? null,
     ...(await loadModificationLinesAuditFields(prisma, reprice.priceLines, logger, format)),
   };

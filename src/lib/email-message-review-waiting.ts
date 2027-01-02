@@ -12,11 +12,12 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
 
 /**
  * What made the booking wait: the hold job when it fell due, a booking with nothing left
- * to pay that was due to be booked (`INV-MOD-065`), one like it in a full lodge that could
+ * to pay that was due to be booked (`INV-MOD-065`), which its approval does or, where its
+ * money is somebody else's to settle, the next edit, one like it in a full lodge that could
  * not be cancelled either because it had been invoiced or paid, its member sending it in,
  * someone joining a group, or a group joiner opening their payment link (`INV-HOST-060`).
  */
-const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "free-no-room", "member-sent", "group-join", "group-join-link"] as const;
+const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "free-then-edit", "free-no-room", "member-sent", "group-join", "group-join-link"] as const;
 export type ReviewWaitingCause = (typeof REVIEW_WAITING_CAUSES)[number];
 
 /** The cause an owed email was recorded with; an unknown one reads as the hold job's. */
@@ -35,6 +36,9 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
   if (cause === "free-hold") {
     return "It keeps no beds while it waits, so please decide soon. There is nothing to pay, so approving it confirms it at once if the lodge still has room.";
   }
+  if (cause === "free-then-edit") {
+    return "It keeps no beds while it waits, so please decide soon. There is nothing to pay. Approving it does not confirm it: once you have, open the booking and save a change to it, which confirms it if the lodge still has room.";
+  }
   if (cause === "free-no-room") {
     return "It keeps no beds while it waits. Decline it to cancel it. To book it instead, free a bed and approve it, then open the booking and save a change to it.";
   }
@@ -45,11 +49,14 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
   return "It usually keeps no beds while it waits, so please decide soon.";
 }
 
+const FREE_BUT_CHILD_ALONE =
+  "A booking that was not confirmed yet has nothing left to pay and was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed. It waits for an officer to decide.";
+
 const WAITING_NOTE: Record<ReviewWaitingCause, string> = {
   "hold-stopped":
     "A booking on hold was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed and nothing was charged. It waits for an officer to decide.",
-  "free-hold":
-    "A booking that was not confirmed yet has nothing left to pay and was due to be confirmed, but a child on it has a night with no adult who has agreed to come. It was not confirmed. It waits for an officer to decide.",
+  "free-hold": FREE_BUT_CHILD_ALONE,
+  "free-then-edit": FREE_BUT_CHILD_ALONE,
   "free-no-room":
     "Someone left a booking that was not confirmed yet, or agreed to come on it, and it has nothing left to pay. The lodge has no room for everyone still on it. It has an invoice, a bank transfer or an earlier payment, so it was neither confirmed nor cancelled. It waits for an officer to decide.",
   "member-sent":

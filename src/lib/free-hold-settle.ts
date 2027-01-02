@@ -20,7 +20,8 @@ import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-al
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { BUMP_NOTICE_BOOKING_SELECT } from "@/lib/booking-bump-notice-common";
 import { FREE_HOLD_LODGE_FULL_REASON } from "@/lib/booking-bump-reason";
-import { cancelLinkedProvisionalChildBookings } from "@/lib/booking-cancel";
+import type { EditBedCheck } from "@/lib/booking-capacity-override";
+import { cancelDependentBookings } from "@/lib/booking-cancel";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { drainSupersededPrimaryIntents } from "@/lib/booking-modification-settlement";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
@@ -40,7 +41,7 @@ import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { prisma } from "@/lib/prisma";
 import { NO_ROOM_REVIEW_DETAIL, NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 import { PAID_CONFIRMATION_WITHHELD, type PaidConfirmationOwed } from "@/lib/payment-reconciliation-sources";
-import { isInvoicedOrPaid, queueBookedStayInvoice, settleReleasedStay } from "@/lib/released-stay-settle";
+import { isInvoicedOrPaid, queueBookedStayInvoice, settledElsewhere, settleReleasedStay } from "@/lib/released-stay-settle";
 import { WAITLIST_APPROVAL_INCLUDE, type WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
 
@@ -103,7 +104,9 @@ export async function settleFreeHold(
   const gap = stay ? await judgeAtConfirm(tx, current) : null;
   if (gap) {
     await openConfirmReview(tx, current, { gap, format, reason: null });
-    return { outcome: "waits", owed: await recordReviewWaitingOwed(tx, { bookingId, cause: "free-hold" }) };
+    // The approval books it, except where it leaves the booking's money to somebody else.
+    const cause = current.organiserSettled || settledElsewhere(current) ? "free-then-edit" : "free-hold";
+    return { outcome: "waits", owed: await recordReviewWaitingOwed(tx, { bookingId, cause }) };
   }
 
   const settled = await settleReleasedStay(tx, {
@@ -131,12 +134,7 @@ export async function settleFreeHold(
 
 /** A hold this may book: nobody on it to wait for, and no request or invoice with a say in it. */
 function isFreeHoldToBook(current: WaitlistApprovalBooking): boolean {
-  return (
-    isHoldPaidNow(current) &&
-    !current.originBookingRequest &&
-    !current.heldForBookingRequest &&
-    !isInvoicedOrPaid(current.payment)
-  );
+  return isHoldPaidNow(current) && !settledElsewhere(current);
 }
 
 /**
@@ -173,6 +171,14 @@ async function endUnpaidStayWithoutRoom(
   return { outcome: "cancelled", owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId, ...cancelled }) };
 }
 
+/** `leftFree` for a door whose lifecycle step answered, and what its own bed check said; null when it has none, as a removal. */
+export const leftFreeBy = ({ owesNothing }: { owesNothing: boolean }, bedCheck: EditBedCheck | null): FreeHoldContext["leftFree"] =>
+  owesNothing ? { bedsAsked: bedCheck === "fits" || bedCheck === "overbooked" } : undefined;
+
+/** Whether the edit booked the stay at $0, here or as an unpaid whole-lodge approval: what each door's audit row says. */
+export const bookedAtZero = ({ zeroDollarAutoPaid, freeHold }: { zeroDollarAutoPaid: boolean; freeHold: FreeHoldOutcome }): boolean =>
+  zeroDollarAutoPaid || freeHold.outcome === "booked";
+
 const EDITED_INCLUDE = { guests: true, payment: true } as const satisfies Prisma.BookingInclude;
 type EditedBooking = Prisma.BookingGetPayload<{ include: typeof EDITED_INCLUDE }>;
 
@@ -201,12 +207,13 @@ export async function settleFreeHoldAfterEdit(
   return { booking: await tx.booking.findUniqueOrThrow({ where: { id: edited.id }, include: EDITED_INCLUDE }), freeHold };
 }
 
-/** After the commit: the emails a cancelled one owes, always sent, and its guests' half cancelled with it, as any cancel does. */
+/** After the commit: the emails a cancelled one owes, always sent, and what any cancel takes with it. Nobody's act, such as a lapse, is put down to its owner. */
 async function finishCancelled(bookingId: string, owed: OwedNoticeMarker[], actorMemberId: string | null, format: ClubFormat): Promise<void> {
   try {
     const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: BUMP_NOTICE_BOOKING_SELECT });
     if (booking) await deliverFreeHoldFullNotices(booking, owed);
-    await cancelLinkedProvisionalChildBookings(bookingId, actorMemberId, "", format);
+    const actor = actorMemberId ?? booking?.memberId;
+    if (actor) await cancelDependentBookings(bookingId, actor, { ipAddress: "", format, notifyMember: true });
   } catch (err) {
     logger.error({ err, bookingId }, "Failed to finish cancelling a booking with nothing to pay in a full lodge; its emails stay owed");
   }

@@ -725,12 +725,12 @@ the $0 payment, PAID, its ledger lines. No pay door takes $0.
   PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`) because the
   review opened without parking it (ALP-1407).
 - **An edit leaves it free**: a hold whose last non-member goes (ALP-1431), or one
-  PAYMENT_PENDING (ALP-1442). Every edit door ends in `settleFreeHoldAfterEdit`. A
-  child's night with no adult opens a review instead (`INV-HOST-058`).
+  PAYMENT_PENDING (ALP-1442), by any edit but a guest add (`settleFreeHoldAfterEdit`).
+  A child's night with no adult opens a review instead (`INV-HOST-058`).
 - **No room** refuses an owner's or officer's edit, never someone leaving or
   accepting. Then a hold waits for the job, and a PAYMENT_PENDING booking is cancelled,
-  its owner and officers told; one invoiced or paid (`isInvoicedOrPaid`) opens a review.
-- **The hold job** takes a free hold still waiting, oldest first, and cancels it
+  owner and officers told; one invoiced or paid (`isInvoicedOrPaid`) opens a review.
+- **The hold job** takes free holds still waiting, oldest first, and cancels one
   without room, unless it has an open review or checks in by today.
 - **Owes nothing** is price and recorded change fee, less credit applied, read
   under the locks. Credit above the price goes back.

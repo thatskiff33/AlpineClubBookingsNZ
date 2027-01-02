@@ -146,6 +146,14 @@ describe("ownBedsCoverEdit", () => {
     expect(covers({ guests: [stays(10, 13)] }, { addsGuests: true })).toBe(false);
   });
 
+  // A couple may share one bed, so the same head count can need a bed more.
+  it("does not cover a member put on a night in another's place", () => {
+    const [ana, ben, cal] = ["ana", "ben", "cal"].map((memberId) => ({ memberId }));
+    const before = { guests: [{ ...staysOn(10), ...ana }, { ...staysOn(10), ...ben }, { ...staysOn(11), ...cal }] };
+    expect(covers({ guests: [{ ...staysOn(10), ...ana }, { ...staysOn(10, 11), ...cal }] }, { before })).toBe(false);
+    expect(covers({ guests: [{ ...staysOn(10), ...ana }, { ...staysOn(11), ...cal }] }, { before })).toBe(true);
+  });
+
   it("covers a booking let in over capacity, and never one that keeps no beds", () => {
     const unpaid = { status: "PAYMENT_PENDING" };
     expect(covers({ guests: [stays(10, 13)] }, { before: unpaid })).toBe(false);

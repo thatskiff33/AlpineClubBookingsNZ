@@ -137,7 +137,7 @@ import {
 } from "@/lib/roster-lock";
 import { ownBedsCoverEdit, readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
 import { capacityOverrideAfterEdit, type EditBedCheck } from "@/lib/booking-capacity-override";
-import { finishFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
@@ -763,11 +763,9 @@ export async function modifyBookingDates({
     // F20 (#1887): a date change that reduces the price can drop finalPriceCents
     // below the account credit applied at booking-create. Refund the
     // over-consumed slice and take the EFFECTIVE (credit-reduced) price: a now
-    // fully-credit-covered booking is booked (the batch modify path and
-    // booking-create do the same) instead of dead-ending at the card-intent
-    // guard, which rejects effective <= 0. Only an unpaid whole-lodge approval is
-    // settled here; a PAYMENT_PENDING one, covered by credit or free without any,
-    // is booked by the one settle step at the end (ALP-1442, `INV-MOD-065`).
+    // fully-credit-covered booking is booked, as the batch edit and booking-create
+    // do. Only an unpaid whole-lodge approval settles here; a PAYMENT_PENDING one,
+    // free with or without credit, does at the end (ALP-1442, `INV-MOD-065`).
     // F1 (#1887): gate on the LEDGER + a pre-payment status, NOT the payment's
     // creditAppliedCents mirror. A CARD booking has no Payment row until it
     // requests a card intent, so the mirror gate missed the card booking whose
@@ -1233,7 +1231,7 @@ export async function modifyBookingDates({
     // Last: it books what this leaves owing nothing, and refuses the change when there is no room.
     const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
       format, journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
-      ...(owedCents === 0 && newStatus === BookingStatus.PAYMENT_PENDING ? { leftFree: { bedsAsked: bedCheck !== "over-but-no-more-beds" } } : {}),
+      leftFree: leftFreeBy({ owesNothing: owedCents === 0 && newStatus === BookingStatus.PAYMENT_PENDING }, bedCheck),
     });
 
     return {

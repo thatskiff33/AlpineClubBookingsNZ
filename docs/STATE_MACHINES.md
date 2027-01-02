@@ -5980,7 +5980,8 @@ hold job's resolver, or the confirm-draft route when a member sends the booking 
 records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
 payment link that opened a review (`INV-HOST-060`), and since ALP-1431 a hold with
 nothing to pay that an edit or the job stopped (`free-hold`), and since ALP-1442 one with
-nothing to pay, no room and an invoice or payment already (`free-no-room`). The payload says which, for the wording. Cleared when the
+nothing to pay, no room and an invoice or payment already (`free-no-room`). One whose
+approval cannot book it, because its money is not the member's own to settle, says so (`free-then-edit`). The payload says which, for the wording. Cleared when the
 booking is gone or deleted, is no longer `DRAFT`, `PENDING`, `PAYMENT_PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.

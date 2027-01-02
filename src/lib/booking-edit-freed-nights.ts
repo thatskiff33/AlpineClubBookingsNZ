@@ -1,6 +1,6 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 import { collapseNightRuns } from "@/lib/bed-allocation-board-window";
-import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
+import { countActiveGuestsForNight, getActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
 import { bookingHoldsCapacity, bookingKeepsItsBeds } from "@/lib/booking-status";
 import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
@@ -20,7 +20,7 @@ import { waitlistOfferLodgeId, type FreedNightRange } from "@/lib/waitlist-queue
 /** What an edit frees, in the shape the offer pass takes (`checkOut` is a departure day). */
 export type FreedBookingNights = FreedNightRange & { lodgeId: string | null };
 
-type BookedParty = { checkIn: Date; checkOut: Date; wholeLodgeHold: boolean; guests: GuestStayRange[] };
+type BookedParty = { checkIn: Date; checkOut: Date; wholeLodgeHold: boolean; guests: Array<GuestStayRange & { memberId?: string | null }> };
 type EditedBooking = BookedParty & {
   lodgeId: string | null;
   status: string;
@@ -37,8 +37,10 @@ function bedsNeededOnNight(booking: BookedParty, night: Date): number {
 /**
  * Whether the beds a booking has already cover what an edit leaves (ALP-1442,
  * `INV-LOCKOUT-042`): it keeps them whoever else has been given them since
- * (`bookingKeepsItsBeds`), nobody is added, and no night needs more beds than before. Such
- * an edit asks the lodge for nothing, so a full lodge is no reason to refuse it.
+ * (`bookingKeepsItsBeds`), nobody is added, and nobody is on a night they were not on
+ * before. Such an edit asks the lodge for nothing, so a full lodge is no reason to refuse it.
+ * A count of people is not enough: a couple may share one bed, and a custodian takes none,
+ * so a member is matched by who they are. Anybody else takes a bed each, and is counted.
  *
  * `after` is the party and nights the edit's own bed check counts, so a stay under way is
  * compared on the nights that check looks at.
@@ -50,9 +52,12 @@ export function ownBedsCoverEdit(
 ): boolean {
   if (addsGuests || !bookingKeepsItsBeds(booking)) return false;
   const party = { ...after, wholeLodgeHold: booking.wholeLodgeHold };
-  return eachDateOnlyInRange(after.checkIn, after.checkOut).every(
-    (night) => bedsNeededOnNight(party, night) <= bedsNeededOnNight(booking, night),
-  );
+  return eachDateOnlyInRange(after.checkIn, after.checkOut).every((night) => {
+    if (bedsNeededOnNight(party, night) > bedsNeededOnNight(booking, night)) return false;
+    const [before, now] = [booking, party].map((side) => getActiveGuestsForNight(side.guests, night, side).map(({ memberId }) => memberId ?? null));
+    return now!.every((memberId) => memberId === null || before!.includes(memberId)) &&
+      now!.filter((memberId) => memberId === null).length <= before!.filter((memberId) => memberId === null).length;
+  });
 }
 
 /**

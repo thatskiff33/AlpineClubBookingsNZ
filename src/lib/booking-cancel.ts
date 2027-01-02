@@ -274,31 +274,7 @@ export async function cancelBooking(
   });
 
   if (result.status === 200) {
-    await cancelLinkedProvisionalChildBookings(
-      bookingId,
-      sessionUserId,
-      ipAddress,
-      format,
-      notifyMember
-    );
-    // If this booking hosts a group, clean up the joiners the PENDING-only sweep
-    // above never touches (ORGANISER_PAYS children, group closure). Best-effort:
-    // the organiser's own cancel has already committed, so a failure here is
-    // logged rather than surfaced, and the work is idempotent. A re-invoked
-    // cancel 409s upstream (#1160) and never re-enters this path, so a crash
-    // mid-cleanup is re-driven by the group-settlement-reaper resume phase
-    // (#1236), not by cancelling again.
-    await settleGroupBookingOnOrganiserCancel(
-      bookingId,
-      sessionUserId,
-      ipAddress,
-      format, yearEndMonth,
-    ).catch((err) =>
-      logger.error(
-        { err, bookingId },
-        "Failed to clean up group booking on organiser cancel"
-      )
-    );
+    await cancelDependentBookings(bookingId, sessionUserId, { ipAddress, format, notifyMember, yearEndMonth });
 
     // #2576 §7/§8. The cancellation reconciled the account's other bookings inside
     // its transaction and, where it was an officer's cancellation that took cover
@@ -313,18 +289,35 @@ export async function cancelBooking(
 }
 
 /**
+ * After a booking's cancel has committed: cancel the provisional guests' half of a split
+ * booking, then clean up the group it hosts (ORGANISER_PAYS children, group closure), which
+ * that sweep never touches. Every cancel of a booking that may have either calls this,
+ * `finishFreeHold`'s included (ALP-1442). The group step is best-effort and idempotent: a
+ * crash in it is re-driven by the group-settlement reaper (#1236), not by cancelling again.
+ */
+export async function cancelDependentBookings(
+  bookingId: string,
+  actorMemberId: string,
+  { ipAddress, format, notifyMember, yearEndMonth }: { ipAddress: string; format: ClubFormat; notifyMember: boolean; yearEndMonth?: number },
+): Promise<void> {
+  await cancelLinkedProvisionalChildBookings(bookingId, actorMemberId, ipAddress, format, notifyMember);
+  await settleGroupBookingOnOrganiserCancel(bookingId, actorMemberId, ipAddress, format, yearEndMonth).catch((err) =>
+    logger.error({ err, bookingId }, "Failed to clean up group booking on organiser cancel"),
+  );
+}
+
+/**
  * Cancel any provisional non-member child bookings linked to a cancelled
- * member booking: a cancel's, or one cancelled as someone left it because it owed
- * nothing and the lodge was full (ALP-1442, `finishFreeHold`). A child is only provisional while it remains PENDING: the
+ * member booking. A child is only provisional while it remains PENDING: the
  * confirm-pending cron can concurrently claim and charge it. Each candidate is
  * therefore re-read and status-claimed under the same global -> per-lodge lock
  * order as the rest of the booking lifecycle. Only the successful claimant
  * runs the no-payment side effects (bed reconcile, promo cleanup, link
  * revocation, audit, event, email and waitlist processing).
  */
-export async function cancelLinkedProvisionalChildBookings(
+async function cancelLinkedProvisionalChildBookings(
   parentBookingId: string,
-  sessionUserId: string | null,
+  sessionUserId: string,
   ipAddress: string,
   format: ClubFormat,
   notifyMember = true

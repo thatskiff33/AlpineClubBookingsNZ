@@ -94,6 +94,8 @@ async function clean(): Promise<void> {
   await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId } });
   await prisma.hostingCoverageIncident.deleteMany({ where: { bookingId } });
   await prisma.bookingModification.deleteMany({ where: { bookingId } });
+  await prisma.groupBookingJoin.deleteMany({ where: { bookingId } });
+  await prisma.groupBooking.deleteMany({ where: { organiserBookingId: bookingId } });
   await prisma.memberCredit.deleteMany({ where: { memberId } });
   await prisma.bedAllocation.deleteMany({ where: { bookingId } });
   await prisma.payment.updateMany({ where: { bookingId }, data: { settledByTransactionId: null } });
@@ -464,6 +466,18 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await removal(row, 1, row.gus)).toMatchObject({ http: 200 });
       await expectCancelledOnce(row);
       expect(await read(half)).toMatchObject({ status: "CANCELLED" });
+    });
+
+    it("leaves a group organiser's own booking: the group is closed with it", async () => {
+      await fill(BEDS);
+      const row = await unpaidWithMember();
+      const group = await prisma.groupBooking.create({ data: { organiserBookingId: row.id, organiserMemberId: row.ownerId, joinCode: PREFIX, paymentMode: "ORGANISER_PAYS" } });
+      const joiner = await book("PAYMENT_PENDING", [{ name: "Joe", cents: 5_000 }], { parentBookingId: row.id, organiserSettled: true });
+      await prisma.groupBookingJoin.create({ data: { groupBookingId: group.id, bookingId: joiner.id, joinerMemberId: joiner.ownerId } });
+      expect(await removal(row, 1, row.gus)).toMatchObject({ http: 200 });
+      await expectCancelledOnce(row);
+      expect(await prisma.groupBooking.findUniqueOrThrow({ where: { id: group.id } })).toMatchObject({ status: "CANCELLED" });
+      expect(await read(joiner)).toMatchObject({ status: "CANCELLED" });
     });
 
     it("says no, or never answers: the same", async () => {

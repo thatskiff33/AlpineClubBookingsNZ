@@ -46,8 +46,7 @@ export function logBookingCancellationAudit({
 }: {
   booking: CancellationAuditBooking;
   bookingId: string;
-  /** Null when nobody was signed in: an invitation that lapsed (ALP-1442). */
-  sessionUserId: string | null;
+  sessionUserId: string;
   details: string;
   ipAddress: string;
   metadata?: Record<string, unknown>;

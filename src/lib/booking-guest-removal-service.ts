@@ -73,7 +73,7 @@ import {
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
+import { leftFreeBy, settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { lockRosterDates } from "@/lib/roster-lock";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -982,9 +982,7 @@ export async function removeBookingGuestInTransaction({
   });
 
   const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
-    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking,
-    // A removal asks the lodge for no beds itself.
-    ...(lifecycle.owesNothing ? { leftFree: { bedsAsked: false } } : {}),
+    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking, leftFree: leftFreeBy(lifecycle, null),
   });
 
   return {

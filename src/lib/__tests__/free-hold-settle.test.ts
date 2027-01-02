@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const m = vi.hoisted(() => ({
   due: vi.fn(), beds: vi.fn(), gap: vi.fn(), openReview: vi.fn(), settle: vi.fn(), reconcile: vi.fn(), confirmation: vi.fn(),
-  cancel: vi.fn(), cancelOwed: vi.fn(), deliverCancel: vi.fn(), cancelChildren: vi.fn(), reviewOwed: vi.fn(), logError: vi.fn(), bookingAfter: vi.fn(),
+  cancel: vi.fn(), cancelOwed: vi.fn(), deliverCancel: vi.fn(), cancelDependents: vi.fn(), reviewOwed: vi.fn(), logError: vi.fn(), bookingAfter: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: m.bookingAfter } } }));
 vi.mock("@/lib/logger", () => ({ default: { error: m.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -21,7 +21,7 @@ vi.mock("@/lib/paid-booking-confirmation-owed", () => ({ recordPaidConfirmationO
 vi.mock("@/lib/paid-booking-confirmation-after-commit", () => ({ queueInvoiceAndDeliverPaidConfirmation: vi.fn() }));
 vi.mock("@/lib/hold-lodge-full-cancel", () => ({ cancelHoldForFullLodge: m.cancel }));
 vi.mock("@/lib/free-hold-full-notices", () => ({ recordFreeHoldFullNoticesOwed: m.cancelOwed, deliverFreeHoldFullNotices: m.deliverCancel }));
-vi.mock("@/lib/booking-cancel", () => ({ cancelLinkedProvisionalChildBookings: m.cancelChildren }));
+vi.mock("@/lib/booking-cancel", () => ({ cancelDependentBookings: m.cancelDependents }));
 vi.mock("@/lib/booking-review-waiting-notice", () => ({ recordReviewWaitingOwed: m.reviewOwed, deliverReviewWaitingNotice: vi.fn() }));
 
 import { finishFreeHold, settleFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
@@ -108,6 +108,15 @@ describe("settleFreeHold, for an unpaid booking", () => {
     expect(await settle({})).toEqual({ outcome: "waits", owed: "review" });
     expect(m.settle).not.toHaveBeenCalled();
   });
+
+  it.each([["one the approval books", {}, "free-hold"], ["one on a bank transfer", ON_BANK_TRANSFER, "free-then-edit"], ["an organiser's place", { organiserSettled: true }, "free-then-edit"]])(
+    "tells the officer what approving does for %s",
+    async (_name, over, cause) => {
+      m.gap.mockResolvedValue({ nights: ["2026-09-05"] });
+      await settle(over);
+      expect(m.reviewOwed).toHaveBeenCalledWith(expect.anything(), { bookingId: "b1", cause });
+    },
+  );
 });
 
 describe("settleFreeHoldAfterEdit, in a full lodge", () => {
@@ -146,11 +155,11 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
 describe("finishFreeHold, for a cancelled booking", () => {
   const finish = () => finishFreeHold("b1", { outcome: "cancelled", owed: [] }, { format: CLUB_FORMAT_TEST, job: "guestRemoval", actorMemberId: null });
 
-  it("sends what it owes, and cancels the guests' half of a split booking", async () => {
-    m.bookingAfter.mockResolvedValue({ id: "b1" });
+  it("sends what it owes, and cancels what hangs off it, as its owner's act when nobody was signed in", async () => {
+    m.bookingAfter.mockResolvedValue({ id: "b1", memberId: "pat" });
     await finish();
-    expect(m.deliverCancel).toHaveBeenCalledWith({ id: "b1" }, []);
-    expect(m.cancelChildren).toHaveBeenCalledWith("b1", null, "", CLUB_FORMAT_TEST);
+    expect(m.deliverCancel).toHaveBeenCalledWith({ id: "b1", memberId: "pat" }, []);
+    expect(m.cancelDependents).toHaveBeenCalledWith("b1", "pat", { ipAddress: "", format: CLUB_FORMAT_TEST, notifyMember: true });
   });
 
   it("never throws: the removal is saved and its emails stay owed", async () => {

@@ -362,9 +362,9 @@ already hold. The claim is guarded on the status re-read under them. When there 
 and the person may not be refused, `cancelHoldForFullLodge` cancels it in the same
 transaction, guarded on that same status, and a lost claim throws, so nothing of the edit
 is kept. The acceptance takes the owner's credit key before the promo rows it re-prices,
-because that cancel may give credit back. The provisional guests' half of a split booking
-is cancelled after the commit, in its own transaction, as any cancel does it
-(`cancelLinkedProvisionalChildBookings`). The guest removal also counts beds, under its
+because that cancel may give credit back. The provisional guests' half of a split booking,
+and the group the booking hosts, are cleaned up after the commit in their own
+transactions, by the step every cancel uses (`cancelDependentBookings`). The guest removal also counts beds, under its
 lodge key, for a booking an officer let in over capacity. No key, tier or order was added.
 Raced for the last bed, both orders, in `unpaid-free-stay.realdb.test.ts`.
 

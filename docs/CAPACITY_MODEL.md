@@ -977,7 +977,7 @@ club something:
 
 **An edit that only takes away is not refused for beds** (ALP-1442), by the batch
 edit, its preview or the date change, when the booking keeps its beds
-(`bookingKeepsItsBeds`), nobody is added and no night needs more beds than before
+(`bookingKeepsItsBeds`), nobody is added and nobody is on a night they were not on before
 (`ownBedsCoverEdit`). Refusing it would leave more people in the lodge, not fewer. A
 booking that keeps no beds is still refused, since paying for it would claim some.
 A single-guest removal never asks whether the edit may go ahead. It counts beds only
