@@ -75,7 +75,7 @@ import {
 import { isJournalRefusal, plainMessage } from "@/lib/member-money-back-post-booking";
 import { judgeMembership, moneyOf, postJoiningFeeHistory, readOldJoiningFees, type MembershipTrialContext } from "@/lib/member-money-back-post-joining-fees";
 import type { TrialLock } from "@/lib/member-money-back-post-report";
-import type { MembershipOutcome, MembershipRefusal, MembershipTrial, SeasonOutcome } from "@/lib/member-money-back-post-subscriptions-report";
+import type { JoiningFeeOutcome, MembershipOutcome, MembershipRefusal, MembershipTrial, SeasonOutcome } from "@/lib/member-money-back-post-subscriptions-report";
 import { cancellationAllocationLinkWhere, RECORDED_ALLOCATION } from "@/lib/membership-cancellation-credit-links";
 import { provenOldInvoice, readInvoicesOf, type OldInvoiceFile } from "@/lib/old-membership-invoice-read";
 import { isTransactionTimeLimit } from "@/lib/prisma-errors";
@@ -285,17 +285,34 @@ class MembershipRollback<T> extends Error {
   }
 }
 
-/** One family's season or one fee, in a transaction that always throws its rollback. The only place this part opens one. */
-async function rolledBack<T>(client: Pick<PrismaClient, "$transaction">, of: string, work: (tx: Tx, onGlobalLock: () => void) => Promise<T>): Promise<{ result: { value: T } | { error: unknown }; lock: TrialLock | null }> {
+type Tried<T> = { value: T } | { error: unknown };
+/** What a trial transaction came to: it always throws, so it is the rollback's value or a failure. Never a save. */
+const thrown = <T>(error: unknown): Tried<T> => (error instanceof MembershipRollback ? { value: error.value as T } : { error });
+const SAVED = "a trial transaction was saved instead of rolled back";
+
+/** One family's season, in a transaction that always throws its rollback. With `tryFee`, the only places this part opens one. */
+async function trySeason(client: Pick<PrismaClient, "$transaction">, chargeIds: readonly string[], context: SeasonContext): Promise<{ result: Tried<SeasonOutcome>; lock: TrialLock | null }> {
   let lockedAt: number | null = null;
-  const lock = (): TrialLock | null => (lockedAt === null ? null : { of, heldMs: Math.round(performance.now() - lockedAt) });
+  const lock = (): TrialLock | null => (lockedAt === null ? null : { of: chargeIds[0]!, heldMs: Math.round(performance.now() - lockedAt) });
   try {
     await client.$transaction(async (tx) => {
-      throw new MembershipRollback(await work(tx, () => { lockedAt ??= performance.now(); }));
+      throw new MembershipRollback(await postSeasonHistory(tx, chargeIds, context, () => { lockedAt ??= performance.now(); }));
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-    throw new Error("a trial transaction was saved instead of rolled back");
+    throw new Error(SAVED);
   } catch (error) {
-    return { result: error instanceof MembershipRollback ? { value: error.value as T } : { error }, lock: lock() };
+    return { result: thrown(error), lock: lock() };
+  }
+}
+
+/** One joining fee, the same way. It takes no club-wide key, so there is no lock time to say. */
+async function tryFee(client: Pick<PrismaClient, "$transaction">, memberId: string, context: MembershipTrialContext): Promise<Tried<JoiningFeeOutcome | null>> {
+  try {
+    await client.$transaction(async (tx) => {
+      throw new MembershipRollback(await postJoiningFeeHistory(tx, memberId, context));
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+    throw new Error(SAVED);
+  } catch (error) {
+    return thrown(error);
   }
 }
 
@@ -370,7 +387,7 @@ export async function runMembershipTrial(args: {
       const chargeIds = await readSeasonBillIds(args.client, seed);
       for (const id of chargeIds) seen.add(id);
       await next();
-      const { result, lock } = await rolledBack(args.client, chargeIds[0]!, (tx, onGlobalLock) => postSeasonHistory(tx, chargeIds, context, onGlobalLock));
+      const { result, lock } = await trySeason(args.client, chargeIds, context);
       if ("value" in result) return report(result.value, lock);
       if (result.error instanceof BillsMoved && !again) continue;
       const failure = result.error instanceof BillsMoved ? { reason: "CHANGED_DURING_THE_RUN" as const, detail: "its bills kept changing while the run waited for them" } : failureWords(result.error, ...chargeIds);
@@ -398,10 +415,10 @@ export async function runMembershipTrial(args: {
   if (season === null) {
     for (const fee of await readOldJoiningFees(args.client, members)) {
       await next();
-      const { result, lock } = await rolledBack(args.client, fee.memberId, (tx) => postJoiningFeeHistory(tx, fee.memberId, context));
+      const result = await tryFee(args.client, fee.memberId, context);
       if ("value" in result) {
-        if (result.value) report(result.value, lock);
-      } else report({ kind: "FEE_LEFT_OUT", memberId: fee.memberId, ...failureWords(result.error, fee.memberId), feeCents: fee.feeCents }, lock);
+        if (result.value) report(result.value, null);
+      } else report({ kind: "FEE_LEFT_OUT", memberId: fee.memberId, ...failureWords(result.error, fee.memberId), feeCents: fee.feeCents }, null);
     }
   }
   return { outcomes, invoicesReadAt: invoices?.readAt ?? null, locks };
