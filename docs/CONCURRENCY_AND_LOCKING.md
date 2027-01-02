@@ -3680,10 +3680,11 @@ mispricing a booking.
 #### Member-money trial run (#4521)
 
 - **Member-money trial run** — `src/lib/member-money-back-post.ts`
-  (`postBookingHistory`, and `postGroupHistory` in `-group.ts`; #4521, Ledger
-  M9 part 2): an operator command that posts one old booking's, or one paid
-  group's, whole money history into the journal, judges it and always throws
-  its rollback, one booking or group per transaction. It adds no key and no
+  (`postBookingHistory`, `postGroupHistory` in `-group.ts`, and
+  `postCreditSubject` in `-credit.ts`; #4521, Ledger
+  M9 parts 2 and 3): an operator command that posts one old booking's, one paid
+  group's, or one member's account credit's whole money history into the journal,
+  judges it and always throws its rollback, one of them per transaction. It adds no key and no
   order (`INV-LOCK-001` to `INV-LOCK-003`): every lock is taken by
   `lockBookingsForBackPost`, above, so global, lodge, sorted members, Payment
   row, booking row, with the same five-second limit on each wait after the
@@ -3694,7 +3695,13 @@ mispricing a booking.
   and the cancel change it under that key. A joiner whose organiser pays between
   the run's list and its locks is found under them and tried with the whole
   group; one paid for after the group was tried is listed to run again
-  (`PAID_DURING_THE_RUN`). The doors it then calls re-take the Payment and booking rows it
+  (`PAID_DURING_THE_RUN`). Account credit takes them for every member, booking
+  and paid group its rows tie together, members again in the one sorted order.
+  Those are read under the global key, and a credit row can also be written under
+  a member's key alone, so they are read again once every lock is held. A change
+  that names another member, booking or group starts the transaction again once,
+  then lists it (`LOCK_TIMEOUT`). Each credit row is posted inside a savepoint,
+  which takes no lock. The doors it then calls re-take the Payment and booking rows it
   already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
   250 ms between them. It saves nothing, but it holds the global key for as
   long as a real post would, so it is for a restored copy only. It runs
@@ -3702,7 +3709,9 @@ mispricing a booking.
   deferred checks wait for a commit that never comes. Raced against a live card
   refund and a live cancel in `member-money-back-post.realdb.test.ts`, and a
   group against a live settle, a joiner's refund and an organiser cancel in
-  `member-money-back-post-group.realdb.test.ts`.
+  `member-money-back-post-group.realdb.test.ts`. Account credit is raced against a
+  live spend, a cancel, a member merge and a held member key in
+  `member-money-back-post-credit-runs.realdb.test.ts`.
 
 #### Kept late-capture task row (#3635)
 

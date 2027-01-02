@@ -187,6 +187,8 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/member-merge-policy-exception-races.realdb.test.ts": 4,
   "src/lib/__tests__/member-merge-shared-double-races.realdb.test.ts": 23,
   "src/lib/__tests__/member-money-applications.realdb.test.ts": 1,
+  "src/lib/__tests__/member-money-back-post-credit-runs.realdb.test.ts": 70,
+  "src/lib/__tests__/member-money-back-post-credit.realdb.test.ts": 30,
   "src/lib/__tests__/member-money-back-post-group.realdb.test.ts": 80,
   "src/lib/__tests__/member-money-back-post.realdb.test.ts": 57,
   "src/lib/__tests__/member-money-card-shortfall-late-refund.realdb.test.ts": 4,

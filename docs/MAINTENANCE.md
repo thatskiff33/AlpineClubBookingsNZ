@@ -3514,7 +3514,8 @@ trial run. It works out what the member-money journal would hold of every old
 booking, prints it, and saves nothing. It posts each booking's whole history
 through the live posting code, checks it, and rolls it back. Where a group's
 organiser paid, the payment and every joiner it paid for are one item, all ready
-or all left out.
+or all left out. A member's account credit is tried with every booking it was
+spent on or came back from.
 
 Example: a booking made in March was paid $300.00 by card, then cut by $60.00,
 and $60.00 was refunded. The run prints charge $240.00, received $300.00,
@@ -3522,6 +3523,9 @@ refunded to card $60.00, left owing $0.00. Another: an organiser paid $90.00 by
 card for two joiners at $45.00 each, and one was cancelled with $22.50 sent back.
 The run prints one group, each joiner with their own figures, both owing $0.00.
 If one joiner cannot be proved, all $90.00 is left out and the line names them.
+A third: $100.00 of credit given in February, $60.00 of it spent on a $200.00
+booking in March with $140.00 by card. The run prints the booking with its
+$60.00 of credit, then the member: credit left $40.00, and the app says $40.00.
 
 > **Run it on a restored copy, never on the live site.** It takes the club-wide
 > booking lock about once a booking, so on the live site members' payments,
@@ -3532,14 +3536,15 @@ If one joiner cannot be proved, all $90.00 is left out and the line names them.
 ```bash
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group counting as one
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --member <id>    # one member's account credit, with every booking it touched
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group, or a member's credit with its bookings, counting as one
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
 ```
 
-`--booking` and `--limit` cannot be used together. There is no option that
+`--limit` cannot be used with `--booking` or `--member`. There is no option that
 saves, no money moves, and nothing is sent to Stripe,
-Xero or anyone's email. Bookings are named by id, never by a person's name.
+Xero or anyone's email. Bookings and members are named by id, never by a person's name.
 
 **What each line means**
 
@@ -3550,6 +3555,9 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
 | `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
+| `CREDIT READY` | Every credit row of this member can be posted, and the credit left is the app's own balance to the cent |
+| `CREDIT ALREADY POSTED` | The journal already holds all of this member's credit |
+| `CREDIT LEFT OUT` | Something in this member's credit cannot be proved. The line gives what the trial holds, what the app says and the gap. Under it is each row left out, its reason, and what to put right first |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
 the trial found.
@@ -3571,7 +3579,27 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | `PAID_DURING_THE_RUN` | The organiser paid $45.00 for a new joiner after the run had tried the group | Run it again |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
-| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking or group, or it did not finish in 30 seconds | Run it again. A large refunded group can need more than 30 seconds (below) |
+| `CREDIT_LEFT_OUT` | $80.00 of account credit was spent on the booking, and the credit it came from cannot be proved | See the member's own line, below the bookings. The booking clears when that credit does |
+| `CREDIT_DURING_THE_RUN` | Account credit was spent on the booking after the run had started on it | Run it again |
+| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, group or member's credit, or it did not finish in 30 seconds | Run it again. A large refunded group, or a member whose credit paid for very many bookings, can need more than 30 seconds (below) |
+
+**What a credit row's reason asks of you.** A credit row that cannot be proved is
+left out with its booking and with every later row that needs it. An old spend is
+taken only from credit the member had on that day. Two notes under a member are
+not faults: credit spent on a booking that was cancelled unpaid and all came back
+posts nothing, and credit on a booking not paid yet joins the journal with it.
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `booking left out` | $80.00 came back from a cancelled booking the run could not date | Settle the booking or group the line names first |
+| `older unposted lot` | $50.00 was spent from that $80.00 | Nothing of its own. It clears when the older credit does |
+| `unposted grant`, `unjournaled give-back` | A deduction took back credit that is itself left out | The same |
+| `incomplete approval` | $100.00 recorded as the member's own money, with no account it was paid into. Or a grant with no approval on record | Give the list to the club's owner. Credit from before officers chose an account is not listed: it is shown as goodwill, and a note says so |
+| `over remaining`, `partial un-spend` | An old deduction took $50.00, and the credit it names had $30.00 left that day | Give the list to the club's owner |
+| `unposted write-down` | $20.00 taken off when two credits on one Xero note could each have paid it | Give the list to the club's owner. Nothing is picked for you |
+| `over the live charge` | $120.00 of credit spent on a booking that was never charged more than $100.00 | Give the list to the club's owner |
+| `merged member` | Credit on a booking whose charge is in the journal under the other member of a merge | Give it to a developer |
+| `no charge obligation`, `over give-back`, `unrestorable link`, `journal refused` | $40.00 came back from a booking that only ever took $30.00 | Give it to a developer |
 
 **Days.** Each amount takes the day its own record says. A card payment takes
 Stripe's stored record. With none stored, the payment that settled the booking
@@ -3592,17 +3620,21 @@ grows: one of 20 joiners, all refunded, took 7 seconds on a nearly empty journal
 18 to 22 seconds on one holding about 5,000 bookings, and did not finish in 60
 seconds on one holding about 20,000 (measured on a small test computer, 1 January
 2027). Past 30 seconds it is listed as `TOOK_TOO_LONG`. Making that read faster is
-Sekreton ALP-1357. The last line gives the lock times. Apart from
-those, two runs over the same copy give the same list.
+Sekreton ALP-1357. A member's credit is one item with all its bookings: 20
+bookings took 7 seconds and 60 took 23 to 26 seconds on a nearly empty journal
+(the same computer, 2 January 2027). A member with more than about 60 can be
+listed as `TOOK_TOO_LONG`, with all of those bookings. The last line gives the
+lock times. Apart from those, two runs over the same copy give the same list.
 
-**Exit status.** 0 means nothing needs a person. 2 means a booking or a
-group is left out, a booking that is no sale received and gave back
+**Exit status.** 0 means nothing needs a person. 2 means a booking, a
+group or a member's credit is left out, a booking that is no sale received and gave back
 different amounts, or an acknowledgement matches nothing any more. 1 means the
 run itself failed.
 
 **The summary.** It totals the ready bookings, and the ones already posted,
-apart: what members still owe, refunds the club still owes, and account credit
-still to come. A ready group's joiners are in those totals. What the left-out bookings took and gave back, in money and in
+apart: what members still owe, refunds the club still owes, and the account
+credit spent and given back. A ready group's joiners are in those totals. Members'
+credit has lines of its own, for the members whose credit is proved. What the left-out bookings took and gave back, in money and in
 account credit, is said on a line of its own, from their own records, and is in no other figure.
 
 ### Census the booking ledger identity (#3340)

@@ -1157,8 +1157,7 @@ async function postApprovedAdjustment(
   if (request.amountCents > 0) {
     const grant = { ...common, rule: "R11" as const, memberCreditId: input.credit.id, cents: request.amountCents, approval };
     const funding = approvedGrantFunding(request);
-    // The approval has refused both already (`adjustmentApprovalBlock`).
-    if (funding.classification === "no-account-chosen" || funding.classification === "own-money-account-unknown") return;
+    if (funding.classification === "no-account-chosen" || funding.classification === "own-money-account-unknown") return; // refused before the approval (`adjustmentApprovalBlock`)
     await postMemberCreditGrant(tx, journal, { ...grant, ...funding });
     return;
   }
