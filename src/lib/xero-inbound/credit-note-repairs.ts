@@ -24,6 +24,7 @@ import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
+import { bookingOfMembersRemainderNote } from "@/lib/xero-remainder-note";
 import { assertNoAppliedCreditDeallocationFence, XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { endedAllocationInvoices, keptCreditNotesMayHoldCents, restoredCreditAtCancel } from "./cancelled-booking-credit";
@@ -459,8 +460,8 @@ export async function resolveAccountCreditPaymentsFromMemberCredits(creditNoteId
  * Unambiguity conditions — repair proceeds ONLY when ALL hold:
  *  - at least one `MemberCreditNoteAllocation` slice is stamped with this note;
  *  - at least one ACTIVE applied-credit allocation `XeroObjectLink` references
- *    this note (tombstoned/inactive links never resurrect a repair; for a
- *    cancelled booking alone, `allocationsPutBackInXero` reads them, ALP-1408);
+ *    this note (tombstoned/inactive links never resurrect a repair;
+ *    `allocationsPutBackInXero` reads them, ALP-1408, ALP-1430);
  *  - every stamped slice resolves to a funding lot and a booking;
  *  - the funding lots resolve to exactly ONE member;
  *  - every active MemberCreditNoteAllocation link points at a slice stamped for
@@ -715,12 +716,15 @@ export async function repairAccountCreditAllocationBusinessState(
       const restoredCents = await restoredCreditAtCancel(tx, payment.bookingId);
       const liveAllocation = restoredCents === null && target.amountCents > 0;
       const slicedHere = liveAllocation && await noteIsSlicedHere(tx, creditNoteId, payment.bookingId);
-      if (liveAllocation && !slicedHere) {
+      // A note the app made, or one it holds no record of now: nothing else would say its credit went back to the member. A
+      // credit's OWN note still says so itself, and an allocation made by hand after the app's give-back is followed.
+      const removalGaveCredit = liveAllocation && !slicedHere && (cancelledBookingsOnly || (await bookingOfMembersRemainderNote(tx, creditNoteId, creditLedgerMemberId)) !== null);
+      if (removalGaveCredit) {
         const ended = await endedAllocationInvoices(tx, creditNoteId);
-        const invoice = [target, ...target.otherInvoices].find(({ invoiceId, amountCents }) => amountCents > 0 && ended.has(invoiceId));
+        const invoice = [target, ...target.otherInvoices].find(({ invoiceId, amountCents }) => amountCents > 0 && (cancelledBookingsOnly || ended.has(invoiceId)));
         // The app's own give-back also ends its record and makes the allocation again: while one runs, this waits instead.
         if (invoice) await assertNoAppliedCreditDeallocationFence(payment.id, tx);
-        if (invoice) throw new Error(`Credit note ${creditNoteId} was put back on invoice ${invoice.invoiceId} in Xero after the member got the credit back. The app cannot take it back automatically. Ask a developer to check booking ${payment.bookingId} before making any adjustment.`);
+        if (invoice) throw new Error(`Credit note ${creditNoteId} was put on invoice ${invoice.invoiceId} in Xero after a removal the app had recorded, so the member may already have that credit back. The app cannot take it back automatically. Ask a developer to check booking ${payment.bookingId} before making any adjustment.`);
       }
       if (cancelledBookingsOnly && restoredCents === null) return;
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);

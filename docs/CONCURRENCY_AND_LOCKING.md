@@ -10315,12 +10315,13 @@ under it: the records that proved the allocation must still be active and
 unwritten since, or the repair throws busy, as it does where one is newer than
 the question to Xero (`removalLinks`). So neither another sync nor the app's own
 give-back can have its newer allocation taken for a removal. An amount Xero does
-show is not checked for age (ALP-1409). An allocation shown on a live booking that
-holds no slice, on an invoice an ended record names, fails the event and moves
-nothing; while a give-back is unfinished it is busy instead.
-A note with no allocation recorded now, which Xero shows again on an invoice its
-ended allocation links name, reaches the repair for cancelled bookings only: the
-status is read under the member key, and a live booking is left alone.
+show is not checked for age (ALP-1409). A note the app made, shown on a live
+booking that holds no slice, on an invoice an ended record names, fails the event
+and moves nothing; while a give-back is unfinished it is busy instead. A credit's
+own note is followed there.
+A note with an ended allocation link and none recorded now reaches the repair with
+every allocation Xero shows. The status is read under the member key: a cancelled
+booking's is recorded, and a live booking's, on any invoice, fails the same way.
 The same transaction stores the alert as owed and records the position it leaves
 (`xero-cancelled-credit-told.ts`, `INV-INT-042`): two `AlertCooldown` inserts on
 keys made from a new id, under the member key. No other writer can hold those

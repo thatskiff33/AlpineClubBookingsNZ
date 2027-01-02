@@ -33,17 +33,17 @@ export async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, 
 }
 
 /**
- * The allocations Xero shows for a note the app holds no record of now, on invoices it was allocated to before. A
- * removal ends that record, so a note whose credit came from no booking could not be found again once an officer put
- * the allocation back, nor its next removal seen (ALP-1408). For a CANCELLED booking alone, which takes no credit row:
- * the caller repairs these with `cancelledBookingsOnly`, since #1925's rule that an ended allocation reopens nothing
- * still holds for a live one, where the repair fails the sync in plain words instead (ALP-1430).
+ * Every allocation Xero shows for a note the app holds no record of now but did before. A removal ends that record, so a
+ * note whose credit came from no booking could not be found again once an officer put the allocation back, nor its next
+ * removal seen (ALP-1408). All of them, not only those on invoices it was on before: the removal gave the member the
+ * credit, so the same note on ANOTHER booking pays twice as surely (ALP-1430). The caller repairs these with
+ * `cancelledBookingsOnly`: a cancelled booking takes no credit row, and a live one fails the sync in plain words.
  */
 export async function allocationsPutBackInXero(creditNoteId: string, targets: AccountCreditAllocationTarget[]): Promise<AccountCreditAllocationTarget[]> {
   if (targets.length === 0) return [];
   if (await prisma.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } })) return [];
   const invoiceIds = await endedAllocationInvoices(prisma, creditNoteId);
-  return targets.filter((target) => invoiceIds.has(target.invoiceId));
+  return invoiceIds.size > 0 ? targets : [];
 }
 
 /** The invoices a record of this note's allocation has ended on. */

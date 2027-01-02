@@ -1040,7 +1040,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           await appSync(note);
           await nothingMoved(15_000, 0);
           reallocate(note, invoice, 5_000);
-          await expect(appSync(note)).rejects.toThrow(/was put back on invoice .* in Xero after the member got the credit back/);
+          await expect(appSync(note)).rejects.toThrow(/was put on invoice .* in Xero after a removal the app had recorded/);
           await nothingMoved(15_000, 0);
           expect(await h.prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: h.BOOKING } })).toBe(0);
           expect(syncAlert).not.toHaveBeenCalled();

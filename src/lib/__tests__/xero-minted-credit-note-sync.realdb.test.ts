@@ -478,10 +478,42 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     const { replayStoredXeroInboundEvent } = await import("@/lib/xero-inbound-reconciliation");
     for (const attempt of [1, 2]) {
       h.later(attempt);
-      await expect(replayStoredXeroInboundEvent(event.id)).rejects.toThrow("put back on invoice");
+      await expect(replayStoredXeroInboundEvent(event.id)).rejects.toThrow("put on invoice");
       expect(await h.prisma.xeroInboundEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ status: "FAILED", errorMessage: expect.stringContaining("Ask a developer") });
       expect({ balance: await balance(), applied: await applied(), due: due(invoice), slices: await slicesOf(note) }).toEqual({ balance: 8_000, applied: 0, due: 14_000, slices: [] });
     }
+  });
+
+  it.each(CREDITS)("$name: removed, synced, then put on another live booking: refused, so the same $80 is not given twice", async ({ credits }) => {
+    const { note, invoice } = await paidWithCredit(credits);
+    const other = `${h.BOOKING}-other`;
+    await h.bookingOfTwoNights(other, 20_000);
+    await chargeStay(other, 20_000);
+    await h.prisma.payment.create({ data: { bookingId: other, amountCents: 20_000, creditAppliedCents: 0, source: "INTERNET_BANKING", status: "PENDING" } });
+    await h.outbox.enqueueXeroBookingInvoiceOperation(other, { invoiceEmailDelivery: null });
+    await h.runWorkers();
+    const otherInvoice = await linkedInvoice(other);
+    reallocate(note, invoice, 0);
+    await syncTwice(note);
+    reallocate(note, otherInvoice, 8_000);
+    for (const _attempt of [1, 2]) await expect(sync(note)).rejects.toThrow(`put on invoice ${otherInvoice}`);
+    expect({ balance: await balance(), here: await applied(), there: await applied(other), slices: await slicesOf(note, other) }).toEqual({ balance: 8_000, here: 0, there: 0, slices: [] });
+    // Taken off again in Xero, as the developer would have the officer do: nothing is left to refuse.
+    reallocate(note, otherInvoice, 0);
+    await syncTwice(note);
+    expect(await balance()).toBe(8_000);
+  });
+
+  it("a credit's own note, all given back by the app and then put on the invoice by hand in Xero, is followed", async () => {
+    const { note, invoice } = await paidWithCredit([{ noted: 8_000 }]);
+    await xeroRemovesAllocations();
+    await priceCut(8_000);
+    h.later(3);
+    await syncTwice(note);
+    expect({ balance: await balance(), applied: await applied() }).toEqual({ balance: 8_000, applied: 0 });
+    reallocate(note, invoice, 8_000);
+    await syncTwice(note);
+    expect({ balance: await balance(), applied: await applied(), slices: await slicesOf(note) }).toEqual({ balance: 0, applied: 8_000, slices: [8_000] });
   });
 
   // ALP-1409, case 2: a card refund's reversal has an invoice of its own on the same payment.

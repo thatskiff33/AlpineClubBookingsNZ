@@ -4,8 +4,8 @@ officer
 
 ## What to do
 
-Before the deploy, write down which members are affected, because afterwards the failed events retry
-themselves within about 15 minutes and leave the failed list. Open Xero in the Finance area of Admin,
+Do the first part before or during the deploy: write down which members are affected, because afterwards
+the failed events retry themselves within about 15 minutes and leave the failed list. Open Xero in the Finance area of Admin,
 find the Inbound Events panel and set its status filter to failed. List every credit note event whose
 error says "local slices are ambiguous" or "invalid funding provenance". Open each note in Xero: its
 contact is the member, and its reference names the booking. For each one, write down the member's
@@ -22,8 +22,14 @@ Then set the filter to failed again. For a listed note that still fails, read th
   allocation in Xero to what the member can cover, then press Retry;
 - part or all of the note was moved from one booking to another of the same member: give it to a
   developer (ALP-1409). Lowering it is not the answer;
-- the note "was put back on invoice": give it to a developer, and make no adjustment. This can also
-  appear for a note that was not on your list, where an allocation was removed and put back in the past.
+- the note "was put on invoice": give it to a developer, and make no adjustment. This can also
+  appear for a note that was not on your list, where in the past an allocation was removed and then
+  put back, or put on another booking.
+
+If the new version is already running and nobody made the list, set the filter to processed instead.
+For each credit note event since the deploy, open the note in Xero to find its member, then look at
+the Account Credit card on that member's page. A line "Xero allocation reconciliation for booking"
+dated since the deploy is money this change gave back: check nobody had given it by hand as well.
 
 ## How to check it worked
 

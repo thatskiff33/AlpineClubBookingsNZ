@@ -5969,11 +5969,10 @@ credits (ALP-1430, `shareNoteTarget`):
   change ends it and writes its successor.
 - **One note on two invoices of one payment is one total**, on the payment's own
   invoice. The app's own give-back is refused until only one is left.
-- **The sync fails busy** while the app's own allocation is
-  unfinished, or where the record behind a removal is newer than the question to
-  Xero or has changed under the key.
-- **Put back on a live booking after a synced removal: the event stays failed**,
-  and no credit moves (ALP-1409).
+- **The sync fails busy** while the app's own allocation is unfinished, or where a
+  removal's record is newer than the question to Xero or changed under the key.
+- **A note the app made, put on a live booking after a synced removal, stays
+  failed**, and no credit moves (ALP-1409).
 - **Limits:** a cut leaves the note's unused part open in Xero. A move between two
   bookings commits twice: a cancel between can leave the balance below zero.
 - Tests: `xero-applied-credit-note-share.test.ts`,

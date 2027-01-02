@@ -695,6 +695,7 @@ describe("processStoredXeroInboundEvents", () => {
           create: mocks.txBookingEventCreate,
         },
         xeroObjectLink: {
+          findFirst: mocks.txLinkFindFirst,
           count: async ({ where }: { where: { OR: unknown[] } }) => where.OR.length,
           findMany: mocks.txLinkFindMany,
           // #4447: the allocation write reserves its row, locks it, and skips a
