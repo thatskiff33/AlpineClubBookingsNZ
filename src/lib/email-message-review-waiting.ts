@@ -44,7 +44,7 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
     return "It keeps no beds while it waits. Decline it to cancel it. To book it instead, free a bed and approve it, then open the booking and save a change to it.";
   }
   if (cause === "free-hosts-group") {
-    return "It keeps no beds while it waits. Declining it cancels it, closes its group, and cancels any joiner's booking that the organiser pays for or that is still on hold. To book it instead, free a bed and approve it, which confirms it.";
+    return "It keeps no beds while it waits. Declining it cancels it, closes its group, and cancels any joiner's booking that the organiser pays for or that is still on hold. To book it instead, free a bed and approve it. If that does not confirm it, open the booking and save a change to it.";
   }
   if (cause === "group-join-link") {
     return "A place in a group usually keeps no beds until it is paid for, so please decide soon. Once you approve it, a new payment link is emailed to them.";

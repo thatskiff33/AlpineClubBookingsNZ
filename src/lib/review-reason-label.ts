@@ -25,7 +25,7 @@ export const NO_ROOM_REVIEW_DETAIL = automaticReviewReason(
 );
 
 export const NO_ROOM_GROUP_REVIEW_DETAIL = automaticReviewReason(
-  "it hosts a group that other people have joined, so it could not be cancelled without an officer. Declining it cancels it, closes the group, and cancels any joiner's booking that the organiser pays for or that is still on hold. To book it instead, free a bed, then approve it.",
+  "it hosts a group that other people have joined, so it could not be cancelled without an officer. Declining it cancels it, closes the group, and cancels any joiner's booking that the organiser pays for or that is still on hold. To book it instead, free a bed, then approve it. If it is still not confirmed, save a change to it in Edit Booking.",
 );
 
 export function isNoRoomReview({ adminReviewReason }: { adminReviewReason?: string | null }): boolean {

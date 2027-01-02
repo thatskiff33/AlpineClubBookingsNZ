@@ -153,10 +153,11 @@ async function endUnpaidStayWithoutRoom(
   journal: BookingJournalContext,
 ): Promise<FreeHoldOutcome> {
   const current = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, include: WAITLIST_APPROVAL_INCLUDE });
-  const officerDecides = isInvoicedOrPaid(current.payment)
-    ? ({ detail: NO_ROOM_REVIEW_DETAIL, cause: "free-no-room" } as const)
-    : (await hostsGroupWithLiveJoiner(tx, bookingId))
-      ? ({ detail: NO_ROOM_GROUP_REVIEW_DETAIL, cause: "free-hosts-group" } as const)
+  // The group first: declining one that is invoiced too still reaches its joiners, and the officer must read that.
+  const officerDecides = (await hostsGroupWithLiveJoiner(tx, bookingId))
+    ? ({ detail: NO_ROOM_GROUP_REVIEW_DETAIL, cause: "free-hosts-group" } as const)
+    : isInvoicedOrPaid(current.payment)
+      ? ({ detail: NO_ROOM_REVIEW_DETAIL, cause: "free-no-room" } as const)
       : null;
   if (officerDecides) {
     await tx.booking.update({

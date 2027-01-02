@@ -42,10 +42,11 @@ async function writeBumpedEvent(
 }
 
 /**
- * A card payment started and never finished, as any cancel leaves one (ALP-1442): it reads
- * FAILED unless money was captured on it. The edit that left nothing to pay has already
- * queued the cancel of its open attempts (`applyLifecycleTransitions`). The Payment row is
- * taken after the member's credit key, as the cancel door takes it (`INV-LOCK-002`).
+ * A card payment started and never finished reads FAILED, as an ordinary cancel leaves it,
+ * unless money was captured on it (ALP-1442). Nothing is queued for Stripe here: the edit
+ * that left nothing to pay has already queued the cancel of each attempt still pending or
+ * processing (`applyLifecycleTransitions`). The Payment row is taken after the member's
+ * credit key, as the cancel door takes it (`INV-LOCK-002`).
  */
 async function endStartedCardPayment(
   tx: Prisma.TransactionClient,

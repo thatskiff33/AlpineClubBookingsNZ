@@ -40,7 +40,7 @@ describe("the officers' email about a waiting booking", () => {
     expect(reviewWaitingCauseOf({ cause: "free-hosts-group" })).toBe("free-hosts-group");
     const { waitingNote, waitingBedsNote } = reviewWaitingCopy("free-hosts-group", "PAYMENT_PENDING");
     expect(waitingNote).not.toMatch(/on hold|child|invoice/);
-    expect(waitingBedsNote).toMatch(/closes its group, and cancels any joiner's booking.*free a bed and approve it, which confirms it/);
+    expect(waitingBedsNote).toMatch(/closes its group, and cancels any joiner's booking.*free a bed and approve it\. If that does not confirm it, open the booking and save a change/);
   });
 
   it("quotes how long a draft is kept", () => {

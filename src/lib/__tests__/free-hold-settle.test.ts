@@ -145,6 +145,7 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
   it.each([
     ["already invoiced", ON_BANK_TRANSFER, false, NO_ROOM_REVIEW_DETAIL, "free-no-room"],
     ["hosting a group somebody has joined", {}, true, NO_ROOM_GROUP_REVIEW_DETAIL, "free-hosts-group"],
+    ["both invoiced and hosting such a group", ON_BANK_TRANSFER, true, NO_ROOM_GROUP_REVIEW_DETAIL, "free-hosts-group"],
   ])("opens a review on one %s, with its own reason, and cancels nothing", async (_name, over, hostsGroup, detail, cause) => {
     m.hostsGroup.mockResolvedValue(hostsGroup);
     expect((await edit(over, false)).freeHold).toMatchObject({ outcome: "waits" });

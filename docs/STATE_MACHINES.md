@@ -320,8 +320,9 @@ payment started and never captured goes to `FAILED`, as in any cancel. One alrea
 invoiced, on a bank transfer or paid before stays `PAYMENT_PENDING` with a review open for an
 officer, who declines it, or frees a bed, approves it and saves a change to it. So does one
 hosting a group with a joiner still booked, paid or not, because a cancel would take
-joiners' bookings with it; approving that one books it. An invited adult's yes that ends a
-child's review on a booking owing nothing settles it the same way, with a code or not.
+joiners' bookings with it; approving that one books it, unless it was invoiced or paid too. An invited adult's yes that ends a
+child's review on a booking owing nothing settles it the same way, with a code or not; the
+other half of a split booking, whose review the same yes can clear, is not settled by it.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
