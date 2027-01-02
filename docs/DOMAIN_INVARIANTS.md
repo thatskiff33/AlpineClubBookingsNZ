@@ -529,7 +529,8 @@ Prefix `INV-MOD`.
 | `INV-MOD-017` | Legacy stamped applications are repaired under the lock before any use |
 | `INV-MOD-018` | Every modification path applies the same lifecycle transitions, whichever endpoint changed it |
 | `INV-MOD-019` | Self-service edits obey the date-window policy; in-progress stays extend future nights only |
-| `INV-MOD-025` | In-progress edits price held nights, sell only new ones; never negative |
+| `INV-MOD-025` | In-progress edits price the nights held and sell only new ones |
+| `INV-MOD-066` | What each night is worth in an in-progress edit; never negative |
 | `INV-MOD-020` | Minimum stay is the first exception-foundation consumer; only two soft reason codes |
 | `INV-MOD-021` | A frozen violation explains a refusal, never authorises one; server-side stops |
 | `INV-MOD-022` | The admin exemption is not one predicate, and is stated per path |

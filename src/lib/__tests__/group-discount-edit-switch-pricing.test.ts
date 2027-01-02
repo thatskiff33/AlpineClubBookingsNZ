@@ -214,7 +214,7 @@ function storedPriceOf(guest: PartyGuest): number {
 
 /**
  * A guest's stored total is the SUM of their stored night rows, never a
- * hard-coded zero, and that matters more than it looks (#2744, INV-MOD-025).
+ * hard-coded zero, and that matters more than it looks (#2744, INV-MOD-066).
  *
  * `composeProposedNightPrices` writes the real per-night rates only when the
  * stored past nights account exactly for the part of the total the edit does not

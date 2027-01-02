@@ -1218,7 +1218,7 @@ describe("#2736 a sparse stay", () => {
   });
 
   it("does NOT land back on the legacy answer when the drifted envelope runs past the booking's check-out", () => {
-    // The other drift configuration, and the reason INV-MOD-025 states the money
+    // The other drift configuration, and the reason INV-MOD-066 states the money
     // direction with a scope rather than as a blanket. The case above has the
     // envelope ending exactly ON the booking's check-out, so #2743 stops selling
     // the imagined nights and the money lands back where the pre-#2736

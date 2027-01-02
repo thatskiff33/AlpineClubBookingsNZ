@@ -460,7 +460,7 @@ function nightPriceFrom(
   const cents = priced.get(nightKey);
   if (cents === undefined) {
     throw new Error(
-      `Priced night ${nightKey} missing from the party pricing pass (INV-MOD-025)`
+      `Priced night ${nightKey} missing from the party pricing pass (INV-MOD-066)`
     );
   }
   return cents;
@@ -663,7 +663,7 @@ function composeProposedNightPrices(args: {
     const priced = newNightCents.get(key);
     if (priced === undefined) {
       throw new Error(
-        `Newly bought night ${key} was not priced by this edit (INV-MOD-025)`
+        `Newly bought night ${key} was not priced by this edit (INV-MOD-066)`
       );
     }
     return priced;

@@ -101,72 +101,141 @@ seven rows left. The table then held 64 rows and 38,020 words (42,540 less
 4,520), and 38,012 once `INV-SSOT-003` and `INV-LOCK-004` lost eight between
 them (#5604).
 
+Wave 4 brought seven `INV-MOD` rows to 300 or fewer, and all seven left. The
+money half of `INV-MOD-025` became `INV-MOD-066`, as the `INV-ADDPAY` splits did.
+`INV-MOD-017` stays: an open pull request was changing it. The tables then held
+57 rows and 32,500 words.
+
+Each table below holds one invariant file's rows. **A later wave edits only its
+own files' rows**, so waves can run side by side, and deletes a table with its
+last row. Totals after wave 4 are kept on #4990, not here.
+
+### adult-member-hosting.md
+
 | ID | Words |
 | --- | ---: |
-| `INV-MOD-025` | 1716 |
-| `INV-SSOT-004` | 471 |
 | `INV-HOST-050` | 532 |
-| `INV-PRIV-012` | 857 |
-| `INV-CONFIG-005` | 676 |
-| `INV-HOST-046` | 409 |
-| `INV-HOST-045` | 467 |
-| `INV-SSOT-001` | 427 |
-| `INV-PRIV-016` | 1512 |
-| `INV-OPS-013` | 1354 |
-| `INV-CONFIG-004` | 1304 |
-| `INV-OPS-012` | 1198 |
-| `INV-PAY-047` | 1160 |
-| `INV-MOD-055` | 1002 |
-| `INV-SSOT-003` | 918 |
-| `INV-CONFIG-002` | 874 |
-| `INV-MONEY-003` | 867 |
-| `INV-MOD-026` | 828 |
-| `INV-PRIV-011` | 809 |
-| `INV-DATE-013` | 780 |
-| `INV-GUEST-016` | 781 |
-| `INV-INT-016` | 762 |
 | `INV-HOST-029` | 530 |
-| `INV-MOD-021` | 672 |
-| `INV-MONEY-029` | 808 |
-| `INV-LIFE-062` | 639 |
+| `INV-HOST-045` | 467 |
+| `INV-HOST-046` | 409 |
+
+### analytics-and-privacy.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-PRIV-016` | 1512 |
+| `INV-PRIV-012` | 857 |
+| `INV-PRIV-011` | 809 |
 | `INV-PRIV-013` | 623 |
-| `INV-MOD-006` | 623 |
-| `INV-LOCK-002` | 573 |
-| `INV-CONFIG-003` | 578 |
-| `INV-LIFE-042` | 562 |
-| `INV-OPS-014` | 561 |
-| `INV-LIFE-064` | 516 |
-| `INV-LOCK-004` | 506 |
-| `INV-EXCEPT-009` | 505 |
-| `INV-INT-017` | 489 |
 | `INV-PRIV-015` | 458 |
-| `INV-LIFE-054` | 449 |
-| `INV-LIFE-024` | 346 |
-| `INV-DATE-026` | 430 |
 | `INV-PRIV-014` | 421 |
+
+### booking-dates-and-capacity.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-DATE-013` | 780 |
+| `INV-LIFE-062` | 639 |
+| `INV-DATE-026` | 430 |
 | `INV-DATE-025` | 418 |
-| `INV-MOD-017` | 412 |
-| `INV-OPS-001` | 406 |
-| `INV-REQ-007` | 391 |
-| `INV-MOD-005` | 330 |
 | `INV-CAP-023` | 360 |
-| `INV-PAY-058` | 363 |
-| `INV-LIFE-050` | 359 |
-| `INV-LIFE-085` | 352 |
 | `INV-CAP-031` | 351 |
 | `INV-DATE-024` | 350 |
-| `INV-MONEY-024` | 348 |
-| `INV-PAY-025` | 345 |
-| `INV-PAY-023` | 332 |
-| `INV-LIFE-018` | 338 |
 | `INV-CAP-030` | 337 |
 | `INV-CAP-032` | 331 |
-| `INV-LIFE-065` | 325 |
-| `INV-MOD-016` | 319 |
 | `INV-DATE-027` | 316 |
-| `INV-PAY-046` | 308 |
 | `INV-CAP-027` | 303 |
 | `INV-CAP-036` | 303 |
+
+### booking-modifications.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-MOD-017` | 412 |
+
+### booking-policy-exceptions.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-EXCEPT-009` | 505 |
+
+### booking-requests.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-REQ-007` | 391 |
+
+### integrations.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-INT-016` | 762 |
+| `INV-INT-017` | 489 |
+
+### member-guest-consent.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-GUEST-016` | 781 |
+
+### membership-lifecycle.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-LIFE-042` | 562 |
+| `INV-LIFE-064` | 516 |
+| `INV-LIFE-054` | 449 |
+| `INV-LIFE-050` | 359 |
+| `INV-LIFE-085` | 352 |
+| `INV-LIFE-024` | 346 |
+| `INV-LIFE-018` | 338 |
+| `INV-LIFE-065` | 325 |
+
+### money.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-MONEY-003` | 867 |
+| `INV-MONEY-029` | 808 |
+| `INV-MONEY-024` | 348 |
+
+### operations.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-OPS-013` | 1354 |
+| `INV-OPS-012` | 1198 |
+| `INV-LOCK-002` | 573 |
+| `INV-OPS-014` | 561 |
+| `INV-LOCK-004` | 506 |
+| `INV-OPS-001` | 406 |
+
+### payment-and-settlement.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-PAY-047` | 1160 |
+| `INV-PAY-058` | 363 |
+| `INV-PAY-025` | 345 |
+| `INV-PAY-023` | 332 |
+| `INV-PAY-046` | 308 |
+
+### product-configuration.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-CONFIG-004` | 1304 |
+| `INV-CONFIG-002` | 874 |
+| `INV-CONFIG-005` | 676 |
+| `INV-CONFIG-003` | 578 |
+
+### single-source-of-truth.md
+
+| ID | Words |
+| --- | ---: |
+| `INV-SSOT-003` | 918 |
+| `INV-SSOT-004` | 471 |
+| `INV-SSOT-001` | 427 |
 
 ## Agent docs
 

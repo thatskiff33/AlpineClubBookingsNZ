@@ -1434,7 +1434,7 @@ party. Because nobody is back-filled, a removal can leave `Booking.checkOut`
 ahead of the last night anybody holds; that is accepted rather than guarded.
 A night the edit gives back is credited at the price the member paid rather than
 at today's season rate, and the per-night rows written back are each night's real
-rate rather than the guest's average (#2744, `INV-MOD-025`). Since #4317 a guest
+rate rather than the guest's average (#2744, `INV-MOD-066`). Since #4317 a guest
 strand whose stored rows do not carry a non-negative integer price for every
 night they hold, or do not sum to its stored total, is valued by
 `valueStrandNights` (`INV-MOD-028`): usable rows keep their figures and the rest
@@ -1457,7 +1457,7 @@ money shape stated rather than fixed on this path is now fixed too (#2756): the
 plan priced each guest on their own, so nights an in-progress edit newly BOUGHT
 carried no group discount; it prices the whole party in one pass per window, and
 a night the guest already holds is valued identically on both sides of the edit so
-nothing already bought moves — see `INV-MOD-025`. The same change fixed a wider
+nothing already bought moves — see `INV-MOD-066`. The same change fixed a wider
 fault behind it: every edit path built its season data without the season's `type`,
 so on the DEFAULT summer-only setting no edit of any kind could qualify for the
 discount, whichever planner ran. Season loading now goes through the one
