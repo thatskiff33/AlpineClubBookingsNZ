@@ -200,6 +200,25 @@ describe("one family's season of old bills", () => {
     expect(await only()).toEqual({ ...after, kind: "SEASON_ALREADY_POSTED" });
   });
 
+  it("Sam marked by hand and Kim exempt on a day no record gives: $50.00 paid after the mark cannot be placed, so it is listed; paid before it, the season is ready", async () => {
+    member("sam", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-05-12") });
+    member("kim", {}, { status: "NOT_REQUIRED" });
+    bill("a", 30_000, "2026-04-10", ["sam", "kim"]);
+    invoice("inv-a", 30_000, [["p-1", 5_000, "2026-06-05"]]);
+    expect(await only()).toMatchObject({ kind: "SEASON_LEFT_OUT", reason: "SETTLED_DAY_UNKNOWN", billedCents: 30_000 });
+    invoice("inv-a", 30_000, [["p-1", 5_000, "2026-05-05"]]);
+    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(30_000, 30_000, 0, 0) });
+  });
+
+  it("a voided family bill that has let go of Sam, who was marked, and not yet of Kim, who is exempt: Sam's cash still pays it", async () => {
+    member("sam", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-05-12") });
+    member("kim", {}, { status: "NOT_REQUIRED" });
+    bill("a", 30_000, "2026-04-10", ["sam", "kim"], voided);
+    voidedInvoice("inv-a");
+    db.rows("membershipSubscriptionChargeCoverage", { subscriptionId: "row-sam" })[0]!.releasedAt = day("2026-05-01");
+    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(30_000, 30_000, 0, 0) });
+  });
+
   it("a bill meant for Xero that names no invoice is said: Xero may hold one, and its payments", async () => {
     member("sam");
     bill("a", 11_500, "2026-04-10", ["sam"], { status: "CONFLICT", xeroInvoiceId: null });

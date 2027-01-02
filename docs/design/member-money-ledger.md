@@ -1231,7 +1231,8 @@ add up to the amount paid, in the club's currency, for the bill's own amount,
 each payment dated, credited by exactly what the app recorded letting off, and
 no older than what this database has recorded of it since (a payment or a void).
 Anything else is listed (`AMOUNT_NOT_HELD`, `INVOICE_AMOUNT_DIFFERS`,
-`CREDITED_IN_XERO`, `PAYMENT_DAY_UNKNOWN`, `LET_OFF_DAY_UNKNOWN`). A joining fee
+`CREDITED_IN_XERO`, `PAYMENT_DAY_UNKNOWN`, `LET_OFF_DAY_UNKNOWN`,
+`SETTLED_DAY_UNKNOWN`). A joining fee
 is R19 at the amount its invoice link recorded, on the day the invoice was
 sent, then its invoice's payments or void; a link with no amount is listed
 (`NO_STORED_AMOUNT`). An old exemption carries no money and is not posted.

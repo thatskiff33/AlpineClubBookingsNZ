@@ -25,6 +25,8 @@ export const MEMBERSHIP_REFUSALS = [
   "INVOICE_AMOUNT_DIFFERS",
   /** Part of it was let off, or it was closed, and no record says on which day or for whom. */
   "LET_OFF_DAY_UNKNOWN",
+  /** A family part marked paid by hand, and no record says on which day the rest settled, while money or a let-off came after the last mark. */
+  "SETTLED_DAY_UNKNOWN",
   /** Billed only in Xero, or marked paid by hand with no bill: part 4b (ALP-1495) reads these. */
   "WAITS_FOR_4B",
   /** Its bills changed while the run waited for them. */
@@ -44,6 +46,7 @@ const OWN_ADVICE: Record<OwnRefusal, { advice: string; runAgain?: true }> = {
   NO_STORED_AMOUNT: { advice: "It stays on this list, because no fee is priced again. Give the list to the club's owner" },
   INVOICE_AMOUNT_DIFFERS: { advice: "It stays on this list with both amounts. Give the list to the club's owner" },
   LET_OFF_DAY_UNKNOWN: { advice: "It stays on this list, because nothing is dated by guess. Give the list to the club's owner" },
+  SETTLED_DAY_UNKNOWN: { advice: "It stays on this list, because how much cash the mark stood for cannot be told. Give the list to the club's owner" },
   WAITS_FOR_4B: { advice: "Nothing to do yet: a later part reads these from Xero" },
   CHANGED_DURING_THE_RUN: { advice: "Run it again: something else was changing these bills", runAgain: true },
 };

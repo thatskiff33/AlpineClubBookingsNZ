@@ -86,7 +86,7 @@ import { provenOldInvoice, readInvoicesOf, readTimesOf, type OldInvoiceFile } fr
 import { isTransactionTimeLimit } from "@/lib/prisma-errors";
 import { AGE_UP_CREDIT_NOTE_ROLE } from "@/lib/subscription-age-up-credit";
 import { lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
-import { isChargeClosedAsAlreadyPaid, membershipChargeNeedsNoInvoice } from "@/lib/subscription-charge-already-paid";
+import { isChargeClosedAsAlreadyPaid, isSubscriptionSettled, membershipChargeNeedsNoInvoice } from "@/lib/subscription-charge-already-paid";
 import { invoicesOfAppCharges, readCoverCandidates, VOIDED_XERO_BILL } from "@/lib/subscription-cover-facts";
 import { postManualSubscriptionReceiptWhenSettled, SUBSCRIPTION_CHARGE_JOURNAL_SELECT, voidedChargesOf } from "@/lib/subscription-journal-postings";
 import { coverReadingsOf, settleVoidedChargeFromReadIn, type CoverReadings } from "@/lib/subscription-void-cover-settle";
@@ -146,7 +146,7 @@ export async function readSeasonBillIds(db: Db, chargeId: string): Promise<strin
 
 const BILL_SELECT = {
   ...SUBSCRIPTION_CHARGE_JOURNAL_SELECT, seasonYear: true, status: true, appOnly: true, xeroInvoiceId: true,
-  coverage: { orderBy: { subscriptionId: "asc" }, select: { subscriptionId: true, releasedAt: true, subscription: { select: { manuallyMarkedPaidAt: true } } } },
+  coverage: { orderBy: { subscriptionId: "asc" }, select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, xeroInvoiceId: true, manuallyMarkedPaidAt: true } } } },
   ageUpAdjustment: { select: { id: true } },
   ageUpSeasonAdjustments: { where: { kind: "CREDIT", status: "CREDITED_ON_INVOICE" }, orderBy: { id: "asc" }, select: { id: true, creditInvoiceId: true, creditInvoiceAmountCents: true } },
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
@@ -200,14 +200,38 @@ async function refuseOlderThanTheRecord(tx: Tx, bill: Bill, invoice: Invoice): P
   if (bill.status === "VOIDED") throw older(`its invoice ${bill.xeroInvoiceId} is recorded here as voided`);
   const listed = new Set((invoice.payments ?? []).map((payment) => payment.paymentID));
   const missing = (await readRecordedPaymentIds(tx, bill.id)).find((id) => !listed.has(id));
-  if (missing) throw older(`payment ${missing} on its invoice ${bill.xeroInvoiceId} is recorded here`);
+  if (missing) throw older(`payment ${missing} on its invoice ${bill.xeroInvoiceId} is recorded here, unless it was since deleted in Xero and entered again`);
 }
 
-/** The day the last member a bill now bills was marked paid by hand, which is when its cash was recorded; null where none was. A bill that has let go of everyone is asked about all it covered. */
+/** The season rows a mark on this bill is asked about: those it bills now; once voided or closed, all it ever did (as `postManualSubscriptionReceiptWhenSettled` asks). */
+const askedOfAMark = (bill: Bill) => bill.coverage.filter((row) => bill.status === "VOIDED" || isChargeClosedAsAlreadyPaid(bill) || row.releasedAt === null);
+
+/** The day the last of those members was marked paid by hand, which is when the cash was recorded; null where none was. */
 function lastMarkOf(bill: Bill): Date | null {
-  const active = bill.coverage.filter((row) => row.releasedAt === null);
-  const marks = (active.length > 0 ? active : bill.coverage).flatMap((row) => row.subscription.manuallyMarkedPaidAt ?? []);
+  const marks = askedOfAMark(bill).flatMap((row) => row.subscription.manuallyMarkedPaidAt ?? []);
   return marks.reduce<Date | null>((last, mark) => (last && last >= mark ? last : mark), null);
+}
+
+/**
+ * A family's cash was recorded on the day the last of them was settled. Where one was
+ * settled with no mark, by becoming exempt or paying on another invoice, no record
+ * says which day that was, so money or a let-off dated after the last mark cannot be
+ * put before or after the cash.
+ */
+function refuseUnknownSettlingDay(bill: Bill, since: readonly Date[], context: SeasonContext, invoice: Invoice | null): void {
+  const rows = askedOfAMark(bill).map((row) => row.subscription);
+  const mark = lastMarkOf(bill);
+  const settledUnmarked = rows.some((row) => row.manuallyMarkedPaidAt === null && (row.xeroInvoiceId === null || row.xeroInvoiceId !== bill.xeroInvoiceId));
+  if (!mark || !settledUnmarked || !rows.every((row) => isSubscriptionSettled(row.status))) return;
+  if (since.some((at) => at > mark) || (invoice && paymentsAfter(invoice, mark, context).length > 0)) {
+    throw new LeftOut("SETTLED_DAY_UNKNOWN", `bill ${bill.id}: some of the family were marked paid by hand and the rest settled another way on a day no record gives, and a payment or a let-off came after the last mark`);
+  }
+}
+
+/** The payments on an invoice dated after the club's day of a mark. One on the same day is taken as before it. */
+function paymentsAfter(invoice: Invoice, mark: Date, { journal }: SeasonContext) {
+  const markDay = clubCalendarDateOf(requireInstant(mark), journal.zone);
+  return (invoice.payments ?? []).filter((payment) => (xeroCalendarDate(payment.date) ?? markDay) > markDay);
 }
 
 const oldestFirst = (one: Bill, other: Bill) => one.createdAt.getTime() - other.createdAt.getTime() || (one.id < other.id ? -1 : 1);
@@ -251,6 +275,8 @@ export async function postSeasonHistory(tx: Tx, expected: readonly string[], con
       } else if (bill.appOnly && bill.status === "VOIDED") {
         throw new LeftOut("LET_OFF_DAY_UNKNOWN", `bill ${bill.id} was made in the app only and let off when its last member left, and no record says which cancellation let it off`);
       }
+      const ageUpDays = await Promise.all(ageUps.map((ageUp) => ageUpCreditDay(tx, ageUp.id)));
+      refuseUnknownSettlingDay(bill, [...cancelled.map((credit) => credit.at), ...ageUpDays], context, payments.find((one) => one.bill === bill)?.invoice ?? null);
       if (isChargeClosedAsAlreadyPaid(bill)) {
         const closedAt = bill.coverage.flatMap((row) => row.releasedAt ?? []).sort((one, other) => other.getTime() - one.getTime())[0];
         if (!closedAt) throw new LeftOut("LET_OFF_DAY_UNKNOWN", `bill ${bill.id} was closed as already paid, and no record says on which day`);
@@ -259,8 +285,8 @@ export async function postSeasonHistory(tx: Tx, expected: readonly string[], con
       for (const credit of cancelled) {
         later.push({ at: credit.at, order: 2, post: (db, { journal }) => waiveSubscriptionCharge(db, journalOnDay(journal, credit.at), { chargeId: bill.id, waiver: { kind: "cancellation", participantId: credit.participantId }, cents: credit.cents }) });
       }
-      for (const ageUp of ageUps) {
-        const at = await ageUpCreditDay(tx, ageUp.id);
+      for (const [index, ageUp] of ageUps.entries()) {
+        const at = ageUpDays[index]!;
         later.push({ at, order: 2, post: (db, { journal }) => waiveSubscriptionCharge(db, journalOnDay(journal, at), { chargeId: bill.id, waiver: { kind: "age-up-credit", adjustmentId: ageUp.id }, cents: ageUp.creditInvoiceAmountCents! }) });
       }
     }
@@ -296,9 +322,9 @@ export async function postSeasonHistory(tx: Tx, expected: readonly string[], con
     const afterMark: typeof payments = [];
     for (const { bill, invoice } of payments) {
       const mark = lastMarkOf(bill);
-      const markDay = mark && clubCalendarDateOf(requireInstant(mark), context.journal.zone);
-      const byThen = (invoice.payments ?? []).filter((payment) => !markDay || (xeroCalendarDate(payment.date) ?? markDay) <= markDay);
-      if (byThen.length < (invoice.payments ?? []).length) afterMark.push({ bill, invoice });
+      const since = mark ? paymentsAfter(invoice, mark, context) : [];
+      const byThen = (invoice.payments ?? []).filter((payment) => !since.includes(payment));
+      if (since.length > 0) afterMark.push({ bill, invoice });
       await recordInvoicePaymentsIn(tx, context.journal, bill.id, { tenantId: context.invoices!.tenantId, invoice: { ...invoice, payments: byThen } });
     }
     // 3. What happened since, in the order of its own days.

@@ -3682,6 +3682,7 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `INVOICE_AMOUNT_DIFFERS` | The bill is $115.00 here and its invoice is $90.00 in Xero | It stays on the list with both amounts. Give the list to the club's owner |
 | `PAYMENT_DAY_UNKNOWN` | A $50.00 payment in Xero has no date | Give it to a developer |
 | `LET_OFF_DAY_UNKNOWN` | A bill was closed or let off and no record says on which day, or for whom | It stays on the list, because nothing is dated by guess. Give the list to the club's owner |
+| `SETTLED_DAY_UNKNOWN` | On a $300.00 family bill Sam was marked paid by hand, Kim became exempt on a day no record gives, and $50.00 was paid in Xero after the mark | It stays on the list. Give the list to the club's owner |
 | `NO_STORED_AMOUNT` | A joining fee's invoice link does not say what the fee was | It stays on the list, because no fee is priced again. Give the list to the club's owner |
 | `WAITS_FOR_4B` | A season billed only in Xero | Nothing yet |
 | `CHANGED_DURING_THE_RUN` | A bill was made for the family while the run waited | Run it again |
