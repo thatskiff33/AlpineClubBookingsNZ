@@ -1648,7 +1648,9 @@ that paid no debt although the debt is the journal's), `HAND_BACK_OBLIGATION_DRI
 (a debt open while its task is closed, or the reverse, or open with no task
 behind it), `KEEP_WITHOUT_EVENT` (a kept late capture with no keep) and, from
 M6b, `GROUP_HAND_BACK_SHARES_DRIFT` (a group organiser's hand-back whose joiners'
-shares do not add up to it). Report
+shares do not add up to it), and `UNDONE_HAND_BACK_STILL_POSTED` (#4391: a refund
+request's hand-back the club kept after its Xero note was voided, whose R14 stays
+live until M10 posts the reversal). Report
 v3, identity `JOURNAL_REFUND_PAYABLE`, compares each booking's open refund
 payable with what the legacy records still owe back on the debts the journal
 holds: each hand-back task whose R05 posted, at what it still owes, and each

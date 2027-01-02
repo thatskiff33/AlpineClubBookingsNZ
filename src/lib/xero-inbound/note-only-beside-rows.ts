@@ -41,6 +41,8 @@
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE } from "@/lib/bank-refund-void-follow-up-key";
+import { handBacksKeptAfterVoid } from "@/lib/refund-request-hand-backs";
 import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -230,11 +232,13 @@ function summed(unclear: UnclearRefundNote[]): Pick<NoteOnlyBesideRows, "unclear
 
 /**
  * The refunds a live payment has on record, each with when it was raised: an edit's or an approved refund request's
- * hand-back, marked paid or still open, and an edit's account credit.
+ * hand-back, marked paid or still open, and an edit's account credit. Never a request's whose note Xero voided and whose
+ * money the club then kept (#4391): its hand-back stays marked paid, but no refund stands for it.
  */
 async function readRefundsOnRecord(tx: Tx, { paymentId, bookingId }: { paymentId: string; bookingId: string }): Promise<Array<{ cents: number; raisedAt: Date }>> {
-  const tasks = await tx.manualRefundTask.findMany({ where: { paymentId, status: { in: ["OPEN", "COMPLETED"] } }, select: { kind: true, occurrenceKey: true, amountCents: true, createdAt: true } });
+  const tasks = await tx.manualRefundTask.findMany({ where: { paymentId, OR: [{ status: { in: ["OPEN", "COMPLETED"] } }, BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE] }, select: { id: true, status: true, kind: true, occurrenceKey: true, amountCents: true, createdAt: true, reviewContext: true } });
+  const kept = handBacksKeptAfterVoid(tasks);
   const credits = await tx.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true } });
-  return [...tasks.filter((task) => isEditRefundHandBackTask(task) || isRefundRequestHandBackTask(task)), ...credits]
+  return [...tasks.filter((task) => isEditRefundHandBackTask(task) || (isRefundRequestHandBackTask(task) && !kept.has(task.id))), ...credits]
     .map(({ amountCents, createdAt }) => ({ cents: Math.max(0, amountCents ?? 0), raisedAt: createdAt }));
 }

@@ -128,7 +128,7 @@ export const TRIAL_ADVICE: Record<TrialRefusal, { advice: string; runAgain?: tru
   ACKNOWLEDGEMENT_STALE: { advice: "Look again, and sign off the new figure" },
   DATE_UNKNOWN: { advice: "It stays on this list, because nothing is dated by guess. Give the list to the club's owner, who will be asked for the day in a later part" },
   CENSUS_WOULD_NOT_PASS: { advice: "Correct it, or sign off the difference" },
-  HAND_BACK_QUESTION: { advice: "Unless the line says to wait, an officer answers it on the LIVE site, under Stuck States or in Money to settle: was the transfer made? (owner decision D2). The live site asks only with XERO_ENABLE_BANK_REFUND_VOID_WRITES=true. Then take a new backup and run this on it" },
+  HAND_BACK_QUESTION: { advice: "Unless the line says to wait, an officer answers it on the LIVE site, under Stuck States or in Money to settle: was the transfer made? (owner decision D2). The live site asks about a refund request's note always, and about a payment's own note only with XERO_ENABLE_BANK_REFUND_VOID_WRITES=true (run the count first). Then take a new backup and run this on it" },
   JOURNAL_REFUSED: { advice: "Give it to a developer" },
   JOURNAL_WOULD_NOT_PASS: { advice: "Give it to a developer" },
   SALE_WITHOUT_CHARGE: { advice: "Give it to a developer: what it was sold for has to be settled before it can be posted" },

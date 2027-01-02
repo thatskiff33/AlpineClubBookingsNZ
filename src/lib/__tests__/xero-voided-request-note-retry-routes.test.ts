@@ -1,13 +1,13 @@
 /**
- * #4195 review F-A, #4214 (owner decision: the officer re-raises a voided
- * refund request note; nothing does it automatically).
+ * #4195 review F-A, #4391 (owner decision: a person re-raises a voided refund
+ * request note, from the refund list; nothing does it automatically).
  *
  * The Xero Operations doors - Retry all, a row's Retry and its Requeue - all
  * queue through the REAL `enqueueXeroSyncOperationRetry`, and the queued
  * retry's worker runs the REAL `retryXeroSyncOperation`. Over a fake ledger
  * holding a stale FAILED request-note row and the PARTIAL row whose retry
  * raised the request's note, which the treasurer then voided in Xero, every
- * door refuses with the #4214 reason and nothing is queued or raised.
+ * door refuses with the one reason and nothing is queued or raised.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -75,7 +75,7 @@ import { POST as retryAll } from "@/app/api/admin/xero/operations/retry-all/rout
 import { POST as retryOne } from "@/app/api/admin/xero/operations/[id]/retry/route";
 import { POST as requeueOne } from "@/app/api/admin/xero/operations/[id]/requeue/route";
 import { retryXeroSyncOperation } from "@/lib/xero-operation-retry";
-import { VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
+import { VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-voided-request-note";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const KEY = "payment:pay_1:refund-request-credit-note:rr_1:v1";
@@ -84,6 +84,11 @@ const requestRow = (overrides: Row): Row => ({
   direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: "pay_1",
   replayable: true, manuallyResolvedAt: null, createdByMemberId: null, correlationKey: KEY, idempotencyKey: KEY,
   requestPayload: queued, xeroObjectId: null, responsePayload: null, queueType: "REFUND_CREDIT_NOTE", ...overrides,
+});
+/** The fresh note a person asked for after CN-100 was voided. Its key is as stored: too long to name the void, so cut to a hash. */
+const freshRow = (overrides: Row): Row => requestRow({
+  status: "FAILED", lastErrorCode: null, createdAt: new Date("2026-06-03T00:00:00Z"), correlationKey: `${KEY}:after-void:cn_:4b6e08c26251`, idempotencyKey: `${KEY}:after-void:cn_:4b6e08c26251`,
+  requestPayload: { ...queued, documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_100"] }, ...overrides,
 });
 const noteLink = (overrides: Row): Row => ({
   localModel: "Payment", localId: "pay_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_100", xeroObjectNumber: "CN-100",
@@ -114,7 +119,7 @@ beforeEach(() => {
   });
 });
 
-describe("#4214: no retry door re-raises a voided refund request note", () => {
+describe("#4391: no retry door re-raises a voided refund request note", () => {
   it("MUTATION: Retry all queues neither row, and says why", async () => {
     const response = await retryAll(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }));
     const body = await response.json();
@@ -165,5 +170,40 @@ describe("#4214: no retry door re-raises a voided refund request note", () => {
     state.links = [];
     const response = await retryOne(request("/api/admin/xero/operations/op_a/retry"), params("op_a"));
     expect(response.status).toBe(202);
+  });
+
+  it("MUTATION: the fresh note a person asked for after the void is retried as itself, until that one is voided too", async () => {
+    const fresh = freshRow({ id: "op_fresh" });
+    state.operations = [...state.operations, fresh];
+    expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(202);
+    // The rows from before the void stay refused beside it.
+    expect((await retryOne(request("/api/admin/xero/operations/op_a/retry"), params("op_a"))).status).toBe(409);
+    // A note made by hand for the request was voided since: this row no longer names every void.
+    state.links = [...state.links, noteLink({ active: false, xeroObjectId: "cn_hand", xeroObjectNumber: "CN-HAND" })];
+    expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(409);
+  });
+
+  it("MUTATION (#4391): Retry all never sends a fresh note whose day was locked, as a person may have raised it by hand; its own Retry still does", async () => {
+    state.operations = [...state.operations, freshRow({ id: "op_locked", lastErrorCode: "REFUND_NOTE_DATE_LOCKED" })];
+    mocks.getFailedXeroOperationOverview.mockResolvedValue({ activeOperations: [{ id: "op_locked", replayable: true }], legacyFailedCount: 0 });
+    const body = await (await retryAll(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }))).json();
+    expect(body).toMatchObject({ queued: 0, skippedOperations: [{ id: "op_locked", reason: expect.stringContaining("Look in Xero first") }] });
+    expect((await retryOne(request("/api/admin/xero/operations/op_locked/retry"), params("op_locked"))).status).toBe(202);
+  });
+
+  it("MUTATION (#4391): nor through the row its Retry was pressed on, until an officer resolves the locked one", async () => {
+    // The fresh note failed on a lost connection to Xero; its Retry went out on a row of its own, which met the locked day.
+    const first = freshRow({ id: "op_fresh" });
+    const locked = freshRow({ id: "op_locked", lastErrorCode: "REFUND_NOTE_DATE_LOCKED", createdAt: new Date("2026-06-04T00:00:00Z"), requestPayload: { ...queued, documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_100"], retryOfOperationId: "op_fresh" } });
+    state.operations = [...state.operations, first, locked];
+    mocks.getFailedXeroOperationOverview.mockResolvedValue({ activeOperations: [{ id: "op_fresh", replayable: true }], legacyFailedCount: 0 });
+    const body = await (await retryAll(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }))).json();
+    expect(body).toMatchObject({ queued: 0, skippedOperations: [{ id: "op_fresh", reason: expect.stringContaining("operation op_locked, which Xero refused because its date is in a locked period") }] });
+    expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(202);
+  });
+
+  it("no refusal points at a button that does not exist", () => {
+    expect(VOIDED_REQUEST_NOTE_RETRY_REASON).toContain("Money to settle");
+    expect(VOIDED_REQUEST_NOTE_RETRY_REASON).not.toMatch(/4214|Xero Operations/);
   });
 });

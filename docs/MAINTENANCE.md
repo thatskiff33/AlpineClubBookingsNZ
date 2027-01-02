@@ -2741,7 +2741,13 @@ organiser's hand-back is read as one hand-back per joiner, on the joiner's booki
 excluding any from before the journal's first debt for a share or for raced cash,
 and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
 its amount, of any age while it is open: paying it is recorded as before, but the journal cannot say whose money
-went back. Dismissed cash that raced a later invoice's cancellation stays listed as
+went back. `UNDONE_HAND_BACK_STILL_POSTED` (#4391) names a refund request's hand-back
+whose Xero note was voided and whose question the treasurer then answered "the club
+keeps it": the payment says the money stayed, and the journal still says it left the
+bank. Nothing posts that reversal yet (ledger M10), and it cannot be acknowledged: it
+stays listed and holds the gate, and `member-money:back-post` leaves out such a booking
+it has not yet posted. Check the answer was right. If it was not, put the item back on the
+queue (the screen offers this for 30 days after it was closed) and answer it again; if it was, there is nothing to report. Dismissed cash that raced a later invoice's cancellation stays listed as
 `HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
@@ -2993,7 +2999,7 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, the six hand-back classes (#5185, #4518,
+  posts nothing, the seven hand-back classes (#5185, #4518, #4391,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
   explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
   [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).
@@ -3574,7 +3580,7 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | Reason | Example | What to do |
 | --- | --- | --- |
 | `DATE_UNKNOWN` | A $200.00 booking paid, then cancelled before the app kept events (14 June 2026), so nothing says when | Nothing on the live site. It stays on the list, because nothing is dated by guess. Give the list to the club's owner, who will be asked for the day in a later part (Sekreton ALP-1446) |
-| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`. Where the line says the nightly check has not finished, wait for it |
+| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks about a payment's own note only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, and about a refund request's always (#4391). Where the line says the nightly check has not finished, wait for it |
 | `LEGACY_REFUND_UNPROVEN` | The payment says $100.00 went back, and no stored Stripe record shows it | On the live site, fetch Stripe's records: `pnpm run member-money:stripe-evidence --since` |
 | `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
 | `GROUP_JOINER_LEFT_OUT` | $90.00 paid for two joiners, and one has a night with no price | Put that joiner right on the live site. The line gives their own reason and what it asks |
@@ -4262,8 +4268,11 @@ sync.
 credit note with the nightly follow-up's own classifier, so the count is what
 the first writing run will do, and counts bank-transfer payments whose refunded
 total is below their own transaction detail with no void. It is READ-ONLY - no
-transaction, no lock, no write, no provider call - and is meant to be run on the
-live database before `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is set.
+transaction, no lock, no write, no provider call - and is meant to be run on the live
+database before `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is set. That switch
+governs the payment's own notes only. Refund requests' notes are on a line of
+their own: the nightly job undoes those whatever the switch says (#4391), and no
+count is needed first.
 
 ```bash
 pnpm run xero:bank-refund-void-count          # counts and amounts per bucket
@@ -4522,8 +4531,9 @@ VOIDED or DELETED reading always applies (#4288). Then:
   notes no longer cover it, the refund-ledger-divergence alert fires, and the
   nightly credit reconciliation can then raise a fresh refund note for the
   uncovered amount, subject to its usual checks;
-- **a refund request's own note:** no total is recounted and nothing re-raises
-  it. An officer decides whether to raise a fresh note (#4214).
+- **a refund request's own note:** no total is recounted by the sync. That
+  night's follow-up undoes the refund and puts it on the treasurer's list, with no
+  switch needed (#4391).
 
 The sync may answer **Already in step** even when it changed a link, because it
 compares money records, not links. If it says instead that Xero did not give an

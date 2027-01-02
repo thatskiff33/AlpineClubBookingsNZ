@@ -4,7 +4,7 @@
  *
  * The inbound reconcile of that note writes its mirror inactive (before #4195
  * the request role kept it active) and moves no refunded total. No retry of
- * the request's failed row re-raises it (#4214: the officer decides). A
+ * the request's failed row re-raises it (#4391: a person's answer does). A
  * re-raise never takes the voided note as the request's cover: it raises a
  * fresh note, under a Xero key naming the voided one, so a Xero that still
  * remembers the request's key cannot replay it back. And a status-less link
@@ -177,7 +177,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await reconcile();
       expect(await requestLinks()).toEqual([{ id: VOIDED_NOTE, active: false, status: "VOIDED", requestId: REQUEST_ID }]);
 
-      // #4214 (owner decision): no retry re-raises it. The stale failed row's
+      // #4391 (owner decision): no retry re-raises it. The stale failed row's
       // retry is refused before anything is queued or sent to Xero.
       const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
       const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
@@ -185,7 +185,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await expect(enqueueXeroSyncOperationRetry("race-4195-op-failed")).rejects.toMatchObject({ status: 409 });
       expect(await prisma.xeroSyncOperation.count({ where: { localModel: "Payment", localId: PAYMENT_ID } })).toBe(2);
 
-      // The re-raise itself: the builder an officer's action runs (#4214), for
+      // The re-raise itself: the builder a person's answer runs (#4391), for
       // the request's amount. A Xero that remembers the request's key would
       // hand the voided note back for it.
       const keys: string[] = [];

@@ -246,6 +246,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/refund-appeal-closed-row.realdb.test.ts": 15,
   "src/lib/__tests__/refund-gap-prefilter.realdb.test.ts": 3,
   "src/lib/__tests__/refund-note-manifest-race.realdb.test.ts": 3,
+  "src/lib/__tests__/refund-request-void-follow-up.realdb.test.ts": 8,
   "src/lib/__tests__/refused-card-refund-retry.realdb.test.ts": 12,
   "src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts": 25,
   "src/lib/__tests__/resolve-records-refund-note.realdb.test.ts": 6,

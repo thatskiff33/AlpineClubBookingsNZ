@@ -536,6 +536,7 @@ describe("what leaves a booking out", () => {
   it.each([
     ["undo", { kind: "undo", amountCents: 6_000 }, 6_000],
     ["unmatched", { kind: "unmatched", remainingCents: 4_000 }, 4_000],
+    ["asked", { kind: "asked", followUpTaskId: "task", amountCents: 5_000 }, 5_000],
     ["deferred", { kind: "deferred" }, null],
     ["awaiting-heal", { kind: "awaiting-heal" }, null],
   ])("a voided bank refund note left %s is the officer's question", async (_kind, classification, cents) => {

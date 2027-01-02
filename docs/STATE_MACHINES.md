@@ -3254,11 +3254,23 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
+**#4391 (owner decision 17 Oct 2026): a refund request's own note follows the
+same steps.** When Xero voids it, the request's completed hand-back is undone and
+one follow-up is inserted OPEN, naming the request in its context
+(`refundRequestVoidFollowUp`). The `RefundRequest` itself stays APPROVED. Its
+outcome on the appeal list, the member's pages and the held-refund story is read
+from the follow-up instead (`readStandingRefundRequestTasks`): OPEN is still
+owed, COMPLETED is refunded, DISMISSED is not refunded. Its fresh note is the
+request's own, dated as the voided one was; its hand-made note is tracked as the
+request's. No switch holds it back. The app version before #4391 finds no context
+on it, so it refuses to complete one and can only dismiss it.
+
 **#5678: Undo retirement completes it with its original note** (`INV-PAY-189`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. A follow-up another note's void raised closes
-with it only when both notes name one hand-back for one amount; one that may be
+with it only when both notes name one hand-back for one amount, or are one refund
+request's; one that may be
 the same refund stops the undo if the records cannot hold both. So do open
 hand-backs that, with the note, would give back more than was paid, and one
 raised, or put back on the queue, since the retirement where the records do not

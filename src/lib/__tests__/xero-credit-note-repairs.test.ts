@@ -99,6 +99,7 @@ import { repairAccountCreditAllocationBusinessState, repairRefundedPaymentBusine
 import { decideLinkedRefundedTotalCents } from "@/lib/xero-inbound/linked-refunded-total";
 import { prisma } from "@/lib/prisma";
 import { resolveModificationRefundAmountsByPaymentId } from "@/lib/xero-inbound/modification-note-refunds";
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE } from "@/lib/bank-refund-void-follow-up-key";
 import { COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 
 /** The client of a transaction that takes only the Payment row, then writes. */
@@ -410,7 +411,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
   });
 
   it("MUTATION: keeps the request's $50 beside the canonical note's $100 - no write", async () => {
-    mocks.manualRefundTaskFindMany.mockResolvedValue([{ paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_1" }]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([{ id: "task-rr_1", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_1" }]);
 
     const result = await runRepair({ paymentRow: bankPayment, creditNote: { status: "PAID", total: 100 } });
 
@@ -425,7 +426,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
     mocks.paymentFindMany.mockResolvedValueOnce([direct, recipient]).mockResolvedValueOnce([recipient]);
     mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
     mocks.manualRefundTaskFindMany.mockResolvedValue([
-      { paymentId: recipient.id, amountCents: 1000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
+      { id: "task-rr_2", status: "COMPLETED", reviewContext: null, paymentId: recipient.id, amountCents: 1000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
     ]);
     mocks.paymentUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
 
@@ -472,8 +473,9 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "PAID", total: 100 } });
 
     expect(mocks.manualRefundTaskFindMany).toHaveBeenCalledWith({
-      where: { paymentId: { in: ["pay-1"] }, ...COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE },
-      select: { paymentId: true, amountCents: true, kind: true, occurrenceKey: true },
+      // #4391: beside them, the void follow-ups in every status, which say whose refund was undone.
+      where: { paymentId: { in: ["pay-1"] }, OR: [COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE, BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE] },
+      select: { id: true, status: true, paymentId: true, amountCents: true, kind: true, occurrenceKey: true, reviewContext: true },
     });
     expect(COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE).toEqual({
       kind: "CANCELLED_BOOKING_HAND_BACK",
@@ -492,9 +494,9 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
 
   it("sums every request on the payment, and never one on another payment", async () => {
     mocks.manualRefundTaskFindMany.mockResolvedValue([
-      { paymentId: "pay-1", amountCents: 3000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
-      { paymentId: "pay-1", amountCents: 2000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_3" },
-      { paymentId: "pay-other", amountCents: 4000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_4" },
+      { id: "task-rr_2", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 3000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
+      { id: "task-rr_3", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 2000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_3" },
+      { id: "task-rr_4", status: "COMPLETED", reviewContext: null, paymentId: "pay-other", amountCents: 4000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_4" },
     ]);
 
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "PAID", total: 100 } });
@@ -503,7 +505,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
   });
 
   it("an edit's note reconciled on the payment's invoice keeps the request's cash too", async () => {
-    mocks.manualRefundTaskFindMany.mockResolvedValue([{ paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_5" }]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([{ id: "task-rr_5", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_5" }]);
     mocks.paymentFindMany.mockResolvedValue([{ ...bankPayment, refundedAmountCents: 7000 }]);
     mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
 
@@ -519,7 +521,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
   });
 
   it("the canonical note voided with no refund detail recorded: the Xero-derived figure is the request's cash alone, never the note's", async () => {
-    mocks.manualRefundTaskFindMany.mockResolvedValue([{ paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_6" }]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([{ id: "task-rr_6", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_6" }]);
 
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "VOIDED", total: 100 } });
 
@@ -528,7 +530,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
   });
 
   it("the canonical note voided beside a recorded detail: the #4162 floor keeps the detail for the nightly follow-up", async () => {
-    mocks.manualRefundTaskFindMany.mockResolvedValue([{ paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_6" }]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([{ id: "task-rr_6", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 5000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_6" }]);
     mocks.paymentTransactionAggregate.mockResolvedValue({ _sum: { refundedAmountCents: 15000 } });
 
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "VOIDED", total: 100 } });
@@ -537,7 +539,7 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
   });
 
   it("a total past the amount paid is clamped and reads REFUNDED", async () => {
-    mocks.manualRefundTaskFindMany.mockResolvedValue([{ paymentId: "pay-1", amountCents: 15000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_7" }]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([{ id: "task-rr_7", status: "COMPLETED", reviewContext: null, paymentId: "pay-1", amountCents: 15000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_7" }]);
 
     await runRepair({ paymentRow: bankPayment, creditNote: { status: "PAID", total: 100 } });
 

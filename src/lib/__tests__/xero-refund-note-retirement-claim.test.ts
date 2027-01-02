@@ -320,7 +320,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     // $120 went back once; CN-0121 was a second note for it. CN-0121 was voided, then CN-0120 retired, and the item was raised under CN-0121.
     const other = (over: Partial<OtherFollowUp> = {}): OtherFollowUp => ({
       id: "task-other", status: "OPEN", amountCents: 12_000, occurrenceKey: "bank-refund-void:pay-1:cn-2",
-      reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-2", voidedCreditNoteNumber: "CN-0121", voidedAt: RETIRED_AT, originalTaskId: "task-refund", reversedLineId: "line-1", retiredNotFoundInXero: false }),
+      reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-2", voidedCreditNoteNumber: "CN-0121", voidedAt: RETIRED_AT, originalTaskId: "task-refund", reversedLineId: "line-1", retiredNotFoundInXero: false, refundRequestId: null }),
       ...over,
     });
 
@@ -337,8 +337,23 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
       await expect(claim.followUpsOfRetiredNote(asTx(fakeDb({ otherFollowUps: [other()] })), link())).resolves.toEqual([]);
       // Neither note names a hand-back: no proof.
       h.handBackOf.mockResolvedValue(null);
-      const unnamed = other({ reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-2", voidedCreditNoteNumber: "CN-0121", voidedAt: RETIRED_AT, originalTaskId: "", reversedLineId: "line-1", retiredNotFoundInXero: false }) });
+      const unnamed = other({ reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-2", voidedCreditNoteNumber: "CN-0121", voidedAt: RETIRED_AT, originalTaskId: "", reversedLineId: "line-1", retiredNotFoundInXero: false, refundRequestId: null }) });
       await expect(claim.followUpsOfRetiredNote(asTx(fakeDb({ otherFollowUps: [unnamed] })), link())).resolves.toEqual([]);
+    });
+
+    it("MUTATION (#4391): a refund request's item is about that request's notes only, by the request, and never in doubt beside a payment's own note", async () => {
+      const ofRequest = (refundRequestId: string, over: Partial<OtherFollowUp> = {}) => other({
+        reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-2", voidedCreditNoteNumber: "CN-0121", voidedAt: RETIRED_AT, originalTaskId: "task-request", reversedLineId: "line-1", retiredNotFoundInXero: false, refundRequestId }), ...over,
+      });
+      const requestLink = link({ role: "REFUND_REQUEST_CREDIT_NOTE", metadata: { status: "DELETED", total: 120, refundRequestId: "rr-1", retiredNotFoundInXero: RETIRED } });
+      await expect(claim.followUpsOfRetiredNote(asTx(fakeDb({ otherFollowUps: [ofRequest("rr-1")] })), requestLink)).resolves.toEqual([{ id: "task-other", status: "OPEN", amountCents: 12_000 }]);
+      for (const different of [ofRequest("rr-2"), other()]) {
+        await expect(claim.followUpsOfRetiredNote(asTx(fakeDb({ otherFollowUps: [different] })), requestLink)).resolves.toEqual([]);
+      }
+      // The records hold nothing for the payment's note: a payment item would be refused as maybe the same refund, a request's is not one.
+      h.eligible.mockResolvedValue({ eligibleCashCents: 0 });
+      expect(await refused(ask(fakeDb({ otherFollowUps: [other()], refundedCents: 0 })))).toMatchObject({ message: expect.stringContaining("cannot tell whether") });
+      expect(await refused(ask(fakeDb({ otherFollowUps: [ofRequest("rr-1")], refundedCents: 0 })))).toBeNull();
     });
 
     it("asks for the item being completed too, and never for the note's own items twice", async () => {

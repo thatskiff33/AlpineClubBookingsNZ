@@ -24,6 +24,7 @@ import { isBookingOver, readSaleWithoutCharge } from "@/lib/member-money-back-po
 import { JoinerRefundNotRecorded, postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { grossCapturedCents } from "@/lib/payment-transaction-status";
+import { REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { isTransactionContention } from "@/lib/prisma-errors";
 import type { TrialBookingFigures, TrialGap, TrialLeftOut, TrialBookingOutcome, TrialMoney, TrialNote, TrialRefusal } from "@/lib/member-money-back-post-report";
 
@@ -80,9 +81,9 @@ export async function collectHeldMoney(tx: Tx, context: TrialContext, paymentId:
   }
 }
 
-/** The bank refund notes Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
+/** The bank refund notes, a refund request's own included (#4391), Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
 async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detail: string; gaps: BackPostDisagreement[] } | null> {
-  const links = await tx.xeroObjectLink.findMany({ where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE" }, orderBy: { id: "asc" }, select: { id: true } });
+  const links = await tx.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId }, orderBy: { id: "asc" }, select: { id: true } });
   const open: Array<{ noteId: string; cents: number | null; waiting: boolean }> = [];
   for (const link of links) {
     const note = await classifyVoidedBankRefundNote(tx, link.id);
@@ -91,7 +92,7 @@ async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detai
     if (classification.kind === "not-in-scope" || classification.kind === "handled" || classification.kind === "spare") continue;
     // A note that recorded a card refund, or its "Paid another way" close, asks nothing: that record says what went back.
     if (classification.kind === "unmatched" && isCardMoneyVoidReason(classification.reason)) continue;
-    open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
+    open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" || classification.kind === "asked" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
   }
   if (open.length === 0) return null;
   const named = (notes: typeof open) => notes.map((note) => note.noteId).join(", ");

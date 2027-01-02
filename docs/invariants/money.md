@@ -1228,15 +1228,15 @@ approving it later reverses the keep first. Every production
 `postHandBackObligation`), recorded by another step, or not a debt
 (`manual-refund-task-creation-census.test.ts`). `booking-ledger:census`
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
-`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT` and
-`GROUP_HAND_BACK_SHARES_DRIFT` as
+`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT`,
+`UNDONE_HAND_BACK_STILL_POSTED` and `GROUP_HAND_BACK_SHARES_DRIFT` as
 integrity findings, excluding history before each kind's first journal event
 (never an open `GROUP_HAND_BACK_SHARES_DRIFT`), and
 `REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.
 Report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
 payable equal to what its legacy records still owe on the debts the journal
 holds: hand-backs at their owed cents, open card refund rows whose debt is
-still live at their unmade slices, and a late capture held open with its
+live at their unmade slices, and a late capture held open with its
 capture-return R05 and no such row at its task's amount. Pins:
 `member-money-hand-backs.realdb.test.ts`, `member-money-hand-back-census.test.ts`,
 `dispute-loss-hand-backs.realdb.test.ts`.

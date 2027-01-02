@@ -12722,6 +12722,18 @@ Counterparts:
   `Payment` row: see "Resolve by hand records the refund note" below. No new
   advisory key.
 
+**A refund request's own note** (#4391) takes the same path and adds no lock, key
+or order: `lock(1)`, the `Payment` row, the re-classification under both, the same
+unique follow-up key, and the link row last. What differs is read under those
+locks. There is no heal to wait for, because its mirror goes inactive with the
+void. What defers it is only that request's own unfinished note create, or a fresh
+note a person asked for that failed and may still be retried. Its completion
+queues the request's note inside the same transaction
+(`enqueueXeroRefundRequestCreditNoteOperation`), which queues a new row or
+refuses; a refusal rolls the whole answer back. The voided note's date is read
+from Xero before that transaction opens. Proved by
+`refund-request-void-follow-up.realdb.test.ts`.
+
 **A person's pick** (`pickRefundForUnmatchedVoid`, owner decision 18 Oct 2026)
 runs the very same undo (`undoUnderLocks`) for an unmatched note: the same
 `lock(1)` and `Payment` row (`lockAndClassify`, the one place every writer here
@@ -12736,7 +12748,7 @@ nothing to pick then writes the `picked` marker on the link row, last and
 `NOWAIT`, as a spare's marker is written. `markUnmatchedBankRefundVoidAnswered` (a card
 refund's record, nothing to pick) moves no money but joins the same cohort and
 order, then writes its marker on the link row `NOWAIT`. Both are refused while
-the follow-up is report-only. The nightly run classifies each note unlocked
+that kind of note is report-only. The nightly run classifies each note unlocked
 first and takes the locks only for a spare or an undo, so handled and
 unmatched notes never take `lock(1)`. One registered site,
 `lockAndClassify#1`; the link row lock is in the row-lock inventory.

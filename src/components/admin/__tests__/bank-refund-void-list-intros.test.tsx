@@ -36,10 +36,10 @@ afterEach(() => {
 describe("the voided-note lists' introductions (#5233)", () => {
   it("the Stuck States panel's says each note was voided or retired, not that Xero voided every one", () => {
     const retired: BankRefundVoidToAnswerRow = {
-      linkId: "link-1", bookingId: "booking-1", bookingReference: "B-1", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 20_000,
+      linkId: "link-1", mayAct: false, bookingId: "booking-1", bookingReference: "B-1", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 20_000,
       foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: true, reason: "no-line", pickableLines: [], partlyCoveredLines: [],
     };
-    render(<BankRefundVoidsToAnswerPanel rows={[retired]} writesEnabled={false} />);
+    render(<BankRefundVoidsToAnswerPanel rows={[retired]} />);
     const intro = screen.getByTestId("bank-refund-voids-intro");
     expect(intro).toHaveTextContent(`The credit note that recorded each of these bank refunds ${EITHER}, and the app could not tell which refund it was for.`);
     expect(intro.textContent).not.toMatch(/Xero voided the credit note/);
@@ -62,7 +62,7 @@ describe("the voided-note lists' introductions (#5233)", () => {
 
   /** One row of each shape whose wording depends on the note's kind (#5233), Xero-voided or retired. */
   function rowsOf(retired: boolean): BankRefundVoidToAnswerRow[] {
-    const base = { amountCents: 20_000, remainingCents: 20_000, foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: retired, pickableLines: [], partlyCoveredLines: [] };
+    const base = { mayAct: true, amountCents: 20_000, remainingCents: 20_000, foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: retired, pickableLines: [], partlyCoveredLines: [] };
     return [
       { ...base, linkId: "link-card", bookingId: "booking-1", bookingReference: "B-1", creditNoteNumber: "CN-1", reason: "card-refund" },
       { ...base, linkId: "link-paid", bookingId: "booking-2", bookingReference: "B-2", creditNoteNumber: "CN-2", reason: "paid-another-way" },
@@ -82,7 +82,7 @@ describe("the voided-note lists' introductions (#5233)", () => {
   }
 
   it("a retired row never calls its note voided, nor tells the officer to raise a note again (`INV-PAY-172`)", () => {
-    render(<BankRefundVoidsToAnswerPanel rows={rowsOf(true)} writesEnabled />);
+    render(<BankRefundVoidsToAnswerPanel rows={rowsOf(true)} />);
     const words = rowWords();
     expect(words).toHaveLength(3);
     for (const text of words) {
@@ -99,7 +99,7 @@ describe("the voided-note lists' introductions (#5233)", () => {
   it("the notice after answering a retired row names it retired, and a voided row's still says voided", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}), clone() { return this; } })));
     for (const retired of [true, false]) {
-      render(<BankRefundVoidsToAnswerPanel rows={rowsOf(retired).slice(0, 1)} writesEnabled />);
+      render(<BankRefundVoidsToAnswerPanel rows={rowsOf(retired).slice(0, 1)} />);
       fireEvent.click(screen.getByRole("button", { name: `Answer the ${retired ? "retired" : "voided"} refund note on booking B-1` }));
       fireEvent.change(await screen.findByLabelText("What did you find, and what did you do? (required)"), { target: { value: "Checked Xero" } });
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Record the answer" }));
@@ -109,7 +109,7 @@ describe("the voided-note lists' introductions (#5233)", () => {
   });
 
   it("a voided row keeps its wording", () => {
-    render(<BankRefundVoidsToAnswerPanel rows={rowsOf(false)} writesEnabled />);
+    render(<BankRefundVoidsToAnswerPanel rows={rowsOf(false)} />);
     const words = rowWords();
     expect(words[0]).toContain("so raise one by hand in Xero if that refund should still show there.");
     expect(words[0]).toContain("Answer the voided refund note on booking B-1");
