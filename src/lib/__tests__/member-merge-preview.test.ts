@@ -284,6 +284,29 @@ describe("buildMemberMergePreview warnings", () => {
     ).toBe(true);
   });
 
+  it("says the later of two Joined Dates will count as a return, whichever record holds it, unless one was recorded (ALP-1472)", async () => {
+    const first = new Date("2015-05-01");
+    const again = new Date("2026-09-03");
+    const told = async (master: Record<string, unknown>, loser: Record<string, unknown>) =>
+      (await preview({ master: makeMember(MASTER_ID, master), loser: makeMember(LOSER_ID, loser) }))
+        .warnings.filter((warning) => warning.includes("Joined Dates differ"));
+
+    expect(await told({ joinedDate: first }, { joinedDate: again })).toEqual([
+      expect.stringContaining("2026-09-03 on the duplicate, as the day this member came back"),
+    ]);
+    expect(await told({ joinedDate: again }, { joinedDate: first })).toEqual([
+      expect.stringContaining("2026-09-03 on the master, as the day this member came back"),
+    ]);
+    // An earlier recorded return does not vouch for the later date.
+    expect(await told({ joinedDate: first, rejoinedOn: new Date("2020-07-01") }, { joinedDate: again })).toHaveLength(1);
+    // An approval recorded that day, or a later one: the day is not a guess.
+    expect(await told({ joinedDate: first, rejoinedOn: again }, { joinedDate: again })).toEqual([]);
+    expect(await told({ joinedDate: first }, { joinedDate: again, rejoinedOn: new Date("2026-10-01") })).toEqual([]);
+    // Nothing is taken as a return.
+    expect(await told({ joinedDate: first }, { joinedDate: first })).toEqual([]);
+    expect(await told({ joinedDate: first }, {})).toEqual([]);
+  });
+
   it("always warns about manual Xero cleanup timing loser sign-out", async () => {
     const result = await preview({});
     expect(

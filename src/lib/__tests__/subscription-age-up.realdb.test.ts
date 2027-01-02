@@ -1182,6 +1182,34 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
           .toEqual([{ joinedDate: LONG_AGO, rejoinedOn: null }, { joinedDate: RUN_DATE, rejoinedOn: null }]);
       });
 
+      it.each(["the master", "the duplicate"])("tells the officer a merge will bill from a later Joined Date on %s, and bills from the birthday once it is corrected", async (laterOn) => {
+        await createMember(OFFICER_ID, "CHILD");
+        await prisma.member.update({ where: { id: OFFICER_ID }, data: { role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+        const { buildMemberMergePreview, executeMemberMerge } = await import("@/lib/member-merge");
+        const merge = async (wrongDay: boolean) => {
+          // A member since 2015 who never left, and a duplicate record of them dated by an import.
+          const suffix = wrongDay ? "wrong" : "corrected";
+          const real = await seedMember(`real-${suffix}`, { joinedDate: LONG_AGO });
+          const copy = await seedMember(`copy-${suffix}`, { joinedDate: wrongDay ? day("2026-09-03") : LONG_AGO });
+          const [masterId, loserId] = laterOn === "the master" ? [copy, real] : [real, copy];
+          const ids = { masterId, loserId, actorMemberId: OFFICER_ID };
+          const preview = await buildMemberMergePreview(ids);
+          await executeMemberMerge({ ...ids, previewToken: preview.previewToken, confirmationText: preview.confirmationPhrase });
+          return { name: masterId.replace(PREFIX, ""), told: preview.warnings.filter((warning) => warning.includes("Joined Dates differ")) };
+        };
+        const wrong = await merge(true);
+        const corrected = await merge(false);
+        expect(wrong.told).toEqual([expect.stringContaining(`2026-09-03 on ${laterOn}`)]);
+        expect(corrected.told).toEqual([]);
+        expect(await billed(day("2026-10-01"))).toEqual({
+          bills: {
+            [wrong.name]: "7000c, 7 months from 2026-09-03",
+            [corrected.name]: "11000c, 11 months from 2026-05-10",
+          },
+          warnings: [`AGE_UP_CHECK_JOINED_DATE ${corrected.name}`],
+        });
+      });
+
       it("bills the same before and after the check in a club that sets age groups by the season start", async () => {
         await prisma.membershipLockoutSettings.update({ where: { id: "default" }, data: { liabilityAgeSource: "SEASON_START" } });
         await createFullFee(FULL_ADULT_FEE_ID, "ADULT");

@@ -930,12 +930,11 @@ export async function buildMemberMergePreview(params: {
     masterFull,
     loserFull,
   );
-  const { diff } = mergeMemberFields(
+  const { diff, warnings } = mergeMemberFields(
     masterForMerge as unknown as Record<string, unknown>,
     loserForMerge as unknown as Record<string, unknown>,
   );
 
-  const warnings: string[] = [];
   const relationMoves: { model: string; count: number }[] = [];
   const collisions: { model: string; resolution: string; count: number }[] = [];
 

@@ -172,7 +172,17 @@ changes the day the preview counts from. One case is left: if a Xero check
 looked a returning member up before their application was approved, the
 approval treats them as already covered for the season and records no approval
 day, so they are billed from the birthday. Set their Joined Date to the day
-they rejoined. Later previews recognise the invoice they were
+they rejoined. If they have no Joined Date at all, the preview does not warn
+you about them.
+
+Merging two records with different Joined Dates keeps the later one as the day
+the member came back, and the merge preview tells you to check it. The app keeps
+an approval day or a merge's day apart from the Joined Date: changing the Joined
+Date to another season, or clearing it, leaves that day in place and the preview
+still counts from it, with no warning. Only a Joined Date in the season being
+billed is used instead. So correct a wrong Joined Date before you merge.
+
+Later previews recognise the invoice they were
 sent and ask for nothing more. If what it was worked out from is changed
 afterwards, such as the date of birth, join date, membership type or fees, the
 preview may ask you to settle the change in Xero.

@@ -1687,11 +1687,11 @@ and is hard-deleted at the end. The merge is **additive and master-wins**:
 
 - **Field merge.** The master's populated scalar fields always win; a blank
   master field is filled from the loser (contact/identity/address groups —
-  phone and each address block fill as a whole, so one member's street number never
+  phone and each address block fill whole, so one member's street number never
   gets another's city).
   `requiresInduction` and `hutLeaderEligible` are OR-ed;
   `hutLeaderEligibleAt` and `joinedDate` become the earliest, `rejoinedOn` the
-  latest (or the later `joinedDate`).
+  latest (or, with a preview warning, the later `joinedDate`).
   **Login and identity are never merged** — `email`, `passwordHash`,
   `emailVerified`, `canLogin`, `role`, `financeAccessLevel`, every 2FA field, and
   `xeroContactId` always stay the master's. (Login-email uniqueness is a partial
@@ -1700,7 +1700,7 @@ and is hard-deleted at the end. The merge is **additive and master-wins**:
   **The FIELD PATCH only** is derived from a read of both members taken
   immediately before the write, never from the snapshot the transaction opened
   with (#2243). Everything else in the merge — the guard matrix, the confirmation
-  phrase, the preview-token check, and the self-relation cycle nulling — still
+  phrase, preview-token check, and self-relation cycle nulling — still
   runs on that opening snapshot. Both member rows are row-locked
   (`SELECT … FOR UPDATE`, id-ordered) immediately before that read, so neither
   can move again before the write. If the fresh derivation disagrees with the

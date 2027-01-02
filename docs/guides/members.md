@@ -283,6 +283,9 @@ than with a screenshot:
    deleted. You **Preview merge**, then type the exact server-issued confirmation
    phrase to execute — it cannot be undone. If a joining fee is charged to either
    member after the preview, so that both have one, the merge is refused: preview again.
+   If the two **Joined Dates** differ, the preview warns that the later one is kept as
+   the day the member came back, which can change a part-season subscription: if they
+   never left, correct or clear that date before you merge.
 
 ### Subject access report
 

@@ -14,6 +14,8 @@ subscription billing run:
    approved as a new member before the app filled in Joined Dates, for an approval on a
    record that was later merged into another, or for a returning member a Xero check had
    looked up before they were approved. They are now billed from their birthday.
+   The preview does not name a returning member with no Joined Date at all whom a Xero check
+   had looked up before they were approved, so look for any you know of.
 3. If one of them joined or came back after that birthday, set their **Joined Date** to
    that day and refresh the preview before you confirm.
 4. If the preview asks you to settle a member's change in Xero, look at the invoice they

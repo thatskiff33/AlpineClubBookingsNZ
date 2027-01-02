@@ -7,6 +7,7 @@
  * could leave the engine at all. `member-merge.ts` imports it; it imports
  * nothing back.
  */
+import { formatDateOnly } from "@/lib/date-only";
 import {
   mergeFieldValueKind,
   type MergeFieldValueKind,
@@ -119,6 +120,8 @@ export type FieldMergeRow = {
 export type FieldMergeOutcome = {
   patch: Record<string, unknown>;
   diff: FieldMergeRow[];
+  /** What the officer must check before they confirm, which a diff row alone would not say. */
+  warnings: string[];
 };
 
 function isBlank(value: unknown): boolean {
@@ -166,6 +169,7 @@ export function mergeMemberFields(
 ): FieldMergeOutcome {
   const patch: Record<string, unknown> = {};
   const diff: FieldMergeRow[] = [];
+  const warnings: string[] = [];
 
   for (const field of FILL_IF_BLANK_FIELDS) {
     const m = master[field];
@@ -251,6 +255,8 @@ export function mergeMemberFields(
   // differ, the later one is a return too: the row above keeps only the earliest,
   // and someone approved as new before their old record was found joined again
   // that day. Dropping it would bill them from an earlier day (INV-MONEY-051).
+  // But a wrong date on a duplicate looks the same, and would lower the bill of a
+  // member who never left, so a day no approval recorded is never kept silently.
   {
     const [mJoined, lJoined] = [toTime(master.joinedDate), toTime(loser.joinedDate)];
     const joinedAgain = (own: number | null, other: number | null) =>
@@ -262,6 +268,12 @@ export function mergeMemberFields(
     const latest = latestOf(mAt, lAt);
     const fromLoser = latest !== mAt;
     if (latest !== null && latest !== toTime(master.rejoinedOn)) patch.rejoinedOn = new Date(latest);
+    if (latest !== null && latest !== latestOf(toTime(master.rejoinedOn), toTime(loser.rejoinedOn))) {
+      const holder = latest === mJoined ? "master" : "duplicate";
+      warnings.push(
+        `The two Joined Dates differ. The merge keeps the later one, ${formatDateOnly(new Date(latest))} on the ${holder}, as the day this member came back. If your club sets age groups by Their age today, their subscription for that season can be billed from that day, which can lower the bill. Check it: if they did not come back that day, correct or clear the ${holder}'s Joined Date first, then preview the merge again.`,
+      );
+    }
     diff.push(
       fieldMergeRow(
         "rejoinedOn",
@@ -273,7 +285,7 @@ export function mergeMemberFields(
     );
   }
 
-  return { patch, diff };
+  return { patch, diff, warnings };
 }
 
 function samePatchValue(a: unknown, b: unknown): boolean {
