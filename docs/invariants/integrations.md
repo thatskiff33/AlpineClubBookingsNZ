@@ -681,7 +681,7 @@ cent. It never raises a second credit note.
 - **Cancel only untouched lines.** Cancel reads Xero for each uncompleted line: no
   live invoice with the reference, no void-line note voided. Under the lock it
   claims the operation as read, then the correction, and restores those lines.
-  Completed lines and noteless cents stay: COMPLETED with `cancelledAt`. The fence
+  A completed line keeps noteless cents: COMPLETED with `cancelledAt`. The fence
   (`providerMutationStartedAt`) refuses cancel; only a definite refusal lifts
   it. Never marked resolved.
 - **Readers wait.** The outside-spend mirror, the converge and the flag skip a

@@ -141,11 +141,12 @@ describe("member credit adjustments", () => {
       },
     });
 
-    it("reloads the credits after cancellation", async () => {
-      const fetchMock = installFetch({});
+    it("says what the server gave back and reloads the credits after cancellation", async () => {
+      const message = "Unfinished part cancelled and its credit restored. The rest of the deduction stays.";
+      const fetchMock = installFetch({ submit: () => Response.json({ success: true, message }) });
       render(<Harness />);
       fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
-      expect(await screen.findByText("Xero correction cancelled and credit restored")).toBeInTheDocument();
+      expect(await screen.findByText(message)).toBeInTheDocument();
       await vi.waitFor(() => expect(creditLoads(fetchMock)).toBe(2));
       expect(fetchMock).toHaveBeenCalledWith("/api/admin/members/member-1/credits/corrections/correction-1", { method: "POST" });
     });

@@ -37,11 +37,12 @@ export function PendingCreditCorrections({
           const notelessCents = -correction.amountCents - correction.correctedCents - correction.unfinishedCents
           return (
             <li key={correction.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <div>
+              <div className="min-w-0 flex-1 basis-60">
                 <p>{formatSignedCents(correction.amountCents, format)}: {correction.description}</p>
                 {partCorrected && (
                   <p className="text-xs text-warning-11">
-                    {formatCents(correction.correctedCents, format)} corrected in Xero, {formatCents(correction.unfinishedCents, format)} not corrected yet.
+                    {formatCents(correction.correctedCents, format)} corrected in Xero
+                    {correction.unfinishedCents > 0 && `, ${formatCents(correction.unfinishedCents, format)} not corrected yet`}.
                     {notelessCents > 0 && ` ${formatCents(notelessCents, format)} needs no correction and stays deducted.`}
                     {correction.unfinishedCents > 0
                       ? ` If a retry cannot finish it, cancel the unfinished part to give back ${formatCents(correction.unfinishedCents, format)}.`
