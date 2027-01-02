@@ -10506,7 +10506,10 @@ rows under the same Payment row, sees that this debt used that refund. #4851: `c
 and `tryOrganiserChildCardRefundAgain` take this same helper and this same
 claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
-as `lockDeadCardRefundRow#1`.
+as `lockDeadCardRefundRow#1`. #5631: an old whole-group bank close first takes
+every joiner's Payment row in booking-id order, then decides the split from what
+it re-reads there (`planLegacyGroupRefundSplit`), and stores a divided one in
+the settlement's own status-guarded flip.
 
 #5268 (`INV-PAY-169`): the developer repair `repairDeadCardRefund`
 (`src/lib/card-refund-dead-row-repair.ts`, run by

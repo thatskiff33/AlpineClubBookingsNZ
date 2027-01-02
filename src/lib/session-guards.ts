@@ -94,6 +94,11 @@ type RequireActiveSessionResult =
  */
 type RequireAdminOptions = {
   unauthenticatedResponse?: () => NextResponse;
+  /**
+   * Replaces the standard 403 for a signed-in caller whose role lacks the
+   * access: a 403 with a sentence of its own, or a redirect for a route a
+   * browser opens. Never a 401, which means "not signed in" (#6011).
+   */
   forbiddenResponse?: () => NextResponse;
   permission?: AdminAccessRequirement | false | "any-admin";
 };

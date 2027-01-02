@@ -35,7 +35,7 @@ import { planGroupSettlementShareLines } from "@/lib/booking-ledger-group-settle
 import { groupSettlementShareKey } from "@/lib/booking-ledger-posting-keys";
 import { CAPTURED_PAYMENT_STATUS_LIST, isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { cardPaymentNamedByDebts, GROUP_CHILD_SIBLING_SELECT, joinerShareCents, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
-import { deserializeRefundPlan, isMirrorRefundPlan, legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
+import { isMirrorRefundPlan, legacyGroupSettlementRefundUnsentCents, legacyRefundPlanTotalCents } from "@/lib/group-settlement-refund-plan";
 import { readGroupSettlementCensus } from "@/lib/member-money";
 import { collectGroupReceipt, postGroupSettlementReceipt, readBookingJournalPosition } from "@/lib/member-money/doors";
 import {
@@ -140,7 +140,7 @@ async function refuseUnprovable(tx: Tx, { settlement, joiners, earlier, isPaid, 
         [figure("What the organiser paid (the second figure is what the joiners' places add to)", settlement.amountCents, shares.totalShareCents)]);
     }
   }
-  const combinedCents = settlement.stripePaymentIntentId && isMirrorRefundPlan(settlement) ? [...deserializeRefundPlan(settlement.refundPlan).values()].reduce((sum, cents) => sum + cents, 0) : 0;
+  const combinedCents = settlement.stripePaymentIntentId && isMirrorRefundPlan(settlement) ? legacyRefundPlanTotalCents(settlement.refundPlan) : 0;
   if (combinedCents > 0) {
     const unsent = legacyGroupSettlementRefundUnsentCents(settlement) > 0;
     throw new GroupLeftOut("GROUP_REFUND_NOT_RECORDED", `${money(combinedCents)} ${unsent ? "is still to go" : "went"} back in one old combined refund, with no refund record for each joiner`);

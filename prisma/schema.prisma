@@ -2990,7 +2990,8 @@ model GroupBookingSettlement {
   status                PaymentStatus @default(PENDING)
   // Per-child refund plan {childId: cents} persisted on the organiser-cancel
   // first run so a crash-interrupted re-drive applies the RECORDED amounts
-  // (never recomputes — tier drift is unsafe). #1236
+  // (never recomputes — tier drift is unsafe). #1236. #5631: a bank close that
+  // divided the refund afresh replaces it, with the first plan under `dividedFrom`.
   refundPlan            Json?
   // When a press was last given the card payment already on this settlement
   // (ALP-1144, INV-PAY-032). The clean-up waits two hours from it, and never

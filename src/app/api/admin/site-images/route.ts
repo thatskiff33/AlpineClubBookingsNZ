@@ -20,12 +20,7 @@ const IMAGE_EXTENSIONS = new Set([
 // only; there is no upload capability.
 const SITE_IMAGES_DIR = "branding";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
 const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
   permission: { area: "content", level: "view" },
 } as const;
 

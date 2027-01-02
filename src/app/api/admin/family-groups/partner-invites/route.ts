@@ -11,20 +11,12 @@ import {
   PARTNER_INVITE_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/membership-family-groups";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
-};
-
 /**
  * GET /api/admin/family-groups/partner-invites
  * List outstanding (unconfirmed, unexpired) partner invitations (#1682).
  */
 export async function GET(request: Request) {
-  const guard = await requireAdmin(adminGuardOptions);
+  const guard = await requireAdmin();
   if (!guard.ok) return guard.response;
 
   const invites = await listOutstandingPartnerInviteTokens();
@@ -36,7 +28,7 @@ export async function GET(request: Request) {
  * Revoke an outstanding partner invitation.
  */
 export async function DELETE(req: NextRequest) {
-  const guard = await requireAdmin(adminGuardOptions);
+  const guard = await requireAdmin();
   if (!guard.ok) return guard.response;
 
   const query = revokePartnerInviteQuerySchema.safeParse({

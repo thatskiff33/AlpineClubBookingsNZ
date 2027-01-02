@@ -57,6 +57,8 @@ files=(
   src/lib/__tests__/xero-card-payment-recovery.realdb.test.ts
   # ALP-1294: a booking cancelled before it had its invoice, what is then raised, and a link save that loses its lock.
   src/lib/__tests__/cancelled-booking-invoice.realdb.test.ts
+  # #5950: an unpaid booking cancelled with its invoice cleared in Xero is no money to the nightly check; any sign of money still is.
+  src/lib/__tests__/cancelled-unpaid-clearing-note-census.realdb.test.ts
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts

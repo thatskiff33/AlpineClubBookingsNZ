@@ -22,7 +22,7 @@ import {
   planGroupChildLines,
 } from "@/lib/booking-ledger-group-child-plan";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
-import { deserializeRefundPlan, organiserChildCommittedRefundFrom } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, mirrorPlanRefundedCents, organiserChildCommittedRefundFrom, refundPlanDividedFrom } from "@/lib/group-settlement-refund-plan";
 import { joinerShareCents, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 
@@ -97,6 +97,36 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
   return plannedMirrorRefundCents(row);
 }
 
+/** What the booking's approved refund appeals have refunded so far, by whatever door. */
+export const approvedAppealsPaidCents = (row: Pick<BookingLedgerCensusRow, "appeals">): number => row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
+
+/**
+ * #5631: what a Stuck States close moved off (positive) or onto (negative) this
+ * child when it divided an old whole-group refund afresh. The child's kept
+ * figure was posted when the group was cancelled, less the share saved then,
+ * and stays as charged (as a paid appeal leaves it, `REFUND_APPEAL_PAID`), so
+ * `owed(b)` is out by exactly this. That saved share is capped as the kept
+ * figure capped it (`mirrorPlanRefundedCents`), over the refunds standing at the
+ * cancel: today's, less this share and every appeal paid since, by whatever door
+ * (the figure `REFUND_APPEAL_PAID` explains). A child its own member cancelled
+ * keeps what its own snapshot froze, so it has none.
+ * STATED LIMIT: an edit's card refund still owed at the cancel and made since is
+ * read as made before it. The kept figure never netted one, so the child stays an
+ * unexplained disagreement, by that refund or, if less, by what its payment had
+ * left after its saved share. Undivided, it already disagrees by the whole refund.
+ * The census tries without it first: a child back-posted after the division
+ * already keeps the right figure.
+ */
+export function groupRefundDividedAfreshCents(row: BookingLedgerCensusRow): number {
+  const savedPlan = refundPlanDividedFrom(row.groupSettlement?.refundPlan);
+  if (!savedPlan || row.cancellation !== null) return 0;
+  const shareCents = plannedMirrorRefundCents(row);
+  const savedCents = savedPlan.get(row.booking.id) ?? 0;
+  if (!row.payment) return savedCents - shareCents;
+  const refundedAmountCents = Math.max(0, row.payment.refundedAmountCents - shareCents - approvedAppealsPaidCents(row));
+  return mirrorPlanRefundedCents({ amountCents: row.payment.amountCents, refundedAmountCents }, savedCents) - refundedAmountCents - shareCents;
+}
+
 /** Planned postings as the census reads lines: ids and a posting instant of the plan's own. */
 function plannedLines(postings: readonly BookingLedgerPosting[], postedAt: Date, idPrefix: string): Array<{ line: CensusLedgerLine; posting: BookingLedgerPosting }> {
   return postings.map((posting, index) => ({
@@ -120,6 +150,27 @@ function plannedLines(postings: readonly BookingLedgerPosting[], postedAt: Date,
       postedAt,
     },
   }));
+}
+
+/**
+ * The SHAPE of `GROUP_SETTLEMENT_OFF_LEDGER`: money that moved ONLY through the
+ * organiser's settlement (owner decision 2 on #3583; its poster is #3854). Any
+ * money of the child's own — a transaction, a refund, a credit row, or a
+ * credit, refund or change-fee column — is money a poster here should have
+ * recorded, so the child is coverage instead. The shape is necessary, not
+ * sufficient: the census names the class only where the group child planner's
+ * lines would agree (`booking-ledger-projection-census.ts`, #3854 F1).
+ */
+export function isGroupSettlementOffLedger(row: BookingLedgerCensusRow): boolean {
+  const payment = row.payment;
+  return (
+    row.booking.organiserSettled &&
+    row.lines.length === 0 &&
+    row.transactions.length === 0 &&
+    row.refunds.length === 0 &&
+    row.credits.length === 0 &&
+    (payment === null || (payment.creditAppliedCents === 0 && payment.refundedAmountCents === 0 && payment.changeFeeCents === 0))
+  );
 }
 
 /**

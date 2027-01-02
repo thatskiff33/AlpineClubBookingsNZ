@@ -27,6 +27,7 @@ vi.mock("@/lib/booking-ledger-projection-census-store", () => ({
 import { NO_BACK_POST_EXTRAS } from "@/lib/booking-ledger-back-post-report";
 import { groupSettlementShareKey } from "@/lib/booking-ledger-posting-keys";
 import { groupOrganiserHandBackOccurrenceKey } from "@/lib/group-organiser-hand-back-rules";
+import { serializeDividedRefundPlan } from "@/lib/group-settlement-refund-plan";
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent } from "@/lib/member-money";
 import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import type { TrialContext } from "@/lib/member-money-back-post-booking";
@@ -336,6 +337,9 @@ describe("money that went back", () => {
     t.settlement.refundPlan = { ana: 2_250, ben: 2_250 };
     expect(await t.run()).toMatchObject({ reason: "GROUP_REFUND_NOT_RECORDED", detail: "$45.00 is still to go back in one old combined refund, with no refund record for each joiner" });
     t.settlement.status = "PARTIALLY_REFUNDED";
+    expect(await t.run()).toMatchObject({ reason: "GROUP_REFUND_NOT_RECORDED", detail: "$45.00 went back in one old combined refund, with no refund record for each joiner" });
+    // #5631: one Stuck States divided afresh is the same $45.00, whatever split it replaced.
+    t.settlement.refundPlan = serializeDividedRefundPlan(new Map([["ana", 3_000], ["ben", 1_500]]), { ana: 1_500, ben: 1_500, cy: 1_500 });
     expect(await t.run()).toMatchObject({ reason: "GROUP_REFUND_NOT_RECORDED", detail: "$45.00 went back in one old combined refund, with no refund record for each joiner" });
   });
 

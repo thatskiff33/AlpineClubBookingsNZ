@@ -21,7 +21,7 @@ export const DEAD_CARD_REFUND_REPAIR_COMMAND = "pnpm run card-refund:dead-row-re
  * A: a superseded payment's refund whose charge holds less than the row owes.
  * B: nothing owed on the payment and no Stripe refund matched to the row.
  * C: report only, for a row neither A nor B may write: an old whole-group
- *    refund (#5631), an unmatched refund on an organiser's card (#4361
+ *    refund that cannot be divided between its joiners (#5631), an unmatched refund on an organiser's card (#4361
  *    stage 3), and a superseded refund whose payment as a whole holds less
  *    than both the refund and its charge (#5656; the report goes to the owner).
  */
@@ -97,14 +97,12 @@ export const ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL =
 export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not match the group organiser's card payment, so it cannot be settled here. Nothing was written. ${askDeveloper("C")}`;
 
 /**
- * #4851 review: an old whole-group bank close whose plan's bookings no longer
- * take the whole plan total. Officers would be told to credit less in Xero
- * than the bank paid, so nothing is written. Dividing it across those
- * bookings is #5631's (owner decision, 30 Nov 2026: automatically, in
- * proportion to each booking's current value); until it ships, procedure C
- * reports the row and writes nothing.
+ * #5631: an old whole-group bank close whose saved split no longer fits its
+ * bookings is divided between the joiners by their current booking value
+ * (owner decision, 30 Nov 2026; `INV-PAY-197`). This is what the
+ * close says where the planner refuses. Procedure C's report names which.
  */
-export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's plan no longer matches its cancelled bookings, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
+export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them by what each is worth now, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
 
 /**
  * A live refund of this row's amount with no joiner key. It cannot be told
