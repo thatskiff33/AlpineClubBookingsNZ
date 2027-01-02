@@ -771,6 +771,29 @@ let refundCreatedSeconds = 0;
       expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(B.payment))).toHaveLength(1);
     });
 
+    it("#5779: B's spill decision keeps the first pass's paid-status email, and a replay sends none", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await allocateEditNote(EDIT_A, SHARED_NOTE, B.invoice, SHARED_CENTS);
+      await prisma.paymentTransaction.deleteMany({ where: { paymentId: B.payment } });
+      await prisma.payment.update({ where: { id: B.payment }, data: { refundedAmountCents: SHARED_CENTS, status: "PARTIALLY_REFUNDED" } });
+
+      const passes: string[][] = [];
+      const run = () => repairRefundedPaymentBusinessState({
+        creditNoteId: null, creditNote: {}, directPaymentIds: [B.payment, A.payment], modificationRefundAmountsByPaymentId: new Map(),
+        onRecount: (ids) => passes.push(ids.map(label)),
+      });
+      await run();
+      expect(passes).toEqual([["B", "A"], ["B"]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(alerts).toEqual([expect.objectContaining({ errorType: "bank-transfer-paid-status-unconfirmed", operation: `inbound-credit-note-repair:recount:${B.payment}` })]);
+
+      alerts = [];
+      await run();
+      expect(alerts).toEqual([]);
+      expect(await prisma.auditLog.count({ where: { entityId: B.payment, action: "xero.payment.paid-status-unconfirmed" } })).toBe(1);
+    });
+
     /**
      * #5714 (`INV-ADDPAY-021`): A paid $400 by bank transfer and was refunded $370; A's two edit notes, N1 ($30) and N2
      * ($50), are both on B's invoice, and B has $60 handed back that Xero does not show. N1 read VOIDED: the recount decides
