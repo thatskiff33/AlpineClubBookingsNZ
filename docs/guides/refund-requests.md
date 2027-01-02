@@ -388,8 +388,7 @@ corrected in Xero and how much is still held.
    again.
 
 If B was voided in Xero, the credit given back has no live note behind it. Ask
-the treasurer what the void was for; if the member should not have that credit,
-it still has to be dealt with.
+the treasurer what the void was for before the member spends it.
 
 ### Post or reverse opening credits
 
