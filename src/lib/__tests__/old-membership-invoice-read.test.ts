@@ -32,7 +32,7 @@ const invoice = (id: string, total: number, paid: Paid[] = [], over: Partial<Inv
 
 /** A Xero that holds `held`, and answers a batch with those of them it lists (`listed`, all by default). */
 function xeroHolding(held: Invoice[], listed: (one: Invoice) => boolean = () => true) {
-  const getInvoices = vi.fn(async (_tenant: string, _since: unknown, _where: unknown, _order: unknown, ids: string[], ..._rest: unknown[]) => ({ body: { invoices: held.filter((one) => ids.includes(one.invoiceID!) && listed(one)) } }));
+  const getInvoices = vi.fn(async (...[, , , , ids]: Parameters<XeroClient["accountingApi"]["getInvoices"]>) => ({ body: { invoices: held.filter((one) => ids!.includes(one.invoiceID!) && listed(one)) } }));
   const getInvoice = vi.fn(async (_tenant: string, id: string) => {
     const found = held.find((one) => one.invoiceID === id);
     if (!found) throw Object.assign(new Error("not found"), { response: { statusCode: 404 } });
@@ -114,7 +114,7 @@ describe("reading old invoices from Xero", () => {
     const { done, pause, saved } = reading(xero, ids);
     const read = await done;
     expect(read).toMatchObject({ stopped: "done", requests: 3 });
-    expect(xero.getInvoices.mock.calls.map((call) => call[4].length)).toEqual([OLD_INVOICE_BATCH, OLD_INVOICE_BATCH, 5]);
+    expect(xero.getInvoices.mock.calls.map((call) => call[4]!.length)).toEqual([OLD_INVOICE_BATCH, OLD_INVOICE_BATCH, 5]);
     // Paged, so every invoice comes whole.
     expect(xero.getInvoices.mock.calls[0]![8]).toBe(1);
     expect(pause).toHaveBeenCalledTimes(3);
