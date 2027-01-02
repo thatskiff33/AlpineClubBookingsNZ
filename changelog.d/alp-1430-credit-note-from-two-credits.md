@@ -10,3 +10,7 @@
   does not move, and officers are told once.
 
   A note that pays two invoices of the same booking now counts both amounts. Before, one overwrote the other.
+
+  Not yet followed (ALP-1409): on a live booking, an allocation that is removed in Xero, synced, and then put
+  back. The member keeps the credit the removal gave them. Until that is built, check the member's credit
+  after putting an allocation back, and take any extra back with an adjustment.
