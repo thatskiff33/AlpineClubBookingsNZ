@@ -105,7 +105,7 @@ import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
-import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
+import { failNeverCapturedPayment, paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 
 // #3497: the cancellable sets live in `booking-cancel-eligibility.ts`, a leaf
 // module the member-facing doors also read — one home, no copy.
@@ -1279,12 +1279,7 @@ async function cancelUncapturedPaidBooking(
     const additionalCancellation = fresh.payment
       ? await failOutstandingAdditionalAskUnderRowLock(tx, { bookingId, paymentId: fresh.payment.id })
       : null;
-    if (fresh.payment && !freshPaymentCaptured) {
-      await tx.payment.update({
-        where: { id: fresh.payment.id },
-        data: { status: "FAILED" },
-      });
-    }
+    if (lockedPayment) await failNeverCapturedPayment(tx, { ...fresh, payment: lockedPayment }, freshPaymentCaptured);
     await reconcileCancelledBookingBedAllocations(fresh, tx);
     await cleanupPromoRedemption(tx, bookingId);
     // #3643 (owner decision 28 Sep 2026, `INV-PAY-107`): money the app cannot

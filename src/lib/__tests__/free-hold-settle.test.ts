@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   due: vi.fn(), beds: vi.fn(), gap: vi.fn(), openReview: vi.fn(), settle: vi.fn(), reconcile: vi.fn(), confirmation: vi.fn(),
   cancel: vi.fn(), cancelOwed: vi.fn(), deliverCancel: vi.fn(), cancelDependents: vi.fn(), reviewOwed: vi.fn(), logError: vi.fn(), bookingAfter: vi.fn(),
+  hostsGroup: vi.fn(), drain: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: m.bookingAfter } } }));
 vi.mock("@/lib/logger", () => ({ default: { error: m.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -21,13 +22,15 @@ vi.mock("@/lib/paid-booking-confirmation-owed", () => ({ recordPaidConfirmationO
 vi.mock("@/lib/paid-booking-confirmation-after-commit", () => ({ queueInvoiceAndDeliverPaidConfirmation: vi.fn() }));
 vi.mock("@/lib/hold-lodge-full-cancel", () => ({ cancelHoldForFullLodge: m.cancel }));
 vi.mock("@/lib/free-hold-full-notices", () => ({ recordFreeHoldFullNoticesOwed: m.cancelOwed, deliverFreeHoldFullNotices: m.deliverCancel }));
+vi.mock("@/lib/group-live-joiners", () => ({ hostsGroupWithLiveJoiner: m.hostsGroup }));
+vi.mock("@/lib/booking-modification-settlement", () => ({ drainSupersededPrimaryIntents: m.drain }));
 vi.mock("@/lib/booking-cancel", () => ({ cancelDependentBookings: m.cancelDependents }));
 vi.mock("@/lib/booking-review-waiting-notice", () => ({ recordReviewWaitingOwed: m.reviewOwed, deliverReviewWaitingNotice: vi.fn() }));
 
-import { finishFreeHold, settleFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { finishFreeHold, settleFreeHold, settleFreeHoldAfterEdit, settleFreeStayAfterAnswer } from "@/lib/free-hold-settle";
 import { InsufficientCapacityError } from "@/lib/over-capacity-confirmation";
 import { PAID_CONFIRMATION_WITHHELD } from "@/lib/payment-reconciliation-sources";
-import { NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
+import { NO_ROOM_GROUP_REVIEW_DETAIL, NO_ROOM_REVIEW_DETAIL, NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -50,6 +53,7 @@ const edit = (over: Partial<typeof booking>, refuseWithoutBeds: boolean) => {
   const { row, tx } = txWith(over);
   return settleFreeHoldAfterEdit(tx, row, { ...context, leftFree: { bedsAsked: false }, refuseWithoutBeds });
 };
+const INTENTS = [{ paymentIntentId: "pi_1" }] as never[];
 const ON_BANK_TRANSFER = { payment: { source: "INTERNET_BANKING", xeroInvoiceId: null, status: "PENDING" } };
 
 beforeEach(() => {
@@ -59,7 +63,8 @@ beforeEach(() => {
   m.gap.mockResolvedValue(null);
   m.settle.mockResolvedValue({ zeroDollarAutoPaid: true, supersededPrimaryPaymentIntents: [] });
   m.confirmation.mockResolvedValue("owed");
-  m.cancel.mockResolvedValue({ cancelledAt: day("2026-07-01"), creditRestoredCents: 2_000 });
+  m.hostsGroup.mockResolvedValue(false);
+  m.cancel.mockResolvedValue({ cancelledAt: day("2026-07-01"), creditRestoredCents: 2_000, supersededPrimaryPaymentIntents: INTENTS });
   m.cancelOwed.mockResolvedValue(["owed"]);
 });
 
@@ -128,7 +133,7 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
   });
 
   it("cancels it, guarded on its own status, when the edit may not be refused", async () => {
-    expect((await edit({}, false)).freeHold).toEqual({ outcome: "cancelled", owed: ["owed"] });
+    expect((await edit({}, false)).freeHold).toEqual({ outcome: "cancelled", owed: ["owed"], supersededPrimaryPaymentIntents: INTENTS });
     expect(m.cancel).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "b1" }), context.journal, expect.objectContaining({ snapshot: { flagged: false, freeHold: true } }), "PAYMENT_PENDING");
     expect(m.cancelOwed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bookingId: "b1", creditRestoredCents: 2_000 }));
   });
@@ -139,10 +144,23 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
     expect(m.cancelOwed).not.toHaveBeenCalled();
   });
 
-  it("opens a review on one already invoiced, and cancels nothing", async () => {
-    expect((await edit(ON_BANK_TRANSFER, false)).freeHold).toMatchObject({ outcome: "waits" });
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: NO_ROOM_REVIEW_REASON }) }));
-    expect(m.reviewOwed).toHaveBeenCalledWith(expect.anything(), { bookingId: "b1", cause: "free-no-room" });
+  it.each([
+    ["already invoiced", ON_BANK_TRANSFER, false, NO_ROOM_REVIEW_DETAIL, "free-no-room"],
+    ["hosting a group somebody has joined", {}, true, NO_ROOM_GROUP_REVIEW_DETAIL, "free-hosts-group"],
+  ])("opens a review on one %s, with its own reason, and cancels nothing", async (_name, over, hostsGroup, detail, cause) => {
+    m.hostsGroup.mockResolvedValue(hostsGroup);
+    expect((await edit(over, false)).freeHold).toMatchObject({ outcome: "waits" });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: NO_ROOM_REVIEW_REASON, memberReviewJustification: detail,
+    }) }));
+    expect(m.reviewOwed).toHaveBeenCalledWith(expect.anything(), { bookingId: "b1", cause });
+    expect(m.cancel).not.toHaveBeenCalled();
+  });
+
+  it("an answer that changes no price is never refused, and settles only a stay yet to start", async () => {
+    expect(await settleFreeStayAfterAnswer(txWith({}).tx, "b1", context)).toMatchObject({ outcome: "cancelled" });
+    m.cancel.mockClear();
+    expect(await settleFreeStayAfterAnswer(txWith({ checkIn: context.today }).tx, "b1", context)).toEqual({ outcome: "not-free" });
     expect(m.cancel).not.toHaveBeenCalled();
   });
 
@@ -153,11 +171,12 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
 });
 
 describe("finishFreeHold, for a cancelled booking", () => {
-  const finish = () => finishFreeHold("b1", { outcome: "cancelled", owed: [] }, { format: CLUB_FORMAT_TEST, job: "guestRemoval", actorMemberId: null });
+  const finish = () => finishFreeHold("b1", { outcome: "cancelled", owed: [], supersededPrimaryPaymentIntents: INTENTS }, { format: CLUB_FORMAT_TEST, job: "guestRemoval", actorMemberId: null });
 
-  it("sends what it owes, and cancels what hangs off it, as its owner's act when nobody was signed in", async () => {
+  it("ends its card attempts, sends what it owes, and cancels what hangs off it, as its owner's act when nobody was signed in", async () => {
     m.bookingAfter.mockResolvedValue({ id: "b1", memberId: "pat" });
     await finish();
+    expect(m.drain).toHaveBeenCalledWith({ bookingId: "b1", supersededPrimaryPaymentIntents: INTENTS });
     expect(m.deliverCancel).toHaveBeenCalledWith({ id: "b1", memberId: "pat" }, []);
     expect(m.cancelDependents).toHaveBeenCalledWith("b1", "pat", { ipAddress: "", format: CLUB_FORMAT_TEST, notifyMember: true });
   });

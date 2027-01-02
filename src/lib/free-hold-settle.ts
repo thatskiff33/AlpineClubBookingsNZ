@@ -31,6 +31,7 @@ import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import type { ClubFormat } from "@/lib/club-format";
 import { deliverFreeHoldFullNotices, recordFreeHoldFullNoticesOwed } from "@/lib/free-hold-full-notices";
+import { hostsGroupWithLiveJoiner } from "@/lib/group-live-joiners";
 import { cancelHoldForFullLodge } from "@/lib/hold-lodge-full-cancel";
 import logger from "@/lib/logger";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
@@ -40,7 +41,7 @@ import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confi
 import { recordPaidConfirmationOwedUnlessUnkeyable } from "@/lib/paid-booking-confirmation-owed";
 import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { prisma } from "@/lib/prisma";
-import { NO_ROOM_REVIEW_DETAIL, NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
+import { NO_ROOM_GROUP_REVIEW_DETAIL, NO_ROOM_REVIEW_DETAIL, NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 import { PAID_CONFIRMATION_WITHHELD, type PaidConfirmationOwed } from "@/lib/payment-reconciliation-sources";
 import { isInvoicedOrPaid, queueBookedStayInvoice, settledElsewhere, settleReleasedStay } from "@/lib/released-stay-settle";
 import { WAITLIST_APPROVAL_INCLUDE, type WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
@@ -55,7 +56,7 @@ export type FreeHoldOutcome =
   /** A child has a night with no adult, or there is no room and it cannot just be cancelled: its review is open and an officer decides. */
   | { outcome: "waits"; owed: OwedNoticeMarker | null }
   /** The lodge is full and the edit could not be refused, so the booking is cancelled (ALP-1442). */
-  | { outcome: "cancelled"; owed: OwedNoticeMarker[] }
+  | { outcome: "cancelled"; owed: OwedNoticeMarker[]; supersededPrimaryPaymentIntents: SupersededPrimaryPaymentIntent[] }
   | {
       outcome: "booked";
       paidConfirmation: PaidConfirmationOwed;
@@ -143,7 +144,8 @@ function isFreeHoldToBook(current: WaitlistApprovalBooking): boolean {
  * to pay in a full lodge. They are never refused (`INV-MOD-013`), it cannot be booked, and
  * nothing looks at it again, so it is cancelled now, as the hold job cancels a free hold.
  * One already invoiced, on a bank transfer or paid before is an officer's to cancel, with
- * its invoice and its money, so a review is opened on it instead.
+ * its invoice and its money, and so is one hosting a group somebody has joined, whose
+ * bookings a cancel can take with it. A review is opened on those instead.
  */
 async function endUnpaidStayWithoutRoom(
   tx: Prisma.TransactionClient,
@@ -151,25 +153,46 @@ async function endUnpaidStayWithoutRoom(
   journal: BookingJournalContext,
 ): Promise<FreeHoldOutcome> {
   const current = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, include: WAITLIST_APPROVAL_INCLUDE });
-  if (isInvoicedOrPaid(current.payment)) {
+  const officerDecides = isInvoicedOrPaid(current.payment)
+    ? ({ detail: NO_ROOM_REVIEW_DETAIL, cause: "free-no-room" } as const)
+    : (await hostsGroupWithLiveJoiner(tx, bookingId))
+      ? ({ detail: NO_ROOM_GROUP_REVIEW_DETAIL, cause: "free-hosts-group" } as const)
+      : null;
+  if (officerDecides) {
     await tx.booking.update({
       where: { id: bookingId },
       data: {
         requiresAdminReview: true,
         adminReviewStatus: AdminReviewStatus.PENDING,
         adminReviewReason: NO_ROOM_REVIEW_REASON,
-        memberReviewJustification: NO_ROOM_REVIEW_DETAIL,
+        memberReviewJustification: officerDecides.detail,
         adminReviewNotes: null,
         adminReviewedById: null,
         adminReviewedAt: null,
       },
     });
-    return { outcome: "waits", owed: await recordReviewWaitingOwed(tx, { bookingId, cause: "free-no-room" }) };
+    return { outcome: "waits", owed: await recordReviewWaitingOwed(tx, { bookingId, cause: officerDecides.cause }) };
   }
   const event = { reason: FREE_HOLD_LODGE_FULL_REASON, snapshot: { flagged: false, freeHold: true } };
   const cancelled = await cancelHoldForFullLodge(tx, current, journal, event, current.status);
   if (!cancelled) throw new Error(`INV-MOD-065: a booking left with nothing to pay changed before its cancel (booking ${bookingId}).`);
-  return { outcome: "cancelled", owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId, ...cancelled }) };
+  return {
+    outcome: "cancelled",
+    owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId, ...cancelled }),
+    supersededPrimaryPaymentIntents: cancelled.supersededPrimaryPaymentIntents,
+  };
+}
+
+/**
+ * For a door that changes no price and no party but can end a wait: an invited adult's yes,
+ * which clears a child's review (ALP-1442). A booking that then owes nothing is settled as an
+ * edit would leave it, and the person answering is never refused. Only a stay yet to start:
+ * one under way is an officer's, as it is for the hold job.
+ */
+export async function settleFreeStayAfterAnswer(tx: Prisma.TransactionClient, bookingId: string, context: FreeHoldContext): Promise<FreeHoldOutcome> {
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, include: EDITED_INCLUDE });
+  if (!booking || booking.checkIn <= context.today) return { outcome: "not-free" };
+  return (await settleFreeHoldAfterEdit(tx, booking, { ...context, refuseWithoutBeds: false, leftFree: { bedsAsked: false } })).freeHold;
 }
 
 /** `leftFree` for a door whose lifecycle step answered, and what its own bed check said; null when it has none, as a removal. */
@@ -208,8 +231,14 @@ export async function settleFreeHoldAfterEdit(
   return { booking: await tx.booking.findUniqueOrThrow({ where: { id: edited.id }, include: EDITED_INCLUDE }), freeHold };
 }
 
-/** After the commit: the emails a cancelled one owes, always sent, and what any cancel takes with it. Nobody's act, such as a lapse, is put down to its owner. */
-async function finishCancelled(bookingId: string, owed: OwedNoticeMarker[], actorMemberId: string | null, format: ClubFormat): Promise<void> {
+/** After the commit: the emails a cancelled one owes, always sent, its card attempts ended at Stripe, and what any cancel takes with it. Nobody's act, such as a lapse, is put down to its owner. */
+async function finishCancelled(
+  bookingId: string,
+  { owed, supersededPrimaryPaymentIntents }: Extract<FreeHoldOutcome, { outcome: "cancelled" }>,
+  actorMemberId: string | null,
+  format: ClubFormat,
+): Promise<void> {
+  await drainSupersededPrimaryIntents({ bookingId, supersededPrimaryPaymentIntents });
   try {
     const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: BUMP_NOTICE_BOOKING_SELECT });
     if (!booking) return;
@@ -232,7 +261,7 @@ export async function finishFreeHold(
   { format, job, actorMemberId }: { format: ClubFormat; job: string; actorMemberId: string | null },
 ): Promise<void> {
   if (settled.outcome === "waits") await deliverReviewWaitingNotice(settled.owed);
-  if (settled.outcome === "cancelled") await finishCancelled(bookingId, settled.owed, actorMemberId, format);
+  if (settled.outcome === "cancelled") await finishCancelled(bookingId, settled, actorMemberId, format);
   if (settled.outcome !== "booked") return;
   await drainSupersededPrimaryIntents({ bookingId, supersededPrimaryPaymentIntents: settled.supersededPrimaryPaymentIntents });
   await recordBookingEvent({ bookingId, type: BookingEventType.MEMBER_PAID, actorMemberId, amountCents: 0 });

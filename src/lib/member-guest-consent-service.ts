@@ -3,13 +3,14 @@ import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
-import { finishFreeHold } from "@/lib/free-hold-settle";
+import { finishFreeHold, settleFreeStayAfterAnswer, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import {
   repriceBookingAfterGuestAcceptance,
+  repriceSettledStay,
   settleGuestAcceptanceRepriceAfterCommit,
   type GuestAcceptanceReprice,
 } from "@/lib/booking-guest-acceptance-reprice";
@@ -125,6 +126,8 @@ export type MemberGuestConsentOutcome =
       outcome: "APPROVED";
       /** #3827: what the acceptance did to the booking's promo codes, if anything. */
       reprice?: GuestAcceptanceReprice;
+      /** ALP-1442: what became of a booking the yes left owing nothing. */
+      freeHold?: FreeHoldOutcome;
     }
   /**
    * `creditCents` is what the reduction actually settled as account credit, read
@@ -146,7 +149,7 @@ export type MemberGuestConsentOutcome =
 
 /** ALP-1442 (`INV-MOD-065`): an agreement left the booking with nothing to pay and the lodge had no room, so it was cancelled. */
 export function consentCancelledBooking(outcome: MemberGuestConsentOutcome): boolean {
-  return outcome.outcome === "APPROVED" && outcome.reprice?.repriced === true && outcome.reprice.freeHold.outcome === "cancelled";
+  return outcome.outcome === "APPROVED" && outcome.freeHold?.outcome === "cancelled";
 }
 
 export class MemberGuestConsentError extends Error {
@@ -669,9 +672,12 @@ export async function respondToMemberGuestConsent(params: {
             "A guest's acceptance left the booking's promo codes as they were (#3827)",
           );
         }
-        return reprice.repriced
-          ? ({ outcome: "APPROVED", reprice } as const)
-          : ({ outcome: "APPROVED" } as const);
+        // ALP-1442: their yes can clear a child's review on a booking that owes nothing, with a
+        // code or not, and nothing else would then book it. A re-price that settled has done it.
+        const freeHold = repriceSettledStay(reprice)
+          ? reprice.freeHold
+          : await settleFreeStayAfterAnswer(tx, bookingId, { format, journal, today: clubTodayDateOnly, actorMemberId, notifyMember: true });
+        return { outcome: "APPROVED", freeHold, ...(reprice.repriced ? { reprice } : {}) } as const;
       }
 
       const claimed = await claimConsentTransition(
@@ -970,6 +976,11 @@ async function runConsentAfterCommitSteps(
       reprice: outcome.reprice,
       format,
     });
+  }
+
+  // The re-price's own steps finish a stay it settled; one settled with no re-price is finished here.
+  if (outcome.outcome === "APPROVED" && outcome.freeHold && !(outcome.reprice && repriceSettledStay(outcome.reprice))) {
+    await finishFreeHold(bookingId, outcome.freeHold, { format, job: "guestConsentApproval", actorMemberId });
   }
 
   if (outcome.outcome === "APPROVED") {

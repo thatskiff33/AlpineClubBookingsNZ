@@ -17,7 +17,7 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
  * not be cancelled either because it had been invoiced or paid, its member sending it in,
  * someone joining a group, or a group joiner opening their payment link (`INV-HOST-060`).
  */
-const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "free-then-edit", "free-no-room", "member-sent", "group-join", "group-join-link"] as const;
+const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "free-then-edit", "free-no-room", "free-hosts-group", "member-sent", "group-join", "group-join-link"] as const;
 export type ReviewWaitingCause = (typeof REVIEW_WAITING_CAUSES)[number];
 
 /** The cause an owed email was recorded with; an unknown one reads as the hold job's. */
@@ -42,6 +42,9 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
   if (cause === "free-no-room") {
     return "It keeps no beds while it waits. Decline it to cancel it. To book it instead, free a bed and approve it, then open the booking and save a change to it.";
   }
+  if (cause === "free-hosts-group") {
+    return "It keeps no beds while it waits. Declining it cancels it and closes its group, and where the organiser pays for the group, the joiners' bookings are cancelled too. To book it instead, free a bed and approve it.";
+  }
   if (cause === "group-join-link") {
     return "A place in a group usually keeps no beds until it is paid for, so please decide soon. Once you approve it, a new payment link is emailed to them.";
   }
@@ -59,6 +62,8 @@ const WAITING_NOTE: Record<ReviewWaitingCause, string> = {
   "free-then-edit": FREE_BUT_CHILD_ALONE,
   "free-no-room":
     "Someone left a booking that was not confirmed yet, or agreed to come on it, and it has nothing left to pay. The lodge has no room for everyone still on it. It has an invoice, a bank transfer or an earlier payment, so it was neither confirmed nor cancelled. It waits for an officer to decide.",
+  "free-hosts-group":
+    "Someone left a booking that was not confirmed yet, or agreed to come on it, and it has nothing left to pay. The lodge has no room for everyone still on it. It hosts a group that other people have joined, so it was neither confirmed nor cancelled. It waits for an officer to decide.",
   "member-sent":
     "A member sent this booking to an officer, because a child on it has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
   "group-join":
