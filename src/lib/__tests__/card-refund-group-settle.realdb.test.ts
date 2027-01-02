@@ -474,7 +474,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       expect(
         await prisma.bookingLedgerLine.count({ where: { bookingId: group.children[0]!, kind: "BANK_REFUND", unitCents: REFUND_CENTS } }),
       ).toBe(1);
-      expect((await settlementNow(group)).status).toBe("SUCCEEDED");
+      expect((await settlementNow(group)).status).toBe("PARTIALLY_REFUNDED");
       // #5267: the joiner's invoice is credited by the app, for exactly what the bank paid, keyed on the close's record.
       const notes = await noteRows(group.payments[0]!);
       expect(notes).toHaveLength(1);

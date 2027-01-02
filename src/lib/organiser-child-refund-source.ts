@@ -5,16 +5,18 @@
  * record and the "Paid another way" close all ask here, so a refund always comes out of its own payment. So do the
  * appeal cap, the cancel basis and an edit's reduction, for the payment an earlier joiner was paid by (ALP-1433).
  */
-import type { Prisma } from "@prisma/client";
+import type { PaymentStatus, Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 
 import { readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { groupSettlementOfOrganiserWhere } from "@/lib/group-organiser-paid";
+import { groupSettlementOfOrganiserWhere, ORGANISER_PAID_SETTLEMENT_STATUSES } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
 import { committedCents } from "@/lib/organiser-child-refund-committed";
+import { settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
+import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { GROUP_SETTLEMENT_INTENT_TYPE } from "@/lib/stripe-app-intent-metadata";
 import { formatCents } from "@/lib/utils";
@@ -124,13 +126,51 @@ export async function readGroupCardPaymentEvidence(
 }
 
 /** What officers' bank transfers paid of the debts out of this card payment ("Paid another way"). */
-async function bankClosedCents(db: Db, paymentIntentId: string): Promise<number> {
+async function bankClosesOf(db: Db, paymentIntentId: string) {
   const closed = await db.paymentRecoveryOperation.findMany({
     where: { paymentIntentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE, status: "SUCCEEDED" },
-    select: { id: true },
+    select: { id: true, paymentId: true },
   });
   const { bankCloses } = await readCardRefundBankCloses(db, closed.map(({ id }) => id));
-  return [...bankCloses.values()].reduce((sum, close) => sum + close.paidCents, 0);
+  const byPayment = new Map<string, number>();
+  for (const { id, paymentId } of closed) {
+    const close = bankCloses.get(id);
+    if (close) byPayment.set(paymentId, (byPayment.get(paymentId) ?? 0) + close.paidCents);
+  }
+  return byPayment;
+}
+
+async function bankClosedCents(db: Db, paymentIntentId: string): Promise<number> {
+  const closes = await bankClosesOf(db, paymentIntentId);
+  return [...closes.values()].reduce((sum, cents) => sum + cents, 0);
+}
+
+export async function settleGroupCardPaymentStatus(
+  tx: Db,
+  payment: GroupCardPayment,
+  from: readonly PaymentStatus[] = ORGANISER_PAID_SETTLEMENT_STATUSES,
+): Promise<number> {
+  const refunds = await tx.paymentRefund.groupBy({
+    by: ["paymentId"],
+    where: { stripePaymentIntentId: payment.paymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
+    _sum: { amountCents: true },
+  });
+  const byCard = new Map(refunds.map((row) => [row.paymentId, row._sum.amountCents ?? 0]));
+  const cardCents = [...byCard.values()].reduce((sum, cents) => sum + cents, 0);
+  const byBank = await bankClosesOf(tx, payment.paymentIntentId);
+  let returnedCents = cardCents;
+  if (byBank.size) {
+    const joiners = await tx.payment.findMany({ where: { id: { in: [...byBank.keys()] } }, select: { id: true, amountCents: true } });
+    for (const { id, amountCents } of joiners) {
+      const stillHeld = Math.max(0, amountCents - (byCard.get(id) ?? 0));
+      returnedCents += Math.min(byBank.get(id) ?? 0, stillHeld);
+    }
+  }
+  await tx.groupBookingSettlement.updateMany({
+    where: { id: payment.settlementId, stripePaymentIntentId: payment.paymentIntentId, status: { in: [...from] } },
+    data: { status: settlementStatusForRefunds(returnedCents, payment.capturedCents) },
+  });
+  return cardCents;
 }
 
 /**

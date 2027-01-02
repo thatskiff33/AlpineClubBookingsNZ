@@ -360,6 +360,7 @@ vi.mock("@/lib/prisma", () => {
     },
     bookingLedgerLine: { findFirst: () => Promise.resolve(null) },
     paymentRefund: {
+      groupBy: () => Promise.resolve([{ paymentId: "pay-1", _sum: { amountCents: 4_500 } }]),
       aggregate: () => Promise.resolve({ _sum: { amountCents: 4_500 } }),
       create: () => {
         state.paymentRefundCreates += 1;
@@ -611,7 +612,7 @@ describe("ALP-1424: paid another way after the group was paid again", () => {
   it("closes a refund out of the earlier payment, on its receipt alone", async () => {
     await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "bank", amountCents: 4_500 });
     expect(state.bankCloses).toEqual([expect.objectContaining({ groupSettlementId: "settle1", amountCents: 4_500 })]);
-    expect(state.settlementUpdates).toEqual([]);
+    expect(state.settlementUpdates).toEqual([expect.objectContaining({ where: expect.objectContaining({ id: "settle1", stripePaymentIntentId: "pi_1" }) })]);
     expect(state.intentReads).toEqual([]);
   });
 

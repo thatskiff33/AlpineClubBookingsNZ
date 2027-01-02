@@ -65,6 +65,7 @@ import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import {
   findGroupCardPaymentOfChild,
   readGroupCardPaymentEvidence,
+  settleGroupCardPaymentStatus,
   type GroupCardPaymentEvidence,
 } from "@/lib/organiser-child-refund-source";
 import {
@@ -486,6 +487,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     clubZone: close.clubZone,
     closedAt: close.closedAt,
   });
+  await settleGroupCardPaymentStatus(tx, settlement);
   await postPaidAnotherWayLine(tx, {
     bookingId: booking.id,
     lodgeId: child.lodgeId,

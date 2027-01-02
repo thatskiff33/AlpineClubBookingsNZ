@@ -1,0 +1,1 @@
+- **Group organisers can pay again after a mix of card and bank refunds (ALP-1454).** Once every joiner's share has gone back, the organiser can pay for new joiners instead of being told the group is already settled. A second refund for the same joiner cannot count towards someone else's share.

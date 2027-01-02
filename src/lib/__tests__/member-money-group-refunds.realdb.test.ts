@@ -501,17 +501,29 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
      * ALP-1424: Stripe fails a refund out of the group's first card payment after the group has been paid again. Each
      * step is the app's: the second payment, the webhook's recorder, the recovery runner and the officer's close.
      */
-    describe("a refund out of the first card payment that Stripe fails after the second payment", () => {
+    describe("refunds out of the first card payment before and after paying again", () => {
       const FIRST_CENTS = 2 * GROUP_CHILD_CENTS;
       const BEFORE_LEDGER = "2026-05-20T00:00:00.000Z";
       interface PaidAgain { group: GroupHistory; joiner: string; asked: [string, number][]; decline(declined: boolean): void; fail(joiner: string): Promise<string>; unchanged(): Promise<void> }
+
+      async function failRefund(group: GroupHistory, child: string, made: Stripe.Refund[] = []) {
+        const debt = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: child } });
+        expect(debt).toMatchObject({ status: "SUCCEEDED", paymentIntentId: group.pi, amountCents: GROUP_CHILD_CENTS });
+        const row = await db.paymentRefund.findFirstOrThrow({ where: { payment: { bookingId: child }, status: "succeeded" } });
+        const failed = { id: row.stripeRefundId, amount: row.amountCents, currency: "nzd", status: "failed", created: Math.floor(Date.now() / 1000), payment_intent: group.pi, metadata: { organiserChildRefundKey: debt.idempotencyKey } } as unknown as Stripe.Refund;
+        made.push(failed);
+        const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
+        expect(await recordRefusedCardRefund(failed)).toBe("recorded");
+        expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt.id } })).toMatchObject({ status: "PENDING", paymentIntentId: group.pi });
+        return debt.id;
+      }
 
       /** The group paid again for one new joiner, and Stripe as it then stands. The joiner is cancelled when the case ends. */
       async function paidAgain(by: "card" | "bank", key: string, run: (steps: PaidAgain) => Promise<void>, beforeLedger?: string, cutFirst = false) {
         const code = `M6B${key.toUpperCase()}`;
         const group = await refundedCardGroup(key, code, beforeLedger, cutFirst);
         const joiner = await join(code, JOINER);
-        const settlement = () => db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement }, select: { source: true, status: true, amountCents: true, stripePaymentIntentId: true, xeroInvoiceId: true } });
+        const settlement = () => db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement }, select: { source: true, status: true, amountCents: true, stripePaymentIntentId: true, xeroInvoiceId: true, updatedAt: true } });
         const joinerPaid = () => db.payment.findUniqueOrThrow({ where: { bookingId: joiner }, select: { status: true, amountCents: true, refundedAmountCents: true } });
         const made: Stripe.Refund[] = [];
         const asked: [string, number][] = [];
@@ -531,17 +543,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
           await run({
             group, joiner, asked,
             decline: (value) => { declined = value; },
-            async fail(child) {
-              const debt = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: child } });
-              expect(debt).toMatchObject({ status: "SUCCEEDED", paymentIntentId: group.pi, amountCents: GROUP_CHILD_CENTS });
-              const row = await db.paymentRefund.findFirstOrThrow({ where: { payment: { bookingId: child }, status: "succeeded" } });
-              const failed = { id: row.stripeRefundId, amount: row.amountCents, currency: "nzd", status: "failed", created: Math.floor(Date.now() / 1000), payment_intent: group.pi, metadata: { organiserChildRefundKey: debt.idempotencyKey } } as unknown as Stripe.Refund;
-              made.push(failed);
-              const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
-              expect(await recordRefusedCardRefund(failed)).toBe("recorded");
-              expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt.id } })).toMatchObject({ status: "PENDING", paymentIntentId: group.pi });
-              return debt.id;
-            },
+            fail: (child) => failRefund(group, child, made),
             // The second payment: its status, its cents and its joiner, as they were before the first one's refund failed.
             async unchanged() {
               expect(await settlement()).toEqual(before);
@@ -599,6 +601,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       it.each(["card", "bank"] as const)("is sent again out of the first payment, when the second is by %s", async (by) => {
         await paidAgain(by, `again${by}`, async ({ group, asked, fail, unchanged }) => {
           const [child] = group.children as [string];
+          vi.setSystemTime(new Date(Date.now() + 60_000));
           const debt = await fail(child);
           expect(await refundedOn(child)).toBe(0);
           await unchanged();
@@ -724,6 +727,162 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       });
 
       /** ALP-1433: the earlier payment also sizes that joiner's refund appeal, by every door that reads the figure. */
+      const settlementOf = (group: GroupHistory) => db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement },
+        select: { status: true, amountCents: true, stripePaymentIntentId: true, source: true } });
+      const press = async (code: string) => (await import("@/lib/group-settlement")).createGroupSettlementIntent(code, names.memberId);
+      const capture = async (id: string) => (await import("@/lib/group-settlement")).applyGroupSettlementSucceeded({
+        id, amount: GROUP_CHILD_CENTS, latest_charge: { refunded: false } as Stripe.Charge,
+      }, CLUB_FORMAT_TEST);
+
+      async function awaitingBank(key: string, joinBefore: boolean, bankFirst = false) {
+        resetStripeRaceHooks();
+        const code = `MIX${key.toUpperCase()}`;
+        const group = groupHistory(PREFIX, key, "STRIPE", 2);
+        const [child, other] = group.children as [string, string];
+        if (bankFirst) {
+          vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+          await createGroupHistory(db, names, group, code);
+          await settleGroupHistory(group);
+        } else {
+          await refundedCardGroup(key, code);
+        }
+        const joiner = joinBefore ? await join(code, JOINER) : null;
+        stripeRaceHooks.listRefunds = async () => [];
+        stripeRaceHooks.refund = async () => { throw new Error("card_declined"); };
+        if (bankFirst) await cancelJoiner(child);
+        const id = bankFirst ? (await debts(group))[0]!.id : await failRefund(group, child);
+        const debt = await runRecovery(id);
+        expect(debt).toMatchObject({ status: "FAILED", amountCents: GROUP_CHILD_CENTS, attempts: 5 });
+        expect(await settlementOf(group)).toMatchObject({ status: bankFirst ? "SUCCEEDED" : "PARTIALLY_REFUNDED", amountCents: FIRST_CENTS });
+        const second = `${group.pi}_second`;
+        const stripe = groupHistoryStripe();
+        stripeRaceHooks.refund = async (input) => stripe.processRefund({ ...input, idempotencyKey: `retry_${input.idempotencyKey}` });
+        stripeRaceHooks.customer = async () => ({ id: "cus_m6b" });
+        stripeRaceHooks.create = async (input) => ({ id: second, client_secret: `${second}_secret`, amount: input.amountCents, status: "requires_payment_method" });
+        return { code, group, child, other, joiner, debt, second };
+      }
+
+      async function cannotUndo(child: string) {
+        const { reopenManualRefundTask, REOPEN_ONLY_DISMISSED_MESSAGE } = await import("@/lib/manual-refund-task-reopen");
+        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: child, status: "COMPLETED" } });
+        await expect(reopenManualRefundTask({ taskId: task.id, actingMemberId: names.officerId, note: "Undo the transfer" })).rejects.toThrow(REOPEN_ONLY_DISMISSED_MESSAGE);
+        expect(await bankPaidOn(child)).toEqual([GROUP_CHILD_CENTS]);
+      }
+
+      it("a bank return alone leaves the other joiner paid until their card refund, then Internet Banking takes just $45", async () => {
+        const { code, group, debt, other } = await awaitingBank("bankfirst", false, true);
+        await closeByBank(debt.id);
+        expect(await settlementOf(group)).toMatchObject({ status: "PARTIALLY_REFUNDED", amountCents: FIRST_CENTS });
+        expect(await press(code)).toMatchObject({ outcome: "already_settled" });
+        vi.setSystemTime(new Date("2026-07-02T00:00:00.000Z"));
+        await cancelJoiner(other);
+        expect(await settlementOf(group)).toMatchObject({ status: "REFUNDED" });
+        const joiner = await join(code, JOINER);
+        await withBankTransfer(async (bank) => {
+          const invoice = await bank.invoice(group, code, GROUP_CHILD_CENTS);
+          expect(await bank.reported(invoice, GROUP_CHILD_CENTS)).toMatchObject({ settledGroupSettlements: 1 });
+          expect(await settlementOf(group)).toMatchObject({ source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: GROUP_CHILD_CENTS });
+          await handBack(joiner);
+        });
+      });
+
+      it.each([true, false])("a late card success after the bank close stays visible, other joiner refunded: %s", async (returned) => {
+        const { code, group, debt, child } = await awaitingBank(`late${returned}`, false, !returned);
+        const { processOrganiserChildRefundOperation } = await import("@/lib/organiser-child-refund-executor");
+        const stripe = groupHistoryStripe();
+        const refundId = await processOrganiserChildRefundOperation(debt, CLUB_FORMAT_TEST, {
+          ...stripe,
+          async processRefund(input) {
+            await closeByBank(debt.id);
+            return stripe.processRefund({ ...input, idempotencyKey: `late_${input.idempotencyKey}` });
+          },
+        });
+        expect(await bankPaidOn(child)).toEqual([GROUP_CHILD_CENTS]);
+        expect(await stripeCash(group)).toBe(returned ? 0 : GROUP_CHILD_CENTS);
+        const history = await db.bookingEvent.findMany({
+          where: { bookingId: child, type: "REFUNDED" }, select: { amountCents: true, reason: true },
+        });
+        expect(history).toEqual(expect.arrayContaining([
+          { amountCents: GROUP_CHILD_CENTS, reason: expect.stringContaining("by bank transfer") },
+          { amountCents: GROUP_CHILD_CENTS, reason: expect.stringContaining("organiser's card") },
+        ]));
+        expect(await refundCensus(child)).toEqual([{ bookingId: child, identity: refundId, kind: "UNAPPLIED_CARD_REFUND", cents: GROUP_CHILD_CENTS }]);
+        expect(await settlementOf(group)).toMatchObject({ status: returned ? "REFUNDED" : "PARTIALLY_REFUNDED", amountCents: FIRST_CENTS });
+        if (!returned) expect(await press(code)).toMatchObject({ outcome: "already_settled" });
+      });
+
+      it.each(["before", "during", "after"])("the other card refund fails %s attaching the replacement", async (when) => {
+        const { code, group, debt, other, second } = await awaitingBank(`fail${when}`, false);
+        await closeByBank(debt.id);
+        expect(await settlementOf(group)).toMatchObject({ status: "REFUNDED" });
+        const joiner = await join(code, JOINER);
+        if (when === "after") {
+          expect(await press(code)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
+          const retry = await failRefund(group, other);
+          expect(await settlementOf(group)).toMatchObject({ stripePaymentIntentId: second, status: "PENDING", amountCents: GROUP_CHILD_CENTS });
+          expect(await runRecovery(retry)).toMatchObject({ status: "SUCCEEDED", paymentIntentId: group.pi });
+          expect(await settlementOf(group)).toMatchObject({ stripePaymentIntentId: second, status: "PENDING", amountCents: GROUP_CHILD_CENTS });
+        } else {
+          let retry: string | undefined;
+          const create = stripeRaceHooks.create!;
+          const cancelled = vi.spyOn(await import("@/lib/stripe"), "cancelPaymentIntentIfCancellable").mockResolvedValue(null);
+          if (when === "before") retry = await failRefund(group, other);
+          else stripeRaceHooks.create = async (input) => {
+            const intent = await create(input);
+            retry = await failRefund(group, other);
+            return intent;
+          };
+          try {
+            expect(await press(code)).toMatchObject({ outcome: "already_settled" });
+            expect(cancelled.mock.calls).toEqual(when === "during" ? [[second]] : []);
+          } finally {
+            cancelled.mockRestore();
+          }
+          expect(await settlementOf(group)).toMatchObject({ stripePaymentIntentId: group.pi, status: "PARTIALLY_REFUNDED" });
+          stripeRaceHooks.create = create;
+          expect(await runRecovery(retry!)).toMatchObject({ status: "SUCCEEDED" });
+          expect(await settlementOf(group)).toMatchObject({ status: "REFUNDED" });
+          expect(await press(code)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
+        }
+        expect(await capture(second)).toMatchObject({ outcome: "settled", settledBookingIds: [joiner] });
+        await cancelJoiner(joiner);
+      });
+
+      it.each(["before", "after"])("two presses %s the bank close commits can start only one payment", async (order) => {
+        const { group, code, debt, joiner, second } = await awaitingBank(`race${order}`, true);
+        const keys = new Set<string>();
+        const create = stripeRaceHooks.create!;
+        stripeRaceHooks.create = async (input) => {
+          keys.add(input.idempotencyKey!);
+          return create(input);
+        };
+        stripeRaceHooks.get = async (id) => ({ id, amount: GROUP_CHILD_CENTS, client_secret: `${id}_secret`, status: "requires_payment_method" });
+        const twice = () => Promise.all([press(code), press(code)]);
+        const recount = await import("@/lib/xero-inbound/shared-note-recount");
+        const original = recount.recountAfterCardReturn;
+        const followUp = vi.spyOn(recount, "recountAfterCardReturn");
+        let results: Awaited<ReturnType<typeof twice>> | undefined;
+        if (order === "before") stripeRaceHooks.listRefunds = async () => { results = await twice(); return []; };
+        else followUp.mockImplementationOnce(async (...args) => { results = await twice(); return original(...args); });
+        try {
+          expect(await closeByBank(debt.id)).toMatchObject({ outcome: "bank" });
+        } finally {
+          followUp.mockRestore();
+          stripeRaceHooks.listRefunds = null;
+        }
+        if (order === "before") {
+          expect(results?.map((result) => result.outcome)).toEqual(["already_settled", "already_settled"]);
+          expect(keys.size).toBe(0);
+          results = await twice();
+        }
+        expect(results).toMatchObject([0, 1].map(() => ({ outcome: "ready", amountCents: GROUP_CHILD_CENTS, paymentIntentId: second })));
+        expect(keys.size).toBe(1);
+        expect(await capture(second)).toMatchObject({ outcome: "settled", settledBookingIds: [joiner] });
+        expect(await settlementOf(group)).toMatchObject({ status: "SUCCEEDED", amountCents: GROUP_CHILD_CENTS, stripePaymentIntentId: second });
+        expect(await receiptsOf(group)).toHaveLength(2);
+        await cancelJoiner(joiner!);
+      });
+
       describe("a refund appeal once the group has been paid again", () => {
         beforeAll(async () => {
           await db.member.update({ where: { id: names.memberId }, data: { canLogin: true } });
@@ -772,8 +931,8 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
         const debtsOf = (bookingId: string) => db.paymentRecoveryOperation.count({ where: { bookingId } });
 
         /** All four say nothing is left for a joiner whose whole share is owed out of the first payment, and nothing is written. */
-        async function expectNothingLeft(child: string) {
-          expect(await askByForm(child, 1)).toMatchObject({ status: 400, body: { error: expect.stringContaining("has nothing left to refund for it") } });
+        async function expectNothingLeft(child: string, reason = "has nothing left to refund for it") {
+          expect(await askByForm(child, 1)).toMatchObject({ status: 400, body: { error: expect.stringContaining(reason) } });
           // One the form took while it read the second payment's room, before ALP-1433.
           const { memberId } = await db.booking.findUniqueOrThrow({ where: { id: child }, select: { memberId: true } });
           const request = await db.refundRequest.create({ data: { bookingId: child, memberId: memberId!, reason: "Synthetic appeal", requestedAmountCents: GROUP_CHILD_CENTS } });
@@ -783,6 +942,30 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
           expect(await db.refundRequest.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({ status: "PENDING" });
           expect(await debtsOf(child)).toBe(written);
         }
+
+        it("$45 by card and $45 by bank free the group, not another cent for the earlier joiner", async () => {
+          const { code, group, child, other, debt, second } = await awaitingBank("mixed", false);
+          expect(await press(code)).toMatchObject({ outcome: "already_settled" });
+          expect(await closeByBank(debt.id)).toMatchObject({ outcome: "bank", amountCents: GROUP_CHILD_CENTS });
+          await cannotUndo(child);
+          expect(await refundsOf(other)).toEqual([{ stripePaymentIntentId: group.pi, amountCents: GROUP_CHILD_CENTS, status: "succeeded" }]);
+          expect(await settlementOf(group)).toMatchObject({ status: "REFUNDED", amountCents: FIRST_CENTS });
+          const joiner = await join(code, JOINER);
+          expect(await press(code)).toMatchObject({ outcome: "ready", amountCents: GROUP_CHILD_CENTS });
+          expect(await capture(second)).toMatchObject({ outcome: "settled", settledBookingIds: [joiner] });
+          await cannotUndo(child);
+          const { findEarlierCardPaymentOfChild } = await import("@/lib/organiser-child-refund-source");
+          const booking = await db.booking.findUniqueOrThrow({ where: { id: child }, include: { payment: true } });
+          expect(await findEarlierCardPaymentOfChild(db, booking, booking.payment!.id)).toMatchObject({ payment: { capturedCents: FIRST_CENTS, paymentIntentId: group.pi } });
+          const before = await debts(group);
+          await expectNothingLeft(child, "already received a full refund");
+          await expect(refundByEdit(child, `${child}-again`, 1)).rejects.toThrow("no longer holds enough to refund this reduction");
+          expect(await debts(group)).toEqual(before);
+          expect(await refundsOf(child)).toEqual([{ stripePaymentIntentId: group.pi, amountCents: GROUP_CHILD_CENTS, status: "failed" }]);
+          expect(await refundsOf(joiner)).toEqual([]);
+          expect(await settlementOf(group)).toMatchObject({ stripePaymentIntentId: second, amountCents: GROUP_CHILD_CENTS, status: "SUCCEEDED" });
+          await cancelJoiner(joiner);
+        });
 
         it.each([["card", undefined], ["bank", undefined], ["card", BEFORE_LEDGER]] as const)("MUTATION: is $0.00 by every door for a joiner still owed it all from the first payment, when the second is by %s (the first paid %s)", async (by, beforeLedger) => {
           await paidAgain(by, `appeal${by}${beforeLedger ? "old" : ""}`, async ({ group, asked, fail, unchanged }) => {
