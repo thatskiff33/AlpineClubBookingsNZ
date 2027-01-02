@@ -4841,6 +4841,33 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(vi.mocked(sendBookingModifiedEmail)).toHaveBeenCalledTimes(1);
   });
 
+  it("emails the member and records no choice when an admin sends notifyMember: true (#1769b)", async () => {
+    mockAuth.mockResolvedValue(FULL_ADMIN_SESSION);
+
+    const response = await runZeroNetDateChange({ notifyMember: true });
+    expect(response.status).toBe(200);
+
+    const { sendBookingModifiedEmail } = await import("@/lib/email");
+    expect(vi.mocked(sendBookingModifiedEmail)).toHaveBeenCalledTimes(1);
+    const { logAudit } = await import("@/lib/audit");
+    const audited = vi.mocked(logAudit).mock.calls.find(([entry]) => entry.action === "booking.modify.batch");
+    expect(audited?.[0].metadata).not.toHaveProperty("notifyMember");
+  });
+
+  it("rejects a notifyMember that is not a boolean with 400 before any work (#1769b)", async () => {
+    mockAuth.mockResolvedValue(FULL_ADMIN_SESSION);
+    mockTransaction.mockClear();
+
+    const response = await runZeroNetDateChange({ notifyMember: "false" });
+    expect(response.status).toBe(400);
+    expect(mockTransaction).not.toHaveBeenCalled();
+
+    const { sendBookingModifiedEmail } = await import("@/lib/email");
+    expect(vi.mocked(sendBookingModifiedEmail)).not.toHaveBeenCalled();
+    const { logAudit } = await import("@/lib/audit");
+    expect(vi.mocked(logAudit)).not.toHaveBeenCalled();
+  });
+
   it("always emails a member self-edit by default (#1696)", async () => {
     // Default session (a plain member owner) resolves to the USER actor, whose
     // edits always notify.

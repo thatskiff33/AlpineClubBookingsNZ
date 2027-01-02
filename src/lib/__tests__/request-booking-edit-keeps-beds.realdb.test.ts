@@ -28,6 +28,7 @@ import { reviewCardKey } from "./support/review-card-key";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { previewAndAddGuests } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { raceSession } from "./support/race-session-double";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -84,7 +85,6 @@ let tokens: typeof import("@/lib/action-tokens");
 let clubTime: typeof import("@/lib/club-time");
 let reviewRoute: (typeof import("@/app/api/admin/bookings/[id]/review/route"))["PATCH"];
 let confirmRoute: (typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"))["POST"];
-let guestAddRoute: (typeof import("@/app/api/bookings/[id]/guests/route"))["POST"];
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 async function clean(): Promise<void> {
@@ -209,7 +209,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     clubTime = await import("@/lib/club-time");
     ({ PATCH: reviewRoute } = await import("@/app/api/admin/bookings/[id]/review/route"));
     ({ POST: confirmRoute } = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"));
-    ({ POST: guestAddRoute } = await import("@/app/api/bookings/[id]/guests/route"));
+    await import("@/app/api/bookings/[id]/modify/route");
     await clean();
     await prisma.member.upsert({ where: { id: OFFICER }, create: {
       id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Request", lastName: "Officer",
@@ -342,10 +342,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       return booking;
     }
     const addGuest = (booking: Editable) =>
-      guestAddRoute(
-        post("POST", { guests: [{ firstName: "Ann", lastName: "Two", ageTier: "ADULT", isMember: false }], notifyMember: false }),
-        { params: Promise.resolve({ id: booking.id }) },
-      );
+      previewAndAddGuests(booking.id, [{ firstName: "Ann", lastName: "Two", ageTier: "ADULT", isMember: false }], { notifyMember: false });
     const officerMove = ([checkIn, checkOut]: Stay): BatchModifyInput => ({ checkIn, checkOut, adminOverride: true, pricingMode: "recalculate" });
 
     it.each([
@@ -375,7 +372,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       expect(letIn.capacityOverriddenAt).not.toEqual(marker.capacityOverriddenAt);
     });
 
-    // ALP-1384: the guest-add door checks the beds as the batch edit does.
+    // ALP-1384: a guest added in Edit Booking, through the route itself.
     it("loses the approval when a guest is added and the party fits, so it cannot pay once its beds have gone", async () => {
       const booking = await stamped();
       const added = await addGuest(booking);
