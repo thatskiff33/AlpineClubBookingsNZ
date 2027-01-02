@@ -301,11 +301,13 @@ export async function resolvePrecheckRefusal(operation: {
 /**
  * #3635 (`INV-INT-025`): the plain mark, status-guarded - the mirror of the
  * retry claims' `manuallyResolvedAt: null` guard, so a retry that claimed the
- * row after the route's read wins. True when this call wrote it.
+ * row after the route's read wins. True when this call wrote it. `asRead`, the
+ * row's `updatedAt`, makes any other change since the read win too: an invoice
+ * another officer has just named on the row (ALP-1295).
  */
-export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string }, db: OperationReader = prisma): Promise<boolean> {
+export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string; asRead?: Date }, db: OperationReader = prisma): Promise<boolean> {
   const claimed = await db.xeroSyncOperation.updateMany({
-    where: { id: input.id, status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null },
+    where: { id: input.id, status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, ...(input.asRead ? { updatedAt: input.asRead } : {}) },
     data: { manuallyResolvedAt: input.resolvedAt, manuallyResolvedReason: input.reason, manuallyResolvedById: input.resolvedById },
   });
   return claimed.count === 1;

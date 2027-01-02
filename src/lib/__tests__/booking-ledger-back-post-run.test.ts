@@ -31,7 +31,7 @@ describe("an acknowledgement for a booking that is not there", () => {
   const client = (ids: readonly string[]) =>
     ({
       booking: { findMany: async ({ where }: { where: { id?: { gt: string } } }) => ids.filter((id) => !where.id || id > where.id.gt).map((id) => ({ id })) },
-      $transaction: (run: (tx: unknown) => unknown) => run({ $executeRaw: async () => 1, booking: { findUnique: async () => null } }),
+      $transaction: (run: (tx: unknown) => unknown) => run({ $executeRaw: async () => 1, booking: { findMany: async () => [] } }),
     }) as unknown as PrismaClient;
   const run = (options: { limit?: number; bookingIds?: string[] } = {}) =>
     runBookingLedgerBackPost({ client: client(["b-1", "b-2"]), apply: false, acknowledgements: [signed("missing")], ...options });

@@ -20,7 +20,7 @@ import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
-import { captureKey, creditKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
+import { captureKey, creditKey, groupSettlementShareKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { reviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { settlementChainWalker } from "@/lib/booking-ledger-settlement-posting";
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
@@ -34,9 +34,10 @@ import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-ru
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { isAppealHandBackTask, isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
+import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
-import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey } from "@/lib/payment-recovery-keys";
+import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
 import {
   LEGACY_BACKFILL_REASONS,
   isCapturedTransactionStatus,
@@ -255,12 +256,13 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
 /**
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
- * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`).
+ * with no live `refund:<id>` chain — the same sources, on the same rule, the settlement sync
+ * posts from (`planSettlementLines`). A group joiner's share row is posted by the settlement's share line.
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
-  const captures = capturedTransactions(row).filter((txn) => walk(captureKey(txn.id)).live === null);
+  const shareKey = row.groupSettlement ? groupSettlementShareKey(row.groupSettlement.id, row.booking.id) : null;
+  const captures = capturedTransactions(row).filter((txn) => walk(txn.reason === ORGANISER_SHARE_RECEIPT_REASON && shareKey ? shareKey : captureKey(txn.id)).live === null);
   const refunds = row.refunds.filter(
     (refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0 && walk(refundKey(refund.id)).live === null,
   );
@@ -599,10 +601,10 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     )
     // #4117: less the slices its plan marks made - those are on the ledger already.
     .reduce((sum, operation) => sum + cardRefundOperationUnmadeCents(operation), 0);
-  // V5: the card refund plan - a member cancel's row, or a capacity race's per intent (#4147) - paid less than the
+  // V5: the card refund plan - a member cancel's row, a group joiner's (#4521), or a capacity race's per intent (#4147) - paid less than the
   // refund due: the snapshot's, or all a capacity race did not retain that the ledger captured (its settled is the plan's, #4125).
   const plannedCents = row.recoveryOperations
-    .filter((operation) => isBookingCancelCardRefundRecoveryKey(row.booking.id, operation.idempotencyKey))
+    .filter(({ idempotencyKey }) => isBookingCancelCardRefundRecoveryKey(row.booking.id, idempotencyKey) || organiserChildRefundOwedBy(idempotencyKey)?.door === "cancellation")
     .reduce((sum, operation) => sum + operation.amountCents, 0);
   const card = row.cancellation?.refundMethod === "card" ? row.cancellation : null;
   const race = card?.capacityRace;

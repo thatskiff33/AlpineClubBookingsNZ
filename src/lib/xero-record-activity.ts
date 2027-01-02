@@ -19,6 +19,7 @@ import { resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { buildLocalAdminUrl, type XeroLocalModel } from "@/lib/xero-record-links";
 import { canReplayXeroInboundEvent, isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
+import { createMayBeInXero } from "@/lib/xero-unanswered-write";
 import { inboundEventCategoriesForXeroObjectType } from "@/lib/xero-webhook-categories";
 import type {
   XeroRecordActivityData,
@@ -752,6 +753,7 @@ export async function getXeroRecordActivity(
       reason: retryMeta.reason,
       ...heldCardNoteFields(heldCardNotes.get(operation.id)),
       staleRunning: isStaleRunningXeroOperation(operation),
+      mayBeInXero: createMayBeInXero(operation),
       manuallyResolvedAt: toIsoString(operation.manuallyResolvedAt),
     };
   });

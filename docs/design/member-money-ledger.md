@@ -1117,11 +1117,11 @@ as an automatic downgrade and lose intervening events.
 
 ### The trial run of old bookings (#4521)
 
-M9 part 2a delivered step B's dry run for ordinary bookings:
+M9 part 2 delivered step B's dry run for bookings (2a) and paid groups (2b):
 `pnpm run member-money:back-post`, in
 [`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
-It always rolls back. Groups, account credit, subscriptions and the run that
-saves are later parts.
+It always rolls back. Account credit, subscriptions and the run that saves are
+later parts.
 
 Each booking is one transaction, in this order:
 
@@ -1161,6 +1161,38 @@ Two limits. An edit whose price is already inside the confirmation's nights has
 only its fee left to post, so a booking back-posted before its edit shows the
 later price from the first day. The app did not keep whether an old hand-back
 was cash, so it posts from the bank and the list says so.
+
+#### A paid group
+
+One settlement and every joiner its organiser ever paid for are one
+transaction, because one receipt (R15) pays for all of them. Each joiner takes
+the steps above. What is the group's own:
+
+- **Which payment paid for a joiner** is one rule (`INV-PAY-195`). Only a card
+  payment can be followed by another, so an earlier payment's joiners all have a
+  refund debt naming it.
+- **The receipt** of the payment the settlement is on now posts through the live
+  door, dated by Stripe's stored record of the charge, or `paidAt` where there is
+  none, and no share is collected until the refunds are in. An
+  earlier payment has no door that could post it. Its receipt must be in the
+  journal already, told by its own cash leg and never by its key. Otherwise the
+  group is left out (`GROUP_PAID_AGAIN`).
+- **A card payment made too late for anyone** is given back whole and leaves the
+  settlement `REFUNDED` with no joiner, or only ones whose place is free. It has no receipt to post, and the group
+  is judged on its earlier payment, or has nothing to post.
+- **A card refund** names no debt: the app kept its row with no key. A joiner's
+  closed debts and recorded refunds on one card payment are paired only where
+  they pair one to one with no two amounts equal. $15.00 twice is
+  `GROUP_REFUND_NOT_RECORDED`, and so is an old combined refund (before #3653).
+- **A bank share** is paid back by the organiser's one hand-back. Its stored
+  shares must match the old ledger's refund lines to the cent. It counts as paid
+  only once an officer completed it, though the old ledger has it as refunded
+  from the cancel.
+- **The judgement** takes each joiner's share of the receipt off before comparing
+  cash, because that cash leg names no booking, then reads the group census.
+
+One joiner who cannot be proved leaves the whole group out, named, with their own
+reason. Half of one payment is never posted.
 
 ## 9. Bug-scenario acceptance matrix
 

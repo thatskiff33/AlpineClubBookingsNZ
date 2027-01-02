@@ -41,8 +41,8 @@ export { journalOnDay, postBookingReceipts, type BookingReceiptDecision } from "
 // #4521 (M9): what the journal holds of one booking, its deferred checks run early, for the whole-history trial.
 export { eventPosted } from "./internal/booking-journal-read";
 export { journalEventStands, readBookingCredit, readBookingJournalPosition, readChargeCutSinceCollectedCents, readBookingUnpostedCredit, readBridgedLineIds, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
-export { postGroupSettlementReceipt } from "./internal/group-receipt";
-export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
+export { collectGroupReceipt, postGroupSettlementReceipt } from "./internal/group-receipt";
+export { postOrganiserExtraReceiptHistory, postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 
 // #4516 (M4c): card refunds. R05 at the doors, the sender's reservation step, R12/R13 in the one cash writer,
 // a "Paid another way" close's R14, and which debt a recovery row pays.

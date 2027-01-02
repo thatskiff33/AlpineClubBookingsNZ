@@ -184,7 +184,7 @@ function row(handBacks: BookingHandBackJournal | null, overrides: Partial<Bookin
 }
 type Operation = BookingLedgerCensusRow["recoveryOperations"][number];
 const cardRefund = (key: string, overrides: Partial<Operation> = {}): Operation => ({
-  type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: null, amountCents: 4_000, idempotencyKey: key,
+  id: key, createdAt: new Date("2026-05-01T00:00:00.000Z"), type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: null, amountCents: 4_000, idempotencyKey: key,
   paymentId: `${B}-payment`, paymentIntentId: "pi_card", ...overrides,
 });
 

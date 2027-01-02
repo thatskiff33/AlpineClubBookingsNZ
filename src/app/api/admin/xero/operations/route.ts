@@ -11,6 +11,7 @@ import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
+import { createMayBeInXero } from "@/lib/xero-unanswered-write";
 import { findMemberCreditNotesOnRecord } from "@/lib/xero-resolve-member-credit-note";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
 import { readResolveReversalPrompts } from "@/lib/xero-resolve-reversal-invoice";
@@ -202,6 +203,7 @@ export async function GET(request: NextRequest) {
         // panel and the resolve route agree.
         ...resolveCreditNotePrompt(operation, superseded.has(operation.id), creditNotesOnRecord.has(operation.id)),
         ...resolveInvoicePrompt(operation),
+        mayBeInXero: createMayBeInXero(operation),
         ...reversalPrompt(operation.id),
       })),
       total,
