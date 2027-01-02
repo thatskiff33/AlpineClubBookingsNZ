@@ -6,6 +6,7 @@
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { APPLIED_CREDIT_ALLOCATION_ROLES } from "@/lib/xero-applied-credit-link-roles";
+import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { getJsonRecord } from "./amounts";
 import { findActiveXeroObjectLinks } from "./object-links";
 import type { AccountCreditAllocationTarget } from "./types";
@@ -19,6 +20,7 @@ export interface NotePaymentTarget {
   invoiceId: string;
   /** The payment's other invoices the note is or was on, their cents counted in `amountCents`. */
   otherInvoices: AccountCreditAllocationTarget[];
+  removalLinks: { id: string; updatedAt: Date }[];
   amountCents: number;
 }
 
@@ -26,29 +28,33 @@ async function includeDeletedAppliedCreditAllocationTargets(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
   askedAt: Date | undefined,
-): Promise<AccountCreditAllocationTarget[]> {
+) {
   const activeHistoricalLinks = await prisma.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
       role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       active: true,
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
-      // An allocation the app recorded after it asked Xero is not in the answer because it is newer, not because it was
-      // removed. `updatedAt`, not `createdAt`: the same cents allocated again bring the ended link back under its old id.
-      ...(askedAt === undefined ? {} : { updatedAt: { lt: askedAt } }),
     },
-    select: { metadata: true },
+    select: { id: true, updatedAt: true, metadata: true },
   });
   const targetsByInvoiceId = new Map(
     allocationTargets.map((target) => [target.invoiceId, target]),
   );
 
+  const removals = new Map<string, NotePaymentTarget["removalLinks"]>();
   for (const link of activeHistoricalLinks) {
     const metadata = getJsonRecord(link.metadata);
     const invoiceId = typeof metadata?.invoiceId === "string"
       ? metadata.invoiceId
       : null;
-    if (invoiceId && !targetsByInvoiceId.has(invoiceId)) {
+    if (invoiceId && !targetsByInvoiceId.get(invoiceId)?.amountCents) {
+      if (askedAt && link.updatedAt >= askedAt) {
+        throw new XeroAppliedCreditOperationBusyError(`Credit note ${creditNoteId} changed while Xero was being asked about invoice ${invoiceId}. Retry the sync.`);
+      }
+      const links = removals.get(invoiceId) ?? [];
+      links.push({ id: link.id, updatedAt: link.updatedAt });
+      removals.set(invoiceId, links);
       // Xero omits zero-valued allocations entirely. An active local link proves
       // this note was previously allocated to the invoice, so absence from the
       // provider response is an observed target of zero, not "no information".
@@ -56,7 +62,7 @@ async function includeDeletedAppliedCreditAllocationTargets(
     }
   }
 
-  return [...targetsByInvoiceId.values()];
+  return { invoices: targetsByInvoiceId.values(), removals };
 }
 
 /** The one local payment an invoice belongs to, or how many it could be. */
@@ -89,7 +95,8 @@ export async function noteTargetsByPayment(
 ): Promise<{ targets: NotePaymentTarget[]; skippedAllocations: number }> {
   const byPayment = new Map<string, { payment: NotePaymentTarget["payment"]; invoices: AccountCreditAllocationTarget[] }>();
   let skippedAllocations = 0;
-  for (const target of await includeDeletedAppliedCreditAllocationTargets(creditNoteId, allocationTargets, askedAt)) {
+  const reading = await includeDeletedAppliedCreditAllocationTargets(creditNoteId, allocationTargets, askedAt);
+  for (const target of reading.invoices) {
     const { payment, matchedPayments } = await paymentOfInvoice(target.invoiceId);
     if (payment === undefined) {
       skippedAllocations += 1;
@@ -110,6 +117,7 @@ export async function noteTargetsByPayment(
     return [{
       payment,
       invoiceId: own.invoiceId,
+      removalLinks: invoices.flatMap(({ invoiceId }) => reading.removals.get(invoiceId) ?? []),
       otherInvoices: invoices.filter((invoice) => invoice !== own),
       amountCents: invoices.reduce((sum, invoice) => sum + invoice.amountCents, 0),
     }];

@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
   // #3792: the durable record of a refused change.
   const createAuditLog = vi.fn();
   const tx = {
+    xeroObjectLink: { findMany: vi.fn(), count: vi.fn() },
     booking: { findUnique: vi.fn() },
     memberCredit: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -147,6 +148,8 @@ describe("provider-aware inbound applied-credit repair", () => {
     h.tx.booking.findUnique.mockResolvedValue({ status: "PAID" });
     h.operationFindMany.mockResolvedValue([]);
     h.linkFindMany.mockResolvedValue([]);
+    h.tx.xeroObjectLink.findMany.mockResolvedValue([]);
+    h.tx.xeroObjectLink.count.mockImplementation(({ where }) => where.OR.length);
     h.prisma.payment.findMany.mockResolvedValue([{
       id: "payment-1",
       bookingId: "booking-1",
@@ -273,7 +276,7 @@ describe("provider-aware inbound applied-credit repair", () => {
         active: true,
         metadata: { path: ["creditNoteId"], equals: "cn-1" },
       },
-      select: { metadata: true },
+      select: { id: true, updatedAt: true, metadata: true },
     });
     expect(h.repairPrecise).toHaveBeenCalledWith(
       "booking-1",
@@ -380,10 +383,28 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.repairPrecise).not.toHaveBeenCalled();
   });
 
-  it("MUTATION: only an allocation recorded before Xero was asked can be missing from its answer", async () => {
+  it("MUTATION: a removal racing another sync waits for a new answer", async () => {
     const askedAt = new Date("2026-07-01T00:00:00.000Z");
-    await repairAccountCreditAllocationBusinessState("cn-1", [], undefined, { askedAt });
-    expect(h.linkFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ active: true, updatedAt: { lt: askedAt } }) }));
+    h.linkFindMany.mockResolvedValue([{ id: "link", updatedAt: askedAt, metadata: { invoiceId: "invoice-1" } }]);
+    await expect(repairAccountCreditAllocationBusinessState("cn-1", [], undefined, { askedAt })).rejects.toThrow("changed while Xero was being asked");
+    expect(h.lockLedger).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: the removal must still name the same active record under the member key", async () => {
+    const updatedAt = new Date("2026-07-01T00:00:00.000Z");
+    h.linkFindMany.mockResolvedValue([{ id: "link", updatedAt, metadata: { invoiceId: "invoice-1" } }]);
+    h.tx.xeroObjectLink.count.mockResolvedValue(0);
+    await expect(repairAccountCreditAllocationBusinessState("cn-1", [])).rejects.toThrow("changed before its removal");
+    expect(h.tx.xeroObjectLink.count).toHaveBeenCalledWith({ where: { active: true, OR: [{ id: "link", updatedAt }] } });
+    expect(h.lockLedger).toHaveBeenCalledBefore(h.tx.xeroObjectLink.count);
+    expect(h.repairPrecise).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an ended allocation put back on a live booking fails even for a matched note", async () => {
+    h.tx.xeroObjectLink.findMany.mockResolvedValue([{ metadata: { invoiceId: "invoice-1" } }]);
+    await expect(repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 2000 }])).rejects.toThrow("put back on invoice invoice-1");
+    expect(h.repairPrecise).not.toHaveBeenCalled();
+    expect(h.memberCreditCreate).not.toHaveBeenCalled();
   });
 
   it("MUTATION: one note on two invoices of one payment is one target: both amounts, recorded against the payment's own invoice", async () => {

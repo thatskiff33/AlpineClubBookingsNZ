@@ -98,3 +98,6 @@ aaadbe3268b516f3d46b5607e3e1ec8bc142e98d:src/lib/__tests__/recounted-refunded-to
 # for a group joiner's refund debt. Not a credential; the test now builds it
 # rather than quoting it.
 c6a9e260f79790ea73eb36129b6bf935ab208ec7:src/lib/__tests__/booking-cash-evidence.test.ts:generic-api-key:495
+
+# ALP-1430 (#6283): a fake inbound event label, now built in the test.
+434f54e06ccf1e6d34bd4fe4fe662fc118d515be:src/lib/__tests__/xero-minted-credit-note-sync.realdb.test.ts:generic-api-key:393

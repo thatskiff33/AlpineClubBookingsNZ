@@ -42,7 +42,12 @@ export async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, 
 export async function allocationsPutBackInXero(creditNoteId: string, targets: AccountCreditAllocationTarget[]): Promise<AccountCreditAllocationTarget[]> {
   if (targets.length === 0) return [];
   if (await prisma.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } })) return [];
-  const ended = await prisma.xeroObjectLink.findMany({
+  const invoiceIds = await endedAllocationInvoices(prisma, creditNoteId);
+  return targets.filter((target) => invoiceIds.has(target.invoiceId));
+}
+
+export async function endedAllocationInvoices(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, creditNoteId: string) {
+  const ended = await db.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
       role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
@@ -51,6 +56,5 @@ export async function allocationsPutBackInXero(creditNoteId: string, targets: Ac
     },
     select: { metadata: true },
   });
-  const invoiceIds = new Set(ended.map((link) => getJsonRecord(link.metadata)?.invoiceId));
-  return targets.filter((target) => invoiceIds.has(target.invoiceId));
+  return new Set(ended.map((link) => getJsonRecord(link.metadata)?.invoiceId));
 }

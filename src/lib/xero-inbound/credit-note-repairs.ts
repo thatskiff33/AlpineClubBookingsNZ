@@ -26,7 +26,7 @@ import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/in
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence, XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { keptCreditNotesMayHoldCents, restoredCreditAtCancel } from "./cancelled-booking-credit";
+import { endedAllocationInvoices, keptCreditNotesMayHoldCents, restoredCreditAtCancel } from "./cancelled-booking-credit";
 import { refusedAllocationChangeMessage, settledAllocationChange, type RefusedAllocationChange } from "./settled-allocation-change";
 import { type NotePaymentTarget, noteTargetsByPayment } from "./note-targets-by-payment";
 import { decideLinkedRefundedTotalsOfSync, type LinkedRefundedTotal } from "./linked-refunded-total";
@@ -649,9 +649,7 @@ async function noteIsSlicedHere(tx: Prisma.TransactionClient, xeroCreditNoteId: 
 }
 
 /**
- * `INV-PAY-198`: a rise in Xero never takes a member's credit below zero. Refused whole: the throw rolls the
- * target's transaction back. An allocation moved between live bookings is a rise here and a fall in a later target
- * of the same reading, so a balance below zero is judged as those targets will leave it.
+ * `INV-PAY-198`: refuse a rise if the projected balance is negative. Later bookings can change before they commit.
  */
 async function assertBalanceCoversRise(tx: Prisma.TransactionClient, rise: { creditNoteId: string; bookingId: string; memberId: string; takenCents: number }, laterTargets: readonly NotePaymentTarget[], format: ClubFormat): Promise<void> {
   let balanceCents = await getMemberCreditBalance(rise.memberId, tx);
@@ -707,9 +705,19 @@ export async function repairAccountCreditAllocationBusinessState(
         skippedAllocations += 1;
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
-      if (cancelledBookingsOnly && (await restoredCreditAtCancel(tx, payment.bookingId)) === null) return;
-      await assertNoAppliedCreditDeallocationFence(payment.id, tx);
+      if (target.removalLinks.length && await tx.xeroObjectLink.count({ where: { active: true, OR: target.removalLinks } }) !== target.removalLinks.length) {
+        throw new XeroAppliedCreditOperationBusyError(`The allocation of credit note ${creditNoteId} changed before its removal could be recorded. Retry the sync.`);
+      }
       const restoredCents = await restoredCreditAtCancel(tx, payment.bookingId);
+      const liveAllocation = restoredCents === null && target.amountCents > 0;
+      const slicedHere = liveAllocation && await noteIsSlicedHere(tx, creditNoteId, payment.bookingId);
+      if (liveAllocation && !slicedHere) {
+        const ended = await endedAllocationInvoices(tx, creditNoteId);
+        const invoice = [target, ...target.otherInvoices].find(({ invoiceId, amountCents }) => amountCents > 0 && ended.has(invoiceId));
+        if (invoice) throw new Error(`Credit note ${creditNoteId} was put back on invoice ${invoice.invoiceId} in Xero after the member got the credit back. The app cannot take it back automatically. Ask a developer to check booking ${payment.bookingId} before making any adjustment.`);
+      }
+      if (cancelledBookingsOnly && restoredCents === null) return;
+      await assertNoAppliedCreditDeallocationFence(payment.id, tx);
 
       const existingAppliedCredits = await tx.memberCredit.findMany({
         where: {
@@ -807,7 +815,7 @@ export async function repairAccountCreditAllocationBusinessState(
             },
             "Skipping account-credit allocation repair because multiple matching unlinked applied-credit rows exist locally"
           );
-        } else if (restoredCents === null && !(await noteIsSlicedHere(tx, creditNoteId, payment.bookingId))) {
+        } else if (restoredCents === null && !slicedHere) {
           const created = await tx.memberCredit.create({
             data: {
               memberId: creditLedgerMemberId,

@@ -394,7 +394,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     const { note, invoice } = await paidWithCredit([5_000, 3_000]);
     reallocate(note, invoice, 6_000);
     const event = await h.prisma.xeroInboundEvent.create({
-      data: { eventCategory: "CREDITNOTE", eventType: "UPDATE", resourceId: note, correlationKey: "race-1430-stuck", payload: {}, status: "FAILED", errorMessage: `Cannot reconcile provider target for ${note}: 2 local slices are ambiguous` },
+      data: { eventCategory: "CREDITNOTE", eventType: "UPDATE", resourceId: note, correlationKey: `race-1430-stuck-${note}`, payload: {}, status: "FAILED", errorMessage: `Cannot reconcile provider target for ${note}: 2 local slices are ambiguous` },
     });
     const { replayStoredXeroInboundEvent } = await import("@/lib/xero-inbound-reconciliation");
     h.later(1);
@@ -423,12 +423,65 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     expect({ balance: await balance(), applied: await applied(), slices: await slicesOf(note) }).toEqual({ balance: 11_000, applied: 8_000, slices: [6_000] });
   });
 
-  it("an answer Xero gave before the app allocated its note is not read as a removal", async () => {
+  it("an answer Xero gave before the app allocated its note waits for a retry", async () => {
     const { note } = await paidWithCredit([5_000, 3_000]);
     const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
     const link = await h.prisma.xeroObjectLink.findFirstOrThrow({ where: { role: "APPLIED_CREDIT_REMAINDER_ALLOCATION", localId: h.PAYMENT } });
-    await repairAccountCreditAllocationBusinessState(note, [], undefined, { askedAt: new Date(link.createdAt.getTime() - 1_000) });
+    await expect(repairAccountCreditAllocationBusinessState(note, [], undefined, { askedAt: new Date(link.createdAt.getTime() - 1_000) })).rejects.toThrow("changed while Xero was being asked");
     expect({ balance: await balance(), slices: await slicesOf(note) }).toEqual({ balance: 0, slices: [5_000, 3_000] });
+  });
+
+  it("a removal asked about before the cut commits retries and gives back all $80", async () => {
+    const { note, invoice } = await paidWithCredit([{ noted: 8_000 }]);
+    const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+    reallocate(note, invoice, 6_000);
+    const cut = [{ invoiceId: invoice, amountCents: 6_000 }];
+    reallocate(note, invoice, 0);
+    const askedAt = new Date();
+    h.later(1);
+    await repairAccountCreditAllocationBusinessState(note, cut);
+    await expect(repairAccountCreditAllocationBusinessState(note, [], undefined, { askedAt })).rejects.toThrow("changed while Xero was being asked");
+    expect(await balance()).toBe(2_000);
+    await syncTwice(note);
+    expect({ balance: await balance(), applied: await applied(), due: due(invoice), slices: await slicesOf(note) }).toEqual({ balance: 8_000, applied: 0, due: 20_000, slices: [] });
+  });
+
+  it("a removal overtaken by the app's give-back waits, then follows the replacement $60", async () => {
+    const { note, invoice } = await paidWithCredit([5_000, 3_000]);
+    await xeroRemovesAllocations();
+    const targets = await import("@/lib/xero-inbound/note-targets-by-payment");
+    const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+    const read = targets.noteTargetsByPayment;
+    const pause = vi.spyOn(targets, "noteTargetsByPayment").mockImplementationOnce(async (...args) => {
+      const before = await read(...args);
+      await priceCut(2_000);
+      return before;
+    });
+    try {
+      await expect(repairAccountCreditAllocationBusinessState(note, [])).rejects.toThrow("changed before its removal");
+    } finally {
+      pause.mockRestore();
+    }
+    expect(await failures()).toEqual([]);
+    await syncTwice(note);
+    expect({ balance: await balance(), applied: await applied(), due: due(invoice), slices: await slicesOf(note) }).toEqual({ balance: 2_000, applied: 6_000, due: 14_000, slices: [5_000, 1_000] });
+  });
+
+  it("a live allocation removed and put back at $60 stays failed on replay", async () => {
+    const { note, invoice } = await paidWithCredit([5_000, 3_000]);
+    reallocate(note, invoice, 0);
+    await syncTwice(note);
+    reallocate(note, invoice, 6_000);
+    const event = await h.prisma.xeroInboundEvent.create({
+      data: { eventCategory: "CREDITNOTE", eventType: "UPDATE", resourceId: note, correlationKey: `race-1430-return-${note}`, payload: {}, status: "RECEIVED" },
+    });
+    const { replayStoredXeroInboundEvent } = await import("@/lib/xero-inbound-reconciliation");
+    for (const attempt of [1, 2]) {
+      h.later(attempt);
+      await expect(replayStoredXeroInboundEvent(event.id)).rejects.toThrow("put back on invoice");
+      expect(await h.prisma.xeroInboundEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ status: "FAILED", errorMessage: expect.stringContaining("Ask a developer") });
+      expect({ balance: await balance(), applied: await applied(), due: due(invoice), slices: await slicesOf(note) }).toEqual({ balance: 8_000, applied: 0, due: 14_000, slices: [] });
+    }
   });
 
   // ALP-1409, case 2: a card refund's reversal has an invoice of its own on the same payment.

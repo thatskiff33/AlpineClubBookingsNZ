@@ -678,6 +678,7 @@ describe("processStoredXeroInboundEvents", () => {
           update: mocks.inboundUpdate,
         },
         payment: {
+          findFirst: async ({ where }: { where: { id: string } }) => ({ id: where.id }),
           findUnique: mocks.paymentFindUnique,
           update: mocks.paymentUpdate,
         },
@@ -694,6 +695,7 @@ describe("processStoredXeroInboundEvents", () => {
           create: mocks.txBookingEventCreate,
         },
         xeroObjectLink: {
+          count: async ({ where }: { where: { OR: unknown[] } }) => where.OR.length,
           findMany: mocks.txLinkFindMany,
           // #4447: the allocation write reserves its row, locks it, and skips a
           // newer stamp before the mocked link funnel runs.
@@ -725,6 +727,7 @@ describe("processStoredXeroInboundEvents", () => {
           aggregate: mocks.memberCreditAggregate,
         },
         memberCreditNoteAllocation: {
+          count: async () => 0,
           aggregate: mocks.memberCreditNoteAllocationAggregate,
         },
         // #5204: no overpayment slices on these bookings, so nothing beyond the note allocations is covered.
@@ -8326,6 +8329,7 @@ describe("processStoredXeroInboundEvents", () => {
     mocks.memberCreditAggregate
       .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
       .mockResolvedValueOnce({ _sum: { amountCents: -2500 } })
+      .mockResolvedValueOnce({ _sum: { amountCents: 7200 } })
       .mockResolvedValue({ _sum: { amountCents: -2500 } });
     const accountingApi = {
       getCreditNote: vi.fn().mockResolvedValue({
@@ -8515,6 +8519,7 @@ describe("processStoredXeroInboundEvents", () => {
         providerTarget: {
           xeroCreditNoteId: "cn_credit_delete_alloc",
           amountCents: 0,
+          otherInvoices: [],
         },
         creditLedgerMemberId: "mem_credit_1",
       },
@@ -8614,6 +8619,7 @@ describe("processStoredXeroInboundEvents", () => {
     mocks.memberCreditAggregate
       .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
       .mockResolvedValueOnce({ _sum: { amountCents: -5000 } })
+      .mockResolvedValueOnce({ _sum: { amountCents: 7200 } })
       .mockResolvedValue({ _sum: { amountCents: -5000 } });
     const accountingApi = {
       getCreditNote: vi.fn().mockResolvedValue({
@@ -8666,6 +8672,7 @@ describe("processStoredXeroInboundEvents", () => {
         providerTarget: {
           xeroCreditNoteId: "cn_credit_clamp",
           amountCents: 2500,
+          otherInvoices: [],
         },
         creditLedgerMemberId: "mem_credit_1",
       },
