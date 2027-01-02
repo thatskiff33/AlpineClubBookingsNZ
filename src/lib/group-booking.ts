@@ -96,8 +96,8 @@ import {
   BookingReviewJustificationRequiredError,
   createConfirmedBooking,
   GroupJoinConflictError,
-  type BookingGuestInput as PricedGuestInput,
 } from "@/lib/booking-create";
+import type { UnjudgedGuestInput as PricedGuestInput } from "@/lib/booking-create-types";
 import {
   resolveBookingGuestDietary,
   resolveBookingGuestDietarySeeding,
@@ -1103,7 +1103,7 @@ export async function joinGroupBookingAsMember(
     lastName: g.lastName,
     ageTier: g.ageTier,
     isMember: g.isMember,
-    memberId: g.memberId,
+    memberId: g.memberId, member: g.member,
   }));
   // `INV-HOST-060`: a child's night with no adult needs a reason, and goes to an
   // officer. Asked after every refusal above, so it says nothing about another member

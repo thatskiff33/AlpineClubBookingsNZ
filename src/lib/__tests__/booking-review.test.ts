@@ -195,8 +195,8 @@ describe("pending-review check-in block (#1372 / #1422)", () => {
   the paid-up adult. Read through the same D-12 predicate.
 */
 describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
-  const child = { id: "child", ageTier: "CHILD" as const, consentStatus: null, ...wholeStay };
-  const adult = { id: "adult", ageTier: "ADULT" as const, consentStatus: null, ...wholeStay };
+  const child = { id: "child", ageTier: "CHILD" as const, member: null, consentStatus: null, ...wholeStay };
+  const adult = { id: "adult", ageTier: "ADULT" as const, member: null, consentStatus: null, ...wholeStay };
   const waiting = { ...STAY, guests: [child], adminReviewStatus: null, adultSupervisionEvidence: null };
   const NIGHTS = ["2026-08-01", "2026-08-02"];
   const park = (over: object = {}, mode: AdultSupervisionMode = RULE) =>
@@ -277,7 +277,7 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
 });
 
 describe("adult supervision counts only an operationally present adult (#3770)", () => {
-  const CHILD = { ageTier: "CHILD", consentStatus: null, ...wholeStay };
+  const CHILD = { ageTier: "CHILD", member: null, consentStatus: null, ...wholeStay };
   it.each([
     ["a family adult (no consent row)", { ageTier: "ADULT", consentStatus: null }, false],
     ["an agreed outsider adult (stored CONFIRMED)", { ageTier: "ADULT", consentStatus: "CONFIRMED" as const }, false],
@@ -288,7 +288,7 @@ describe("adult supervision counts only an operationally present adult (#3770)",
     // Rows state their consent; `guestConsentStatus` reads either name it travels by.
     expect(
       assessAdultSupervision(
-        [CHILD, { ageTier: adult.ageTier, consentStatus: guestConsentStatus(adult), ...wholeStay }],
+        [CHILD, { ageTier: adult.ageTier, member: null, consentStatus: guestConsentStatus(adult), ...wholeStay }],
         STAY,
         RULE,
       ).nights.length > 0,

@@ -204,6 +204,12 @@ const read = (id: string) => prisma.booking.findUniqueOrThrow({ where: { id }, i
 /** An email sent after the reply: given longer than Vitest's one second, for a busy machine. */
 const eventually = <T>(check: () => Promise<T>) => vi.waitFor(check, { timeout: 15_000 });
 const officerEmails = () => prisma.emailLog.count({ where: { templateName: "admin-booking-review-waiting", to: `${OFFICER}@example.invalid` } });
+/** What officers were sent. The log row counted above is written just before the send, so this waits for the email. */
+const officerEmailSent = () => vi.waitFor(() => {
+  const sent = mail.sent.find(({ to }) => to.includes(OFFICER));
+  if (!sent) throw new Error("no officers' email sent yet");
+  return sent.html;
+}, { timeout: 15_000 });
 const newBookingEmails = () => prisma.emailLog.count({ where: { templateName: "admin-new-booking", to: `${OFFICER}@example.invalid` } });
 const approvalEmail = async () => (await eventually(async () => {
   const sent = mail.sent.filter(({ html }) => /has approved your booking/.test(html));
@@ -362,7 +368,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       });
       await eventually(async () => expect(await officerEmails()).toBe(1));
       expect(payLinksEmailed()).toEqual([]);
-      const toOfficers = mail.sent.find(({ to }) => to.includes(OFFICER))!.html;
+      const toOfficers = await officerEmailSent();
       expect(toOfficers).toMatch(/Someone joined a group booking/);
       expect(toOfficers).toMatch(/It keeps its beds while it waits/);
       expect(toOfficers).not.toMatch(/Automatic:|Mia/);
@@ -445,7 +451,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(stripe.intents.size).toBe(0);
       expect(await read(bookingId)).toMatchObject({ status: "PENDING", ...OPEN });
       await eventually(async () => expect(await officerEmails()).toBe(1));
-      expect(mail.sent.find(({ to }) => to.includes(OFFICER))!.html).toMatch(/went to pay for their place/);
+      expect(await officerEmailSent()).toMatch(/went to pay for their place/);
       expect(await openLink(link)).toMatchObject({ http: 409 });
       expect(await officerEmails()).toBe(1);
 
@@ -508,7 +514,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await read(joined.body.bookingId)).toMatchObject({ status: "AWAITING_REVIEW", ...OPEN, payment: null, memberReviewJustification: REASON });
       await eventually(async () => expect(await officerEmails()).toBe(1));
       expect(await newBookingEmails()).toBe(0);
-      expect(mail.sent.find(({ to }) => to.includes(OFFICER))!.html).toContain(REASON);
+      expect(await officerEmailSent()).toContain(REASON);
     });
 
     it.each([["an adult is coming too", false], ["the lodge allows it", true]] as const)("joins as before when %s", async (_, off) => {

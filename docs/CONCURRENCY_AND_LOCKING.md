@@ -6018,6 +6018,15 @@ claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
 resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
 fails the officer's locked re-read (`INV-MOD-057`).
 
+Approving a public or school request asks it too (`INV-HOST-061`). `approveBookingRequest`
+and `approveSchoolBookingRequest` judge the booking inside their own transaction, under
+global then lodge, after its guests are written and before its payment. The saved rows and
+the club's choice are read there on the transaction's client. A question throws, so the
+request's claim, the booking and its contact all roll back. `BookingRequest.version`, read
+again under the locks, already refuses an approval given for a party a correction has since
+changed, and a correction is refused once an approval has won. A replay returns before it is
+judged. No key or order is new.
+
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the
 per-lodge lock, then re-reads status, hold state and dates. Both set-time

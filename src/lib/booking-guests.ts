@@ -13,6 +13,7 @@ import {
   MEMBER_GUEST_CROSS_FAMILY_REFUSAL_STATUS,
   MEMBER_GUEST_NOT_ADDABLE_CODE,
 } from "@/lib/member-guest-refusal";
+import { linkedMemberAge, type LinkedMemberAge } from "@/lib/linked-member-age";
 import { normalizeMemberIds } from "@/lib/member-id-normalization";
 
 export type BookingGuestPricingInput = {
@@ -775,23 +776,23 @@ export async function getAllowedGuestMemberIds(
 export function normalizeBookingGuestPricingInputs(
   guests: BookingGuestPricingInput[],
   linkedMembers: Map<string, LinkedBookingMember>
-): BookingGuestPricingInput[] {
+): Array<BookingGuestPricingInput & LinkedMemberAge> {
   return guests.map((guest) => {
     const memberId = guest.memberId?.trim();
     if (!memberId) {
-      return { ...guest, isMember: false, memberId: undefined };
+      return { ...guest, isMember: false, memberId: undefined, member: null };
     }
 
     const linkedMember = linkedMembers.get(memberId);
     if (!linkedMember) {
-      return { ...guest, isMember: false, memberId: undefined };
+      return { ...guest, isMember: false, memberId: undefined, member: null };
     }
 
     return {
       ...guest,
       ageTier: linkedMember.ageTier,
       isMember: true,
-      memberId,
+      memberId, member: linkedMemberAge(memberId, linkedMembers),
     };
   });
 }
@@ -802,16 +803,16 @@ export function normalizeBookingGuestPricingInputs(
 export function normalizeBookingGuestInputs<T extends BookingGuestInput>(
   guests: T[],
   linkedMembers: Map<string, LinkedBookingMember>
-): Array<Omit<T, "ageTier"> & { ageTier: AgeTier }> {
+): Array<Omit<T, "ageTier" | "member"> & { ageTier: AgeTier } & LinkedMemberAge> {
   return guests.map((guest) => {
     const memberId = guest.memberId?.trim();
     if (!memberId) {
-      return { ...guest, isMember: false, memberId: undefined };
+      return { ...guest, isMember: false, memberId: undefined, member: null };
     }
 
     const linkedMember = linkedMembers.get(memberId);
     if (!linkedMember) {
-      return { ...guest, isMember: false, memberId: undefined };
+      return { ...guest, isMember: false, memberId: undefined, member: null };
     }
 
     return {
@@ -820,7 +821,7 @@ export function normalizeBookingGuestInputs<T extends BookingGuestInput>(
       lastName: linkedMember.lastName || guest.lastName,
       ageTier: linkedMember.ageTier,
       isMember: true,
-      memberId,
+      memberId, member: linkedMemberAge(memberId, linkedMembers),
     };
   });
 }
