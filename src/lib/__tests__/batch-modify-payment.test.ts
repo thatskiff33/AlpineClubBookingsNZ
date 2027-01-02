@@ -3887,7 +3887,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
   describe("a family member added in Edit Booking is told so (ALP-1492, INV-LIFE-074)", () => {
     /** The owner adds member `m5`, who stands in this relation to them. */
-    async function addMember(scope: "FAMILY" | "BEYOND_FAMILY") {
+    async function addMember(scope: "FAMILY" | "BEYOND_FAMILY", input: Record<string, unknown> = {}) {
       const tx = makeTx(makeBooking());
       mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) => fn(tx));
       const { computeMemberGuestBoundary } = await import("@/lib/booking-guests");
@@ -3908,7 +3908,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
       try {
         return await addGuestsInEditBooking([
           { firstName: "Cara", lastName: "Member", ageTier: "ADULT", isMember: true, memberId: "m5" },
-        ]);
+        ], input);
       } finally {
         vi.mocked(computeMemberGuestBoundary).mockResolvedValue({ scopeByMemberId: new Map(), beyondFamilyMemberIds: [] } as never);
         vi.mocked(prisma.booking.findUnique).mockReset();
@@ -3931,6 +3931,16 @@ describe("PUT /api/bookings/[id]/modify", () => {
       expect(familyNotice.send).toHaveBeenCalledWith(
         expect.objectContaining({ bookingId: "bk1", email: "cara@example.test", bookerName: "Alice Member", audience: { kind: "TARGET" } }),
       );
+    });
+
+    it("tells them when an officer adds them and chooses not to email the owner", async () => {
+      mockAuth.mockResolvedValue({ user: { id: "admin-1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } });
+      const response = await addMember("FAMILY", { notifyMember: false });
+
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      const { sendBookingModifiedEmail } = await import("@/lib/email");
+      expect(sendBookingModifiedEmail).not.toHaveBeenCalled();
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
     });
 
     it("sends a member from outside the family none of these: the member-guest notice is theirs", async () => {

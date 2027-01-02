@@ -136,6 +136,8 @@ export type BatchModificationTransactionResult =
     // MG2 #2307: cross-family member guests added by this edit, to be told after
     // the commit. Empty on every family-scope modification.
     memberGuestNotificationRows: MemberGuestAddNotificationRow[];
+    /** The rows created and the placeholders linked, for the family notice (`INV-LIFE-074`). */
+    guestsPutOnBooking: Array<{ id: string; memberId: string | null }>;
     // MG4 #2309: cross-family member guests this edit took OFF the booking, to
     // be told after the commit. Empty on every family-scope modification.
     withdrawnMemberGuests: Array<{

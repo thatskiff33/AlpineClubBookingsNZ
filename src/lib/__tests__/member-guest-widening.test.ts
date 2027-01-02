@@ -580,7 +580,7 @@ describe("call-site survey", () => {
     ].sort();
   }
 
-  it("still has exactly eight call-site files, six of which can skip authorization", () => {
+  it("still has exactly seven call-site files, five of which can skip authorization", () => {
     // SET EQUALITY, not "each declared file still contains the call". The weaker
     // form only proves the known files have not stopped calling it: a planted
     // EXTRA caller passes it untouched, and an extra caller is a consent decision

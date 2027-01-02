@@ -545,7 +545,7 @@ land on the new 409:
 1. **confirm-draft** has no member-guest subscription gate on `main` at all, so a draft
    owned by a paid-up Youth member containing an unfinancial member guest confirms today
    and is refused under `NON_MEMBER_PRICING`.
-2. **modify-quote and `.../guests`** gate added guests only, so a member already on the
+2. **modify-quote** gates added guests only, so a member already on the
    booking with an unpaid subscription can trip the requirement on an edit that has
    nothing to do with them.
 

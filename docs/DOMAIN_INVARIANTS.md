@@ -544,10 +544,10 @@ Prefix `INV-MOD`.
 | `INV-MOD-041` | Every edit door prices; the open-review fence is retired |
 | `INV-MOD-042` | No door parks or freezes money; promotion changes are applied |
 | `INV-MOD-043` | The in-progress promo notice is built even where nothing calls for it |
-| `INV-MOD-044` | The five edit doors, each priced from stored data |
+| `INV-MOD-044` | The four edit doors, each priced from stored data |
 | `INV-MOD-045` | Legacy: an edit now re-writes a blank; two repair acts |
 | `INV-MOD-046` | Legacy: the second act re-apportions within a fixed total |
-| `INV-MOD-047` | It binds every night-price writer, not only the five edit doors |
+| `INV-MOD-047` | It binds every night-price writer, not only the four edit doors |
 | `INV-MOD-048` | Two writers sit outside this rule; neither values a historical night |
 | `INV-MOD-049` | Legacy: a member may pay the pre-edit price during an older review |
 | `INV-MOD-050` | A placeholder link lands whole; an other-club tick is honoured |

@@ -42,6 +42,9 @@ vi.mock("@/lib/email", async (importOriginal) => {
     ]),
   );
 });
+// The family notice (`INV-LIFE-074`) imports its sender from its own module.
+const familyNotice = vi.hoisted(() => ({ send: vi.fn() }));
+vi.mock("@/lib/email/family-booking", () => ({ sendFamilyMemberBookingAddedEmail: familyNotice.send }));
 // No Stripe call leaves a test; an intent made here is the one read back.
 vi.mock("@/lib/stripe", async (importOriginal) => {
   const made = new Map<string, unknown>();
@@ -299,9 +302,17 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       await prisma.bookingGuest.update({ where: { id: guest.id }, data: { firstName: "Guest", lastName: `${index + 1}` } });
       links.push({ guestId: guest.id, memberId: (await person(`Guest ${index + 1}`)).id });
     }
-    await edit(booking, { linkGuestToMember: links });
-    expect((await read(booking.id)).guests.every((guest) => guest.isMember)).toBe(true);
-    await expectBedsKept(booking);
+    // One of them is in the owner's family, so naming them owes the family notice.
+    const family = await prisma.familyGroup.create({ data: { memberships: { create: [{ memberId: owner.id }, { memberId: links[0]!.memberId }] } } });
+    try {
+      await edit(booking, { linkGuestToMember: links });
+      expect((await read(booking.id)).guests.every((guest) => guest.isMember)).toBe(true);
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
+      expect(familyNotice.send).toHaveBeenCalledWith(expect.objectContaining({ bookingId: booking.id, bookerName: "Linked Owner", audience: { kind: "TARGET" } }));
+      await expectBedsKept(booking);
+    } finally {
+      await prisma.familyGroup.delete({ where: { id: family.id } });
+    }
   });
 
   it("an officer's confirmed overbooking stays confirmed when a name is corrected", async () => {

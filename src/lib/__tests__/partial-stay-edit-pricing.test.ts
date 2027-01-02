@@ -719,8 +719,10 @@ describe("adding guests measures the booking's own lodge only (#3407 review)", (
     ["smaller than the add", 1],
   ])("adds guests at a configured second lodge when the default lodge is %s", async (_label, defaultCapacity) => {
     mockGlobalLodgeSettingsFindUnique.mockResolvedValue({ capacity: defaultCapacity });
-    const tx = makeTx(makeBooking());
-    tx.lodgeSettings = { findUnique: async () => ({ capacity: 30 }) };
+    // The save's own reads answer by lodge too: `lodge-1` is the club's default.
+    const booking = { ...makeBooking(), lodgeId: "lodge-2" };
+    const tx = makeTx(booking);
+    tx.lodgeSettings = { findUnique: (async ({ where }: { where: { id: string } }) => ({ capacity: where.id === "lodge-2" ? 30 : defaultCapacity })) as never };
     mockTransaction.mockImplementation((fn: any) => fn(tx));
 
     const res = await addGuestsInEditBooking([

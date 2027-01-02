@@ -1454,7 +1454,7 @@ at the call site would have left that one silent.
 
 ## INV-MOD-044
 
-**The five edit doors, each priced from stored data** (#4317), and what is
+**The four edit doors, each priced from stored data** (#4317), and what is
 peculiar to each:
 
 - the IN-PROGRESS planner, `buildInProgressGuestRangePlan`
@@ -1530,7 +1530,7 @@ capacity count, because those are exactly the nights the guest already occupies
 
 ## INV-MOD-047
 
-It binds every writer of `BookingGuestNight.priceCents`, not only the five edit
+It binds every writer of `BookingGuestNight.priceCents`, not only the four edit
 doors — a wholesale night-row rewriter destroys a blank exactly as effectively as
 an edit does, and two of them exist outside the edit paths. Both are named here,
 with what was done about each, because an enumeration claimed to be complete and

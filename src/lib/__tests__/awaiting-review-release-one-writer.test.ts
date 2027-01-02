@@ -186,7 +186,6 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
     const write = source.slice(start, source.indexOf("include:", start));
     expect(write).toMatch(/status: lifecycle\.newStatus,[\s\S]*\.\.\.reviewColumns,/);
     expect(source).not.toMatch(/AWAITING_REVIEW/);
-    expect(source).not.toMatch(/AWAITING_REVIEW/);
   });
 
   it("no module outside the officer review route writes PAYMENT_PENDING conditioned on AWAITING_REVIEW", () => {
