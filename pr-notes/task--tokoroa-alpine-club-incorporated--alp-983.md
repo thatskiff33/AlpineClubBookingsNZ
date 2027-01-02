@@ -4,9 +4,7 @@
 
 ## Plan Deviation
 
-- `INV-PAY-197` is a new entry. The brief asked for the existing invariant line to be updated, and `INV-PAY-153` has no room left in its word budget. The rule it records is the owner's decision (#5631): https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5631#issuecomment-7275162155
-
-- A joiner who cancelled their own booking and has had money back, is owed it, or has a refund recorded on that cancellation makes the close refuse, with nothing written and the booking named. The owner's decision (https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5631#issuecomment-7275162155) does not cover that case. This is the lane's engineering decision (2 January 2027), not the owner's: it can never pay twice, and the owner judges a real case if one ever appears.
+- `INV-PAY-197` is a new entry. The brief asked for the existing invariant line to be updated, and `INV-PAY-153` has no room left in its word budget. The rule it records is the owner's decision (#5631): https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5631#issuecomment-7275162155. One refusal in that entry goes past what the decision covers and is the lane's engineering decision (2 January 2027), not the owner's. Where a joiner cancelled their own booking and has had money back, is owed it, or has a refund recorded on that cancellation, the close writes nothing and names the booking. It can never pay twice, and the owner judges a real case if one ever appears.
 
 ## Concurrency And Lock Impact
 
