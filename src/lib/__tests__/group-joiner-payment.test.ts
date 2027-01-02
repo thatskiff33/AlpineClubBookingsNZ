@@ -34,6 +34,8 @@ describe("which payment of a group paid for a joiner", () => {
     expect(paidByEarlierGroupPayment(onCard("pi_first"), debts)).toBe(false);
     expect(paidByEarlierGroupPayment(onCard("pi_second"), debts)).toBe(true);
     expect(paidByEarlierGroupPayment(onBank, debts)).toBe(true);
+    // A live bank request clears the card payment's name, so this record is damaged and has moved on from nothing.
+    for (const named of ["pi_first", "pi_second"]) expect(paidByEarlierGroupPayment({ ...onBank, stripePaymentIntentId: named }, debts)).toBe(false);
     // No debt: nothing has gone back for them, so no later payment can have followed theirs.
     expect(paidByEarlierGroupPayment(onCard("pi_second"), [])).toBe(false);
   });

@@ -965,6 +965,13 @@ describe("the run", () => {
     expect(subjects((await runMemberMoneyTrial({ client: t.client, bookingIds: ["a"], pauseMs: 0 })).outcomes)).toEqual(["g1"]);
   });
 
+  it("MUTATION: a group first paid for after the run has passed its joiners still gets its line", async () => {
+    lost();
+    legacy.groupIds.mockResolvedValueOnce([]).mockResolvedValue(["g1"]);
+    const { outcomes } = await runMemberMoneyTrial({ client: client([{ id: "a", organiserSettled: true, parentBookingId: "g1-organiser", payment: { status: "PENDING" } }]).client, pauseMs: 0 });
+    expect(subjects(outcomes)).toEqual(["a", "g1"]);
+  });
+
   it("MUTATION: one the organiser pays for after the run has tried the group is listed to run again, never dropped", async () => {
     lost();
     spokenFor.g1 = ["a"];

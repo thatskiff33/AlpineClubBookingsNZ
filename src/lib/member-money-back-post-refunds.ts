@@ -261,9 +261,9 @@ async function postHandBacks(tx: Tx, on: (at: Date) => BookingJournalContext, in
   return { byHandCents };
 }
 
-/** A joiner's money that went back to the organiser's card, and no record says which refund paid which debt (#4521). */
+/** A joiner's money that went back to the organiser's card, and no record says which refund paid which debt (#4521). `inJournalCents` are the refunds the journal already holds. */
 export class JoinerRefundNotRecorded extends Error {
-  constructor(readonly paymentIntentId: string, readonly closedDebtCents: readonly number[], readonly refundCents: readonly number[]) {
+  constructor(readonly paymentIntentId: string, readonly closedDebtCents: readonly number[], readonly refundCents: readonly number[], readonly inJournalCents: readonly number[]) {
     super("a joiner's card refunds cannot be paired with their debts");
     this.name = "JoinerRefundNotRecorded";
   }
@@ -287,15 +287,17 @@ async function joinerRefundsMade(tx: Tx, paymentId: string, rows: readonly Histo
     if (named?.kind === "door" && !(await eventPosted(tx, memberMoneyEventKeys.refundObligation(named.ref.scope, named.ref.id)))) closed.push(row);
   }
   const refunds: Array<{ stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number }> = [];
+  const inJournal: typeof refunds = [];
   for (const refund of await tx.paymentRefund.findMany({ where: { paymentId, ...ORGANISER_CHILD_REFUND_ROW_WHERE }, orderBy: { stripeRefundId: "asc" }, select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true } })) {
-    if (isRecordedRefundStatus(refund.status) && !(await eventPosted(tx, memberMoneyEventKeys.refund(refund.stripeRefundId)))) refunds.push(refund);
+    if (isRecordedRefundStatus(refund.status)) (await eventPosted(tx, memberMoneyEventKeys.refund(refund.stripeRefundId)) ? inJournal : refunds).push(refund);
   }
   for (const intent of new Set([...closed.map((row) => row.paymentIntentId), ...refunds.map((refund) => refund.stripePaymentIntentId ?? "")])) {
     const debts = closed.filter((row) => row.paymentIntentId === intent);
-    const back = refunds.filter((refund) => (refund.stripePaymentIntentId ?? "") === intent);
+    const outOf = (list: typeof refunds) => list.filter((refund) => (refund.stripePaymentIntentId ?? "") === intent);
+    const back = outOf(refunds);
     const byCents = new Map(back.map((refund) => [refund.amountCents, refund.stripeRefundId]));
     const paired = debts.length === back.length && byCents.size === back.length && new Set(debts.map((row) => row.amountCents)).size === debts.length && debts.every((row) => byCents.has(row.amountCents));
-    if (!paired) throw new JoinerRefundNotRecorded(intent, debts.map((row) => row.amountCents), back.map((refund) => refund.amountCents));
+    if (!paired) throw new JoinerRefundNotRecorded(intent, debts.map((row) => row.amountCents), back.map((refund) => refund.amountCents), outOf(inJournal).map((refund) => refund.amountCents));
     for (const row of debts) made.set(row.id, byCents.get(row.amountCents)!);
   }
   return made;

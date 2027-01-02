@@ -307,7 +307,8 @@ export async function postHeldMoney(tx: Tx, context: TrialContext, start: Bookin
     if (isJournalRefusal(error)) return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
     if (error instanceof JoinerRefundNotRecorded) {
       const dollars = (cents: readonly number[]) => (cents.length === 0 ? "none" : cents.map(context.money).join(" and "));
-      return leftOut(bookingId, "GROUP_REFUND_NOT_RECORDED", `no record says which card refund paid which debt: ${dollars(error.closedDebtCents)} owed back and closed, ${dollars(error.refundCents)} refunded`, figures);
+      const held = error.inJournalCents.length === 0 ? "" : `, ${dollars(error.inJournalCents)} of it in the journal already`;
+      return leftOut(bookingId, "GROUP_REFUND_NOT_RECORDED", `no record says which card refund paid which debt: ${dollars(error.closedDebtCents)} owed back and closed, ${dollars([...error.refundCents, ...error.inJournalCents])} refunded${held}`, figures);
     }
     if (!(error instanceof HistoryDateUnknown)) throw error;
     return inLastingNames(tx, [start], leftOut(bookingId, "DATE_UNKNOWN", error.message, figures));

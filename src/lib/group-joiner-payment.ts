@@ -57,8 +57,13 @@ export function cardPaymentNamedByDebts(debts: readonly JoinerRefundDebt[]): str
 export const isCurrentGroupCardPayment = (settlement: SettlementPayment, paymentIntentId: string): boolean =>
   settlement.source === "STRIPE" && settlement.stripePaymentIntentId === paymentIntentId;
 
-/** Whether a payment the settlement has since moved on from paid for the joiner. */
+/**
+ * Whether a payment the settlement has since moved on from paid for the joiner. A bank settlement that still names a card
+ * payment has moved on from nothing: a live bank request clears the name, so its record is damaged, and each joiner is
+ * judged by what the settlement says, which the nightly census then reports.
+ */
 export function paidByEarlierGroupPayment(settlement: SettlementPayment, debts: readonly JoinerRefundDebt[]): boolean {
+  if (settlement.source !== "STRIPE" && settlement.stripePaymentIntentId !== null) return false;
   const named = cardPaymentNamedByDebts(debts);
   return named !== null && !isCurrentGroupCardPayment(settlement, named);
 }

@@ -18,6 +18,7 @@ import {
 } from "@/lib/booking-cash-evidence";
 import { resolveBookingNarrative } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
@@ -493,7 +494,7 @@ describe("deriveBookingCashCover: group children", () => {
   });
 
   it("MUTATION (#4521): is covered where the group was paid again, an earlier joiner's refunded share counted in nobody's", () => {
-    const earlier = { ...sibling("bk-2", 4_500), paymentRecoveryOperations: [{ id: "debt", paymentIntentId: "pi_first", idempotencyKey: "organiser_child_refund_cancel_gs_bk-2", createdAt: new Date("2026-06-01T00:00:00.000Z") }] };
+    const earlier = { ...sibling("bk-2", 4_500), paymentRecoveryOperations: [{ id: "debt", paymentIntentId: "pi_first", idempotencyKey: buildOrganiserChildCancellationRefundKey("gs", "bk-2"), createdAt: new Date("2026-06-01T00:00:00.000Z") }] };
     const paidAgain = group({ settlement: settlement("SUCCEEDED", 4_500), siblings: [sibling("bk-1", 4_500), earlier] });
     expect(deriveBookingCashCover(child({ group: paidAgain }))).toEqual({ kind: "covered" });
   });

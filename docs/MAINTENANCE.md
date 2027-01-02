@@ -3525,8 +3525,9 @@ If one joiner cannot be proved, all $90.00 is left out and the line names them.
 
 > **Run it on a restored copy, never on the live site.** It takes the club-wide
 > booking lock about once a booking, so on the live site members' payments,
-> edits and cancellations would wait behind it. Restore a backup to a throwaway
-> database first, as the cut-over gate above does for its rehearsal.
+> edits and cancellations would wait behind it. One large group can hold the lock
+> for up to 30 seconds, and payments and cancellations may fail in that time.
+> Restore a backup to a throwaway database first, as the cut-over gate above does for its rehearsal.
 
 ```bash
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post

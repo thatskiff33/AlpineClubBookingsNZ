@@ -206,7 +206,8 @@ export async function runMemberMoneyTrial(args: {
     }
   }
   const whole = named === null && limit === null;
-  // A group whose joiners have all gone still took the money, and is still owed its turn.
-  if (whole) for (const group of groups.values()) await oneGroup(group, null);
+  // A group whose joiners have all gone still took the money, and is still owed its turn; so is one first paid for after
+  // the run had passed its joiners, which the list read at the start does not have.
+  if (whole) for (const group of (await readPaidGroups(args.client)).values()) await oneGroup(group, null);
   return { outcomes, locks, acknowledgementsNotFound: whole ? acknowledgements.filter((entry) => !seen.has(entry.bookingId)) : [] };
 }

@@ -355,6 +355,7 @@ import {
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CANCEL_PAYMENT_JUST_RECORDED_MESSAGE, cancelBooking } from "@/lib/booking-cancel";
 import { addDaysDateOnly, getTodayDateOnly } from "@/lib/date-only";
+import { buildOrganiserChildModificationRefundKey } from "@/lib/payment-recovery-keys";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { lockedPaymentReReadDouble } from "./support/locked-payment-reread-double";
 import { OWN_CARD_REFUND_STATES, primeOwnCardRefund } from "./support/own-card-refund-outcome";
@@ -2563,7 +2564,7 @@ describe("cancelBooking credit refunds", () => {
     });
 
     it("MUTATION: ALP-1433: once the group has been paid again, tiers off and refunds from the earlier payment that paid for the joiner", async () => {
-      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: "organiser_child_refund_earlier", createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
+      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: buildOrganiserChildModificationRefundKey("earlier"), createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
       mocks.txMemberMoneyEventFindMany.mockResolvedValue([
         { eventKey: "group-receipt:settlement_1", journal: { lines: [{ account: "STRIPE_CLEARING", amountCents: 9000, evidence: { stripePaymentIntentId: "pi_earlier" } }] } },
       ]);
@@ -2582,7 +2583,7 @@ describe("cancelBooking credit refunds", () => {
     });
 
     it("MUTATION: ALP-1433: refunds nothing, and never out of the later payment, when the app's rows do not prove the earlier one", async () => {
-      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: "organiser_child_refund_earlier", createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
+      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: buildOrganiserChildModificationRefundKey("earlier"), createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
       mocks.txMemberMoneyEventFindMany.mockResolvedValue([]);
 
       const result = await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");

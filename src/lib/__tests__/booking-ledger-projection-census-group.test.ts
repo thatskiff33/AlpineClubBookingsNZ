@@ -760,6 +760,12 @@ describe("#4521: a group paid again after its card payment went back whole", () 
     expect(integrity(now(card, over)).includes("SOURCE_DRIFT")).toBe(!isCapturedCard);
   });
 
+  it("MUTATION: a settlement changed by hand to bank transfer, its card payment still named, is a SOURCE_DRIFT for a refunded joiner", () => {
+    const made = earlierJoiner("made");
+    expect(integrity(made)).toEqual([]);
+    expect(integrity(now(made, { source: "INTERNET_BANKING" }))).toContain("SOURCE_DRIFT");
+  });
+
   it("MUTATION: the back-post plans no share of the later payment for an earlier joiner, and counts theirs in nobody's", () => {
     const sibling = (id: string, debts: ReturnType<typeof childDebt>[]) => ({ id, lodgeId: "l1", payment: { amountCents: 4_500, status: "SUCCEEDED", source: "STRIPE" as const, transactions: [] }, paymentRecoveryOperations: debts });
     const plan = (id: string) => planGroupChildLines({

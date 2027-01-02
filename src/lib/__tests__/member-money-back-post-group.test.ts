@@ -271,6 +271,13 @@ describe("money that went back", () => {
     expect(await unrecorded.run()).toMatchObject({ reason: "GROUP_REFUND_NOT_RECORDED", detail: expect.stringContaining("$10.00 and $15.00 owed back and closed, $15.00 refunded") });
   });
 
+  it("MUTATION: a refund the journal already holds, of a debt from before it, is said as refunded and never as none", async () => {
+    const t = paidGroup().join("ana", 4_500).owed("ana", 1_500, LATER, "edit");
+    t.db.seed("memberMoneyEvent", { id: "live-refund", eventKey: keys.refund("re_ana_edit"), kind: "REFUND", effectiveAt: LATER });
+    expect(await t.run()).toMatchObject({ kind: "GROUP_LEFT_OUT", reason: "GROUP_REFUND_NOT_RECORDED",
+      detail: "joiner ana: no record says which card refund paid which debt: $15.00 owed back and closed, $15.00 refunded, $15.00 of it in the journal already" });
+  });
+
   it("a refund still to send is owed, and its debt is paid by nothing", async () => {
     const t = paidGroup().join("ana", 4_500).owed("ana", 1_500, null);
     expect(await t.run()).toMatchObject({ kind: "GROUP_READY", joiners: [{ money: { chargeCents: 3_000, cardRefundCents: 0, leftOwingCents: 0 }, notes: [{ kind: "REFUND_STILL_OWED", cents: 1_500 }] }] });
