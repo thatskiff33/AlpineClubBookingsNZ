@@ -141,6 +141,13 @@ async function bankClosedCents(db: Db, paymentIntentId: string): Promise<number>
   return [...closes.values()].reduce((sum, cents) => sum + cents, 0);
 }
 
+/**
+ * THE ONE WRITER of a card settlement's status as its joiners' money goes back (`INV-PAY-195`, ALP-1454): card refunds,
+ * plus each joiner's bank closes up to what their share still held, so one joiner paid back twice never frees the
+ * group while another is still paid for. Writes only while the settlement is on this payment and in `from`; only a
+ * failed refund may start from REFUNDED. The caller holds `lock(1)` and the joiner's Payment row. Returns the card
+ * refunds alone, for the recorder's check against what the payment took.
+ */
 export async function settleGroupCardPaymentStatus(
   tx: Db,
   payment: GroupCardPayment,
