@@ -562,6 +562,20 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       expect(await trial.listOldInvoiceIds(db)).toEqual(expect.arrayContaining([invoiceId, own.invoiceId]));
     });
 
+    it("$300.00 paid on a Xero-only invoice, then the row moved as v0.16.0 moved it, which kept only the old link, turned off: it still waits, and is read", async () => {
+      const { sam, invoiceId, rowId, waits } = await paidOnlyInXero(30_000);
+      const own = await bill(sam, [11_500], "2026-05-01");
+      await db.memberSubscription.update({ where: { id: rowId }, data: { xeroInvoiceId: own.invoiceId, status: "UNPAID" } });
+      const { upsertXeroObjectLink } = await import("@/lib/xero-sync");
+      await upsertXeroObjectLink({ localModel: "MemberSubscription", localId: rowId, xeroObjectType: "SUBSCRIPTION", xeroObjectId: own.invoiceId!, role: "SUBSCRIPTION_INVOICE" });
+      expect(await db.xeroObjectLink.findMany({ where: { localId: rowId, xeroObjectId: invoiceId }, select: { role: true, active: true } })).toEqual([{ role: "SUBSCRIPTION_INVOICE", active: false }]);
+      expect(await run([sam.id], await readFile())).toMatchObject([{ kind: "SEASON_READY", chargeIds: [own.id], money: { billedCents: 11_500, owingCents: 11_500 } }, waits]);
+      expect(await trial.listOldInvoiceIds(db)).toContain(invoiceId);
+      // Once an officer says it is not this member's subscription, it is not theirs to wait for.
+      await db.xeroObjectLink.create({ data: { localModel: "MemberSubscription", localId: rowId, xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: "OTHER_SUBSCRIPTION_INVOICE", active: false } });
+      expect(await run([sam.id], await readFile())).toMatchObject([{ kind: "SEASON_READY" }]);
+    });
+
     it("$115.00 paid on a Xero-only invoice, then the live membership check made its member exempt and cleared the row: it still waits, and is read", async () => {
       const { sam, invoiceId, rowId, waits } = await paidOnlyInXero(11_500);
       await db.member.update({ where: { id: sam.id }, data: { role: "LODGE" } });
@@ -633,15 +647,31 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       expect(await feeOf(differs.sam.id, null)).toMatchObject({ kind: "FEE_LEFT_OUT", reason: "AMOUNT_NOT_HELD" });
     });
 
-    it("two members who each paid an old $75.00 fee, then merged by the app: $75.00 is counted and the other $75.00 is listed", async () => {
-      const [kept, merged] = [await oldFee(7_500, "2026-03-05"), await oldFee(7_500, "2026-03-06")];
-      for (const one of [kept, merged]) fake.payInvoice(randomUUID(), one.invoiceId, 7_500, undefined, "2026-03-20");
+    /** The app's own merge of two members. */
+    async function merge(masterId: string, loserId: string) {
       const actor = await member();
       await db.member.update({ where: { id: actor.id }, data: { role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
       const { buildMemberMergePreview, executeMemberMerge } = await import("@/lib/member-merge");
-      const pair = { masterId: kept.sam.id, loserId: merged.sam.id, actorMemberId: actor.id };
+      const pair = { masterId, loserId, actorMemberId: actor.id };
       const preview = await buildMemberMergePreview(pair);
       await executeMemberMerge({ ...pair, previewToken: preview.previewToken, confirmationText: preview.confirmationPhrase });
+    }
+
+    it("a member whose own charged fee lost its invoice to a void, merged with one who paid an old $75.00 fee: that $75.00 is listed", async () => {
+      const kept = await oldFee(7_500, "2026-05-05");
+      await livedFee(kept.sam, kept.invoiceId, 7_500);
+      fake.voidInvoice(kept.invoiceId);
+      await feeInvoice.recordJoiningFeeInvoice({ tenantId: transport.tenantId, invoice: (await transport.xero.accountingApi.getInvoice(transport.tenantId, kept.invoiceId)).body.invoices![0]! });
+      const merged = await oldFee(7_500, "2026-03-06");
+      fake.payInvoice(randomUUID(), merged.invoiceId, 7_500, undefined, "2026-03-20");
+      await merge(kept.sam.id, merged.sam.id);
+      expect(await run([kept.sam.id], await readFile())).toMatchObject([{ kind: "FEE_LEFT_OUT", memberId: kept.sam.id, invoiceId: merged.invoiceId, reason: "NO_FEE_NAMES_IT", feeCents: 7_500 }]);
+    });
+
+    it("two members who each paid an old $75.00 fee, then merged by the app: $75.00 is counted and the other $75.00 is listed", async () => {
+      const [kept, merged] = [await oldFee(7_500, "2026-03-05"), await oldFee(7_500, "2026-03-06")];
+      for (const one of [kept, merged]) fake.payInvoice(randomUUID(), one.invoiceId, 7_500, undefined, "2026-03-20");
+      await merge(kept.sam.id, merged.sam.id);
       expect(await run([kept.sam.id, merged.sam.id], await readFile())).toMatchObject([
         { kind: "FEE_READY", memberId: kept.sam.id, money: { billedCents: 7_500, receivedCents: 7_500 } },
         { kind: "FEE_LEFT_OUT", memberId: merged.sam.id, invoiceId: merged.invoiceId, reason: "LINK_TURNED_OFF", feeCents: 7_500 },
@@ -701,7 +731,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       const { trialRunCommand } = await import("@/lib/member-money-back-post-command");
       const command = async (...ids: string[]) => {
         const printed: string[] = [];
-        const status = await trialRunCommand({ argv: [...ids.flatMap((id) => ["--member", id]), "--json"], databaseUrl: process.env.DATABASE_URL!, folder: import.meta.dirname, client: db, print: (text) => { printed.push(text); } });
+        const status = await trialRunCommand({ argv: [...ids.flatMap((id) => ["--member", id]), "--copy-database", new URL(process.env.DATABASE_URL!).host + new URL(process.env.DATABASE_URL!).pathname, "--json"], databaseUrl: process.env.DATABASE_URL!, folder: import.meta.dirname, client: db, print: (text) => { printed.push(text); } });
         const { outcomes = [], membership } = JSON.parse(printed.at(-1)!) as { outcomes?: { memberId: string }[]; membership: { outcomes: { kind: string }[] } };
         return { status, credit: outcomes.map((one) => one.memberId), bills: membership.outcomes.map((one) => one.kind) };
       };

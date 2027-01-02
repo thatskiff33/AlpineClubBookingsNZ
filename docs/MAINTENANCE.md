@@ -3547,8 +3547,11 @@ $60.00 of credit, then the member: credit left $40.00, and the app says $40.00.
 It prints the database it is pointed at, without the password, and refuses to run
 unless the installation is declared a copy (`APP_ENVIRONMENT_ROLE=non-production`).
 It also refuses where the `.env` in the folder it is started from declares the live
-site and names the same database. Give the role on the command line, as below, and
-never `export` it: a deploy from the same shell would take it.
+site and names the same database. Where no `.env` there names a database, or it names this
+one and declares no role, add the copy's own address,
+`--copy-database <host>:<port>/<database>`: the run is refused unless that is the
+database it would use. Give the role on the command line, as below, and never
+`export` it: a deploy from the same shell would take it.
 
 ```bash
 APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post
@@ -3562,17 +3565,18 @@ APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run me
 On a Docker-only server, run it inside the migration image, as
 [Upgrading](UPGRADING.md#how-to-run-the-commands-on-a-docker-only-server) says.
 Both settings go in with `-e`. Written in front of `docker compose` they never
-reach the container, and the run is refused, because nothing there declares a copy:
+reach the container, and the run is refused, because nothing there declares a copy.
+There is no `.env` in the container, so the copy's database is named as well:
 
 ```bash
 docker compose --profile migrate run --rm --no-deps -T \
   -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
-  migrate pnpm run --silent member-money:back-post | tee ~/member-money-trial.txt
+  migrate pnpm run --silent member-money:back-post \
+  --copy-database <host>:<port>/<database> > ~/member-money-trial.txt
+echo "Exit status: $?"
 ```
 
-**Always give both `-e` settings, and read the first line it prints.** There is no `.env` in the container to check
-against, so with the role alone the trial would run on the live database. Stop it
-(Ctrl-C) if the `Target:` line is not the copy.
+The result goes to a file, not through `| tee`, which would hide the exit status.
 
 **`--member` always means everything of that member**: their account credit with its
 bookings, then their bills and joining fee. A member with nothing in one of those
@@ -3769,7 +3773,8 @@ restore a backup taken after the live site was upgraded.
      --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger:ro" migrate \
      ./node_modules/.bin/tsx --conditions=react-server \
      scripts/member-money-back-post.ts --read-xero /ledger/old-invoices.json \
-     | tee ~/member-money-trial.txt
+     --copy-database <host>:<port>/<database> > ~/member-money-trial.txt
+   echo "Exit status: $?"
    ```
 
    The trial asks Xero nothing. It refuses a file read from another Xero
@@ -3799,7 +3804,7 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `SUBSCRIPTION READY` | Every check passes. Billed, received, taken off (let off, closed as already paid, replaced by a newer bill, or covered by another invoice), left owing, and anything held |
 | `SUBSCRIPTION ALREADY POSTED` | The live site has already put all of it in the journal |
 | `SUBSCRIPTION LEFT OUT` | It cannot be proved, so none of that family's season counts. The line gives the reason and what to do |
-| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. The line names each such invoice. A season whose own bill was closed or voided because it was paid on another invoice has this line as well, and so has one that was on a Xero-only invoice before the app made its own bill, or before its member became exempt: Sam's $300.00 paid on the old invoice is not in his line for the new $115.00 bill. Counted, and read in a later part (Sekreton ALP-1495) |
+| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. The line names each such invoice. A season whose own bill was closed or voided because it was paid on another invoice has this line as well, and so has one that was on a Xero-only invoice before the app made its own bill, or before its member became exempt or had their Xero contact changed: Sam's $300.00 paid on the old invoice is not in his line for the new $115.00 bill. An invoice an officer said is not the member's subscription is not listed. Where the season's own record is gone, only a whole run shows the line. Counted, and read in a later part (Sekreton ALP-1495) |
 | `JOINING FEE READY`, `JOINING FEE LEFT OUT` | A joining fee invoiced before the ledger, at the amount its invoice was raised for |
 
 | Reason | Example | What to do |
@@ -3813,6 +3818,7 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `NO_STORED_AMOUNT` | A joining fee's invoice link does not say what the fee was | It stays on the list, because no fee is priced again. Give the list to the club's owner |
 | `INVOICE_LINKED_TWICE` | One $75.00 joining fee invoice is linked to both Ann and Ben, and it was one person's fee | It stays on the list for both, and the total counts it once. Give the list to the club's owner |
 | `LINK_TURNED_OFF` | Sam had two records and paid a $75.00 joining fee on each. Merging them kept one invoice's link and turned the other's off, so $75.00 is ready and this line has the other $75.00. Deleting a member turns theirs off too | It stays on the list, under the id of the record that is gone. Give the list to the club's owner. Only a whole run shows it: `--member` with the kept record does not |
+| `NO_FEE_NAMES_IT` | Ann's $75.00 joining fee was charged by the app and its invoice was voided. Sam, merged into Ann, had paid an old $75.00 fee, and that invoice is now linked to Ann. Her fee on record does not name it | It stays on the list. Give the list to the club's owner: an officer has to say whether the invoice is the fee on record or an older one |
 | `WAITS_FOR_4B` | A season billed only in Xero | Nothing yet |
 | `CHANGED_DURING_THE_RUN` | A bill was made for the family while the run waited | Run it again |
 | `JOURNAL_WOULD_NOT_PASS` | A voided bill holds a hand mark's $115.00 and was then billed again, so the newer bill cannot be posted | Give it to a developer |
@@ -3831,9 +3837,15 @@ bill was marked paid by hand is held, because the mark had already paid it. A
 paid joining fee refunded by a credit note posts nothing for the refund, as on
 the live site.
 
-A note under a ready line that Xero shows an invoice "as voided, and this database
-has no record of that" means the bill or joining fee is shown as owed, and may
-never be asked for: look at it in Xero.
+Two notes under a ready or already posted line ask you to look in Xero, and the
+run ends with status 2 for them: that Xero shows an invoice "as voided, and this
+database has no record of that", so the bill or joining fee is shown as owed and may
+never be asked for; and that a bill was meant for Xero and names no invoice, so
+anything paid on it is not counted. The summary says how many lines have one.
+
+**Nothing is left out in silence.** Every Xero invoice a member's season or joining
+fee was ever linked to is on a bill or fee the run printed, already recorded as
+voided or as something else, or on a line of its own.
 
 **What is left out is totalled apart**, from the app's own records, even for a
 season another writer held or the final check refused. Where no record says what a
@@ -3846,8 +3858,8 @@ not counted.
 **Do not add the ready figures to the journal's own.** A family's season counts
 all of its bills, even where the journal already holds one of them.
 
-**Exit status.** 2 also when a subscription bill or joining fee is left out or
-waits for a later part.
+**Exit status.** 2 also when a subscription bill or joining fee is left out, waits
+for a later part, or has a note to look in Xero.
 
 **How long it takes.** In trials a family's season held the club-wide lock for
 0.1 to 0.5 seconds, with a 250 ms pause between them.

@@ -79,7 +79,7 @@ import {
   withdrawReplacedVoidedCharges,
 } from "@/lib/member-money/doors";
 import { isJournalRefusal, plainMessage } from "@/lib/member-money-back-post-booking";
-import { judgeMembership, moneyOf, postJoiningFeeHistory, readJoiningFeesTurnedOff, readOldJoiningFees, type MembershipTrialContext } from "@/lib/member-money-back-post-joining-fees";
+import { judgeMembership, moneyOf, postJoiningFeeHistory, readFeesNotAccountedFor, readOldJoiningFees, type MembershipTrialContext } from "@/lib/member-money-back-post-joining-fees";
 import type { TrialLock } from "@/lib/member-money-back-post-report";
 import type { JoiningFeeOutcome, MembershipOutcome, MembershipRefusal, MembershipTrial, SeasonOutcome } from "@/lib/member-money-back-post-subscriptions-report";
 import { cancellationAllocationLinkWhere, RECORDED_ALLOCATION } from "@/lib/membership-cancellation-credit-links";
@@ -88,7 +88,7 @@ import { isTransactionTimeLimit } from "@/lib/prisma-errors";
 import { AGE_UP_CREDIT_NOTE_ROLE } from "@/lib/subscription-age-up-credit";
 import { lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
 import { isChargeClosedAsAlreadyPaid, isSubscriptionSettled, membershipChargeNeedsNoInvoice } from "@/lib/subscription-charge-already-paid";
-import { invoicesOfAppCharges, readCoverCandidates } from "@/lib/subscription-cover-facts";
+import { invoicesOfAnotherPurpose, invoicesOfAppCharges, OTHER_SUBSCRIPTION_INVOICE_ROLE, seasonInvoiceLink } from "@/lib/subscription-cover-facts";
 import { postManualSubscriptionReceiptWhenSettled, SUBSCRIPTION_CHARGE_JOURNAL_SELECT, voidedChargesOf } from "@/lib/subscription-journal-postings";
 import { coverReadingsOf, settleVoidedChargeFromReadIn, type CoverReadings } from "@/lib/subscription-void-cover-settle";
 import { isVoidedXeroInvoice, readRecordedPaymentIds, recordInvoicePaymentsIn } from "@/lib/subscription-xero-receipts";
@@ -100,6 +100,7 @@ import type { Invoice } from "xero-node";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | PrismaClient;
+type Scope = { seasonYear: number | null; memberIds: readonly string[] | null };
 
 /** Between two families or fees, so whatever waits on the club-wide key gets a turn. */
 export const MEMBERSHIP_TRIAL_PAUSE_MS = 250;
@@ -345,7 +346,10 @@ export async function postSeasonHistory(tx: Tx, expected: readonly string[], con
   const posted = (await countChargeJournals(tx, chargeIds)) !== journalsBefore;
   // A bill meant for Xero that names no invoice: none was made yet, or Xero's answer was lost and it may hold one, paid or not.
   const invoiceUnknown = old.filter((bill) => bill.xeroInvoiceId === null && !membershipChargeNeedsNoInvoice(bill)).map((bill) => ({ kind: "NO_INVOICE_ON_RECORD" as const, cents: bill.chargedAmountCents }));
-  const voidNotRecorded = payments.filter(({ bill, invoice }) => bill.status !== "VOIDED" && isVoidedXeroInvoice(invoice)).map(({ bill }) => ({ kind: "VOID_NOT_RECORDED" as const, cents: bill.chargedAmountCents }));
+  // The bill is live here, and its invoice is not in Xero.
+  const voidNotRecorded = payments
+    .filter(({ bill, invoice }) => bill.status !== "VOIDED" && isVoidedXeroInvoice(invoice))
+    .map(({ bill }) => ({ kind: "VOID_NOT_RECORDED" as const, cents: bill.chargedAmountCents }));
   return { kind: posted ? "SEASON_READY" : "SEASON_ALREADY_POSTED", seasonYear, chargeIds, money: moneyOf(await readChargePositions(tx, chargeIds)), notes: [...judged.notes, ...invoiceUnknown, ...voidNotRecorded] };
 }
 
@@ -408,29 +412,66 @@ async function readLeftOutBills(db: PrismaClient, chargeIds: readonly string[]):
   return { seasonYear: bills[0]?.seasonYear ?? null, billedCents: bills.filter((bill) => !inJournal.has(bill.id)).reduce((sum, bill) => sum + bill.chargedAmountCents, 0) };
 }
 
-type RowWithoutABill = { id: string; seasonYear: number; invoiceIds: string[] };
+type RowWithoutABill = { id: string; seasonYear: number | null; invoiceIds: string[] };
+const SEASON_LINK = { id: true, localId: true, xeroObjectId: true, role: true, active: true, metadata: true } as const satisfies Prisma.XeroObjectLinkSelect;
+
+/** Which of these invoices, each named for a season row, no bill in the app names. One recorded as something else, such as a joining fee, is not a season's. */
+async function withoutABill(db: PrismaClient, links: readonly Prisma.XeroObjectLinkGetPayload<{ select: typeof SEASON_LINK }>[]) {
+  // An officer said the invoice is not this member's subscription, or Xero voided it: its own link was turned off.
+  const retired = new Set(links.filter((link) => !link.active && link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE).map((link) => `${link.localId} ${link.xeroObjectId}`));
+  const named = links.filter((link) => !retired.has(`${link.localId} ${link.xeroObjectId}`));
+  const anotherPurpose = await invoicesOfAnotherPurpose(db, named.map((link) => link.xeroObjectId));
+  const onAppBills = new Set([...await invoicesOfAppCharges(db, named.map((link) => ({ invoiceID: link.xeroObjectId })))].map((invoice) => invoice.invoiceID));
+  return named.filter((link) => !anotherPurpose.has(link.xeroObjectId) && !onAppBills.has(link.xeroObjectId));
+}
+
 /**
  * The season rows part 4b is for: with a Xero invoice no bill in the app names, or
- * marked paid by hand with no bill at all. The row may not name that invoice any more:
- * the app moved it to a bill of its own, or cleared it when the member became exempt,
- * and only the links it kept say what was billed, and perhaps paid, in Xero
- * (`readCoverCandidates`). So every row is asked.
+ * marked paid by hand with no bill at all.
+ *
+ * NONE IN SILENCE. The app keeps a link for every invoice a row was ever on, and turns
+ * it off when it moves the row to a bill of its own, clears it, or deletes it with the
+ * member's Xero contact. What was paid on that invoice is still the club's, so every
+ * link is asked, on or off, and every row's own invoice: each is a bill's, was retired
+ * or recorded as something else, or is listed here. A link whose row is gone names no
+ * member, so only a run over everybody can say it.
  */
-async function readRowsWithoutABill(db: PrismaClient, where: Prisma.MemberSubscriptionWhereInput): Promise<RowWithoutABill[]> {
+async function readRowsWithoutABill(db: PrismaClient, { seasonYear, memberIds }: Scope): Promise<RowWithoutABill[]> {
   const found: RowWithoutABill[] = [];
+  const where = { ...(seasonYear === null ? {} : { seasonYear }), ...(memberIds ? { memberId: { in: [...memberIds] } } : {}) } satisfies Prisma.MemberSubscriptionWhereInput;
   for (let cursor: string | undefined; ;) {
     const page: { id: string; seasonYear: number; xeroInvoiceId: string | null; manuallyMarkedPaidAt: Date | null; chargeCoverage: { chargeId: string }[] }[] = await db.memberSubscription.findMany({
       where, orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: { id: true, seasonYear: true, xeroInvoiceId: true, manuallyMarkedPaidAt: true, chargeCoverage: { take: 1, select: { chargeId: true } } },
     });
-    if (page.length === 0) return found;
+    if (page.length === 0) break;
     cursor = page.at(-1)!.id;
     const onAppBills = new Set([...await invoicesOfAppCharges(db, page.map((row) => ({ invoiceID: row.xeroInvoiceId })))].map((invoice) => invoice.invoiceID));
-    const kept = await readCoverCandidates(db, page.map((row) => row.id));
+    const linked = await withoutABill(db, await db.xeroObjectLink.findMany({ where: { ...seasonInvoiceLink, localId: { in: page.map((row) => row.id) } }, select: SEASON_LINK }));
     for (const row of page) {
       const named = row.xeroInvoiceId !== null && !onAppBills.has(row.xeroInvoiceId) ? [row.xeroInvoiceId] : [];
-      const invoiceIds = [...new Set([...named, ...kept.get(row.id)!])].sort();
+      const invoiceIds = [...new Set([...named, ...linked.filter((link) => link.localId === row.id).map((link) => link.xeroObjectId)])].sort();
       if (invoiceIds.length > 0 || (row.manuallyMarkedPaidAt !== null && row.chargeCoverage.length === 0)) found.push({ id: row.id, seasonYear: row.seasonYear, invoiceIds });
+    }
+  }
+  if (memberIds) return found;
+  const listed = new Set(found.flatMap((row) => row.invoiceIds));
+  for (let cursor: string | undefined; ;) {
+    const page: Prisma.XeroObjectLinkGetPayload<{ select: typeof SEASON_LINK }>[] = await db.xeroObjectLink.findMany({
+      where: seasonInvoiceLink, orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: SEASON_LINK,
+    });
+    if (page.length === 0) return found;
+    cursor = page.at(-1)!.id;
+    const rows = new Set((await db.memberSubscription.findMany({ where: { id: { in: page.map((link) => link.localId) } }, select: { id: true } })).map((row) => row.id));
+    const gone = page.filter((link) => !rows.has(link.localId)).map((link) => link.localId);
+    if (gone.length === 0) continue;
+    for (const link of await withoutABill(db, await db.xeroObjectLink.findMany({ where: { ...seasonInvoiceLink, localId: { in: gone } }, orderBy: { id: "asc" }, select: SEASON_LINK }))) {
+      // The member's row was often made again since, and names the same invoice.
+      const year = asRecord(link.metadata)?.seasonYear;
+      const itsSeason = typeof year === "number" ? year : null;
+      if (listed.has(link.xeroObjectId) || (seasonYear !== null && itsSeason !== null && itsSeason !== seasonYear)) continue;
+      listed.add(link.xeroObjectId);
+      found.push({ id: link.localId, seasonYear: itsSeason, invoiceIds: [link.xeroObjectId] });
     }
   }
 }
@@ -453,7 +494,7 @@ export async function listOldInvoiceIds(db: PrismaClient): Promise<string[]> {
     const positions = await readChargePositions(db as unknown as Tx, charges.map((charge) => charge.id));
     for (const [index, charge] of charges.entries()) if (positions[index]!.billedCents === null) ids.add(charge.xeroInvoiceId!);
   }
-  for (const row of await readRowsWithoutABill(db, {})) for (const id of row.invoiceIds) ids.add(id);
+  for (const row of await readRowsWithoutABill(db, { seasonYear: null, memberIds: null })) for (const id of row.invoiceIds) ids.add(id);
   for (const fee of await readOldJoiningFees(db, null)) ids.add(fee.invoice.id);
   return [...ids].sort();
 }
@@ -513,7 +554,7 @@ export async function runMembershipTrial(args: {
   }
 
   // Counted, and left for part 4b.
-  const waiting = await readRowsWithoutABill(args.client, { ...(season === null ? {} : { seasonYear: season }), ...(members ? { memberId: { in: members } } : {}) });
+  const waiting = await readRowsWithoutABill(args.client, { seasonYear: season, memberIds: members });
   for (const row of waiting) report({ kind: "SEASON_ROW_WAITS", seasonYear: row.seasonYear, subscriptionId: row.id, why: row.invoiceIds.length > 0 ? "BILLED_ONLY_IN_XERO" : "MARKED_PAID_BY_HAND", xeroInvoiceIds: row.invoiceIds }, null);
 
   if (season === null) {
@@ -524,7 +565,9 @@ export async function runMembershipTrial(args: {
         if (result.value) report(result.value, null);
       } else report({ kind: "FEE_LEFT_OUT", memberId: fee.memberId, invoiceId: fee.invoice.id, ...failureWords(result.error, fee.memberId), feeCents: fee.feeCents }, null);
     }
-    for (const fee of await readJoiningFeesTurnedOff(args.client, members)) report(fee, null);
+    // Last, every other joining fee link: each invoice said above, or said here.
+    const said = new Set(outcomes.flatMap((outcome) => (outcome.kind === "FEE_READY" || outcome.kind === "FEE_LEFT_OUT" ? outcome.invoiceId : [])));
+    for (const fee of await readFeesNotAccountedFor(args.client, members, said)) report(fee, null);
   }
   return { outcomes, invoicesReadAt: invoices && readTimesOf(invoices), locks };
 }

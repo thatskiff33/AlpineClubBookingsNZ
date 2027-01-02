@@ -17,7 +17,7 @@ const notHeld: MembershipOutcome = { kind: "SEASON_LEFT_OUT", seasonYear: 2025, 
 const failed: MembershipOutcome = { kind: "SEASON_LEFT_OUT", seasonYear: 2025, chargeIds: ["c-5"], reason: "LOCK_TIMEOUT", detail: "another writer held these records too long", billedCents: 9_200 };
 const waits: MembershipOutcome = { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: "row-1", why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: ["inv-7", "inv-8"] };
 const byHand: MembershipOutcome = { kind: "SEASON_ROW_WAITS", seasonYear: 2024, subscriptionId: "row-2", why: "MARKED_PAID_BY_HAND", xeroInvoiceIds: [] };
-const fee: MembershipOutcome = { kind: "FEE_READY", memberId: "m-1", notes: [], money: { billedCents: 7_500, receivedCents: 7_500, takenOffCents: 0, owingCents: 0, heldCents: 0 } };
+const fee: MembershipOutcome = { kind: "FEE_READY", memberId: "m-1", invoiceId: "inv-5", notes: [], money: { billedCents: 7_500, receivedCents: 7_500, takenOffCents: 0, owingCents: 0, heldCents: 0 } };
 const feeOut: MembershipOutcome = { kind: "FEE_LEFT_OUT", memberId: "m-2", invoiceId: "inv-9", reason: "NO_STORED_AMOUNT", detail: "the link to its invoice inv-9 does not say what the fee was, and no fee is priced again", feeCents: null };
 const trial = (outcomes: MembershipOutcome[], invoicesReadAt: MembershipTrial["invoicesReadAt"] = { oldest: "2026-12-31T22:00:00.000Z", newest: "2027-01-02T03:04:05.000Z" }): MembershipTrial => ({ outcomes, invoicesReadAt, locks: [] });
 
@@ -85,6 +85,18 @@ describe("the owner's list of old subscription bills and joining fees", () => {
     expect(summary).toContain("  left out, for a person: AMOUNT_NOT_HELD 1");
     expect(summary).toContain("  left out, run again: LOCK_TIMEOUT 1");
     expect(formatMembershipSummary(trial([notHeld], null), money)).toContain("No Xero invoices were given with --read-xero");
+  });
+
+  it("ends with status 2, and says so, for a note to look in Xero on a ready or posted line, and 0 for any other note", () => {
+    for (const kind of ["NO_INVOICE_ON_RECORD", "VOID_NOT_RECORDED"] as const) {
+      for (const one of [sams, held, fee]) {
+        const outcome = { ...one, notes: [{ kind, cents: 11_500 }] } as MembershipOutcome;
+        expect(membershipNeedsAttention(trial([outcome])), `${kind} ${one.kind}`).toBe(true);
+        expect(formatMembershipSummary(trial([outcome]), money)).toContain("  for a person: 1 line(s) above have a note to look in Xero");
+      }
+    }
+    expect(membershipNeedsAttention(trial([held]))).toBe(false);
+    expect(formatMembershipSummary(trial([held]), money)).not.toContain("look in Xero");
   });
 
   it("ends with status 2 for anything left out or waiting, and 0 when all is ready or already posted", () => {

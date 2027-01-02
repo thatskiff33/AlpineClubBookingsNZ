@@ -1286,13 +1286,15 @@ Anything else is listed (`AMOUNT_NOT_HELD`, `INVOICE_AMOUNT_DIFFERS`,
 is R19 at the amount its invoice link recorded, on the day the invoice was
 sent, then its invoice's payments or void; a link with no amount is listed
 (`NO_STORED_AMOUNT`), and so are one invoice linked to two members
-(`INVOICE_LINKED_TWICE`) and a link a merge or a deletion turned off that no fee
-names (`LINK_TURNED_OFF`). An old exemption carries no money and is not posted.
+(`INVOICE_LINKED_TWICE`), a link a merge or a deletion turned off that no fee
+names (`LINK_TURNED_OFF`), and a live link the member's own fee does not name
+(`NO_FEE_NAMES_IT`). An old exemption carries no money and is not posted.
 
 Left for part 4b (Sekreton ALP-1495): a season row on a Xero invoice no
-bill in the app names, even where the row has since moved to another bill or been
-cleared, or marked paid by hand with no bill. The trial counts them
-(`WAITS_FOR_4B`). The run that saves (part 5) must read Xero afresh first.
+bill in the app names, even where the row has since moved to another bill, been
+cleared or been deleted, or marked paid by hand with no bill. The trial counts them
+(`WAITS_FOR_4B`). It asks every season and joining fee link, on or off, so each
+invoice is posted, listed, or already recorded as voided or as something else. The run that saves (part 5) must read Xero afresh first.
 
 ## 9. Bug-scenario acceptance matrix
 

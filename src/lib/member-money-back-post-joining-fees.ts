@@ -11,7 +11,7 @@ import "server-only";
  * the link recorded when the invoice was made, never the fee schedule's amount now,
  * on the day the invoice was sent. A link with no amount is listed. So is one
  * invoice linked to two members, for both, and a link that was turned off
- * (`readJoiningFeesTurnedOff`).
+ * or that no fee on record names (`readFeesNotAccountedFor`).
  *
  * HOW. Through the live doors only: `recordPastJoiningFee` makes the row and R19,
  * then `recordJoiningFeeInvoiceIn`, the body a live read of the invoice runs,
@@ -27,7 +27,7 @@ import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { recordPastJoiningFee } from "@/lib/joining-fee-charge";
-import { isVoidedLink, recordJoiningFeeInvoiceIn } from "@/lib/joining-fee-invoice";
+import { feeInvoiceWasMadeFor, isVoidedLink, recordJoiningFeeInvoiceIn } from "@/lib/joining-fee-invoice";
 import { memberInvoiceLinkWhere } from "@/lib/joining-fee-links";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import { readJoiningFeePosition, readPostedJoiningFees, readSubscriptionCensus, type ChargePosition, type MemberMoneyPostingContext } from "@/lib/member-money";
@@ -109,23 +109,39 @@ export async function readOldJoiningFees(db: Db, memberIds: readonly string[] | 
 }
 
 /**
- * The joining fees whose link was turned off though nobody recorded the invoice as
- * voided: what a merge does with the second member's, and a deletion with a member's
- * own. Ann and Sam were one person with two records and paid $75.00 on each: after the
- * merge only one $75.00 is on a live link. Each is listed, never posted, because no
- * record says whose it is now. One a fee's row names, or that another link still holds,
- * is counted there. `memberIds` are the members the links name, and a merged one's is
- * its old id, so a run over named members does not show it; the whole run does.
+ * NONE IN SILENCE: every joining fee link the run has not already said, on or off.
+ * `said`: the invoices of the fees it tried. Of the rest, one recorded as voided has no
+ * money on it, one a fee's row names, or that was made for a fee already in the journal
+ * (the app joins the two when it next meets the fee), is that fee's, and one that is off while
+ * another link to its invoice is on is that link's. Anything else is listed, never
+ * posted, because no record says which fee it was:
+ *
+ * - off: a merge turned off the second member's, or a deletion the member's own. Ann and
+ *   Sam were one person with two records and paid $75.00 on each.
+ * - on, beside a fee that does not name it: a merge moved Sam's old paid $75.00 to Ann,
+ *   whose own fee was charged by the app.
+ *
+ * `memberIds` are the members the links name, and a merged one's is its old id, so a run
+ * over named members does not show that one; the whole run does.
  */
-export async function readJoiningFeesTurnedOff(db: Db, memberIds: readonly string[] | null): Promise<Extract<JoiningFeeOutcome, { kind: "FEE_LEFT_OUT" }>[]> {
-  const off = await db.xeroObjectLink.findMany({ where: { ...feeLinksOf(memberIds), active: false }, orderBy: LINK_ORDER, select: FEE_LINK });
-  const invoiceIds = [...new Set(off.map((link) => link.xeroObjectId))];
+export async function readFeesNotAccountedFor(db: Db, memberIds: readonly string[] | null, said: ReadonlySet<string>): Promise<Extract<JoiningFeeOutcome, { kind: "FEE_LEFT_OUT" }>[]> {
+  const rest = (await db.xeroObjectLink.findMany({ where: { ...feeLinksOf(memberIds), active: undefined }, orderBy: LINK_ORDER, select: { ...FEE_LINK, active: true } })).filter((link) => !said.has(link.xeroObjectId));
+  const invoiceIds = [...new Set(rest.map((link) => link.xeroObjectId))];
   const links = await db.xeroObjectLink.findMany({ where: { xeroObjectType: "INVOICE", xeroObjectId: { in: invoiceIds } }, select: { xeroObjectId: true, active: true, metadata: true } });
   const fees = await db.memberJoiningFeeCharge.findMany({ where: { xeroInvoiceId: { in: invoiceIds } }, select: { xeroInvoiceId: true } });
-  const accounted = new Set([...links.filter((link) => link.active || isVoidedLink(link)).map((link) => link.xeroObjectId), ...fees.map((fee) => fee.xeroInvoiceId)]);
-  return off.filter((link) => !accounted.has(link.xeroObjectId)).map((link) => ({
-    kind: "FEE_LEFT_OUT", memberId: link.localId, invoiceId: link.xeroObjectId, reason: "LINK_TURNED_OFF", feeCents: feeCentsOf(link.metadata),
-    detail: `the link to its invoice ${link.xeroObjectId} was turned off, as a member merge or a deletion does, and no joining fee on record names that invoice`,
+  const settled = new Set([...links.filter(isVoidedLink).map((link) => link.xeroObjectId), ...fees.map((fee) => fee.xeroInvoiceId)]);
+  const on = new Set(links.filter((link) => link.active).map((link) => link.xeroObjectId));
+  const left = rest.filter((link) => !settled.has(link.xeroObjectId) && (link.active || !on.has(link.xeroObjectId)));
+  const itsOwn = new Set<string>();
+  for (const link of left) {
+    const held = [...await db.memberJoiningFeeCharge.findMany({ where: { memberId: link.localId }, select: { id: true } }), ...(await readPostedJoiningFees(db, [link.localId])).map((fee) => ({ id: fee.feeId }))];
+    if (held.length > 0 && await feeInvoiceWasMadeFor(db, held.map((fee) => fee.id), link.xeroObjectId)) itsOwn.add(link.xeroObjectId);
+  }
+  return left.filter((link) => !itsOwn.has(link.xeroObjectId)).map((link) => ({
+    kind: "FEE_LEFT_OUT", memberId: link.localId, invoiceId: link.xeroObjectId, feeCents: feeCentsOf(link.metadata),
+    ...(link.active
+      ? { reason: "NO_FEE_NAMES_IT" as const, detail: `its invoice ${link.xeroObjectId} is linked to the member, and the joining fee on record for them does not name it` }
+      : { reason: "LINK_TURNED_OFF" as const, detail: `the link to its invoice ${link.xeroObjectId} was turned off, as a member merge or a deletion does, and no joining fee on record names that invoice` }),
   }));
 }
 
@@ -158,6 +174,6 @@ export async function postJoiningFeeHistory(tx: Tx, memberId: string, context: M
   await recordJoiningFeeInvoiceIn(tx, context.journal, memberId, { tenantId: context.invoices!.tenantId, invoice: proven.invoice });
   const judged = await judgeMembership(tx, { chargeIds: [], feeIds: [memberId] }, context.money);
   if (judged.faults) return leftOut("JOURNAL_WOULD_NOT_PASS", judged.faults);
-  return { kind: "FEE_READY", memberId, money: moneyOf([await readJoiningFeePosition(tx, memberId)]),
+  return { kind: "FEE_READY", memberId, invoiceId: fee.invoice.id, money: moneyOf([await readJoiningFeePosition(tx, memberId)]),
     notes: [...judged.notes, ...(isVoidedXeroInvoice(proven.invoice) ? [{ kind: "VOID_NOT_RECORDED" as const, cents: fee.feeCents }] : [])] };
 }

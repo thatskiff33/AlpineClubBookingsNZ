@@ -81,7 +81,7 @@ const voidedInvoice = (id: string) => invoice(id, 0, [], { status: "VOIDED", tot
 /** The link a cancellation leaves of a credit on the season invoice. */
 const credit = (rowId: string, metadata: Row, on: string) => db.seed("xeroObjectLink", { id: `alloc-${rowId}-${on}`, localModel: "MemberSubscription", localId: rowId, xeroObjectType: "ALLOCATION", xeroObjectId: `a-${on}`,
   role: "MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION", metadata, createdAt: day(on) });
-const rowLink = (rowId: string, invoiceId: string, role = "SUBSCRIPTION_INVOICE", active = true) => db.seed("xeroObjectLink", { id: `season-${invoiceId}`, localModel: "MemberSubscription", localId: rowId, xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role, active, createdAt: day("2026-04-02") });
+const rowLink = (rowId: string, invoiceId: string, role = "SUBSCRIPTION_INVOICE", active = true, tag = "", metadata: Row = {}) => db.seed("xeroObjectLink", { id: `season-${invoiceId}${tag}`, metadata, localModel: "MemberSubscription", localId: rowId, xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role, active, createdAt: day("2026-04-02") });
 const feeLink = (memberId: string, invoiceId: string, metadata: Row, on: string, over: Row = {}) => db.seed("xeroObjectLink", { id: `fee-${memberId}-${invoiceId}`, localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: "ENTRANCE_FEE_INVOICE", metadata, createdAt: day(on), ...over });
 
 const run = async (over: Partial<Parameters<typeof runMembershipTrial>[0]> = {}) => (await runMembershipTrial({ client, invoices: file, pauseMs: 0, ...over })).outcomes;
@@ -183,14 +183,43 @@ describe("one family's season of old bills", () => {
     rowLink("row-sam", "inv-sams-old", "OTHER_SUBSCRIPTION_INVOICE");
     member("kim", {}, { status: "NOT_REQUIRED" });
     rowLink("row-kim", "inv-kims-old");
-    // Retired by an officer, recorded as another fee, or on a bill of the app's own: none of them is a season paid in Xero only.
+    // Retired by an officer, or voided, which turns off both links; recorded as a joining fee; or on a bill of the app's own: none of them is a season paid in Xero only.
     rowLink("row-kim", "inv-retired", "OTHER_SUBSCRIPTION_INVOICE", false);
+    rowLink("row-kim", "inv-retired", "SUBSCRIPTION_INVOICE", false, "-season");
+    rowLink("row-kim", "inv-fee");
+    feeLink("kim", "inv-fee", { feeAmountCents: 7_500, status: "VOIDED" }, "2026-03-05", { active: false });
     expect(await run()).toMatchObject([
       { kind: "SEASON_READY", chargeIds: ["a"], money: money(11_500, 0, 0, 11_500) },
       { kind: "SEASON_ROW_WAITS", subscriptionId: "row-kim", why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: ["inv-kims-old"] },
       { kind: "SEASON_ROW_WAITS", subscriptionId: "row-sam", why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: ["inv-sams-old"] },
     ]);
     expect(await listOldInvoiceIds(client)).toEqual(["inv-a", "inv-kims-old", "inv-sams-old"]);
+  });
+
+  it("a row whose only trace of a Xero-only invoice is a link turned off, as v0.16.0 left it: the invoice waits, and is read", async () => {
+    member("sam", {}, { xeroInvoiceId: "inv-a" });
+    bill("a", 11_500, "2026-05-01", ["sam"]);
+    invoice("inv-a", 11_500);
+    rowLink("row-sam", "inv-a");
+    rowLink("row-sam", "inv-sams-old", "SUBSCRIPTION_INVOICE", false);
+    expect(await run()).toMatchObject([
+      { kind: "SEASON_READY", chargeIds: ["a"], money: money(11_500, 0, 0, 11_500) },
+      { kind: "SEASON_ROW_WAITS", subscriptionId: "row-sam", why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: ["inv-sams-old"] },
+    ]);
+    expect(await listOldInvoiceIds(client)).toEqual(["inv-a", "inv-sams-old"]);
+  });
+
+  it("a season row deleted with its member's Xero contact leaves only the link: a whole run says it once, a run of that season too, and not where the row was made again", async () => {
+    rowLink("row-gone", "inv-gone", "SUBSCRIPTION_INVOICE", false, "", { seasonYear: 2025 });
+    rowLink("row-gone-too", "inv-gone", "SUBSCRIPTION_INVOICE", false, "-too", { seasonYear: 2025 });
+    rowLink("row-before", "inv-again", "SUBSCRIPTION_INVOICE", false, "", { seasonYear: 2026 });
+    member("sam", {}, { xeroInvoiceId: "inv-again" });
+    const gone = { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: "row-gone", why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: ["inv-gone"] };
+    expect(await run()).toEqual([expect.objectContaining({ subscriptionId: "row-sam", xeroInvoiceIds: ["inv-again"] }), gone]);
+    expect(await run({ seasonYear: 2025 })).toEqual([gone]);
+    expect(await run({ seasonYear: 2024 })).toEqual([]);
+    expect(await run({ memberIds: ["sam"] })).toHaveLength(1);
+    expect(await listOldInvoiceIds(client)).toEqual(["inv-again", "inv-gone"]);
   });
 
   it("a bill Xero shows voided that this database still has as sent: owed as before, and said", async () => {
@@ -413,7 +442,18 @@ describe("joining fees from before the ledger", () => {
       { kind: "FEE_LEFT_OUT", memberId: "gone", invoiceId: "inv-gone", reason: "LINK_TURNED_OFF", feeCents: 7_500 },
     ]);
     expect(await run({ memberIds: ["sam"] })).toHaveLength(1);
+    expect(await run({ memberIds: ["gone"] })).toMatchObject([{ invoiceId: "inv-gone" }]);
     expect(await run({ seasonYear: 2026 })).toEqual([]);
+  });
+
+  it("a live link the member's own fee does not name, as a merge leaves it: listed. Not where the invoice was made for that fee and the two are not joined yet", async () => {
+    for (const id of ["ann", "ben", "cat"]) { db.seed("member", { id }); feeLink(id, `inv-${id}`, { feeAmountCents: 7_500 }, "2026-02-05"); }
+    for (const id of ["ann", "ben"]) db.seed("memberJoiningFeeCharge", { id, memberId: id, chargedCents: 7_500, chargedAt: day("2026-05-05"), xeroInvoiceId: null, source: "APPROVAL" });
+    db.seed("memberJoiningFeeCharge", { id: "cat", memberId: "cat", chargedCents: 7_500, chargedAt: day("2026-05-05"), xeroInvoiceId: "inv-cat", source: "APPROVAL" });
+    db.seed("xeroSyncOperation", { id: "sent", localModel: "Member", localId: "ben", xeroObjectType: "INVOICE", xeroObjectId: "inv-ben", responsePayload: {}, createdAt: day("2026-05-05") });
+    db.seed("xeroSyncOperation", { id: "found", localModel: "Member", localId: "ann", xeroObjectType: "INVOICE", xeroObjectId: "inv-ann", responsePayload: { reason: "Joining fee invoice already linked for this member." }, createdAt: day("2026-05-05") });
+    expect(await run()).toMatchObject([{ kind: "FEE_LEFT_OUT", memberId: "ann", invoiceId: "inv-ann", reason: "NO_FEE_NAMES_IT", feeCents: 7_500 }]);
+    expect(await run()).toHaveLength(1);
   });
 
   it("a fee that would not pass the census is left out: a payment another record here says was deleted, that the file still has", async () => {

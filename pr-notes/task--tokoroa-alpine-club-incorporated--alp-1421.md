@@ -42,7 +42,9 @@
   - nothing of a damaged file is shown: `O` "says nothing of what a damaged file holds"
   - the file is for its owner alone: `O` "writes the file for its owner alone ..."
   - a member with no credit never runs every booking: `C` "--member with no credit: bills only ..."
-  - a season that left a Xero-only invoice still waits: `T` "a row moved off a Xero-only invoice ..."
-  - a fee link turned off, and one invoice linked twice, are listed: `T` "a fee link turned off ..." and "one invoice linked to two members ..."
+  - a season that left a Xero-only invoice still waits, by any link, on or off: `T` "a row moved off a Xero-only invoice ...", "a row whose only trace ..." and "a season row deleted with its member's Xero contact ..."
+  - a fee link turned off, a live link no fee names, and one invoice linked twice, are listed: `T` "a fee link turned off ...", "a live link the member's own fee does not name ..." and "one invoice linked to two members ..."
+  - a note to look in Xero ends the run with status 2: `P` "ends with status 2, and says so, for a note ..." (`P` is `member-money-back-post-subscriptions-report.test.ts`)
+  - the trial asks for the database by name when no settings file names one: `C` "asks for the database by name ..." and `site-settings-database.test.ts` "has to be typed ..."
   - a fee that would not pass the census is left out: `T` "a fee that would not pass the census ..."
   - what a failed season was for is in the left-out total: `T` "LOCK_TIMEOUT ..." and "a season that fails with one bill already in the journal ..."

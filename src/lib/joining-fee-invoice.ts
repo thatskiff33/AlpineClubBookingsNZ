@@ -109,6 +109,14 @@ export async function stampJoiningFeeInvoice(tx: Db, feeId: string, invoice: Joi
   return "stamped";
 }
 
+/** Which of these fees the invoice was made for: the one its own operation names. One that only found it linked names it too, and did not make it: after a merge it can be another member's. */
+export async function feeInvoiceWasMadeFor(tx: Pick<Db, "xeroSyncOperation">, feeIds: readonly string[], invoiceId: string): Promise<string | null> {
+  const operations = await tx.xeroSyncOperation.findMany({
+    where: { localModel: "Member", localId: { in: [...feeIds] }, xeroObjectType: "INVOICE", xeroObjectId: invoiceId }, select: { localId: true, responsePayload: true },
+  });
+  return operations.find((operation) => asRecord(operation.responsePayload)?.reason !== INVOICE_ALREADY_LINKED_REASON)?.localId ?? null;
+}
+
 /**
  * Put right what an earlier release left for this member: a fee in the journal with
  * no row, and an invoice linked to the member that no row names. Every door calls it
@@ -128,13 +136,9 @@ export async function ensureJoiningFeeCharge(tx: Db, memberId: string): Promise<
   if (unnamed.length === 0) return;
   const [link] = (await tx.xeroObjectLink.findMany({ where: memberInvoiceLinkWhere(memberId) })).filter((one) => !isVoidedLink(one));
   if (!link) return;
-  const operations = await tx.xeroSyncOperation.findMany({
-    where: { localModel: "Member", localId: { in: unnamed.map((fee) => fee.id) }, xeroObjectType: "INVOICE", xeroObjectId: link.xeroObjectId }, select: { localId: true, responsePayload: true },
-  });
-  // One that only found the invoice linked names it too, and did not make it: after a merge it can be another member's.
-  const sent = operations.find((operation) => asRecord(operation.responsePayload)?.reason !== INVOICE_ALREADY_LINKED_REASON);
+  const madeFor = await feeInvoiceWasMadeFor(tx, unnamed.map((fee) => fee.id), link.xeroObjectId);
   // Xero can answer an earlier release's repeated request with the voided invoice, and that worker links it again: the stamp turns it off.
-  const feeId = sent?.localId ?? (await isRecordedVoid(tx, link.xeroObjectId) ? unnamed[0]!.id : null);
+  const feeId = madeFor ?? (await isRecordedVoid(tx, link.xeroObjectId) ? unnamed[0]!.id : null);
   if (feeId) await stampJoiningFeeInvoice(tx, feeId, { id: link.xeroObjectId, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: (asRecord(link.metadata) ?? {}) as Prisma.JsonObject });
 }
 

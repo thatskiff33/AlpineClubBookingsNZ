@@ -15,12 +15,13 @@
   listed too, never guessed. A season on a Xero invoice no bill in the app names,
   or marked paid by hand with no bill, is counted and left for a later release,
   also where the member's season has since moved to another bill. An old joining
-  fee whose link a member merge turned off is listed, and so is one invoice
-  linked to two members. What is left out is totalled apart. Checks: the trial runs
+  fee whose link a member merge turned off is listed, and so are one invoice
+  linked to two members and an invoice the member's own fee does not name. What is left out is totalled apart. Checks: the trial runs
   only where the installation is declared a copy
-  (`APP_ENVIRONMENT_ROLE=non-production`). The read prints the database it is
+  (`APP_ENVIRONMENT_ROLE=non-production`), and asks for the database by name
+  (`--copy-database`) when no settings file names one. The read prints the database it is
   pointed at and runs only on the one the site's settings name, keeps its file
   outside the repository, and shows nothing of a damaged file. `--season <year>`
   tries one season's bills, and `--member <id>` now tries a member's bills and
   joining fee as well as their account credit. The command ends with status 2 when any
-  of these is left out. No money moves and nothing changes in Xero.
+  of these is left out, or has a note to look in Xero. No money moves and nothing changes in Xero.
