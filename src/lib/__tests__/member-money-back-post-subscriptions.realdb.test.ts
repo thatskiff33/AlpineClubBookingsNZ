@@ -66,7 +66,7 @@ let xeroTransport: (typeof import("@/test/providers/xero-transport"))["xeroTrans
 let resetRateLimits: () => void;
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 let priorConnection: { tenantId: string | null; expiresAt: Date } | null = null;
-let priorSettings: { useFeeScheduleItemCodes: boolean } | null = null;
+let priorSettings: { useFeeScheduleItemCodes: boolean; financialYearEndMonthOverride: number | null } | null = null;
 const fixture = subscriptionJournalFixture(PREFIX, () => db);
 
 const day = (date: string) => new Date(`${date}T01:00:00.000Z`);
@@ -148,7 +148,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
   async function readFile(): Promise<OldInvoiceFile> {
     liveSite.on = true;
     try {
-      const read = await reader.readOldInvoices({ ids: await trial.listOldInvoiceIds(db), earlier: null, session: transport, save: () => undefined, pause: async () => undefined });
+      const read = await reader.readOldInvoices({ ids: await trial.listOldInvoiceIds(db), earlier: null, openSession: async () => transport, save: () => undefined, pause: async () => undefined });
       expect(read.stopped).toBe("done");
       return read.file;
     } finally {
@@ -206,8 +206,8 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
     role = (await import("./helpers/environment-role")).declareEnvironmentRoleForSuite("non-production");
     (await import("@/lib/financial-year")).__setFinancialYearEndMonthForTesting(3);
     priorConnection = await db.xeroConnection.findUnique({ where: { id: "default" }, select: { tenantId: true, expiresAt: true } });
-    priorSettings = await db.membershipLockoutSettings.findUnique({ where: { id: "default" }, select: { useFeeScheduleItemCodes: true } });
-    await db.membershipLockoutSettings.upsert({ where: { id: "default" }, create: { id: "default", useFeeScheduleItemCodes: false }, update: { useFeeScheduleItemCodes: false } });
+    priorSettings = await db.membershipLockoutSettings.findUnique({ where: { id: "default" }, select: { useFeeScheduleItemCodes: true, financialYearEndMonthOverride: true } });
+    await db.membershipLockoutSettings.upsert({ where: { id: "default" }, create: { id: "default", useFeeScheduleItemCodes: false, financialYearEndMonthOverride: 3 }, update: { useFeeScheduleItemCodes: false, financialYearEndMonthOverride: 3 } });
     await db.xeroAccountMapping.upsert({ where: { key: "subscriptionIncome" }, create: { key: "subscriptionIncome", code: "203" }, update: {} });
     journal = await doors.resolveSubscriptionMoneyPostingContext();
   }, 60_000);
@@ -351,7 +351,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       const kim = await member();
       await bill(kim, [11_500], "2026-04-10");
       expect(await run([kim.id], file)).toMatchObject([{ kind: "SEASON_LEFT_OUT", reason: "AMOUNT_NOT_HELD", detail: expect.stringContaining("linked after the file was made") }]);
-      file.invoices[one.invoiceId!] = { state: "not-read", reason: "Xero answered 500" };
+      file.invoices[one.invoiceId!] = { state: "not-read", readAt: "2027-01-02T03:04:05.000Z", reason: "Xero answered 500" };
       expect(await run([sam.id], file)).toMatchObject([{ kind: "SEASON_LEFT_OUT", reason: "AMOUNT_NOT_HELD", detail: expect.stringContaining("Xero answered 500") }]);
     });
 
@@ -610,15 +610,14 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
     const everyTable = async () => {
       const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`;
       const state: Record<string, string> = {};
-      // The count of Xero calls is kept by every call, the read's own included; the trial makes none.
-      for (const { tablename } of tables.filter((table) => !table.tablename.startsWith("XeroApiUsage"))) {
+      for (const { tablename } of tables) {
         const [row] = await db.$queryRawUnsafe<{ rows: string }[]>(`SELECT count(*)::text || ':' || coalesce(md5(string_agg(xmin::text || '/' || ctid::text, ',' ORDER BY ctid)), '') AS rows FROM "${tablename}"`);
         state[tablename] = row!.rows;
       }
       return state;
     };
 
-    it("two runs give one report, and no table is changed by either", async () => {
+    it("two runs give one report, no table is changed by either, and Xero is asked nothing, not even the year-end it alone knows", async () => {
       const sam = await member();
       const first = await bill(sam, [11_500], "2026-04-10");
       await voidBill(first);
@@ -628,9 +627,16 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       const invoice = fake.createInvoice(randomUUID(), kim.contact, 7_500);
       await db.xeroObjectLink.create({ data: { localModel: "Member", localId: kim.id, xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceID, role: "ENTRANCE_FEE_INVOICE", metadata: { feeAmountCents: 7_500 }, createdAt: day("2026-03-05") } });
       const file = await readFile();
+      // As on a copy of a club that follows Xero's year-end: with none stored, looking it up would ask Xero, and could renew the live site's login.
+      await db.membershipLockoutSettings.update({ where: { id: "default" }, data: { financialYearEndMonthOverride: null } });
+      const asked: string[] = [];
+      const refusing = new Proxy({}, { get: (_target, operation) => { asked.push(String(operation)); throw new Error("the trial asked Xero"); } });
+      xeroOverride.setXeroClientForTests({ ...transport, xero: { accountingApi: refusing } as never });
       const before = await everyTable();
       const runs = [await trial.runMembershipTrial({ client: db, invoices: file, memberIds: [sam.id, kim.id], pauseMs: 0 }), await trial.runMembershipTrial({ client: db, invoices: file, memberIds: [sam.id, kim.id], pauseMs: 0 })];
       expect(await everyTable()).toEqual(before);
+      expect(asked).toEqual([]);
+      await db.membershipLockoutSettings.update({ where: { id: "default" }, data: { financialYearEndMonthOverride: 3 } });
       expect(runs[0]!.outcomes).toEqual(runs[1]!.outcomes);
       expect(runs[0]!.outcomes).toMatchObject([
         { kind: "SEASON_READY", chargeIds: [first.id, second.id].sort(), money: { billedCents: 20_700, receivedCents: 5_000, takenOffCents: 11_500, owingCents: 4_200 } },

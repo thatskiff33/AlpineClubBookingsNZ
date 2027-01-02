@@ -3636,8 +3636,11 @@ owing $0.00.
    wait between requests, so 2,400 invoices are about 60 requests and two
    minutes. It uses only the share of the day's Xero calls kept for work that
    can wait. If that share is spent, or Xero says to wait, it stops and keeps
-   the file: run the same command again and it carries on. Exit status 0 means
-   every invoice has an answer; 2 means run it again. The file holds members'
+   the file: run the same command again and it carries on, reading again
+   anything it read more than three days ago. Exit status 0 means
+   every invoice has an answer; 2 means run it again. The file also keeps the
+   month the club's financial year ends, which only Xero may know; if Xero does
+   not say, nothing is read. The file holds members'
    invoices and is written for its owner alone: keep it private, and delete it
    after the trial.
 
@@ -3650,10 +3653,16 @@ owing $0.00.
    ```
 
    The trial asks Xero nothing. It refuses a file read from another Xero
-   organisation than the copy's own. Take the backup after the read, or as soon
-   before it as you can: a payment made between the two is in one and not the
-   other, and its bill is then listed. `--season` and `--member` try no bookings,
-   and cannot be used with `--booking` or `--limit`.
+   organisation than the copy's own. Take the backup as close to the read as
+   you can. If the backup came later and holds a payment or a void the file
+   does not, that bill is listed: read again. A payment the app had not yet
+   recorded by then cannot be noticed, so its bill prints without it. If the
+   read came later, a payment made after the backup is counted. The summary
+   says when the oldest and the newest invoice were read. `--season` and
+   `--member` try no bookings, and `--booking` and `--limit` try no bills or
+   fees, so they cannot be used together. `--read-xero` cannot be used with
+   `--booking` or `--limit`, nor `--acknowledged` with `--season` or
+   `--member`.
 
 **One line is one family's season**: every bill joined to another by a season
 row both covered, or by an age-group change. They are all ready or all left out.
@@ -3663,13 +3672,13 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `SUBSCRIPTION READY` | Every check passes. Billed, received, taken off (let off, closed as already paid, replaced by a newer bill, or covered by another invoice), left owing, and anything held |
 | `SUBSCRIPTION ALREADY POSTED` | The live site has already put all of it in the journal |
 | `SUBSCRIPTION LEFT OUT` | It cannot be proved, so none of that family's season counts. The line gives the reason and what to do |
-| `SUBSCRIPTION WAITS` | A member's season with no bill in the app: billed only in Xero, or marked paid by hand. Counted, and read in a later part (Sekreton ALP-1495) |
+| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. A season whose own bill was closed or voided because it was paid on another invoice has this line as well. Counted, and read in a later part (Sekreton ALP-1495) |
 | `JOINING FEE READY`, `JOINING FEE LEFT OUT` | A joining fee invoiced before the ledger, at the amount its invoice was raised for |
 
 | Reason | Example | What to do |
 | --- | --- | --- |
-| `AMOUNT_NOT_HELD` | "Paid in Xero, amount not held": Sam's $115.00 bill has a Xero invoice and no file was given, the file does not hold it, or Xero could not be read | Read the invoices on the live site (step 1), then run again with `--read-xero` |
-| `CREDITED_IN_XERO` | Xero shows $15.00 credited on a $115.00 invoice, by a credit note, an overpayment or a prepayment, and the app recorded no let-off | It stays on the list. Give the list to the club's owner: an officer has to say what the credit was for |
+| `AMOUNT_NOT_HELD` | "Paid in Xero, amount not held": Sam's $115.00 bill has a Xero invoice and no file was given, the file does not hold it, Xero could not be read, or the app has recorded a payment or a void the file does not show | Read the invoices on the live site (step 1), then run again with `--read-xero` |
+| `CREDITED_IN_XERO` | Xero shows $15.00 credited on a $115.00 invoice, by a credit note, an overpayment or a prepayment, and the app recorded no let-off. A joining fee with any credit on its invoice is listed too | It stays on the list. Give the list to the club's owner: an officer has to say what the credit was for |
 | `INVOICE_AMOUNT_DIFFERS` | The bill is $115.00 here and its invoice is $90.00 in Xero | It stays on the list with both amounts. Give the list to the club's owner |
 | `PAYMENT_DAY_UNKNOWN` | A $50.00 payment in Xero has no date | Give it to a developer |
 | `LET_OFF_DAY_UNKNOWN` | A bill was closed or let off and no record says on which day, or for whom | It stays on the list, because nothing is dated by guess. Give the list to the club's owner |
@@ -3687,8 +3696,17 @@ check clears one (owner decision, 31 December 2026), for past seasons too; that
 needs the file, and without it the debt stays. Credited, paid by a credit note,
 or paid by an overpayment: listed, unless the app itself recorded the credit
 (a cancellation or an age-group change), which is posted on the day it was
-recorded. A deleted payment is not money received. A joining fee refunded by a
-credit note posts nothing for the refund, as on the live site.
+recorded. A deleted payment is not money received. A payment dated after the
+bill was marked paid by hand is held, because the mark had already paid it. A
+paid joining fee refunded by a credit note posts nothing for the refund, as on
+the live site.
+
+A note under a ready line that a bill "names no Xero invoice" means the app
+never recorded one for it. Look in Xero: if there is one, what was paid on it is
+not counted.
+
+**Do not add the ready figures to the journal's own.** A family's season counts
+all of its bills, even where the journal already holds one of them.
 
 **Exit status.** 2 also when a subscription bill or joining fee is left out or
 waits for a later part.

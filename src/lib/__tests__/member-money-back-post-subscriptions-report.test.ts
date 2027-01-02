@@ -19,7 +19,7 @@ const waits: MembershipOutcome = { kind: "SEASON_ROW_WAITS", seasonYear: 2025, s
 const byHand: MembershipOutcome = { kind: "SEASON_ROW_WAITS", seasonYear: 2024, subscriptionId: "row-2", why: "MARKED_PAID_BY_HAND" };
 const fee: MembershipOutcome = { kind: "FEE_READY", memberId: "m-1", notes: [], money: { billedCents: 7_500, receivedCents: 7_500, takenOffCents: 0, owingCents: 0, heldCents: 0 } };
 const feeOut: MembershipOutcome = { kind: "FEE_LEFT_OUT", memberId: "m-2", reason: "NO_STORED_AMOUNT", detail: "the link to its invoice inv-9 does not say what the fee was, and no fee is priced again", feeCents: null };
-const trial = (outcomes: MembershipOutcome[], invoicesReadAt: string | null = "2027-01-02T03:04:05.000Z"): MembershipTrial => ({ outcomes, invoicesReadAt, locks: [] });
+const trial = (outcomes: MembershipOutcome[], invoicesReadAt: MembershipTrial["invoicesReadAt"] = { oldest: "2026-12-31T22:00:00.000Z", newest: "2027-01-02T03:04:05.000Z" }): MembershipTrial => ({ outcomes, invoicesReadAt, locks: [] });
 
 describe("the owner's list of old subscription bills and joining fees", () => {
   it("says what a family's season comes to, in dollars, and names its bills", () => {
@@ -47,7 +47,7 @@ describe("the owner's list of old subscription bills and joining fees", () => {
   });
 
   it("names a season row waiting for part 4b, and a ready joining fee", () => {
-    expect(formatMembershipOutcome(waits, money)).toEqual(["SUBSCRIPTION WAITS  2025  season row row-1  WAITS_FOR_4B: billed only in Xero, with no bill in the app"]);
+    expect(formatMembershipOutcome(waits, money)).toEqual(["SUBSCRIPTION WAITS  2025  season row row-1  WAITS_FOR_4B: on a Xero invoice that no bill in the app names"]);
     expect(formatMembershipOutcome(fee, money)).toEqual(["JOINING FEE READY  member m-1  billed $75.00, received $75.00, taken off $0.00, left owing $0.00"]);
   });
 
@@ -67,12 +67,13 @@ describe("the owner's list of old subscription bills and joining fees", () => {
   it("the summary says nothing was saved, how old the invoices are, and which reasons are a person's", () => {
     const summary = formatMembershipSummary(trial([sams, notHeld, failed, waits, fee, feeOut]), money);
     expect(summary).toContain("NOTHING WAS SAVED");
-    expect(summary).toContain("read up to 2027-01-02T03:04:05.000Z. A payment made since is not in it.");
+    expect(summary).toContain("read from 2026-12-31T22:00:00.000Z to 2027-01-02T03:04:05.000Z. A payment made since is not in it.");
+    expect(summary).toContain("do not add these figures to the journal's own");
     expect(summary).toContain("ready 1   already posted 0   left out 2");
-    expect(summary).toContain("1 season row(s) billed only in Xero, 0 marked paid by hand with no bill");
+    expect(summary).toContain("1 season row(s) on a Xero invoice no bill in the app names, 0 marked paid by hand with no bill");
     expect(summary).toContain("  left out, for a person: AMOUNT_NOT_HELD 1");
     expect(summary).toContain("  left out, run again: LOCK_TIMEOUT 1");
-    expect(formatMembershipSummary(trial([notHeld], null), money)).toContain("No --read-xero file was given");
+    expect(formatMembershipSummary(trial([notHeld], null), money)).toContain("No Xero invoices were given with --read-xero");
   });
 
   it("ends with status 2 for anything left out or waiting, and 0 when all is ready or already posted", () => {

@@ -15,7 +15,7 @@
  * the run itself failed.
  */
 import "dotenv/config";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import process from "node:process";
 
 import { listOldInvoiceIds } from "../src/lib/member-money-back-post-subscriptions";
@@ -31,7 +31,8 @@ const USAGE = `Usage:
   it is refused on a copy. It only reads.
 
   --out <file>  Where to keep the invoices. If the file exists, the run carries
-                on from it and asks only for what it does not hold yet.
+                on from it, and asks only for what it does not hold yet and
+                for what it read more than three days ago.
   --help, -h    Show this help.
 
   Exit status: 0 every invoice has an answer; 2 it stopped early, or an invoice
@@ -55,8 +56,9 @@ function parseArgs(argv: readonly string[]): { out: string } {
 /** Written beside the file and moved over it, for its owner alone, so a stopped run never leaves half a file. */
 function save(path: string, file: OldInvoiceFile): void {
   const draft = `${path}.part`;
-  writeFileSync(draft, `${JSON.stringify(file, null, 1)}\n`, { mode: 0o600 });
-  chmodSync(draft, 0o600);
+  // A new file each time: one left behind could be open to others.
+  rmSync(draft, { force: true });
+  writeFileSync(draft, `${JSON.stringify(file, null, 1)}\n`, { mode: 0o600, flag: "wx" });
   renameSync(draft, path);
 }
 
@@ -71,7 +73,7 @@ async function main(): Promise<void> {
   const earlier = existsSync(out) ? parseOldInvoiceFile(readFileSync(out, "utf8")) : null;
   const ids = await listOldInvoiceIds(prisma);
   process.stdout.write(`${ids.length} invoice(s) named by old subscription bills, season rows, joining fees and what may cover a voided bill.${earlier ? ` The file already holds ${Object.keys(earlier.invoices).length}.` : ""}\n`);
-  const read = await readOldInvoices({ ids, earlier, session: await getAuthenticatedXeroClient(), save: (file) => save(out, file) });
+  const read = await readOldInvoices({ ids, earlier, openSession: getAuthenticatedXeroClient, save: (file) => save(out, file) });
   const entries = ids.map((id) => read.file.invoices[id]);
   const count = (state: string) => entries.filter((entry) => entry?.state === state).length;
   const unanswered = entries.filter((entry) => !entry || entry.state === "not-read").length;

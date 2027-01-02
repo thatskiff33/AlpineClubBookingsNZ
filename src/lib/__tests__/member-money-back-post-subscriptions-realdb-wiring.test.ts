@@ -18,13 +18,14 @@ describe("the old subscription bills trial's real-database proof stays wired int
       "one bill of a family's season cannot be proved: none of them is posted",
       "the bills are read again under their locks",
       "refuses a file read from another Xero organisation",
-      "two runs give one report, and no table is changed by either",
+      "two runs give one report, no table is changed by either, and Xero is asked nothing",
       "the same accounts as the fee lived through the app",
     ]) expect(suite).toContain(title);
   });
 
   it("the seed gate runs the trial's subscription part and requires it to leave nothing out", () => {
     const gate = readFileSync(resolve(__dirname, "../../..", "scripts/booking-ledger-seed-gate.sh"), "utf8");
-    expect(gate).toContain("membership.outcomes");
+    // Everything that is not ready or already posted ends the gate with status 1.
+    expect(gate).toMatch(/membershipOut = membership\.outcomes\.filter\(\(outcome\) => !\["SEASON_READY", "SEASON_ALREADY_POSTED", "FEE_READY"\]\.includes\(outcome\.kind\)\);\n\s*if \(membershipOut\.length > 0\) \{\n[^}]*\$\{[^}]*\}[^}]*process\.exit\(1\);\n\s*\}/);
   });
 });

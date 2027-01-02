@@ -12,7 +12,7 @@
   trial itself asks Xero nothing. A bill whose invoice was not read is listed as
   "paid in Xero, amount not held". One with a credit in Xero the app has no
   record of, an invoice for a different amount, or a payment with no date is
-  listed too, never guessed. A season billed only in Xero, or marked paid by
-  hand with no bill, is counted and left for a later release. `--season <year>`
+  listed too, never guessed. A season on a Xero invoice no bill in the app names,
+  or marked paid by hand with no bill, is counted and left for a later release. `--season <year>`
   and `--member <id>` try part of it. The command ends with status 2 when any
   of these is left out. No money moves and nothing changes in Xero.

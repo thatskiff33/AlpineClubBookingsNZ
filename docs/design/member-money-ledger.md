@@ -1205,7 +1205,8 @@ from the frozen row as it does live. What was paid on its invoice is held only
 in Xero (owner decision, 1 Jan 2027: read it from Xero). The read is a separate
 command for the live site (`old-membership-invoice-read.ts`), because a copy
 must never renew the live site's Xero sign-in. It writes a private file, and the
-trial reads only that file.
+trial reads only that file. The file also holds the month the club's financial
+year ends, because the cover rule needs it and looking it up can ask Xero.
 
 One family's season is one transaction: every bill joined by a season row both
 covered, or by an age-group change. The order, each entry on its own record's
@@ -1215,9 +1216,10 @@ day:
    Where the newer bill was posted live, it found nothing to take out then, so
    that step is run for it now (`withdrawReplacedVoidedCharges`). Without it a
    $115.00 bill voided and billed again at $92.00 would be owed at $207.00.
-2. R07 for the payments on each invoice, by the body a live read runs.
+2. R07 for the payments on each invoice, by the body a live read runs. One dated
+   after the bill was marked paid by hand waits until after step 3, so it is held.
 3. A close as already paid. Then, in the order of their own days, R08 for a
-   payment marked by hand and R20 for what a cancellation or an age-group change
+   payment marked by hand, on the day the last of the family was marked, and R20 for what a cancellation or an age-group change
    let off.
 4. The cover rule of `INV-MONEY-062`, for every season, from the invoices as
    read. It is today's answer, so it is dated today.
@@ -1226,15 +1228,16 @@ day:
 
 A bill is posted only from an invoice the file proves: read, with payments that
 add up to the amount paid, in the club's currency, for the bill's own amount,
-each payment dated, and credited by exactly what the app recorded letting off.
+each payment dated, credited by exactly what the app recorded letting off, and
+no older than what this database has recorded of it since (a payment or a void).
 Anything else is listed (`AMOUNT_NOT_HELD`, `INVOICE_AMOUNT_DIFFERS`,
 `CREDITED_IN_XERO`, `PAYMENT_DAY_UNKNOWN`, `LET_OFF_DAY_UNKNOWN`). A joining fee
 is R19 at the amount its invoice link recorded, on the day the invoice was
 sent, then its invoice's payments or void; a link with no amount is listed
 (`NO_STORED_AMOUNT`). An old exemption carries no money and is not posted.
 
-Left for part 4b (Sekreton ALP-1495): a season row with no bill in the app,
-billed only in Xero or marked paid by hand. The trial counts them
+Left for part 4b (Sekreton ALP-1495): a season row on a Xero invoice no
+bill in the app names, or marked paid by hand with no bill. The trial counts them
 (`WAITS_FOR_4B`). The run that saves (part 5) must read Xero afresh first.
 
 ## 9. Bug-scenario acceptance matrix

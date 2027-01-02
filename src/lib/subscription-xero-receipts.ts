@@ -27,6 +27,11 @@ const PAYMENT_LINKS = {
   subscription: { localModel: "MembershipSubscriptionCharge", role: SUBSCRIPTION_PAYMENT_ROLE },
   "joining-fee": { localModel: "MemberJoiningFeeCharge", role: JOINING_FEE_PAYMENT_ROLE },
 } as const;
+/** The payments the app has recorded on a subscription charge's invoice and not since retired as deleted. */
+export async function readRecordedPaymentIds(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, chargeId: string): Promise<string[]> {
+  const links = await db.xeroObjectLink.findMany({ where: { ...PAYMENT_LINKS.subscription, localId: chargeId, xeroObjectType: "PAYMENT", active: true }, orderBy: { xeroObjectId: "asc" }, select: { xeroObjectId: true } });
+  return links.map((link) => link.xeroObjectId);
+}
 /** The doors a payment on each kind's own invoice reaches: nothing else here differs. Only a subscription is marked paid by hand. */
 const doorsOf = (kind: ChargeKind) => kind === "subscription"
   ? { post: postSubscriptionXeroReceipt, reverse: reverseSubscriptionXeroReceipt, reverseVoid: reverseSubscriptionXeroReceiptsOfVoid, topUp: topUpSubscriptionManualReceipt }

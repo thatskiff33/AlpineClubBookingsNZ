@@ -261,9 +261,9 @@ export async function settleVoidedChargeFromReadIn(tx: Prisma.TransactionClient,
   return (await settleVoidedChargeIn(tx, journal, chargeId, change, readings)) ? change : null;
 }
 
-/** What invoices read earlier say, ready for the rule: which the app raised itself, and the club's way of telling a subscription invoice. No provider is asked. */
-export async function coverReadingsOf(invoices: ReadonlyMap<string, Invoice | null | undefined>): Promise<CoverReadings> {
-  const match = await buildSubscriptionInvoiceMatchOptions(await refreshFinancialYearConfig());
+/** What invoices read earlier say, ready for the rule: which the app raised itself, and the club's way of telling a subscription invoice. `yearEndMonth` is given, because looking it up can ask Xero: no provider is asked. */
+export async function coverReadingsOf(invoices: ReadonlyMap<string, Invoice | null | undefined>, yearEndMonth: number): Promise<CoverReadings> {
+  const match = await buildSubscriptionInvoiceMatchOptions(yearEndMonth);
   const read = [...invoices.values()].flatMap((invoice) => invoice ?? []);
   const raised = await membershipFeeInvoices(read);
   return { match, invoices, raisedByApp: new Set(read.flatMap((invoice) => (raised.has(invoice) && invoice.invoiceID ? [invoice.invoiceID] : []))) };

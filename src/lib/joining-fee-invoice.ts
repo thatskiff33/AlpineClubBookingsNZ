@@ -25,7 +25,8 @@ const INVOICE_LINKS = { xeroObjectType: "INVOICE", OR: [{ localModel: "Member", 
 const INVOICE_OF_LINK = { xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true } as const;
 const VOIDED = { path: ["status"], equals: "VOIDED" };
 
-const isVoidedLink = (link: { metadata: Prisma.JsonValue }) => asRecord(link.metadata)?.status === "VOIDED";
+/** Whether a joining fee invoice's link says the app recorded it as voided. */
+export const isVoidedLink = (link: { metadata: Prisma.JsonValue }) => asRecord(link.metadata)?.status === "VOIDED";
 
 /** Whether the app recorded this invoice as voided, on any of its links: an earlier release's worker can write one of them afresh. */
 const isRecordedVoid = async (tx: Db, invoiceId: string) => await tx.xeroObjectLink.findFirst({ where: { ...INVOICE_LINKS, xeroObjectId: invoiceId, metadata: VOIDED }, select: { id: true } }) !== null;

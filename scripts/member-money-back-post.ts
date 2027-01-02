@@ -25,7 +25,7 @@ import { parseBookingLedgerAcknowledgements } from "../src/lib/booking-ledger-pr
 import { getClubFormat } from "../src/lib/club-format-settings";
 import { runMemberMoneyTrial } from "../src/lib/member-money-back-post";
 import { formatTrialLocks, formatTrialOutcome, formatTrialSummary, trialNeedsAttention } from "../src/lib/member-money-back-post-report";
-import { runMembershipTrial } from "../src/lib/member-money-back-post-subscriptions";
+import { refuseAnotherOrganisationsFile, runMembershipTrial } from "../src/lib/member-money-back-post-subscriptions";
 import { formatMembershipOutcome, formatMembershipSummary, membershipNeedsAttention } from "../src/lib/member-money-back-post-subscriptions-report";
 import { parseOldInvoiceFile } from "../src/lib/old-membership-invoice-read";
 import { prisma } from "../src/lib/prisma";
@@ -60,6 +60,9 @@ const USAGE = `Usage:
                   fees. Bookings are not tried.
   --member <id>   This member's old subscription bills and joining fee only;
                   repeat for several. Bookings are not tried.
+                  --booking and --limit try bookings only, so they cannot be
+                  used with --season, --member or --read-xero. --acknowledged is
+                  for bookings, so not with --season or --member.
   --json          Print the whole result as JSON after the report. Its "locks"
                   part is how long each booking or group held the lock, and is the only
                   part that differs between two runs.
@@ -99,6 +102,9 @@ function parseArgs(argv: readonly string[]): Options {
   }
   if (options.bookingIds.length > 0 && options.limit !== null) throw new Error(`--booking and --limit cannot be used together\n\n${USAGE}`);
   if ((options.season !== null || options.memberIds.length > 0) && (options.bookingIds.length > 0 || options.limit !== null)) throw new Error(`--season and --member cannot be used with --booking or --limit\n\n${USAGE}`);
+  // An option the chosen part would not read is refused, so nobody believes it was used.
+  if (options.readXero && (options.bookingIds.length > 0 || options.limit !== null)) throw new Error(`--read-xero is for subscription bills and joining fees, which --booking and --limit leave out\n\n${USAGE}`);
+  if (options.acknowledged && (options.season !== null || options.memberIds.length > 0)) throw new Error(`--acknowledged is for bookings, which --season and --member leave out\n\n${USAGE}`);
   return options;
 }
 
@@ -110,6 +116,7 @@ async function main(): Promise<void> {
   const money = (cents: number) => formatCents(cents, format);
   // Read and checked before anything runs: a file that is not one stops the run here.
   const invoices = options.readXero ? parseOldInvoiceFile(readFileSync(options.readXero, "utf8")) : null;
+  await refuseAnotherOrganisationsFile(prisma, invoices);
   const membershipOnly = options.season !== null || options.memberIds.length > 0;
   const bookingsOnly = options.bookingIds.length > 0 || options.limit !== null;
   const trial = membershipOnly ? null : await runMemberMoneyTrial({

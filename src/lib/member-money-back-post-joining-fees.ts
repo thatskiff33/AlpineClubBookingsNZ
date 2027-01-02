@@ -13,8 +13,9 @@ import "server-only";
  *
  * HOW. Through the live doors only: `recordPastJoiningFee` makes the row and R19,
  * then `recordJoiningFeeInvoiceIn`, the body a live read of the invoice runs,
- * records its payments (R07) or its void. A fee refunded by a credit note in Xero
- * posts nothing for the refund, as it does live.
+ * records its payments (R07) or its void. A paid fee refunded by a credit note in
+ * Xero posts nothing for the refund, as it does live. One whose invoice Xero shows
+ * credited is listed.
  *
  * LOCKS (`INV-LOCK-001` to `003`). The member's lifecycle key, as the officer's
  * later charge takes it, then the fee's row inside the doors. No `lock(1)`: no
@@ -24,11 +25,11 @@ import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { recordPastJoiningFee } from "@/lib/joining-fee-charge";
-import { recordJoiningFeeInvoiceIn } from "@/lib/joining-fee-invoice";
+import { isVoidedLink, recordJoiningFeeInvoiceIn } from "@/lib/joining-fee-invoice";
 import { memberInvoiceLinkWhere } from "@/lib/joining-fee-links";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
-import { readJoiningFeePosition, readPostedJoiningFees, readSubscriptionCensus, type ChargePosition } from "@/lib/member-money";
-import { runDeferredJournalChecks, type BookingJournalContext } from "@/lib/member-money/doors";
+import { readJoiningFeePosition, readPostedJoiningFees, readSubscriptionCensus, type ChargePosition, type MemberMoneyPostingContext } from "@/lib/member-money";
+import { runDeferredJournalChecks } from "@/lib/member-money/doors";
 import type { JoiningFeeOutcome, MembershipMoney, MembershipNote } from "@/lib/member-money-back-post-subscriptions-report";
 import { provenOldInvoice, type OldInvoiceFile } from "@/lib/old-membership-invoice-read";
 import { asRecord } from "@/lib/xero-json";
@@ -39,7 +40,7 @@ type Db = Tx | PrismaClient;
 /** What every bill and fee of a run is posted with. Resolved before any transaction opens (`INV-LOCK-004`). */
 export interface MembershipTrialContext {
   /** Active: the run refuses to start otherwise. */
-  journal: BookingJournalContext;
+  journal: MemberMoneyPostingContext;
   currency: string;
   /** The invoices read on the live site; null with no `--read-xero` file. */
   invoices: OldInvoiceFile | null;
@@ -80,7 +81,7 @@ export async function readOldJoiningFees(db: Db, memberIds: readonly string[] | 
   const links = (await db.xeroObjectLink.findMany({
     where: { ...memberInvoiceLinkWhere({ in: [] }), localId: memberIds ? { in: [...memberIds] } : undefined },
     orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }], select: { localId: true, xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true, metadata: true, createdAt: true },
-  })).filter((link) => asRecord(link.metadata)?.status !== "VOIDED");
+  })).filter((link) => !isVoidedLink(link));
   const members = [...new Set(links.map((link) => link.localId))];
   const charged = new Set([
     ...(await db.memberJoiningFeeCharge.findMany({ where: { memberId: { in: members } }, select: { memberId: true } })).map((row) => row.memberId),
@@ -116,8 +117,9 @@ export async function postJoiningFeeHistory(tx: Tx, memberId: string, context: M
   if (!fee) return null;
   const leftOut = (reason: Extract<JoiningFeeOutcome, { kind: "FEE_LEFT_OUT" }>["reason"], detail: string): JoiningFeeOutcome => ({ kind: "FEE_LEFT_OUT", memberId, reason, detail, feeCents: fee.feeCents });
   if (fee.feeCents === null) return leftOut("NO_STORED_AMOUNT", `the link to its invoice ${fee.invoice.id} does not say what the fee was, and no fee is priced again`);
-  // A refund by credit note posts nothing, live or here, so what Xero shows credited is not compared.
-  const proven = provenOldInvoice(context.invoices, fee.invoice.id, { cents: fee.feeCents, currency: context.currency, recordedCreditCents: null }, context.money);
+  // The app never credits a joining fee's invoice. A credit on one settled it some way no record here explains, so it is listed
+  // rather than shown as still owed. A paid fee refunded by credit note is not that: the note is paid out, and the invoice stays paid.
+  const proven = provenOldInvoice(context.invoices, fee.invoice.id, { cents: fee.feeCents, currency: context.currency, recordedCreditCents: 0 }, context.money);
   if ("reason" in proven) return leftOut(proven.reason, proven.detail);
   if (!await recordPastJoiningFee(tx, context.journal, { memberId, chargedCents: fee.feeCents, chargedAt: await chargedOn(tx, fee), invoice: fee.invoice })) return null;
   await recordJoiningFeeInvoiceIn(tx, context.journal, memberId, { tenantId: context.invoices!.tenantId, invoice: proven.invoice });

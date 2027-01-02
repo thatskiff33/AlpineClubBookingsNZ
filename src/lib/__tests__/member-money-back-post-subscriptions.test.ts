@@ -6,6 +6,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Invoice } from "xero-node";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { SubscriptionHistoryMemoryDb } from "./support/subscription-history-memory-db";
 
@@ -20,7 +21,7 @@ vi.mock("@/lib/member-money/doors", async (original) => {
   } };
 });
 vi.mock("@/lib/club-format-settings", async (original) => ({ ...(await original<object>()), getClubFormat: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST }));
-vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: async () => 3, clubCurrentSeasonYear: async () => 2026 }));
+vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: async () => { throw new Error("the trial asked for the year-end, which can reach Xero"); }, clubCurrentSeasonYear: async () => 2026 }));
 vi.mock("@/lib/membership-lockout-settings", () => ({ loadMembershipLockoutSettings: async () => ({ useFeeScheduleItemCodes: false, textFallbackEnabled: true }) }));
 vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: async () => ({ code: "203", itemCode: null }), getSubscriptionItemCodes: async () => [], getJoiningFeeTerms: async () => ({ category: "ADULT", amountCents: 7_500 }) }));
 /** An officer's task about a part-covered bill is not the journal's: the cover rule's own tests prove it. */
@@ -30,10 +31,11 @@ vi.mock("@/lib/xero-booking-invoice-reference", async (original) => ({ ...(await
 import { closeSubscriptionCharge, journalOnDay, postSubscriptionCharge, postSubscriptionManualReceipt, waiveSubscriptionCharge } from "@/lib/member-money/doors";
 import { listOldInvoiceIds, runMembershipTrial } from "@/lib/member-money-back-post-subscriptions";
 import type { MembershipOutcome } from "@/lib/member-money-back-post-subscriptions-report";
-import type { OldInvoiceFile } from "@/lib/old-membership-invoice-read";
+import { oldInvoiceOf, type OldInvoiceFile } from "@/lib/old-membership-invoice-read";
 import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 
 const context = memberMoneyTestContext();
+const READ_AT = "2027-01-02T03:04:05.000Z";
 const day = (date: string) => new Date(`${date}T01:00:00.000Z`);
 type Row = Record<string, unknown>;
 type Payment = [paymentId: string, cents: number, on: string | null];
@@ -48,7 +50,7 @@ beforeEach(() => {
   h.fail = null;
   h.journal.mockResolvedValue(context);
   client = db.database as unknown as PrismaClient;
-  file = { version: 1, tenantId: "tenant-1", readAt: "2027-01-02T03:04:05.000Z", invoices: {} };
+  file = { version: 1, tenantId: "tenant-1", yearEndMonth: 3, invoices: {} };
 });
 
 /** A member and their season row. */
@@ -61,9 +63,11 @@ function invoice(id: string, cents: number, payments: Payment[] = [], over: Row 
   const paid = payments.reduce((sum, [, one]) => sum + one, 0);
   const held = { invoiceID: id, type: "ACCREC", status: "AUTHORISED", currencyCode: "NZD", total: cents / 100, amountPaid: paid / 100, amountCredited: 0, amountDue: (cents - paid) / 100,
     payments: payments.map(([paymentID, one, date]) => ({ paymentID, amount: one / 100, date, status: "AUTHORISED" })), ...over };
-  file.invoices[id] = { state: "read", invoice: held };
+  file.invoices[id] = { state: "read", readAt: READ_AT, invoice: held };
   return held;
 }
+/** An invoice as a live read of Xero would give it. */
+const heldInvoice = (id: string) => oldInvoiceOf(file, id) as { invoice: Invoice };
 /** A bill the app made on `on`, covering `covers`; on invoice `inv-<id>` unless `over` says otherwise. */
 function bill(id: string, cents: number, on: string, covers: string[], over: Row = {}, claim: Row = {}) {
   db.seed("membershipSubscriptionCharge", { id, recipientMemberId: covers[0] ?? "sam", seasonYear: 2026, status: "EMAILED", appOnly: false, billingBasis: "PER_MEMBER", chargedAmountCents: cents,
@@ -122,7 +126,7 @@ describe("one family's season of old bills", () => {
     const copied = await only();
     await r18("a");
     await r18("b", ["a"]);
-    await recordSubscriptionInvoicePayments({ tenantId: "tenant-1", invoice: (file.invoices["inv-b"] as { invoice: never }).invoice });
+    await recordSubscriptionInvoicePayments({ tenantId: "tenant-1", invoice: heldInvoice("inv-b").invoice });
     await lived((tx) => waiveSubscriptionCharge(tx, journalOnDay(context, day("2026-06-25")), { chargeId: "b", waiver: { kind: "cancellation", participantId: "leaver" }, cents: 4_200 }));
     expect(await only()).toEqual({ ...copied, kind: "SEASON_ALREADY_POSTED" });
   });
@@ -153,9 +157,53 @@ describe("one family's season of old bills", () => {
     member("sam", {}, { seasonYear: 2025, xeroInvoiceId: "inv-family" });
     bill("a", 11_500, "2025-04-10", ["sam"], { ...voided, seasonYear: 2025 }, released("2025-05-01"));
     voidedInvoice("inv-a");
-    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500), notes: [{ kind: "VOIDED_DEBT_STANDS", cents: 11_500 }] });
+    // The family's invoice is in no bill here, so it is counted for part 4b either way.
+    const waits = { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: "row-sam", why: "BILLED_ONLY_IN_XERO" };
+    expect(await run()).toMatchObject([{ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500), notes: [{ kind: "VOIDED_DEBT_STANDS", cents: 11_500 }] }, waits]);
     invoice("inv-family", 30_000, [], { date: "2025-06-20", contact: { contactID: "contact-sam" }, lineItems: [{ accountCode: "203", description: "Family subscription" }] });
-    expect(await only()).toMatchObject({ kind: "SEASON_READY", seasonYear: 2025, money: money(11_500, 0, 11_500, 0) });
+    expect(await run()).toMatchObject([{ kind: "SEASON_READY", seasonYear: 2025, money: money(11_500, 0, 11_500, 0) }, waits]);
+    // Judged by the club's own year-end, from the file: a year ending in June puts 20 June 2025 in the season before.
+    file.yearEndMonth = 6;
+    expect((await run())[0]).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500) });
+  });
+
+  it("a bill closed as already paid because its member paid another invoice: that invoice is counted for part 4b, and read", async () => {
+    member("sam", {}, { status: "PAID", xeroInvoiceId: "inv-by-hand" });
+    bill("a", 11_500, "2026-04-10", ["sam"], { status: "NOT_REQUIRED", xeroInvoiceId: null }, released("2026-05-20"));
+    expect(await run()).toMatchObject([{ kind: "SEASON_READY", money: money(11_500, 0, 11_500, 0) }, { kind: "SEASON_ROW_WAITS", subscriptionId: "row-sam", why: "BILLED_ONLY_IN_XERO" }]);
+    expect(await listOldInvoiceIds(client)).toEqual(["inv-by-hand"]);
+  });
+
+  it("a family marked on two days, with $30.00 let off between: the cash is what was left on the last day, not the whole bill", async () => {
+    member("sam", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-05-12") });
+    member("kim", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-06-09") });
+    bill("a", 30_000, "2026-04-10", ["sam", "kim"]);
+    invoice("inv-a", 30_000, [], { amountCredited: 30 });
+    db.seed("memberSubscriptionAgeUpAdjustment", { id: "up", seasonChargeId: "a", kind: "CREDIT", status: "CREDITED_ON_INVOICE", creditInvoiceId: "inv-a", creditInvoiceAmountCents: 3_000 });
+    db.seed("xeroObjectLink", { id: "note", localModel: "MemberSubscriptionAgeUpAdjustment", localId: "up", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn", role: "AGE_UP_CREDIT_NOTE", createdAt: day("2026-06-03") });
+    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(30_000, 27_000, 3_000, 0) });
+  });
+
+  it("$50.00 paid in Xero after the bill was marked paid by hand is held beside the mark's $115.00; paid before it, the mark was for the rest", async () => {
+    member("sam", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-05-12") });
+    bill("a", 11_500, "2026-04-10", ["sam"]);
+    invoice("inv-a", 11_500, [["p-1", 5_000, "2026-05-20"]]);
+    const after = await only();
+    expect(after).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 16_500, 0, 0, 5_000) });
+    invoice("inv-a", 11_500, [["p-1", 5_000, "2026-05-10"]]);
+    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 11_500, 0, 0) });
+    // As it happened, the payment last.
+    invoice("inv-a", 11_500, [["p-1", 5_000, "2026-05-20"]]);
+    await r18("a");
+    await lived((tx) => postSubscriptionManualReceipt(tx, context, { chargeId: "a", paidAt: day("2026-05-12") }));
+    await recordSubscriptionInvoicePayments({ tenantId: "tenant-1", invoice: heldInvoice("inv-a").invoice });
+    expect(await only()).toEqual({ ...after, kind: "SEASON_ALREADY_POSTED" });
+  });
+
+  it("a bill meant for Xero that names no invoice is said: Xero may hold one, and its payments", async () => {
+    member("sam");
+    bill("a", 11_500, "2026-04-10", ["sam"], { status: "CONFLICT", xeroInvoiceId: null });
+    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500), notes: [{ kind: "NO_INVOICE_ON_RECORD", cents: 11_500 }] });
   });
 
   it("a family's voided bill an invoice covers only in part: the debt stands, and no officer's task is raised by a trial", async () => {
@@ -164,7 +212,7 @@ describe("one family's season of old bills", () => {
     bill("a", 11_500, "2025-04-10", ["sam", "kim"], { ...voided, seasonYear: 2025 }, released("2025-05-01"));
     voidedInvoice("inv-a");
     invoice("inv-family", 30_000, [], { date: "2025-06-20", contact: { contactID: "contact-sam" }, lineItems: [{ accountCode: "203", description: "Family subscription" }] });
-    expect(await only()).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500), notes: [{ kind: "VOIDED_DEBT_STANDS" }] });
+    expect((await run())[0]).toMatchObject({ kind: "SEASON_READY", money: money(11_500, 0, 0, 11_500), notes: [{ kind: "VOIDED_DEBT_STANDS" }] });
     expect(h.raiseTask).not.toHaveBeenCalled();
   });
 
@@ -197,12 +245,14 @@ describe("one family's season of old bills", () => {
 describe("a season that cannot be proved is left out whole, and never guessed", () => {
   const invoiced = (over: Row = {}, payments: Payment[] = []) => { member("sam"); bill("a", 11_500, "2026-04-10", ["sam"]); invoice("inv-a", 11_500, payments, over); };
   it.each<[string, string, () => void]>([
-    ["AMOUNT_NOT_HELD", "was not read", () => { invoiced(); file.invoices["inv-a"] = { state: "not-read", reason: "Xero answered 500" }; }],
+    ["AMOUNT_NOT_HELD", "was not read", () => { invoiced(); file.invoices["inv-a"] = { state: "not-read", readAt: READ_AT, reason: "Xero answered 500" }; }],
     ["CREDITED_IN_XERO", "credited with no record here", () => invoiced({ amountCredited: 15 })],
     ["INVOICE_AMOUNT_DIFFERS", "for another amount", () => invoiced({ total: 90 })],
     ["PAYMENT_DAY_UNKNOWN", "a payment with no day", () => invoiced({}, [["p-1", 5_000, null]])],
     ["LET_OFF_DAY_UNKNOWN", "a credit with no leaver named", () => { invoiced({ amountCredited: 15 }); credit("row-sam", { invoiceId: "inv-a", amountCents: 1_500 }, "2026-06-25"); }],
     ["LET_OFF_DAY_UNKNOWN", "an app-only bill let off when its last member left", () => { member("sam"); bill("a", 11_500, "2026-04-10", ["sam"], { ...voided, appOnly: true, xeroInvoiceId: null }, released("2026-05-01")); }],
+    ["AMOUNT_NOT_HELD", "a payment recorded here that the file lacks", () => { invoiced(); db.seed("xeroObjectLink", { id: "paid", localModel: "MembershipSubscriptionCharge", localId: "a", xeroObjectType: "PAYMENT", xeroObjectId: "p-later", role: "SUBSCRIPTION_PAYMENT" }); }],
+    ["AMOUNT_NOT_HELD", "voided here since the file was made", () => { invoiced({}, [["p-1", 5_000, "2026-05-10"]]); db.rows("membershipSubscriptionCharge", { id: "a" })[0]!.status = "VOIDED"; }],
     ["JOURNAL_WOULD_NOT_PASS", "the app reads it as paid, and Xero shows no payment", () => { invoiced(); db.rows("memberSubscription", { id: "row-sam" })[0]!.status = "PAID"; }],
   ])("%s: %s", async (reason, _why, build) => {
     build();
@@ -277,12 +327,14 @@ describe("joining fees from before the ledger", () => {
     expect(JSON.stringify(db.tables)).toBe(before);
   });
 
-  it("no stored amount, another amount in Xero, and no file: each listed, never priced again", async () => {
-    for (const id of ["ann", "ben"]) db.seed("member", { id });
+  it("no stored amount, another amount in Xero, settled there by a credit, and no file: each listed, never priced again", async () => {
+    for (const id of ["ann", "ben", "cat"]) db.seed("member", { id });
+    feeLink("cat", "inv-cat", { feeAmountCents: 7_500 }, "2026-03-05");
+    invoice("inv-cat", 7_500, [], { amountCredited: 75, amountDue: 0 });
     feeLink("ann", "inv-ann", {}, "2026-03-05");
     feeLink("ben", "inv-ben", { feeAmountCents: 7_500 }, "2026-03-05");
     invoice("inv-ben", 9_000);
-    expect((await run()).map((outcome) => outcome.kind === "FEE_LEFT_OUT" && [outcome.memberId, outcome.reason])).toEqual([["ann", "NO_STORED_AMOUNT"], ["ben", "INVOICE_AMOUNT_DIFFERS"]]);
+    expect((await run()).map((outcome) => outcome.kind === "FEE_LEFT_OUT" && [outcome.memberId, outcome.reason])).toEqual([["ann", "NO_STORED_AMOUNT"], ["ben", "INVOICE_AMOUNT_DIFFERS"], ["cat", "CREDITED_IN_XERO"]]);
     expect(await only({ invoices: null, memberIds: ["ben"] })).toMatchObject({ kind: "FEE_LEFT_OUT", reason: "AMOUNT_NOT_HELD", feeCents: 7_500 });
   });
 });
