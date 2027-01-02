@@ -2973,7 +2973,11 @@ It prints:
 
 - per identity, how many bookings it applies to, agree, disagree, are
   classified, or are a coverage gap;
-- **coverage**: bookings with money and no lines (`NO_LINES`), paid bookings not
+- **coverage**: bookings with money and no lines (`NO_LINES`; not a cancelled
+  booking whose refunded total is only the credit note that cleared its unpaid
+  invoice, where that note's stored record proves it to the cent, #5950. One
+  cleared by a note from before #3535, or whose price was raised before the
+  cancel, cannot be proved and stays listed), paid bookings not
   confirmed on the ledger, edits, change fees or account-credit rows no line
   records, captured transactions and recorded card refunds with no live line
   of their own (`UNPOSTED_SETTLEMENT`), and money handed back before the

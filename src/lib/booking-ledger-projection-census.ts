@@ -76,6 +76,7 @@ import {
   type ResidualComponent,
 } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
+import { onlyUnpaidInvoiceCleared } from "@/lib/booking-ledger-projection-census-unpaid-invoice";
 import {
   GROUP_SETTLEMENT_KEY_EXAMPLES,
   groupSettlementBankRefundCents,
@@ -262,12 +263,13 @@ function coverageOnly(identity: BookingLedgerIdentity, kind: BookingLedgerCovera
 /** Money columns, or rows the posters would have posted from: what makes "no lines" a gap. */
 function hasMoneyColumns(row: BookingLedgerCensusRow): boolean {
   const payment = row.payment;
+  const nobodyPaid = onlyUnpaidInvoiceCleared(row);
   return (
     (isPaidLikeBookingStatus(row.booking.status) && row.booking.finalPriceCents !== 0) ||
     (payment !== null &&
-      ((isCapturedPaymentStatus(payment.status) && payment.amountCents > 0) ||
+      ((!nobodyPaid && isCapturedPaymentStatus(payment.status) && payment.amountCents > 0) ||
         payment.creditAppliedCents !== 0 ||
-        payment.refundedAmountCents !== 0 ||
+        (!nobodyPaid && payment.refundedAmountCents !== 0) ||
         payment.changeFeeCents !== 0 ||
         outstandingAdditionalAskCents(payment) > 0)) ||
     row.transactions.some((txn) => isCapturedTransactionStatus(txn.status) && txn.amountCents > 0) ||

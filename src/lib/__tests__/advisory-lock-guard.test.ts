@@ -2513,6 +2513,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const NOTE_ALLOCATION_ROLE_FILES: Record<string, string> = {
       "src/lib/xero-note-allocation-link-roles.ts": "defines the role",
       "src/lib/xero-clearing-allocations.ts": "re-exports it and reads the links (the clearing-note readers)",
+      "src/lib/xero-clearing-allocation-links.ts": "pure: what such a link records, over links its callers have read (#4767, #4786)",
       "src/lib/xero-booking-repair-classify.ts": "reads the links to classify a booking; its backfill actions are written by xero-booking-repair-passes.ts",
       "src/lib/xero-inbound/linked-refunded-total.ts": "reads the links for the refunded-total decision",
       "src/lib/xero-inbound/live-note-link.ts": "reads whether a payment has such a link at all, for the recount of its rows and the audit over it (ALP-1068)",
