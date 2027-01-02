@@ -275,6 +275,7 @@ async function markPaidBack(review?: { note: string; confirmedAmountCents: numbe
   return task.id;
 }
 
+/** #5290 review (N4), #5661: the booking cancelled by an officer through the real paid cancel, refunded to card or as account credit. */
 async function cancel(method: "card" | "credit" = "card"): Promise<void> {
   const { cancelBooking } = await import("@/lib/booking-cancel");
   expect(await cancelBooking(BOOKING, OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, method)).toMatchObject({ status: 200 });
