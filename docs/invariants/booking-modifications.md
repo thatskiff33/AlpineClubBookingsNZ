@@ -22,7 +22,7 @@ Every heading below whose whole text is an `INV-*` ID defines that invariant. ID
 are permanent: never renumbered, never reused. **The text under each ID is a
 verbatim move from the source document and must not be reworded in place** —
 only the ID heading lines were added. Entries compacted under #4990 are the
-exception: each keeps the rule, the code that enforces it and a link, and the
+exception: each keeps the rule and what enforces or explains it, and the
 passages removed from it are archived as comments on the issues it cites. Do not
 restore that text; [`WORD_BUDGETS.md`](WORD_BUDGETS.md) holds each entry to its
 length.
@@ -232,18 +232,20 @@ changed guests and nights, at current season rates.
 - **A night already bought** keeps the price stored on its `BookingGuestNight`
   row, so a season-rate change after booking never reaches it. Adding one guest
   costs exactly that guest's price; removing one returns exactly theirs, policy
-  permitting. Where the stored rows do not price every night, `INV-MOD-028` gives
-  each held night its value, never current rates.
+  permitting. Where the stored rows do not price every night, or do
+  not sum to the guest's total, `INV-MOD-028` gives each held night its value,
+  never current rates.
 - **An untouched guest** is priced over exactly the nights they hold (#1093): a
   partial-stay guest never gains nights because another guest was added or
   removed.
-- **A date change without explicit stays for guests** resets every guest, partial
+- **A date change without explicit stays for guests** (the batch-path policy; a
+  stay under way follows `INV-MOD-025`) resets every guest, partial
   stays included, onto the full new range and re-syncs their `BookingGuestNight`
   rows to the newly priced nights.
 - **A guest added mid-life** gets night rows at creation, so later edits honour
   the prices they joined at.
 
-**The waitlist offer reprice is the other deliberate exception.** An offer
+**The waitlist offer reprice is a deliberate exception.** An offer
 re-bases the whole booking at current rates before the member confirms, and the
 offer email states that price. A failure inside that reprice falls back to the
 stored snapshot. The one step outside that protection is the promotion build-up
@@ -254,7 +256,7 @@ bookings that were not quote-priced (#1098). Guests without rows are therefore
 only on quote-priced bookings, which the #1032 edit block covers, or were created
 outside the app.
 
-Member guide: [How a booking change is priced](../guides/bookings.md#how-a-booking-change-is-priced).
+Operator guide: [How a booking change is priced](../guides/bookings.md#how-a-booking-change-is-priced).
 History: #1093, #1098, #3031, #3166, #4317.
 
 ## INV-MOD-006
@@ -281,7 +283,7 @@ matches what saving charges.
 **Every season row reaches pricing through `toSeasonRateData`, which carries the
 season's `type`** (#2756). It is the only production mapping, by census
 (`in-progress-edit-sold-price-census.test.ts`). `summerOnly` defaults to `true`
-and tests that type, and the field is optional, so a second mapper that dropped
+and tests that type, and `SeasonRateData.type` is optional, so a second mapper that dropped
 it would withhold the discount with no type error.
 
 **The substituted rate has two consequences on every path here.** A
@@ -749,7 +751,7 @@ against pre-clamp slices. After COMPLETE, the retry reads the converged slices.
 The paid or captured cancel takes no such fence: it restores credit from the
 payment mirror, capped, and never sizes a clearing amount from slices.
 
-Locks: [the writer's section](../CONCURRENCY_AND_LOCKING.md). History: #1887, #1924.
+Locks: [the deallocation fence](../CONCURRENCY_AND_LOCKING.md#composition-application-approval-mapping-e10-1936). History: #1887, #1924.
 
 ## INV-MOD-017
 
@@ -887,9 +889,9 @@ nights it creates** (#2736, #2743). What each night is worth is `INV-MOD-066`.
 - **Nights, never the envelope.** `buildInProgressGuestRangePlan` prices, quotes
   and writes each guest over their `BookingGuestNight` rows, expanding
   `stayStart`/`stayEnd` only for a guest with no rows. A gap stays a gap.
-- **Beds.** Capacity ranges carry those nights and start at the earliest one
-  occupied, so a full night or whole-lodge hold the edit puts nobody on cannot
-  refuse it.
+- **Beds.** Capacity ranges carry those nights. The check starts at the earliest
+  future night occupied, not the pricing anchor, so an over-capacity or held night
+  before it cannot refuse the save.
 - **New nights** reach an existing guest only when the check-out moves, and only
   in `[bookingCheckOut, newCheckOut)`, after their last held night. Every
   remaining guest gets them, a departed one included. One whose nights stop short
@@ -900,12 +902,11 @@ nights it creates** (#2736, #2743). What each night is worth is `INV-MOD-066`.
 - **Uncovered tail.** `Booking.checkOut` may claim nights no remaining guest
   holds; the save is accepted.
 - **Refusal.** When no remaining guest holds a night from the edit window on, the
-  save is refused, naming the morning after the last held night, clamped at
-  `editableFrom`. Removing everyone keeps the original sentence. Both routes
-  replace the text (#1888).
+  save is refused. The plan's message names the morning after the last held night,
+  clamped at `editableFrom`; both routes show a generic error instead (#1888).
 - **Quote.** Existing guests share one total line, not itemised.
-- **Exception approvals** execute this plan's party, which is authoritative over
-  the frozen proposal's wider one.
+- **Exception approvals** execute this plan's party, not the frozen proposal's
+  wider one.
 - **Ordinary stays do not move.** A contiguous stay to the check-out, exactly
   priced at an unchanged rate, matches the pre-#2736 arithmetic to the cent.
 - **History is not repriced.** A correction is an owner decision and a separate,
@@ -924,26 +925,27 @@ Pinned by `booking-edit-guest-ranges-sparse.test.ts`. More:
   alike. A night given back is credited at that value, never today's rate. A kept
   night cancels, so an extension costs exactly the nights it adds.
 - **Never below nothing.** A negative stored `priceCents` is no price, so giving a
-  night back never charges the member. No edit leaves a guest owing less than
+  night back never charges. No edit leaves a guest owing less than
   nothing; one already below zero is left as found.
 - **Discount on what the edit buys** (`INV-MOD-006`, `INV-MOD-026`). The post-edit
   party is priced in one pass over the nights each guest ends up holding; each
   guest's amounts are their slice, and each counts toward the minimum only on
-  nights they hold. Nights taken away are valued with no discount config.
+  nights they hold. Nights taken away look up no rate or discount.
 - **Floor of the pass:** the earliest night the edit prices. A night below a
   guest's own first priced night is there for the party count only, and only if its
   price is locked, so it needs no season rate.
 - **Written back per night, never averaged.** A kept night keeps its value; a
   bought one takes its own season rate. With any unattached money (D11), the rows
   sum to the guest's total in integer cents (`INV-MONEY-001`, `INV-MONEY-003`).
-- **A plan failure is a 400** on quote and save alike.
-- **Money direction.** An exactly priced guest never pays more than before #2743.
+- **A pricing failure in the plan is a 400** on quote and save alike.
+- **Money direction.** At an unchanged rate, an exactly priced guest never pays more
+  than before #2743.
   Against the envelope arithmetic before #2736, one whose stored `stayEnd` drifted
   past the check-out loses a refund for nights never bought.
 
-Pinned by `booking-edit-guest-ranges-sparse.test.ts`.
-`in-progress-edit-sold-price-census.test.ts` stops a loader selecting night rows
-without their price.
+Pinned by `booking-edit-guest-ranges-sparse.test.ts`; in
+`in-progress-edit-sold-price-census.test.ts`, every loader must read each night's
+price.
 
 ## INV-MOD-020
 
@@ -981,8 +983,8 @@ A minimum-stay snapshot explains a refusal and never authorises one (#2363).
 - **Waitlist-offer confirmation** (`confirmWaitlistOffer`), a same-lodge offer
   against the booking's own lodge and a cross-lodge offer (ADR-004) against the
   **offered** lodge. Both checks run outside any transaction and fail closed
-  **without consuming the offer**: the entry reverts to `WAITLISTED` under that
-  lodge's capacity lock, and the member gets a plain sentence with
+  **without consuming the offer**: the entry reverts to `WAITLISTED` under the
+  capacity lock of each lodge involved, and the member gets a plain sentence with
   `MINIMUM_STAY_VIOLATION` while the snapshot stays in the log. Nights counted
   and waivers: `INV-CAP-044`, `INV-CAP-046`.
 
@@ -1492,9 +1494,9 @@ it, whether or not night prices were repaired.
 - **One transaction** with the strand write, under its claim and the completion's
   `lock(1)` (#3582), fenced on all four columns. A mismatch, or a repaired strand
   that is not this booking's at the value just written, is a 409 and rolls back.
-- **Night prices are mandatory where the boxes are offered,** on a dismissal too.
+- **Night prices are mandatory where the per-night price boxes are offered,** on a dismissal too.
   They appear only for a strand with genuine blank nights, its others readable and
-  its total usable. The refusal repeats the sentence already shown.
+  its total usable. The refusal repeats the on-screen sentence.
 
 It declines for a negative stored guest total, which the database forbids. Older
 frozen headlines are re-based once by `bookings:edit-review-cleanup` (#4343),

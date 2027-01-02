@@ -10,7 +10,7 @@ Every invariant entry is at most **300 words** and every index-row description
 at most **12 words** (`SCHEME.md` §8.1). This file is the only place an entry
 may be allowed more, and `pnpm run docs:indexcheck` reads it: an id listed here
 is held to the limit on its row, an id not listed here is held to 300, and the
-index cap has no register at all. **Nothing in the two invariant tables is a
+index cap has no register at all. **Nothing in the invariant tables is a
 rule and nothing there has an id**; they are an inventory the gate enforces
 exactly, so a row that is stale, duplicated, malformed or for an id nothing
 defines fails the check.
@@ -74,7 +74,7 @@ exception: `INV-MONEY-029` went 655 to 808 on #4317, because the owner amended
 the rule itself (24 Oct 2026, on #4302: a capped carried promotion's night rows
 are scaled, the one rule-derived amount it allows, with every case that writes
 none listed), and an amendment the owner decides is new rule text, not drift to
-be compacted. When the last row goes, delete this section's table; the file
+be compacted. When the last row goes, delete this section; the file
 stays for the agent-doc ceilings below.
 
 The waves that empty it are owned by #4990, which carries the wave plan. Wave 1
