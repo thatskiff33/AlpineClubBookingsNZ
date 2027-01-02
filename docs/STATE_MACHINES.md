@@ -2957,6 +2957,11 @@ OPEN   -> CLOSED_OTHER  charge.dispute.closed with no funds taken (warning_close
 LOST   -> WON           a newer closed event, Stripe status won (a lost dispute reversed)
 ```
 
+A dispute on a group's card payment is recorded on the organiser's booking,
+whether the group is on that payment now or has paid again since (ALP-1455). A
+row recorded with no booking is matched again on its next event; the match
+changes no status and sends no alert of its own.
+
 WON, LOST and CLOSED_OTHER are closed: no event reopens the row, an older
 event changes nothing, and a replay changes nothing; only a newer closed event
 replaces one closed status with another. `funds_withdrawn` and `funds_reinstated`

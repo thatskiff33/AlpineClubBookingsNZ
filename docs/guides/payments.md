@@ -489,7 +489,8 @@ appeal could still be approved for.
   - **By card, with a dispute open or lost on the payment:** a further refund
     appeal can be approved, but the app sends no card refund for it: the
     refund stops and goes to the treasurer, so settle the rest with the
-    treasurer.
+    treasurer. For a group the organiser paid by card, see
+    [card disputes on a group's payments](#card-disputes-on-a-groups-payments).
   - **By card, with no dispute open or lost on the payment now** (it was
     won, or closed with no money taken): a further refund appeal, refunded
     to the card. The app refunds only what the payment's card records can
@@ -774,6 +775,28 @@ not have asked for ("Check an amount the club may not have asked for"), a
 late card payment held for approval, a group organiser's repayment, a card refund that fell short (above) and a bank refund to re-confirm
 (next). Each kind's explaining paragraph appears
 only when a row of that kind is waiting, and none of them speaks for the others.
+
+### Card disputes on a group's payments
+
+One card payment by a group's organiser can pay for several joiners, and the
+organiser can pay by card again for new joiners once the earlier payment has
+gone back. When the cardholder disputes one of those payments, the app holds
+only that payment and shows officers the dispute on (ALP-1455):
+
+- **The organiser's booking.** If the group has paid again since, the line says
+  the dispute is on an earlier card payment for this group. Refunds from the
+  payment the group is on now are not held back.
+- **Each joiner that payment paid for**, and no others. A refund still owed for
+  one of them goes to the treasurer.
+
+A payment that never settled a group is still reported with no booking. Look it
+up in Stripe.
+
+If Stripe fails a joiner's refund and the app cannot tell which refund it was,
+admins who receive **Payment failures** alerts get one email. No money went
+back, and the app will not send it again. Check the payment in Stripe. If the
+money is still owed, pay the organiser by bank transfer and keep a note. Do not
+also approve a refund request for the same money.
 
 ### Answer a bank refund whose Xero credit note was voided
 

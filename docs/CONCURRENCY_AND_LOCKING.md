@@ -12015,7 +12015,12 @@ Stripe dispute id (`recordStripeDispute`, `src/lib/stripe-dispute.ts`):
 - **Claim.** The charge's PaymentIntent is read from Stripe first, outside any
   transaction. The row is then inserted with `createMany` and
   `skipDuplicates` on the unique dispute id, so two first deliveries insert one
-  row.
+  row. Which booking it belongs to is matched before the insert, and an earlier
+  card payment of a group may need one more bounded Stripe read to prove it
+  (ALP-1455, `INV-PAY-195`): a failed read writes nothing and Stripe redelivers.
+  A stored row with no booking is matched again on its next event, by an
+  `updateMany` guarded on the booking still being null, so a lost race
+  overwrites nothing.
 - **Merge.** Each event then locks that row alone (`SELECT 1 … FOR NO KEY
   UPDATE`, the strength its UPDATE takes), re-reads it and merges the event's
   snapshot. An event older than the one already applied changes no status;

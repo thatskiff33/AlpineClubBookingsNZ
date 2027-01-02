@@ -1082,8 +1082,10 @@ Two consequences worth knowing before you edit one:
   each refund task the app reopened, any it could not reopen and why, and any
   reduction now owed to the member again, #5197), `{{disputeHoldNote}}` says
   the app gives no card refund or account credit for the payment while the
-  dispute is open or lost, and `{{outcome}}` is the dispute's status. The
-  message is locked to always send.
+  dispute is open or lost, and `{{outcome}}` is the dispute's status. When a
+  group's organiser has paid by card more than once, the Booking line says if the
+  dispute is on an earlier payment, not the one the group is on now (ALP-1455).
+  The message is locked to always send.
 - **`{{refundMessage}}` on Booking Cancelled is the whole refund sentence.** It
   says where the refund went or is going: the member's original payment method,
   account credit, or a refund the club will arrange directly. Otherwise it says

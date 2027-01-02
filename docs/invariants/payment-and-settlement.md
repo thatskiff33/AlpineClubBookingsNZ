@@ -4672,19 +4672,19 @@ alert nobody received answers 500).
   cancel in its claim, an edit in `applyPaymentAdjustments`.
 - **Handed to the treasurer.** A paid cancel, or an edit's whole reduction,
   raises one `CANCELLED_BOOKING_HAND_BACK` task naming the dispute, and tells
-  the member. An officer review refuses credit.
+  the member. Officer review refuses credit.
 - **A refused refund stops**: its recovery row goes to the treasurer at once
   (`unretryableRecoveryCause`); a late capture's is held, never redelivered.
 - **One record per dispute**, merged under its row lock: replays change
   nothing, older events never overwrite newer, closed never reopens.
-- **Finance alerts**, unmuteable, once ever: open, close, and LOST
-  then WON (reverse the Xero loss; the hand-backs it touched).
+- **A dispute on a group's payment**: [INV-PAY-195].
+- **Finance alerts**, unmuteable, once ever: open, close, LOST then WON
+  (reverse the Xero loss; its hand-backs).
 - **No money moves**: no refund, credit, own `Payment` total or Xero posting
   (by hand: `DEPLOYMENT.md`). A booking sharing its credit note is recounted
   (`INV-PAY-126`). One journal effect, a hand-back's R05: withdrawn when
-  an officer dismisses or reduces it for a LOST dispute, posted again when an
-  officer, or the app on a late WIN, reopens it (#5197; a reduction is only
-  named).
+  an officer dismisses or reduces it for a LOST dispute, posted again when
+  reopened by an officer or a late WIN (#5197; a reduction is only named).
 - Limits: a dispute recorded after a cancel's or edit's read is unseen; a
   joiner's reduction owed to the organiser's card is refused only at
   `processRefund`; a task raised before a win stays with the treasurer.
@@ -5847,15 +5847,15 @@ A booking cancelled before invoicing (ALP-1294):
 
 **Related: `INV-PAY-114`**, **`INV-PAY-153`**, **`INV-MONEY-058`**.
 
-- **A joiner's refund uses the payment its debt names**, even if Stripe fails
-  it after another payment replaces that one (ALP-1424).
+- **A joiner's refund uses the payment its debt names**, even if it fails after
+  another replaces that one (ALP-1424).
 - **One proof that the payment settled the group**
   (`findGroupCardPaymentOfChild`), for the send, its record and the bank close,
   on the first that holds:
   1. the settlement is on it now;
   2. one of the settlement's receipts names it on its own cash leg;
   3. Stripe's copy succeeded, carries this group's id, and the journal does not
-     hold it as settling nothing. For a payment older than its receipts.
+     hold it as settling nothing.
 - Otherwise the refund is refused. Stripe is read before any transaction, only
   when 1 and 2 fail; unreadable, nothing is written. The proof is repeated under
   `lock(1)` on the same read.
@@ -5874,8 +5874,11 @@ A booking cancelled before invoicing (ALP-1294):
 - **An earlier joiner's appeal, cancel and edit refunds come out of it too**
   (`findEarlierCardPaymentOfChild`). Unproven by 1 or 2, nothing is refunded;
   Stripe is not asked.
+- **Its dispute** reaches the organiser's booking and only the joiners it
+  paid for (`group-payment-disputes.ts`).
 - Proven by `organiser-child-refund-source.test.ts`, `organiser-card-appeal-ceiling.test.ts`,
-  `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.
+  `card-refund-group-settle.test.ts`, `group-payment-disputes.test.ts`,
+  `member-money-group-refunds.realdb.test.ts`.
 
 ## INV-PAY-196
 
