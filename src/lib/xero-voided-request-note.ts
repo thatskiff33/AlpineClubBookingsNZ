@@ -18,6 +18,12 @@ export function reRaiseAfterVoidsStamp(afterVoidParts: readonly string[]): { aft
   return creditNoteIds.length > 0 ? { afterVoidCreditNoteIds: creditNoteIds } : {};
 }
 
+/** A refund request's note as its executed row records it. Only the fresh note a person asked for carries a date (#4391). */
+export function requestNoteStamp(refundRequestId: string | null, documentDate: string | undefined, afterVoidParts: readonly string[]) {
+  if (refundRequestId === null) return {};
+  return { refundRequestId, ...(documentDate ? reRaiseAfterVoidsStamp(afterVoidParts) : {}) };
+}
+
 /**
  * #4391 (`INV-ADDPAY-041`): whether this create row is the FRESH note a person asked for after the request's own was
  * voided: it names every one of the request's notes Xero voided (`reRaiseAfterVoidsStamp`), so it can only

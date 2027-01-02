@@ -39,12 +39,7 @@ import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
-import {
-  LEGACY_BACKFILL_REASONS,
-  isCapturedTransactionStatus,
-  isRecordedRefundStatus,
-  latestTransactionOfKind,
-} from "@/lib/payment-transaction-status";
+import { LEGACY_BACKFILL_REASONS, isCapturedTransactionStatus, isRecordedRefundStatus, latestTransactionOfKind } from "@/lib/payment-transaction-status";
 
 // ---------------------------------------------------------------------------
 // The owner's decisions on #3583 (3 Oct 2026) and #4075 (15 Oct 2026). Each is ONE line.
