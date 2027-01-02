@@ -1,69 +1,36 @@
 import "server-only";
 
-import { createHash, randomBytes } from "node:crypto";
-
-import { configuredAppOrigin } from "@/config/app-origin";
 import {
-  BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT,
   BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
   BOUNCE_MAILBOX_OAUTH_SCOPES,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInError,
 } from "./bounce-mailbox-oauth-shared";
+import {
+  exchangeMailboxCode,
+  mailboxAuthorizationUrl,
+  mailboxRedirectUri,
+  refreshMailboxAccessToken,
+  type MailboxRefreshFailureKind,
+  type ProviderFetch,
+} from "./mailbox-oauth";
 
 /**
  * #5518: THE OAUTH CALLS FOR A GOOGLE OR MICROSOFT BOUNCE MAILBOX
- * (`INV-INT-052`): the sign-in address the administrator is sent to, the code
- * exchange when they come back, the refresh the job makes before each read,
- * and the request to cancel a Google grant the site no longer uses
- * (ALP-1172). Every call goes to the provider's fixed address over HTTPS, with a
- * timeout, and none logs or returns the provider's own words: a failure is
- * one of a few fixed kinds.
- *
- * The authorization code flow with PKCE (RFC 7636) and the club's client
- * secret, so a code caught on its way back is useless on its own. The
- * account's address is read from the id token in the token endpoint's own
- * response, received directly over TLS from the provider, which OpenID
- * Connect Core 1.0 section 3.1.3.7 lets a client trust without checking its
- * signature.
+ * (`INV-INT-052`): the calls every mailbox sign-in makes (`mailbox-oauth.ts`,
+ * which says how each is made safe), with this mailbox's scopes, callback and
+ * errors, and the request to cancel a Google grant the site no longer uses
+ * (ALP-1172). Like those, the cancel request goes to the provider's fixed
+ * address over HTTPS, with a timeout, and neither logs nor returns the
+ * provider's own words.
  */
-
-const PROVIDER_FETCH_TIMEOUT_MS = 15_000;
 
 /** An administrator waits on this one, and what it follows is already done, so it gets less. */
 const GOOGLE_REVOKE_TIMEOUT_MS = 5_000;
 
-/**
- * The redirect URI: the callback under this site's configured public address
- * (`NEXTAUTH_URL`, read through `configuredAppOrigin` as every provider
- * callback is, #5499). The club registers it in its app, the sign-in sends
- * it, and the code exchange must send the very same one. Null while no public
- * address is configured: a sign-in then cannot start, rather than registering
- * a fallback address the provider could never reach. Not required to be
- * HTTPS here: the providers enforce that themselves, and local development
- * uses http://localhost.
- */
+/** The redirect URI the club registers and the sign-in sends, or null while no public address is configured (`mailboxRedirectUri`). */
 export function bounceMailboxRedirectUri(): string | null {
-  const origin = configuredAppOrigin();
-  return origin ? `${origin}${BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH}` : null;
-}
-
-function microsoftBase(tenant: string | null): string {
-  return `https://login.microsoftonline.com/${encodeURIComponent(tenant ?? BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT)}/oauth2/v2.0`;
-}
-
-function authorizeEndpoint(provider: BounceMailboxOAuthProvider, tenant: string | null): string {
-  return provider === "GOOGLE" ? "https://accounts.google.com/o/oauth2/v2/auth" : `${microsoftBase(tenant)}/authorize`;
-}
-
-function tokenEndpoint(provider: BounceMailboxOAuthProvider, tenant: string | null): string {
-  return provider === "GOOGLE" ? "https://oauth2.googleapis.com/token" : `${microsoftBase(tenant)}/token`;
-}
-
-/** A fresh PKCE verifier (43 base64url characters) and its S256 challenge. */
-export function createPkcePair(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString("base64url");
-  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+  return mailboxRedirectUri(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH);
 }
 
 export type BounceMailboxOAuthApp = {
@@ -77,24 +44,7 @@ export function bounceMailboxAuthorizationUrl(
   app: BounceMailboxOAuthApp,
   params: { redirectUri: string; state: string; codeChallenge: string },
 ): string {
-  const url = new URL(authorizeEndpoint(app.provider, app.tenant));
-  url.searchParams.set("client_id", app.clientId);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("redirect_uri", params.redirectUri);
-  url.searchParams.set("scope", BOUNCE_MAILBOX_OAUTH_SCOPES[app.provider].join(" "));
-  url.searchParams.set("state", params.state);
-  url.searchParams.set("code_challenge", params.codeChallenge);
-  url.searchParams.set("code_challenge_method", "S256");
-  if (app.provider === "GOOGLE") {
-    // Google issues a refresh token only for offline access, and only on a
-    // consent it shows, so a second sign-in still gets one.
-    url.searchParams.set("access_type", "offline");
-    url.searchParams.set("prompt", "consent");
-  } else {
-    // Ask which account, so an administrator signed in as themselves can pick the club's mailbox.
-    url.searchParams.set("prompt", "select_account");
-  }
-  return url.toString();
+  return mailboxAuthorizationUrl(app, { ...params, scopes: BOUNCE_MAILBOX_OAUTH_SCOPES[app.provider] });
 }
 
 /** A sign-in that did not finish, as one of the screen's fixed reasons. */
@@ -105,88 +55,11 @@ export class BounceMailboxSignInFailure extends Error {
   }
 }
 
-/** Why a refresh failed: the access is gone (an administrator must sign in again), or the provider could not be asked. */
-export type BounceMailboxRefreshFailureKind = "revoked" | "unreachable";
-
 export class BounceMailboxRefreshFailure extends Error {
-  constructor(readonly kind: BounceMailboxRefreshFailureKind) {
+  constructor(readonly kind: MailboxRefreshFailureKind) {
     super(`The bounce mailbox access token could not be refreshed: ${kind}`);
     this.name = "BounceMailboxRefreshFailure";
   }
-}
-
-export type ProviderFetch = (input: string, init: RequestInit) => Promise<Response>;
-
-type TokenResponse = {
-  access_token?: unknown;
-  refresh_token?: unknown;
-  id_token?: unknown;
-  error?: unknown;
-};
-
-type TokenCall =
-  | { ok: true; body: TokenResponse }
-  | { ok: false; unreachable: boolean; error: string | null };
-
-/** One form POST to the token endpoint. Never throws; never carries the provider's text out except its error code. */
-async function callTokenEndpoint(
-  app: BounceMailboxOAuthApp,
-  form: Record<string, string>,
-  fetchImpl: ProviderFetch,
-): Promise<TokenCall> {
-  let response: Response;
-  try {
-    response = await fetchImpl(tokenEndpoint(app.provider, app.tenant), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams(form).toString(),
-      redirect: "error",
-      signal: AbortSignal.timeout(PROVIDER_FETCH_TIMEOUT_MS),
-    });
-  } catch {
-    return { ok: false, unreachable: true, error: null };
-  }
-  let body: TokenResponse | null = null;
-  try {
-    body = (await response.json()) as TokenResponse;
-  } catch {
-    body = null;
-  }
-  if (response.ok && body && typeof body === "object") return { ok: true, body };
-  // A 5xx is the provider's trouble, not this app's access.
-  const error = body && typeof body.error === "string" ? body.error : null;
-  return { ok: false, unreachable: response.status >= 500 && error === null, error };
-}
-
-/** The claims of a JWT's payload, unverified (see the module note), or null. */
-function idTokenClaims(idToken: unknown): Record<string, unknown> | null {
-  if (typeof idToken !== "string") return null;
-  const payload = idToken.split(".")[1];
-  if (!payload) return null;
-  try {
-    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return claims && typeof claims === "object" ? (claims as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-const ADDRESS = /^[^\s@<>\u0000-\u001f\u007f]{1,64}@[^\s@<>\u0000-\u001f\u007f]{1,253}$/;
-
-/**
- * The address of the account that signed in: Google's verified `email`; for
- * Microsoft `email`, else `preferred_username` when it is an address (a work
- * account's sign-in name, its mailbox in the usual setup).
- */
-export function signedInAddress(provider: BounceMailboxOAuthProvider, idToken: unknown): string | null {
-  const claims = idTokenClaims(idToken);
-  if (!claims) return null;
-  const candidates =
-    provider === "GOOGLE"
-      ? claims.email_verified === true ? [claims.email] : []
-      : [claims.email, claims.preferred_username];
-  const address = candidates.find((value): value is string => typeof value === "string" && ADDRESS.test(value.trim()));
-  return address ? address.trim().toLowerCase() : null;
 }
 
 /**
@@ -198,63 +71,27 @@ export async function exchangeBounceMailboxCode(
   params: { code: string; codeVerifier: string; redirectUri: string },
   fetchImpl: ProviderFetch = fetch,
 ): Promise<{ refreshToken: string; address: string }> {
-  const result = await callTokenEndpoint(
-    app,
-    {
-      grant_type: "authorization_code",
-      code: params.code,
-      code_verifier: params.codeVerifier,
-      redirect_uri: params.redirectUri,
-      client_id: app.clientId,
-      client_secret: app.clientSecret,
-    },
-    fetchImpl,
+  const result = await exchangeMailboxCode(app, params, fetchImpl);
+  if (result.ok) return { refreshToken: result.refreshToken, address: result.address };
+  // Google's own reason says to remove the access there: it was given all the same.
+  throw new BounceMailboxSignInFailure(
+    result.reason === "no-address" && app.provider === "GOOGLE" ? "no-address-google" : result.reason,
   );
-  if (!result.ok) throw new BounceMailboxSignInFailure(result.unreachable ? "unreachable" : "token-refused");
-  const { refresh_token: refreshToken, id_token: idToken } = result.body;
-  if (typeof refreshToken !== "string" || !refreshToken) throw new BounceMailboxSignInFailure("no-refresh-token");
-  const address = signedInAddress(app.provider, idToken);
-  // The access was given all the same, and the token is not kept.
-  if (!address) throw new BounceMailboxSignInFailure(app.provider === "GOOGLE" ? "no-address-google" : "no-address");
-  return { refreshToken, address };
 }
 
 /**
- * The provider's answers to a refresh that mean the access itself is gone:
- * the refresh token was revoked or expired (`invalid_grant`), or the app's
- * client id or secret no longer works. Only a new sign-in fixes these.
- */
-const REVOKED_ERRORS = new Set(["invalid_grant", "invalid_client", "unauthorized_client", "interaction_required", "consent_required"]);
-
-/**
- * A short-lived access token for one read of the mailbox. Microsoft also
- * returns a new refresh token each time, which replaces the stored one;
- * Google keeps the one it gave. Throws `BounceMailboxRefreshFailure`.
+ * A short-lived access token for one read of the mailbox, and the refresh
+ * token that replaces the stored one, if the provider gave one. Throws
+ * `BounceMailboxRefreshFailure`.
  */
 export async function refreshBounceMailboxAccessToken(
   app: BounceMailboxOAuthApp & { clientSecret: string; refreshToken: string },
   fetchImpl: ProviderFetch = fetch,
 ): Promise<{ accessToken: string; rotatedRefreshToken: string | null }> {
-  const result = await callTokenEndpoint(
-    app,
-    {
-      grant_type: "refresh_token",
-      refresh_token: app.refreshToken,
-      client_id: app.clientId,
-      client_secret: app.clientSecret,
-      ...(app.provider === "MICROSOFT" ? { scope: BOUNCE_MAILBOX_OAUTH_SCOPES.MICROSOFT.join(" ") } : {}),
-    },
-    fetchImpl,
-  );
-  if (!result.ok) {
-    throw new BounceMailboxRefreshFailure(!result.unreachable && result.error && REVOKED_ERRORS.has(result.error) ? "revoked" : "unreachable");
-  }
-  const { access_token: accessToken, refresh_token: refreshToken } = result.body;
-  if (typeof accessToken !== "string" || !accessToken) throw new BounceMailboxRefreshFailure("unreachable");
-  return {
-    accessToken,
-    rotatedRefreshToken: typeof refreshToken === "string" && refreshToken && refreshToken !== app.refreshToken ? refreshToken : null,
-  };
+  const result = await refreshMailboxAccessToken(app, BOUNCE_MAILBOX_OAUTH_SCOPES[app.provider], fetchImpl);
+  if (!result.ok) throw new BounceMailboxRefreshFailure(result.kind);
+  // One read uses the token at once, so how long it lasts is not passed on.
+  return { accessToken: result.accessToken, rotatedRefreshToken: result.rotatedRefreshToken };
 }
 
 /** Google's token revocation endpoint, as its discovery document names it. */

@@ -6,7 +6,7 @@ import { createAuditLog } from "@/lib/audit";
 import { readIntegrationCredentialRow } from "@/lib/integration-credentials";
 import logger from "@/lib/logger";
 import { whyNotTheLiveSite } from "./bounce-mailbox-live-site";
-import { revokeGoogleGrant, type ProviderFetch } from "./bounce-mailbox-oauth";
+import { revokeGoogleGrant } from "./bounce-mailbox-oauth";
 import { GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY } from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_PROVIDER,
@@ -14,6 +14,7 @@ import {
   BOUNCE_MAILBOX_SETTINGS_ID,
   NOT_THE_LIVE_SITE,
 } from "./bounce-mailbox-settings-shared";
+import type { ProviderFetch } from "./mailbox-oauth";
 
 /**
  * ALP-1172: CANCELLING A GOOGLE GRANT THE SITE NO LONGER USES

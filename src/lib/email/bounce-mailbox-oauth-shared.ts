@@ -67,14 +67,6 @@ export const BOUNCE_MAILBOX_OAUTH_SCOPES: Readonly<Record<BounceMailboxOAuthProv
   MICROSOFT: ["https://outlook.office.com/IMAP.AccessAsUser.All", "offline_access", "openid", "email", "profile"],
 };
 
-/**
- * The Microsoft directory a sign-in goes through when the club names none:
- * `common` admits a work account and a personal Outlook.com one. An app
- * registered for one organisation only needs that organisation's tenant id
- * or domain instead.
- */
-export const BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT = "common";
-
 /** The sign-in's routes: the start, and beneath it the callback, which is also all the state cookie is sent to. */
 export const BOUNCE_MAILBOX_SIGN_IN_PATH = "/api/admin/email-bounce-mailbox/sign-in";
 /** Where the provider sends the browser back to, under the app's public address. */

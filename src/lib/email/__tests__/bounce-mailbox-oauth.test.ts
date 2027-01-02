@@ -15,12 +15,11 @@ const {
   bounceMailboxAuthorizationUrl,
   BounceMailboxRefreshFailure,
   BounceMailboxSignInFailure,
-  createPkcePair,
   exchangeBounceMailboxCode,
   refreshBounceMailboxAccessToken,
   revokeGoogleGrant,
-  signedInAddress,
 } = await import("../bounce-mailbox-oauth");
+const { createPkcePair, signedInAddress } = await import("../mailbox-oauth");
 const shared = await import("../bounce-mailbox-oauth-shared");
 const { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_SIGN_IN_ERRORS, UNSAVED_GOOGLE_ACCESS, leavesGoogleAccess } = shared;
 

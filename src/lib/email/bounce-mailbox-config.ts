@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { cancelGoogleGrant, googleAccessCancelNext, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
 import { whyNotTheLiveSite } from "./bounce-mailbox-live-site";
-import { bounceMailboxRedirectUri, type ProviderFetch } from "./bounce-mailbox-oauth";
+import { bounceMailboxRedirectUri } from "./bounce-mailbox-oauth";
 import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
   type BounceMailboxGoogleAccess,
@@ -37,6 +37,7 @@ import {
   type BounceMailboxSecretState,
   type BounceMailboxStatus,
 } from "./bounce-mailbox-settings-shared";
+import type { ProviderFetch } from "./mailbox-oauth";
 
 /**
  * #5517: THE BOUNCE MAILBOX'S STORED CONFIGURATION, its one reader and its
