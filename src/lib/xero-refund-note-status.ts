@@ -169,6 +169,22 @@ export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; 
 }
 
 /**
+ * #4391 (`INV-INT-025`): `refundNoteIdSets`, with the refund requests' notes Xero recorded VOIDED/DELETED beside them
+ * (`requestCancelled`), all from one read of the payment's refund-note links in both roles.
+ */
+export async function refundNoteIdSetsWithRequests(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
+  const links = (await db.xeroObjectLink.findMany({
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId },
+    select: { role: true, xeroObjectId: true, metadata: true, active: true },
+  })) ?? [];
+  const ofRequests = links.filter((link) => link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE);
+  return {
+    ...refundNoteIdSetsOf(links.filter((link) => link.role !== REFUND_REQUEST_CREDIT_NOTE_ROLE)),
+    requestCancelled: refundNoteIdSetsOf(ofRequests).cancelled,
+  };
+}
+
+/**
  * For several payments at once (the booking repair's loader), from one read: `refundNoteIdSets(...).cancelled`,
  * each payment's own `.perDelta` (ALP-922: a mark on one payment's link, never pooled as a void is), and
  * (#4231) the payments with any refund note linked, active or not - a deactivated link is still a note
@@ -207,16 +223,31 @@ export async function refundRequestOwnNotes(
 }
 
 /**
- * #4195, #4214 (owner decision: the officer re-raises): true when a refund
+ * #4391 (`INV-ADDPAY-041`): whether this create row is the FRESH note a person asked for after the request's own was
+ * voided: its key names every one of the request's notes Xero voided (`refundNoteKeyAfterVoidParts`), so it can only
+ * raise a note made after them. Such a row may be retried like any other; one from before the latest void may not.
+ */
+function isReRaiseAfterVoids(operation: { correlationKey?: string | null; idempotencyKey?: string | null }, voidedNoteIds: Iterable<string>): boolean {
+  const parts = (operation.correlationKey ?? operation.idempotencyKey ?? "").split(":");
+  const at = parts.indexOf("after-void");
+  const named = new Set(at < 0 ? [] : parts.slice(at + 1));
+  return named.size > 0 && [...voidedNoteIds].every((id) => named.has(id));
+}
+
+/**
+ * #4195, #4391 (owner decision: a person re-raises): true when a refund
  * request raised a note that Xero has since voided and no live note of its own
  * replaces it, read from the booking repair's rows and its ACTIVE links (an
  * inactive request mirror is one a void wrote off). Such a request is never
- * re-raised automatically.
+ * re-raised automatically: the nightly follow-up puts its refund on the refund
+ * list to re-confirm (`INV-ADDPAY-042`). Asked of one row (`operation`), false
+ * when that row is the fresh note a person then asked for.
  */
 export function refundRequestNoteVoidedWithNoLive(
   refundRequestId: string,
   operations: ReadonlyArray<{ entityType: string; operationType: string; xeroObjectId: string | null; requestPayload: unknown; correlationKey?: string | null; idempotencyKey?: string | null }>,
   activeLinks: ReadonlyArray<{ xeroObjectType: string; role: string; xeroObjectId: string; metadata: unknown }>,
+  operation?: { correlationKey?: string | null; idempotencyKey?: string | null },
 ): boolean {
   const noteIds = new Set(
     operations
@@ -230,19 +261,25 @@ export function refundRequestNoteVoidedWithNoLive(
       (readRefundRequestIdFromPayload(link.metadata) === refundRequestId || noteIds.has(link.xeroObjectId)),
   );
   const raised = noteIds.size > 0 || own.length > 0;
+  if (raised && operation && isReRaiseAfterVoids(operation, new Set([...noteIds, ...own.map((link) => link.xeroObjectId)]))) return false;
   return raised && !own.some((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata));
 }
 
-/** #4214 (owner decision): why no retry or requeue path re-raises a voided refund request note. */
+/** #4391: where a refund request's voided note is settled, in every finding and refusal about one. */
+export const VOIDED_REQUEST_NOTE_HANDLED_BY = "Each night the app puts a refund like this back on the refund list under Money to settle, where the treasurer says whether to raise a fresh note";
+
+/** #4391 (owner decision): why no retry or requeue path re-raises a voided refund request note. */
 export const VOIDED_REQUEST_NOTE_RETRY_REASON =
-  "This refund request's own Xero credit note was voided in Xero and nothing live replaces it. An officer decides whether to raise a fresh note (#4214); no retry raises one.";
+  `This refund request's own Xero credit note was voided in Xero and nothing live replaces it, so no retry raises one. ${VOIDED_REQUEST_NOTE_HANDLED_BY}.`;
 
 /**
- * #4195 review F-A, #4214 (owner decision: the officer re-raises): true when
+ * #4195 review F-A, #4391 (owner decision: a person re-raises): true when
  * this row is a refund request's own note create whose request's note Xero
  * voided with no live replacement (`refundRequestNoteVoidedWithNoLive`). The
  * retry, requeue and retry-all doors and the queued retry's worker refuse it,
  * whatever the row's state, so no retry raises a second credit after a void.
+ * #4391: never the fresh note a person asked for after it, which an outage or a
+ * locked period can fail: it is retried as itself, under its own key and date.
  */
 export async function isRetryOfVoidedRefundRequestNote(
   operation: { localModel: string | null; localId: string | null; entityType: string; operationType: string; requestPayload: unknown; correlationKey?: string | null; idempotencyKey?: string | null },
@@ -257,10 +294,11 @@ export async function isRetryOfVoidedRefundRequestNote(
     where: { localModel: "Payment", localId: paymentId, entityType: "CREDIT_NOTE", operationType: "CREATE", xeroObjectId: { not: null } },
     select: { entityType: true, operationType: true, xeroObjectId: true, requestPayload: true, correlationKey: true, idempotencyKey: true },
   })) ?? [];
-  const activeLinks = (await readRefundRequestNoteLinks(paymentId, db))
-    .filter((link) => link.active)
-    .map((link) => ({ ...link, xeroObjectType: "CREDIT_NOTE", role: REFUND_REQUEST_CREDIT_NOTE_ROLE }));
-  return refundRequestNoteVoidedWithNoLive(refundRequestId, operations, activeLinks);
+  const links = (await readRefundRequestNoteLinks(paymentId, db)).map((link) => ({ ...link, xeroObjectType: "CREDIT_NOTE", role: REFUND_REQUEST_CREDIT_NOTE_ROLE }));
+  if (!refundRequestNoteVoidedWithNoLive(refundRequestId, operations, links.filter((link) => link.active))) return false;
+  // Every voided note of the request, a hand-made one no row raised included.
+  const voided = links.filter((link) => readRefundRequestIdFromPayload(link.metadata) === refundRequestId && isRefundCreditNoteLinkCancelledInXero(link.metadata));
+  return !isReRaiseAfterVoids(operation, voided.map((link) => link.xeroObjectId));
 }
 
 /**

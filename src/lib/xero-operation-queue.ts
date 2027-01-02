@@ -95,7 +95,7 @@ export async function enqueueXeroSyncOperationRetry(
       retryMeta.reason ?? "This Xero operation cannot be queued for retry."
     );
   }
-  // #4214 (owner decision): a voided refund request note is the officer's to re-raise.
+  // #4391 (owner decision): a voided refund request note is re-raised only on a person's answer.
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) {
     throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
   }

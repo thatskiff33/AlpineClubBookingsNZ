@@ -20,6 +20,7 @@ import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from 
 import { assertNoUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
+import { refundNoteCreateFailure } from "@/lib/xero-refund-note-date-locked";
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -811,8 +812,10 @@ export async function createXeroCreditNote(
   } catch (error) {
     // #4656: a note the record did not write leaves the row as the record left it.
     if (error instanceof RefundNoteNotRecordedError) throw error;
-    await failXeroSyncOperation(operationClaim!, error);
-    throw error;
+    // #4391: a request's fresh note keeps the voided note's date, so a locked period is a person's to settle.
+    const failure = refundNoteCreateFailure(error, refundRequestId !== null ? (options?.documentDate ?? null) : null);
+    await failXeroSyncOperation(operationClaim!, failure);
+    throw failure;
   }
 }
 

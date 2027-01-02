@@ -36,6 +36,9 @@ export const XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE = "REFUND_NOTE_UNRECORDED";
  */
 export const XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE = "REVERSAL_INVOICE_UNRECORDED";
 
+/** #4391: a refund request's fresh note whose day, the voided note's own, Xero has locked (`RefundNoteDateLockedError`): raised by hand, never re-dated. */
+export const XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE = "REFUND_NOTE_DATE_LOCKED";
+
 /** Every code of a document Xero made and the app could not record: a stale reset and Mark failed keep it, and Retry refuses its row. */
 export const XERO_UNRECORDED_DOCUMENT_ERROR_CODES = [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE] as const;
 

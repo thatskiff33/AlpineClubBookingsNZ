@@ -52,7 +52,6 @@ import { BankRefundVoidsToAnswerPanel } from "@/components/admin/bank-refund-voi
 import { listBankRefundVoidsToAnswerRows } from "@/lib/bank-refund-void-follow-up";
 import { CardRefundVoidsPanel } from "@/components/admin/card-refund-voids-panel";
 import { listCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
-import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 import { adminHref } from "@/lib/admin-hubs";
 
@@ -327,7 +326,7 @@ export default async function AdminStuckStatesPage() {
 
       {viewerCanViewFinance ? <CardRefundsPaidTwiceList rows={cardRefundsPaidTwice} /> : null}
 
-      {viewerCanViewFinance ? <BankRefundVoidsToAnswerPanel rows={bankRefundVoidsToAnswer} writesEnabled={isXeroBankRefundVoidWritesEnabled()} /> : null}
+      {viewerCanViewFinance ? <BankRefundVoidsToAnswerPanel rows={bankRefundVoidsToAnswer} /> : null}
 
       {viewerCanViewFinance ? <CardRefundVoidsPanel rows={cardRefundVoidsToAnswer} /> : null}
 

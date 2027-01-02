@@ -22,7 +22,7 @@ import {
 } from "./xero-booking-repair-utils";
 import { unsettledRefundNoteRows } from "@/lib/xero-refund-note-unsettled";
 import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "@/lib/refund-request-credit-note";
-import { refundRequestNoteVoidedWithNoLive } from "@/lib/xero-refund-note-status";
+import { refundRequestNoteVoidedWithNoLive, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-refund-note-status";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
 import { mayRepeatAnUnansweredWrite } from "@/lib/xero-unanswered-write";
@@ -170,16 +170,17 @@ export function addUnsettledRefundCreditNoteFindings(
     ) {
       continue;
     }
-    // #4195, #4214 (owner decision): once Xero voided the request's own note
-    // and nothing live replaces it, an officer decides - no Retry, never auto.
-    const voided = refundRequestNoteVoidedWithNoLive(readRefundRequestIdFromOperation(operation)!, paymentOperations, paymentLinks);
+    // #4195, #4391 (owner decision): once Xero voided the request's own note
+    // and nothing live replaces it, a person decides - no Retry, never auto.
+    // The fresh note they then asked for is an ordinary failed create.
+    const voided = refundRequestNoteVoidedWithNoLive(readRefundRequestIdFromOperation(operation)!, paymentOperations, paymentLinks, operation);
     const match = voided ? null : toRetryableOperationMatch(operation);
     const actionKeys = match ? [addAction(actionMap, buildRetryAction(bookingId, match)).key] : [];
     addFinding(findings, {
       code: "BLOCKED_BY_XERO_OPERATION",
       severity: "warning",
       summary: voided
-        ? "A refund request's Xero refund credit note was voided in Xero and nothing live replaces it. An officer decides whether to raise a fresh note (Xero Operations, #4214); this tool never raises one."
+        ? `A refund request's Xero refund credit note was voided in Xero and nothing live replaces it. ${VOIDED_REQUEST_NOTE_HANDLED_BY}; this tool never raises one.`
         : match
         ? "A refund request's Xero refund credit note failed or did not finish. Retry it to raise the note for the amount paid back."
         : "A refund request's Xero refund credit note failed or did not finish, and cannot be retried here. Raise it by hand in Xero.",

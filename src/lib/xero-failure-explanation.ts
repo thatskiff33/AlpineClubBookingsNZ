@@ -8,6 +8,7 @@ import {
   endedWithoutAnAnswer,
   VOIDED_FAMILY_BILL_PART_COVERED_CODE,
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
+  XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
@@ -492,6 +493,17 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
           "Xero refused to apply the credit because the credit note has less credit left than the app expected.",
           "The credit note was used in Xero directly, for example an offset or a payment made there, and the app was not told.",
           "For a booking's credit the app brings its own record into line with Xero by itself and closes this row. Check the credit note in Xero if the row stays.",
+        ),
+      );
+    }
+    // #4391: before the general locked-period wording, which offers another date. This note may take none.
+    if (code === XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE) {
+      return done(
+        known(
+          "PERIOD_LOCKED",
+          "Xero refused this fresh refund credit note because its date is in a period that has been locked.",
+          "It replaces a note that was voided in Xero, so it must carry that note's date. The app never dates it another day.",
+          "Raise the credit note by hand in Xero, then use “Resolve (fixed in Xero)” on this row. If the period is unlocked instead, press Retry in background: the date stays the same.",
         ),
       );
     }

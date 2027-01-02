@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
-import { COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE, refundRequestIdOfHandBack } from "@/lib/manual-refund-task-settlement-rules";
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE } from "@/lib/bank-refund-void-follow-up-key";
+import { COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { prisma } from "@/lib/prisma";
+import { handBacksUndoneByVoid, refundRequestIdOfTask } from "@/lib/refund-request-hand-backs";
 
 type TaskReader = Pick<Prisma.TransactionClient, "manualRefundTask">;
 
@@ -20,6 +22,13 @@ export type PaidBackRefundRequest = { paymentId: string; refundRequestId: string
  * still be queued or voided (#4195) while the cash stays paid back, and a
  * request completed before the booking had an invoice queued none. Never
  * attributed to the canonical note.
+ *
+ * #4391 (`INV-ADDPAY-042`): a request whose own note Xero voided is counted as
+ * the nightly undo left it. The undo takes its cash back out of the payment's
+ * records while its hand-back stays COMPLETED, so that hand-back no longer
+ * counts; the "Refund to re-confirm" raised for it counts instead, once, when a
+ * person says the money went to the member. Counted from both, the next recount
+ * would put the undone refund back on the total.
  */
 export async function readPaidBackRefundRequests(
   paymentIds: readonly string[],
@@ -27,12 +36,14 @@ export async function readPaidBackRefundRequests(
 ): Promise<PaidBackRefundRequest[]> {
   if (paymentIds.length === 0) return [];
   const tasks = await db.manualRefundTask.findMany({
-    where: { paymentId: { in: [...paymentIds] }, ...COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE },
-    select: { paymentId: true, amountCents: true, kind: true, occurrenceKey: true },
+    // The follow-ups in every status: an open or dismissed one still says its hand-back was undone.
+    where: { paymentId: { in: [...paymentIds] }, OR: [COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE, BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE] },
+    select: { id: true, status: true, paymentId: true, amountCents: true, kind: true, occurrenceKey: true, reviewContext: true },
   });
+  const undone = handBacksUndoneByVoid(tasks);
   return tasks.flatMap((task) => {
-    const refundRequestId = refundRequestIdOfHandBack(task);
-    return task.paymentId === null || refundRequestId === null
+    const refundRequestId = refundRequestIdOfTask(task);
+    return task.paymentId === null || refundRequestId === null || task.status !== "COMPLETED" || undone.has(task.id)
       ? []
       : [{ paymentId: task.paymentId, refundRequestId, amountCents: Math.max(task.amountCents ?? 0, 0) }];
   });

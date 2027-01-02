@@ -68,6 +68,7 @@ import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
 import { postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { grossCapturedCents } from "@/lib/payment-transaction-status";
+import { REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 import type { MemberMoneyTrial, TrialBookingFigures, TrialGap, TrialLeftOut, TrialLock, TrialMoney, TrialNote, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
@@ -118,9 +119,9 @@ async function postCashHistory(tx: Tx, context: TrialContext, input: { bookingId
   return { byHandCents, dayNotProvedCents: receipts.reduce((sum, { toPost, proved, amountCents }) => sum + (toPost && !proved ? amountCents : 0), 0) };
 }
 
-/** The bank refund notes Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
+/** The bank refund notes, a refund request's own included (#4391), Xero voided that no officer and no later record has answered: whether that money went back is a person's to say. */
 async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detail: string; gaps: BackPostDisagreement[] } | null> {
-  const links = await tx.xeroObjectLink.findMany({ where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE" }, orderBy: { id: "asc" }, select: { id: true } });
+  const links = await tx.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId }, orderBy: { id: "asc" }, select: { id: true } });
   const open: Array<{ noteId: string; cents: number | null; waiting: boolean }> = [];
   for (const link of links) {
     const note = await classifyVoidedBankRefundNote(tx, link.id);

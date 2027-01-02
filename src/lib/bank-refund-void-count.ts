@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { formatCentsPlain } from "@/lib/utils";
 import type { BankRefundVoidMarkerOutcome } from "@/lib/bank-refund-void-marker";
 import {
@@ -19,6 +20,10 @@ import {
  * bank-transfer payments whose refunded total is below their own transaction
  * detail with no voided note to explain it.
  *
+ * #4391: the switch governs the payment's own notes only. A refund request's
+ * voided notes are counted apart (`requestNotes`): the nightly job undoes them
+ * whatever the switch says.
+ *
  * Reads only: no transaction, no lock, no write, no provider call.
  */
 
@@ -33,9 +38,14 @@ export type BankRefundVoidCountBucket =
   | `unmatched-${BankRefundVoidUnmatchedReason}`
   | "not-in-scope";
 
+type BankRefundVoidBuckets = Partial<Record<BankRefundVoidCountBucket, { count: number; amountCents: number; linkIds: string[] }>>;
+
 export interface BankRefundVoidCount {
+  /** The payments' own voided notes, which the switch governs. */
   voidedNotes: number;
-  buckets: Partial<Record<BankRefundVoidCountBucket, { count: number; amountCents: number; linkIds: string[] }>>;
+  buckets: BankRefundVoidBuckets;
+  /** #4391: the refund requests' own voided notes, which it does not. */
+  requestNotes: { voidedNotes: number; buckets: BankRefundVoidBuckets };
   /**
    * Payments holding more than one voided note not yet handled (review, money
    * 8). Each note is classified against today's records, so on these the count
@@ -67,8 +77,9 @@ function amountOf(c: BankRefundVoidClassification): number {
 export async function countBankRefundVoids(db: Prisma.TransactionClient): Promise<BankRefundVoidCount> {
   const linkIds = await readVoidedBankRefundNoteLinkIds(db, { includeHandled: true });
   const result: BankRefundVoidCount = {
-    voidedNotes: linkIds.length,
+    voidedNotes: 0,
     buckets: {},
+    requestNotes: { voidedNotes: 0, buckets: {} },
     paymentsWithSeveralVoids: 0,
     totalBelowDetailWithoutVoid: { count: 0, gapCents: 0, paymentIds: [] },
   };
@@ -82,7 +93,9 @@ export async function countBankRefundVoids(db: Prisma.TransactionClient): Promis
       openVoidsByPayment.set(note.paymentId, (openVoidsByPayment.get(note.paymentId) ?? 0) + 1);
     }
     const bucket = bucketOf(note.classification, note.figures);
-    const entry = (result.buckets[bucket] ??= { count: 0, amountCents: 0, linkIds: [] });
+    const counted = note.link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE ? result.requestNotes : result;
+    counted.voidedNotes += 1;
+    const entry = (counted.buckets[bucket] ??= { count: 0, amountCents: 0, linkIds: [] });
     entry.count += 1;
     entry.amountCents += amountOf(note.classification);
     entry.linkIds.push(linkId);
@@ -129,19 +142,26 @@ const BUCKET_LABELS: Record<string, string> = {
   "unmatched-paid-another-way": "To a person, nothing to pick: it recorded a card refund paid another way",
   "unmatched-card-refund": "To a person, nothing to pick: it recorded a card refund made through Stripe (#4312)",
   "unmatched-coverage-unknown": "Unmatched, to a person: a note resolved by hand in Xero has no readable amount",
+  "unmatched-linked-twice": "Unmatched, to a person: one note linked both as the payment's own and as a refund request's",
+  "unmatched-resolved-by-hand": "Unmatched, to a person: the refund request's note was also resolved by hand in Xero",
   "unmatched-partly-picked": "Unmatched, to a person: some of the refunds it recorded are picked, the rest still to pick",
   "not-in-scope": "Not in scope (re-checked in code)",
 };
 
 /** The plain-text report the owner reads. Counts and cents only, unless `list` asks for ids. */
 export function formatBankRefundVoidCount(count: BankRefundVoidCount, options?: { list?: boolean }): string {
-  const lines = [`Voided bank-transfer refund credit notes: ${count.voidedNotes}`];
-  for (const [bucket, label] of Object.entries(BUCKET_LABELS)) {
-    const entry = count.buckets[bucket as BankRefundVoidCountBucket];
-    if (!entry) continue;
-    lines.push(`  ${label}: ${entry.count} (${formatCentsPlain(entry.amountCents)})`);
-    if (options?.list) lines.push(...entry.linkIds.map((id) => `    link ${id}`));
-  }
+  const bucketLines = (buckets: BankRefundVoidBuckets) =>
+    Object.entries(BUCKET_LABELS).flatMap(([bucket, label]) => {
+      const entry = buckets[bucket as BankRefundVoidCountBucket];
+      if (!entry) return [];
+      return [`  ${label}: ${entry.count} (${formatCentsPlain(entry.amountCents)})`, ...(options?.list ? entry.linkIds.map((id) => `    link ${id}`) : [])];
+    });
+  const lines = [
+    `Voided bank-transfer refund credit notes (undone only once XERO_ENABLE_BANK_REFUND_VOID_WRITES is on): ${count.voidedNotes}`,
+    ...bucketLines(count.buckets),
+    `Voided refund-request credit notes (undone on the next nightly run, whatever XERO_ENABLE_BANK_REFUND_VOID_WRITES says): ${count.requestNotes.voidedNotes}`,
+    ...bucketLines(count.requestNotes.buckets),
+  ];
   if (count.paymentsWithSeveralVoids > 0) {
     lines.push(
       `Note: ${count.paymentsWithSeveralVoids} payment(s) hold more than one voided note. Each note above is counted against today's records, so for these the count can overstate: once the first is undone, the next may be counted differently.`,

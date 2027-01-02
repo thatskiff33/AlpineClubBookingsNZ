@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { refundRequestCreditNoteKey } from "@/lib/xero-credit-notes";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { readResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
+import { refundNoteKeyAfterVoidParts } from "@/lib/xero-refund-note-status";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 
 /**
@@ -19,11 +20,18 @@ import { startXeroSyncOperation } from "@/lib/xero-sync";
  * refund-note pointer (`refund-request-credit-note.ts`). A note an officer
  * raised and resolved by hand in Xero under this key is honoured as for any
  * refund note (`INV-INT-025`).
+ *
+ * #4391 (`INV-ADDPAY-041`, `INV-ADDPAY-042`): `reRaise` is a person's answer
+ * that the request's voided note needs a fresh one. Its row takes the request's
+ * after-void key, which names the notes Xero voided, so the voided note's own
+ * row never swallows it and Xero never replays it; and it carries the voided
+ * note's own date (owner, 17 Oct 2026), for the note and its refund payment.
  */
 export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
   paymentId: string;
   refundRequestId: string;
   amountCents: number;
+  reRaise?: { documentDate: string };
   createdByMemberId?: string;
   store?: Prisma.TransactionClient;
 }): Promise<{ queueOperationId: string | null; message: string }> {
@@ -32,7 +40,7 @@ export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
   if (amountCents <= 0) {
     return { queueOperationId: null, message: "No refund was paid back, so no credit note is required." };
   }
-  const correlationKey = refundRequestCreditNoteKey(paymentId, refundRequestId);
+  const correlationKey = refundRequestCreditNoteKey(paymentId, refundRequestId, params.reRaise ? await refundNoteKeyAfterVoidParts(paymentId, { refundRequestId }, db) : []);
 
   const resolvedCoverage = await readResolvedRefundCreditNoteCoverage(paymentId, db);
   if (resolvedCoverage.correlationKeys.includes(correlationKey)) {
@@ -75,6 +83,7 @@ export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
       refundAmountCents: amountCents,
       refundMethod: "internet-banking",
       refundRequestId,
+      ...(params.reRaise ? { documentDate: params.reRaise.documentDate } : {}),
     },
     createdByMemberId: params.createdByMemberId ?? null,
     store: db,
