@@ -1043,8 +1043,7 @@ export function ManualRefundTaskQueue() {
                     </DialogDescription>
                   </DialogHeader>
                   {target.resolution === "completed" && target.task.bankRefundVoidFollowUp ? (
-                    <BankRefundFollowUpAnswerChoice
-                      ofRefundRequest={target.task.bankRefundVoidFollowUp.ofRefundRequest === true}
+                    <BankRefundFollowUpAnswerChoice ofRefundRequest={target.task.bankRefundVoidFollowUp.ofRefundRequest === true}
                       answer={voidAnswer}
                       creditNoteNumber={handMadeNoteNumber}
                       disabled={submitting || unverified !== null}

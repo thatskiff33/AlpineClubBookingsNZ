@@ -529,6 +529,9 @@ describe("the follow-up's copy (#4162)", () => {
   it("MUTATION (#4391): a request's fresh note is said to keep the voided note's day, the payment's own to take today", () => {
     expect(copy.bankRefundVoidAnswerCopy(false)["fresh-note"].help).toMatch(/dated today\.$/);
     expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).toContain("dated the same day as the note it replaces");
+    // Earlier releases told officers to make the replacement by hand, and the app does not know of it.
+    expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).toContain("if someone already made a replacement, choose the next answer instead");
+    expect(copy.bankRefundVoidAnswerCopy(false)["fresh-note"].help).not.toContain("Look in Xero first");
     expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).not.toContain("today");
     expect(copy.bankRefundVoidCompletionMessage("fresh-note", null, true)).toContain("dated the same day as the note it replaces");
     expect(copy.bankRefundVoidCompletionMessage("fresh-note")).toContain("dated today");

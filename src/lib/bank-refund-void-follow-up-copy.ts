@@ -215,7 +215,7 @@ export function bankRefundVoidAnswerCopy(ofRefundRequest: boolean): Record<BankR
   return {
     "fresh-note": {
       label: "Yes, raise a fresh credit note",
-      help: `The member was paid. The refund is recorded again and one new credit note is raised in Xero, ${freshNoteDated(ofRefundRequest)}.${ofRefundRequest ? " If Xero has locked that date, the note fails and has to be raised by hand." : ""}`,
+      help: `The member was paid. The refund is recorded again and one new credit note is raised in Xero, ${freshNoteDated(ofRefundRequest)}.${ofRefundRequest ? " Look in Xero first: if someone already made a replacement, choose the next answer instead. If Xero has locked that date, the note fails and has to be raised by hand." : ""}`,
     },
     "recorded-in-xero": {
       label: "Yes, I already recorded it in Xero myself",

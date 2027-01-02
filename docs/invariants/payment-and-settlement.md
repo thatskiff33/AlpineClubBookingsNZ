@@ -3082,7 +3082,7 @@ _Legacy: settles tasks raised before #4317._
     Completion records the refund (`INV-ADDPAY-021`), bank-refund ledger line
     and `REFUNDED` event `refund_request_hand_back_completed`, outside the narrative's settlement.
   - **Its Xero note is queued on payout, one live note per request**
-    (D-3813-8; a voided one, `INV-ADDPAY-041`): the approval notes the
+    (D-3813-8; voided, `INV-ADDPAY-042`): the approval notes the
     card part; completion atomically queues the request's note for the amount
     paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by request,
     linked as `REFUND_REQUEST_CREDIT_NOTE`, outside
@@ -3101,8 +3101,8 @@ _Legacy: settles tasks raised before #4317._
     concession (#5740).
   - **Refunded** (`readApprovedAppealOutcomes`): members, too
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
-    Follow failures and carries. Exclude parts no record shows refunded,
-    closed rows' too (limits: `backingOfCardRefundRows`).
+    Follow failures, carries. Exclude parts no record shows refunded,
+    closed rows' too (limits: `backingOfCardRefundRows`), and a void's.
   - **A cash-settled payment is refused** (not `INV-PAY-196`'s): a dismissed
     hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
@@ -5685,7 +5685,7 @@ Officers are told of automatic answers, can undo them (#5535).
 - **Restore through existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when
-  both name one hand-back for one amount, each whole. The last pick restores a shared note
+  both name one hand-back for one amount, or one refund request, each whole. The last pick restores a shared note
   (`reopenRetiredNoteForPicks`). An own key becomes `#undone:<taskId>`.
 - **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`
   to `INV-LOCK-003`), checks repeated. A lost claim writes nothing. A bank

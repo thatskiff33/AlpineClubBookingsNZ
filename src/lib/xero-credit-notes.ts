@@ -810,9 +810,7 @@ export async function createXeroCreditNote(
 
     return createdNote.creditNoteID;
   } catch (error) {
-    // #4656: a note the record did not write leaves the row as the record left it.
-    if (error instanceof RefundNoteNotRecordedError) throw error;
-    // #4391: a request's fresh note keeps the voided note's date, so a locked period is a person's to settle.
+    if (error instanceof RefundNoteNotRecordedError) throw error; // #4656: the row stays as the record left it.
     const failure = refundNoteCreateFailure(error, refundRequestId !== null ? (options?.documentDate ?? null) : null);
     await failXeroSyncOperation(operationClaim!, failure);
     throw failure;

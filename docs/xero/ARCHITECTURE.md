@@ -2327,7 +2327,9 @@ re-raise) carries the `after-void` key as its own keys too. The create check
 refuses a note any request link records voided. Unlike the payment's one
 note, the void moves no refunded total: the inbound repair never reads a
 request's note. So the booking repair still counts that request's amount and
-never hands its cash to the cancellation's note.
+never hands its cash to the cancellation's note, until that night's follow-up
+undoes the refund (#4391): the undone hand-back then no longer counts, and its
+follow-up counts once it is completed.
 
 **A request's paid-back cash in the inbound recount (#4215).** The inbound
 repair rebuilds a payment's refunded total (`repairRefundedPaymentBusinessState`)
@@ -2346,7 +2348,7 @@ request's completed hand-back recorded (`COMPLETED_REFUND_REQUEST_HAND_BACK_TASK
 beside `isRefundRequestHandBackTask`: the task's `amountCents`, which is what
 its completion moved the total by). It is read from the task, never the
 request's note, because that note may still be queued, may have been voided
-while the cash stays paid back, or was never queued: a request completed
+that day (the nightly follow-up then undoes the cash, and the recount leaves it out, #4391), or was never queued: a request completed
 before the booking had an invoice raises none. It is never attributed to the
 canonical note (`INV-PAY-118`). The tasks are read after the payment row, so a
 request completed between the two reads moves the row and the repair's claim
@@ -2364,8 +2366,8 @@ queued through the completion's own enqueue
 (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by the request and sized
 from its task, and only for a request with no request-note CREATE row of any
 status and no request-note link. A request whose note was raised and then
-voided in Xero has its row, so the tool never re-raises it: that stays the
-officer's decision (#4195, #4214). The action is **never auto-applied**: a
+voided in Xero has its row, so the tool never re-raises it: the nightly follow-up undoes the refund and a
+person is asked ([#4391](#voided-bank-transfer-refund-notes-4162)). The action is **never auto-applied**: a
 credit an officer raised by hand in Xero is invisible to the tool, so the
 officer checks Xero for one first and then confirms the action by its key
 (`--apply-action`). And it is offered **only where the payment has no
@@ -2500,21 +2502,23 @@ a double count. An officer reads each listed payment's notes in Xero before
 acting, and treats a payment with an invoice correction as needing that read
 even when it is not listed.
 
-**Re-raising a voided request note is the officer's decision (#4214, owner
-decision).** No retry re-raises one, whatever its row's state. Every retry door
-on Xero Operations (Retry all, a row's Retry and its Requeue, through
-`enqueueXeroSyncOperationRetry`) and the queued retry's worker
-(`retryXeroSyncOperation`) refuse, with a 409 naming #4214, a request-note
-create row whose request's own note Xero voided with nothing live replacing it
-(`isRetryOfVoidedRefundRequestNote`). So do the request's PARTIAL row, a FAILED
-row that names its note, and a stale FAILED row from before the note was
-raised. A SUCCEEDED row is never retried, and its enqueue finds that row and
-queues nothing. The panel may show a stale FAILED row as Repaired when a
-SUCCEEDED row shares its plain correlation key, and the booking repair tool
-reports such a request with no Retry and never auto-applies one
-(`refundRequestNoteVoidedWithNoLive`). The officer action #4214 builds, "Raise
-a fresh credit note", is the only remedy; until it ships, raise the replacement
-by hand in Xero.
+**A voided request note is undone, then asked about once (#4391, owner
+decision).** The nightly follow-up below takes the request's refund back out of
+the payment's records and puts it on Money to settle, where a person's answer is
+the only thing that re-raises the note. No retry does, whatever its row's state.
+Every retry door on Xero Operations (Retry all, a row's Retry and its Requeue,
+through `enqueueXeroSyncOperationRetry`) and the queued retry's worker
+(`retryXeroSyncOperation`) refuse, with a 409 saying where the refund is settled,
+a request-note create row whose request's own note Xero voided with nothing live
+replacing it (`isRetryOfVoidedRefundRequestNote`). So do the request's PARTIAL
+row, a FAILED row that names its note, and a stale FAILED row from before the note
+was raised. The one exception is the fresh note a person asked for: its key names
+every voided note of the request, so if it fails it may be retried as itself, with
+the same key and date. Where it failed because its date is locked, Retry all and
+the booking repair tool leave it alone, as somebody was told to raise it by hand.
+The panel may show a stale FAILED row as Repaired when a SUCCEEDED row shares its
+plain correlation key, and the booking repair tool reports such a request with no
+Retry (`refundRequestNoteVoidedWithNoLive`).
 
 **Deploy and rollback note (#4091).** The previous release writes a voided
 canonical bank-transfer mirror active, re-adopts a voided note through its
@@ -2550,16 +2554,16 @@ not retry request-note rows from the old colour during the switch. Before
 rolling back, and after rolling forward, list the request mirrors still active
 that record a void (read-only):
 `SELECT "localId", "xeroObjectId", "updatedAt" FROM "XeroObjectLink" WHERE "localModel" = 'Payment' AND role = 'REFUND_REQUEST_CREDIT_NOTE' AND active AND upper(trim(metadata->>'status')) IN ('VOIDED', 'DELETED')`.
-The new release reads each as voided without a heal; check each listed request
-in Xero, where the officer decides whether to raise a fresh note (#4214).
+The new release reads each as voided without a heal, and since #4391 its nightly
+follow-up undoes the refund and asks about it on Money to settle.
 That check cannot find a link the old colour re-armed with its status
 stripped: nothing local records the void any more. So also list every
 request-note create that completed during the switch window, and check each
 note in Xero (read-only; set the window's start and end, in UTC):
 `SELECT id, "localId", "xeroObjectId", status, "completedAt" FROM "XeroSyncOperation" WHERE "localModel" = 'Payment' AND "entityType" = 'CREDIT_NOTE' AND "operationType" = 'CREATE' AND ("requestPayload"->>'refundRequestId' IS NOT NULL OR "correlationKey" LIKE '%:refund-request-credit-note:%') AND "completedAt" BETWEEN '<window start>' AND '<window end>' ORDER BY "completedAt"`.
 A note Xero shows VOIDED there is a voided note the request still treats as
-live: record it for the officer, who decides as for any voided request note
-(#4214).
+live: nothing local records the void, so the follow-up cannot see it. Use **Sync from
+Xero now** on that booking, which re-reads the note; the next night handles it.
 
 Internet-banking settlement rides this flow: when an invoice is
 paid in Xero **with cash evidence** (`amountPaid` > 0, falling back to actual
@@ -4039,8 +4043,9 @@ recorded", and only the treasurer knows whether the transfer went or bounced.
 **The nightly follow-up** (`src/lib/bank-refund-void-follow-up.ts`) runs in the
 02:25 slot right after `link-cleanup`, whose #4161 heal turns voided mirrors
 off (job `xero-bank-refund-void-follow-up`, local rows only, so it runs with
-Xero disconnected too). For each `REFUND_CREDIT_NOTE` link on an
-`INTERNET_BANKING` payment whose recorded status is VOIDED or DELETED, the
+Xero disconnected too). For each refund-note link on an
+`INTERNET_BANKING` payment whose recorded status is VOIDED or DELETED, in either
+role (`REFUND_CREDIT_NOTE`, or a refund request's own `REFUND_REQUEST_CREDIT_NOTE`, #4391), the
 classifier (`src/lib/bank-refund-void-scan.ts`) answers one of:
 
 | Answer | What happens |
@@ -4062,12 +4067,33 @@ takes the one live hand-back line of its amount, only when no other live
 notes (create rows naming the task, or a hand-made link) still record any of it
 is never matched: an undo takes back the whole line.
 
-**Report-only by default.** Until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`
-the job classifies and logs, and writes nothing; a person's pick or ordinary
-answer is refused (409). Explicit **Undo retirement** remains available: it
-restores the original note rather than answering a void with a replacement. Each night a note is classified
-unlocked first; only a spare or an undo takes the locks, and handled notes are
-left out of the scan in SQL.
+**A refund request's own note** (#4391, owner decision) takes the same answers
+with its own reading of them, because it stands for that request's refund and
+nothing else:
+
+- There is no heal to wait for, so a voided one is handled the same night.
+- It is deferred only by that request's own note create still to run, or by a
+  fresh note a person asked for that failed and may still be retried.
+- It is spare only when the request has another live note of its own. The
+  payment's notes never cover it, and it never covers them (#4265).
+- It is undone only when the request's own hand-back is live for exactly the
+  note's amount. It is unmatched, with a reason, where one note is linked in both
+  roles (`linked-twice`) or an officer resolved the request's note by hand and no
+  number was recorded (`resolved-by-hand`). Both may still be picked, and the
+  panel says what to check in Xero first.
+- Its follow-up carries its context under its own key,
+  `refundRequestVoidFollowUp`, with the request's id.
+
+**The switch, for the payment's own notes only.** Until
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` the job classifies and logs them, and
+writes nothing for them; a person's pick or ordinary answer on one is refused
+(409). A refund request's notes have no switch, no report-only stage and no cap
+(owner decision): they are undone from the first night. One predicate decides,
+`mayWriteBankRefundVoid(role)`, and the run's result says both
+(`modes.paymentNotes`, `modes.refundRequestNotes`). Explicit **Undo retirement**
+remains available: it restores the original note rather than answering a void with
+a replacement. Each night a note is classified unlocked first; only a spare or an
+undo takes the locks, and handled notes are left out of the scan in SQL.
 
 **The answers** (refund list, `resolveManualRefundTask`): a fresh note is queued
 in the completion's transaction, keyed and sized on the follow-up (the
@@ -4093,6 +4119,17 @@ the commit the note is reconciled once more (`reconcileXeroCreditNote`), so a
 later void is caught. A fresh note is refused on a payment with no Xero invoice, and when
 nothing could be queued.
 
+For a refund request's follow-up (#4391) the fresh note is the request's own, not
+the payment's: key
+`payment:<id>:refund-request-credit-note:<request>:v1:after-void:<voided note ids>`,
+role `REFUND_REQUEST_CREDIT_NOTE`. It and its refund payment carry the **voided
+note's own date**, never today's. The date is read from Xero, because it may have
+been changed there; what the app sent is used only where Xero holds no such note
+or gives no date, and the answer is refused where neither says. Where Xero refuses
+the date as locked, the row fails with `REFUND_NOTE_DATE_LOCKED` and says to raise
+the note by hand and mark the job resolved. A hand-made note is checked the same way and linked in the
+request's role.
+
 **Count before switching on.** `pnpm run xero:bank-refund-void-count` (read-only:
 no transaction, no lock, no write, no provider call; `--list` adds ids,
 `--json` is machine-readable) sorts every voided note with the job's own
@@ -4103,7 +4140,8 @@ detail short, paid another way, coverage unknown, partly picked - counted at
 what is left to pick). It also counts bank-transfer payments whose
 total is below their detail with no void, which the job never touches, and
 says how many payments hold several voids (each note is counted against today's
-records, so those can overstate).
+records, so those can overstate). Refund requests' notes are counted on a line of
+their own, as the switch does not govern them; and #4391 asks for no count first.
 
 ### Voided card refund notes (#6010)
 

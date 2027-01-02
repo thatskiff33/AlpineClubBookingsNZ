@@ -1126,7 +1126,7 @@ note's amount, its number and the day the app found it voided.
    take back the whole refund - and the row says how much of it still has a
    live note; if the voided note recorded the rest of it, check Xero and record
    the answer. A refund larger than what is left of the note's amount is not
-   offered either.
+   offered either, nor one the payment's records no longer hold.
 2. Choose the one the voided note recorded and press **Take this refund back**.
    The app takes that refund back out of the payment's records - the same undo
    it runs by itself for a note it can match - and the refund appears on
@@ -1175,10 +1175,20 @@ say what you found (this moves nothing either). A note held back for **over a
 week** by another credit note still being raised in Xero on the same payment is
 shown so it cannot hide: check that payment's Xero operations.
 
+The list also holds the credit note of an approved **refund request** (#4391). Two
+of its rows say what to check before you pick:
+
+- **An officer marked its credit note as fixed in Xero.** Another note may already
+  stand for the refund. Check Xero first. If one does, pick the refund, then on
+  Money to settle answer **Yes, I already recorded it in Xero myself** with that
+  note's number. Do not ask for a fresh one, or Xero would hold two.
+- **The app holds the one note both as the payment's own and as a refund
+  request's.** Check the payment in Xero before you pick.
+
 Until the club switches the follow-up on (`XERO_ENABLE_BANK_REFUND_VOID_WRITES`,
-see [`UPGRADING.md`](../UPGRADING.md)) the list is for information only and no
-follow-up action is offered. **Undo retirement** remains available for a
-mistaken retirement even in report-only mode.
+see [`UPGRADING.md`](../UPGRADING.md)) a row for one of the payment's own notes is
+for information only, and says so. A refund request's row can always be acted on.
+**Undo retirement** remains available for a mistaken retirement either way.
 
 ### Card refunds whose Xero credit note was voided
 
@@ -1282,7 +1292,7 @@ of its own (a late card charge the club kept) shows only in these two places,
 not on the booking page.
 
 There is nothing to switch on. `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for
-bank transfer refunds only.
+a bank-transfer payment's own refund notes only.
 
 ### A booking change's card request that stopped on its first refusal
 
