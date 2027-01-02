@@ -21,6 +21,8 @@ export async function recordDeductionCorrectionCompleted(
     lines: readonly { xeroInvoiceId: string | null }[];
     /** The cents that stay deducted, and the officer's reason. */
     deducted: { amountCents: number; description: string };
+    /** The officers' own sentence for the row. */
+    details: string;
     format: ClubFormat;
   },
 ): Promise<void> {
@@ -37,7 +39,7 @@ export async function recordDeductionCorrectionCompleted(
     action: "member.credit.deduction.xero_correction.complete", category: "payment",
     entityType: "AdminCreditAdjustmentRequest", entityId: input.requestId,
     targetId: input.memberId, memberId: approved?.request.reviewedById ?? undefined,
-    details: "Approved credit deduction completed in Xero.",
+    details: input.details,
     memberDisclosure: { visibility: "member-facing", text: creditDeductedDisclosureText(input.deducted, input.format) },
   }, tx);
 }

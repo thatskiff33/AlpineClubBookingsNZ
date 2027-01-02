@@ -18,7 +18,7 @@ const claim = { id: "operation", startedAt: new Date("2026-07-01T00:00:00Z") };
 const seenAt = new Date("2026-07-01T00:00:05Z");
 /** As the real helper raises it: callers key on the name and code. */
 const refusal = (code: string) => Object.assign(new Error(`${code}: refused`), { name: "XeroCreditNoteCorrectionRefusal", code });
-const correction = () => ({ id: "correction", requestId: "request", memberId: "member", status: "RESERVED", providerMutationStartedAt: null, request: { amountCents: -300, description: "Mistaken grant", reviewedById: "officer" }, lines: [{ id: "line", memberCreditId: "debit", sourceMemberCreditId: "lot", xeroCreditNoteId: "note", amountCents: 300, mode: "INVOICE", xeroInvoiceId: null, xeroAllocationId: null }] });
+const correction = () => ({ id: "correction", requestId: "request", memberId: "member", status: "RESERVED", providerMutationStartedAt: null, request: { amountCents: -300, description: "Mistaken grant", reviewedById: "officer" }, lines: [{ id: "line", memberCreditId: "debit", sourceMemberCreditId: "lot", xeroCreditNoteId: "note", amountCents: 300, mode: "INVOICE", xeroInvoiceId: null, xeroAllocationId: null, completedAt: null as Date | null }] });
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.db.$transaction.mockImplementation(async (fn) => fn(mocks.db));
@@ -166,6 +166,13 @@ describe("the deduction correction worker (#5241)", () => {
   it.each([429, 408, 500])("keeps the fence after a %s, which may have landed", async (statusCode) => {
     mocks.correct.mockRejectedValue(Object.assign(new Error("busy"), { statusCode }));
     await expect(run()).rejects.toThrow("busy");
+    expect(mocks.db.adminCreditDeductionCorrection.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("lifts nothing once an officer failed this run and a newer one holds the operation (#5551)", async () => {
+    mocks.db.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    mocks.correct.mockRejectedValue(Object.assign(new Error("Validation"), { statusCode: 400 }));
+    await expect(run()).rejects.toThrow("Validation");
     expect(mocks.db.adminCreditDeductionCorrection.updateMany).not.toHaveBeenCalled();
   });
 
@@ -392,6 +399,7 @@ describe("cancelling the unfinished part of a correction (#5551)", () => {
     ]);
     expect(entries[0]).toMatchObject({ memberId: "officer", targetId: "member", memberDisclosure: { text: expect.stringContaining("$5.00 deducted") } });
     expect(entries[1]).toMatchObject({ category: "payment", details: expect.stringContaining("restored $4.00; $5.00 stays deducted"), metadata: { restoredCents: 400, deductedCents: 500 } });
+    expect(entries[0].details).toMatch(/the rest was cancelled/);
     expect(entries[1]).not.toHaveProperty("memberDisclosure");
   });
 

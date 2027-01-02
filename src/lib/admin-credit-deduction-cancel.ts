@@ -7,6 +7,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { assertXeroCreditNoteCorrectionUntouched } from "@/lib/xero-credit-note-correction";
 import { adminCreditDeductionOperationWhere, adminCreditDeductionReference } from "@/lib/admin-credit-deduction-payload";
 import { createAuditLog } from "@/lib/audit";
+import { splitCorrectionLines } from "@/lib/admin-credit-deduction-lines";
 import { recordDeductionCorrectionCompleted } from "@/lib/admin-credit-deduction-completion";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { formatCents } from "@/lib/utils";
@@ -23,8 +24,8 @@ const CANCELLABLE = ["PENDING", "FAILED"];
 /** `part`: at least one note was already corrected in Xero, so only the other lines' cents came back. */
 export type DeductionCorrectionCancelOutcome = "whole" | "part";
 
-const completedLineIds = (lines: readonly { id: string; completedAt: Date | null }[]) =>
-  lines.filter((line) => line.completedAt).map((line) => line.id).sort().join();
+const completedLineIds = (lines: readonly { id: string; amountCents: number; completedAt: Date | null }[]) =>
+  splitCorrectionLines(lines).completed.map((line) => line.id).sort().join();
 
 /**
  * Gives back the cents of every line Xero has not corrected, and ends the correction.
@@ -53,10 +54,9 @@ export async function cancelAdminCreditDeductionCorrection(input: {
   });
   if (!seen) throw new MemberCreditValidationError("Credit correction operation not found");
   if (!CANCELLABLE.includes(seen.status)) throw new MemberCreditValidationError("The Xero correction is running; wait for it to finish, then retry");
-  const completed = correction.lines.filter((line) => line.completedAt);
-  const unfinished = correction.lines.filter((line) => !line.completedAt);
+  const { completed, unfinished, unfinishedCents: restoredCents } = splitCorrectionLines(correction.lines);
   // Reached when a retry corrected the last line and then could not save the completion.
-  if (unfinished.length === 0) throw new MemberCreditValidationError(ALL_CORRECTED);
+  if (completed.length > 0 && unfinished.length === 0) throw new MemberCreditValidationError(ALL_CORRECTED);
   for (const line of unfinished) {
     try {
       await assertXeroCreditNoteCorrectionUntouched({
@@ -79,7 +79,7 @@ export async function cancelAdminCreditDeductionCorrection(input: {
     await lockMemberCreditLedger(input.memberId, tx);
     // A member merge during the Xero reads moves the correction and deletes the member named here. The officer
     // named that member, so refuse rather than restore the credit to someone they did not choose.
-    const held = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { memberId: true, lines: { select: { id: true, completedAt: true } } } });
+    const held = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { memberId: true, lines: { select: { id: true, amountCents: true, completedAt: true } } } });
     if (held?.memberId !== input.memberId) throw new MemberCreditValidationError(MERGED_AWAY);
     const claim = await tx.xeroSyncOperation.updateMany({
       where: { id: seen.id, status: { in: CANCELLABLE }, startedAt: seen.startedAt, updatedAt: seen.updatedAt },
@@ -122,25 +122,25 @@ export async function cancelAdminCreditDeductionCorrection(input: {
       const row = await restore(line.amountCents, line.xeroCreditNoteId);
       await reverse(row.id, { memberId: input.memberId, rowIds: [line.memberCreditId] });
     }
-    const by = {
-      category: "payment", entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
-      memberId: input.adminId, targetId: input.memberId, ipAddress: input.ipAddress,
-    } as const;
     if (completed.length === 0) {
       await createAuditLog({
-        ...by, action: "member.credit.deduction.xero_correction.cancel",
+        action: "member.credit.deduction.xero_correction.cancel", category: "payment",
+        entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
+        memberId: input.adminId, targetId: input.memberId, ipAddress: input.ipAddress,
         details: "Cancelled the untouched Xero correction and restored its reserved credit.",
       }, tx);
       return "whole";
     }
-    const restoredCents = unfinished.reduce((sum, line) => sum + line.amountCents, 0);
     const deductedCents = -correction.request.amountCents - restoredCents;
     await recordDeductionCorrectionCompleted(tx, {
       correctionId: correction.id, requestId: correction.requestId, memberId: input.memberId, format, lines: completed,
+      details: "Approved credit deduction completed in Xero for the credit notes already corrected; the rest was cancelled.",
       deducted: { amountCents: -deductedCents, description: correction.request.description },
     });
     await createAuditLog({
-      ...by, action: "member.credit.deduction.xero_correction.partial_cancel",
+      action: "member.credit.deduction.xero_correction.partial_cancel", category: "payment",
+      entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
+      memberId: input.adminId, targetId: input.memberId, ipAddress: input.ipAddress,
       details: `Cancelled the unfinished part of the Xero correction: restored ${formatCents(restoredCents, format)}; ${formatCents(deductedCents, format)} stays deducted.`,
       metadata: { correctionId: correction.id, restoredCents, deductedCents },
     }, tx);

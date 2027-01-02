@@ -349,9 +349,11 @@ While the correction runs, the member's credit card shows **Waiting for Xero
 correction**. The member sees the deduction and its reason once Xero is
 corrected. If the correction fails it stays on the
 [Xero operations list](xero.md) and the credit stays held: **Retry** it once the
-cause is fixed in Xero. **Cancel** on the member's credit card gives the credit
-back, but only while Xero holds nothing of the correction: no voided note and
-no correction invoice. Cancel checks Xero itself each time.
+cause is fixed in Xero. **Cancel correction** on the member's credit card gives
+the credit back, but only for notes where Xero holds nothing of the correction:
+no note voided for it and no correction invoice. Once one note of several is
+corrected, the button reads **Cancel the unfinished part**. Cancel checks Xero
+itself each time.
 
 - **No note corrected yet, and Xero holds a correction invoice:** retry; the
   retry finds the invoice and finishes it once. If the retry can never finish,
@@ -372,23 +374,25 @@ no correction invoice. Cancel checks Xero itself each time.
 A deduction across notes A and B may correct A, and then find that B was
 changed in Xero (spent, or voided when the app was to bill it back). The retry
 fails with "NOTE_CHANGED_IN_XERO". The member's credit card shows how much is
-corrected in Xero and how much is still held.
+corrected in Xero and how much is not.
 
 1. If B was spent in Xero by mistake, remove that allocation in Xero so the
-   note has the amount free again, then **Retry**. If the app was to void B,
-   voiding it in Xero and retrying also finishes it.
+   note has the amount free again, then **Retry**. If the deduction takes the
+   whole of B, and B backs no other credit in the app, the app was to void it:
+   voiding B in Xero and retrying also finishes it.
 2. Otherwise press **Retry** once on the [Xero operations list](xero.md). It
    fails again, and shows the app that nothing is still on its way to Xero.
 3. Press **Cancel the unfinished part** on the member's credit card. The app
-   checks B in Xero and gives back only the amount it was to take from B. The
-   amount taken from A, and any credit that had no note, stays deducted, and the
-   member is told that smaller amount.
+   checks B in Xero and gives back only the amount it was to take from B, which
+   the card shows. The amount taken from A, and any credit that needed no
+   correction, stays deducted. The member is told the amount that stayed
+   deducted.
 4. If cancel says Xero already holds part of the correction, void the correction
    invoice for B in Xero (its reference starts "Credit deduction"), then cancel
    again.
-
-If B was voided in Xero, the credit given back has no live note behind it. Ask
-the treasurer what the void was for before the member spends it.
+5. Check B before the member spends the credit given back. If B was voided, or
+   its amount was used in Xero, that credit has nothing behind it in Xero: ask
+   the treasurer whether the member should keep it.
 
 ### Post or reverse opening credits
 
@@ -453,7 +457,7 @@ This is a review queue — its per-review inputs:
 | Admin Notes | Note visible to the member | Optional |
 | Notify choice (approve/reject) | Whether the member is emailed | Recorded in the audit log either way |
 | Approve / Reject (credit) | Action a manual credit adjustment | Two-person rule: the requester cannot approve |
-| Cancel (Waiting for Xero correction) | Stop a deduction's Xero correction and give the credit back; once a note is corrected, only the unfinished part | Finance edit; only for notes Xero holds nothing of the correction on |
+| Cancel correction / Cancel the unfinished part | Stop a deduction's Xero correction and give back what Xero has not corrected | Finance edit; only for notes where Xero holds none of the correction |
 | Import opening credits | Preview and post a moving-in club's opening credit | Finance edit; one approval; up to 500 rows; a file posts once |
 | Reverse batch | Remove a whole opening-credit batch | Finance edit; a reason is required; refused once any of it is spent |
 
@@ -477,10 +481,10 @@ governed by the [cancellation policy](../CANCELLATIONS.md#refund-policy).
 | Posting says the app could not verify whether the opening credits were posted | The connection dropped before the answer came back, so the batch may or may not have posted | Close the import and look for the batch in the **Opening credits** list. If it is there, it posted. If not, import the file again; the same file cannot post twice |
 | A row says the member already has an opening credit | An earlier batch that has not been reversed credited them | Reverse that batch, or leave the member out of this file |
 | A deduction says the credit's Xero note is still being raised | The grant's own credit note is queued for Xero | Approve once the note exists (the Xero operations list shows it) |
-| A credit correction failed with "NOTE_CHANGED_IN_XERO" | The note was used, changed or voided in Xero after the deduction was approved | **Cancel** it if offered, then request the deduction again against what is left |
+| A credit correction failed with "NOTE_CHANGED_IN_XERO" | The note was used, changed or voided in Xero after the deduction was approved | If one note is already corrected, follow [the steps for a part-corrected deduction](#when-only-some-of-the-notes-can-be-corrected). Otherwise **Cancel correction** if offered. Then request a new deduction only for what was given back and is still left |
 | A credit correction failed with "NOTE_MIXED_LINES" | The note has lines with different accounts or tax rates, so the app cannot bill it back | **Cancel** it and correct the note in Xero by hand |
-| **Cancel** says Xero already holds part of the correction | No note is corrected yet, but the correction (an invoice, or the voided note) reached Xero | **Retry**; it finds the correction and finishes it once. If the retry can never finish and the correction is an invoice, void that invoice in Xero, then **Cancel**; a voided note cannot be undone, so follow the known limit's step 3 |
-| **Cancel** says the correction may already have changed Xero | A Xero write may have landed (a lost reply), or one note of several is already corrected; cancel is refused either way | **Retry** until it finishes. If it keeps failing with "NOTE_CHANGED_IN_XERO" after a note was corrected, follow the [known limit steps](#deducting-credit-that-has-a-xero-note) |
+| **Cancel** says Xero already holds part of the correction | The correction of a note still shown as not corrected (an invoice, or the voided note) reached Xero | **Retry**; it finds the correction and finishes it once, and a voided note always finishes this way. If the retry can never finish and the correction is an invoice, void that invoice in Xero, then **Cancel** |
+| **Cancel** says the correction may already have changed Xero | A Xero write may have landed (a lost reply) | **Retry** until it finishes. If it keeps failing with "NOTE_CHANGED_IN_XERO" after a note was corrected, follow [the steps for a part-corrected deduction](#when-only-some-of-the-notes-can-be-corrected) |
 | **Cancel** says Xero could not be checked just now | Xero was unreachable, busy or disconnected | Nothing was changed. Cancel again shortly |
 | **Cancel** says the correction is running, or ran while it was being checked | The queue picked the correction up at the same moment | Reload the member, then **Retry** or **Cancel** |
 | **Reverse batch** is refused | A member has spent part of their opening credit, or had credit deducted since it posted | Correct that member with a credit adjustment instead |

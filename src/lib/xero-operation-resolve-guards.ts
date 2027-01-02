@@ -270,7 +270,7 @@ export async function resolvePrecheckRefusal(operation: {
   replayable?: boolean;
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
-    return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
+    return "A credit deduction correction cannot be marked resolved. Retry it, or cancel what Xero has not corrected from the member’s credit card.";
   }
   // #5527: only the worker links a receipt to its credit; a mark would strand Xero allocation,
   // and invites a second receipt made by hand.

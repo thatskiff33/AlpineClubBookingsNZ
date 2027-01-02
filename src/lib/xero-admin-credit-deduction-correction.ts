@@ -9,6 +9,13 @@ import { completeXeroSyncOperation, failXeroSyncOperation } from "@/lib/xero-syn
 import { clubFormatValues } from "@/lib/club-format-server";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 
+/** The member who holds the correction now; {@link underCorrectionOwner} updates it when a merge moves it. */
+type CorrectionOwner = { correctionId: string; memberId: string };
+
+/** Whether this run still holds its operation: a stale run can be failed and retried by an officer while it waits on Xero. */
+const stillRunning = async (tx: Prisma.TransactionClient, syncOperation: XeroOperationClaim) =>
+  (await tx.xeroSyncOperation.findFirst({ where: { id: syncOperation.id, ...ownRunningClaim(syncOperation) }, select: { id: true } })) !== null;
+
 /**
  * The fence says "a write may have landed without a reply". Lift it only when this
  * run ended on a definite answer: Xero refused a request
@@ -18,16 +25,20 @@ import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
  * be cancelled either. Cancel still reads Xero itself before restoring any cents,
  * and refuses if this operation ran since it looked. A line already completed does
  * not hold the fence: cancel leaves it done and restores only the others (#5551).
+ * A run that lost its claim lifts nothing: the fence may by then be a newer run's.
  */
-async function releaseFenceAfterRefusal(correctionId: string, error: unknown, wroteThisRun: boolean): Promise<void> {
+async function releaseFenceAfterRefusal(owner: CorrectionOwner, syncOperation: XeroOperationClaim, error: unknown, wroteThisRun: boolean): Promise<void> {
   const status = getXeroErrorStatusCode(error);
   const refusedByXero = status !== undefined && status >= 400 && status <= 499 && status !== 408 && status !== 429;
   const neverSent = (error as { preHttp?: unknown } | null)?.preHttp === true;
   const refusedOnRead = error instanceof Error && error.name === "XeroCreditNoteCorrectionRefusal" && !wroteThisRun;
   if (!refusedByXero && !neverSent && !refusedOnRead) return;
-  await prisma.adminCreditDeductionCorrection.updateMany({
-    where: { id: correctionId, status: "RESERVED", providerMutationStartedAt: { not: null } },
-    data: { providerMutationStartedAt: null },
+  await underCorrectionOwner(owner, async (tx) => {
+    if (!(await stillRunning(tx, syncOperation))) return;
+    await tx.adminCreditDeductionCorrection.updateMany({
+      where: { id: owner.correctionId, status: "RESERVED", providerMutationStartedAt: { not: null } },
+      data: { providerMutationStartedAt: null },
+    });
   }).catch(() => undefined);
 }
 
@@ -45,7 +56,7 @@ const OWNER_LOCK_ATTEMPTS = 3;
  * for the caller's later transactions.
  */
 async function underCorrectionOwner<T>(
-  owner: { correctionId: string; memberId: string },
+  owner: CorrectionOwner,
   work: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; attempt < OWNER_LOCK_ATTEMPTS; attempt += 1) {
@@ -70,6 +81,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
   const { syncOperation, payload } = input;
   let completed: Awaited<ReturnType<typeof completeXeroSyncOperation>> = null;
   let wroteThisRun = false;
+  let holder: CorrectionOwner | null = null;
   try {
     const correction = await prisma.adminCreditDeductionCorrection.findUnique({
       where: { id: payload.correctionId }, include: { lines: true, request: true },
@@ -80,7 +92,8 @@ export async function completeAdminCreditDeductionCorrection(input: {
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperation.id } });
     if (!operation?.idempotencyKey) throw new Error("Credit correction has no durable idempotency key");
     if (operation.status !== "RUNNING" || operation.startedAt?.getTime() !== syncOperation.startedAt?.getTime()) return;
-    const owner = { correctionId: correction.id, memberId: correction.memberId };
+    const owner: CorrectionOwner = { correctionId: correction.id, memberId: correction.memberId };
+    holder = owner;
     const format = await clubFormatValues();
     const keyBase = operation.idempotencyKey;
     const pending = correction.lines.filter((line) => !line.completedAt);
@@ -102,8 +115,7 @@ export async function completeAdminCreditDeductionCorrection(input: {
         ...lineInput(line),
         beforeMutation: async () => {
           await underCorrectionOwner(owner, async (tx) => {
-            const held = await tx.xeroSyncOperation.findFirst({ where: { id: syncOperation.id, ...ownRunningClaim(syncOperation) }, select: { id: true } });
-            if (!held) throw new Error("Credit correction worker lost its claim; retry the correction");
+            if (!(await stillRunning(tx, syncOperation))) throw new Error("Credit correction worker lost its claim; retry the correction");
             const marked = await tx.adminCreditDeductionCorrection.updateMany({
               where: { id: correction.id, status: "RESERVED" },
               data: { providerMutationStartedAt: new Date() },
@@ -129,12 +141,13 @@ export async function completeAdminCreditDeductionCorrection(input: {
           correctionId: correction.id, requestId: correction.requestId, memberId: owner.memberId, format,
           lines: await tx.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correction.id } }),
           deducted: correction.request,
+          details: "Approved credit deduction completed in Xero.",
         });
       }
       return completeXeroSyncOperation(syncOperation, {}, { store: tx });
     });
   } catch (error) {
-    await releaseFenceAfterRefusal(payload.correctionId, error, wroteThisRun);
+    if (holder) await releaseFenceAfterRefusal(holder, syncOperation, error, wroteThisRun);
     await failXeroSyncOperation(syncOperation, error);
     throw error;
   }

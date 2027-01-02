@@ -38,16 +38,16 @@ describe("the officers' pending corrections list (#5241)", () => {
   it("lists RESERVED corrections oldest first with their request's cents and reason", async () => {
     const createdAt = new Date("2026-07-01T00:00:00.000Z");
     mocks.findMany.mockResolvedValue([
-      { id: "c1", requestId: "r1", createdAt, lines: [], request: { amountCents: -2500, description: "Granted in error" } },
-      { id: "c2", requestId: "r2", createdAt, lines: [{ amountCents: 700 }, { amountCents: 300 }], request: { amountCents: -2500, description: "Granted twice" } },
+      { id: "c1", requestId: "r1", createdAt, lines: [{ amountCents: 2000, completedAt: null }], request: { amountCents: -2500, description: "Granted in error" } },
+      { id: "c2", requestId: "r2", createdAt, lines: [{ amountCents: 700, completedAt: createdAt }, { amountCents: 300, completedAt: createdAt }, { amountCents: 1100, completedAt: null }], request: { amountCents: -2500, description: "Granted twice" } },
     ]);
     await expect(getPendingCreditDeductionCorrections("m1")).resolves.toEqual([
-      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error", correctedCents: 0 },
-      { id: "c2", requestId: "r2", createdAt, amountCents: -2500, description: "Granted twice", correctedCents: 1000 },
+      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error", correctedCents: 0, unfinishedCents: 2000 },
+      { id: "c2", requestId: "r2", createdAt, amountCents: -2500, description: "Granted twice", correctedCents: 1000, unfinishedCents: 1100 },
     ]);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { memberId: "m1", status: "RESERVED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: expect.objectContaining({ lines: { where: { completedAt: { not: null } }, select: { amountCents: true } } }),
+      select: expect.objectContaining({ lines: { select: { amountCents: true, completedAt: true } } }),
     }));
   });
 });

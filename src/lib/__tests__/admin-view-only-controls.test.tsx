@@ -2981,7 +2981,7 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
   // #5241: cancelling a queued Xero correction restores member credit, so it is finance:edit only.
   const withCorrection = {
     ...props,
-    pendingCorrections: [{ id: "corr-1", requestId: "req-1", amountCents: -2500, description: "Granted in error", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0 }],
+    pendingCorrections: [{ id: "corr-1", requestId: "req-1", amountCents: -2500, description: "Granted in error", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0, unfinishedCents: 2500 }],
   } as ComponentProps<typeof MemberCreditCard>;
 
   it("disables Cancel correction for a finance:view admin", () => {
@@ -2991,13 +2991,21 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
     expect(screen.getByRole("button", { name: /Cancel correction/i })).toBeDisabled();
   });
 
-  it("names the two parts and cancels only the unfinished one once a note is corrected (#5551)", () => {
+  it("offers exactly what a cancel gives back once a note is corrected (#5551)", () => {
     sessionMatrix = matrix("view", { finance: "edit" });
-    render(<MemberCreditCard {...withCorrection} pendingCorrections={[{ ...withCorrection.pendingCorrections[0]!, correctedCents: 1000 }]} />);
+    render(<MemberCreditCard {...withCorrection} pendingCorrections={[{ ...withCorrection.pendingCorrections[0]!, correctedCents: 1000, unfinishedCents: 1200 }]} />);
 
-    expect(screen.getByText(/\$10\.00 corrected in Xero, \$15\.00 still held/)).toBeInTheDocument();
+    expect(screen.getByText(/\$10\.00 corrected in Xero, \$12\.00 not corrected yet\. \$3\.00 needs no correction and stays deducted\..*give back \$12\.00/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel the unfinished part" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Cancel correction" })).not.toBeInTheDocument();
+  });
+
+  it("offers no cancel once every note is corrected and only the completion is missing (#5551)", () => {
+    sessionMatrix = matrix("view", { finance: "edit" });
+    render(<MemberCreditCard {...withCorrection} pendingCorrections={[{ ...withCorrection.pendingCorrections[0]!, correctedCents: 2500, unfinishedCents: 0 }]} />);
+
+    expect(screen.getByText(/Retry it to finish/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cancel/ })).not.toBeInTheDocument();
   });
 
   it("enables Cancel correction for a finance:edit admin", () => {

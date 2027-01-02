@@ -7,7 +7,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 
 const CANCELLED_MESSAGE: Record<DeductionCorrectionCancelOutcome, string> = {
   whole: "Xero correction cancelled and credit restored",
-  part: "Unfinished part cancelled and its credit restored. The part already corrected in Xero stays deducted.",
+  part: "Unfinished part cancelled and its credit restored. The rest of the deduction stays.",
 };
 
 /** Restores only what Xero has not corrected; the service rechecks and claims it. */

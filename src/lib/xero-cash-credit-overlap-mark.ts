@@ -40,7 +40,7 @@ import { conversionRoom, duplicateAdvice, loadXeroCashCreditBacking, readingIsSe
 import { documentBackingForOfficer, lockXeroCashCreditDocument, OVERLAP_MARK_READ_FAILED_MESSAGE, xeroCashCreditRow, type ConversionReading, type DocumentReading } from "@/lib/xero-cash-credit-conversion";
 import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { markLimitMessage } from "@/lib/xero-cash-credit-duplicate-limits";
-import { DEDUCTION_NOT_CANCELLED_WHERE } from "@/lib/xero-cash-credit-grant-deductions";
+import { DEDUCTION_NOT_CANCELLED_WHERE, GIVEN_BACK_LINE_WHERE } from "@/lib/xero-cash-credit-grant-deductions";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-kind-words";
 
 export const OVERLAP_MARK_NOT_FOUND_MESSAGE = "That mark was not found.";
@@ -114,18 +114,20 @@ async function unnamedDeductionsSinceGrant(db: Prisma.TransactionClient, request
   });
   for (const { id, memberId, overlapXeroCashCreditId, overlapGrantRequest: grant } of named) {
     if (!grant || !overlapXeroCashCreditId) continue;
-    const { _sum } = await db.adminCreditAdjustmentRequest.aggregate({
-      where: {
-        status: "APPROVED", amountCents: { lt: 0 }, overlapGrantRequestId: null,
-        reviewedAt: { gte: creditGrantedAt(grant) },
-        AND: [
-          { OR: deductionReachesDuplicate([memberId, grant.memberId], overlapXeroCashCreditId) },
-          DEDUCTION_NOT_CANCELLED_WHERE,
-        ],
-      },
+    const unnamed = {
+      status: "APPROVED", amountCents: { lt: 0 }, overlapGrantRequestId: null,
+      reviewedAt: { gte: creditGrantedAt(grant) },
+      AND: [
+        { OR: deductionReachesDuplicate([memberId, grant.memberId], overlapXeroCashCreditId) },
+        DEDUCTION_NOT_CANCELLED_WHERE,
+      ],
+    } satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
+    const deducted = await db.adminCreditAdjustmentRequest.aggregate({ where: unnamed, _sum: { amountCents: true } });
+    const givenBack = await db.adminCreditDeductionCorrectionLine.aggregate({
+      where: { ...GIVEN_BACK_LINE_WHERE, correction: { ...GIVEN_BACK_LINE_WHERE.correction, request: unnamed } },
       _sum: { amountCents: true },
     });
-    byRequest.set(id, Math.max(0, -(_sum.amountCents ?? 0)));
+    byRequest.set(id, Math.max(0, -(deducted._sum.amountCents ?? 0) - (givenBack._sum.amountCents ?? 0)));
   }
   return byRequest;
 }

@@ -678,14 +678,15 @@ cent. It never raises a second credit note.
   retry reads the note and finds the invoice by reference before writing. A
   note changed in Xero, or with mixed lines, fails without a write; several
   are read before the first write.
-- **Cancel only untouched lines.** Cancel asks Xero about each uncompleted line:
-  no live invoice with the reference, and a void line's note not voided. Under
-  the lock it claims the operation as read, then the correction, and restores
-  those lines. Completed lines stay: COMPLETED with `cancelledAt`. The fence
-  (`providerMutationStartedAt`) refuses cancel; only a definite refusal lifts it.
+- **Cancel only untouched lines.** Cancel reads Xero for each uncompleted line: no
+  live invoice with the reference, no void-line note voided. Under the lock it
+  claims the operation as read, then the correction, and restores those lines.
+  Completed lines and noteless cents stay: COMPLETED with `cancelledAt`. The fence
+  (`providerMutationStartedAt`) refuses cancel; only a definite refusal lifts
+  it. Never marked resolved.
 - **Readers wait.** The outside-spend mirror, the converge and the flag skip a
   note while its correction is RESERVED (`admin-credit-deduction-note-guard.ts`).
-  A note voided by a completed correction raises no alert.
+  A note voided by a completed line raises no alert.
 - **Lock.** Approval, worker and cancel take only the member credit-ledger key
   (`INV-LOCK-001`, `INV-LOCK-003`). The holder is re-read under it: after a merge
   the worker restarts on the new key; cancel refuses.

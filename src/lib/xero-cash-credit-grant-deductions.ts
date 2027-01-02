@@ -61,6 +61,15 @@ const notCancelled = (row: DeductedCents) => row.correction !== "CANCELLED";
 export const DEDUCTION_NOT_CANCELLED_WHERE = {
   OR: [{ deductionCorrection: { is: null } }, { deductionCorrection: { is: { status: { not: "CANCELLED" } } } }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
+/**
+ * #5551: the lines of such a request whose cents a cancel gave back while its corrected lines stayed.
+ * The request still says its whole amount, so a count of requests takes these off it; a count of
+ * ledger rows does not, because each line's restore row is already in the ledger.
+ */
+export const GIVEN_BACK_LINE_WHERE = {
+  completedAt: null,
+  correction: { status: "COMPLETED", cancelledAt: { not: null } },
+} as const satisfies Prisma.AdminCreditDeductionCorrectionLineWhereInput;
 const sumCents = (rows: readonly DeductedCents[]) => rows.reduce((sum, row) => sum + row.cents, 0);
 
 /** A row that writes a note down (negative) or gives some of it back (positive), and its correction when an officer's deduction wrote it. */

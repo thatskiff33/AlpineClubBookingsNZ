@@ -680,6 +680,32 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       expect(fake.snapshot().allocations).toHaveLength(1);
     });
 
+    it("keeps the voided note quiet and reports a later void of the one given back", async () => {
+      const { noteId } = await seedNotedGrant();
+      const second = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
+        type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
+        contact: { contactID: contactId }, lineAmountTypes: LineAmountTypes.Inclusive,
+        lineItems: [{ description: "Second grant", quantity: 1, unitAmount: 50, accountCode: "400", taxType: "OUTPUT2" }],
+      }] });
+      const secondId = second.body.creditNotes![0]!.creditNoteID!;
+      await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "Second grant", xeroCreditNoteId: secondId } });
+      const { request, correctionId } = await approvedDeduction(15_000);
+      expect((await correctionOf(request.id)).lines.map((line) => line.mode)).toEqual(["VOID", "VOID"]);
+      beforeXeroCall({ when: async () => (await correctionOf(request.id)).lines.some((line) => line.completedAt) }, async () => { throw Object.assign(new Error("Stopped"), { statusCode: 400 }); });
+      await expect(runWorker(correctionId!)).rejects.toThrow(/Stopped/);
+      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: correctionId!, adminId: APPROVER })).resolves.toBe("part");
+
+      const { lines } = await correctionOf(request.id);
+      const given = lines.find((line) => !line.completedAt)!;
+      expect(new Set(lines.map((line) => line.xeroCreditNoteId))).toEqual(new Set([noteId, secondId]));
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(given.amountCents);
+      fake.voidCreditNote(given.xeroCreditNoteId);
+      for (const line of lines) {
+        const evidence = { creditNoteId: line.xeroCreditNoteId, status: "VOIDED", totalCents: line.amountCents, remainingCents: 0, allocations: [], payments: [], updatedAt: new Date("2026-06-01T00:00:00Z") };
+        await expect(mirror.mirrorCreditNoteOutsideSpend(evidence)).resolves.toEqual({ acted: false, reason: line === given ? "note-not-active" : "voided-by-deduction" });
+      }
+    });
+
     it("refuses a live unfinished invoice until voided, then agrees with Xero on both notes", async () => {
       const { cancelIt, done, pending } = await interrupted("invoice");
       await expect(cancelIt()).rejects.toThrow(/void its correction invoice/);

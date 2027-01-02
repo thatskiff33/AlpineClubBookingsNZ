@@ -35,7 +35,7 @@ describe("cancel credit deduction correction route", () => {
     expect(mocks.cancel).toHaveBeenCalledWith({ memberId: "member-1", correctionId: "correction-1", adminId: "officer-1", ipAddress: "127.0.0.1" });
   });
 
-  it.each([["whole", /cancelled and credit restored/], ["part", /already corrected in Xero stays deducted/]])("says what a %s cancel gave back", async (outcome, message) => {
+  it.each([["whole", /cancelled and credit restored/], ["part", /The rest of the deduction stays/]])("says what a %s cancel gave back", async (outcome, message) => {
     mocks.cancel.mockResolvedValue(outcome);
     expect(await (await POST(request(), params)).json()).toEqual({ success: true, message: expect.stringMatching(message) });
   });

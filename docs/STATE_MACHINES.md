@@ -3989,9 +3989,11 @@ and `cancelledById` set. Each of its lines with no `completedAt` had its cents
 restored; completed lines and noteless cents stay deducted. Cancel asks Xero
 only about the unfinished lines, and under the lock refuses if the completed
 set changed since it first read them. Member notice and invoice links are
-written as for a full completion, for the cents that stay deducted. Readers of
-`COMPLETED` alone stay right, because each restored line's write-down row nets
-against its restore row.
+written as for a full completion, for the cents that stay deducted. A reader that
+sums ledger rows needs nothing more: each restored line's write-down row nets
+against its restore row. One that sums requests takes the restored lines off
+(`GIVEN_BACK_LINE_WHERE`), and one that asks what a line did in Xero requires
+its `completedAt`.
 
 ### A member's own money receipt (#5527)
 

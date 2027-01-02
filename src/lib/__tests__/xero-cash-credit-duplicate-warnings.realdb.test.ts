@@ -1662,6 +1662,18 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await balance()).toBe(70_000);
     });
 
+    it("leaves out of that figure the cents a cancel gave back from a part-corrected deduction (#5551)", async () => {
+      await caseThree();
+      await goodwillCredit();
+      await goodwillCredit(`${P}-goodwill-again`);
+      const { correctionId } = await deduct(15_000);
+      const [corrected, other] = await db.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correctionId! }, orderBy: { id: "asc" } });
+      await db.adminCreditDeductionCorrectionLine.update({ where: { id: corrected!.id }, data: { completedAt: new Date("2026-06-30T00:00:00.000Z") } });
+      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: KIM, correctionId: correctionId!, adminId: APPROVER })).resolves.toBe("part");
+      const requestId = await askNamed(10_000);
+      expect((await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!.overlapXeroFigures).toMatchObject({ unnamedDeductionsSinceGrantCents: 15_000 - other!.amountCents });
+    });
+
     it("refused, it changes nothing and can be asked for again; sent twice, it is one request whose key takes no other names", async () => {
       await convertedTwice();
       const refused = await askNamed(10_000);
