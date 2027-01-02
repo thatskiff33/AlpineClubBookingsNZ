@@ -671,7 +671,7 @@ export interface PartlyCoveredHandBackLine {
 }
 
 /** The payment's live bank hand-backs (never a card refund's record) whose own live notes record part of them. None for a request's note, which answers its refund whole (#4391). */
-async function readPartlyCoveredHandBackLines(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<PartlyCoveredHandBackLine[]> {
+export async function readPartlyCoveredHandBackLines(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<PartlyCoveredHandBackLine[]> {
   if (isRequestNote(note.link)) return [];
   const { paymentId } = note;
   const { undoableLines } = await readPaymentHandBacks(db, paymentId, bookingId);

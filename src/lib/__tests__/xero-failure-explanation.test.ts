@@ -1,5 +1,4 @@
 import { RefundNoteDateLockedError, refundNoteCreateFailure } from "@/lib/xero-refund-note-date-locked";
-import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { describe, expect, it } from "vitest";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-explanation";
