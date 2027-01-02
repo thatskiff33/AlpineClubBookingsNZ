@@ -24,4 +24,4 @@ None
   - the approval's write dropped, or not limited to an earlier Joined Date: "records the approval's day as the return of a member with an earlier Joined Date, and fills an empty one" (`member-application-approval-mapping.test.ts`)
   - the merge keeping the earlier return, or dropping it: "keeps the later rejoinedOn, whichever record it is on"; the later Joined Date dropped, or one date alone counted: "keeps the later of two Joined Dates as the day they came back, whichever record it is on" (`member-merge.test.ts`)
   - the merged field's kind undeclared: "declares a kind for every field the merge emits" (`member-merge-field-kinds.test.ts`); the export not selecting it: "returns export JSON with correct Content-Disposition header" (`phase10b.test.ts`)
-- The backfill's nine mutants are in `prisma/migration-verification/20270116100000_backfill_member_rejoined_on.ts`; the harness runs each and fails unless it is caught.
+- The backfill's eleven mutants are in `prisma/migration-verification/20270116100000_backfill_member_rejoined_on.ts`; the harness runs each and fails unless it is caught.

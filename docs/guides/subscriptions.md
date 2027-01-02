@@ -168,7 +168,11 @@ is after the birthday. A member with either before their birthday is billed
 from the birthday. If they have neither and their Joined Date is before the
 season, the preview bills from the birthday and warns: set their Joined Date to
 the day they rejoined if that was later. Looking a member up in Xero never
-changes the day they are billed from. Later previews recognise the invoice they were
+changes the day the preview counts from. One case is left: if a Xero check
+looked a returning member up before their application was approved, the
+approval treats them as already covered for the season and records no approval
+day, so they are billed from the birthday. Set their Joined Date to the day
+they rejoined. Later previews recognise the invoice they were
 sent and ask for nothing more. If what it was worked out from is changed
 afterwards, such as the date of birth, join date, membership type or fees, the
 preview may ask you to settle the change in Xero.

@@ -10,4 +10,6 @@
   it now counts from another day, so you can settle any difference in Xero. One bill goes
   down: a member first given a membership type part way through the season is billed from
   that day even if a check looked them up before it. If they joined earlier, fill in their
-  **Joined Date**. See [Subscriptions](../docs/guides/subscriptions.md).
+  **Joined Date**. One case is left for a later change: a returning member a Xero check
+  looked up before their application was approved gets no approval day, and is billed
+  from their birthday until you set their **Joined Date**. See [Subscriptions](../docs/guides/subscriptions.md).

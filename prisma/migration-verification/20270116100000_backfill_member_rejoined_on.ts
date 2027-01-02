@@ -15,9 +15,9 @@ const member = (id: string, joinedDate: string | null, rejoinedOn: string | null
   VALUES ('${id}', '${id}@example.test', 'hash', 'Re', 'Joiner',
           ${joinedDate ? `DATE '${joinedDate}'` : "NULL"}, ${rejoinedOn ? `DATE '${rejoinedOn}'` : "NULL"}, TIMESTAMP '2026-01-01 00:00:00');`;
 
-const audit = (id: string, memberId: string, at: string, skipped: boolean, action = MAPPED) => `
+const audit = (id: string, memberId: string, at: string, skipped: boolean | null, action = MAPPED) => `
   INSERT INTO "AuditLog" ("id", "action", "subjectMemberId", "createdAt", "metadata")
-  VALUES ('${id}', '${action}', '${memberId}', TIMESTAMP '${at}', '{"skippedSeasonalAssignment": ${skipped}}');`;
+  VALUES ('${id}', '${action}', '${memberId}', TIMESTAMP '${at}', '${skipped === null ? "{}" : `{"skippedSeasonalAssignment": ${skipped}}`}');`;
 
 const zone = (timeZone: string) => `
   INSERT INTO "ClubTimeSettings" ("id", "timeZone") VALUES ('default', '${timeZone}');`;
@@ -60,6 +60,12 @@ const verification: DataMigrationVerification = {
         member("h-already-filled", "2015-05-01", "2027-01-16"),
         audit("audit-h", "h-already-filled", "2026-07-01 00:00:00", false),
         member("i-never-mapped", "2015-05-01"),
+        // A Joined Date after the approval already says when they joined.
+        member("j-joined-later", "2026-08-01"),
+        audit("audit-j", "j-joined-later", "2026-07-01 00:00:00", false),
+        // An entry that does not say whether the member was skipped proves no return.
+        member("k-no-flag", "2015-05-01"),
+        audit("audit-k", "k-no-flag", "2026-07-01 00:00:00", null),
       ].join("\n"),
       expectations: [
         {
@@ -75,6 +81,8 @@ const verification: DataMigrationVerification = {
             row("g-other-action", null, "2015-05-01"),
             row("h-already-filled", "2027-01-16", "2015-05-01"),
             row("i-never-mapped", null, "2015-05-01"),
+            row("j-joined-later", null, "2026-08-01"),
+            row("k-no-flag", null, "2015-05-01"),
           ],
         },
       ],
@@ -104,6 +112,12 @@ const verification: DataMigrationVerification = {
       harm: "A member all season is billed from the day an application was mapped to them.",
       find: `    AND a."metadata"->'skippedSeasonalAssignment' = 'false'::jsonb\n`,
       replace: "",
+    },
+    {
+      name: "count an approval whose entry does not say whether it skipped the member",
+      harm: "An entry that proves no return becomes the day a member is billed from.",
+      find: `= 'false'::jsonb`,
+      replace: `IS DISTINCT FROM 'true'::jsonb`,
     },
     {
       name: "count any audit entry",
@@ -146,6 +160,12 @@ const verification: DataMigrationVerification = {
       harm: "A new member, whose Joined Date is the approval day, is recorded as a returning one.",
       find: `m."joinedDate" < approval."clubDay"`,
       replace: `m."joinedDate" <= approval."clubDay"`,
+    },
+    {
+      name: "write a return earlier than the Joined Date",
+      harm: "A member who joined after the approval is recorded as returning before they joined.",
+      find: `m."joinedDate" < approval."clubDay"`,
+      replace: `m."joinedDate" <> approval."clubDay"`,
     },
     {
       name: "leave out a member with no Joined Date",
