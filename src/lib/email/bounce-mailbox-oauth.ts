@@ -11,6 +11,7 @@ import {
   mailboxAuthorizationUrl,
   mailboxRedirectUri,
   refreshMailboxAccessToken,
+  type MailboxOAuthApp,
   type MailboxRefreshFailureKind,
   type ProviderFetch,
 } from "./mailbox-oauth";
@@ -33,11 +34,7 @@ export function bounceMailboxRedirectUri(): string | null {
   return mailboxRedirectUri(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH);
 }
 
-export type BounceMailboxOAuthApp = {
-  provider: BounceMailboxOAuthProvider;
-  clientId: string;
-  tenant: string | null;
-};
+export type BounceMailboxOAuthApp = MailboxOAuthApp & { provider: BounceMailboxOAuthProvider };
 
 /** The provider's sign-in page for this app, asking for the mailbox scopes and lasting (offline) access. */
 export function bounceMailboxAuthorizationUrl(

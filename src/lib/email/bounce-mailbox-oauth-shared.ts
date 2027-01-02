@@ -90,7 +90,7 @@ export const BOUNCE_MAILBOX_OAUTH_LIMITS = {
 export type BounceMailboxOAuthDraft = {
   provider: BounceMailboxOAuthProvider;
   clientId: string;
-  /** Microsoft only; null means `common`. */
+  /** Microsoft only; null means the default directory in `mailbox-oauth.ts`. */
   tenant: string | null;
   folder: string;
 };

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 
 const store = vi.hoisted(() => ({ remove: vi.fn() }));
 vi.mock("@/lib/integration-credentials", () => ({

@@ -86,7 +86,13 @@ export function createPkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-/** The provider's sign-in page for this app, asking for `scopes`, which the caller must make include lasting access. */
+/**
+ * The provider's sign-in page for this app, asking for `scopes`. Besides what
+ * the mailbox is for, the caller's scopes must name the account (`openid
+ * email`, and `profile` for Microsoft), or `exchangeMailboxCode` finds no
+ * address; and, for Microsoft, lasting access (`offline_access`). Google's
+ * lasting access is no scope, so it is asked for here.
+ */
 export function mailboxAuthorizationUrl(
   app: MailboxOAuthApp,
   params: { scopes: readonly string[]; redirectUri: string; state: string; codeChallenge: string },
