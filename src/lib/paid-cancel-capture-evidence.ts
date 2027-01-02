@@ -14,9 +14,11 @@ import { prisma } from "@/lib/prisma";
 // so the preview can never contradict the executed money outcome. A
 // PARTIALLY_REFUNDED payment is eligible only on LEDGER evidence (a captured
 // transaction row) — never the mirror fallback below — because the paid
-// path's refund executors allocate against ledger rows: a mirror-only legacy
-// payment would claim and then throw (credit method) or plan zero slices
-// (card method). Mirror-only rows stay in the preserve branch (#1473).
+// path's refund executors allocate against ledger rows, and a part-refunded
+// mirror-only payment has none to plan from (card method). Mirror-only rows
+// stay in the preserve branch (#1473), which gives nothing back; the credit
+// method could now record a missing row first (`INV-PAY-171`), but this gate
+// is unchanged by #5661.
 //
 // #3653 (`INV-PAY-114`): it takes the BOOKING, not the payment, because one
 // population's captured value lives in no transaction row. A joiner's booking
