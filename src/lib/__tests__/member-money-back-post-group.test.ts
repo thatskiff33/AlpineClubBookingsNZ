@@ -30,6 +30,7 @@ import { groupOrganiserHandBackOccurrenceKey } from "@/lib/group-organiser-hand-
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent } from "@/lib/member-money";
 import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import type { TrialContext } from "@/lib/member-money-back-post-booking";
+import { noFindings, postCreditSubject } from "@/lib/member-money-back-post-credit";
 import { readCancellationEvent } from "@/lib/member-money-back-post-dates";
 import { postGroupHistory } from "@/lib/member-money-back-post-group";
 import type { TrialGroupOutcome } from "@/lib/member-money-back-post-group-report";
@@ -243,14 +244,47 @@ describe("one payment for the whole group", () => {
     expect(t.receipts()).toHaveLength(2);
   });
 
-  it("account credit still to come on one joiner keeps their share uncollected, and nobody else's", async () => {
+  /** $10.00 of a $30.00 grant spent on ana's place, which was sold for $55.00 and the organiser paid $45.00 of. */
+  const withCredit = (approval: Record<string, unknown> = {}) => {
     const t = paidGroup().join("ana", 4_500).join("ben", 4_500);
     t.charges.set("ana", { sold: 5_500, now: 5_500 });
-    t.db.seed("memberCredit", { id: "credit", memberId: "member-ana", type: "BOOKING_APPLIED", amountCents: -1_000, appliedToBookingId: "ana" });
-    const outcome = await t.run();
-    expect(moneyOf(outcome, "ana"), JSON.stringify(outcome)).toMatchObject({ money: { leftOwingCents: 0 }, notes: [{ kind: "CREDIT_TO_COME", cents: 1_000 }] });
-    expect(Object.keys(t.days())).not.toContain(keys.groupCollect(SETTLEMENT, "ana"));
-    expect(Object.keys(t.days())).toContain(keys.groupCollect(SETTLEMENT, "ben"));
+    t.db.seed("adminCreditAdjustmentRequest", { id: "request", memberId: "member-ana", status: "APPROVED", amountCents: 3_000, description: "Goodwill", requestedById: "asker", grantAccount: "GOODWILL", ...approval });
+    t.db.seed("memberCredit", { id: "grant", memberId: "member-ana", type: "ADMIN_ADJUSTMENT", amountCents: 3_000, description: "Goodwill", approvalRequestId: "request", requestedById: "asker", approvedById: "officer", createdAt: MAY });
+    t.db.seed("memberCredit", { id: "spend", memberId: "member-ana", type: "BOOKING_APPLIED", amountCents: -1_000, appliedToBookingId: "ana", description: "Applied", createdAt: MAY });
+    return t;
+  };
+  const tryCredit = async (t: ReturnType<typeof withCredit>, bookingId: string) => {
+    const findings = noFindings();
+    for (;;) {
+      const held = Object.fromEntries(Object.entries(t.db.tables).map(([model, rows]) => [model, [...rows]]));
+      const tried = await postCreditSubject(t.db.tx, { bookingId }, findings, context);
+      const applied = (eventKey: string) => t.db.rows("memberMoneyApplication", { journal: { is: { event: { is: { eventKey } } } } }).reduce((sum, row) => sum + Number(row.amountCents), 0);
+      const collected = { ana: applied(keys.groupCollect(SETTLEMENT, "ana")), ben: applied(keys.groupCollect(SETTLEMENT, "ben")), credit: applied(keys.credit("spend")) };
+      for (const [model, rows] of Object.entries(held)) t.db.tables[model]!.splice(0, Infinity, ...rows);
+      if (tried.kind === "JUDGED") return { outcomes: tried.outcomes, collected };
+    }
+  };
+
+  it("a joiner's account credit is posted with the whole group, whoever is asked for, and the organiser's money collects what it left", async () => {
+    const { outcomes, collected } = await tryCredit(withCredit(), "ben");
+    expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "GROUP_READY", joiners: [{ bookingId: "ana", money: { chargeCents: 5_500, receiptCents: 4_500, leftOwingCents: 0, credit: { spentCents: 1_000, givenBackCents: 0 } } }, { bookingId: "ben" }] },
+      { kind: "CREDIT_READY", memberId: "member-ana", ledgerCents: 2_000, appCents: 2_000 }]);
+    expect(collected).toEqual({ ana: 4_500, ben: 4_500, credit: 1_000 });
+  });
+
+  it("MUTATION: a joiner's credit that cannot be proved leaves the whole group out, and on its own the group is never ready without it", async () => {
+    const { outcomes } = await tryCredit(withCredit({ description: " " }), "ana");
+    expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "GROUP_LEFT_OUT", reason: "GROUP_JOINER_LEFT_OUT", joiner: { bookingId: "ana", reason: "CREDIT_LEFT_OUT" }, figures: [{ bookingId: "ana" }, { bookingId: "ben" }] },
+      { kind: "CREDIT_LEFT_OUT", ledgerCents: 0, appCents: 2_000, rows: [{ creditId: "grant", reason: "incomplete approval" }, { creditId: "spend", reason: "older unposted lot" }] }]);
+    expect(await withCredit().run()).toMatchObject({ kind: "GROUP_LEFT_OUT", joiner: { bookingId: "ana", reason: "JOURNAL_WOULD_NOT_PASS" }, detail: expect.stringContaining("account credit the journal does not hold") });
+  });
+
+  it("a group that cannot be proved takes its joiners' credit with it", async () => {
+    const t = withCredit();
+    t.unproved.set("ben", "UNPRICED_NIGHT");
+    const { outcomes } = await tryCredit(t, "ana");
+    expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "GROUP_LEFT_OUT", joiner: { bookingId: "ben", reason: "UNPRICED_NIGHT" } },
+      { kind: "CREDIT_LEFT_OUT", ledgerCents: 3_000, appCents: 2_000, rows: [{ creditId: "spend", reason: "booking left out", waitsFor: `group ${SETTLEMENT}` }] }]);
   });
 });
 
