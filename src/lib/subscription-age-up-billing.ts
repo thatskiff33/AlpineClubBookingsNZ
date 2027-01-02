@@ -118,7 +118,7 @@ export interface AgeUpPlanMember {
   email: string;
   dateOfBirth: Date | null;
   joinedDate: Date | null;
-  /** The club day an approval last brought them back, which their old Joined Date does not say. */
+  /** The club day they last came back, which their old Joined Date does not say. */
   rejoinedOn: Date | null;
   /** When the member record was made: an in-season one with no Joined Date is flagged. */
   createdAt: Date;
@@ -221,13 +221,13 @@ function calendarDateInSeason(stored: Date, seasonYear: number, yearEndMonth: nu
  *
  * A Joined Date in the season is the join day. Otherwise it is the earlier of
  * the club day of this season's membership type assignment and the day in the
- * season an approval brought them back (`rejoinedOn`). A join day before the
+ * season they came back (`rejoinedOn`). A join day before the
  * birthday changes nothing, as `resolveAgeUpEvent` counts a join only when it
  * is the later of the two.
  *
  * The member's season row (`MemberSubscription`) is never one (ALP-1472): a
  * Xero check adds it to anyone it looks up and a contact change deletes it, so
- * counting it let looking a member up change their bill.
+ * counting it let looking a member up change the day they are billed from.
  */
 async function partSeasonJoin(
   member: Pick<AgeUpPlanMember, "joinedDate" | "rejoinedOn" | "seasonalMembershipAssignments">,

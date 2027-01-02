@@ -206,6 +206,23 @@ describe("mergeMemberFields", () => {
     expect(patch.joinedDate).toBeUndefined();
   });
 
+  it("keeps the later of two Joined Dates as the day they came back, whichever record it is on (ALP-1472)", () => {
+    const first = new Date("2015-05-01");
+    const again = new Date("2026-08-01");
+    const merged = (master: Record<string, Date>, loser: Record<string, Date>) => {
+      const { patch } = mergeMemberFields(baseMember(master), baseMember(loser));
+      return { joinedDate: patch.joinedDate, rejoinedOn: patch.rejoinedOn };
+    };
+    // Approved as new on 1 August, then merged with their 2015 record, either way round.
+    expect(merged({ joinedDate: first }, { joinedDate: again })).toEqual({ joinedDate: undefined, rejoinedOn: again });
+    expect(merged({ joinedDate: again }, { joinedDate: first })).toEqual({ joinedDate: first, rejoinedOn: again });
+    // A return recorded later than that still wins, and one date, or the same date twice, is no return.
+    const later = new Date("2026-09-01");
+    expect(merged({ joinedDate: first, rejoinedOn: later }, { joinedDate: again }).rejoinedOn).toBeUndefined();
+    expect(merged({}, { joinedDate: again }).rejoinedOn).toBeUndefined();
+    expect(merged({ joinedDate: again }, { joinedDate: again }).rejoinedOn).toBeUndefined();
+  });
+
   it("keeps the later rejoinedOn, whichever record it is on (ALP-1472)", () => {
     const earlier = new Date("2025-08-01");
     const later = new Date("2026-07-01");

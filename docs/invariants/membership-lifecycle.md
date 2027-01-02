@@ -1687,11 +1687,11 @@ and is hard-deleted at the end. The merge is **additive and master-wins**:
 
 - **Field merge.** The master's populated scalar fields always win; a blank
   master field is filled from the loser (contact/identity/address groups —
-  phone and each address block fill as a whole, so a merged record never mixes one
-  member's street number with another's city).
+  phone and each address block fill as a whole, so one member's street number never
+  gets another's city).
   `requiresInduction` and `hutLeaderEligible` are OR-ed;
   `hutLeaderEligibleAt` and `joinedDate` become the earliest, `rejoinedOn` the
-  latest.
+  latest (or the later `joinedDate`).
   **Login and identity are never merged** — `email`, `passwordHash`,
   `emailVerified`, `canLogin`, `role`, `financeAccessLevel`, every 2FA field, and
   `xeroContactId` always stay the master's. (Login-email uniqueness is a partial

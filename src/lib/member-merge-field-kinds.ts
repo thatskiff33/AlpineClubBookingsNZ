@@ -183,8 +183,8 @@ export const MERGE_FIELD_VALUE_KINDS: Readonly<
   // survives; the reason did not. This no longer defers to #2869: the SDK's
   // types and serialiser answer it here.
   joinedDate: "calendarDay",
-  // `DateTime? @db.Date`, written by approval alone, from the club day
-  // (`stampJoinedDateOnApproval`).
+  // `DateTime? @db.Date`, written by approval, from the club day
+  // (`stampJoinedDateOnApproval`), and by a merge, from either record's days.
   rejoinedOn: "calendarDay",
 };
 

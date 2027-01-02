@@ -247,13 +247,21 @@ export function mergeMemberFields(
     );
   }
 
-  // rejoinedOn: the latest return, whichever record the approval was made on.
+  // rejoinedOn: the latest return on either record. When their Joined Dates
+  // differ, the later one is a return too: the row above keeps only the earliest,
+  // and someone approved as new before their old record was found joined again
+  // that day. Dropping it would bill them from an earlier day (INV-MONEY-051).
   {
-    const mAt = toTime(master.rejoinedOn);
-    const lAt = toTime(loser.rejoinedOn);
-    const fromLoser = lAt !== null && (mAt === null || lAt > mAt);
-    const latest = fromLoser ? lAt : mAt;
-    if (fromLoser) patch.rejoinedOn = new Date(lAt);
+    const [mJoined, lJoined] = [toTime(master.joinedDate), toTime(loser.joinedDate)];
+    const joinedAgain = (own: number | null, other: number | null) =>
+      own !== null && other !== null && own > other ? own : null;
+    const latestOf = (...days: Array<number | null>) =>
+      days.reduce((latest, at) => (at !== null && (latest === null || at > latest) ? at : latest), null);
+    const mAt = latestOf(toTime(master.rejoinedOn), joinedAgain(mJoined, lJoined));
+    const lAt = latestOf(toTime(loser.rejoinedOn), joinedAgain(lJoined, mJoined));
+    const latest = latestOf(mAt, lAt);
+    const fromLoser = latest !== mAt;
+    if (latest !== null && latest !== toTime(master.rejoinedOn)) patch.rejoinedOn = new Date(latest);
     diff.push(
       fieldMergeRow(
         "rejoinedOn",

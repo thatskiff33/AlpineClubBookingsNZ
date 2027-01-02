@@ -1,13 +1,13 @@
-- **Looking a member up in Xero no longer changes what they are billed (ALP-1472).** At
-  a club that sets age groups by **Their age today**, a member who turned 18 on 10 May,
-  with no Joined Date and no membership type set for the season, was billed $110.00 of a
-  $120.00 fee. If an ordinary Xero check looked them up on 1 July first, the same bill
-  came out at $90.00. Now it is $110.00 either way. A member whose Joined Date is before
-  the season is also still named for you to check after a Xero check, where the warning
-  used to go away. A returning member is billed from the day their application was
-  approved, which the app now keeps, and it fills that day in for past approvals. A bill
-  already sent is not changed: the preview names a member billed from the day of a check,
-  so you can settle the difference in Xero. One bill goes down: a member first given a
-  membership type part way through the season is billed from that day even if a check
-  looked them up before it. If they joined earlier, fill in their **Joined Date**. See
-  [Subscriptions](../docs/guides/subscriptions.md).
+- **Looking a member up in Xero no longer changes the day they are billed from
+  (ALP-1472).** At a club that sets age groups by **Their age today**, a member who
+  turned 18 on 10 May, with no Joined Date and no membership type set for the season, was
+  billed $110.00 of a $120.00 fee. If an ordinary Xero check looked them up on 1 July
+  first, the same bill came out at $90.00. Now it is $110.00 either way. A member whose
+  Joined Date is before the season is still named for you to check after a Xero check,
+  where the warning used to go away. A returning member is billed from the day their
+  application was approved, which the app now keeps, or from the later Joined Date when
+  two records are merged. A bill already sent is not changed: the preview names a member
+  it now counts from another day, so you can settle any difference in Xero. One bill goes
+  down: a member first given a membership type part way through the season is billed from
+  that day even if a check looked them up before it. If they joined earlier, fill in their
+  **Joined Date**. See [Subscriptions](../docs/guides/subscriptions.md).

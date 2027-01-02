@@ -1278,7 +1278,7 @@ of the club day of the season's membership type assignment and
 `Member.rejoinedOn` when in the season; else none. Approval writes `rejoinedOn`
 for a returning member, whose old Joined Date it keeps. A season row
 (`MemberSubscription`) never says when a member joined (ALP-1472): a Xero check
-adds one and a contact change deletes it, and neither may change a bill. The
+adds one and a contact change deletes it, and neither may move that day. The
 preview warns (`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted
 from the birthday, when a member added on or after their age-up day has no
 Joined Date, or a part-season charge's member has one before the season and no
