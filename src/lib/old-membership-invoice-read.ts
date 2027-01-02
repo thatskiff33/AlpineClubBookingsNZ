@@ -67,7 +67,7 @@ export function parseOldInvoiceFile(text: string): OldInvoiceFile {
 }
 
 /** What the file says of one invoice. `not-asked`: the read never named it, so it was linked since; read again. */
-export type OldInvoiceAnswer = { state: "read"; invoice: Invoice } | { state: "not-found" | "not-asked" } | { state: "not-read"; reason: string };
+export type OldInvoiceAnswer = { state: "read"; invoice: Invoice } | { state: "not-found" } | { state: "not-asked" } | { state: "not-read"; reason: string };
 export const oldInvoiceOf = (file: OldInvoiceFile, invoiceId: string): OldInvoiceAnswer => {
   const entry = file.invoices[invoiceId];
   if (!entry) return { state: "not-asked" };
@@ -96,7 +96,7 @@ export function provenOldInvoice(file: OldInvoiceFile | null, invoiceId: string,
   const answer = oldInvoiceOf(file, invoiceId);
   if (answer.state === "not-asked") return notHeld(`its invoice ${invoiceId} is not in the --read-xero file, so it was linked after the file was made`);
   if (answer.state === "not-found") return notHeld(`Xero holds no invoice ${invoiceId}`);
-  if (answer.state === "not-read") return notHeld(`its invoice ${invoiceId} could not be read from Xero (${answer.reason})`);
+  if (answer.state !== "read") return notHeld(`its invoice ${invoiceId} could not be read from Xero (${answer.reason})`);
   const { invoice } = answer;
   if (isVoidedXeroInvoice(invoice)) return { invoice };
   const trust = invoicePaymentsForAbsence(invoice);

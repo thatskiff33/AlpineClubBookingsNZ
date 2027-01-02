@@ -94,7 +94,23 @@ type Db = Tx | PrismaClient;
 export const MEMBERSHIP_TRIAL_PAUSE_MS = 250;
 const PAGE = 200;
 
-type SeasonContext = MembershipTrialContext & { cover: CoverReadings | null };
+/** A run's context, with what the invoices read say to the rule that asks whether one covers a voided bill. */
+export type SeasonContext = MembershipTrialContext & { cover: CoverReadings | null };
+
+/**
+ * What every bill and fee of a run is posted with, resolved before any transaction
+ * opens (`INV-LOCK-004`). Refuses a file read from another Xero organisation than
+ * this database's own record of its connection: no provider is asked.
+ */
+export async function resolveMembershipTrialContext(client: PrismaClient, invoices: OldInvoiceFile | null): Promise<SeasonContext> {
+  const journal = await resolveSubscriptionMoneyPostingContext();
+  if (isBookingJournalInactive(journal)) throw new Error(`The trial has nothing to try: ${journal.detail}`);
+  if (invoices && invoices.tenantId !== (await readXeroConnection(client))?.tenantId) {
+    throw new Error("The --read-xero file was read from another Xero organisation than the one this database is connected to. Nothing was tried.");
+  }
+  const format = await getClubFormat();
+  return { journal, currency: format.currencyCode, invoices, money: (cents) => formatCents(cents, format), cover: invoices ? await coverReadingsOf(readInvoicesOf(invoices)) : null };
+}
 
 // ---------------------------------------------------------------------------
 // What one family's season is
@@ -326,15 +342,8 @@ export async function runMembershipTrial(args: {
   onOutcome?: (outcome: MembershipOutcome) => void;
   pauseMs?: number;
 }): Promise<MembershipTrial> {
-  const journal = await resolveSubscriptionMoneyPostingContext();
-  if (isBookingJournalInactive(journal)) throw new Error(`The trial has nothing to try: ${journal.detail}`);
   const { invoices } = args;
-  // The organisation is this database's own record of it: no provider is asked.
-  if (invoices && invoices.tenantId !== (await readXeroConnection(args.client))?.tenantId) {
-    throw new Error("The --read-xero file was read from another Xero organisation than the one this database is connected to. Nothing was tried.");
-  }
-  const format = await getClubFormat();
-  const context: SeasonContext = { journal, currency: format.currencyCode, invoices, money: (cents) => formatCents(cents, format), cover: invoices ? await coverReadingsOf(readInvoicesOf(invoices)) : null };
+  const context = await resolveMembershipTrialContext(args.client, invoices);
   const outcomes: MembershipOutcome[] = [];
   const locks: TrialLock[] = [];
   const report = (outcome: MembershipOutcome, lock: TrialLock | null) => {
