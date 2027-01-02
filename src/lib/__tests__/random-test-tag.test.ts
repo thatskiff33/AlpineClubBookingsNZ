@@ -3,7 +3,7 @@ import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { randomTestTag } from "./support/random-test-tag";
 
 const uuid = vi.hoisted(() => ({ next: "" }));
-vi.mock("node:crypto", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:crypto")>()), randomUUID: () => uuid.next }));
+vi.mock("node:crypto", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("node:crypto")), randomUUID: () => uuid.next }));
 
 describe("randomTestTag", () => {
   beforeEach(() => { uuid.next = "12345678-1234-4234-8234-123456789012"; });
