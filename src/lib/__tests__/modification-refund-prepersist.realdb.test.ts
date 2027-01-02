@@ -608,7 +608,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       else expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
     });
 
-    // Only an allocation given a journal, which posts the row's receipt with it, may write the row (review of #5290).
+    // An allocation may write the row only when given a journal, which posts the row's receipt with it (review of #5290).
     it("an allocation with no journal to post its receipt refuses a payment with no ledger rows, writing none", async () => {
       await seed("NO_STRIPE_RECORD");
       // MUTATION: seeding without a journal writes the row here, with no receipt behind it.
@@ -875,8 +875,8 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
 
     // #5661: a review raised before the booking was paid names no payment, so once the booking is cancelled it settles as
     // account credit. The cancellation for card kept half and wrote no row (its part to check is still open), so this credit does.
-    it("an edit financial review settled as account credit after a cancellation records the money and credits it once", async () => {
-      await seed("NO_STRIPE_RECORD");
+    it.each([true, false])("an edit financial review settled as account credit after a cancellation records the money and credits it once, journal %s", async (journaled) => {
+      await seed("NO_STRIPE_RECORD", { journaled });
       await raiseEditReview(null);
       // The review nets against the policy the cancellation used, so both run under it.
       await withCancellationPolicy({ refundPercentage: 50 }, async () => {
@@ -889,6 +889,10 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
         .toEqual([{ stripePaymentIntentId: null, amountCents: 20_000, refundedAmountCents: 5_000 }]);
       expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 5_000 });
+      expect(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } }))
+        .toEqual(journaled ? [{ amountCents: 20_000 }] : []);
+      const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
+      expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
     });
   });
 

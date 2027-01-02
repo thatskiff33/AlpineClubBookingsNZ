@@ -426,11 +426,11 @@ Two limits remain:
 
 - If such a booking takes another payment (a card payment, or a credit release
   paid in Xero) before any refund task is raised on it, the app counts only
-  that later payment as paid, so it offers too small a refund, by bank or as
-  account credit, on a later change or cancellation
+  that later payment as paid, so it offers too small a refund, whether to the
+  card, by bank or as account credit, on a later change or cancellation
   ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
-  Check such a booking against Xero before paying a refund, and before
-  cancelling it for account credit, which is given at once.
+  Check such a booking against Xero before changing its price or cancelling
+  it: a card refund or account credit goes out at once.
 
 **A task raised before this release may already have been paid.** Until now
 this guide said to pay such a task and leave it open. Check the task's note,

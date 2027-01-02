@@ -164,7 +164,8 @@ export const SUPERSEDED_ASK_TRANSACTION_REASON = "zero_dollar_batch_modification
 /**
  * #5290: the `reason` on the one captured row `seedUnevidencedCardCapture`
  * writes for a succeeded card payment Stripe holds no record of and that has no
- * ledger rows, so a refund by hand or as credit has a row to sit on. It names no intent: the money is still unevidenced card money, booked to
+ * captured ledger rows, so a refund by hand or as credit has a row to sit on.
+ * It names no intent: the money is still unevidenced card money, booked to
  * Stripe clearing for the clearing report to match.
  */
 export const UNEVIDENCED_CARD_CAPTURE_REASON = "unevidenced_card_capture";
