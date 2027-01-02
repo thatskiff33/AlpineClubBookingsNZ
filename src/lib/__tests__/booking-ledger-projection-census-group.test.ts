@@ -224,7 +224,7 @@ describe("the census on a group-settled child (#3854)", () => {
     const base = cancelledUnderPlan("STRIPE", { refundPosted: true, refundPaidByBank: true });
     const subject = (refundPlan: unknown, appeals: BookingLedgerCensusRow["appeals"]): BookingLedgerCensusRow => {
       const shareLine = base.lines.find((line) => line.anchorKind === "GROUP_SETTLEMENT" && line.sign === -1)!;
-      const appealLine: CensusLedgerLine = { ...shareLine, id: "line-appeal", kind: "CARD_REFUND", settlementMethod: "CARD", anchorKind: "REFUND", anchorId: "re-1", postingKey: refundKey("re-1"), unitCents: 500, amountCents: -500 };
+      const appealLine: CensusLedgerLine = { ...shareLine, id: "line-appeal", kind: "CARD_REFUND", settlementMethod: "CARD", anchorKind: "PAYMENT_REFUND", anchorId: "re-1", postingKey: refundKey("re-1"), unitCents: 500, amountCents: -500 };
       return {
         ...base,
         payment: { ...base.payment!, refundedAmountCents: 2_500 },

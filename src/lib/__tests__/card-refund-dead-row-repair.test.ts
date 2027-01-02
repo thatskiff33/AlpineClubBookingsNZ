@@ -797,7 +797,7 @@ describe("the run: arguments, order, claim and audit", () => {
     });
 
     it.each<[string, { amount: number; status: string; metadata?: { organiserChildRefundKey: string } }[], RegExp, boolean]>([
-      ["this refund", [{ amount: 4_000, status: "succeeded" }], /Stripe already holds this refund\. Paid another way .* records it on each joiner .* by the saved split, and pays nobody again\. .* booking b-1 40\.00/, false],
+      ["this refund", [{ amount: 4_000, status: "succeeded" }], /Stripe already holds this refund\. Paid another way .* records it on each joiner .* by the saved split, and pays nobody again\. .* only the ledger line for one whose payment already shows another refund, .* booking b-1 40\.00/, false],
       ["another refund", [{ amount: 3_999, status: "pending" }], /Stripe holds another refund .* Paid another way refuses and writes nothing/, false],
       ["a joiner's refund of the same amount", [{ amount: 4_000, status: "succeeded", metadata: { organiserChildRefundKey: "k" } }], /Stripe holds another refund/, false],
       ["only a refund that failed", [{ amount: 4_000, status: "failed" }], /divides a bank payment/, true],
