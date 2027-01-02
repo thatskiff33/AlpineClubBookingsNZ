@@ -134,6 +134,9 @@ export function disputedCaptureRefusal(error: unknown): DisputedCaptureRefundRef
   return null;
 }
 
+/** Newest first, then a stable order for disputes opened together. */
+const SHOWN_DISPUTE_ORDER = [{ stripeCreatedAt: "desc" }, { stripeDisputeId: "asc" }] satisfies Prisma.StripeDisputeOrderByWithRelationInput[];
+
 /** One dispute as the booking page and Finance -> Payments mark it. */
 export type DisputeMarker = {
   stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number;
@@ -144,7 +147,8 @@ export type DisputeMarker = {
 
 /**
  * #4911 (`INV-PAY-154`): the disputes on these bookings, newest first, keyed by
- * booking - the one read behind both dispute markers. Keyed by booking, the
+ * booking - the one read behind both dispute markers, but for a joiner's
+ * (`readDisputesOnCapture`). Keyed by booking, the
  * id the Finance alert names, so a dispute on a group organiser's settlement
  * (recorded with no `Payment`) still marks the organiser's booking; a dispute
  * matched to a payment always carries that payment's booking. A display read,
@@ -159,10 +163,22 @@ export async function readDisputesByBookingId(
   const disputes = await db.stripeDispute.findMany({
     where: { bookingId: { in: bookingIds } },
     select: { bookingId: true, stripeDisputeId: true, status: true, amountCents: true, paymentId: true, stripePaymentIntentId: true },
-    orderBy: [{ stripeCreatedAt: "desc" }, { stripeDisputeId: "asc" }],
+    orderBy: SHOWN_DISPUTE_ORDER,
   });
   for (const { bookingId, ...dispute } of disputes) {
     if (bookingId) byBooking.set(bookingId, [...(byBooking.get(bookingId) ?? []), dispute]);
   }
   return byBooking;
+}
+
+/** ALP-1455: every dispute on one Stripe payment, newest first, for a group joiner's booking, which no dispute row names. A display read. */
+export async function readDisputesOnCapture(
+  db: DisputeReader,
+  stripePaymentIntentId: string,
+): Promise<Pick<DisputeMarker, "stripeDisputeId" | "status">[]> {
+  return db.stripeDispute.findMany({
+    where: { stripePaymentIntentId },
+    select: { stripeDisputeId: true, status: true },
+    orderBy: SHOWN_DISPUTE_ORDER,
+  });
 }

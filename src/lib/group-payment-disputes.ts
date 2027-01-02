@@ -16,7 +16,7 @@ import {
 } from "@/lib/organiser-child-refund-source";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
-import { readDisputesByBookingId, type DisputeMarker } from "@/lib/stripe-dispute-hold";
+import { readDisputesByBookingId, readDisputesOnCapture, type DisputeMarker } from "@/lib/stripe-dispute-hold";
 
 type Db = Prisma.TransactionClient;
 
@@ -59,6 +59,6 @@ export async function readDisputesShownOnBooking(db: Db, booking: PaidJoiner & {
   }
   const intent = await cardPaymentIntentOfChild(db, booking);
   if (!intent) return shown;
-  const group = await db.stripeDispute.findMany({ where: { stripePaymentIntentId: intent }, orderBy: [{ stripeCreatedAt: "desc" }, { stripeDisputeId: "asc" }], select: { stripeDisputeId: true, status: true } });
+  const group = await readDisputesOnCapture(db, intent);
   return [...shown, ...group.map((dispute) => ({ ...dispute, on: "organiser-payment" as const }))];
 }

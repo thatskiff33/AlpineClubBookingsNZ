@@ -790,7 +790,9 @@ only that payment and shows officers the dispute on (ALP-1455):
   one of them goes to the treasurer.
 
 A payment that never settled a group is still reported with no booking. Look it
-up in Stripe.
+up in Stripe. An earlier payment's dispute that closed before this was added
+shows on its joiners but not on the organiser's booking, unless Stripe reports
+on it again.
 
 If Stripe fails a joiner's refund and the app cannot tell which refund it was,
 admins who receive **Payment failures** alerts get one email. No money went

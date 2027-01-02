@@ -49,9 +49,9 @@ vi.mock("@/lib/prisma", () => {
         const row = where.stripeDisputeId ? state.rows.get(where.stripeDisputeId) ?? null : byId(where.id!);
         return row ? { ...row } : null;
       },
-      updateMany: async ({ where, data }: { where: { id: string; bookingId: null }; data: Record<string, unknown> }) => {
+      updateMany: async ({ where, data }: { where: { id: string; bookingId?: null }; data: Record<string, unknown> }) => {
         const row = byId(where.id);
-        if (!row || row.bookingId !== where.bookingId) return { count: 0 };
+        if (!row || ("bookingId" in where && row.bookingId !== where.bookingId)) return { count: 0 };
         Object.assign(row, data);
         return { count: 1 };
       },
@@ -357,6 +357,18 @@ describe("recordStripeDispute (#4911)", () => {
     await recordStripeDispute(dispute({ status: "lost" }), event("charge.dispute.closed", MINUTE), CLUB_FORMAT_TEST);
     expect(stored()).toMatchObject({ bookingId: "organiser", status: "LOST" });
     expect(sentAlerts().map(({ bookingId }) => bookingId)).toEqual(["None - the app has no payment for this charge", "organiser"]);
+  });
+
+  it("leaves the match a sibling delivery wrote first", async () => {
+    await recordStripeDispute(dispute(), event("charge.dispute.created"), CLUB_FORMAT_TEST);
+    state.settlements.set("pi_1", {
+      get groupBooking() {
+        state.rows.get("dp_1")!.bookingId = "sibling";
+        return { organiserBookingId: "organiser" };
+      },
+    });
+    await recordStripeDispute(dispute({ status: "lost" }), event("charge.dispute.closed", MINUTE), CLUB_FORMAT_TEST);
+    expect(stored()).toMatchObject({ bookingId: "sibling", status: "LOST" });
   });
 
   it("records a dispute on a charge the app does not know with no booking, still alerts, and does not throw", async () => {

@@ -105,7 +105,7 @@ const WON_AFTER_LOSS_XERO =
  */
 export function stripeDisputeWonAfterLossNextStep(report: LateWinHandBackReport, money: (cents: number) => string): string {
   if (report.kind === "no-payment") {
-    return `${WON_AFTER_LOSS_XERO} The app holds no booking payment for this charge, so no refund task was dismissed or reduced for it.`;
+    return `${WON_AFTER_LOSS_XERO} This charge is not any one booking's own payment in the app, so no refund task was dismissed or reduced for it.`;
   }
   if (report.kind === "read-failed") {
     return `${WON_AFTER_LOSS_XERO} The app could not read this payment's refund tasks. Check the booking on the payments board: ` +
