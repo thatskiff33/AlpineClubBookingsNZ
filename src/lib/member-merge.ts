@@ -930,12 +930,11 @@ export async function buildMemberMergePreview(params: {
     masterFull,
     loserFull,
   );
-  const { diff } = mergeMemberFields(
+  const { diff, warnings } = mergeMemberFields(
     masterForMerge as unknown as Record<string, unknown>,
     loserForMerge as unknown as Record<string, unknown>,
   );
 
-  const warnings: string[] = [];
   const relationMoves: { model: string; count: number }[] = [];
   const collisions: { model: string; resolution: string; count: number }[] = [];
 
@@ -2032,9 +2031,9 @@ export async function executeMemberMerge(params: {
     //     so this can never deadlock against the mirror merge.
     //     A stale MASTER is not harmless, which is why it is locked rather than
     //     merely re-read: its values decide whether a blank is filled from the
-    //     loser AND which of two dates is earlier (`joinedDate` and
-    //     `hutLeaderEligibleAt` are `Math.min` against the master's own value),
-    //     so a stale master can change what is written, not just what is kept.
+    //     loser AND which of two dates is written (the earlier `joinedDate` and
+    //     `hutLeaderEligibleAt`, the later `rejoinedOn`), so a stale master can
+    //     change what is written, not just what is kept.
     //
     // What a row lock does NOT close: it protects these two `Member` ROWS, not
     // the rows their FKs POINT AT. A concurrent `FamilyGroup` delete (club
@@ -2336,10 +2335,9 @@ export async function executeMemberMerge(params: {
 }
 
 /**
- * The audited loser snapshot. `loser` is the fresh pre-write row;
- * `xeroContactIdAtOpen` is passed separately because the merge nulls
- * `xeroContactId` itself during the Xero teardown, so the fresh row would report
- * `null` for a contact the audit needs to name (#2243).
+ * The audited loser snapshot. `loser` is the fresh pre-write row. The merge's Xero
+ * teardown has already nulled its `xeroContactId`, so the contact the audit needs to
+ * name is passed separately, as `xeroContactIdAtOpen` (#2243).
  */
 function buildLoserSnapshot(loser: Member, xeroContactIdAtOpen: string | null) {
   return {
@@ -2350,6 +2348,7 @@ function buildLoserSnapshot(loser: Member, xeroContactIdAtOpen: string | null) {
     xeroContactId: xeroContactIdAtOpen,
     googleSub: loser.googleSub,
     joinedDate: loser.joinedDate?.toISOString() ?? null,
+    rejoinedOn: loser.rejoinedOn?.toISOString() ?? null,
     createdAt: loser.createdAt.toISOString(),
   };
 }

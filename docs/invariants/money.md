@@ -1271,18 +1271,25 @@ a birthday makes a member liable, the next confirmed annual run invoices the
 whole months left, including the birthday month (or joining month if later).
 The annual difference times months divided by twelve rounds half-up in cents.
 No DOB means the stored tier and no birthday adjustment. Approval sets an empty
-Joined Date to the approval day. A part-season charge's member with no Joined
-Date in the season joined on the club day of their first season record
-(assignment or subscription row). The preview warns
-(`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted from the
-birthday, when a member added on or after their age-up day has no Joined Date,
-or a part-season charge's member has one before the season and no season
-record.
+Joined Date to the approval day.
+
+The join day (`partSeasonJoin`) is a Joined Date in the season; else the earlier
+of the club day of the season's membership type assignment and
+`Member.rejoinedOn` when in the season; else none. Approval writes `rejoinedOn`
+for a returning member, whose old Joined Date it keeps. A season row
+(`MemberSubscription`) never says when a member joined (ALP-1472): a Xero check
+adds one and a contact change deletes it, and neither may move that day. The
+preview warns (`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted
+from the birthday, when a member added on or after their age-up day has no
+Joined Date, or a part-season charge's member has one before the season and no
+join day in it.
 
 Whether an invoice covers the family (`INV-MONEY-011`) is judged at the tier it
 was raised on: a part-season charge's own invoice at that charge's tier, by the
 rule that priced it, while that tier's fee is `PER_MEMBER`. Any other invoice
 keeps the season-start tier, and an unknown basis still holds the family back.
+
+Pins: `subscription-age-up-billing.test.ts`, `subscription-age-up.realdb.test.ts`.
 
 ## INV-MONEY-052
 
@@ -1647,8 +1654,8 @@ for the season that the app did not count as theirs (ALP-1462).
   is what `findSeasonInvoice` or `findBesideVoid` left over, saved in the
   transaction that leaves the season free to bill, and replaced whole by each check.
   It is no evidence of payment. The preview makes no Xero call.
-- **It alters no bill.** Releasing a void never adds a season row: "Age today" billing
-  may read its creation date as a join day.
+- **It alters no bill.** Releasing a void never adds a season row: it leaves the
+  member's records as it found them.
 - **Billed members with a Xero contact read one of three ways** (`seasonRowReading`).
   Checked: the row holds a list. Unchecked: no row, or a not-invoiced
   `NULL` one; counted, for **Repair Stale Linked Members**. Could not be checked: any

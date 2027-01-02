@@ -112,6 +112,7 @@ async function readMemberRecords(memberId: string, exportGrant: DietaryAccessGra
       ageTier: true,
       active: true,
       joinedDate: true,
+      rejoinedOn: true,
       lifeMemberDate: true,
       leavingDate: true,
       cancelledAt: true,
@@ -279,6 +280,7 @@ async function readMemberRecords(memberId: string, exportGrant: DietaryAccessGra
       joinedDate: member.joinedDate
         ? calendarDateOfDateOnlyInstant(member.joinedDate)
         : null,
+      rejoinedOn: member.rejoinedOn ? calendarDateOfDateOnlyInstant(member.rejoinedOn) : null,
       lifeMemberDate: member.lifeMemberDate ? calendarDateOfDateOnlyInstant(member.lifeMemberDate) : null,
       leavingDate: member.leavingDate ? calendarDateOfDateOnlyInstant(member.leavingDate) : null,
       cancelledAt: member.cancelledAt,
