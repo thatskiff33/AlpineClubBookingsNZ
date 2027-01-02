@@ -665,7 +665,11 @@ export const HISTORICAL_NULL_CATEGORY_MAP_2581: Readonly<
   },
   "booking.modify.guests.add": {
     category: "booking", rowsMeasured: 1,
-    evidence: { kind: "current-writer" }, memberBoundary: "none",
+    evidence: {
+      kind: "history", commit: "d5c570845ebf1c314dba360a3eefe17dfed90f89",
+      note: "writer removed with the guest-add route (#5959); Edit Booking records an added guest as booking.modify.batch",
+    },
+    memberBoundary: "none",
   },
   "booking.modify.guests.remove": {
     category: "booking", rowsMeasured: 1,
