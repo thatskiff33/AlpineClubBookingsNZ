@@ -1279,7 +1279,7 @@ async function cancelUncapturedPaidBooking(
     const additionalCancellation = fresh.payment
       ? await failOutstandingAdditionalAskUnderRowLock(tx, { bookingId, paymentId: fresh.payment.id })
       : null;
-    if (lockedPayment) await failNeverCapturedPayment(tx, { ...fresh, payment: lockedPayment }, freshPaymentCaptured);
+    if (fresh.payment) await failNeverCapturedPayment(tx, fresh.payment.id, freshPaymentCaptured);
     await reconcileCancelledBookingBedAllocations(fresh, tx);
     await cleanupPromoRedemption(tx, bookingId);
     // #3643 (owner decision 28 Sep 2026, `INV-PAY-107`): money the app cannot

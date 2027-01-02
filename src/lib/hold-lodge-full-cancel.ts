@@ -16,7 +16,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
-import { failNeverCapturedPayment } from "@/lib/paid-cancel-capture-evidence";
+import { failNeverCapturedPayment, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
@@ -59,7 +59,7 @@ async function endStartedCardPayment(
     where: { id: started.id },
     select: { id: true, source: true, status: true, refundedAmountCents: true },
   });
-  await failNeverCapturedPayment(tx, { ...booking, payment });
+  await failNeverCapturedPayment(tx, payment.id, await queryPaymentCaptureEvidence({ ...booking, payment }, tx));
 }
 
 /**
