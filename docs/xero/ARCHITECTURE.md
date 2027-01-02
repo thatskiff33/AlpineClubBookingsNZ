@@ -1047,6 +1047,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-unanswered-write-alert` | Tells the officers once of each invoice, credit note, payment, allocation or bank transaction Xero never answered for (ALP-1198), stored so the payments cron can send it again (`INV-INT-042`). |
 | `xero-unrecorded-allocation` | The one look for an allocation Xero holds that the app never recorded, before it is sent again: a credit note's (ALP-1198) and cash credit's (#5204). |
 | `xero-remainder-note` | The credit note an applied-credit allocation makes for credit no Xero note backs: its key, its rows, and the wait while Xero may already hold it (ALP-1198). |
+| `xero-applied-credit-note-share`, `xero-applied-credit-allocation-provenance` | ALP-1430 (`INV-PAY-198`): how the inbound sync shares one credit note's allocation over the member's credits, and the one record that Xero holds it: an anchor on the Payment for a note the app made, or a link on each slice. |
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
 | `xero-resolve-invoice` | "Resolve by hand" on a failed booking or extra invoice, whether or not Xero answered (ALP-1198, ALP-1295, `INV-INT-058`): which rows ask for a number, which may say instead that none is needed, and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
 | `xero-resolve-booking-invoice` | Checks the number in Xero, then under `lock(1)` and the Payment row refuses a number if another row names an invoice. Otherwise it records the number and queues Retry. An unanswered send needs the amount sent. After a failed Retry that remembers it, the amount of any other unanswered send and the booking's current worth are also accepted. A refusal alone needs the current worth. That check counts the recorded fee as billed. "None is needed" uses `xero-resolve-mark`. |
@@ -6177,7 +6178,8 @@ These are candidates for future issues, not commitments.
    (the internet-banking settlement flip + group-settlement side effects),
    `invoice`, `credit-note-repairs` (the two big business-state repairs
    `repairRefundedPaymentBusinessState` ~260 lines and
-   `repairAccountCreditAllocationBusinessState` ~220 lines), `credit-note`, and
+   `repairAccountCreditAllocationBusinessState` ~220 lines; what a note pays for,
+   per payment, is `note-targets-by-payment`), `credit-note`, and
    the `incremental-reconciliation` cursor drivers depend only downward
    (`invoice` → `payment`/`contact`/`invoice-paid-effects`; `credit-note` →
    `credit-note-repairs`); and the `event-processing` worker (claim, dedupe,

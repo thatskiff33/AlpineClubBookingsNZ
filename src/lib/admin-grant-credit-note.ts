@@ -128,10 +128,12 @@ export async function enqueueAdminGrantCreditNote(
  */
 export async function assertMintSlicesWaitForAdminGrantNotes(
   mintSlices: readonly { memberCreditId: string }[],
+  /** The caller's transaction, where it asks inside one. */
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation"> = prisma,
 ): Promise<void> {
   const creditIds = [...new Set(mintSlices.map((slice) => slice.memberCreditId))];
   if (creditIds.length === 0) return;
-  const operations = await prisma.xeroSyncOperation.findMany({
+  const operations = await db.xeroSyncOperation.findMany({
     where: adminGrantCreditNoteOperationWhere(creditIds),
     select: { id: true, status: true },
   });

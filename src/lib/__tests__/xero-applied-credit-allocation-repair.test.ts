@@ -1,12 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/xero-inbound/amounts", () => ({
+vi.mock("@/lib/xero-inbound/amounts", async (actual) => ({
+  ...((await actual()) as object),
   buildSyntheticAllocationLinkId: (
     creditNoteId: string,
     invoiceId: string,
     amountCents: number,
   ) => `synthetic:${creditNoteId}:${invoiceId}:${amountCents}`,
 }));
+
+/** What the engine's one loader says each lot has free, this booking's own slices taken off. */
+const free = vi.hoisted(() => ({ lots: [] as Array<Record<string, unknown>> }));
+vi.mock("@/lib/xero-applied-credit-lots", () => ({
+  loadFreeCreditLots: async (_db: unknown, [memberId]: string[]) => new Map([[memberId, { lots: free.lots }]]),
+}));
+vi.mock("@/lib/own-money-receipt", () => ({ assertPlannedLotsHaveReceipts: async () => undefined }));
+vi.mock("@/lib/admin-grant-credit-note", () => ({ assertMintSlicesWaitForAdminGrantNotes: async () => undefined }));
 
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -15,7 +24,6 @@ const createdAt = new Date("2026-01-01T00:00:00.000Z");
 const db = {
   memberCredit: {
     findMany: vi.fn(),
-    findUnique: vi.fn(),
     // #4219: the fit check subtracts credit written down because its note was used outside the app.
     groupBy: vi.fn(),
   },
@@ -26,7 +34,10 @@ const db = {
     update: vi.fn(),
     delete: vi.fn(),
   },
+  // A note the app made: its link to the Payment, and whose booking that is.
+  payment: { findFirst: vi.fn() },
   xeroObjectLink: {
+    findFirst: vi.fn(),
     findMany: vi.fn(),
     updateMany: vi.fn(),
     upsert: vi.fn(),
@@ -72,11 +83,9 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     db.memberCredit.findMany
       .mockResolvedValueOnce(ledger())
       .mockResolvedValueOnce([{ id: "lot-1", amountCents: 5000 }]);
-    db.memberCredit.findUnique.mockResolvedValue({
-      memberId: "member-1",
-      amountCents: 5000,
-      xeroCreditNoteId: "cn-1",
-    });
+    free.lots = [{ memberCreditId: "lot-1", creditType: "CANCELLATION_REFUND", xeroCreditNoteId: "cn-1", xeroCashCreditId: null, remainingCents: 2000 }];
+    db.payment.findFirst.mockResolvedValue(null);
+    db.xeroObjectLink.findFirst.mockResolvedValue(null);
     db.memberCredit.groupBy.mockResolvedValue([]);
     db.memberCreditNoteAllocation.findMany.mockResolvedValue([]);
     db.memberCreditNoteAllocation.aggregate.mockResolvedValue({
@@ -230,8 +239,10 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     ["decrease", 2000],
     ["increase", 4000],
   ])("reconciles a provider-observed manual %s without rewriting history", async (_label, target) => {
+    db.memberCredit.findMany.mockReset();
+    db.memberCredit.findMany.mockResolvedValueOnce(ledger()).mockResolvedValue([{ id: "lot-1", memberId: "member-1", xeroCreditNoteId: "cn-1" }]);
     db.memberCreditNoteAllocation.findMany.mockResolvedValue([slice(3000)]);
-    db.xeroObjectLink.findMany.mockResolvedValue([activeLink(3000)]);
+    db.xeroObjectLink.findMany.mockImplementation(async ({ where }) => (where.localModel === "MemberCreditNoteAllocation" ? [activeLink(3000)] : []));
 
     await repairLegacyAppliedCreditNoteAllocationsForBooking(
       "booking-1",
@@ -256,7 +267,133 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
         }),
       }),
     );
-    expect(db.memberCredit.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  // `INV-PAY-198`: the app made one note for the booking, and its one record hangs on the Payment.
+  describe("a note the app made from two of the member's credits", () => {
+    const lots = [{ id: "lot-1", memberId: "member-1", xeroCreditNoteId: null }, { id: "lot-2", memberId: "member-1", xeroCreditNoteId: null }];
+    const two = (first: number, second: number) => [
+      { ...slice(first), id: "slice-1", memberCreditId: "lot-1" },
+      { ...slice(second), id: "slice-2", memberCreditId: "lot-2", createdAt: new Date(createdAt.getTime() + 60_000) },
+    ];
+    const anchor = (cents: number, over: Record<string, unknown> = {}) => ({ id: `anchor-${cents}`, localId: "payment-1", metadata: { creditNoteId: "cn-1", invoiceId: "invoice-1", amountCents: cents, ...over } });
+    /** The active links: those on the Payment, and those on slices. */
+    function links(onPayment: unknown[], onSlices: unknown[] = []) {
+      db.xeroObjectLink.findMany.mockImplementation(async ({ where }) => (where.localModel === "Payment" ? onPayment : onSlices));
+    }
+    const sync = (amountCents: number, otherInvoices: Array<{ invoiceId: string; amountCents: number }> = []) =>
+      repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST, { providerTarget: { xeroCreditNoteId: "cn-1", amountCents, otherInvoices } });
+    const giveBack = () => repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST);
+    const madeForBooking = (bookingId: string) => {
+      db.xeroObjectLink.findFirst.mockResolvedValue({ localId: "payment-1" });
+      db.payment.findFirst.mockResolvedValue({ bookingId });
+    };
+
+    beforeEach(() => {
+      db.memberCredit.findMany.mockReset();
+      // The applied rows, then the slices' lots; no row gave this booking's credit back (`OR` asks for one).
+      db.memberCredit.findMany.mockImplementation(async ({ where }) => (where.OR ? [] : where.appliedToBookingId ? ledger(-8000) : lots));
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue(two(5000, 3000));
+      links([anchor(8000)]);
+      madeForBooking("booking-1");
+    });
+
+    it("unchanged: nothing is written", async () => {
+      await expect(sync(8000)).resolves.toBe(0);
+      for (const write of [db.memberCreditNoteAllocation.create, db.memberCreditNoteAllocation.update, db.memberCreditNoteAllocation.delete, db.xeroObjectLink.updateMany, db.xeroObjectLink.upsert]) expect(write).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: cut to $40: the newer slice goes, the older is cut, and the ONE record on the Payment is ended and followed", async () => {
+      await sync(4000);
+      expect(db.memberCreditNoteAllocation.delete).toHaveBeenCalledExactlyOnceWith({ where: { id: "slice-2" } });
+      expect(db.memberCreditNoteAllocation.update).toHaveBeenCalledExactlyOnceWith({ where: { id: "slice-1" }, data: { amountCents: 4000 } });
+      expect(db.xeroObjectLink.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ["anchor-8000"] } }, data: { active: false } });
+      expect(db.xeroObjectLink.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        create: expect.objectContaining({
+          localModel: "Payment", localId: "payment-1", role: "APPLIED_CREDIT_REMAINDER_ALLOCATION", active: true,
+          xeroObjectId: "synthetic:cn-1:invoice-1:4000:after:anchor-8000",
+          metadata: expect.objectContaining({ rowTargetCents: 4000 }),
+        }),
+      }));
+    });
+
+    it("removed: both slices go and the record is only ended", async () => {
+      await sync(0);
+      expect(db.memberCreditNoteAllocation.delete).toHaveBeenCalledTimes(2);
+      expect(db.xeroObjectLink.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.xeroObjectLink.upsert).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a record that is not the sum of the slices is refused, in the sync and in the app's own give-back", async () => {
+      links([anchor(7000)]);
+      await expect(sync(8000)).rejects.toThrow("credit note cn-1 has mismatched active Xero provenance");
+      db.memberCredit.findMany.mockReset();
+      db.memberCredit.findMany.mockResolvedValue(ledger(-8000));
+      await expect(giveBack()).rejects.toThrow("credit note cn-1 has mismatched active Xero provenance");
+    });
+
+    it("the app's own give-back finds the record on the Payment, and asks no slice for one", async () => {
+      db.memberCredit.findMany.mockReset();
+      db.memberCredit.findMany.mockResolvedValue(ledger(-8000));
+      await expect(giveBack()).resolves.toBe(0);
+      expect(db.xeroObjectLink.findMany.mock.calls.map(([args]) => args.where.localModel)).toEqual(["Payment"]);
+    });
+
+    it("records on two Payments are refused", async () => {
+      links([anchor(8000), { ...anchor(8000), id: "elsewhere", localId: "payment-2" }]);
+      await expect(sync(8000)).rejects.toThrow("mismatched active Xero provenance");
+    });
+
+    it("MUTATION: with its slices written and no record yet, the app's own allocation is still running: the sync waits", async () => {
+      links([]);
+      await expect(sync(8000)).rejects.toThrow("has no active Xero provenance");
+      expect(db.xeroObjectLink.upsert).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: put back in part after a removal, then raised: the slice kept has its record, and the one the rise makes is recorded beside it", async () => {
+      // Removed, and $40 put back: one slice with a link of its own, and no record on the Payment any more.
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([{ ...slice(4000), id: "slice-1", memberCreditId: "lot-1" }]);
+      db.memberCreditNoteAllocation.create.mockResolvedValue({ id: "slice-2", createdAt });
+      db.xeroObjectLink.findMany.mockImplementation(async ({ where }) => (where.localId === "slice-1" ? [activeLink(4000)] : []));
+      free.lots = [
+        { memberCreditId: "lot-1", creditType: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 1000 },
+        { memberCreditId: "lot-2", creditType: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 3000 },
+      ];
+      await expect(sync(8000)).resolves.toBe(1);
+      expect(db.memberCreditNoteAllocation.update).toHaveBeenCalledExactlyOnceWith({ where: { id: "slice-1" }, data: { amountCents: 5000 } });
+      expect(db.xeroObjectLink.upsert.mock.calls.map(([args]) => [args.create.localId, args.create.metadata.rowTargetCents])).toEqual([["slice-1", 5000], ["slice-2", 3000]]);
+    });
+
+    it("moved in Xero to another of the member's bookings: recorded on that booking's own new slices", async () => {
+      madeForBooking("booking-2");
+      links([anchor(8000, { invoiceId: "invoice-2" })]);
+      free.lots = [{ memberCreditId: "lot-1", creditType: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 5000 }];
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([]);
+      await expect(sync(3000)).resolves.toBe(1);
+      expect(db.xeroObjectLink.updateMany).not.toHaveBeenCalled();
+      expect(db.xeroObjectLink.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ create: expect.objectContaining({ localModel: "MemberCreditNoteAllocation", localId: "slice-1" }) }));
+    });
+
+    it("the same payment's other invoice: its record moves to the one the total is kept on, at the same cents", async () => {
+      links([anchor(8000, { invoiceId: "invoice-2" })]);
+      await sync(8000, [{ invoiceId: "invoice-2", amountCents: 0 }]);
+      expect(db.xeroObjectLink.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.xeroObjectLink.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ create: expect.objectContaining({ metadata: expect.objectContaining({ invoiceId: "invoice-1", rowTargetCents: 8000 }) }) }));
+    });
+
+    it("MUTATION: part of it on the payment's other invoice: recorded as such, and the app's own give-back is refused before any credit moves, until it is not", async () => {
+      await sync(8000, [{ invoiceId: "reversal", amountCents: 3000 }]);
+      const { metadata } = db.xeroObjectLink.upsert.mock.calls[0]![0].create;
+      expect(metadata).toMatchObject({ invoiceId: "invoice-1", rowTargetCents: 8000, alsoOnInvoiceIds: ["reversal"] });
+      links([{ id: "both", localId: "payment-1", metadata }]);
+      await expect(giveBack()).rejects.toThrow("Credit note cn-1 pays more than one invoice of this booking");
+      // Synced again: nothing to write. Then the same total on one invoice alone.
+      db.xeroObjectLink.upsert.mockClear();
+      await sync(8000, [{ invoiceId: "reversal", amountCents: 3000 }]);
+      expect(db.xeroObjectLink.upsert).not.toHaveBeenCalled();
+      await sync(8000);
+      expect(db.xeroObjectLink.upsert.mock.calls[0]![0].create.metadata).not.toHaveProperty("alsoOnInvoiceIds");
+    });
   });
 
   describe("a booking with overpayment-backed credit (#5204)", () => {
@@ -343,6 +480,7 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     beforeEach(() => {
       db.memberCredit.findMany.mockReset();
       db.memberCredit.findMany.mockResolvedValueOnce([]).mockResolvedValue([{ id: "lot-1", amountCents: 5000 }]);
+      free.lots = [{ ...free.lots[0], remainingCents: 5000 }];
     });
 
     it("is refused where the caller names no owner either", async () => {
@@ -359,7 +497,8 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     it("refuses a recorded slice of another member's credit", async () => {
       db.memberCreditNoteAllocation.findMany.mockResolvedValue([slice()]);
       await expect(target("member-2")).rejects.toThrow("invalid funding provenance");
-      await expect(target()).rejects.toThrow("invalid funding provenance");
+      db.memberCredit.findMany.mockResolvedValueOnce([]);
+      await expect(target()).rejects.toThrow("no member ledger row proves ownership");
     });
 
     it("never outranks an applied row: the row says whose credit it is", async () => {

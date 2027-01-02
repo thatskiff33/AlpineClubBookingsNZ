@@ -1275,7 +1275,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 ## INV-PAY-127
 
-**Related: `INV-PAY-023`** (the engine that uses the lots).
+**Related: `INV-PAY-023`** (the engine), **`INV-PAY-198`** (inbound sync).
 
 - **A member's credit lots are used in one order: oldest first, and between two
   lots stamped with the same instant, the lower `id` first** (#4013, owner
@@ -5944,3 +5944,36 @@ A booking cancelled before invoicing (ALP-1294):
   `GROUP_REFUND_DIVIDED_AFRESH`, to the cent, for acknowledgement.
 - Proven by `legacy-group-refund-split.test.ts`, `card-refund-group-settle.test.ts`,
   its `.realdb` suite and `booking-ledger-projection-census-group.test.ts`.
+
+## INV-PAY-198
+
+**Related: `INV-PAY-127`** (lot order), **`INV-MOD-017`** (the slice record),
+**`INV-PAY-194`** (cancelled bookings).
+
+How the inbound Xero sync shares a credit note's allocation over a member's
+credits (ALP-1430, `shareNoteTarget`):
+
+- **The note's own slices on the booking say which credits it came from.** Credits
+  the app makes a note from never carry its id.
+- **The same total moves nothing. A cut comes off the newest slice first**, as
+  the app's own give-back does (`releaseNewestSlicesFirst`). **A rise fills the
+  oldest credit first**, up to its free cents.
+- **A rise of a note the app made** draws only credit with no note and no
+  overpayment: never a `BOOKING_APPLIED` row, the row that gave this booking's
+  credit back, or a credit another note already draws here. Any other note draws
+  its own.
+- **A rise is refused whole**, naming the amount, where free cents fall short or
+  the balance would end below zero, counting the reading's later live bookings.
+- **One record per note and invoice**: an anchor on the Payment where the app
+  made the note, equal to its slices' sum; otherwise a link on each slice. A
+  change ends it and writes its successor.
+- **One note on two invoices of one payment is one total**, on the payment's own
+  invoice. The app's own give-back is refused until only one is left.
+- **The sync fails busy** while the app's own allocation is unfinished, or where a
+  removal's record is newer than the question to Xero or changed under the key.
+- **A note the app made, put on a live booking after a synced removal, stays
+  failed**, and no credit moves (ALP-1409).
+- **Limits:** a cut leaves the note's unused part open in Xero. A move between two
+  bookings commits twice: a cancel between can leave the balance below zero.
+- Tests: `xero-applied-credit-note-share.test.ts`,
+  `xero-minted-credit-note-sync.realdb.test.ts`.
