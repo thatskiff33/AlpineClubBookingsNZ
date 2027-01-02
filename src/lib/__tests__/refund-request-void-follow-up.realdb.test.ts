@@ -408,6 +408,22 @@ interface FakeXero {
     expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
   });
 
+  it("MUTATION (no other row): a note's second link that was never recorded voided is not listed, so it does not stop the answer", async () => {
+    await paidBankTransfer("a");
+    const own = await prisma.manualRefundTask.create({ data: { bookingId: bookingOf("a"), paymentId: paymentOf("a"), kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 20_000, raisedAmountCents: 20_000, reason: P }, select: { id: true } });
+    await complete(own.id, null);
+    await raiseQueued("a", { noteId: `${P}-own` });
+    const ownLink = await linkOf("a", `${P}-own`, "REFUND_CREDIT_NOTE");
+    await prisma.xeroObjectLink.update({ where: { id: ownLink.id }, data: { active: false } });
+    const stray = await prisma.xeroObjectLink.create({
+      data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-own`, role: REQUEST_ROLE, active: false, metadata: { amountCents: 20_000, status: "VOIDED", refundRequestId: requestOf("a") } },
+    });
+    expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((row) => row.bookingId === bookingOf("a")).map((row) => row.linkId)).toEqual([stray.id]);
+    await followUp.markUnmatchedBankRefundVoidAnswered({ linkId: stray.id, note: "Checked", actingMemberId: OFFICER_ID });
+    expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((row) => row.bookingId === bookingOf("a"))).toEqual([]);
+    expect(await money("a")).toEqual(all(20_000));
+  });
+
   it("a request whose note was also resolved by hand, or is still being made, or whose refund it does not match, waits or goes to a person", async () => {
     await paidBankTransfer("a");
     await refundedRequest("a", 35_000);
