@@ -2178,8 +2178,8 @@ control that finds a member to pick through one of the two search routes
 (`GET /api/admin/members`, `GET /api/admin/family-groups/member-search`) reads a
 refusal through `src/hooks/member-search-refusal.ts`, most of them by way of
 `useDebouncedMemberSearch`, and never says that nobody was found beside it. Both
-routes answer an admin without Membership view with the same 401 as a lapsed
-sign-in, so that sentence names both causes. Two reads of the members route are
+routes answer an admin without Membership view with the guard's 403; a 401 is
+only ever a lapsed sign-in, and is worded as one. Two reads of the members route are
 not such a control and keep their own handling: the members list, and the audit
 log's look-up of the name for a member id already in the address, which falls
 back to a neutral label. A Xero read keeps the worded 502 and

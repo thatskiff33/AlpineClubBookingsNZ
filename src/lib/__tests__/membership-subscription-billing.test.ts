@@ -123,6 +123,7 @@ import { withTimeZoneAsync } from "@/lib/__tests__/helpers/timezone";
 import { defaultMembershipTypeKeyForRole } from "@/lib/membership-types";
 import { getSubscriptionItemCodes } from "@/lib/xero-mappings";
 import { stableDigest } from "@/lib/stable-digest";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   __setFinancialYearEndMonthForTesting,
   DEFAULT_FINANCIAL_YEAR_END_MONTH,
@@ -404,9 +405,21 @@ describe("membership subscription billing", () => {
         buildSubscriptionBillingPreview({
           seasonYear: 2026,
           decisionDate: new Date("2026-04-01T00:00:00.000Z"),
+          format: CLUB_FORMAT_TEST,
           store: billingTransactionClient() as never,
         }),
       ).rejects.toThrow(/must be given its financial year-end month/);
+    });
+
+    it("refuses to resolve the club's currency format inside a transaction either (ALP-1462)", async () => {
+      await expect(
+        buildSubscriptionBillingPreview({
+          seasonYear: 2026,
+          decisionDate: new Date("2026-04-01T00:00:00.000Z"),
+          yearEndMonth: 3,
+          store: billingTransactionClient() as never,
+        }),
+      ).rejects.toThrow(/and currency format/);
     });
 
     it("accepts an explicit year-end inside a transaction and names the season from it (#3116)", async () => {
@@ -417,6 +430,7 @@ describe("membership subscription billing", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-04-01T00:00:00.000Z"),
         yearEndMonth: 12,
+        format: CLUB_FORMAT_TEST,
         store: billingTransactionClient() as never,
       });
       expect(preview.yearEndMonth).toBe(12);
@@ -427,6 +441,7 @@ describe("membership subscription billing", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-06-30T00:00:00.000Z"),
         yearEndMonth: 6,
+        format: CLUB_FORMAT_TEST,
         store: billingTransactionClient() as never,
       })).rejects.toThrow(/Decision date must fall within membership year/);
     });
@@ -2259,6 +2274,23 @@ describe("membership subscription billing", () => {
       expect(preview.exemptMemberIds).toEqual([]);
       expect(preview.entries).toHaveLength(1);
       expect(preview.entries[0]).toMatchObject({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" });
+    });
+
+    it("names no covered child who owes nothing as one who could not be checked, and still names the adult billed on an old not-required row (ALP-1462)", async () => {
+      const family = fee({ amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" });
+      mocks.effectiveFee.mockResolvedValue(family);
+      const covered = (id: string, dateOfBirth: string, ageTier: string) => member(id, {
+        dateOfBirth: storedDateOfBirth(dateOfBirth), ageTier, xeroContactId: `contact-${id}`,
+        subscriptions: [{ createdAt: new Date("2026-04-02T00:00:00.000Z"), status: "NOT_REQUIRED", uncountedXeroInvoices: null }],
+        familyGroupMemberships: [familyMembership()],
+        seasonalMembershipAssignments: [{
+          membershipType: { id: "type-1", key: "FAMILY", name: "Family", subscriptionBehavior: "BASED_ON_AGE_TIER", annualFees: [family] },
+        }],
+      });
+      mocks.members.findMany.mockResolvedValue([covered("adult", "1986-03-31", "ADULT"), covered("child", "2017-03-31", "CHILD")]);
+      const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-04-01T00:00:00.000Z") });
+      expect(preview.entries.map((entry) => [entry.chargedAmountCents, entry.coveredMembers.map(({ id }) => id)])).toEqual([[30_000, ["adult", "child"]]]);
+      expect([preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)]).toEqual([0, ["adult"]]);
     });
 
     it("REQUIRED-only clubs are byte-unchanged: exemptMemberIds is always empty", async () => {

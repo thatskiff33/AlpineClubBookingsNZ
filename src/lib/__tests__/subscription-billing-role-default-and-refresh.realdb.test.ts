@@ -30,6 +30,7 @@ import type {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { realElapsedMs } from "./helpers/clock";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -334,7 +335,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
           .reconcileSubscriptionBillingExceptions({
             seasonYear: SEASON_YEAR,
             decisionDate: DECISION_DATE,
-            yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false,
+            yearEndMonth: YEAR_END_MONTH, format: CLUB_FORMAT_TEST, xeroInvoicingOff: false,
           })
           .finally(() => {
             settled = true;

@@ -421,7 +421,7 @@ describe("shouldBackfillMembershipStatus", () => {
         memberUpdatedAt: new Date("2026-04-20T10:00:00Z"),
         subscription: {
           status: "NOT_INVOICED",
-          xeroInvoiceId: null,
+          uncountedXeroInvoices: [],
           updatedAt: new Date("2026-04-20T09:00:00Z"),
         },
       })
@@ -434,7 +434,7 @@ describe("shouldBackfillMembershipStatus", () => {
         memberUpdatedAt: new Date("2026-04-20T09:00:00Z"),
         subscription: {
           status: "NOT_INVOICED",
-          xeroInvoiceId: null,
+          uncountedXeroInvoices: [],
           updatedAt: new Date("2026-04-20T10:00:00Z"),
         },
       })
@@ -447,7 +447,7 @@ describe("shouldBackfillMembershipStatus", () => {
         memberUpdatedAt: new Date("2026-04-20T10:00:00Z"),
         subscription: {
           status: "PAID",
-          xeroInvoiceId: "inv-1",
+          uncountedXeroInvoices: null,
           updatedAt: new Date("2026-04-20T09:00:00Z"),
         },
       })
@@ -460,11 +460,27 @@ describe("shouldBackfillMembershipStatus", () => {
         memberUpdatedAt: new Date("2026-04-20T09:00:00Z"),
         subscription: {
           status: "PAID",
-          xeroInvoiceId: "inv-1",
+          uncountedXeroInvoices: null,
           updatedAt: new Date("2026-04-20T10:00:00Z"),
         },
       })
     ).toBe(false)
+  })
+
+  it.each([
+    ["nobody has looked for their other invoices", null, true],
+    ["the last check looked, and found none", [], false],
+  ] as const)("a not-invoiced row newer than the member, where %s (ALP-1462)", (_when, uncountedXeroInvoices, repaired) => {
+    expect(
+      shouldBackfillMembershipStatus({
+        memberUpdatedAt: new Date("2026-04-20T09:00:00Z"),
+        subscription: {
+          status: "NOT_INVOICED",
+          uncountedXeroInvoices: uncountedXeroInvoices && [...uncountedXeroInvoices],
+          updatedAt: new Date("2026-04-20T10:00:00Z"),
+        },
+      })
+    ).toBe(repaired)
   })
 })
 
