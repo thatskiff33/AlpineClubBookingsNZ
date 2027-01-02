@@ -24,7 +24,7 @@ export function isOrganiserChildRefundRow(
   return refund.paymentTransactionId === null && booking.organiserSettled;
 }
 
-/** The group settlement's status the counted refunds on its combined intent imply. */
+/** The group settlement's status for what has gone back of its card payment, by card and by bank (`settleGroupCardPaymentStatus`). */
 export function settlementStatusForRefunds(refundedCents: number, capturedCents: number): PaymentStatus {
   if (refundedCents <= 0) return "SUCCEEDED";
   return refundedCents >= capturedCents ? "REFUNDED" : "PARTIALLY_REFUNDED";
