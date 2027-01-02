@@ -340,7 +340,7 @@ vi.mock("@/lib/prisma", () => {
     },
     memberMoneyEvent,
     groupBookingSettlement: {
-      findUnique: () => Promise.resolve(state.settlement),
+      findUnique: () => Promise.resolve(state.settlementUnderLock[state.transactions] ?? state.settlement),
       findFirst: () => Promise.resolve(state.settlementUnderLock[state.transactions] ?? state.settlement),
       updateMany: (args: { where?: Record<string, unknown>; data?: { status?: string } }) => {
         state.settlementUpdates.push(args);
@@ -648,6 +648,37 @@ describe("ALP-1424: paid another way after the group was paid again", () => {
     state.settlementUnderLock = { 1: settlement({ stripePaymentIntentId: "pi_3" }) };
     await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject({ status: 409, message: DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING });
     nothingWritten();
+  });
+});
+
+describe("the settlement's status moved between the read and the lock (ALP-1454)", () => {
+  const CHANGED = { status: 409, message: DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING };
+
+  it.each([["SUCCEEDED", "PARTIALLY_REFUNDED"], ["PARTIALLY_REFUNDED", "REFUNDED"], ["REFUNDED", "PARTIALLY_REFUNDED"]])(
+    "MUTATION: a per-joiner close goes ahead from %s to %s on the same payment", async (read, locked) => {
+      state.settlement = settlement({ status: read });
+      state.settlementUnderLock = { 1: settlement({ status: locked }) };
+      await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "bank", amountCents: 4_500 });
+      expect(state.bankCloses).toHaveLength(1);
+    });
+
+  it.each([
+    ["another payment", { status: "PARTIALLY_REFUNDED", stripePaymentIntentId: "pi_3" }],
+    ["another settlement", { status: "PARTIALLY_REFUNDED", id: "settle2" }],
+    ["a payment not taken yet", { status: "PENDING" }],
+  ])("a per-joiner close is refused on %s", async (_name, locked) => {
+    state.settlementUnderLock = { 1: settlement(locked) };
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject(CHANGED);
+    expect([state.claims, state.tasks, state.bankCloses]).toEqual([[], [], []]);
+  });
+
+  it("MUTATION: a whole-group close is refused on any change of status", async () => {
+    state.operation = dead({ idempotencyKey: LEGACY_ROW, bookingId: "org-booking", paymentId: "pay-org" });
+    // Nothing is owed in either status, so the amount check passes and only the status tells them apart.
+    state.settlement = settlement({ status: "REFUNDED" });
+    state.settlementUnderLock = { 1: settlement({ status: "PARTIALLY_REFUNDED" }) };
+    await expect(closeGroupCardRefundPaidAnotherWay({ ...closeInput, amountCents: 0, expectedOwedCents: 0 })).rejects.toMatchObject(CHANGED);
+    expect([state.claims, state.tasks, state.paymentUpdateMany]).toEqual([[], [], []]);
   });
 });
 

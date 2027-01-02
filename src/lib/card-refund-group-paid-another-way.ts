@@ -61,7 +61,7 @@ import {
 } from "@/lib/group-settlement-refund-plan";
 import logger from "@/lib/logger";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
-import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { isCapturedTransactionStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import {
   findGroupCardPaymentOfChild,
   readGroupCardPaymentEvidence,
@@ -194,6 +194,17 @@ function planTotal(settlement: SettlementSnap | null): number {
 function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
   if (current === null || read === null) return current === read;
   return current.id === read.id && current.status === read.status && current.stripePaymentIntentId === read.stripePaymentIntentId;
+}
+
+/**
+ * {@link sameSettlement} for a per-joiner close. Another joiner's close or refund moves the status between paid, part
+ * refunded and refunded (ALP-1454), which says nothing about this joiner's debt, so those three are one state here.
+ */
+function samePaidSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
+  if (current && read && isCapturedTransactionStatus(current.status) && isCapturedTransactionStatus(read.status)) {
+    return sameSettlement({ ...current, status: read.status }, read);
+  }
+  return sameSettlement(current, read);
 }
 
 async function claimSucceeded(
@@ -411,7 +422,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     select: { id: true, status: true, organiserSettled: true, parentBookingId: true, memberId: true, lodgeId: true },
   });
   if (!child?.organiserSettled) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);
-  if (!sameSettlement(await perJoinerSettlement(tx, child), snap.settlement)) throw new DeadCardRefundActionError(CHANGED, 409);
+  if (!samePaidSettlement(await perJoinerSettlement(tx, child), snap.settlement)) throw new DeadCardRefundActionError(CHANGED, 409);
   // ALP-1424: the row's own payment, which a later one may have replaced on the settlement. The rule again, under the lock.
   const settlement = await findGroupCardPaymentOfChild(tx, child, snap.paymentIntentId, snap.evidence);
   if (!settlement) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);

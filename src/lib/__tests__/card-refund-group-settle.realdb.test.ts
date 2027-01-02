@@ -206,17 +206,17 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
     }
 
     /** A joiner's reduction refund, written by the real reservation, then given up with every attempt spent. */
-    async function deadPerJoinerRow(group: Group) {
+    async function deadPerJoinerRow(group: Group, index = 0, amountCents = REFUND_CENTS) {
       const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } });
       const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const row = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        const payment = await tx.payment.findUniqueOrThrow({ where: { id: group.payments[0]! } });
+        const payment = await tx.payment.findUniqueOrThrow({ where: { id: group.payments[index]! } });
         return core.reserveOrganiserChildModificationRefund(tx, {
-          plan: { settlement: { id: settlement.id, stripePaymentIntentId: group.intent, amountCents: settlement.amountCents }, amountCents: REFUND_CENTS },
-          bookingId: group.children[0]!,
+          plan: { settlement: { id: settlement.id, stripePaymentIntentId: group.intent, amountCents: settlement.amountCents }, amountCents },
+          bookingId: group.children[index]!,
           payment,
-          bookingModificationId: `${group.settlement}-modification`,
+          bookingModificationId: `${group.settlement}-modification${index || ""}`,
           journal,
           actorMemberId: null,
         });
@@ -536,6 +536,31 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       ]);
       expect(await noteRows(group.payments[0]!)).toEqual([]);
       expect(alertSpy).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: two officers closing two joiners' $45.00 at once both succeed, one transfer each, and the group is refunded (ALP-1454)", async () => {
+      const group = groupIds("two-officers");
+      await createGroup(group, { childStatus: "PAID" });
+      const rows = [await deadPerJoinerRow(group, 0, CHILD_CENTS), await deadPerJoinerRow(group, 1, CHILD_CENTS)];
+      // Both read the settlement as SUCCEEDED, then wait. The first to commit moves it before the second reads it again.
+      const holder = await holdLockOne();
+      const closes = Promise.allSettled(rows.map((row) => groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, CHILD_CENTS))));
+      try {
+        await waitForBlockedBy(holder.pid, 2);
+      } finally {
+        holder.release();
+        await holder.done;
+      }
+
+      expect(await closes).toMatchObject(rows.map(() => ({ status: "fulfilled", value: { outcome: "bank", amountCents: CHILD_CENTS } })));
+      for (const [index, bookingId] of group.children.entries()) {
+        expect(await prisma.manualRefundTask.findMany({ where: { bookingId }, select: { status: true, amountCents: true } })).toEqual([{ status: "COMPLETED", amountCents: CHILD_CENTS }]);
+        expect(await prisma.bookingLedgerLine.count({ where: { bookingId, kind: "BANK_REFUND", unitCents: CHILD_CENTS } })).toBe(1);
+        expect((await childPayment(group, index)).refundedAmountCents).toBe(CHILD_CENTS);
+        expect(await closeAudits(rows[index]!.id)).toHaveLength(1);
+      }
+      expect(sent).toEqual([]);
+      expect((await settlementNow(group)).status).toBe("REFUNDED");
     });
 
     it("one row, one winner: a bank close and a re-arm queued behind lock(1) - one commits, the other writes nothing", async () => {

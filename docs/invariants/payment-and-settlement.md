@@ -4596,8 +4596,8 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   (`group_settlement_refund_recovery_*`). No Nothing left owed, no part close.
 - **Paid another way** (`closeGroupCardRefundPaidAnotherWay`; finance:edit, a
   note) reads the organiser's PaymentIntent before locking. Unreadable,
-  or a moved intent or settlement under the lock: 409, no writes. Its payment:
-  `INV-PAY-195`.
+  or a moved intent or settlement under the lock: 409, no writes. Per-joiner,
+  paid, part refunded and refunded match. Its payment: `INV-PAY-195`.
   - Per-joiner: a live refund under the row's key is recorded by the
     executor's record step; nobody is paid again. A live unkeyed refund of the
     same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
@@ -5862,9 +5862,10 @@ A booking cancelled before invoicing (ALP-1294):
   exceed capture. The debt stays owed if over. Recording checks card refunds
   alone; the send cap never blocks a bank close.
 - **Only the current payment sets status** (`settleGroupCardPaymentStatus`).
-  Count card refunds plus each joiner's bank closes up to their share still
-  held after card refunds, never below zero. Only a full return lets the
-  organiser pay again. A late double return stays recorded (ALP-1454).
+  Count card refunds plus each joiner's bank closes up to their share
+  (`joinerShareCents`) still held after card refunds, never below zero. Only a
+  full return lets the organiser pay again. A late double return stays recorded
+  (ALP-1454).
 - **One rule for which payment paid for a joiner** (`paidByEarlierGroupPayment`,
   #4521): an earlier one if their oldest refund debt names a card payment the
   settlement has left. Extras paid later are no part of their share.

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { memberMoneyEventKeys as keys } from "@/lib/member-money";
 import { groupCardReceiptKeyPrefix } from "@/lib/member-money/internal/keys";
+import { ORGANISER_EXTRA_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX, ORGANISER_CHILD_REFUND_KEY_PREFIX } from "@/lib/payment-recovery-keys";
 
 vi.mock("server-only", () => ({}));
@@ -31,6 +32,8 @@ const rows = vi.hoisted(() => ({
   settledNothing: {} as Record<string, "stands" | "reversed">,
   refunds: [] as { paymentId?: string; stripePaymentIntentId: string; amountCents: number; status?: string }[],
   debts: [] as Debt[],
+  /** Each joiner's payment of $45.00, and what the organiser has paid for them later on an invoice of its own. */
+  extras: {} as Record<string, number>,
   /** What a bank transfer paid of a closed debt, by debt id. */
   bankPaid: {} as Record<string, number>,
   lockStatements: 0,
@@ -54,7 +57,10 @@ vi.mock("@/lib/prisma", () => {
       },
     },
     payment: {
-      findMany: async ({ where }: { where: WhereInput }) => ["one", "two"].map((id) => ({ id, amountCents: 4_500 })).filter((row) => matchesWhere(row, where)),
+      findMany: async ({ where }: { where: WhereInput }) => ["one", "two"].map((id) => ({
+        id, amountCents: 4_500 + (rows.extras[id] ?? 0),
+        transactions: rows.extras[id] ? [{ amountCents: rows.extras[id], status: "SUCCEEDED", reason: ORGANISER_EXTRA_RECEIPT_REASON }] : [],
+      })).filter((row) => matchesWhere(row, where)),
     },
     paymentRefund: {
       groupBy: async ({ where }: { where: WhereInput }) => {
@@ -113,6 +119,7 @@ beforeEach(() => {
   rows.refunds = [];
   rows.debts = [];
   rows.bankPaid = {};
+  rows.extras = {};
   rows.lockStatements = 0;
 });
 
@@ -143,6 +150,15 @@ describe("what the organiser has had back", () => {
   it("never credits a double return to the other joiner", async () => {
     rows.refunds.push({ paymentId: "one", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_500 });
     expect(await refresh()).toBe(4_500);
+    expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
+  });
+
+  it("MUTATION: an extra the organiser paid later is no part of the share a bank close gives back", async () => {
+    // Ana's $45.00 went back twice and Ben had $35.00, so $10.00 of Ben's is still held. Read raw, Ana's payment says $55.00.
+    rows.extras = { one: 1_000 };
+    rows.refunds.push({ paymentId: "one", stripePaymentIntentId: A, status: "succeeded", amountCents: 4_500 },
+      { paymentId: "two", stripePaymentIntentId: A, status: "succeeded", amountCents: 3_500 });
+    expect(await refresh()).toBe(8_000);
     expect(rows.settlement?.status).toBe("PARTIALLY_REFUNDED");
   });
 

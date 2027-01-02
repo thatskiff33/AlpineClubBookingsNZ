@@ -6330,7 +6330,10 @@ taking it back out and closing it by bank all call `settleGroupCardPaymentStatus
 (`INV-PAY-195`). It counts both channels under those locks and updates only the
 same settlement on the same intent from SUCCEEDED or PARTIALLY_REFUNDED. Only
 failure may also move REFUNDED. Losing that update leaves the replacement alone;
-the earlier payment's own cash record stands.
+the earlier payment's own cash record stands. A per-joiner bank close re-reads
+the settlement under the locks and refuses a changed id or intent, but takes
+SUCCEEDED, PARTIALLY_REFUNDED and REFUNDED as one state, so two joiners' closes
+at once both commit (`INV-PAY-153`).
 
 The debt moves by a status-guarded
 write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its

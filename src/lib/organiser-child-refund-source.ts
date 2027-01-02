@@ -11,7 +11,7 @@ import type Stripe from "stripe";
 import { readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { cardPaymentNamedByDebts, isCurrentGroupCardPayment, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
+import { cardPaymentNamedByDebts, GROUP_CHILD_SIBLING_SELECT, isCurrentGroupCardPayment, JOINER_REFUND_DEBT_SELECT, joinerShareCents } from "@/lib/group-joiner-payment";
 import { groupSettlementOfOrganiserWhere, ORGANISER_PAID_SETTLEMENT_STATUSES } from "@/lib/group-organiser-paid";
 import { groupCardReceiptCents, supersededGroupCaptureStands } from "@/lib/member-money/doors";
 import { committedCents } from "@/lib/organiser-child-refund-committed";
@@ -143,10 +143,10 @@ async function bankClosedCents(db: Db, paymentIntentId: string): Promise<number>
 
 /**
  * THE ONE WRITER of a card settlement's status as its joiners' money goes back (`INV-PAY-195`, ALP-1454): card refunds,
- * plus each joiner's bank closes up to what their share still held, so one joiner paid back twice never frees the
- * group while another is still paid for. Writes only while the settlement is on this payment and in `from`; only a
- * failed refund may start from REFUNDED. The caller holds `lock(1)` and the joiner's Payment row. Returns the card
- * refunds alone, for the recorder's check against what the payment took.
+ * plus each joiner's bank closes up to what their share (`joinerShareCents`) still held, so one joiner paid back twice
+ * never frees the group while another is still paid for. Writes only while the settlement is on this payment and in
+ * `from`; only a failed refund may start from REFUNDED. The caller holds `lock(1)` and the joiner's Payment row. Returns
+ * the card refunds alone, for the recorder's check against what the payment took.
  */
 export async function settleGroupCardPaymentStatus(
   tx: Db,
@@ -163,9 +163,12 @@ export async function settleGroupCardPaymentStatus(
   const byBank = await bankClosesOf(tx, payment.paymentIntentId);
   let returnedCents = cardCents;
   if (byBank.size) {
-    const joiners = await tx.payment.findMany({ where: { id: { in: [...byBank.keys()] } }, select: { id: true, amountCents: true } });
-    for (const { id, amountCents } of joiners) {
-      const stillHeld = Math.max(0, amountCents - (byCard.get(id) ?? 0));
+    const joiners = await tx.payment.findMany({
+      where: { id: { in: [...byBank.keys()] } },
+      select: { id: true, amountCents: true, transactions: GROUP_CHILD_SIBLING_SELECT.payment.select.transactions },
+    });
+    for (const { id, ...joiner } of joiners) {
+      const stillHeld = Math.max(0, joinerShareCents(joiner) - (byCard.get(id) ?? 0));
       returnedCents += Math.min(byBank.get(id) ?? 0, stillHeld);
     }
   }

@@ -239,9 +239,11 @@ invoice. Never a new dashboard refund.
 If the group is still open, the organiser can pay for new joiners once the
 card refunds and **Paid another way** bank transfers together return every
 joiner's share of the original payment. Anyone already asked to pay for
-themselves still does so. If Stripe also refunds a share paid back by bank,
-check both payments yourself: group refunds do not appear on the **Card
-refunds paid back twice** list.
+themselves still does so. A group whose last refund was closed by bank before
+this release stays as it was: its organiser is still told it is already
+settled, and new joiners pay for themselves. If Stripe also refunds a share
+paid back by bank, check both payments yourself: group refunds do not appear
+on the **Card refunds paid back twice** list.
 
 A per-joiner refund that Stripe accepted and failed later is taken back out and
 asked for again once, no sooner than about a day after it was first made. If
