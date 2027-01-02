@@ -76,7 +76,7 @@ import {
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
 import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
-import { settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
+import { bookingInvoiceRetryClaim, settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
 import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, closingOnRepairPayment, confirmRepairPayment, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -349,19 +349,22 @@ async function runWithClaimedOriginal<T>(
   // #4256: a PARTIAL repair claims only PARTIAL and stamps its marker code; a
   // throw, or a stale reset of a dead run, gives the row back PARTIAL with its
   // payload, so it stays repairable. ALP-1300: `mayBeInXero` keeps its unanswered code through the give-back. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
-  options?: { from: "PARTIAL"; mayBeInXero: boolean; storedMessage?: string | null; marker?: never } | { from: "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
+  options?: { from: "PARTIAL"; mayBeInXero: boolean; storedMessage?: string | null; marker?: never } | { from: "FAILED"; marker?: never; bookingRetry?: ReturnType<typeof bookingInvoiceRetryClaim> } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
 ): Promise<T> {
   const claimedAt = new Date();
+  const bookingRetry = options?.from === "FAILED" ? options.bookingRetry : undefined;
   const claimed = await prisma.xeroSyncOperation.updateMany({
     // #3635: a resolve landing after the read makes this claim lose; #4256: so
     // does a mark non-replayable.
     where: {
       id: operationId,
+      ...(bookingRetry && { updatedAt: bookingRetry.updatedAt }),
       status: options?.from ?? (options?.marker ? "FAILED" : { in: ["FAILED", "PARTIAL"] }),
       ...MAY_RUN_AGAIN,
     },
     data: {
       startedAt: claimedAt,
+      ...(bookingRetry?.requestPayload && { requestPayload: bookingRetry.requestPayload }),
       ...(options && options.from !== "FAILED" ? { lastErrorCode: options.from ? XERO_PARTIAL_REPAIR_RUNNING_CODE : options.marker } : {}),
       status: "RUNNING",
     },
@@ -1674,21 +1677,14 @@ export async function retryXeroSyncOperation(
   if (operation.entityType === "INVOICE" && operation.operationType === "CREATE") {
     if (operation.localModel === "Payment") {
       const bookingId = await getPaymentBookingId(operation.localId!);
-      // #2262 H3 — CLAIM FIRST. Without this the retry minted inline while the
-      // row sat FAILED throughout, invisible to the manual mark-paid
-      // settle-time fence (whose in-flight set is PENDING/RUNNING/
-      // WAITING_PAYMENT): a settle could commit mid-retry and the retry's
-      // create then fired with shouldEmailInvoice flipped TRUE by the settle's
-      // source change — Xero emailing an invoice for cash already collected.
-      // The status-fenced claim makes the retry visible to that fence for its
-      // whole execution, serialises concurrent retries (count !== 1 -> 409),
-      // and passing the claim through makes completion/abandon reporting
-      // land on THIS row (accurate outbox/ops-panel state instead of a
-      // permanently-FAILED row behind a false success message). #3462: the
-      // claim and its abandon live in `runWithClaimedOriginal`.
+      // #2262 H3, #3462: claim first so a manual settlement sees the retry
+      // and cannot cause an invoice for cash already collected. Complete or
+      // abandon this same row. Keep the first unanswered send on the claim
+      // before contact lookup, and on the rebuilt request (ALP-1295).
+      const bookingRetry = bookingInvoiceRetryClaim(operation);
       const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
-        xero.createXeroInvoiceForBooking(bookingId, { createdByMemberId, repairExistingLink: true, syncOperation: claim }),
-      { from: "FAILED" });
+        xero.createXeroInvoiceForBooking(bookingId, { createdByMemberId, repairExistingLink: true, syncOperation: claim, createSending: bookingRetry.createSending }),
+      { from: "FAILED", bookingRetry });
       if (invoiceId === null) {
         return { message: await abandonedInvoiceRetryMessage(operation.id, bookingId) };
       }

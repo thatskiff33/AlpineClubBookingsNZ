@@ -21,7 +21,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { ENDED_WITHOUT_AN_ANSWER_CODES, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { assertNoUnansweredRefundNote, otherSendRetryRefusal, readNoteSettlement, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, otherSendRetryRefusal, readNoteSettlement, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, mayRepeatAnUnansweredWrite, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof otherSendRetryRefusal>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -296,6 +296,16 @@ describe("a create Xero never answered (ALP-1198)", () => {
     db.rows = [unanswered("first", over)];
     expect(await findUnansweredCreateHolding(row("copy", over))).toBeNull();
     expect(isUnansweredXeroCreate(unanswered("first", over))).toBe(false);
+  });
+
+  it("a refused Retry still holds a copy and stays out of Retry all", async () => {
+    const first = unanswered("first", { lastErrorCode: "400", requestPayload: { createSending: { earlierSendUnanswered: true } } });
+    db.rows = [first];
+    expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "first" });
+    expect(await unansweredCreateRetryRefusal(first as never, { unattended: true })).toContain("Retry all never sends it again");
+    for (const over of [{ localModel: "BookingModification", queueType: null }, { status: "PARTIAL" }, { operationType: "UPDATE" }, { manuallyResolvedAt: at(8) }]) {
+      expect(mayRepeatAnUnansweredWrite({ ...first, ...over })).toBe(false);
+    }
   });
 
   it.each(ENDED_WITHOUT_AN_ANSWER_CODES)("MUTATION: %s holds a copy, keeps out of Retry all and, once resolved, stands for a later copy (ALP-1270)", async (lastErrorCode) => {

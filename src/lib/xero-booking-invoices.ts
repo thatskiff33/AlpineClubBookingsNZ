@@ -75,6 +75,7 @@ import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoic
 import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeInvoiceNotOwed } from "@/lib/xero-booking-invoice-fences";
 import { nameMadeInvoiceOnRow } from "@/lib/xero-booking-invoice-mark";
+import { CREATE_SENDING_KEY, type earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts";
 import { cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking, tellOfShortfallNotBilled, whyCancelledBookingOwesNoInvoice } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -107,9 +108,9 @@ import { readEarlierXeroAttempts, readXeroTaxOverridePause, recordXeroTaxOverrid
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
-export interface CreateXeroBookingInvoiceOptions
-  extends FindOrCreateXeroContactOptions {
+export interface CreateXeroBookingInvoiceOptions extends FindOrCreateXeroContactOptions {
   syncOperation?: XeroOperationClaim;
+  createSending?: NonNullable<ReturnType<typeof earlierBookingSend>>;
   /** ALP-1300: the linked invoice whose steps a payment repair runs again first; the repair closes the row. */
   resumeBeforePaymentRepair?: string;
   /**
@@ -484,8 +485,8 @@ export async function createXeroInvoiceForBooking(
   const cancelledCardMoney = booking.status === BookingStatus.CANCELLED && named?.namedBy !== "officer" ? await cardMoneyForCancelledBooking(booking.payment, capturesAtBuild) : null;
   // #3980: the worth this read gives and what its lines bill, stored with the link.
   const builtFrom = {
-    worthCents: bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
-    lineTotalCents: invoiceLineItemsTotalCents(lineItems),
+    worthCents: named?.checkedCents ?? bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
+    lineTotalCents: named?.checkedCents ?? invoiceLineItemsTotalCents(lineItems), // ALP-1295: one made by hand was made for the worth, whatever the app's own lines come to
     markedModificationIdsAtBuild: named ? named.markedModificationIdsAtBuild : markedModificationIdsAtBuild, // a named one was built by the send Xero never answered
     capturesAtBuild: cancelledCardMoney?.capturesAtBuild ?? capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
   };
@@ -506,14 +507,12 @@ export async function createXeroInvoiceForBooking(
     lineAmountTypes: taxRendering.lineAmountTypes,
   });
 
-  // The booking's stable handle, minted in one place so the outbox row this
-  // operation continues, the key Xero is given, and #3001's warning on the
-  // booking itself can never be looking for three different strings.
-  const invoiceIdempotencyKey =
-    buildXeroBookingInvoiceCorrelationKey(bookingId);
+  // The outbox, Xero and the booking warning share this key (#3001).
+  const invoiceIdempotencyKey = buildXeroBookingInvoiceCorrelationKey(bookingId);
   let operationClaim = options?.syncOperation ?? null;
   let operationId = operationClaim?.id ?? null;
   const requestPayload = {
+    ...(options?.createSending && { [CREATE_SENDING_KEY]: options.createSending }),
     invoices: [buildInvoice(contactId)],
     moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata,
     moneyReconciliation,
@@ -1024,11 +1023,11 @@ export async function createXeroInvoiceForBooking(
       // A failed card payment is still this invoice's: its Retry records it.
       stillDueCents: async (tx) => Math.max(0, (providerAmountToCents(createdInvoice.amountDue) ?? builtFrom.lineTotalCents) - (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0) - (await cardSettleAppliedCreditCents(bookingId, bookingPayment, tx))),
     }, options?.createdByMemberId);
+    const billed = primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems, named?.namedBy === "officer" ? providerAmountToCents(createdInvoice.total) : null, named?.checkedFeeCents);
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
-      xeroInvoiceNumber: createdInvoice.invoiceNumber ?? null,
-      billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
+      xeroInvoiceNumber: createdInvoice.invoiceNumber ?? null, billed,
       built: builtFrom,
       primaryInvoiceCashCents,
       primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, cardPaymentAtLink: cardPaymentAtLink(paymentWriteError), savedWithLink,
@@ -1089,7 +1088,7 @@ export async function createXeroInvoiceForBooking(
           bookingId,
           xeroInvoiceId: createdInvoice.invoiceID,
           createdByMemberId: options?.createdByMemberId,
-          unstoredSave: { built: builtFrom, billedTotalCents: invoiceLineItemsTotalCents(createdInvoice.lineItems ?? lineItems) },
+          unstoredSave: { built: builtFrom, billedTotalCents: billed.billedTotalCents },
         });
 
     // ALP-1294: a cancel that waited for the link has found it, but not a shortfall that then goes unbilled.

@@ -96,9 +96,9 @@ export const xeroOperationResolveBodySchema = z.object({
   // of the invoice that replaces a voided one. Refused for every other row.
   reversalInvoiceNumber: z.string().max(HAND_MADE_INVOICE_NUMBER_MAX).optional(),
   noReversalInvoiceMade: z.literal(true).optional(),
-  // ALP-1198: asked of an invoice Xero never answered for (`resolveInvoicePrompt`):
-  // its number, kept as typed, or for a booking change's extra invoice that the
-  // change was billed another way. Refused for every other row.
+  // ALP-1198, ALP-1295: asked of a failed booking or extra invoice
+  // (`resolveInvoicePrompt`): its number, kept as typed, or that it was billed
+  // another way or none is needed. Refused for every other row.
   invoiceNumber: z.string().max(HAND_MADE_INVOICE_NUMBER_MAX).optional(),
   billedAnotherWay: z.literal(true).optional(),
   // Either reversal answer rests on what the officer read, so it carries the row's

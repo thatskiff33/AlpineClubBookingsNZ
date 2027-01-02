@@ -70,14 +70,17 @@ export function billedChangeFeeCents(lineItems: ReadonlyArray<LineItem>): number
 
 export type { PrimaryInvoiceBilledFee, PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 
+/** What a linked invoice bills. `handMadeTotalCents`: Xero's total of one a person may have made, whose lines can leave the GST out or carry a discount (ALP-1295). */
 export function primaryInvoiceBilledFee(
   xeroInvoiceId: string,
   lineItems: ReadonlyArray<LineItem>,
+  handMadeTotalCents?: number | null,
+  checkedFeeCents?: number | null,
 ): PrimaryInvoiceBilledFee {
   return {
     xeroInvoiceId,
-    billedChangeFeeCents: billedChangeFeeCents(lineItems),
-    billedTotalCents: invoiceLineItemsTotalCents(lineItems),
+    billedChangeFeeCents: checkedFeeCents ?? billedChangeFeeCents(lineItems),
+    billedTotalCents: handMadeTotalCents ?? invoiceLineItemsTotalCents(lineItems),
   };
 }
 

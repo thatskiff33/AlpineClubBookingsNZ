@@ -112,7 +112,7 @@ export async function POST(
     }
     const beside = await readAttemptsBeside(operation);
 
-    // A failed card refund's reversal asks whether its invoice was made (`INV-INT-054`), a member credit's note its number (`INV-INT-028`), an unanswered invoice which one it is (`INV-INT-058`).
+    // A failed card refund's reversal asks whether its invoice was made (`INV-INT-054`), a member credit's note its number (`INV-INT-028`), a failed booking or extra invoice which one it is (`INV-INT-058`).
     const answer = { operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id, beside };
     const own = (await answerReversalResolve(answer, { audit, auditFailure })) ?? (await answerMemberCreditNoteResolve(answer, { audit, auditFailure })) ?? (await answerInvoiceResolve(answer, { audit, auditFailure }));
     if (own) return "refused" in own ? NextResponse.json({ error: own.refused.message }, { status: own.refused.status }) : connectionJson(request, { ok: true, message: own.message }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);

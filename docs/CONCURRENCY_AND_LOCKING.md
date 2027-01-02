@@ -1777,8 +1777,8 @@ same changes, and a WAITING_PAYMENT one refuses it too. A key not free in time
 answers 503. No new key and no new raw site.
 
 **A mark that names an invoice takes `lock(1)` first** (ALP-1198, `INV-INT-058`,
-site `markSupplementaryInvoiceAttempt#1`). Resolve on an extra invoice Xero never
-answered for records the invoice the officer found, and one invoice is recorded
+site `markSupplementaryInvoiceAttempt#1`). Resolve on a failed extra
+invoice records the invoice the officer found, and one invoice is recorded
 once, whatever it bills. The other answers that name one, a booking's
 (`nameInvoiceOnRow`) and a failed refund's reversal
 (`claimResolveSayingReversal`), hold `lock(1)`, so this mark takes it before step
@@ -12954,19 +12954,28 @@ lock, and there is no new advisory key. Registered site
 `lockMemberCreditNoteRecord#1`, the one helper both take their locks through.
 Proven against real PostgreSQL by `xero-unanswered-answers.realdb.test.ts`.
 
-**The booking invoice an officer names (ALP-1198, `INV-INT-058`).** Resolve on a
-booking invoice Xero never answered for checks the invoice in Xero first, outside
-any transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
+**The booking invoice an officer names (ALP-1198, ALP-1295, `INV-INT-058`).**
+Resolve on a failed booking invoice checks the invoice in Xero first, outside any
+transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
 then takes `lock(1)`, then the Payment row, and re-reads the row, a retry running
-or since the read, the payment's invoice and whether anything else here records
-that invoice. Each refuses with a 409 that writes nothing. The guarded claim
-(id, status, `updatedAt`, not resolved) writes the invoice on the row and nothing
-else: the row's own Retry is queued after the commit, and its worker writes the
-link as it does for any booking invoice. Its counterpart is the mark-paid door
+or since the read, a copy of the invoice queued or running on a row of its own, the
+payment's invoice, any number named on another row for this booking and whether
+anything else here records that invoice. A copy
+queued after that look reads the named invoice before it sends, several Xero and
+database reads after its claim. Each refuses with a 409 that writes nothing. The guarded claim
+(id, status, `updatedAt`, not resolved) writes the invoice on the row, lifts a
+non-replayable mark, whose run now only reads, and nothing else: the row's own Retry is queued after the commit, and its worker writes the
+link as it does for any booking invoice. Retry checks `updatedAt` when claiming
+the row and keeps every unanswered send before looking up the contact.
+During deployment an old worker can forget a voided or deleted invoice without
+restoring the non-replayable mark. Check Xero and restore that mark before any
+Retry, including Retry Active Failed. Its counterpart is the mark-paid door
 (`settleBookingPaymentInTransaction`), which holds the same `lock(1)`: whichever commits
 first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
-that, while an invoice is named and not linked. No new advisory key. Registered
+that, while an invoice is named and not linked. "No invoice is needed" takes no
+lock: its mark is guarded on the row's `updatedAt` too, so an invoice another
+officer has just named wins. No new advisory key. Registered
 site `nameInvoiceOnRow#1`. The worker's save of that link
 (`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for
 every booking invoice since ALP-1294, as a create can still be running when its

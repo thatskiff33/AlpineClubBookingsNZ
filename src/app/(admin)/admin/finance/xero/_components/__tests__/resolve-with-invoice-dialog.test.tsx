@@ -6,9 +6,10 @@ import type { XeroOperation } from "../types"
 import { useResolveOperation } from "../use-resolve-operation"
 
 /**
- * ALP-1198 (`INV-INT-058`): "Resolve by hand" on an invoice Xero never answered
- * for. A booking's own invoice is asked for by number alone; a change's extra
- * invoice may instead have been billed another way. A row the route refuses says
+ * ALP-1198 (`INV-INT-058`): "Resolve by hand" on a failed invoice. A
+ * booking's own is asked for by number alone where Xero may have it; otherwise
+ * the booking may need none (ALP-1295), and a change's extra invoice may have
+ * been billed another way. A row the route refuses says
  * why before anything is typed.
  */
 const NUMBER = "Xero invoice number"
@@ -52,7 +53,12 @@ afterEach(() => {
   failAction.mockReset()
 })
 
-describe("the unanswered invoice's resolve dialog (ALP-1198)", () => {
+describe("a failed invoice's resolve dialog (ALP-1198, ALP-1295)", () => {
+  it("offers both amounts after a failed Retry of an unanswered send", async () => {
+    press(row({ resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000, requestPayload: { createSending: { earlierSendUnanswered: true } } }))
+    expect((await screen.findByRole("dialog")).textContent).toContain("$200.00 or what the booking is worth now")
+  })
+
   it("MUTATION: asks for a booking invoice's number alone, says the amount it must be for, and sends the number", async () => {
     const { fetchMock, sent } = answering({ ok: true, message: "Recorded" }, 200)
     press(row({ resolveInvoiceAsk: "booking", resolveInvoiceAmountCents: 20_000 }))
@@ -66,6 +72,19 @@ describe("the unanswered invoice's resolve dialog (ALP-1198)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(String(fetchMock.mock.calls[0]![0])).toBe("/api/admin/xero/operations/op-1/resolve")
     expect(sent()).toEqual({ invoiceNumber: "INV-0123", reason: "Checked in Xero" })
+  })
+
+  it("MUTATION: a booking invoice Xero cannot have takes its number, or that none is needed, and says what that costs", async () => {
+    const { sent, fetchMock } = answering({ ok: true, message: "Recorded" }, 200)
+    press(row({ resolveInvoiceAsk: "booking-or-none", resolveInvoiceAmountCents: null }))
+    const dialog = await screen.findByRole("dialog", { name: "Which invoice is this booking's?" })
+    expect(dialog.textContent).toContain("exactly what the booking is worth now")
+    expect(dialog.textContent).toContain("that hold still runs out")
+    expect(record()).toHaveProperty("disabled", true)
+    fireEvent.click(screen.getByLabelText("No invoice is needed, or it was billed another way"))
+    fireEvent.click(record())
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(sent()).toEqual({ billedAnotherWay: true, reason: "Checked in Xero" })
   })
 
   it("MUTATION: picks neither answer for an extra invoice, and sends that it was billed another way without a number typed before", async () => {
