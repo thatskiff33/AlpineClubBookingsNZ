@@ -263,10 +263,11 @@ async function postCredit(posting: Posting): Promise<CreditPosted> {
 }
 
 /** Which left-out credit a row was to be spent from: the oldest still unposted on its day. */
-function blockedBy({ rows, leftOut: out }: CreditReplay, row: HistoryRow, { reason }: { reason: string }): string | null {
+function blockedBy({ rows, leftOut: out, unknown }: CreditReplay, row: HistoryRow, { reason }: { reason: string }): string | null {
   if (reason !== "older unposted lot") return null;
-  const lot = rows.find((each) => each.memberId === row.memberId && each.amountCents > 0 && each.type !== "BOOKING_APPLIED" && out.has(each.id));
-  return lot ? `it needs ${lot.id}, which is left out` : null;
+  const lot = rows.find((each) => each.memberId === row.memberId && each.amountCents > 0 && each.type !== "BOOKING_APPLIED" && (out.has(each.id) || unknown.has(each.id)));
+  if (!lot) return null;
+  return out.has(lot.id) ? `it needs ${lot.id}, which is left out` : `it needs ${lot.id}, and how much an older deduction took from that is not known`;
 }
 
 /** The booking or group a row's booking is left out with, and why, in words. Null where it is in the journal. */

@@ -105,6 +105,8 @@ export interface CreditHistory {
   carried: ReadonlySet<string>;
   /** Per lot, the cents an older row took from it that is left out: nobody else's to spend, or that row could never post. */
   held: ReadonlyMap<string, number>;
+  /** Lots an older row may have drawn on, where nothing says how much: as good as unposted, so a row that reaches one stops. */
+  unknown: ReadonlySet<string>;
 }
 
 /** One ordered read of credit rows. The lot-use census allows this function and no other here. */
@@ -157,7 +159,8 @@ export async function lotFacts(db: Db, memberId: string, where: Prisma.MemberCre
   return lots.map((lot) => {
     const byMember = balances.get(lot.id);
     const elsewhere = [...(byMember ?? [])].reduce((sum, [lineMemberId, cents]) => (lineMemberId === memberId ? sum : sum + cents), 0);
-    return { id: lot.id, posted: (byMember !== undefined && !elsewhere) || carried.has(lot.id) || history?.carried.has(lot.id) === true,
+    const posted = (byMember !== undefined && !elsewhere) || carried.has(lot.id) || history?.carried.has(lot.id) === true;
+    return { id: lot.id, posted: posted && !history?.unknown.has(lot.id),
       remaining: (byMember?.get(memberId) ?? 0) - (history?.held.get(lot.id) ?? 0) };
   });
 }
@@ -190,7 +193,7 @@ export function deductionLotWhere(noteId: string | null, cashCreditId: string | 
 }
 
 /** The application id a partial give-back's keep continues, from the keep's own key. */
-function keptApplicationId(applicationKey: string): string | null {
+export function keptApplicationId(applicationKey: string): string | null {
   const source = applicationKey.split("|")[1];
   return source?.endsWith(":keep") ? source.slice(0, -":keep".length) : null;
 }
