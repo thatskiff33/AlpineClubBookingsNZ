@@ -1033,14 +1033,14 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           await nothingMoved(10_000, 5_000);
         });
 
-        it("MUTATION: a live booking is not found by its ended allocation: put back in Xero, its credit and the balance stay as the removal left them", async () => {
+        it("MUTATION: an allocation put back on a live booking fails the sync, and its credit and the balance stay as the removal left them", async () => {
           const note = await partCreditAllocated("card", 0);
           const invoice = (await linkedInvoice())!;
           reallocate(note, invoice, 0);
           await appSync(note);
           await nothingMoved(15_000, 0);
           reallocate(note, invoice, 5_000);
-          await appSync(note);
+          await expect(appSync(note)).rejects.toThrow(/was put on invoice .* in Xero after a removal the app had recorded/);
           await nothingMoved(15_000, 0);
           expect(await h.prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: h.BOOKING } })).toBe(0);
           expect(syncAlert).not.toHaveBeenCalled();
@@ -1085,10 +1085,15 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           await twoDailyPassesSay([]);
         });
 
-        it("three syncs of one removal at once: told once, and quiet", async () => {
+        it("three syncs of one removal at once: told once, a sync that lost the race waits for its retry, and quiet", async () => {
           const { note, invoice } = await fiftyApplied();
           reallocate(note, invoice, 0);
-          await Promise.all([appSync(note), appSync(note), appSync(note)]);
+          const syncs = await Promise.allSettled([appSync(note), appSync(note), appSync(note)]);
+          // ALP-1430: a sync whose record ended while it waited for the member's key records nothing and is retried.
+          const waiting = syncs.flatMap((sync) => sync.status === "rejected" ? [String(sync.reason)] : []);
+          expect(waiting.length).toBeLessThan(syncs.length);
+          for (const reason of waiting) expect(reason).toMatch(/changed before its removal could be recorded\. Retry the sync\./);
+          await appSync(note);
           expect(toldSoFar()).toEqual(["reduced $50.00"]);
           await twoDailyPassesSay([]);
           await nothingMoved(10_000, 5_000);

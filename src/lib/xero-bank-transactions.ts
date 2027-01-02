@@ -61,9 +61,8 @@ import { BankTransaction, BankTransfer } from "xero-node";
 import { isCalendarDate } from "@/lib/club-time";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
-import { isLockedPeriodRefusal, isXeroValidationRefusal, xeroRefusalReason } from "@/lib/xero-cash-credit-refusal";
+import { isDefiniteXeroPeriodLockRefusal, xeroRefusalReason } from "@/lib/xero-cash-credit-refusal";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
-import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { xeroWhereEquals, xeroWhereValueProblem } from "@/lib/xero-where";
 import type { XeroTaxCategoryKey } from "@/lib/xero-tax-categories";
@@ -193,15 +192,6 @@ export class XeroPeriodLockedRefusal extends Error {
   ) {
     super(`Xero refused a document dated ${documentDate} because that period is locked: ${xeroReason}`, options);
   }
-}
-
-/**
- * Whether a thrown Xero error proves a lock-date refusal that created
- * nothing. Shape first (a 400 validation refusal with no unanswered earlier
- * try), then Xero's lock wording; the wording alone never counts.
- */
-export function isDefiniteXeroPeriodLockRefusal(error: unknown): boolean {
-  return responseProvesXeroRefusedCreate(error) && isXeroValidationRefusal(error) && isLockedPeriodRefusal(error);
 }
 
 function assertPositiveCents(value: number, what: string): void {

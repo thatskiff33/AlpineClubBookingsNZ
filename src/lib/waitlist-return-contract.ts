@@ -105,14 +105,15 @@ type WaitlistStrandAuditReader = Prisma.TransactionClient | PrismaClient;
  *  5. `cron-group-settlement-reaper.ts` — a price-blind `CONFIRMED ->
  *     PAYMENT_PENDING` revert of an `ORGANISER_PAYS` group child, which is
  *     never billed and never gets a payment row of its own;
- *  6. `bookings/[id]/guests/route.ts` — a guest ADD releasing a free `PENDING`
- *     non-member hold once the hold window elapses; the file mints no payment.
+ *  6. the guest-add route, until #5959 removed it — a guest ADD released a free
+ *     `PENDING` non-member hold once the hold window elapsed and minted no
+ *     payment. Rows it left then remain.
  *
  * Two near-misses are deliberately NOT on that list, because both were checked
  * and refuted: guest REMOVAL settles the same case to `PAID`
  * (`booking-guest-removal-service.ts` reaches the un-nested settle, since no
  * caller can supply the `ADMIN` actor role its skip arm needs), and the guest-add
- * route once carried an `AWAITING_REVIEW -> PAYMENT_PENDING` arm that its own
+ * route (removed in #5959) once carried an `AWAITING_REVIEW -> PAYMENT_PENDING` arm that its own
  * edit door made unreachable — #3500 deleted it; only the officer review route
  * writes that transition.
  *

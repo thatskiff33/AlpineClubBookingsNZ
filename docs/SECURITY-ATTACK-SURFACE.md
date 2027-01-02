@@ -4953,7 +4953,7 @@ ordering is frozen for every such writer by `review-findings-contracts.test.ts`:
   overstated the coverage. The test now freezes lock→guard ordering across all
   member-linked writers (`createDraftBooking`/`createConfirmedBooking`/
   `createWaitlistedBooking`, `modifyBookingDates`, `approveBookingRequest`, the
-  quote-hold path, school-request approval, the `/bookings/[id]/guests` POST, and
+  quote-hold path, school-request approval, the `/bookings/[id]/guests` POST (removed in #5959), and
   the delegated `modifyBookingBatch`→`prepareGuestPlan` path); the invariant doc
   is corrected to the footprint-scoped claim. Fixed by #1159.
 

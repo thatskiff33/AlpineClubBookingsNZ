@@ -7,15 +7,11 @@ officer
 Once, before the next subscription billing run:
 
 1. Go to **Admin → Finance → Subscriptions** and choose the season you are billing.
-2. If your club sets age groups by **Their age today**, write down the preview's amounts
-   first. The repair can lower the bill of a member with no Joined Date and no
-   membership type set for the season.
-3. Press **Repair Stale Linked Members** and wait for it to finish. It checks each
+2. Press **Repair Stale Linked Members** and wait for it to finish. It checks each
    linked member who reads as **Not Invoiced**, about one a second, so a large club
    takes some minutes.
-4. Press **Refresh preview**. If you wrote the amounts down, compare them, and check any
-   that went down before you confirm.
-5. If the page reported an error, or the preview still counts members not checked, run
+3. Press **Refresh preview**.
+4. If the page reported an error, or the preview still counts members not checked, run
    it again the next day: Xero limits how much the app can ask in a day.
 
 ## How to check it worked

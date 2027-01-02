@@ -53,7 +53,7 @@ function hasCancellationRefundNote(context: ArmContext): boolean {
  *
  * ONLY for a request with no request-note CREATE row at all and no
  * request-note link: a request whose note was raised and then voided in Xero
- * has its row, and its re-raise is an officer's decision (#4195, #4214).
+ * has its row, and its re-raise is a person's answer on the refund list (#4195, #4391).
  *
  * Never auto-applied: a credit raised by hand in Xero is invisible here. With
  * no cancellation refund note of any kind, the request's own note is offered

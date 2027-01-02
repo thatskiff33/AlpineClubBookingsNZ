@@ -2,6 +2,7 @@ import type { MemberMoneySide, Prisma } from "@prisma/client";
 import { bookingOwnerProviderMetadata } from "../../booking-owner";
 import { readBookingTaxAnchorInstant } from "../../booking-tax-anchor";
 import { clubCalendarDateOf, type CalendarDate, type ClubTimeZone } from "../../club-time";
+import { bookingAppliedCreditWhere } from "../../member-credit-booking-rows";
 import { BINDING_CHARGE_SOURCE_VERSION, type BookingChargeAccount } from "./booking-charges";
 import { componentKey, liveComponentGross, type PostedRevenueLeg } from "./components";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
@@ -83,6 +84,40 @@ export async function readBookingLiveComponents(
 /** The booking's live charge: the sum C2 caps collection by, for the receipts, the engine and the census alike. */
 export async function readBookingLiveChargeCents(db: Pick<Prisma.TransactionClient, "memberMoneyLine">, bookingId: string): Promise<number> {
   return (await readBookingLiveComponents(db, bookingId)).reduce((sum, component) => sum + component.liveGrossCents, 0);
+}
+
+/**
+ * The most the booking's charge stood at, from `since` on (#4521, Ledger M9's history alone): what account credit spent
+ * that day could have paid for. Today's charge is no cap for an old spend, because a later cancellation or cut took it
+ * down. $200.00 charged, $120.00 of credit spent, then cancelled keeping $100.00: $200.00.
+ */
+async function readPeakChargeCents(db: Pick<Prisma.TransactionClient, "memberMoneyLine">, bookingId: string, since: Date): Promise<number> {
+  const legs = await db.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]),
+    select: { side: true, amountCents: true, grossCents: true, journal: { select: { event: { select: { effectiveAt: true } } } } } });
+  // One moment's legs together: an edit's take-off and put-back are one change, and neither half of it is a charge.
+  const moved = new Map<number, number>();
+  for (const leg of legs) {
+    const at = Math.max(leg.journal.event.effectiveAt.getTime(), since.getTime());
+    moved.set(at, (moved.get(at) ?? 0) + (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents));
+  }
+  let charge = 0;
+  let peak = 0;
+  for (const at of [...moved.keys()].sort((left, right) => left - right)) {
+    charge += moved.get(at)!;
+    peak = Math.max(peak, charge);
+  }
+  return peak;
+}
+
+/**
+ * What an old spend may collect to: the most the charge stood at from then on, and what came back from the booking since.
+ * A booking cut before the old ledger kept its lines is charged its later price from the first day. $200.00 of credit
+ * spent, then $100.00 given back for a guest taken off: $200.00, on a charge of $100.00. A give-back that then does not
+ * post leaves the booking out with the spend.
+ */
+export async function readHistoryCapCents(db: Pick<Prisma.TransactionClient, "memberMoneyLine" | "memberCredit">, bookingId: string, { asOf, since }: { asOf: Date; since: Date }): Promise<number> {
+  const cameBack = await db.memberCredit.findMany({ where: { ...bookingAppliedCreditWhere(bookingId), amountCents: { gt: 0 }, createdAt: { gte: asOf } }, select: { amountCents: true } });
+  return (await readPeakChargeCents(db, bookingId, since)) + cameBack.reduce((sum, row) => sum + row.amountCents, 0);
 }
 
 /**

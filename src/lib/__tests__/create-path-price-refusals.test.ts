@@ -12,7 +12,7 @@
  *
  * This file covers the shared helpers themselves, the booking-create writer,
  * and the shared approval guest writer. The other three live with their own
- * harnesses: the add-guest route in `partial-stay-edit-pricing.test.ts` (real
+ * harnesses: Edit Booking adding a guest in `partial-stay-edit-pricing.test.ts` (real
  * pricing engine, real route), the booking-request capacity hold in
  * `booking-request-quotes.test.ts`, and the waitlist offer reprice in
  * `waitlist.test.ts`.

@@ -177,8 +177,8 @@ export async function findUnpaidMemberGuests(
   //
   // This refusal was the most disclosive of the three D-8 collapses: the create
   // route returned the member's NAME, their subscription STATUS, their Xero
-  // invoice NUMBER and a link to their invoice, and the guest-add route returned
-  // their name in the message text. Against a member of the booker's own family
+  // invoice NUMBER and a link to their invoice, and a guest-add route (since
+  // removed, #5959) returned their name in the message text. Against a member of the booker's own family
   // that is the helpful thing to do — someone in the household can act on it —
   // and family-scope adds keep it verbatim. Against a member the caller may never
   // have met it is a financial-status oracle that any logged-in member could
@@ -186,8 +186,8 @@ export async function findUnpaidMemberGuests(
   //
   // Refusing here rather than at each route is deliberate, and follows the same
   // rule as the person-night guard: the marker rides the guest, so the collapse
-  // reaches every caller of this helper (the create route, the guest-add route,
-  // and anything added later) instead of the two that remembered.
+  // reaches every caller of this helper (the create route, the edit
+  // doors, and anything added later) instead of the ones that remembered.
   const refusedCrossFamilyMemberIds = params.guests
     .filter(
       (guest) =>

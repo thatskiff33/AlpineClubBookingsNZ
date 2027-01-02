@@ -202,7 +202,7 @@ stage: each changes what a person or a job may do.
 | `lib/cron-additional-payment-reminders.ts` — `sendAdditionalPaymentReminders` | a reminder for an additional ask is sent | M15 · G9 |
 | `lib/group-cancel.ts` — `planGroupCancelChildRefund` | a `PAID` child with a captured payment is refunded on organiser cancel | M15 · G11 |
 | `lib/organiser-child-refund.ts` — `planOrganiserCancelChildRefunds` | a `PAID` card child with a captured payment is refunded | M15 · G11 |
-| `app/api/bookings/[id]/guests/route.ts` — `hasSucceededPayment`, `hasIssuedXeroInvoice` | already cash-gated: status and a captured payment or an issued invoice | no move |
+| `app/api/bookings/[id]/guests/route.ts` (removed in #5959) — `hasSucceededPayment`, `hasIssuedXeroInvoice` | already cash-gated: status and a captured payment or an issued invoice | no move |
 | `lib/booking-batch-modification-service.ts` — `feeOnPrimaryInvoice` | already gated on an issued invoice | no move |
 | `lib/booking-guest-acceptance-reprice.ts` — `hasIssuedXeroInvoice` | already gated on an issued invoice | no move |
 | `lib/booking-modify-settlement-options.ts` — `editReductionDisputeHold`, `hasSettledPayment` | already cash-gated: status and a captured payment | no move |
@@ -341,7 +341,7 @@ these treats it as money. 43 rows.
 | `app/api/admin/deletion-requests/[id]/route.ts` — `CANCELLABLE_DELETION_BOOKING_STATUSES` | bookings cancelled on anonymisation |
 | `app/api/booking-calendar/[id]/route.ts` — `SERVABLE_BOOKING_STATUS` | calendar file served for a live booking |
 | `app/api/bookings/[id]/arrival-time/route.ts` — `PUT`, `DELETE` | editable until cancelled or completed |
-| `app/api/bookings/[id]/guests/route.ts` — hold adjustment (`PENDING`, `PAYMENT_PENDING`) | hold recalculated when a guest is added before payment |
+| `app/api/bookings/[id]/guests/route.ts` (removed in #5959) — hold adjustment (`PENDING`, `PAYMENT_PENDING`) | hold recalculated when a guest is added before payment |
 | `app/api/bookings/[id]/waitlist-confirm/route.ts` — `requiresPayment` | an accepted offer with a price goes to the pay step |
 | `app/api/bookings/route.ts` — credit application gate | credit applied only to a booking created `PAYMENT_PENDING` |
 | `app/api/payments/create-payment-intent/route.ts` — `draftTransition` | draft advanced to `PAYMENT_PENDING` |

@@ -654,6 +654,9 @@ model Member {
   detailsConfirmedByMemberId          String?
   onboardingConfirmedAt               DateTime?
   joinedDate                          DateTime? @db.Date // Membership start date, sourced from Xero first invoice
+  // The club day a returning member last came back: an approval's day, or the later
+  // Joined Date of two merged records. joinedDate keeps their first (INV-MONEY-051).
+  rejoinedOn                          DateTime? @db.Date
   // Historical life-membership date retained for existing records. Seasonal
   // membership type changes are managed through SeasonalMembershipAssignment.
   lifeMemberDate                      DateTime? @db.Date

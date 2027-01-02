@@ -873,7 +873,7 @@ function answerRefundsAsStripeWould() {
       expect(await readers()).toMatchObject({ refundedCents: 10_000, rowsCents: 10_000 });
 
       // On Stuck States it offers nothing to pick, though a $50 bank refund sits beside it, and a person answers it.
-      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-scan");
+      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-for-a-person");
       expect((await listBankRefundVoidsForAPerson(prisma)).filter((item) => item.linkId === link.id)).toEqual([expect.objectContaining({ reason: "card-refund", pickableLines: [] })]);
       const { markUnmatchedBankRefundVoidAnswered } = await import("@/lib/bank-refund-void-follow-up");
       await withVoidWrites(() => markUnmatchedBankRefundVoidAnswered({ linkId: link.id, note: "Raised the card refund's note again in Xero by hand.", actingMemberId: OFFICER_ID }));

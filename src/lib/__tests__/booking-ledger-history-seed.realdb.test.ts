@@ -24,6 +24,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { releaseMemberJournalsForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
 import { buildGroupLedgerHistories, GROUP_HISTORIES } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { buildBookingLedgerHistories, cleanHistories, HISTORIES, historyNames, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -44,6 +45,8 @@ const PREFIX = "seed-3583-";
     // #3854: group-settled children, settled, cancelled and refunded before their poster.
     const groups = await buildGroupLedgerHistories(prisma, historyNames(PREFIX), PREFIX);
     expect(Object.keys(groups)).toEqual([...GROUP_HISTORIES]);
+    // #4521: the account credit one of them spent was granted before the journal too, so the trial has a whole credit history to post.
+    await releaseMemberJournalsForTeardown(prisma, [historyNames(PREFIX).memberId]);
     await prisma.$disconnect();
   }, 300_000);
 });

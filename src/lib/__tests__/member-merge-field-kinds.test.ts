@@ -263,7 +263,7 @@ describe("#2860 every merged field is classified, and only merged fields are", (
     ).toEqual([]);
   });
 
-  it("classifies the two instants and the three calendar days as such", () => {
+  it("classifies the two instants and the four calendar days as such", () => {
     // The classification is proved from the schema and the write paths in
     // `member-merge-field-kinds.ts`; this pins the conclusions so a later edit
     // cannot flip one silently. `lifeMemberDate` is a calendar day: every writer
@@ -274,6 +274,7 @@ describe("#2860 every merged field is classified, and only merged fields are", (
     expect(mergeFieldValueKind("dateOfBirth")).toBe("calendarDay");
     expect(mergeFieldValueKind("lifeMemberDate")).toBe("calendarDay");
     expect(mergeFieldValueKind("joinedDate")).toBe("calendarDay");
+    expect(mergeFieldValueKind("rejoinedOn")).toBe("calendarDay");
     expect(mergeFieldValueKind("occupation")).toBe("plain");
   });
 

@@ -246,7 +246,7 @@ export type OpenManualRefundTaskPayload = {
    * the money gone to the member? - and completes only on one of its two
    * answers. Null on every other task.
    */
-  bankRefundVoidFollowUp: { voidedCreditNoteNumber: string | null; voidedAt: string; retiredNotFoundInXero: boolean } | null;
+  bankRefundVoidFollowUp: { voidedCreditNoteNumber: string | null; voidedAt: string; retiredNotFoundInXero: boolean; /** #4391: a refund request's own note, whose fresh one keeps its date. */ ofRefundRequest: boolean } | null;
   /**
    * #3643 (`INV-PAY-108`, ORCHESTRATOR DECISION 3): on a part-payment review, when the inbound
    * Xero sync learned the invoice was reported PAID and the invoice's cash then.
@@ -335,7 +335,7 @@ export function toOpenManualRefundTaskPayload(
     cardShortfallHandBack: cancelCardShortfallPart(task) === "bank",
     cardShortfallCheck: cancelCardShortfallPart(task) === "check",
     bankRefundVoidFollowUp: followUp
-      ? { voidedCreditNoteNumber: followUp.voidedCreditNoteNumber, voidedAt: followUp.voidedAt, retiredNotFoundInXero: followUp.retiredNotFoundInXero }
+      ? { voidedCreditNoteNumber: followUp.voidedCreditNoteNumber, voidedAt: followUp.voidedAt, retiredNotFoundInXero: followUp.retiredNotFoundInXero, ofRefundRequest: followUp.refundRequestId !== null }
       : null,
     partPaymentReviewXeroPaid:
       isPartPaymentReviewTask(task) &&

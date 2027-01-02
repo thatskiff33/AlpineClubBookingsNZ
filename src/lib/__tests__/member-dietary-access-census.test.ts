@@ -257,7 +257,7 @@ const BOOKING_WRITES_IMPORTERS: Readonly<Record<string, CensusEntry>> = {
   "src/lib/privacy-retention-jobs.ts": { reason: "#4916 bounded after-stay clear; no grant or value read", allow: [], side: "write" },
   "src/lib/privacy-retention.ts": { reason: "#4916 count only; no guest or value read", allow: [], side: "write" },
   "src/app/api/bookings/route.ts": { reason: "W1/W2/W4 seeding read", ...WRITE_SIDE },
-  "src/app/api/bookings/[id]/guests/route.ts": { reason: "W10 add guest", ...WRITE_SIDE },
+  // W10 was the guest-add route, removed in #5959; Edit Booking is W12.
   "src/lib/admin-booking-copy.ts": { reason: "W19 copy re-seeds", ...WRITE_SIDE },
   "src/lib/booking-batch-modification-service.ts": {
     reason: "seeding read with the pre-transaction work (W11/W12/W15)",
@@ -887,7 +887,7 @@ const BOOKING_GUEST_CREATE_SITES: Readonly<Record<string, string>> = {
   "src/lib/booking-request.ts": "W7 approval without a hold, W13 held-party rebuild",
   "src/lib/school-booking-request.ts": "W8 school approval, W9 member whole-lodge",
   "src/lib/school-pending-adult-resolution.ts": "#3413 accepted pending adult becomes a named non-member",
-  "src/app/api/bookings/[id]/guests/route.ts": "W10 add a guest",
+  // W10 was the guest-add route, removed in #5959; Edit Booking is W12.
   "src/lib/booking-modify-plan.ts": "W11 in-progress add, W12 modification add",
   "src/lib/booking-import/write.ts": "W20 imported paid booking (#5005)",
 };

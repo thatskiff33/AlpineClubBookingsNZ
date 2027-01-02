@@ -447,7 +447,7 @@ and the resolved contact's address, else the request's.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed
 lists inside the prompt window surface on the stuck-state dashboard. Standard
-edit paths (batch modify, date change, guest add, single-guest removal, and the
+edit paths (batch modify, date change, single-guest removal, and the
 modify-quote preview) refuse such bookings; the change is made by re-pricing or
 a revised quote from the booking request. The one exception (#1099) is
 identity-only edits: guest name fixes never run the pricing engine (stored
@@ -657,21 +657,20 @@ a missing note hide from the missing-note detector.
 Internet Banking payments (#4162): Xero is followed both ways, never below
 their own transaction detail plus the corrections their links count, capped
 at the stored total (#5289). Below, it keeps the floor, logs and alerts (not
-while its note's create can run); only the nightly follow-up moves the
+while its note's create or nightly undo can run); only the nightly follow-up moves the
 detail, line and total together (`INV-ADDPAY-042`).
 
 - **A refund request's paid-back cash is not Xero's to drop** (#4215,
   `INV-PAY-118`). Its own note is outside the notes the repair sums, so the
   recount adds what each request's completed hand-back recorded
-  (`COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE`), never its note (queued,
-  voided or never raised) nor the canonical note, so the floor never alerts
-  on it and a total dropped before #4215 is raised back. It reads them after
+  (`COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE`), never its note
+  nor the canonical note, and not one a void undid (`INV-ADDPAY-042`), so the floor never alerts
+  on it and a total dropped before #4215 is raised back. Read after
   the payment row, so a completion in between loses the claim and the repair
   re-runs. The booking repair tool nets the same figure from the cash a cancellation's
   note answers (`readPaidBackRefundRequests`, #4231), and offers, for an officer to
   confirm, a request's own note its completion could not queue (no invoice
-  yet): only with no note row of its own (a voided one stays the officer's,
-  `INV-ADDPAY-041`) and no cancellation note at all, else a person checks
+  yet): only with no note row of its own (a voided one, `INV-ADDPAY-042`) and no cancellation note at all, else a person checks
   Xero.
   Pinned by `xero-credit-note-repairs`, `xero-booking-repair` and
   `xero-bt-repair-request-cash`.
@@ -1368,10 +1367,9 @@ _Legacy: settles tasks raised before #4317._
   active mirror (#4161); a later event still recounts the payment (#4291).
 - **Account-credit notes** too (#4347), `active` kept.
 - **A refund request's own note** (`INV-PAY-118`, #4195) too: its voided
-  mirror goes inactive and never covers the request. Only an officer
-  re-raises one (#4214), never a retry; the Xero key and any unqueued row
-  name the voided notes. Its void moves no refunded
-  total; the booking repair still counts the request.
+  mirror goes inactive and never covers the request. Only a person's answer
+  re-raises one (`INV-ADDPAY-042`), never a retry, bar that fresh note's own; its key
+  and row name the voided notes. The inbound void moves no refunded total.
 - **The reissue's key** (`refundNoteKeyAfterVoidParts`, row and Xero alike).
   After a void it appends `after-void:<sorted ids>`: every
   refund note, live or voided, recorded at the key's watermark (v2) or amount
@@ -1429,8 +1427,9 @@ _Legacy: settles tasks raised before #4317._
 
 - **A voided bank-transfer refund note is undone, then asked once** (#4162,
   owner decision 17 Oct 2026). Each night after #4161's heal,
-  `bank-refund-void-follow-up.ts` handles voided `REFUND_CREDIT_NOTE` links on
-  `INTERNET_BANKING` payments (`bank-refund-void-scan.ts`).
+  `bank-refund-void-follow-up.ts` handles voided refund notes on
+  `INTERNET_BANKING` payments (`bank-refund-void-scan.ts`), a refund request's
+  own too (#4391), with no heal to wait for.
 - **A spare moves nothing.** Live notes plus notes resolved by hand
   (`INV-INT-025`, #4265) covering every bank hand-back leave a link marker.
 - **One transaction**, `lock(1)` then Payment row: re-classify, defer while
@@ -1450,10 +1449,12 @@ _Legacy: settles tasks raised before #4317._
   checked live and tracked, never one another record tracks or an unfinished
   or hand-resolved create names (#4321, `INV-INT-028`). Undo retirement instead
   completes it with its original note and frees the key (`INV-PAY-189`).
-- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`: no follow-up,
-  pick or answer writes. Explicit Undo retirement remains available.
-- Pinned by `bank-refund-void-follow-up` (unit and realdb),
-  `bank-refund-void-answer` and `advisory-lock-guard`.
+- **A request's note** (#4391) stands for that request alone; one refund is asked about once. Its fresh note
+  keeps the voided note's date; a locked period fails, never re-dated.
+- **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, for the
+  payment's own notes, never a request's (`mayWriteBankRefundVoid`). Undo retirement stays available.
+- Pinned by `bank-refund-void-follow-up`, `bank-refund-void-scan`, `bank-refund-void-answer`,
+  `refund-request-void-follow-up` and `advisory-lock-guard`.
 
 ### INV-ADDPAY-043
 

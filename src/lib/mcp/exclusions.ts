@@ -142,7 +142,6 @@ const PERMANENT_ROUTES: ReadonlyArray<{
     routes: [
       "PUT /api/bookings/[id]/modify",
       "PUT /api/bookings/[id]/modify-dates",
-      "POST /api/bookings/[id]/guests",
       "DELETE /api/bookings/[id]/guests/[guestId]",
       "POST /api/bookings/[id]/confirm-draft",
       "POST /api/bookings/[id]/send-guest-payment-link",

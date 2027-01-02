@@ -44,9 +44,6 @@ const REVIEWED_WRITERS = [
   "src/app/api/admin/bookings/[id]/return-to-waitlist/route.ts|booking|opaquePayload||1",
   "src/app/api/admin/bookings/[id]/review/route.ts|booking|opaquePayload||2",
   "src/app/api/admin/deletion-requests/[id]/route.ts|bookingGuest|opaquePayload||1",
-  "src/app/api/bookings/[id]/guests/route.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
-  "src/app/api/bookings/[id]/guests/route.ts|bookingGuest|create|priceCents|1",
-  "src/app/api/bookings/[id]/guests/route.ts|bookingGuestNight|create||1",
   // ALP-1269: the waitlist writers below spread `CLEARED_WAITLIST_OFFER`, which names no money column.
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts|booking|opaquePayload||2",
   "src/app/api/lodge/guests/[date]/arrive/route.ts|bookingGuest|opaquePayload||1",

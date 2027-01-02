@@ -30,7 +30,7 @@
  *    so (`isPrimaryInvoiceGapPayload`, `readQueuedGapInvoiceCovering`, ALP-1257).
  *
  * A leaf module (logger and the transient race refusal) so the edit
- * doors, the guests route, the other price writers that claim (the review
+ * doors, the other price writers that claim (the review
  * re-base, the school pending-adult naming) and the gap check share one
  * marker and one write ({@link writeEditOnPayment}) without pulling each
  * other's graphs in (`INV-SSOT-001`).

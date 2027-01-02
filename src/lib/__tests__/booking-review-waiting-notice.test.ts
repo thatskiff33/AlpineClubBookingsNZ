@@ -12,7 +12,7 @@ import { reviewWaitingCauseOf, reviewWaitingCopy } from "@/lib/email-message-rev
 const [notice] = REVIEW_WAITING_NOTICE_DELIVERERS;
 const owed = (booking: object) =>
   notice!.stillOwed({ deletedAt: null, adminReviewStatus: "PENDING", ...booking } as never, {} as never);
-const WAITING: readonly BookingStatus[] = ["DRAFT", "PENDING", "AWAITING_REVIEW"];
+const WAITING: readonly BookingStatus[] = ["DRAFT", "PENDING", "PAYMENT_PENDING", "AWAITING_REVIEW"];
 
 describe("the officers' email about a waiting booking", () => {
   it.each(Object.values(BookingStatus))("is still owed for a %s booking only if it is not confirmed yet", async (status) => {
@@ -28,6 +28,19 @@ describe("the officers' email about a waiting booking", () => {
   it.each(["hold-stopped", "member-sent", "group-join", "group-join-link"] as const)("says a parked booking keeps its beds, however it came to wait (%s)", (cause) => {
     expect(reviewWaitingCopy(cause, "AWAITING_REVIEW").waitingBedsNote).toBe("It keeps its beds while it waits.");
     expect(reviewWaitingCopy(cause, "PENDING").waitingBedsNote).toMatch(/usually keeps no beds/);
+  });
+
+  it("tells an officer what each choice does for a booking there is no room for (ALP-1442)", () => {
+    const { waitingNote, waitingBedsNote } = reviewWaitingCopy("free-no-room", "PAYMENT_PENDING");
+    expect(waitingNote).not.toMatch(/on hold|child/);
+    expect(waitingBedsNote).toMatch(/Decline it to cancel it.*free a bed and approve it, then open the booking and save a change/);
+  });
+
+  it("tells an officer that declining a group's organiser reaches the joiners too (ALP-1442)", () => {
+    expect(reviewWaitingCauseOf({ cause: "free-hosts-group" })).toBe("free-hosts-group");
+    const { waitingNote, waitingBedsNote } = reviewWaitingCopy("free-hosts-group", "PAYMENT_PENDING");
+    expect(waitingNote).not.toMatch(/on hold|child|invoice/);
+    expect(waitingBedsNote).toMatch(/closes its group, and cancels any joiner's booking.*free a bed and approve it\. If that does not confirm it, open the booking and save a change/);
   });
 
   it("quotes how long a draft is kept", () => {

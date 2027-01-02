@@ -100,6 +100,8 @@ const CENSUS_SELECT = {
       // #5355: a declined hand-back's close-out keeps its whole amount (an approved appeal's has none, #5740).
       dismissalOutcome: true,
       neverArrivedReceiptCents: true,
+      // #4391: names the refund request a voided note's re-confirmation is for.
+      reviewContext: true,
       // #4848: a NULL kind is a late capture only with a frozen sentence (`isLateCaptureHandBackTask`).
       reason: true,
     },

@@ -131,7 +131,7 @@ export function isAdditionalOwedBookingStatus(
  * `PAYMENT_PENDING`. That is not a disagreement about whether the money is
  * collectable — it plainly is, and a PAYMENT_PENDING booking can genuinely carry
  * a delta (adding a guest to a booking with an issued Xero invoice raises one,
- * src/app/api/bookings/[id]/guests/route.ts). The admin queues exclude it purely
+ * `createModificationAdditionalPaymentIntent`). The admin queues exclude it purely
  * so their counts can be summed with the unpaid-finished-stays queue, which
  * already counts every PAYMENT_PENDING booking, without counting one booking
  * twice (see src/lib/unpaid-finished-stays.ts). Hiding the member's own pay

@@ -2189,18 +2189,15 @@ the shared `CENSUS_TIMEOUT_MS` (90,000ms) instead; the loops keep 30,000ms.
   carry `CENSUS_TIMEOUT_MS` since #5439. The permission-grid loop reads no files
   and keeps its inline 30,000ms.
 
-Four more carry a budget on one case each since #5407, after lanes on
+Three more carry a budget on one case each since #5407, after lanes on
 that host saw them time out at 5,000ms in batches and pass alone. Measured
 23 November 2026 alone on the same host while other lanes ran, each slow case
 took the time below and every other case in its file under 700ms. The first
-three are route suites whose first case to call the route pays for loading its
+two are route suites whose first case to call the route pays for loading its
 module graph (no module reset, so later cases do not) and carry an inline
-30,000ms; the fourth walks `src/` and carries the shared `CENSUS_TIMEOUT_MS`
+30,000ms; the third walks `src/` and carries the shared `CENSUS_TIMEOUT_MS`
 since #5439.
 
-- [`src/lib/__tests__/guests-add-notify-choice.test.ts`](../src/lib/__tests__/guests-add-notify-choice.test.ts)
-  — "emails the member and records no notify field on a member self-add
-  without the flag", 3,556ms alone.
 - [`src/lib/__tests__/phase8b-booking-mods.test.ts`](../src/lib/__tests__/phase8b-booking-mods.test.ts)
   — "returns 401 for unauthenticated requests", 2,721ms alone; the route's
   import in `beforeEach` took 0ms, so the cost is the handler's first call.
@@ -2473,7 +2470,7 @@ shard, passes. The Xero sync-now suite failed that way for a reviewer
 (#5331). So every `*.realdb.test.ts` file gets one test limit and one hook
 limit, `REALDB_TEST_TIMEOUT_MS` (30 s) and `REALDB_HOOK_TIMEOUT_MS` (60 s), from
 `src/lib/__tests__/support/realdb-timeouts.ts`. Removing the remaining per-suite
-copies of `60_000` is open work in #5351 part E; #5349 is closed.
+copies of `60_000` is open work, tracked as ALP-1507; #5349 is closed.
 
 - **Where it is applied.** `vitest.setup.ts` calls `applyRealdbTimeouts` for
   every file, whatever the race env. It does nothing for a file that is not a
@@ -2495,9 +2492,10 @@ copies of `60_000` is open work in #5351 part E; #5349 is closed.
   the tests and hooks that rely on it, rounded up to the next 10 s: 20 s for
   each. The higher floors are judgement calls: 30 s is about five times the
   6.0 s cold test; hooks seed whole databases and one took over 10 s in CI.
-  A hung test now costs 30 s instead of 5 s. A shard's roughly 14 minutes of
-  slack pays for about 28 consecutive hung tests or 14 hung hooks before job
-  cancellation can cut off the report. The measurements are in
+  A hung test now costs 30 s instead of 5 s. At the slowest shard seen (17.2
+  minutes against a 25-minute limit, Jan 2027), about 7.8 minutes of slack pays
+  for about 15 consecutive hung tests or 7 hung hooks before job cancellation
+  can cut off the report. The measurements are in
   [`REALDB_COLD_TIMINGS.md`](REALDB_COLD_TIMINGS.md).
   `src/lib/__tests__/realdb-timeouts.test.ts` pins the values against that
   document's recorded maxima and checks that the setup file applies them.

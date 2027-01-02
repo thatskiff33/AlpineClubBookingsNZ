@@ -17,7 +17,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * #3245 (epic #2797): "IS THIS BOOKING STILL EDITABLE AT ALL?" IS ONE QUESTION
  * WITH ONE ANSWER, AT EVERY EDIT DOOR.
  *
- * There are four doors into a booking edit. Until this issue, three of them
+ * There were four doors into a booking edit. Until this issue, three of them
  * answered this with the same hardcoded `["PENDING", "PAYMENT_PENDING",
  * "CONFIRMED", "PAID"]` and the same copied refusal sentence, and the fourth
  * derived it from `booking-edit-policy.ts`:
@@ -25,7 +25,8 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *  - the batch edit      `PUT  /api/bookings/[id]/modify`      — derived
  *  - the date change     `PUT  /api/bookings/[id]/modify-dates` — was a copy
  *  - the guest removal   `DELETE /api/bookings/[id]/guests/[guestId]` — was a copy
- *  - the guest add       `POST /api/bookings/[id]/guests`       — was a copy
+ *  - the guest add       `POST /api/bookings/[id]/guests`       — was a copy;
+ *    the route was removed in #5959, and the batch edit adds guests
  *
  * The four lists AGREED, so nothing was broken on the day this was filed. That
  * is the whole reason it was worth filing: three copies of an answer are three
@@ -404,12 +405,6 @@ const EDIT_GATES = [
     actedOn:
       /if \(editRefusal\) throw new BookingGuestRemovalError\(\s*editRefusal,\s*400,?\s*\)/,
   },
-  {
-    name: "guest add (POST /api/bookings/[id]/guests)",
-    gate: "src/app/api/bookings/[id]/guests/route.ts",
-    derivation: /activeLifecycleEditRefusal\(\s*booking\.status,\s*actorRole,?\s*\)/,
-    actedOn: /if \(editRefusal\) throw new ApiError\(\s*editRefusal,\s*400,?\s*\)/,
-  },
 ] as const;
 
 const STATUS_TOKEN = `(?:"|'|\`|\\bBookingStatus\\.)(${ALL_STATUSES.join("|")})\\b`;
@@ -426,7 +421,7 @@ const distinctStatuses = (fragment: string, source: string): Set<string> =>
  * naming two or more statuses, and a parenthesised chain of two or more
  * `status === "X"` comparisons. The second was added after review pointed out
  * that the copy most likely to be written fresh is the chain, and that one is
- * live in the population today (the guest-add route's hold window) — so the
+ * live in the population today (the arrival-time route's negative pair) — so the
  * shape demonstrably goes unseen unless it is matched.
  */
 const statusSetExpressions = (source: string): string[] => [
@@ -457,15 +452,6 @@ const PERMITTED_STATUS_SETS: Record<string, { reason: string; expressions: strin
     expressions: [
       '(booking.status === "CANCELLED" || booking.status === "COMPLETED")',
       '(booking.status === "CANCELLED" || booking.status === "COMPLETED")',
-    ],
-  },
-  "src/app/api/bookings/[id]/guests/route.ts": {
-    reason:
-      "the HOLD WINDOW, not eligibility: whether an unpaid booking is still " +
-      "inside its hold and may be released to PAYMENT_PENDING. It runs long " +
-      "after the eligibility gate has admitted the booking.",
-    expressions: [
-      '(booking.status === "PENDING" || booking.status === "PAYMENT_PENDING")',
     ],
   },
   "src/lib/booking-modify-validation.ts": {

@@ -91,7 +91,7 @@ describe("adult-member hosting participant retry responses (#2597)", () => {
       "src/app/api/bookings/[id]/confirm-payment/route.ts",
       "src/app/api/bookings/[id]/guests/[guestId]/consent/route.ts",
       "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
+      // #5959 removed the guest-add route; Edit Booking (`modify`) adds guests.
       "src/app/api/bookings/[id]/modify-dates/route.ts",
       "src/app/api/bookings/[id]/modify/route.ts",
       "src/app/api/bookings/[id]/waitlist-confirm/route.ts",

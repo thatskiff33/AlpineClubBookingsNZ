@@ -73,7 +73,7 @@ import {
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
+import { leftFreeBy, settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { lockRosterDates } from "@/lib/roster-lock";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -82,7 +82,9 @@ import {
   PaidUpAdultMemberRequiredError,
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
-import { acquireLodgeCapacityLock } from "@/lib/capacity";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
+import { bookingHasCapacityOverride } from "@/lib/booking-status";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { formatDateOnly } from "@/lib/date-only";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
@@ -785,6 +787,11 @@ export async function removeBookingGuestInTransaction({
     })
   );
 
+  // An officer's approval of an overbooking ends once those left fit, as it does in Edit
+  // Booking (ALP-1442, `INV-LOCKOUT-042`). Still over, it stands: a removal asks for no more beds.
+  const partyFits = bookingHasCapacityOverride(booking) &&
+    (await checkCapacityForGuestRanges(bookingLodgeId, booking.checkIn, booking.checkOut, remainingGuests, bookingId, tx)).available;
+  const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(partyFits ? "fits" : "over-but-no-more-beds", actorMemberId);
   const updatedBooking = await tx.booking.update({
     where: { id: bookingId },
     data: {
@@ -795,6 +802,7 @@ export async function removeBookingGuestInTransaction({
       hasNonMembers: lifecycle.hasNonMembers,
       nonMemberHoldUntil: lifecycle.newNonMemberHoldUntil,
       status: lifecycle.newStatus,
+      capacityOverriddenAt, capacityOverriddenByMemberId,
       ...supervisionReviewData(reviewUpdate),
     },
     include: { guests: true, payment: true },
@@ -974,7 +982,7 @@ export async function removeBookingGuestInTransaction({
   });
 
   const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
-    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking,
+    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking, leftFree: leftFreeBy(lifecycle, null),
   });
 
   return {

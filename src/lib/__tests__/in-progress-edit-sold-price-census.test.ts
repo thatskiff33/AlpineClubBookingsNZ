@@ -406,11 +406,6 @@ describe("season rate data census (#2756)", { timeout: CENSUS_TIMEOUT_MS }, () =
  */
 const VALUED_LOCK_CALL_SITES = [
   {
-    file: "src/app/api/bookings/[id]/guests/route.ts",
-    calls: 1,
-    what: "adding a guest: the existing party is locked at its valued nights, so the add costs exactly the added guests",
-  },
-  {
     file: "src/lib/booking-date-modification-service.ts",
     calls: 1,
     what: "a date change: a night kept across the move keeps its valued price, a night given back is credited at it, and only the new range's nights reach the season table",
@@ -446,7 +441,6 @@ const EDITED_LOCKS_CALL = /(?<!function\s)\beditedGuestPricingLocks\s*\(/g;
  * one more (ALP-1269, `INV-CAP-044`).
  */
 const EDITED_TOTAL_SITES = [
-  "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/modify-quote/route.ts",
   "src/lib/booking-date-modification-service.ts",
   "src/lib/booking-edit-guest-ranges.ts",
@@ -470,7 +464,6 @@ const RE_DECIDED_PLAN_RATES = /\binProgressPlanGuestNightRates\b/;
 
 /** Every door whose engine breakdown carries a night-less strand's money. */
 const UNATTACHED_MONEY_SITES = [
-  "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/modify-quote/route.ts",
   "src/lib/booking-date-modification-service.ts",
   "src/lib/booking-guest-removal-service.ts",

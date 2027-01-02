@@ -42,8 +42,8 @@
  * spelling fix (`GUEST_TYPO_FIX`, #1386), which began after #1099 and has
  * always echoed the price; a guest-to-member link (`GUEST_MEMBER_LINK`), refused
  * beside any other change because it applies only to quote-priced whole-lodge
- * bookings; and `GUEST_ADD` and `GUEST_REMOVE`, whose services refused a stay
- * under way.
+ * bookings; and `GUEST_ADD` (its route was removed in #5959) and `GUEST_REMOVE`, whose
+ * services refused a stay under way.
  *
  * WHICH EDITS. Edits created before the cut-off - when this install took the
  * fixes - whose club calendar day falls within the stay before the edit,

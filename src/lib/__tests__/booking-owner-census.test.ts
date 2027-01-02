@@ -663,7 +663,6 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts::bookingOwner(payment.booking).memberId !== session.user.id &&#0",
   "src/app/api/bookings/[id]/confirm-payment/route.ts::bookingOwner(payment.booking).memberId !== session.user.id &&#0",
   "src/app/api/bookings/[id]/exception-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
-  "src/app/api/bookings/[id]/guests/route.ts::bookingOwner(booking).memberId !== session.user.id &&#0",
   "src/app/api/bookings/[id]/modify-quote/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/notes/route.ts::bookingOwner(booking).memberId !== user.id &&#0",
   "src/app/api/bookings/[id]/refund-request/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !hasAdminAccess(memberOnlySessionUser(req, session.user))) {#0",
@@ -698,6 +697,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/lib/waitlist.ts::if (bookingOwner(booking).memberId !== memberId) {#0",
   "src/lib/waitlist.ts::if (options.crossLodgeOnWebsiteOnly && bookingOwner(offerKind).memberId === memberId) {#0",
   "src/lib/xero-applied-credit-spent-outside-app.ts::if (!current?.payment || current.payment.id !== paymentId || bookingOwner(current).memberId !== lockedOwnerId) {#0",
+  "src/lib/xero-inbound/credit-note-repairs.ts::if (bookingOwner(payment.booking).memberId !== rise.memberId || (await restoredCreditAtCancel(tx, payment.bookingId)) !== null) continue;#0",
   "src/lib/xero-period-lock-guard.ts::bookingOwner(booking).memberId !== options?.actorMemberId#0",
 ];
 

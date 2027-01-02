@@ -1,6 +1,7 @@
 /**
- * ALP-1431: why the hold job cancelled a free booking of the member's own that had
- * waited on hold with no beds. The BUMPED event and the officers' alert both read it.
+ * Why a free booking of the member's own that kept no beds was cancelled: by the hold job,
+ * one left on hold (ALP-1431), or as someone left or joined it, one waiting for a payment
+ * it no longer owed (ALP-1442). The BUMPED event and the officers' alert both read it.
  */
 export const FREE_HOLD_LODGE_FULL_REASON =
   "This booking had nothing to pay but was still waiting to be confirmed, and the lodge no longer has room for everyone on it. Nothing was charged.";

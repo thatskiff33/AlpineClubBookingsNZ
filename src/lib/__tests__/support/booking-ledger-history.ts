@@ -19,7 +19,7 @@ import { expect, vi } from "vitest";
 import type { CalendarDate } from "@/lib/club-time";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
-import { releaseBookingJournalForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
+import { releaseBookingJournalForTeardown, releaseMemberJournalsForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
 
 const D1 = new Date("2027-08-01T00:00:00.000Z");
@@ -359,8 +359,11 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
   const ibCredit = id("ib-credit");
   await createBooking(prisma, names, ibCredit, { payment: { amountCents: 15_000, source: "INTERNET_BANKING", xeroInvoiceId: `${ibCredit}-invoice` } });
   await prisma.payment.update({ where: { id: `${ibCredit}-payment` }, data: { creditAppliedCents: 5_000 } });
-  await prisma.memberCredit.create({ data: { memberId: names.memberId, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: `${prefix} opening balance` } });
   const credit = await import("@/lib/member-credit");
+  // #4521: granted as officers grant it, one asking and another approving, so the member-money trial can prove who gave it.
+  const request = await prisma.adminCreditAdjustmentRequest.create({ data: { memberId: names.memberId, amountCents: 5_000, description: `${prefix} goodwill`, grantAccount: "GOODWILL", idempotencyKey: `${prefix}grant`, requestedById: names.memberId } });
+  const { credit: granted } = await credit.reviewAdminAdjustmentRequest(names.memberId, request.id, "APPROVE", names.officerId);
+  await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: granted!.id } });
   await prisma.$transaction((tx) => credit.applyCreditToBooking(names.memberId, 5_000, ibCredit, tx, CLUB_FORMAT_TEST));
   tick();
   const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
@@ -524,6 +527,8 @@ export async function cleanHistories(prisma: PrismaClient, prefix: string): Prom
   const tasks = await prisma.manualRefundTask.findMany({ where, select: { id: true } });
   const taskIds = tasks.map((task) => task.id);
   await releaseBookingJournalForTeardown(prisma, ids);
+  // #4521: a grant names its member and no booking, and the next run's member has the same id.
+  await releaseMemberJournalsForTeardown(prisma, [names.memberId, names.officerId]);
   await prisma.bookingLedgerLine.deleteMany({ where: { ...where, reversesLineId: { not: null } } });
   await prisma.bookingLedgerLine.deleteMany({ where });
   await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [...ids, ...paymentIds, ...settlementIds, ...taskIds] } } });
@@ -531,6 +536,7 @@ export async function cleanHistories(prisma: PrismaClient, prefix: string): Prom
   await prisma.groupBooking.deleteMany({ where: { id: { startsWith: prefix } } });
   await prisma.bedAllocation.deleteMany({ where });
   await prisma.memberCredit.deleteMany({ where: { memberId: { in: [names.memberId, names.officerId] } } });
+  await prisma.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: [names.memberId, names.officerId] } } });
   await prisma.manualRefundTask.deleteMany({ where });
   await prisma.refundRequest.deleteMany({ where });
   // #5535: an open question names no debt, so the row's cascade leaves it behind.

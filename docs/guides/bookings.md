@@ -114,11 +114,6 @@ change then needs **Request Booking Officer approval**, the answer about an adde
 guest travels with the request, and approving it checks the answer again against
 the member's records as they stand then.
 
-A guest added through the API rather than **Edit Booking**
-(`POST /api/bookings/[id]/guests`) is refused instead, with a message naming the
-dependant and pointing at **Edit Booking**, because that route has nowhere to
-take an answer.
-
 ### Add a member guest to somebody's booking (#2309)
 
 There is no separate admin booking page in this app — you read a member's own

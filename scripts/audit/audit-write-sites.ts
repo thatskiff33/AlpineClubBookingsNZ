@@ -286,7 +286,6 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/bookings/[id]/exception-requests/[requestId]/route.ts::PATCH#0": {"category":"booking","sink":"logAudit","action":"booking-policy-exception-request.cancel"},
   "src/app/api/bookings/[id]/exception-requests/route.ts::POST#0": {"category":"booking","sink":"logAudit","action":"booking-policy-exception-request.create"},
   "src/app/api/bookings/[id]/guests/[guestId]/route.ts::DELETE#0": {"category":"booking","sink":"logAudit","action":"booking.modify.guests.remove"},
-  "src/app/api/bookings/[id]/guests/route.ts::POST#0": {"category":"booking","sink":"logAudit","action":"booking.modify.guests.add"},
   "src/app/api/bookings/[id]/refund-request/route.ts::POST#0": {"category":"payment","sink":"logAudit","action":"refund-request.create"},
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts::POST#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) WAITLIST_CONFIRM_OFFER_RELEASE_FAILED_AUDIT_ACTION"},
   "src/app/api/bookings/exception-requests/[id]/route.ts::PATCH#0": {"category":"booking","sink":"logAudit","action":"booking-policy-exception-request.cancel"},

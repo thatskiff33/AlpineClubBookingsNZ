@@ -342,8 +342,8 @@ describe("#4299: an increase invoiced to the group organiser asks the joiner for
     expect(await paymentNoteFromSender({ billedToOrganiserCents: 0 })).toBe("");
   });
 
-  it("the three edit doors pass the transaction's organiser-billed figure to the email", () => {
-    for (const file of ["src/lib/booking-date-modification-service.ts", "src/lib/booking-batch-modification-service.ts", "src/app/api/bookings/[id]/guests/route.ts"]) {
+  it("the two edit doors that email it pass the transaction's organiser-billed figure to the email", () => {
+    for (const file of ["src/lib/booking-date-modification-service.ts", "src/lib/booking-batch-modification-service.ts"]) { // #5959 removed the third
       expect(readFileSync(resolve(__dirname, "../../..", file), "utf8"), file).toContain("billedToOrganiserCents: result.billedToOrganiserCents, // #4299");
     }
   });
