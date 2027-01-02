@@ -374,6 +374,31 @@ interface FakeXero {
     expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((candidate) => candidate.bookingId === bookingOf("a"))).toEqual([]);
   });
 
+  it("MUTATION (the other row): a request row with nothing to pick takes no answer while the payment's own row of the same note still has a refund, and one pick there settles both", async () => {
+    await paidBankTransfer("a");
+    const own = await prisma.manualRefundTask.create({ data: { bookingId: bookingOf("a"), paymentId: paymentOf("a"), kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 20_000, raisedAmountCents: 20_000, reason: P }, select: { id: true } });
+    await complete(own.id, null);
+    await raiseQueued("a", { noteId: `${P}-own` });
+    await inbound(`${P}-own`, 20_000, "VOIDED");
+    const ownLink = await linkOf("a", `${P}-own`, "REFUND_CREDIT_NOTE");
+    const stray = await prisma.xeroObjectLink.create({
+      data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-own`, role: REQUEST_ROLE, active: false, metadata: { amountCents: 20_000, status: "VOIDED", refundRequestId: requestOf("a") } },
+    });
+    const rows = new Map((await followUp.listBankRefundVoidsToAnswerRows()).map((row) => [row.linkId, row]));
+    expect(rows.get(stray.id)).toMatchObject({ mayAct: true, reason: "linked-twice", pickableLines: [] });
+    expect(rows.get(ownLink.id)).toMatchObject({ mayAct: false, reason: "linked-twice", pickableLines: [expect.objectContaining({ amountCents: 20_000 })] });
+
+    await expect(followUp.markUnmatchedBankRefundVoidAnswered({ linkId: stray.id, note: "Checked", actingMemberId: OFFICER_ID })).rejects.toMatchObject({ status: 409, message: followUp.BANK_REFUND_VOID_OTHER_ROW_MESSAGE });
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
+
+    vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
+    await followUp.pickRefundForUnmatchedVoid({ linkId: ownLink.id, lineId: rows.get(ownLink.id)!.pickableLines[0]!.lineId, actingMemberId: OFFICER_ID });
+    expect(await money("a")).toEqual(all(0));
+    expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((row) => row.bookingId === bookingOf("a"))).toEqual([]);
+    // Settled for the inbound recount too, which would otherwise stay quiet about any later shortfall.
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+  });
+
   it("a request whose note was also resolved by hand, or is still being made, or whose refund it does not match, waits or goes to a person", async () => {
     await paidBankTransfer("a");
     await refundedRequest("a", 35_000);
@@ -446,7 +471,7 @@ interface FakeXero {
     const { operationId } = await raiseQueued("a", { refuse });
     const failed = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } });
     expect(failed).toMatchObject({ status: "FAILED", lastErrorCode: "REFUND_NOTE_DATE_LOCKED", lastErrorMessage: expect.stringContaining(`its date, ${NOTE_DATE}, is in a locked period`) });
-    expect(failed.lastErrorMessage).toContain("Raise the credit note by hand in Xero");
+    expect(failed.lastErrorMessage).toContain("Look in Xero first: if the note is not there, raise the credit note by hand in Xero");
     const payload = failed.requestPayload as Prisma.JsonObject;
     expect(payload.afterVoidCreditNoteIds).toEqual([noteOf("a")]);
     // While it may still be retried, another voided note of the request is held back, never asked about beside it.
@@ -519,7 +544,7 @@ interface FakeXero {
 
   it("MUTATION (recount): the undone cash stays out of the inbound recount and the repair tool until the follow-up is completed, then counts once; a total a rolled-back version put back up comes down at the next recount", async () => {
     await paidBankTransfer("a");
-    const other = await refundedRequest("a", 5_000, { requestId: `${P}-request-other`, noteId: `${P}-cn-other` });
+    await refundedRequest("a", 5_000, { requestId: `${P}-request-other`, noteId: `${P}-cn-other` });
     await refundedRequest("a", 35_000);
     await voidInXero("a", 35_000);
     await followUp.runBankRefundVoidFollowUp();
@@ -528,7 +553,6 @@ interface FakeXero {
     /** The payment's other refund note is synced again, which recounts it. */
     const { decideBankTransferRefundedTotal } = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
     const recount = () => prisma.$transaction((tx) => decideBankTransferRefundedTotal(tx, { id: paymentOf("a"), invoiceId: null, creditNoteId: `${P}-cn-other` }, true));
-    expect(other).toBeTruthy();
 
     await recount();
     expect(await money("a")).toEqual(all(5_000));

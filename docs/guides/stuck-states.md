@@ -1206,7 +1206,8 @@ of its rows say what to check before you pick:
   Money to settle answer **Yes, I already recorded it in Xero myself** with that
   note's number. Do not ask for a fresh one, or Xero would hold two.
 - **The app holds the one note both as the payment's own and as a refund
-  request's.** Check the payment in Xero before you pick.
+  request's.** It has a row for each. Check the payment in Xero before you pick.
+  While one row still has a refund to pick, the other takes no answer.
 
 Until the club switches the follow-up on (`XERO_ENABLE_BANK_REFUND_VOID_WRITES`,
 see [`UPGRADING.md`](../UPGRADING.md)) a row for one of the payment's own notes is

@@ -18,6 +18,7 @@ describe("the refund-request void follow-up's real-database proof stays wired in
       "MUTATION (no heal): ",
       "two runs at once: one undo, one follow-up; the lost claim moves nothing",
       "MUTATION (linked twice): ",
+      "MUTATION (the other row): ",
       "MUTATION (fresh note): ",
       "MUTATION (locked period): ",
       "MUTATION (hand-made): ",

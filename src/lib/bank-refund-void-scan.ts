@@ -391,6 +391,14 @@ export function isRequestNote(link: Pick<VoidedLink, "localModel" | "xeroObjectT
   return isRefundNoteLinkOf(link, REFUND_REQUEST_CREDIT_NOTE_ROLE);
 }
 
+/** #4391: the same note's link in the other refund-note role on the same payment, where the app holds it in both (`linked-twice`). */
+export async function otherRoleLinkOf(db: Reader, link: VoidedLink): Promise<VoidedLink | null> {
+  return db.xeroObjectLink.findFirst({
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: REFUND_NOTE_LINK_ROLES.filter((role) => role !== link.role) }, localId: link.localId, xeroObjectId: link.xeroObjectId },
+    select: VOIDED_LINK_SELECT,
+  });
+}
+
 /** #4391: the refund request a request's own note answers: its link's, else its raising row's; null where neither names one. */
 async function requestOfNote(db: Reader, paymentId: string, link: VoidedLink): Promise<string | null> {
   const onLink = readRefundRequestIdFromPayload(link.metadata);
@@ -446,10 +454,7 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   const followUp = await findFollowUpOfNote(db, paymentId, link.xeroObjectId);
   if (followUp) return result({ kind: "handled", by: "follow-up", followUpTaskId: followUp.id }, base);
   // #4391: one note linked under both roles on the payment is one question, whichever link an answer marked.
-  const twin = await db.xeroObjectLink.findFirst({
-    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: REFUND_NOTE_LINK_ROLES.filter((role) => role !== link.role) }, localId: paymentId, xeroObjectId: link.xeroObjectId },
-    select: { metadata: true },
-  });
+  const twin = await otherRoleLinkOf(db, link);
   const marker = readBankRefundVoidMarker(link.metadata) ?? readBankRefundVoidMarker(twin?.metadata);
   if (marker) return result({ kind: "handled", by: marker.outcome, followUpTaskId: null }, base);
   const picks = await readPicksOfNote(db, paymentId, link.xeroObjectId);
@@ -651,7 +656,8 @@ export async function isLineStillCovered(db: Reader, paymentId: string, line: Po
  * #4162 review (security 12): whether the payment holds a voided refund note
  * the follow-up has not handled yet - the inbound floor then logs its
  * divergence at info instead of alerting, because the follow-up resolves it.
- * Either role's (#4391): both are undone by the same job.
+ * Either role's (#4391): both are undone by the same job, and one answer
+ * settles a note linked in both.
  */
 export async function hasVoidAwaitingFollowUp(db: Reader, paymentId: string): Promise<boolean> {
   const links =
@@ -659,8 +665,9 @@ export async function hasVoidAwaitingFollowUp(db: Reader, paymentId: string): Pr
       where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId },
       select: { xeroObjectId: true, metadata: true },
     })) ?? [];
+  const marked = new Set(links.filter((link) => readBankRefundVoidMarker(link.metadata)).map((link) => link.xeroObjectId));
   for (const link of links) {
-    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || readBankRefundVoidMarker(link.metadata)) continue;
+    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || marked.has(link.xeroObjectId)) continue;
     if (!(await findFollowUpOfNote(db, paymentId, link.xeroObjectId))) return true;
   }
   return false;

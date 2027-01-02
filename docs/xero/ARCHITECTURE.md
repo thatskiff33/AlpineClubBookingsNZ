@@ -3364,8 +3364,9 @@ on `manuallyResolvedAt`.
   the request (`INV-PAY-118`), and a row closed as covered by another refund's
   note (`coveredByExistingNote`, #4258) raised none of its own. Such a row
   covers nothing, live or voided, and its amount is never read; its key and id
-  are still reported, so the request's own fence holds. A voided request note
-  is #4391's to handle. A resolved row whose
+  are still reported, so the request's own fence holds. Once Xero voids the
+  request's note, its row reports the id but no key (#4391), so the fresh note
+  a person asks for is not taken for it. A resolved row whose
   amount cannot be read, unless its note is voided or deleted (#4250), makes
   the enqueue refuse loudly (error log, "raise it by hand"). `readRefundCreditNoteGap` is the one reader of the gap
   for the self-heal list and the booking page, which ask the same payments
@@ -4080,7 +4081,9 @@ nothing else:
   note's amount. It is unmatched, with a reason, where one note is linked in both
   roles (`linked-twice`) or an officer resolved the request's note by hand and no
   number was recorded (`resolved-by-hand`). Both may still be picked, and the
-  panel says what to check in Xero first.
+  panel says what to check in Xero first. An answer on one row of a note
+  linked twice would settle both, so it is refused while the other row has a
+  refund to pick.
 - Its follow-up carries its context under its own key,
   `refundRequestVoidFollowUp`, with the request's id.
 

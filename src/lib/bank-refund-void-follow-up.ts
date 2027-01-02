@@ -11,7 +11,7 @@ import {
   type BankRefundVoidMarker,
   type BankRefundVoidMarkerOutcome,
 } from "@/lib/bank-refund-void-marker";
-import { classifyVoidedBankRefundNote, readVoidedBankRefundNoteLinkIds, isCardMoneyVoidReason, type BankRefundVoidClassification, type BankRefundVoidUndo, type ClassifiedVoidedNote } from "@/lib/bank-refund-void-scan";
+import { classifyVoidedBankRefundNote, otherRoleLinkOf, readVoidedBankRefundNoteLinkIds, isCardMoneyVoidReason, type BankRefundVoidClassification, type BankRefundVoidUndo, type ClassifiedVoidedNote } from "@/lib/bank-refund-void-scan";
 import { BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS, listBankRefundVoidsForAPerson, readPickableHandBackLines, resolvePickedUndo, type PickRefusal } from "@/lib/bank-refund-void-for-a-person";
 import { settlementLineReversal } from "@/lib/booking-ledger-settlement-posting";
 import { buildBookingLedgerRows, writeBookingLedgerRows } from "@/lib/booking-ledger-write";
@@ -465,6 +465,10 @@ export function bankRefundVoidFollowUpFailureMessage(result: BankRefundVoidJobRe
     : null;
 }
 
+/** #4391: why one row of a note linked in both roles takes no answer yet. */
+export const BANK_REFUND_VOID_OTHER_ROW_MESSAGE =
+  "This credit note has a second row on this list, and that row still has a refund to pick. An answer here would close both, so pick the refund on the other row. If that row is for information only, it can be picked once the club switches the follow-up on.";
+
 /**
  * #4162: a person's answer to a voided note that has no bank refund to pick -
  * one that recorded card money (a card refund's record, whose note is re-raised
@@ -493,6 +497,11 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
       (isCardMoneyVoidReason(c.reason) || (await readPickableHandBackLines(tx, note, note.bookingId, c.remainingCents)).length === 0);
     if (!nothingToPick || !note.bookingId || c.kind !== "unmatched") {
       throw new BankRefundVoidAnswerRefusal("This refund note no longer takes an answer here: pick the refund it recorded instead. The list has been refreshed.", 409);
+    }
+    // #4391: one answer settles both rows of a note linked in both roles, so it waits for a refund the other may still pick.
+    const other = c.reason === "linked-twice" ? await otherRoleLinkOf(tx, note.link) : null;
+    if (other && (await readPickableHandBackLines(tx, { link: other, paymentId: note.paymentId }, note.bookingId, c.remainingCents)).length > 0) {
+      throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_OTHER_ROW_MESSAGE, 409);
     }
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: "answered",
