@@ -1,0 +1,18 @@
+- **The member-money trial run now covers old subscription bills and joining
+  fees, and still saves nothing (#4521).** After the bookings,
+  `pnpm run member-money:back-post` tries every subscription bill the app made
+  before the ledger recorded bills, a family's bills for one season together,
+  and every joining fee invoiced before then. Example: a $115.00 bill voided
+  and billed again at $92.00, with $50.00 paid and the rest let off, prints as
+  billed $207.00, received $50.00, taken off $157.00, left owing $0.00. What
+  was paid on an old bill is held only in Xero, so a new read-only command,
+  `pnpm run member-money:read-old-invoices --out <file>`, reads those invoices
+  on the live site into a private file, and the trial takes it with
+  `--read-xero <file>`. The read is refused anywhere but the live site, and the
+  trial itself asks Xero nothing. A bill whose invoice was not read is listed as
+  "paid in Xero, amount not held". One with a credit in Xero the app has no
+  record of, an invoice for a different amount, or a payment with no date is
+  listed too, never guessed. A season billed only in Xero, or marked paid by
+  hand with no bill, is counted and left for a later release. `--season <year>`
+  and `--member <id>` try part of it. The command ends with status 2 when any
+  of these is left out. No money moves and nothing changes in Xero.

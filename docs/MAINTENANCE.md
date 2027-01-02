@@ -3610,6 +3610,92 @@ apart: what members still owe, refunds the club still owes, and account credit
 still to come. A ready group's joiners are in those totals. What the left-out bookings took and gave back, in money and in
 account credit, is said on a line of its own, from their own records, and is in no other figure.
 
+### Old subscription bills and joining fees in the trial run (#4521, part 4)
+
+After the bookings, the same command tries every subscription bill the app made
+before the ledger recorded bills, and every joining fee it invoiced before then.
+Like the rest of the trial, it posts each through the live posting code, checks
+it, rolls it back and saves nothing.
+
+Example: Sam's 2025 bill of $115.00 was voided and billed again at $92.00. He
+paid $50.00 and the rest was let off when he left. The run prints one line for
+Sam's 2025 season: billed $207.00, received $50.00, taken off $157.00, left
+owing $0.00.
+
+**What was paid on an old bill is held only in Xero, so there are two steps.**
+
+1. **On the live site**, read the old invoices into a file:
+
+   ```bash
+   pnpm run member-money:read-old-invoices --out <file.json>
+   ```
+
+   It only reads. It is refused anywhere but the live site, because a copy holds
+   the live site's Xero sign-in, and renewing that sign-in on a copy stops the
+   live site's working. It asks for forty invoices at a time with a 1.5 second
+   wait between requests, so 2,400 invoices are about 60 requests and two
+   minutes. It uses only the share of the day's Xero calls kept for work that
+   can wait. If that share is spent, or Xero says to wait, it stops and keeps
+   the file: run the same command again and it carries on. Exit status 0 means
+   every invoice has an answer; 2 means run it again. The file holds members'
+   invoices and is written for its owner alone: keep it private, and delete it
+   after the trial.
+
+2. **On the restored copy**, give the trial the file:
+
+   ```bash
+   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json>
+   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --season 2025     # that season's bills only
+   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --member <id>     # one member's bills and joining fee
+   ```
+
+   The trial asks Xero nothing. It refuses a file read from another Xero
+   organisation than the copy's own. Take the backup after the read, or as soon
+   before it as you can: a payment made between the two is in one and not the
+   other, and its bill is then listed. `--season` and `--member` try no bookings,
+   and cannot be used with `--booking` or `--limit`.
+
+**One line is one family's season**: every bill joined to another by a season
+row both covered, or by an age-group change. They are all ready or all left out.
+
+| Line | Meaning |
+| --- | --- |
+| `SUBSCRIPTION READY` | Every check passes. Billed, received, taken off (let off, closed as already paid, replaced by a newer bill, or covered by another invoice), left owing, and anything held |
+| `SUBSCRIPTION ALREADY POSTED` | The live site has already put all of it in the journal |
+| `SUBSCRIPTION LEFT OUT` | It cannot be proved, so none of that family's season counts. The line gives the reason and what to do |
+| `SUBSCRIPTION WAITS` | A member's season with no bill in the app: billed only in Xero, or marked paid by hand. Counted, and read in a later part (Sekreton ALP-1495) |
+| `JOINING FEE READY`, `JOINING FEE LEFT OUT` | A joining fee invoiced before the ledger, at the amount its invoice was raised for |
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `AMOUNT_NOT_HELD` | "Paid in Xero, amount not held": Sam's $115.00 bill has a Xero invoice and no file was given, the file does not hold it, or Xero could not be read | Read the invoices on the live site (step 1), then run again with `--read-xero` |
+| `CREDITED_IN_XERO` | Xero shows $15.00 credited on a $115.00 invoice, by a credit note, an overpayment or a prepayment, and the app recorded no let-off | It stays on the list. Give the list to the club's owner: an officer has to say what the credit was for |
+| `INVOICE_AMOUNT_DIFFERS` | The bill is $115.00 here and its invoice is $90.00 in Xero | It stays on the list with both amounts. Give the list to the club's owner |
+| `PAYMENT_DAY_UNKNOWN` | A $50.00 payment in Xero has no date | Give it to a developer |
+| `LET_OFF_DAY_UNKNOWN` | A bill was closed or let off and no record says on which day, or for whom | It stays on the list, because nothing is dated by guess. Give the list to the club's owner |
+| `NO_STORED_AMOUNT` | A joining fee's invoice link does not say what the fee was | It stays on the list, because no fee is priced again. Give the list to the club's owner |
+| `WAITS_FOR_4B` | A season billed only in Xero | Nothing yet |
+| `CHANGED_DURING_THE_RUN` | A bill was made for the family while the run waited | Run it again |
+| `JOURNAL_WOULD_NOT_PASS` | A voided bill holds a hand mark's $115.00 and was then billed again, so the newer bill cannot be posted | Give it to a developer |
+
+**What each Xero state becomes.** Unpaid: billed and owed. Part paid: each
+payment on the day Xero gives it. Voided or deleted with nobody billed again:
+the debt stands (owner decision, 10 November 2026), with a note. Voided and
+billed again: the old bill is taken out, so the season is owed once. Voided and
+covered by another invoice, such as the family's: cleared, exactly as the live
+check clears one (owner decision, 31 December 2026), for past seasons too; that
+needs the file, and without it the debt stays. Credited, paid by a credit note,
+or paid by an overpayment: listed, unless the app itself recorded the credit
+(a cancellation or an age-group change), which is posted on the day it was
+recorded. A deleted payment is not money received. A joining fee refunded by a
+credit note posts nothing for the refund, as on the live site.
+
+**Exit status.** 2 also when a subscription bill or joining fee is left out or
+waits for a later part.
+
+**How long it takes.** In trials a family's season held the club-wide lock for
+0.1 to 0.5 seconds, with a 250 ms pause between them.
+
 ### Census the booking ledger identity (#3340)
 
 `scripts/audit-booking-ledger-residual.ts` is a READ-ONLY census of

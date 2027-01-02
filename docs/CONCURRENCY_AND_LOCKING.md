@@ -3703,6 +3703,33 @@ mispricing a booking.
   refund and a live cancel in `member-money-back-post.realdb.test.ts`, and a
   group against a live settle, a joiner's refund and an organiser cancel in
   `member-money-back-post-group.realdb.test.ts`.
+- **Old subscription bills and joining fees in the trial run** —
+  `src/lib/member-money-back-post-subscriptions.ts` (`postSeasonHistory`) and
+  `-joining-fees.ts` (`postJoiningFeeHistory`; #4521, Ledger M9 part 4a). One
+  family's season of bills, or one joining fee, per transaction, posted through
+  the live doors, judged, and always rolled back. It adds no key and no order
+  (`INV-LOCK-001` to `INV-LOCK-003`). A season takes the billing confirm's own
+  order for a re-bill: `lock(1)`, because a replaced or covered voided bill's
+  revenue is taken back, then the season's key (`lockSubscriptionBillingSeason`),
+  then each bill's row in id order (`lockSubscriptionCharges`). It then reads
+  which bills the family has once more, and gives the transaction up if a bill
+  was made for them since the run listed them; the run tries once more, then
+  lists it (`CHANGED_DURING_THE_RUN`). The doors it calls re-take rows it
+  already holds. A joining fee takes the member's lifecycle key, as the
+  officer's later charge does, then the fee's row inside `recordPastJoiningFee`,
+  and no `lock(1)`. No provider is called, in or out of a transaction: Xero was
+  read earlier, on the live site, into a file (`old-membership-invoice-read.ts`,
+  refused on any other installation). Its budget is
+  `LOCK1_HOLDER_TRANSACTION_BUDGET`, with a 250 ms pause between transactions,
+  and like the rest of the trial it is for a restored copy only. Three bodies
+  were moved out of their live transactions so the trial runs the same code:
+  `recordInvoicePaymentsIn` (`subscription-xero-receipts.ts`),
+  `recordJoiningFeeInvoiceIn` (`joining-fee-invoice.ts`) and
+  `settleVoidedChargeIn` (`subscription-void-cover-settle.ts`). Each live caller
+  opens the same transaction with the same locks in the same order as before.
+  `withdrawReplacedVoidedCharges` is the step R18 has always taken for a re-bill,
+  under the same `lock(1)` and charge rows. Proved in
+  `member-money-back-post-subscriptions.realdb.test.ts`.
 
 #### Kept late-capture task row (#3635)
 

@@ -91,7 +91,13 @@ member_money_trial() {
   node -e '
     const fs = require("node:fs");
     const text = fs.readFileSync(process.argv[1], "utf8");
-    const { outcomes } = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
+    const { outcomes, membership } = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
+    // Part 4 (old subscription bills and joining fees) runs in the same command. The seed builds none, so nothing of theirs may be left out.
+    const membershipOut = membership.outcomes.filter((outcome) => !["SEASON_READY", "SEASON_ALREADY_POSTED", "FEE_READY"].includes(outcome.kind));
+    if (membershipOut.length > 0) {
+      console.error(`The trial run left out subscription bills or joining fees the seed does not build: ${JSON.stringify(membershipOut)}`);
+      process.exit(1);
+    }
     const of = (kind) => outcomes.filter((outcome) => outcome.kind === kind);
     const groupsOut = of("GROUP_LEFT_OUT").map((outcome) => outcome.reason).join(",");
     const found = { ready: of("READY").length, groupsReady: of("GROUP_READY").length, groupsOut, leftOut: of("LEFT_OUT").length,
