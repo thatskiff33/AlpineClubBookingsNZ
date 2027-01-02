@@ -25,6 +25,8 @@ import {
   type DashboardAnswerClient,
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
+import { paidClosedDebts } from "@/lib/card-refund-debt-still-paid";
+import { readDebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
@@ -252,6 +254,26 @@ async function storedRefusedRefundIds(tx: DashboardAnswerClient, refunds: readon
 }
 
 /**
+ * ALP-1347 (`INV-PAY-190`): a match of a refund closed card refunds already counted every cent of becomes a question, as an officer's answer
+ * is refused (`paidClosedDebts`): said of another debt, it would leave the closed one short with nobody told. A refund saved while this
+ * match failed can be matched only after a bank payment has closed the row that counted it. The debts are read only where there is a match.
+ */
+async function askOfRefundsClosedDebtsUsed(
+  tx: DashboardAnswerClient,
+  paymentId: string,
+  bookingId: string | undefined,
+  views: readonly DashboardRefundView[],
+  decisions: Map<string, DashboardRefundDecision>,
+): Promise<void> {
+  const matched = views.filter((view) => decisions.get(view.id)?.kind === "adopt");
+  if (matched.length === 0 || bookingId === undefined) return;
+  const debts = await readDebtsTakenTogether(tx as Prisma.TransactionClient, { paymentId, bookingId });
+  for (const { id, amountCents } of debts ? matched : []) {
+    if (paidClosedDebts(debts!, { stripeRefundId: id, amountCents })) decisions.set(id, { kind: "ask" });
+  }
+}
+
+/**
  * Apply one charge's listing. The caller holds the Payment row. Refused
  * refunds lose any answer first, so a debt closed on a refund Stripe then
  * canceled is open again.
@@ -283,6 +305,7 @@ export async function applyDashboardRefundAnswers(
     existing: existing.map(liveAnswer),
     taken: await refundsMarkedOnPayment(tx, input.paymentId),
   });
+  await askOfRefundsClosedDebtsUsed(tx, input.paymentId, operations[0]?.bookingId, views, decisions);
   const plans = new Map<string, RefundAllocationSlice[]>();
   const adopted = new Map<string, { refundId: string; sliceIndex: number }[]>();
   for (const [refundId, decision] of decisions) {

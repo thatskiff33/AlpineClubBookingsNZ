@@ -1,9 +1,10 @@
 /**
- * ALP-1198 (`INV-INT-058`): "RESOLVE" ON AN INVOICE XERO NEVER ANSWERED FOR.
+ * ALP-1198, ALP-1295 (`INV-INT-058`): "RESOLVE" ON A FAILED INVOICE.
  *
  * A bare mark links no invoice, so the member's payment would match nothing. A
- * booking's own invoice asks for its number, a booking change's extra invoice
- * asks where the change was billed, and any other kind refuses Resolve where its
+ * booking's own invoice asks for its number or, where Xero cannot have one,
+ * whether any is needed; a booking change's extra invoice asks where the change
+ * was billed. Any other kind refuses Resolve where Xero never answered and its
  * Retry looks in Xero first (`unansweredInvoiceResolveRefusal`). The resolve
  * route and the operations list both read this, so they agree.
  */
@@ -11,9 +12,10 @@ import "server-only";
 
 import type { ResolveAnswer, ResolveAnswerInput, ResolveAudit } from "@/lib/xero-resolve-answer";
 import { auditResolveAnswer, refusedAnswer } from "@/lib/xero-resolve-answer";
-import { answerBookingInvoiceResolve, askedInvoice, bookingInvoiceAsk } from "@/lib/xero-resolve-booking-invoice";
+import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
+import { answerBookingInvoiceResolve, askedInvoice, bookingInvoiceAsk, sentInvoiceCents } from "@/lib/xero-resolve-booking-invoice";
 import { answerExtraInvoiceResolve, asksWhereExtraInvoiceIs } from "@/lib/xero-resolve-extra-invoice";
-import { RESOLVE_INVOICE_NO_REQUEST_MESSAGE, RESOLVE_INVOICE_NOT_ASKED_MESSAGE, bookingInvoiceAlreadyNamedMessage, type ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy";
+import { RESOLVE_INVOICE_NOT_ASKED_MESSAGE, bookingInvoiceAlreadyNamedMessage, type ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy";
 import type { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
 
 type Input = ResolveAnswerInput<{ invoiceNumber?: string; billedAnotherWay?: true }> & { beside: Awaited<ReturnType<typeof readAttemptsBeside>> };
@@ -23,7 +25,7 @@ export async function answerInvoiceResolve(input: Input, audit: ResolveAudit): P
   const answer = (await answerBookingInvoiceResolve(input, audit)) ?? (await answerExtraInvoiceResolve(input, audit));
   if (answer) return answer;
   const { invoiceNumber = null, billedAnotherWay = false } = input.offered;
-  if (!(billedAnotherWay || (invoiceNumber && bookingInvoiceAsk(input.operation) === null))) return null;
+  if (!(billedAnotherWay || invoiceNumber) || bookingInvoiceAsk(input.operation) !== null) return null;
   return auditResolveAnswer(refusedAnswer(409, RESOLVE_INVOICE_NOT_ASKED_MESSAGE), input, {
     refused: "Xero operation not marked resolved: it asks for no invoice",
     recorded: "",
@@ -31,7 +33,7 @@ export async function answerInvoiceResolve(input: Input, audit: ResolveAudit): P
   }, audit);
 }
 
-/** What the Xero operations panel needs before an officer presses Resolve: which invoice the row asks for, for how much, or why Resolve is refused. */
+/** What the Xero operations panel needs before an officer presses Resolve: which invoice the row asks for, for how much (null: what the booking is worth now), or why Resolve is refused. */
 export function resolveInvoicePrompt(row: Parameters<typeof bookingInvoiceAsk>[0] & Parameters<typeof asksWhereExtraInvoiceIs>[0] & { xeroObjectNumber: string | null }): {
   resolveInvoiceAsk: ResolveInvoiceAsk | null;
   resolveInvoiceAmountCents: number | null;
@@ -41,8 +43,6 @@ export function resolveInvoicePrompt(row: Parameters<typeof bookingInvoiceAsk>[0
   const none = { resolveInvoiceAsk: null, resolveInvoiceAmountCents: null };
   if (ask === "retry") return { ...none, resolveRefusal: bookingInvoiceAlreadyNamedMessage(row.xeroObjectNumber) };
   if (ask === null && !asksWhereExtraInvoiceIs(row)) return none;
-  const cents = askedInvoice(row.requestPayload)?.cents ?? null;
-  // An extra invoice may still be said to be billed another way, which needs no amount.
-  if (ask === "number" && cents === null) return { ...none, resolveRefusal: RESOLVE_INVOICE_NO_REQUEST_MESSAGE };
-  return { resolveInvoiceAsk: ask === "number" ? "booking" : "extra", resolveInvoiceAmountCents: cents };
+  const cents = ask === null ? (askedInvoice(row.requestPayload)?.cents ?? supplementaryInvoiceBilledCents(row.requestPayload)) : sentInvoiceCents(row);
+  return { resolveInvoiceAsk: ask ?? "extra", resolveInvoiceAmountCents: cents };
 }

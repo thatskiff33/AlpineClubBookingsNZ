@@ -216,6 +216,9 @@ export function slicesPaidBy(allocationPlan: unknown, refundId: string): { slice
   return (parseRefundAllocationPlan(allocationPlan) ?? []).flatMap((slice, sliceIndex) => (slice.madeRefundId === refundId ? [{ slice, sliceIndex }] : []));
 }
 
+/** `INV-SSOT`: the cents of a row this refund is marked as paying. */
+export const centsPaidBy = (allocationPlan: unknown, refundId: string): number => refundSliceCents(slicesPaidBy(allocationPlan, refundId).map(({ slice }) => slice));
+
 /**
  * `INV-SSOT`: what the app itself sends of a row: its amount less the slices paid by refunds an officer said were made by hand. What
  * the member is told, the booking's history and the notes to Xero all read it, so none says the app sent what a person did.

@@ -93,3 +93,8 @@ aaadbe3268b516f3d46b5607e3e1ec8bc142e98d:src/lib/__tests__/recounted-refunded-to
 # calls. A plain test value, not a credential; the suite now builds it rather than
 # quoting it.
 37545722a84d29f087e83fc1164be7227066a249:src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts:generic-api-key:53
+
+# ALP-1441 (PR #6272): a unit test's recovery idempotency key, a plain test label
+# for a group joiner's refund debt. Not a credential; the test now builds it
+# rather than quoting it.
+c6a9e260f79790ea73eb36129b6bf935ab208ec7:src/lib/__tests__/booking-cash-evidence.test.ts:generic-api-key:495

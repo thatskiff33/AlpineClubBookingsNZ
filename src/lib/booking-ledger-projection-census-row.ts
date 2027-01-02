@@ -152,6 +152,9 @@ export type BookingLedgerCensusRow = {
     idempotencyKey: string;
     paymentId: string;
     paymentIntentId: string;
+    /** With `createdAt`, which of a group joiner's debts is their oldest (`cardPaymentNamedByDebts`). */
+    id: string;
+    createdAt: Date;
   }>;
   /**
    * The paid path's CANCELLED event snapshot (`writePaidCancellationEvent`):

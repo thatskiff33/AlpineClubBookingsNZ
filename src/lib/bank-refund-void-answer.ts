@@ -178,8 +178,14 @@ export async function verifyHandMadeRefundNote(
   return checkRefundNoteAgainstPayment({ number, note, status, expectedContactId, paymentInvoice, expectation: input, format: input.format });
 }
 
+/** What a booking's read must select for {@link bookingOwnerXeroContactId} (`INV-SSOT-001`). */
+export const BOOKING_OWNER_XERO_CONTACT_SELECT = {
+  member: { select: { xeroContactId: true } },
+  organisation: { select: { name: true, xeroContactId: true } },
+} satisfies Prisma.BookingSelect;
+
 /** The booking owner's own Xero contact, read through the one owner accessor (`INV-SSOT-005`). */
-function bookingOwnerXeroContactId(booking: {
+export function bookingOwnerXeroContactId(booking: {
   member: { xeroContactId: string | null } | null;
   organisation: { name: string; xeroContactId: string | null } | null;
 }): string | null {
@@ -204,7 +210,7 @@ export async function readPaymentHandMadeNoteExpectation(
     select: {
       bookingId: true,
       xeroInvoiceId: true,
-      booking: { select: { member: { select: { xeroContactId: true } }, organisation: { select: { name: true, xeroContactId: true } } } },
+      booking: { select: BOOKING_OWNER_XERO_CONTACT_SELECT },
     },
   });
   if (!payment) return null;
@@ -273,7 +279,7 @@ export async function prepareBankRefundVoidAnswer(input: {
       reviewContext: true,
       paymentId: true,
       payment: { select: { xeroInvoiceId: true } },
-      booking: { select: { member: { select: { xeroContactId: true } }, organisation: { select: { name: true, xeroContactId: true } } } },
+      booking: { select: BOOKING_OWNER_XERO_CONTACT_SELECT },
     },
   });
   const context = task && isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;

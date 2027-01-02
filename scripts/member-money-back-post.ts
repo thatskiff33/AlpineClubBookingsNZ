@@ -1,15 +1,16 @@
 /**
  * `pnpm run member-money:back-post` — a trial run of the member-money journal's
- * back-post over every old booking (#4521, Ledger M9 part 2a; the owner's guide is
+ * back-post over every old booking and paid group (#4521, Ledger M9 part 2; the owner's guide is
  * `docs/MAINTENANCE.md`).
  *
  * FOR A RESTORED COPY ONLY, NEVER THE LIVE SITE: it takes the club-wide booking
- * lock about once a booking. It has no way to save. Each booking is posted,
- * checked and rolled back in a transaction of its own, and nothing is sent to
- * Stripe, Xero or anyone's email.
+ * lock about once a booking. It has no way to save. Each booking, and each paid
+ * group with every joiner its organiser paid for, is posted, checked and rolled
+ * back in a transaction of its own, and nothing is sent to Stripe, Xero or
+ * anyone's email.
  *
- * Exit status 2 when anything is left out, a paid group is waiting, money on a
- * booking that is no sale does not balance, or a sign-off matches nothing any more.
+ * Exit status 2 when a booking or a group is left out, money on a booking that
+ * is no sale does not balance, or a sign-off matches nothing any more.
  */
 import "dotenv/config";
 import { readFileSync } from "node:fs";
@@ -28,22 +29,26 @@ const USAGE = `Usage:
 
   A trial run: each old booking's money is posted into the member-money journal,
   checked, and rolled back. NOTHING IS SAVED, and there is no option that saves.
+  A group its organiser paid for is one item: the payment and every joiner it
+  paid for, all ready or all left out.
 
   RUN IT ON A RESTORED COPY, NEVER THE LIVE SITE. It takes the club-wide booking
   lock about once a booking, so on the live site members' payments would wait.
 
-  --booking <id>  This booking only; repeat for several.
-  --limit <n>     The first n bookings, in id order. Not with --booking.
+  --booking <id>  This booking only; repeat for several. A joiner the organiser
+                  paid for runs the whole group.
+  --limit <n>     The first n bookings, in id order, a whole group counting as
+                  one. Not with --booking.
   --acknowledged <file>
                   The owner's acknowledgement file, the one booking-ledger:census
                   reads. It waives only the old ledger's own differences, to the
                   cent, never a journal one.
   --json          Print the whole result as JSON after the report. Its "locks"
-                  part is how long each booking held the lock, and is the only
+                  part is how long each booking or group held the lock, and is the only
                   part that differs between two runs.
   --help, -h      Show this help.
 
-  Exit status: 0 nothing needs a person; 2 a booking is left out, a group waits,
+  Exit status: 0 nothing needs a person; 2 a booking or a group is left out,
   a booking that is no sale received and gave back different amounts, or a
   sign-off in the --acknowledged file matches nothing any more; 1 the run itself
   failed.`;

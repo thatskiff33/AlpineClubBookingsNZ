@@ -37,11 +37,13 @@ function sinceClose(payment: CardRefundOwedPaymentRow, row: CardRefundOperationR
   const rows = payment.recoveryOperations;
   const made = centsMadeBySlice(payment, row, true);
   // What each refund that failed owes of this row, on the row raised for it: of the debt its slice names, or in one sum where it names none.
-  // What it owes for slices it is marked on here is theirs, so that comes off the sum.
+  // What it owes for slices it is marked on here is theirs, so that comes off the debt they name, or off the sum.
   const slices = slicesOwedAgainOf(rows, row.id);
-  const ofDebts = slices.flatMap(({ refundId, slice }) => (slice.carriedDebt ? [{ refundId, debt: slice.carriedDebt, left: slice.amountCents }] : []));
+  const centsMarked = (refundId: string, isOf: (debt: string) => boolean) => refundSliceCents(plan.filter((slice) => slice.madeRefundId === refundId && isOf(raisedDebtKey(row.idempotencyKey, slice))));
+  const isNamed = (refundId: string, debt: string) => slices.some((each) => each.refundId === refundId && each.slice.carriedDebt === debt);
+  const ofDebts = slices.flatMap(({ refundId, slice: { carriedDebt: debt, amountCents } }) => (debt ? [{ refundId, debt, left: Math.max(0, amountCents - centsMarked(refundId, (each) => each === debt)) }] : []));
   const inOne = [...new Set(slices.map(({ refundId }) => refundId))].map((refundId) => ({
-    refundId, debt: undefined, left: Math.max(0, refundSliceCents(slices.filter((each) => each.refundId === refundId && !each.slice.carriedDebt).map(({ slice }) => slice)) - refundSliceCents(plan.filter((slice) => slice.madeRefundId === refundId))),
+    refundId, debt: undefined, left: Math.max(0, refundSliceCents(slices.filter((each) => each.refundId === refundId && !each.slice.carriedDebt).map(({ slice }) => slice)) - centsMarked(refundId, (debt) => !isNamed(refundId, debt))),
   }));
   const isDebt = (debt: string | undefined, sliceIndex: number) => debt === undefined || raisedDebtKey(row.idempotencyKey, plan[sliceIndex]!) === debt;
   const open = plan.map(({ countedAtClose, madeRefundId, owedAgain, amountCents }, sliceIndex) => {

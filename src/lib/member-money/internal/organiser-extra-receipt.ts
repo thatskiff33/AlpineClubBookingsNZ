@@ -6,16 +6,17 @@ import { startOfClubDay } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
 import { providerAmountToCents } from "../../money-provider-amount";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
-import { CAPTURED_TRANSACTION_STATUS_LIST } from "../../payment-transaction-status";
+import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus } from "../../payment-transaction-status";
 import { isDeletedXeroPaymentStatus } from "../../xero-payment-status";
 import { xeroCalendarDate } from "../../xero-provider-dates";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
 import { collectReceiptCredit, moveMergedDebtorResidue, receiptFactContext, repairExtraReceiptResidue } from "./booking-receipts";
-import { extraSettlementLine } from "./extra-receipt-identity";
+import { extraReceiptEvents, extraSettlementLine } from "./extra-receipt-identity";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
-import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { memberMoneyEventKeys } from "./keys";
+import type { MemberMoneyDebtor, MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
 import { linkLegacyLinesToPostedBatch } from "./store";
 
@@ -121,7 +122,6 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
     if (row.status === "FAILED" || row.amountCents <= 0) continue;
     if (!input.transactionIds.includes(row.id) && !withheld(row, index)) continue;
     const line = lines.find((l) => l.anchorId === row.id && !l.reversedBy);
-    const eventKey: MemberMoneyEventKey = memberMoneyEventKeys.organiserExtraReceipt(row.id);
     // Cash the M4b hook already recorded under its booking-receipt key is not new cash either.
     if (!line || postedKeys.get(row.id)?.length) continue;
     // Amount chooses a date only, never which receipt this call posts. Ambiguous dates use the app record.
@@ -129,20 +129,65 @@ export async function postOrganiserExtraReceipts(tx: Db, context: BookingJournal
       && providerAmountToCents(p.amount) === row.amountCents);
     const date = matches.length === 1 ? xeroCalendarDate(matches[0]!.date) : null;
     const factContext = receiptFactContext(context, date ? new Date(startOfClubDay(date, context.zone)) : line.postedAt);
-    const source = { kind: "PROVIDER_FACT" as const, id: row.id, version: line.postingKey ?? line.id };
-    const evidence = { transactionId: row.id, settlementLineId: line.id, invoiceId: input.invoice.invoiceID,
-      xeroPaymentId: matches.length === 1 ? matches[0]!.paymentID ?? null : null, datedBy: date ? "source-date" : "app-record" };
-    const receipt = await postMemberMoneyEvent(tx, factContext, { kind: "RECEIPT", eventKey, origin: instrument.origin, source,
-      reason: "Organiser extra invoice receipt", legs: [
-        { type: "amount", account: instrument.cash, side: "DEBIT", amountCents: row.amountCents, booking, evidence },
-        { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: row.amountCents, debtor, booking, evidence },
-      ] });
-    const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journalId, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });
-    await linkLegacyLinesToPostedBatch(tx, { journalId: receipt.journalId, receivableLegId: sourceLine.id,
-      lines: [{ id: line.id, version: line.postingKey ?? line.id }] });
+    await postExtraReceipt(tx, factContext, { booking, debtor, row, line, evidence: { invoiceId: input.invoice.invoiceID,
+      xeroPaymentId: matches.length === 1 ? matches[0]!.paymentID ?? null : null, datedBy: date ? "source-date" : "app-record" } });
     posted++;
-    posted += await collectReceiptCredit(tx, factContext, { booking, debtor, eventKey, eventId: receipt.eventId, sourceLine,
-      collectKey: memberMoneyEventKeys.collect(eventKey), source, applicationId: row.id });
+    posted += await collectExtraReceipt(tx, factContext, { booking, debtor, row, line });
   }
   return posted;
+}
+
+interface ExtraReceipt {
+  booking: { bookingId: string; lodgeId: string };
+  debtor: MemberMoneyDebtor;
+  row: { id: string; amountCents: number };
+  /** The row's settlement line in the old ledger. */
+  line: { id: string; postingKey: string | null };
+}
+const extraReceiptSource = ({ row, line }: ExtraReceipt) => ({ kind: "PROVIDER_FACT" as const, id: row.id, version: line.postingKey ?? line.id });
+
+/** One extra's receipt, uncollected: its cash in, its credit on the joiner, and the old line it covers. */
+async function postExtraReceipt(tx: Db, at: MemberMoneyPostingContext, extra: ExtraReceipt & { evidence: Record<string, string | null> }): Promise<void> {
+  const { booking, debtor, row, line } = extra;
+  const instrument = CAPTURE_KIND_RECEIPTS.BANK_RECEIPT;
+  const evidence = { transactionId: row.id, settlementLineId: line.id, ...extra.evidence };
+  const receipt = await postMemberMoneyEvent(tx, at, { kind: "RECEIPT", eventKey: memberMoneyEventKeys.organiserExtraReceipt(row.id), origin: instrument.origin, source: extraReceiptSource(extra),
+    reason: "Organiser extra invoice receipt", legs: [
+      { type: "amount", account: instrument.cash, side: "DEBIT", amountCents: row.amountCents, booking, evidence },
+      { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: row.amountCents, debtor, booking, evidence },
+    ] });
+  const credit = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journalId, account: "MEMBER_RECEIVABLE", side: "CREDIT" }, select: { id: true } });
+  await linkLegacyLinesToPostedBatch(tx, { journalId: receipt.journalId, receivableLegId: credit.id, lines: [{ id: line.id, version: line.postingKey ?? line.id }] });
+}
+
+/** What the joiner still owes, collected from an extra's receipt. Returns the batches posted. */
+async function collectExtraReceipt(tx: Db, at: MemberMoneyPostingContext, extra: ExtraReceipt): Promise<number> {
+  const eventKey = memberMoneyEventKeys.organiserExtraReceipt(extra.row.id);
+  const receipt = await tx.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey }, select: { id: true, journal: { select: { id: true } } } });
+  const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journal!.id, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });
+  return collectReceiptCredit(tx, at, { booking: extra.booking, debtor: extra.debtor, eventKey, eventId: receipt.id, sourceLine,
+    collectKey: memberMoneyEventKeys.collect(eventKey), source: extraReceiptSource(extra), applicationId: extra.row.id });
+}
+
+/**
+ * #4521 (M9), history alone: one stored extra of a joiner's, on the day its own record says, through the posting above.
+ * It is posted and held, or collected once what went back has taken its part. Xero is not asked: the stored row is all
+ * there is. Returns whether it did anything: nothing for a row that is no extra, took no money, has no line in the old
+ * ledger, or is in the journal already, under either key.
+ */
+export async function postOrganiserExtraReceiptHistory(tx: Db, context: BookingJournalContext, input: { transactionId: string; receivedAt: Date; step: "hold" | "collect" }): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  await assertGlobalLockHeld(tx, "Post an organiser extra's history");
+  const row = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: input.transactionId }, include: { payment: { select: { bookingId: true, booking: { select: { lodgeId: true, memberId: true, organisationId: true } } } } } });
+  if (row.reason !== ORGANISER_EXTRA_RECEIPT_REASON || !isCapturedTransactionStatus(row.status) || row.amountCents <= 0) return false;
+  const { bookingId, booking: owner } = row.payment;
+  if (!await eventPosted(tx, memberMoneyEventKeys.bookingCharge(bookingId))) return false;
+  const line = await tx.bookingLedgerLine.findFirst({ where: { bookingId, ...extraSettlementLine, anchorId: row.id, reversesLineId: null, amountCents: { gt: 0 } } });
+  if (!line) return false;
+  const extra = { booking: { bookingId, lodgeId: owner.lodgeId }, debtor: bookingOwnerDebtor(owner), row, line };
+  const at = receiptFactContext(context, input.receivedAt);
+  if (input.step === "collect") return (await collectExtraReceipt(tx, at, extra)) > 0;
+  if ((await extraReceiptEvents(tx, row.id)).length > 0) return false;
+  await postExtraReceipt(tx, at, { ...extra, evidence: { invoiceId: row.xeroInvoiceId, xeroPaymentId: null, datedBy: "app-record" } });
+  return true;
 }

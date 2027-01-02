@@ -280,6 +280,15 @@ describe("getXeroRecordActivity", () => {
     expect(result?.operations.map((operation) => [operation.id, operation.staleRunning, operation.manuallyResolvedAt])).toEqual([["op_old", true, null], ["op_new", false, null], ["op_done", false, "2026-06-30T23:30:00.000Z"]]);
   });
 
+  it("MUTATION: says that Xero may hold an earlier send of a booking's invoice, whatever its latest error (ALP-1295)", async () => {
+    mocks.findUniqueBookingModification.mockResolvedValue({ id: "mod_1", modificationType: "GUESTS", priceDiffCents: 9000, booking: { id: "book_1", checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"), payment: null } });
+    const at = new Date("2026-06-30T23:00:00.000Z");
+    const refused = { id: "op_never", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", queueType: "BOOKING_INVOICE", status: "FAILED", lastErrorCode: "429", manuallyResolvedAt: null, xeroObjectId: null, requestPayload: {}, createdAt: at, updatedAt: at };
+    mocks.findManyOperations.mockResolvedValue([refused, { ...refused, id: "op_sent", requestPayload: { createSending: { earlierSendUnanswered: true, cents: 20_000 } } }]);
+    const result = await getXeroRecordActivity("BookingModification", "mod_1", CLUB_FORMAT_TEST, 10);
+    expect(result?.operations.map((operation) => [operation.id, operation.mayBeInXero])).toEqual([["op_never", false], ["op_sent", true]]);
+  });
+
   it("includes member subscriptions in member-scoped activity", async () => {
     mocks.findUniqueMember.mockResolvedValue({
       id: "mem_1",

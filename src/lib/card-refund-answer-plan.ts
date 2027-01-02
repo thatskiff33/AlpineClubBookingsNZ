@@ -18,14 +18,14 @@ import type Stripe from "stripe";
 import { debtCouldBePaidBy } from "@/lib/card-refund-dashboard-answer";
 import { askedOfItsCharge } from "@/lib/card-refund-charge-left";
 import { deadCardRefundRowKind } from "@/lib/card-refund-dead-row";
-import { centsClosedUnexplained, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { paidClosedDebts, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { heldOnBy, repaidByAnswer, type HeldOn } from "@/lib/card-refund-held-on";
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { centsPaidBy, landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { undoneRefundOf } from "@/lib/card-refund-raised-debts";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
@@ -126,21 +126,6 @@ export const answersOnceGiven = <T extends { stripeRefundId: string }>(answers: 
   ...answers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId),
   { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
 ];
-
-/**
- * Whether closed card refunds counted every cent of this refund as paying them: without it, they are that much shorter of what they owed
- * (`centsClosedUnexplained`). A bank close names it on the slice it paid, or leaves it to its amount where the row keeps no plan or an
- * earlier release closed it. Only answers that name a debt are read: a refund said to have paid none, or one whose answer was undone, may be
- * the one the close counted, and another of the same amount would else be taken for it. An answer let stand already stands when given again.
- */
-function paidClosedDebts({ payment, ...closes }: DebtsTakenTogether, { stripeRefundId, amountCents }: GivenAnswer): boolean {
-  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
-  const without = payment.refunds.filter((refund) => refund.stripeRefundId !== stripeRefundId);
-  const dashboardRefundAnswers = payment.dashboardRefundAnswers.filter((answer) => named.has(answer.stripeRefundId));
-  const closed = payment.recoveryOperations.filter((row) => !isOpenCardRefundOperationStatus(row.status));
-  const shortBy = (refunds: typeof without) => closed.reduce((cents, row) => cents + centsClosedUnexplained({ ...payment, refunds, dashboardRefundAnswers }, row, closes), 0);
-  return shortBy(without) - shortBy(payment.refunds) >= amountCents;
-}
 
 /** What the answer does, over the payment's debts as they stand. `listed` is every refund Stripe lists on the payment's charges. */
 export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed: readonly ListedRefund[]): AnswerPlan | { refusal: AnswerRefusal } {
@@ -260,6 +245,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     add({ operationId: row.id, kind: "marked", plan, sendCents: 0 });
   }
 
+  // ALP-1347: a debt that closed can still owe on another row, as the rest of a part close does. Said of that one, the refund would pay it with
+  // cents another closed card refund counted, and leave that one short, with nobody told. Asked as though the answer had not been given.
+  const paysMoreThanBefore = outcomes.some(({ operationId, plan }) => plan && centsPaidBy(plan, given.stripeRefundId) > centsPaidBy(rows.find((row) => row.id === operationId)?.allocationPlan, given.stripeRefundId));
+  const unsaid = { ...debts, payment: { ...debts.payment, dashboardRefundAnswers: debts.payment.dashboardRefundAnswers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId) } };
+  if (named && !isOpenCardRefundOperationStatus(named.status) && paysMoreThanBefore && paidClosedDebts(unsaid, given)) return { refusal: "paid-another-debt" };
   return { rows: outcomes };
 }
 
