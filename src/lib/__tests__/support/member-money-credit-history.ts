@@ -10,7 +10,7 @@ import { expect, vi } from "vitest";
 import { releaseMemberJournalsForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard, stripAllLines } from "@/lib/__tests__/support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
-import { noFindings, postCreditSubject, type CreditSeed } from "@/lib/member-money-back-post-credit";
+import type { CreditSeed } from "@/lib/member-money-back-post-credit";
 import type { TrialContext } from "@/lib/member-money-back-post-booking";
 import type { TrialOutcome } from "@/lib/member-money-back-post-report";
 import { formatCents } from "@/lib/utils";
@@ -218,6 +218,8 @@ export class CreditHistory {
 
   /** Post a member's subject as the trial does, look inside before each try is rolled back, and leave nothing. `inside` reads the last try's journal. */
   async look(seed: CreditSeed, inside?: (tx: Prisma.TransactionClient) => Promise<void>): Promise<{ outcomes: TrialOutcome[]; journal: Awaited<ReturnType<typeof creditProjection>>; tries: number }> {
+    // Loaded here, as every live module is: a suite that skips without a database must not open one by importing this.
+    const { noFindings, postCreditSubject } = await import("@/lib/member-money-back-post-credit");
     const context = await trialContext();
     const findings = noFindings();
     for (let tries = 1; ; tries += 1) {
