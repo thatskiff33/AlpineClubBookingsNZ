@@ -24,7 +24,7 @@ import {
   type BookingLedgerCensusReport,
   type LedgerTableStatistics,
 } from "@/lib/booking-ledger-projection-census-report";
-import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-census-classes";
+import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-census-group";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";

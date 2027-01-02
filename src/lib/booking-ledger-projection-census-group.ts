@@ -150,6 +150,27 @@ function plannedLines(postings: readonly BookingLedgerPosting[], postedAt: Date,
 }
 
 /**
+ * The SHAPE of `GROUP_SETTLEMENT_OFF_LEDGER`: money that moved ONLY through the
+ * organiser's settlement (owner decision 2 on #3583; its poster is #3854). Any
+ * money of the child's own — a transaction, a refund, a credit row, or a
+ * credit, refund or change-fee column — is money a poster here should have
+ * recorded, so the child is coverage instead. The shape is necessary, not
+ * sufficient: the census names the class only where the group child planner's
+ * lines would agree (`booking-ledger-projection-census.ts`, #3854 F1).
+ */
+export function isGroupSettlementOffLedger(row: BookingLedgerCensusRow): boolean {
+  const payment = row.payment;
+  return (
+    row.booking.organiserSettled &&
+    row.lines.length === 0 &&
+    row.transactions.length === 0 &&
+    row.refunds.length === 0 &&
+    row.credits.length === 0 &&
+    (payment === null || (payment.creditAppliedCents === 0 && payment.refundedAmountCents === 0 && payment.changeFeeCents === 0))
+  );
+}
+
+/**
  * #3854 F1: the lines the back-post would post on a group-settled child that
  * holds none, planned in memory from the census's one snapshot through the
  * planners the back-post posts by — the confirmation
