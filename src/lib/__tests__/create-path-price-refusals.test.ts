@@ -93,6 +93,7 @@ function guestInput(overrides: Partial<BookingGuestInput> = {}): BookingGuestInp
     lastName: "Lovelace",
     ageTier: AgeTier.ADULT,
     isMember: false,
+    member: null,
     ...overrides,
   };
 }

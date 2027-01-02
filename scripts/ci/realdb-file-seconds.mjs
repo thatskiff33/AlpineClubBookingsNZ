@@ -95,6 +95,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/card-refund-void-replaced-reversal.realdb.test.ts": 13,
   "src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts": 19,
   "src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts": 9,
+  "src/lib/__tests__/children-need-an-adult-requests.realdb.test.ts": 10,
   "src/lib/__tests__/children-need-an-adult.realdb.test.ts": 31,
   "src/lib/__tests__/club-post-mirror-concurrency.realdb.test.ts": 3,
   "src/lib/__tests__/club-tax-schedule-booking.realdb.test.ts": 5,

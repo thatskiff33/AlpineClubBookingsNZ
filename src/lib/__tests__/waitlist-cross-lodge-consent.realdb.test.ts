@@ -117,8 +117,8 @@ const guest = (over: Partial<Prisma.BookingGuestUncheckedCreateWithoutBookingInp
 });
 
 /** Sam's waitlist entry: Anna with the consent given, and a child unless another party is named. */
-async function waiting(anna: Consent, others = [guest({})]) {
-  const guests = [guest({ firstName: "Anna", ageTier: "ADULT", isMember: true, memberId: ANNA, ...anna }), ...others];
+async function waiting(anna: Consent, others = [guest({})], ageTier: "ADULT" | "YOUTH" = "ADULT") {
+  const guests = [guest({ firstName: "Anna", ageTier, isMember: true, memberId: ANNA, ...anna }), ...others];
   const total = guests.length * NIGHTS.length * NIGHT_CENTS;
   await prisma.booking.create({
     data: {
@@ -230,6 +230,7 @@ async function clean() {
     h.beforeCreate = null;
     h.afterStillOn = null;
     await clean();
+    await prisma.member.update({ where: { id: ANNA }, data: { ageTier: "ADULT" } });
     await clubSets({});
     await setRates(NIGHT_CENTS);
     await setCapacity(LODGE_A, 0);
@@ -301,6 +302,28 @@ async function clean() {
       const newId = await offeredAndAccepted();
       expect(offerSaid()).toMatchObject({ reviewBeforePayment: false });
       expect(await booking(newId)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+    });
+  });
+
+  // `INV-HOST-062`: the offer and the booking it becomes go by Anna's record, not the age on the entry.
+  describe.each([NIGHT_CENTS, 0])("Anna's age on her record has changed since she joined the queue, at %i cents a night", (cents) => {
+    it.each([
+      { row: "YOUTH", record: "ADULT", review: false },
+      { row: "ADULT", record: "YOUTH", review: true },
+    ] as const)("$row on the entry, $record now: an officer looks is $review, in the offer and in the booking", async ({ row, record, review }) => {
+      await clubSets({ approvalRequired: false });
+      await setRates(cents);
+      await prisma.member.update({ where: { id: ANNA }, data: { ageTier: record } });
+      await waiting(AGREED, [guest({})], row);
+      const newId = await offeredAndAccepted();
+
+      expect(offerSaid()).toMatchObject({ reviewBeforePayment: review });
+      expect(await booking(newId)).toMatchObject({
+        status: review ? "AWAITING_REVIEW" : cents ? "PAYMENT_PENDING" : "PAID",
+        requiresAdminReview: review, adminReviewStatus: review ? "PENDING" : null, finalPriceCents: cents * NIGHTS.length * 2,
+      });
+      // The age the price was quoted on stays on the row.
+      expect(await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: newId, memberId: ANNA } })).toMatchObject({ ageTier: row, priceCents: cents * NIGHTS.length });
     });
   });
 

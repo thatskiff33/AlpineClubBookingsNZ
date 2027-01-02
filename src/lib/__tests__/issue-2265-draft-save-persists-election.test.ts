@@ -140,6 +140,7 @@ const GUESTS = [
     ageTier: "ADULT" as const,
     isMember: true,
     memberId: "member-1",
+    member: { ageTier: "ADULT" as const },
   },
 ];
 
@@ -225,6 +226,7 @@ describe("#2265 a booking held for admin review keeps the election", () => {
       ageTier: "CHILD" as const,
       isMember: true,
       memberId: "child-1",
+      member: { ageTier: "CHILD" as const },
     },
   ];
 

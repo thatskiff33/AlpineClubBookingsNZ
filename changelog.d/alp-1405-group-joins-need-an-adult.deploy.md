@@ -13,7 +13,11 @@ that page instead is not stopped, so check the booking before you record one as 
 
 If the club does not want this, open **Admin → Booking Policies → Adult Member Hosting**,
 click **Edit**, set **Children without an adult** to **Allowed, no adult needed**, and
-save. A review already open still needs a decision.
+save. This turns the rule off for every booking, not only group joins. A lodge with its own setting
+does not follow the club's, so choose it under **Rules for** and change it there too. If the club has
+never saved this card, also choose **Exception capacity handling** (either answer), or
+**Save Hosting Policy** stays greyed out. A review already open still needs a
+decision.
 
 ## How to check it worked
 

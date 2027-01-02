@@ -352,6 +352,8 @@ export type AdminBookingRequestApprovalAnswer =
       teacherCount: number;
       teacherHutLeaderAssignmentsCreated: boolean;
       alreadyConverted: boolean;
+      /** The nights a child has no adult, each waiting for an officer. Empty when there are none, and on a replay. */
+      adultSupervisionReviewNights: string[];
       exclusiveHoldConflicts: HoldConflictBooking[] | null;
     }
   | {
@@ -378,6 +380,7 @@ export const ADMIN_BOOKING_REQUEST_APPROVAL_CONNECTION_SHAPE = connectionShapeFo
   teacherCount: true,
   teacherHutLeaderAssignmentsCreated: true,
   alreadyConverted: true,
+  adultSupervisionReviewNights: true,
   paymentLinkExpiresAt: true,
   exclusiveHoldConflicts: HOLD_CONFLICT_CONNECTION_FIELDS,
 });
