@@ -29,6 +29,7 @@ import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-cen
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { HELD_REFUND_REQUEST_ID_PREFIX, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { readUnpaidInvoiceClearedCents } from "@/lib/invoice-clearing-note-evidence";
 import { INTERNET_BANKING_SETTLEMENT_EVIDENCE_SELECT } from "@/lib/internet-banking-settlement-evidence";
 import { bookingIdOfCreditRow, bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { GROUP_CHILD_SIBLING_SELECT, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
@@ -225,6 +226,7 @@ export function toCensusRow(
   journal: ReadonlyMap<string, BookingJournalCharges>,
   handBacks: ReadonlyMap<string, BookingHandBackJournal>,
   unbalancedRefunds: ReadonlyMap<string, readonly UnbalancedRefundFinding[]>,
+  unpaidInvoicesCleared: ReadonlyMap<string, number>,
 ): BookingLedgerCensusRow {
   const { payment } = booking;
   const settlement = booking.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement ?? null) : null;
@@ -252,6 +254,7 @@ export function toCensusRow(
           manuallyMarkedPaidAt: payment.manuallyMarkedPaidAt,
         }
       : null,
+    unpaidInvoiceClearedCents: unpaidInvoicesCleared.get(booking.id) ?? null,
     transactions: payment?.transactions ?? [],
     refunds: payment?.refunds ?? [],
     credits,
@@ -339,6 +342,7 @@ type CensusReadStore = Pick<
   Prisma.TransactionClient,
   "booking" | "memberCredit" | "paymentRecoveryOperation" | "payment" | "auditLog" | "manualRefundTask"
   | "memberMoneyEvent" | "memberMoneyJournal" | "memberMoneyLine" | "memberMoneyObligation" | "memberMoneySourceLink" | "paymentTransaction" | "cardRefundDashboardAnswer"
+  | "xeroObjectLink" | "xeroSyncOperation"
 >;
 
 /**
@@ -421,11 +425,14 @@ async function censusRows(
     : new Map<string, BookingHandBackJournal>();
   // #5668: a booking's total cannot show a debt split between two members, so its refund families are read as well.
   const unbalancedRefunds = await readUnbalancedRefundFindings(tx, [...handBacks].filter(([, facts]) => facts.hasUnsettledRefundDebt).map(([bookingId]) => bookingId));
-  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks, unbalancedRefunds));
+  // #5950: a refunded total on a cancelled booking with no lines may only mirror the note that cleared its unpaid invoice.
+  const unpaidInvoicesCleared = await readUnpaidInvoiceClearedCents(tx, page.flatMap(({ id, status, ledgerLines, payment }) =>
+    status === "CANCELLED" && ledgerLines.length === 0 && payment && payment.refundedAmountCents > 0 ? [{ bookingId: id, paymentId: payment.id }] : []));
+  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks, unbalancedRefunds, unpaidInvoicesCleared));
   const candidates = page.filter((_, index) => rows[index]!.groupSettlement !== null && isGroupSettlementOffLedger(rows[index]!));
   if (candidates.length === 0) return rows;
   const groupChildren = await groupChildEvidence(tx, candidates);
-  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks, unbalancedRefunds));
+  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks, unbalancedRefunds, unpaidInvoicesCleared));
 }
 
 /**
