@@ -59,6 +59,8 @@ const tx = {
     return 1;
   }),
   xeroObjectLink: {
+    // #4391: no note here is linked in both roles.
+    findFirst: vi.fn(async () => null),
     findUnique: vi.fn(async () => ({ localModel: "Payment", localId: "pay-1", metadata: { status: "VOIDED" } })),
     update: vi.fn(async () => {
       calls.push("marker");

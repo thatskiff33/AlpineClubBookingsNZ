@@ -388,7 +388,16 @@ interface FakeXero {
     expect(rows.get(stray.id)).toMatchObject({ mayAct: true, reason: "linked-twice", pickableLines: [] });
     expect(rows.get(ownLink.id)).toMatchObject({ mayAct: false, reason: "linked-twice", pickableLines: [expect.objectContaining({ amountCents: 20_000 })] });
 
-    await expect(followUp.markUnmatchedBankRefundVoidAnswered({ linkId: stray.id, note: "Checked", actingMemberId: OFFICER_ID })).rejects.toMatchObject({ status: 409, message: followUp.BANK_REFUND_VOID_OTHER_ROW_MESSAGE });
+    const refused = () => expect(followUp.markUnmatchedBankRefundVoidAnswered({ linkId: stray.id, note: "Checked", actingMemberId: OFFICER_ID })).rejects.toMatchObject({ status: 409, message: followUp.BANK_REFUND_VOID_OTHER_ROW_MESSAGE });
+    await refused();
+    // Nor where the stray link records less than the refund, or no amount anywhere: the other row's own amount decides.
+    await prisma.xeroObjectLink.update({ where: { id: stray.id }, data: { metadata: { amountCents: 5_000, status: "VOIDED", refundRequestId: requestOf("a") } } });
+    await refused();
+    await prisma.xeroObjectLink.update({ where: { id: stray.id }, data: { metadata: { status: "VOIDED", refundRequestId: requestOf("a") } } });
+    const row = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: paymentOf("a"), xeroObjectId: `${P}-own` } });
+    await prisma.xeroSyncOperation.delete({ where: { id: row.id } });
+    expect((await scan.classifyVoidedBankRefundNote(prisma, stray.id))?.classification).toMatchObject({ kind: "unmatched", reason: "amount-unknown" });
+    await refused();
     expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
 
     vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");

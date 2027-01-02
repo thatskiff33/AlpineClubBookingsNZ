@@ -13,6 +13,7 @@ vi.mock("@/lib/xero-inbound/note-only-refunds", () => notes);
 const failed = vi.hoisted(() => ({ readFailedLaterCardRefunds: vi.fn() }));
 vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => failed);
 
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE } from "@/lib/bank-refund-void-follow-up-key";
 import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { readNoteOnlyBesideRows, readRefundNotesBesideFailures } from "@/lib/xero-inbound/note-only-beside-rows";
 
@@ -38,7 +39,9 @@ const tx = {
   payment: { findUniqueOrThrow: async () => ({ bookingId: "booking-1", booking: { status } }) },
   bookingEvent: { findMany: async () => asked.map((one) => ({ snapshot: { kind: "bank_refund_held", ...one } })) },
   refundRequest: { findMany: async () => requests },
-  manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: openCents } }), findMany: async ({ where }: { where: { id?: unknown } }) => (where.id ? checkTasks : tasks) },
+  manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: openCents } }), findMany: async ({ where }: { where: { id?: unknown; OR?: unknown[] } }) =>
+    // A dismissed task is read only where the query asks for the void follow-ups in every status.
+    where.id ? checkTasks : tasks.filter((task) => task.status !== "DISMISSED" || where.OR?.includes(BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE)) },
   memberCredit: { findMany: async () => credits },
 } as never;
 const read = async () => {

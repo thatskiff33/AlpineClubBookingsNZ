@@ -499,8 +499,11 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
       throw new BankRefundVoidAnswerRefusal("This refund note no longer takes an answer here: pick the refund it recorded instead. The list has been refreshed.", 409);
     }
     // #4391: one answer settles both rows of a note linked in both roles, so it waits for a refund the other may still pick.
-    const other = c.reason === "linked-twice" ? await otherRoleLinkOf(tx, note.link) : null;
-    if (other && (await readPickableHandBackLines(tx, { link: other, paymentId: note.paymentId }, note.bookingId, c.remainingCents)).length > 0) {
+    // Judged on the other link's own amount: this one's may be missing or smaller.
+    const otherLink = await otherRoleLinkOf(tx, note.link);
+    const other = otherLink && (await classifyVoidedBankRefundNote(tx, otherLink.id));
+    const otherCents = other?.classification.kind === "unmatched" ? other.classification.remainingCents : null;
+    if (other && (await readPickableHandBackLines(tx, other, note.bookingId, otherCents)).length > 0) {
       throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_OTHER_ROW_MESSAGE, 409);
     }
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
