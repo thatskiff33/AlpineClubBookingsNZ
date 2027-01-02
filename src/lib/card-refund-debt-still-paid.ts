@@ -133,13 +133,14 @@ export function centsClosedUnexplained(
   const paidSince = (refundId: string) => bankCloses.has(row.id) && recordedAfterClose(row, recordedAt.get(refundId) ?? null);
   const explained = (slice: RefundAllocationSlice | undefined) =>
     slice !== undefined && (slice.owedAgain === true || paysHere.has(slice.countedAtClose ?? "") || (slice.madeRefundId !== undefined && !paidSince(slice.madeRefundId)));
-  const names = (refundId: string) => (plan ?? []).some((slice) => explained(slice) && (slice.madeRefundId === refundId || slice.countedAtClose === refundId));
+  /** What the slices explained here that name this refund already took off: of what the row raised for it owes, only the rest is more. */
+  const centsNaming = (refundId: string) => refundSliceCents((plan ?? []).filter((slice) => explained(slice) && (slice.madeRefundId === refundId || slice.countedAtClose === refundId)));
   let left = row.amountCents - refundSliceCents((plan ?? []).filter(explained)) - (bankCloses.get(row.id)?.paidCents ?? 0) - (keptAtClose.get(row.id) ?? 0);
   // An undone match says so on its slice (`owedAgain`), where the row keeps a plan.
   for (const child of carriedTo.get(row.id) ?? []) if (!plan || cardRefundStillOwedSource(child.idempotencyKey)?.kind === "part-close") left -= child.amountCents;
   for (const raised of payment.recoveryOperations) {
     const failedId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
-    if (failedId !== null && !names(failedId)) left -= centsOwedAgainFor([raised], failedId, row.id);
+    if (failedId !== null) left -= Math.max(0, centsOwedAgainFor([raised], failedId, row.id) - centsNaming(failedId));
   }
   const namedDebts = debtsNamedByAnswers(answers);
   attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
@@ -147,6 +148,25 @@ export function centsClosedUnexplained(
     if (namedDebts.get(refund.stripeRefundId) !== row.id && !paidSince(refund.stripeRefundId)) left -= cents;
   });
   return Math.max(0, left);
+}
+
+/**
+ * Whether closed card refunds counted every cent of this refund as paying them: without it, they are that much shorter of what they owed
+ * (`centsClosedUnexplained`). A bank close names it on the slice it paid, or leaves it to its amount where the row keeps no plan or an
+ * earlier release closed it. Only answers that name a debt are read: a refund said to have paid none, or one whose answer was undone, may be
+ * the one the close counted, and another of the same amount would else be taken for it. An answer let stand already stands when given again.
+ * Asked of an officer's answer (`planAnswer`) and of the app's own match (`applyDashboardRefundAnswers`).
+ */
+export function paidClosedDebts(
+  { payment, ...closes }: { payment: Payment } & Parameters<typeof centsClosedUnexplained>[2],
+  { stripeRefundId, amountCents }: { stripeRefundId: string; amountCents: number },
+): boolean {
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  const without = payment.refunds.filter((refund) => refund.stripeRefundId !== stripeRefundId);
+  const dashboardRefundAnswers = payment.dashboardRefundAnswers.filter((answer) => named.has(answer.stripeRefundId));
+  const closed = payment.recoveryOperations.filter((row) => !isOpen(row));
+  const shortBy = (refunds: Payment["refunds"]) => closed.reduce((cents, row) => cents + centsClosedUnexplained({ ...payment, refunds, dashboardRefundAnswers }, row, closes), 0);
+  return shortBy(without) - shortBy(payment.refunds) >= amountCents;
 }
 
 /** What moves a debt off its slice, and what pays it. */

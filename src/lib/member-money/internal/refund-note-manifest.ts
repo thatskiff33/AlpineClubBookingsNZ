@@ -16,6 +16,7 @@ import { appliedObligationsOfEvents, cardRefundAppliedObligations } from "./refu
 import { planFailedLaterRefundReversal, planRefundNote, type RefundExportComponent, type RefundExportPlan, type RefundExportProblem } from "./refund-note-plan";
 import { planRefundNotePayment } from "./refund-payment-plan";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
+import { LIVE_COVER_MANIFEST } from "./live-export-cover";
 import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
@@ -31,8 +32,10 @@ import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } f
  * First write wins. The same role and legacy key keeps its first row; a
  * provider object already recorded under this booking is not recorded again
  * under another key; and a component an earlier document of the same role
- * already covers is recorded as CONFLICT `ALREADY_COVERED`, with no coverage,
- * so a reissue after a void never counts its debt twice. The unique coverage
+ * still covers (no release on its manifest, `LIVE_COVER_MANIFEST`) is recorded
+ * as CONFLICT `ALREADY_COVERED`, with no coverage, so no debt is ever counted
+ * twice. Once that cover is released, the next document covers the component at
+ * the next coverage generation (#5724). The unique coverage
  * key is the last word: a COVERED document that loses a race to it (P2002)
  * retries once in a fresh transaction, so its precheck sees the winner and it
  * records `ALREADY_COVERED` (#5553, as the edit credit note does since #5537);
@@ -178,7 +181,7 @@ export async function resolveRefundNoteCash(db: Db, door: RefundNoteDoor): Promi
 /**
  * Write a plan under `role`, first write wins, in the caller's transaction:
  * a provider object this booking already recorded under the role is left; a
- * component already covered becomes CONFLICT `ALREADY_COVERED`.
+ * component a live document already covers becomes CONFLICT `ALREADY_COVERED`.
  */
 async function writeRefundExportManifest(db: Db, input: {
   role: MemberMoneyExportDocumentRole;
@@ -195,7 +198,11 @@ async function writeRefundExportManifest(db: Db, input: {
   if (recorded) return { result: "RECORDED_UNDER_ANOTHER_KEY", plan };
   if (plan.outcome === "COVERED") {
     const taken = await db.memberMoneyExportCoverage.findFirst({
-      where: { documentRole: role, OR: plan.coverage.map((c) => ({ account: c.account as MemberMoneyAccount, chargeIdentity: c.chargeIdentity })) },
+      where: {
+        documentRole: role,
+        OR: plan.coverage.map((c) => ({ account: c.account as MemberMoneyAccount, chargeIdentity: c.chargeIdentity })),
+        manifest: LIVE_COVER_MANIFEST,
+      },
       select: { chargeIdentity: true },
     });
     if (taken) {

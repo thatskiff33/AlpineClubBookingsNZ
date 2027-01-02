@@ -16,8 +16,8 @@ export type FailedLaterCardRefundDebt = {
    * debts it could have been sent for has moved to another row; `raised-may-be-paid`
    * (#5535): another refund may have paid the same debt, or the booking's money was
    * worked out while both counted; `raised-officer-answered` (ALP-1203): made by hand, and an
-   * officer had recorded which card refund it repaid; `raised-counted-at-close` (ALP-1286): made by hand, and a bank
-   * payment closed a card refund without its amount because it counted; `re-planned-dead`: moved on a row whose retries
+   * officer had recorded which card refund it repaid; `raised-counted-at-close` (ALP-1286, ALP-1347): made by hand, and a
+   * card refund was closed without its amount because it counted; `re-planned-dead`: moved on a row whose retries
    * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
    * now pays the debt; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
@@ -95,10 +95,10 @@ const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have 
 const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one. It is owed again, and the app does not send it. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
 
 /**
- * ALP-1286: what an officer does with the cents a bank payment left to a hand-made refund, once that refund has failed. They may have paid
- * it since, but no card refund records it, so it is listed until one does.
+ * ALP-1286, ALP-1347: what an officer does with the cents a closed card refund was left short of by a hand-made refund that has failed,
+ * whether a bank payment closed it or not. They may have paid it since, but no card refund records it, so it is listed until one does.
  */
-const COUNTED_AT_CLOSE_STEPS = `A bank payment closed a card refund on this booking without that amount, because the app had counted this refund as paying it. The app does not send it. 1. Check whether the member has already had it. 2. If not, pay it by bank transfer. 3. Record it as Paid another way in Stuck States. If a bank transfer already paid it, go to step 3. If a card refund did, do not use Paid another way: tell whoever looks after the site. Never make a new refund in Stripe.`;
+const COUNTED_AT_CLOSE_STEPS = `A card refund on this booking was closed without that amount, because the app had counted this refund as paying it. The app does not send it. 1. Check whether the member has already had it. 2. If not, pay it by bank transfer. 3. Record it as Paid another way in Stuck States. If a bank transfer already paid it, go to step 3. If a card refund did, do not use Paid another way: tell whoever looks after the site. Never make a new refund in Stripe.`;
 /** `amount`: in words where it is stored on the row. Stuck States shows that row's figure and buttons, never these words: officers read them in the email. */
 const countedAtCloseMessage = (refundId: string, amount: string) => `Stripe refund ${refundId} failed, so ${amount} did not go back. ${COUNTED_AT_CLOSE_STEPS}`;
 

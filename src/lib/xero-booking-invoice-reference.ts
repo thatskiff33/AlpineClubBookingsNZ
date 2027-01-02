@@ -41,19 +41,32 @@ export const groupInvoiceReference = (groupBookingId: string) => names(BEFORE_GR
 /** One of the forms above, whatever follows it. Either case, as a person may copy the id from a screen that shows it in capitals. */
 const NAMES_AN_ID = new RegExp(`^\\s*(${[...Object.values(BEFORE_BOOKING), BEFORE_GROUP].join("|")}) ([a-z0-9]{${SHORT_BOOKING_ID_LENGTH}})(?![a-z0-9])`, "i");
 
+/** The booking, or the group, a reference names in one of the forms above, where this app holds it. */
+async function heldBookingNamedBy(reference: string | null | undefined): Promise<{ kind: "booking" | "group"; shortId: string } | null> {
+  const [, before, id] = NAMES_AN_ID.exec(reference ?? "") ?? [];
+  if (!before || !id) return null;
+  const held = { OR: [...new Set([id, id.toLowerCase()])].map((shortId) => ({ id: exactPrefix(shortId) })) };
+  const kind = before.toLowerCase() === BEFORE_GROUP.toLowerCase() ? "group" : "booking";
+  const found = kind === "group"
+    ? await prisma.groupBooking.findFirst({ where: held, select: { id: true } })
+    : await prisma.booking.findFirst({ where: held, select: { id: true } });
+  return found && { kind, shortId: id.toLowerCase() };
+}
+
+/**
+ * Whether an invoice's reference names a booking or a group this app holds. Only an
+ * id it holds counts, so a person's own words ("Booking transfer") name nobody.
+ */
+export const namesABooking = async (reference: string | null | undefined): Promise<boolean> => (await heldBookingNamedBy(reference)) !== null;
+
 /**
  * Whether an invoice's reference names some other booking than `bookingId`, or a
- * whole group. Only an id this app holds counts, so a person's own words
- * ("Booking transfer") name nobody. Bookings made within about 36 milliseconds of
+ * whole group, by the same lookup. Bookings made within about 36 milliseconds of
  * each other share a short id, and are not told apart.
  */
 export async function namesAnotherBooking(reference: string | null | undefined, bookingId: string): Promise<boolean> {
-  const [, before, id] = NAMES_AN_ID.exec(reference ?? "") ?? [];
-  if (!before || !id) return false;
-  const held = { OR: [...new Set([id, id.toLowerCase()])].map((shortId) => ({ id: exactPrefix(shortId) })) };
-  if (before.toLowerCase() === BEFORE_GROUP.toLowerCase()) return (await prisma.groupBooking.findFirst({ where: held, select: { id: true } })) !== null;
-  if (id.toLowerCase() === storedShortBookingId(bookingId).toLowerCase()) return false;
-  return (await prisma.booking.findFirst({ where: held, select: { id: true } })) !== null;
+  const named = await heldBookingNamedBy(reference);
+  return named !== null && (named.kind === "group" || named.shortId !== storedShortBookingId(bookingId).toLowerCase());
 }
 
 const BEFORE_JOINING_FEE = "Entrance fee (";

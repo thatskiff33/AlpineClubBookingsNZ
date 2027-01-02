@@ -16,6 +16,7 @@ import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
+import { LIVE_COVER_MANIFEST } from "./live-export-cover";
 import { prepareMemberApplications } from "./member-applications";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -562,7 +563,7 @@ export async function readLiveInvoiceCoverage(
   if (components.length === 0) return [];
   const rows = await db.memberMoneyExportCoverage.findMany({
     where: {
-      documentRole: { in: [...INVOICE_COVERAGE_ROLES] }, sliceKey: "", manifest: { release: { is: null } },
+      documentRole: { in: [...INVOICE_COVERAGE_ROLES] }, sliceKey: "", manifest: LIVE_COVER_MANIFEST,
       OR: components.map((c) => ({ account: c.account, chargeIdentity: c.chargeIdentity })),
     },
     select: { account: true, chargeIdentity: true, documentRole: true, manifest: { select: { settlementId: true, providerInvoiceId: true } } },

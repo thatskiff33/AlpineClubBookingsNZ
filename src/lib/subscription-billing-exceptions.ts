@@ -1,6 +1,6 @@
 import type { MembershipBillingExceptionResolution, MembershipSubscriptionChargeSource, Prisma } from "@prisma/client";
 import type { SubscriptionBillingPlanException } from "@/lib/membership-subscription-billing-types";
-import { confirmWithholdsInvoicingWarnings, isInvoicingPreviewWarning, WITHHELD_ON_APPROVAL_NOTE } from "@/lib/subscription-charge-already-paid";
+import { exceptionWithholds, isInvoicingPreviewWarning, WITHHELD_ON_APPROVAL_NOTE } from "@/lib/subscription-charge-already-paid";
 import { MISSING_XERO_ACCOUNT_MAPPING_CODE } from "@/lib/xero-invoicing-off";
 
 /** The stored billing exceptions a confirm or a refresh writes and resolves, in the caller's transaction under the season key. */
@@ -9,15 +9,13 @@ export async function persistOpenExceptions(
   source: MembershipSubscriptionChargeSource,
   exceptions: SubscriptionBillingPlanException[],
 ) {
-  const withholdWarnings = confirmWithholdsInvoicingWarnings(source);
   for (const item of exceptions) {
-    const warning = isInvoicingPreviewWarning(item.code);
     // #4110: an officer's confirm acknowledges an invoicing warning and bills
     // the family it names, so it is never left OPEN. A confirm with no officer
     // (#4110 review F2) withholds that family instead, so the warning stays
     // OPEN for Finance, saying why it was not invoiced.
-    if (warning && !withholdWarnings) continue;
-    const message = warning ? `${item.message} ${WITHHELD_ON_APPROVAL_NOTE}` : item.message;
+    if (!exceptionWithholds(item.code, source)) continue;
+    const message = isInvoicingPreviewWarning(item.code) ? `${item.message} ${WITHHELD_ON_APPROVAL_NOTE}` : item.message;
     await tx.membershipBillingException.upsert({
       where: { fingerprint: item.fingerprint },
       update: {

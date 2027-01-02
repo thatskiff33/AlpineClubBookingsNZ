@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 import { Invoice } from "xero-node";
 
 const mocks = vi.hoisted(() => ({
@@ -781,6 +782,86 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
       expect(settleMocks.row).toHaveBeenCalledOnce();
       expect(await checked(listed("own", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
       expect(rowLeft()).toEqual([["own"]]);
+    });
+  });
+
+  // Which invoices are worth pointing out is `subscription-uncounted-invoice.test.ts`; here, when the check saves, replaces and empties the list.
+  describe("the invoices it saw and did not count, kept on the row for the billing preview (ALP-1462, INV-MONEY-064)", () => {
+    const third = () => listed("third", { invoiceNumber: "INV-0003", status: Invoice.StatusEnum.PAID, total: 115, amountCredited: 0, lineItems: line("205", "FULL") });
+    const THIRD = [{ id: "third", number: "INV-0003", totalCents: 11_500, partCredited: false, paid: true }];
+    /** Every list written to his row, added or changed, in order. */
+    const saved = () => [...mocks.subscriptionUpdateMany.mock.calls.map(([{ data }]) => data), ...mocks.subscriptionCreateMany.mock.calls.map(([{ data }]) => data[0])]
+      .flatMap((data) => ("uncountedXeroInvoices" in data ? [data.uncountedXeroInvoices] : []));
+    beforeEach(() => mocks.subscriptionCreateMany.mockResolvedValue({ count: 1 }));
+
+    it("with nothing found, saves what was left over with the row's own write, and replaces it whole the next time", async () => {
+      expect(await checked(third())).toEqual({ status: "NOT_INVOICED" });
+      expect(saved()).toEqual([THIRD]);
+      expect(mocks.subscriptionUpdateMany.mock.calls[0]![0].data).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null, uncountedXeroInvoices: THIRD });
+      mocks.subscriptionUpdateMany.mockClear();
+      await checked({ ...third(), ...VOIDED });
+      expect(saved()).toEqual([[]]);
+    });
+
+    it("puts it on the row it adds for a member who has none", async () => {
+      mocks.subscriptionFindUnique.mockResolvedValue(null);
+      mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+      await checked(third());
+      expect(mocks.subscriptionCreateMany).toHaveBeenCalledExactlyOnceWith({ data: [expect.objectContaining({ memberId: "sam", seasonYear: YEAR, status: "NOT_INVOICED", uncountedXeroInvoices: THIRD })], skipDuplicates: true });
+    });
+
+    describe("as a void is released", () => {
+      beforeEach(() => {
+        ownCharges = ["own"];
+        rowNames("own", { xeroInvoiceId: "own", invoiceReference: "MEMSUB-sams" });
+        mocks.getInvoice.mockResolvedValue({ body: { invoices: [listed("own", VOIDED)] } });
+      });
+
+      it("saves it in the release's own transaction, only on a row with no invoice and no mark by hand", async () => {
+        expect(await checked(third())).toEqual({ status: "NOT_INVOICED" });
+        expect(mocks.transaction).toHaveBeenCalledOnce();
+        expect(mocks.subscriptionUpdateMany).toHaveBeenLastCalledWith({
+          where: { memberId: "sam", seasonYear: YEAR, status: "NOT_INVOICED", xeroInvoiceId: null, manuallyMarkedPaidAt: null }, data: { uncountedXeroInvoices: THIRD } });
+        expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
+      });
+
+      it("adds no row where the member has none for the season: its creation date could change their bill", async () => {
+        mocks.subscriptionFindUnique.mockResolvedValue(null);
+        mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+        expect(await checked(listed("voided", VOIDED), third())).toEqual({ status: "NOT_INVOICED" });
+        expect(saved()).toEqual([THIRD]);
+        expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
+      });
+
+      it("reads as not looked at for a member with no contact", async () => {
+        mocks.memberFindUnique.mockResolvedValue({ id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: null });
+        mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+        await checked(third());
+        expect(saved()).toEqual([Prisma.DbNull]);
+      });
+    });
+
+    it("empties it as the row goes on an invoice", async () => {
+      await checked(listed("family"), third());
+      const [{ update, create }] = mocks.subscriptionUpsert.mock.calls[0]!;
+      expect([update.uncountedXeroInvoices, create.uncountedXeroInvoices]).toEqual([Prisma.DbNull, Prisma.DbNull]);
+    });
+
+    it("empties it for a member who needs no subscription", async () => {
+      const policy = vi.spyOn(await import("@/lib/membership-type-policy"), "resolveMembershipTypePolicyForMember").mockResolvedValue({ subscriptionBehavior: "NOT_REQUIRED" } as never);
+      try {
+        expect(await checked(third())).toEqual({ status: "NOT_REQUIRED" });
+      } finally { policy.mockRestore(); }
+      expect(saved()).toEqual([Prisma.DbNull]);
+      expect(mocks.getInvoices).not.toHaveBeenCalled();
+    });
+
+    it("writes over no mark made by hand while Xero was being asked", async () => {
+      mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+      mocks.subscriptionCreateMany.mockResolvedValue({ count: 0 });
+      await checked(third());
+      expect(mocks.subscriptionUpdateMany.mock.calls.map(([{ where }]) => where)).toEqual([
+        { memberId: "sam", seasonYear: YEAR, OR: [{ manuallyMarkedPaidAt: null }, { xeroInvoiceId: { not: null } }] }]);
     });
   });
 

@@ -3695,6 +3695,8 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+    -> no live one counted -> the contact's others, less any plainly for something else, are kept on the season row
+       (`uncountedXeroInvoices`, INV-MONEY-064, ALP-1462); the next preview that bills the member warns of them and confirming still bills
   a VOIDED charge, all claims released, no payment, not replaced -> every member it covered read in Xero as holding
   another live or paid season invoice -> its debt leaves the money journal; the charge stays VOIDED (INV-MONEY-062)
     -> one of them no longer covered (that invoice voided, credited in full or excluded), or marked paid by hand -> the
@@ -3820,6 +3822,11 @@ PAID (manual) -> NOT_INVOICED      manual reversal when no Xero invoice link exi
 PAID (manual) -> UNPAID            manual reversal on a legacy row that somehow carries an invoice link (clears provenance)
 PAID (manual) -> Xero-derived       a real Xero invoice links: Xero is authoritative again and the write clears the manual provenance columns
 ```
+
+`uncountedXeroInvoices` is a note beside the status, never a status (`INV-MONEY-064`):
+each check that leaves a row `NOT_INVOICED` replaces it, one that links an invoice or
+reads `NOT_REQUIRED` empties it, and a manual mark or its reversal leaves it alone.
+Releasing a void writes it only on a row that exists, and never adds one.
 
 Guards: manual mark-paid exists for cash payments where NO Xero invoice exists,
 so it is rejected (409) when the row carries a Xero invoice link ("record the
@@ -7372,6 +7379,24 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        (shortSinceBankClose), as two equal parts cannot be told
                        apart. The app's own late refund failing owes by that
                        sum too (shortOnceFailed); INV-PAY-190)
+(none) -> DEAD        (ALP-1347, any hand-made refund failing later: once every
+                       refund in the delivery is decided as above, whatever of it the open rows do
+                       not owe more of is owed for each closed card refund
+                       still short of it, oldest first, and never more than
+                       the refund was (shortOfClosedRows). It goes on the same
+                       card_refund_failed_later_<refund>: added to the row just
+                       raised, by a guarded write, or on a new one in place of
+                       not-resent. A row the app would have sent becomes dead.
+                       A bank-closed card refund is asked what it is short of
+                       now, less what a refund an officer named for another one
+                       has over; any other, only what this failure took from
+                       it. Of refunds that fail in one delivery each is asked
+                       alone first, then what they took between them, and what
+                       an open row owes again comes off once. A refund that
+                       stands still pays the row whose close counted it, though
+                       an officer says it paid none. Each slice names its debt,
+                       so other card refunds keep their buttons.
+                       Audited as failed-later-owed; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after
