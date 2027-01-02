@@ -3544,17 +3544,41 @@ $60.00 of credit, then the member: credit left $40.00, and the app says $40.00.
 > for up to 30 seconds, and payments and cancellations may fail in that time.
 > Restore a backup to a throwaway database first, as the cut-over gate above does for its rehearsal.
 
+It prints the database it is pointed at, without the password, and refuses to run
+unless the installation is declared a copy (`APP_ENVIRONMENT_ROLE=non-production`).
+It also refuses where the `.env` in the folder it is started from declares the live
+site and names the same database. Give the role on the command line, as below, and
+never `export` it: a deploy from the same shell would take it.
+
 ```bash
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --member <id>    # one member's account credit, with every booking it touched, then their subscription bills and joining fee
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group, or a member's credit with its bookings, counting as one
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --member <id>    # one member's account credit, with every booking it touched, then their subscription bills and joining fee
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group, or a member's credit with its bookings, counting as one
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
 ```
 
-With `--booking` and `--member` together, the bookings run first, then the
-member's credit, then their bills and fee. `--booking` alone and `--limit` try no
+On a Docker-only server, run it inside the migration image, as
+[Upgrading](UPGRADING.md#how-to-run-the-commands-on-a-docker-only-server) says.
+Both settings go in with `-e`. Written in front of `docker compose` they never
+reach the container, and the run is refused, because nothing there declares a copy:
+
+```bash
+docker compose --profile migrate run --rm --no-deps -T \
+  -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
+  migrate pnpm run --silent member-money:back-post > ~/member-money-trial.txt
+```
+
+**Always give both `-e` settings.** There is no `.env` in the container to check
+against, so with the role alone the trial would run on the live database. Read the
+`Target:` line it prints first, and stop it (Ctrl-C) if that is not the copy.
+
+**`--member` always means everything of that member**: their account credit with its
+bookings, then their bills and joining fee. A member with nothing in one of those
+has nothing to do there, and the run goes on. Beside it, `--booking` adds bookings,
+which run first, `--acknowledged` is read for the bookings, and `--season` leaves
+only that member's bills of one season. `--booking` alone and `--limit` try no
 bills or fees. `--limit` cannot be used with `--booking` or `--member`. There is no option that
 saves, no money moves, and nothing is sent to Stripe,
 Xero or anyone's email. Bookings and members are named by id, never by a person's name.
@@ -3670,21 +3694,60 @@ owing $0.00.
 
 **What was paid on an old bill is held only in Xero, so there are two steps.**
 
-1. **On the live site**, read the old invoices into a file:
+Both the live site and the copy must be on this release before you start. The
+live site needs the new command, and the copy needs the tables this release adds:
+restore a backup taken after the live site was upgraded.
+
+1. **On the live site**, read the old invoices into a file. On a Docker-only
+   server, which is how a live site normally runs, first set and pull
+   `MIGRATE_IMAGE` as
+   [Upgrading](UPGRADING.md#how-to-run-the-commands-on-a-docker-only-server) says.
+   Then, from the folder that holds `docker-compose.yml`:
 
    ```bash
-   pnpm run member-money:read-old-invoices --out <file.json>
+   mkdir -m 700 ~/ledger-invoices
+   APP_IMAGE="$MIGRATE_IMAGE" docker compose run --rm --no-deps -T \
+     --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger" app \
+     ./node_modules/.bin/tsx --conditions=react-server \
+     scripts/member-money-read-old-invoices.ts \
+     --out /ledger/old-invoices.json --site-database postgres:5432/tacbookings
+   ```
+
+   - The service is `app`, not `migrate`. Only `app` is given what this read needs:
+     the live site's role (`APP_ENVIRONMENT_ROLE=production`) and the keys that open
+     its Xero sign-in. The migration image is used because the app's own image has
+     no scripts in it. `APP_IMAGE=` in front changes the image for this one command
+     and touches no running container.
+   - `-v` and `--user` put the file in a folder on the server that only you can
+     open. Everything else in the container is thrown away when it ends.
+   - Do not add `-e DATABASE_URL`: this command must use the live site's own.
+   - `--site-database` is the database `docker-compose.yml` gives the app. Change it
+     only if you changed it there.
+
+   On a server with the code checked out and a `.env`, this is enough:
+
+   ```bash
+   pnpm run member-money:read-old-invoices --out ~/ledger-invoices/old-invoices.json
    ```
 
    It only reads. It is refused anywhere but the live site, because a copy holds
    the live site's Xero sign-in, and renewing that sign-in on a copy stops the
-   live site's working. It asks for forty invoices at a time with a 1.5 second
+   live site's working. For the same reason it prints the database it is pointed
+   at, without the password, and is refused unless that is the one the site's own
+   settings name: the `.env` in the folder it is started from, or `--site-database`
+   where there is none, as in a container. It is refused too where `--out` is
+   inside the repository, so the file cannot be committed or built into an image.
+
+   It asks for forty invoices at a time with a 1.5 second
    wait between requests, so 2,400 invoices are about 60 requests and two
    minutes. It uses only the share of the day's Xero calls kept for work that
    can wait. If that share is spent, or Xero says to wait, it stops and keeps
    the file: run the same command again and it carries on, reading again
-   anything it read more than three days ago. Exit status 0 means
-   every invoice has an answer; 2 means run it again. The file also keeps the
+   anything it read more than three days ago. Its last lines say whether every
+   invoice has an answer, how many have none and why, and whether a file was
+   saved. Exit status 0 means
+   every invoice has an answer; 2 means run it again. A damaged file is refused
+   without showing any of what is in it. The file also keeps the
    month the club's financial year ends, which only Xero may know; if Xero does
    not say, nothing is read. The file holds members'
    invoices and is written for its owner alone: keep it private, and delete it
@@ -3693,9 +3756,20 @@ owing $0.00.
 2. **On the restored copy**, give the trial the file:
 
    ```bash
-   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json>
-   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --season 2025     # that season's bills only
-   DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --member <id>     # one member's account credit, bills and joining fee
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json>
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --season 2025     # that season's bills only
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --member <id>     # one member's account credit, bills and joining fee
+   ```
+
+   On a Docker-only server, where the trial is run against the restored database:
+
+   ```bash
+   docker compose --profile migrate run --rm --no-deps -T \
+     -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
+     --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger:ro" migrate \
+     ./node_modules/.bin/tsx --conditions=react-server \
+     scripts/member-money-back-post.ts --read-xero /ledger/old-invoices.json \
+     > ~/member-money-trial.txt
    ```
 
    The trial asks Xero nothing. It refuses a file read from another Xero
@@ -3725,7 +3799,7 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `SUBSCRIPTION READY` | Every check passes. Billed, received, taken off (let off, closed as already paid, replaced by a newer bill, or covered by another invoice), left owing, and anything held |
 | `SUBSCRIPTION ALREADY POSTED` | The live site has already put all of it in the journal |
 | `SUBSCRIPTION LEFT OUT` | It cannot be proved, so none of that family's season counts. The line gives the reason and what to do |
-| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. A season whose own bill was closed or voided because it was paid on another invoice has this line as well. Counted, and read in a later part (Sekreton ALP-1495) |
+| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. The line names each such invoice. A season whose own bill was closed or voided because it was paid on another invoice has this line as well, and so has one that was on a Xero-only invoice before the app made its own bill, or before its member became exempt: Sam's $300.00 paid on the old invoice is not in his line for the new $115.00 bill. Counted, and read in a later part (Sekreton ALP-1495) |
 | `JOINING FEE READY`, `JOINING FEE LEFT OUT` | A joining fee invoiced before the ledger, at the amount its invoice was raised for |
 
 | Reason | Example | What to do |
@@ -3737,6 +3811,8 @@ row both covered, or by an age-group change. They are all ready or all left out.
 | `LET_OFF_DAY_UNKNOWN` | A bill was closed or let off and no record says on which day, or for whom | It stays on the list, because nothing is dated by guess. Give the list to the club's owner |
 | `SETTLED_DAY_UNKNOWN` | On a $300.00 family bill Sam was marked paid by hand, Kim became exempt on a day no record gives, and $50.00 was paid in Xero after the mark | It stays on the list. Give the list to the club's owner |
 | `NO_STORED_AMOUNT` | A joining fee's invoice link does not say what the fee was | It stays on the list, because no fee is priced again. Give the list to the club's owner |
+| `INVOICE_LINKED_TWICE` | One $75.00 joining fee invoice is linked to both Ann and Ben, and it was one person's fee | It stays on the list for both, and the total counts it once. Give the list to the club's owner |
+| `LINK_TURNED_OFF` | Sam had two records and paid a $75.00 joining fee on each. Merging them kept one invoice's link and turned the other's off, so $75.00 is ready and this line has the other $75.00. Deleting a member turns theirs off too | It stays on the list, under the id of the record that is gone. Give the list to the club's owner. Only a whole run shows it: `--member` with the kept record does not |
 | `WAITS_FOR_4B` | A season billed only in Xero | Nothing yet |
 | `CHANGED_DURING_THE_RUN` | A bill was made for the family while the run waited | Run it again |
 | `JOURNAL_WOULD_NOT_PASS` | A voided bill holds a hand mark's $115.00 and was then billed again, so the newer bill cannot be posted | Give it to a developer |
@@ -3754,6 +3830,14 @@ recorded. A deleted payment is not money received. A payment dated after the
 bill was marked paid by hand is held, because the mark had already paid it. A
 paid joining fee refunded by a credit note posts nothing for the refund, as on
 the live site.
+
+A note under a ready line that Xero shows an invoice "as voided, and this database
+has no record of that" means the bill or joining fee is shown as owed, and may
+never be asked for: look at it in Xero.
+
+**What is left out is totalled apart**, from the app's own records, even for a
+season another writer held or the final check refused. Where no record says what a
+joining fee was, the summary says how many are missing from that total.
 
 A note under a ready line that a bill "names no Xero invoice" means the app
 never recorded one for it. Look in Xero: if there is one, what was paid on it is

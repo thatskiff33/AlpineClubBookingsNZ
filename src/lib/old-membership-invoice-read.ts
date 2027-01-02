@@ -69,10 +69,20 @@ const fileSchema = z.object({
 export type OldInvoiceFile = z.infer<typeof fileSchema>;
 type Entry = OldInvoiceFile["invoices"][string];
 
-/** The file as the trial run reads it. Anything that is not one is refused whole: half a file is never used. */
+/**
+ * The file as the trial run reads it. Anything that is not one is refused whole:
+ * half a file is never used. The words are fixed: what a parser says of bad text
+ * quotes it, and this text is members' invoices.
+ */
 export function parseOldInvoiceFile(text: string): OldInvoiceFile {
-  const parsed = fileSchema.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new Error(`This is not a file pnpm run member-money:read-old-invoices wrote: ${parsed.error.issues[0]?.message ?? "unreadable"}`);
+  let held: unknown;
+  try {
+    held = JSON.parse(text);
+  } catch {
+    held = undefined;
+  }
+  const parsed = fileSchema.safeParse(held);
+  if (!parsed.success) throw new Error("This is not a file pnpm run member-money:read-old-invoices wrote, or only part of one. It may be damaged. Give another file, or read the invoices again into a new one.");
   return parsed.data;
 }
 

@@ -137,17 +137,8 @@ async function readPaidGroups(client: Pick<PrismaClient, "groupBookingSettlement
 }
 
 /** The members with any account credit, or those of `among` who have some, by id. */
-async function readMembersWithCredit(client: Pick<PrismaClient, "memberCredit">, among: readonly string[] | null): Promise<string[]> {
+export async function readMembersWithCredit(client: Pick<PrismaClient, "memberCredit">, among: readonly string[] | null): Promise<string[]> {
   return (await client.memberCredit.findMany({ where: among ? { memberId: { in: [...among] } } : {}, distinct: ["memberId"], orderBy: { memberId: "asc" }, select: { memberId: true } })).map((row) => row.memberId);
-}
-
-/** Which of the members named have account credit to try; the rest may still have bills or a joining fee. A name this database does not know is refused before anything runs. */
-export async function chooseMembersWithCredit(client: Pick<PrismaClient, "member" | "memberCredit">, memberIds: readonly string[]): Promise<string[]> {
-  if (memberIds.length === 0) return [];
-  const known = (await client.member.findMany({ where: { id: { in: [...memberIds] } }, select: { id: true } })).map((member) => member.id);
-  const unknown = memberIds.filter((id) => !known.includes(id));
-  if (unknown.length > 0) throw new Error(`No member ${unknown.join(", ")} in this database.`);
-  return readMembersWithCredit(client, memberIds);
 }
 
 export async function runMemberMoneyTrial(args: {
