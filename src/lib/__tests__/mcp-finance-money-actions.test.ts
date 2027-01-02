@@ -13,6 +13,7 @@
  * each route is the route map's and the guard's job, tested with them, and
  * who is shown each action is `mcp-finance-action-visibility.test.ts`.
  */
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClubTimeZone } from "@/lib/club-time";
@@ -943,6 +944,8 @@ describe("subscription billing actions", () => {
     scopeMemberIds: null,
     totalCents: 18_000,
     confirmationToken: TOKEN,
+    uncheckedForOtherInvoices: 1,
+    couldNotCheckForOtherInvoices: [{ memberId: "member-8", memberName: "Wiremu Ngata" }],
     entries: [
       {
         key: "entry-1",
@@ -1079,7 +1082,9 @@ describe("subscription billing actions", () => {
       args: { seasonYear: 2026, decisionDate: "2026-07-01" },
     });
     expect(JSON.stringify(connection)).not.toMatch(WITHHELD);
-    expect(connection).toMatchObject({ preview: { confirmationToken: TOKEN } });
+    expect(connection).toMatchObject({ preview: {
+      confirmationToken: TOKEN, uncheckedForOtherInvoices: 1, couldNotCheckForOtherInvoices: [{ memberId: "member-8", memberName: "Wiremu Ngata" }],
+    } });
     expect(browser).toMatchObject({ preview: PREVIEW, charges: [CHARGE], exceptions: [EXCEPTION] });
     expect(h.buildSubscriptionBillingPreview).toHaveBeenCalledWith(
       expect.objectContaining({ seasonYear: 2026, decisionDate: new Date("2026-07-01T00:00:00.000Z") }),
@@ -1172,6 +1177,7 @@ describe("subscription billing actions", () => {
       seasonYear: 2026,
       decisionDate: new Date("2026-07-01T00:00:00.000Z"),
       yearEndMonth: 3,
+      format: CLUB_FORMAT_TEST,
       xeroInvoicingOff: false,
     });
   });

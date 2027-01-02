@@ -661,7 +661,7 @@ whole components, so `sliceKey` stays empty. `createXeroCreditNote` and
 the note's and the payment's existing keys, with the Xero id as the provider
 object; a replay hashes the stored request's lines, never rebuilt ones. A note
 whose cents differ is `CENTS`; one naming no single debt (a watermark note) or a
-missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note already
+missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note still
 covers is `ALREADY_COVERED`. The coverage key refuses a race that loses; the
 losing document retries once, sees the winner and records `ALREADY_COVERED`, so
 it still has a manifest (#5553; all three roles here). One limit: a Stripe
@@ -852,9 +852,7 @@ a successor from covering a stay cancelled since. An update of the
 child's invoice stands on the successor once it exists; an update recorded
 before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
 so (manifests are write-once). It loses nothing: an update copies the issued
-invoice's amounts and covers no component. The refund roles' own cover read
-does not yet skip released cover (`release: { is: null }`); that is #5724,
-separate from this. Primaries refused before this release have no row, and
+invoice's amounts and covers no component. Primaries refused before this release have no row, and
 none is backfilled. A read-only query lists the candidates: every group
 child's created primary invoice with no manifest row. That is wider than the
 refused ones (it includes a child invoice created before primary manifests were
@@ -877,7 +875,15 @@ Coverage ends only by an insert-only `MemberMoneyExportCoverageRelease` row,
 written by `releaseCombinedGroupInvoiceManifest` (from the void handlers, the
 recorder or the payments cycle's sweep below) when Xero holds the invoice void
 or holds no such invoice, never when it carries money; the next document then
-covers the component at the next coverage generation. A replacement invoice
+covers the component at the next coverage generation. Every check for cover
+already held, the invoices', the edit credit note's and the three refund
+roles', counts only live cover, by one condition (`LIVE_COVER_MANIFEST`,
+#5724). Nothing releases refund or edit-note cover yet. Whoever builds that
+release must also settle two things these checks do not: a note recorded
+`ALREADY_COVERED` before the release stays a conflict, as only the two invoice
+roles have a successor under `|after-release`; and a capture receipt's sum of
+the cents other receipts cover (`coveredByOtherReceipts`) still counts
+released rows. A replacement invoice
 whose settlement's earlier invoice still covers a child is `ALREADY_COVERED`
 like any other: a visible conflict row with no coverage, so nothing sent to
 Xero goes unrecorded, even behind an earlier invoice that carries money and

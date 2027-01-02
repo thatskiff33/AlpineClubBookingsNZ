@@ -16,14 +16,6 @@ import { routeIdParamsSchema } from "@/lib/route-id-params";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { MEMBER_DETAIL_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-members";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
-};
-
 /**
  * GET /api/admin/members/[id]
  * Get full member detail including subscriptions, bookings, audit logs, and stats.
@@ -36,7 +28,6 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "view" },
   });
   if (!guard.ok) return guard.response;
@@ -70,7 +61,6 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "edit" },
   });
   if (!guard.ok) return guard.response;
@@ -129,7 +119,6 @@ export async function PUT(
  */
 export async function DELETE() {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "edit" },
   });
   if (!guard.ok) return guard.response;

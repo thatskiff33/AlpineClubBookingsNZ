@@ -10,6 +10,7 @@ import type {
   MembershipFeeProrationRule,
   SubscriptionStatus,
 } from "@prisma/client";
+import type { ClubFormat } from "@/lib/club-format";
 import type { SubscriptionBillingExceptionCode } from "@/lib/membership-subscription-billing";
 
 // One resolved invoice line of an annual fee (#1932, E6). `xeroAccountCode` /
@@ -119,6 +120,9 @@ export type SubscriptionBillingPreview = {
   // `confirmationToken`, and the descriptions are part of that token — so confirm
   // must replay the year-end the preview used rather than resolve a fresh one.
   yearEndMonth: number;
+  // ALP-1462: the club's currency and locale a warning's amounts were written in,
+  // frozen for the same reason: the warnings are part of the token.
+  format: ClubFormat;
   dueDays: number;
   scopeMemberIds: string[] | null;
   // #4519: previewed with the Xero module off, so confirming bills in the app
@@ -206,6 +210,15 @@ export type SubscriptionBillingPreview = {
   // a byte-identical token. `totalCents` stays the season entries' total.
   ageUpAdjustments: SubscriptionBillingAgeUpAdjustment[];
   confirmationToken: string;
+  // ALP-1462 (INV-MONEY-064): members billed here, with a Xero contact, whose other
+  // invoices for the season no membership check has looked for yet, and Repair Stale
+  // Linked Members will. 0 while Xero is off. A count to act on, not part of the
+  // token: looking changes no charge.
+  uncheckedForOtherInvoices: number;
+  // ALP-1462: members billed here whom Repair cannot clear (an old "not required" row, or
+  // no row and a voided bill), named so an officer can look in Xero. Empty while Xero is
+  // off; not in the token.
+  couldNotCheckForOtherInvoices: Array<{ memberId: string; memberName: string }>;
   // Subscription-category decoupling (review finding): more than one member
   // billed SOLO (no family group) under the SAME category this run. Solo
   // category billing is deliberately not an error on its own — a club can

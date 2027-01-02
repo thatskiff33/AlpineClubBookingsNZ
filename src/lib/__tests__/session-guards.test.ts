@@ -193,7 +193,7 @@ describe("requireAdmin", () => {
     mockAuth.mockReset();
   });
 
-  it("allows routes to preserve a legacy non-admin envelope", async () => {
+  it("lets a route word its own 403 for a signed-in caller without access", async () => {
     mockAuth.mockResolvedValue({ user: { id: "member-1", role: "MEMBER", accessRoles: [{ role: "USER" }] } });
     mockFindUnique.mockResolvedValue({
       active: true,
@@ -205,13 +205,13 @@ describe("requireAdmin", () => {
 
     const result = await requireAdmin({
       forbiddenResponse: () =>
-        NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        NextResponse.json({ error: "Ask a full admin for access." }, { status: 403 }),
     });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.response.status).toBe(401);
-      await expect(result.response.json()).resolves.toEqual({ error: "Unauthorized" });
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({ error: "Ask a full admin for access." });
     }
   });
 

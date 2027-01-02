@@ -18,6 +18,7 @@ import {
   subscriptionBillingMutationSchema,
   subscriptionBillingQuerySchema,
 } from "@/lib/subscription-billing-request-schemas";
+import { clubFormatValues } from "@/lib/club-format-server";
 import { dateOnlyInstantOf } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
 import { isDateOnlyString, parseDateOnly } from "@/lib/date-only";
@@ -300,7 +301,7 @@ export async function POST(request: Request) {
       let reconciled: Awaited<ReturnType<typeof reconcileSubscriptionBillingExceptions>>;
       try {
         reconciled = await reconcileSubscriptionBillingExceptions({
-          seasonYear, decisionDate, yearEndMonth, xeroInvoicingOff: !(await isXeroInvoicingEnabled()),
+          seasonYear, decisionDate, yearEndMonth, format: await clubFormatValues(), xeroInvoicingOff: !(await isXeroInvoicingEnabled()),
         });
       } catch (error) {
         // #5458: it waits on the season key behind a confirm for up to the
