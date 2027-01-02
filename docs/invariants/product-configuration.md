@@ -423,15 +423,13 @@ home for that explanation and is not repeated here.
 
 - **The club's GST treatment is a schedule of dated periods, not one flag.**
   `ClubTaxSettings` holds the periods — whether the club is GST-registered, the
-  rate in basis points, and the Xero tax type its revenue carries — each one
-  naming the club civil date it starts from (#4626/#4632, decision D3 in
+  rate in basis points, and its revenue's Xero tax type — each naming the club
+  date it starts from (#4626/#4632, decision D3 in
   [`member-money-ledger.md`](../design/member-money-ledger.md#d3-tax-and-recognition-keep-each-charges-actual-treatment)).
   `loadClubTaxSchedule` in
   [`club-tax-settings.ts`](../../src/lib/club-tax-settings.ts) is the one
   reader. An absent `"default"` row means registered at 1500 basis points,
-  Xero code `OUTPUT2`, from 2010-10-01 — the GST-inclusive 15% treatment
-  documents already use. Prices are GST-inclusive, so
-  "inclusive" is the treatment itself, not a setting.
+  Xero code `OUTPUT2`, from 2010-10-01. Prices are GST-inclusive.
 - **One reader, one renderer, one answer.** The member-money journal and every
   Xero document resolve the same schedule through the same helpers
   ([`xero-tax-rendering.ts`](../../src/lib/xero-tax-rendering.ts),
@@ -440,8 +438,8 @@ home for that explanation and is not repeated here.
 - **Which period a charge takes is fixed by its own anchor, never the render
   or post date** (owner decision A, 11 Nov 2026): a booking's anchor is its own
   `createdAt` (a group place's, its organiser's booking's), so it keeps the
-  treatment in force when made for its whole life; the journal and Xero read
-  the one `readBookingTaxAnchorInstant`.
+  treatment it was made under for life; the journal and Xero read the one
+  `readBookingTaxAnchorInstant`.
   A date the schedule does not cover refuses only a fresh split, never a guess.
 - **The one writer is behind Full Admin, audited:**
   `saveClubTaxPeriod`/`deleteClubTaxPeriod`
@@ -452,8 +450,10 @@ home for that explanation and is not repeated here.
   (the fee's own date) in its dates. With Xero on, Xero must carry a changed
   code.
   `club-tax-settings-one-writer-census.test.ts` holds every other path to reads.
-- **It is instance-local:** a legal fact about this club, excluded from config
-  transfer.
+- **The GST number is one club-wide value, outside the schedule** (#5291):
+  `ClubGstNumberSettings`, finance edit. The app's own "Tax invoice" needs it
+  and prints the journal's GST (`readBookingInvoiceGst`), never recomputed.
+- **Both are instance-local**, excluded from config transfer.
 
 ## INV-CONFIG-008
 

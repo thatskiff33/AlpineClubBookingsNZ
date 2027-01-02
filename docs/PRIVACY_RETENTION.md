@@ -307,6 +307,7 @@ kinds stay as they were either way:
 | `ClubTimeSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `ClubFormatSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `ClubTaxSettings` | Club tax schedule and the officer who scheduled each period | While the period can render a Xero document; keep attribution for the tax record | Keep |
+| `ClubGstNumberSettings` | The club's GST number and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `XeroTaxCategoryMapping` | Club tax categories mapped to Xero tax rates, and the officer who last mapped each | While Xero is connected; keep attribution for the tax record | Keep |
 | `LoginSecuritySetting` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `AnalyticsSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |

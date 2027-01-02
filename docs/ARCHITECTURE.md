@@ -2118,6 +2118,12 @@ shape, `member-lifecycle-actions` owns archive/delete request handling, and
 `membership-cancellation-*` owns the cancellation request, confirmation,
 approval, Xero, settings, and status-label flow.
 
+The Finance → GST page's number card (#5291, `gst-number-card.tsx`) is a
+staged-edit section with its own `useSectionEditState` and its own
+`PUT /api/admin/club-gst-number`, so it shares no whole-object PUT with the GST
+periods or Stripe fee cards beside it. Finance edit changes it while those two
+stay Full Admin, and each card keeps its own view-only banner.
+
 Officer two-factor (#4618) sits on the same layer. `/admin/security` adds
 `officer-two-factor-card`, a staged-edit section with its own
 `useSectionEditState` and its own `PUT /api/admin/security/officer-two-factor`,

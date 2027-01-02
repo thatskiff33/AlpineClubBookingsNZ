@@ -184,7 +184,11 @@ Your booking page still has a **Download invoice** button, and it saves an
 invoice the app makes from your booking:
 
 - titled **Invoice**, from the club's legal name and postal address (set by
-  the club under Club identity), with the lodge named as the place of stay;
+  the club under Club identity), with the lodge named as the place of stay. If
+  the club has recorded that it was GST-registered when the booking was made
+  (for a place in a group, when the organiser's booking was made), it is titled
+  **Tax invoice** and also shows the club's GST number and the GST included in
+  the total;
 - the date you downloaded it and your booking reference (there is no invoice
   number);
 - one line per guest for each run of nights at one price, one line per promo
@@ -208,9 +212,9 @@ to contact the club for a copy of the invoice when:
 - the booking already has an invoice in the club's accounts (from before the
   club stopped using Xero);
 - an extra charge has been raised on the booking, even one later withdrawn; or
-- the club has recorded that it was GST-registered when the booking was made
-  (for a place in a group, when the organiser's booking was made). The app
-  does not make the invoice for those bookings yet.
+- the booking should get a **Tax invoice**, but the club has not set its GST
+  number or the app has no matching GST amount recorded for the booking, as
+  when the booking is not confirmed yet.
 
 Downloads count towards the same limits as above.
 

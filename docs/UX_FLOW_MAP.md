@@ -392,9 +392,9 @@ Journey: Choose a report, set the period and filters, then inspect or export the
 
 Screen: `/admin/finance/gst`.
 
-Shows: GST periods, return records, and Stripe fee GST.
+Shows: GST periods, return records, GST number, Stripe fee GST.
 
-Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
+Journey: Full Admins manage periods and Stripe fee GST; finance editors set the number.
 
 [Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
