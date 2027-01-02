@@ -46,6 +46,7 @@ export async function allocationsPutBackInXero(creditNoteId: string, targets: Ac
   return targets.filter((target) => invoiceIds.has(target.invoiceId));
 }
 
+/** The invoices a record of this note's allocation has ended on. */
 export async function endedAllocationInvoices(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, creditNoteId: string) {
   const ended = await db.xeroObjectLink.findMany({
     where: {

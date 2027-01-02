@@ -4,29 +4,29 @@ officer
 
 ## What to do
 
-Wait one day after this release is running. Failed Xero credit note events retry themselves, so
-most need nothing from you. Then open Xero in the Finance area of Admin, find the Inbound Events
-panel and set its status filter to failed.
+Before the deploy, write down which members are affected, because afterwards the failed events retry
+themselves within about 15 minutes and leave the failed list. Open Xero in the Finance area of Admin,
+find the Inbound Events panel and set its status filter to failed. List every credit note event whose
+error says "local slices are ambiguous" or "invalid funding provenance". Open each note in Xero: its
+contact is the member, and its reference names the booking. For each one, write down the member's
+Account Credit balance from their page in Admin, what the note is allocated to now in Xero, and
+whether anybody has already given the member that credit back by hand.
 
-Look for a credit note event whose error says "local slices are ambiguous" or "invalid funding
-provenance". Press Retry on it once. If it fails again with other words, those words say
-what is wrong. If they say the member's credit is short, or that Xero allocates more than the
-credit has left, lower that note's allocation in Xero to what the member can cover, then press
-Retry again.
+An hour after the new version is running, look at each listed member again. Where a note had been
+cut or removed in Xero, the member now has the difference. If somebody had also given it by hand,
+the member has it twice: ask for an adjustment that takes one of the two away.
 
-If the note was moved whole from one booking to another of the same member, lowering it is not
-the answer: give that one to a developer (ALP-1409).
+Then set the filter to failed again. For a listed note that still fails, read the new words:
 
-Do not also give or take the same money by hand. Where somebody already gave a member back
-credit for one of these notes by hand, the retry will give it again: ask for an adjustment
-that takes one of the two away.
+- the member's credit is short, or Xero allocates more than the credit has left: lower that note's
+  allocation in Xero to what the member can cover, then press Retry;
+- part or all of the note was moved from one booking to another of the same member: give it to a
+  developer (ALP-1409). Lowering it is not the answer;
+- the note "was put back on invoice": give it to a developer, and make no adjustment. This can also
+  appear for a note that was not on your list, where an allocation was removed and put back in the past.
 
 ## How to check it worked
 
-The Inbound Events panel shows no failed credit note event with either of those messages.
-
-A member whose note was cut in Xero before this release may have more credit now. On the member's
-page in Admin, the Account Credit card shows it as a row described "Xero allocation
-reconciliation for booking" with the booking's reference. The row's amount is the difference
-between what the app had recorded and what Xero shows. One such row for each cut is right. Two
-rows for one cut are not: give that to a developer.
+The Inbound Events panel shows no failed credit note event with either of the two messages you
+searched for. Each listed member's balance has gone up by what was cut or removed from their note
+in Xero, once, and is unchanged where nothing was.

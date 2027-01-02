@@ -20,6 +20,7 @@ export interface NotePaymentTarget {
   invoiceId: string;
   /** The payment's other invoices the note is or was on, their cents counted in `amountCents`. */
   otherInvoices: AccountCreditAllocationTarget[];
+  /** The app's records behind an allocation the reading no longer shows, to be found unchanged under the member's key. */
   removalLinks: { id: string; updatedAt: Date }[];
   amountCents: number;
 }
@@ -49,6 +50,8 @@ async function includeDeletedAppliedCreditAllocationTargets(
       ? metadata.invoiceId
       : null;
     if (invoiceId && !targetsByInvoiceId.get(invoiceId)?.amountCents) {
+      // Written after Xero was asked, so the answer cannot speak for it: asked again, never skipped, as the allocation may
+      // really be gone. `updatedAt`, not `createdAt`: the same cents allocated again bring an ended link back.
       if (askedAt && link.updatedAt >= askedAt) {
         throw new XeroAppliedCreditOperationBusyError(`Credit note ${creditNoteId} changed while Xero was being asked about invoice ${invoiceId}. Retry the sync.`);
       }

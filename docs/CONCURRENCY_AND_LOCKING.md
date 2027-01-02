@@ -10307,7 +10307,17 @@ engine writes its slices, calls Xero, and stamps last, each under the key, and i
 between both hold the same cents. One reading's bookings are repaired in one
 transaction each, so a move between two bookings can leave the balance below zero
 until the second commits; a rise is allowed that only as far as the rest of the
-reading restores it. If the second fails, the event is retried and finishes it.
+reading would restore it, as read then. If the second fails, the event is retried.
+LIMIT: a cancel that keeps the credit and commits between the two leaves the
+balance below zero for good, since the fall then gives nothing back.
+Which bookings a reading names is read before the key. A removal is judged again
+under it: the records that proved the allocation must still be active and
+unwritten since, or the repair throws busy, as it does where one is newer than
+the question to Xero (`removalLinks`). So neither another sync nor the app's own
+give-back can have its newer allocation taken for a removal. An amount Xero does
+show is not checked for age (ALP-1409). An allocation shown on a live booking that
+holds no slice, on an invoice an ended record names, fails the event and moves
+nothing; while a give-back is unfinished it is busy instead.
 A note with no allocation recorded now, which Xero shows again on an invoice its
 ended allocation links name, reaches the repair for cancelled bookings only: the
 status is read under the member key, and a live booking is left alone.

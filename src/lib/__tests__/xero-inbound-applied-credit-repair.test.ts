@@ -407,6 +407,20 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.memberCreditCreate).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: while the app's own give-back is unfinished, its ended record is no put-back: the sync waits", async () => {
+    h.tx.xeroObjectLink.findMany.mockResolvedValue([{ metadata: { invoiceId: "invoice-1" } }]);
+    h.operationFindMany.mockResolvedValue([{ id: "dealloc-running", status: "RUNNING", requestPayload: { queueType: "APPLIED_CREDIT_DEALLOCATION" } }]);
+    await expect(repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 2000 }])).rejects.toThrow("dealloc-running is RUNNING");
+  });
+
+  it("an ended record on one invoice says nothing of a live booking the note still has slices on", async () => {
+    h.tx.xeroObjectLink.findMany.mockResolvedValue([{ metadata: { invoiceId: "invoice-1" } }]);
+    h.sliceCount.mockResolvedValue(1);
+    h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+    h.memberCreditAggregate.mockResolvedValueOnce({ _sum: { amountCents: 0 } }).mockResolvedValue({ _sum: { amountCents: -3000 } });
+    await expect(repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 3000 }])).resolves.toMatchObject({ matchedPayments: 1 });
+  });
+
   it("MUTATION: one note on two invoices of one payment is one target: both amounts, recorded against the payment's own invoice", async () => {
     h.prisma.payment.findMany.mockResolvedValue([{ id: "payment-1", bookingId: "booking-1", xeroInvoiceId: "invoice-1", booking: { memberId: "member-1" } }]);
     h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });

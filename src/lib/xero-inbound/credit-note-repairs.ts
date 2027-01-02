@@ -649,7 +649,10 @@ async function noteIsSlicedHere(tx: Prisma.TransactionClient, xeroCreditNoteId: 
 }
 
 /**
- * `INV-PAY-198`: refuse a rise if the projected balance is negative. Later bookings can change before they commit.
+ * `INV-PAY-198`: a rise the member's credit cannot cover is refused whole: the throw rolls the target's transaction
+ * back. An allocation moved between live bookings is a rise here and a fall in a later target of the same reading, so a
+ * balance below zero is judged as those targets would leave it now. LIMIT: each commits on its own, so a cancel landing
+ * between them keeps the fall's credit and can leave the balance below zero.
  */
 async function assertBalanceCoversRise(tx: Prisma.TransactionClient, rise: { creditNoteId: string; bookingId: string; memberId: string; takenCents: number }, laterTargets: readonly NotePaymentTarget[], format: ClubFormat): Promise<void> {
   let balanceCents = await getMemberCreditBalance(rise.memberId, tx);
@@ -705,6 +708,7 @@ export async function repairAccountCreditAllocationBusinessState(
         skippedAllocations += 1;
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
+      // The reading was matched to the app's records before the key: a give-back or another sync may have moved on since.
       if (target.removalLinks.length && await tx.xeroObjectLink.count({ where: { active: true, OR: target.removalLinks } }) !== target.removalLinks.length) {
         throw new XeroAppliedCreditOperationBusyError(`The allocation of credit note ${creditNoteId} changed before its removal could be recorded. Retry the sync.`);
       }
@@ -714,6 +718,8 @@ export async function repairAccountCreditAllocationBusinessState(
       if (liveAllocation && !slicedHere) {
         const ended = await endedAllocationInvoices(tx, creditNoteId);
         const invoice = [target, ...target.otherInvoices].find(({ invoiceId, amountCents }) => amountCents > 0 && ended.has(invoiceId));
+        // The app's own give-back also ends its record and makes the allocation again: while one runs, this waits instead.
+        if (invoice) await assertNoAppliedCreditDeallocationFence(payment.id, tx);
         if (invoice) throw new Error(`Credit note ${creditNoteId} was put back on invoice ${invoice.invoiceId} in Xero after the member got the credit back. The app cannot take it back automatically. Ask a developer to check booking ${payment.bookingId} before making any adjustment.`);
       }
       if (cancelledBookingsOnly && restoredCents === null) return;
