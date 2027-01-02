@@ -346,14 +346,15 @@ describe("MemberGroupJoinPanel, a child with no adult", () => {
     if ("summary" in options) fireEvent.click(await screen.findByText("Internet Banking"));
     fireEvent.click(await screen.findByRole("button", { name: label }));
     await screen.findByText(/Kid Member: /);
-    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" }));
+    // The focus moves in an effect, which can run just after the text appears.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" })));
     expect(screen.queryByText(/taken to pay|won't be charged|How would you like to pay|Internet Banking/)).toBeNull();
     const button = screen.getByRole("button", { name: "Send to an officer" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/How will the child be looked after/), { target: { value: " Aunt " } });
     fireEvent.click(button);
     const waits = await screen.findByText("Sent to an officer");
-    expect(document.activeElement).toBe(waits.closest("[tabindex]"));
+    await waitFor(() => expect(document.activeElement).toBe(waits.closest("[tabindex]")));
     expect(sent.map((body) => body.adultSupervisionReason)).toEqual([undefined, "Aunt"]);
     expect(screen.queryByText(/You're in|Payment reference|nothing more to pay/)).toBeNull();
     expect(pushMock).not.toHaveBeenCalled();

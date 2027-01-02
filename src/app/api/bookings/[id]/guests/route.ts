@@ -89,6 +89,7 @@ import {
   normalizeBookingGuestInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import type { LinkedMemberAge } from "@/lib/linked-member-age";
 import { noticeFamilyMembersAdded, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
@@ -287,7 +288,7 @@ export async function POST(
         include: {
           guests: {
             include: {
-              nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+              nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
             },
           },
           payment: true,
@@ -366,8 +367,8 @@ export async function POST(
       // the bookable-tier zod inference.
       let normalizedNewGuests: Array<
         Omit<(typeof newGuests)[number], "ageTier"> & { ageTier: AgeTier } &
-          MemberGuestConsentGuestFields
-      > = newGuests;
+          MemberGuestConsentGuestFields & LinkedMemberAge
+      >;
       // The cross-family rows this add will create, keyed by target member id.
       // Populated inside the transaction and consumed AFTER it commits.
       let memberGuestEntries = new Map<string, MemberGuestConsentWritePlanEntry>();
@@ -596,11 +597,10 @@ export async function POST(
         guests: [
           ...booking.guests,
           ...normalizedNewGuests.map((guest) => ({
-            ageTier: guest.ageTier,
+            ageTier: guest.ageTier, member: guest.member,
             consentStatus: guestConsentStatus(guest),
             // An added guest stays the whole booking.
-            stayStart: null,
-            stayEnd: null,
+            stayStart: null, stayEnd: null,
             nights: null,
           })),
         ],

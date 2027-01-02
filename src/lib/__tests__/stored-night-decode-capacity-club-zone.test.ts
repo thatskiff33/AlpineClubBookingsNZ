@@ -125,6 +125,7 @@ function guest(stay: Partial<BookingGuestInput>): BookingGuestInput {
     lastName: "Guest",
     ageTier: AgeTier.ADULT,
     isMember: true,
+    member: { ageTier: AgeTier.ADULT },
     ...stay,
   };
 }

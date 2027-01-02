@@ -20,7 +20,8 @@ import {
   getBookingGuestValidationErrorResponse,
 } from "@/lib/booking-guests";
 import { BookingPromoError } from "@/lib/booking-create";
-import { supervisionAnswerShape, SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
+import { SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
 import {
   getMembershipTypeBookingPolicyErrorBody,
   MembershipTypeBookingPolicyError,

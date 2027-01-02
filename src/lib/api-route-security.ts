@@ -104,7 +104,7 @@ export const explicitPublicApiRoutes = {
   "src/app/api/booking-requests/quote/route.ts": {
     boundary: "public",
     reason:
-      "Anonymous indicative non-member pricing quote for the booking request form, gated by the pricing-visibility setting and rate limited.",
+      "Anonymous quote for the booking request form, rate limited: an indicative non-member price, gated by the pricing-visibility setting, and the dates on which a child in the party just sent has no adult (INV-HOST-061). It names nobody and looks nobody up.",
   },
   "src/app/api/booking-requests/respond/[token]/route.ts": {
     boundary: "public",

@@ -144,6 +144,7 @@ export function resolveImportBooking(
   for (const guest of booking.guests) {
     let memberId: string | null = null;
     let ageTier = guest.ageTier;
+    let member: ResolvedImportGuest["member"] = null;
     if (guest.isMember) {
       const match = matchMember(members, guest.identity, `The guest on line ${guest.lineNumber}`);
       if ("refusal" in match) {
@@ -152,6 +153,7 @@ export function resolveImportBooking(
       }
       memberId = match.member.id;
       ageTier = match.member.ageTier;
+      member = { ageTier };
       const earlier = lineByMemberId.get(memberId);
       if (earlier !== undefined) {
         refusals.push({
@@ -170,6 +172,7 @@ export function resolveImportBooking(
       ageTier: ageTier ?? AgeTier.ADULT,
       isMember: guest.isMember,
       memberId,
+      member,
       stayStart: parseDateOnly(guest.checkIn),
       stayEnd: parseDateOnly(guest.checkOut),
       priceCents: guest.amountCents,
