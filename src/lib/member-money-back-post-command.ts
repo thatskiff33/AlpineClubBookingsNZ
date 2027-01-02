@@ -125,7 +125,7 @@ async function membersWithCredit(client: PrismaClient, memberIds: readonly strin
 }
 
 /** The whole command. Returns its exit status; a failure is thrown. */
-export async function memberMoneyBackPostCommand(args: {
+export async function trialRunCommand(args: {
   argv: readonly string[];
   databaseUrl: string;
   /** Where the command was started: `.env` is read from here. */

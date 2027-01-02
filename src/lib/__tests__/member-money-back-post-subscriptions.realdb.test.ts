@@ -698,10 +698,10 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
     });
 
     it("the command with --member: the member's account credit, then their bills; nothing to do where they have neither", async () => {
-      const { memberMoneyBackPostCommand } = await import("@/lib/member-money-back-post-command");
+      const { trialRunCommand } = await import("@/lib/member-money-back-post-command");
       const command = async (...ids: string[]) => {
         const printed: string[] = [];
-        const status = await memberMoneyBackPostCommand({ argv: [...ids.flatMap((id) => ["--member", id]), "--json"], databaseUrl: process.env.DATABASE_URL!, folder: import.meta.dirname, client: db, print: (text) => { printed.push(text); } });
+        const status = await trialRunCommand({ argv: [...ids.flatMap((id) => ["--member", id]), "--json"], databaseUrl: process.env.DATABASE_URL!, folder: import.meta.dirname, client: db, print: (text) => { printed.push(text); } });
         const { outcomes = [], membership } = JSON.parse(printed.at(-1)!) as { outcomes?: { memberId: string }[]; membership: { outcomes: { kind: string }[] } };
         return { status, credit: outcomes.map((one) => one.memberId), bills: membership.outcomes.map((one) => one.kind) };
       };

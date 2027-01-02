@@ -15,7 +15,7 @@ vi.mock("@/lib/club-format-settings", async (original) => ({ ...(await original<
 vi.mock("@/lib/member-money-back-post", async (original) => ({ ...(await original<object>()), runMemberMoneyTrial: h.bookings }));
 vi.mock("@/lib/member-money-back-post-subscriptions", async (original) => ({ ...(await original<object>()), runMembershipTrial: h.bills, refuseAnotherOrganisationsFile: h.otherOrganisation }));
 
-import { memberMoneyBackPostCommand } from "@/lib/member-money-back-post-command";
+import { trialRunCommand } from "@/lib/member-money-back-post-command";
 import type { MembershipOutcome } from "@/lib/member-money-back-post-subscriptions-report";
 
 const COPY = "postgresql://postgres:copy-secret@127.0.0.1:55443/postgres";
@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-const run = (...argv: string[]) => memberMoneyBackPostCommand({ argv: argv.map((arg) => (arg.endsWith(".json") ? join(folder, arg) : arg)), databaseUrl: COPY, folder, client, print: (text) => { printed.push(text); } });
+const run = (...argv: string[]) => trialRunCommand({ argv: argv.map((arg) => (arg.endsWith(".json") ? join(folder, arg) : arg)), databaseUrl: COPY, folder, client, print: (text) => { printed.push(text); } });
 /** What each part was asked to try; null where it was not run. */
 const asked = () => {
   const [bookings, bills] = [h.bookings.mock.calls[0]?.[0], h.bills.mock.calls[0]?.[0]];

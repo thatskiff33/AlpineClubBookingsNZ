@@ -22,13 +22,13 @@ import "dotenv/config";
 import process from "node:process";
 
 import logger from "../src/lib/logger";
-import { memberMoneyBackPostCommand } from "../src/lib/member-money-back-post-command";
+import { trialRunCommand } from "../src/lib/member-money-back-post-command";
 import { prisma } from "../src/lib/prisma";
 
 // The live doors log each credit row they leave for this run, on the same output as the report, which names every one itself.
 logger.level = "warn";
 
-memberMoneyBackPostCommand({ argv: process.argv.slice(2), databaseUrl: process.env.DATABASE_URL ?? "", folder: process.cwd(), client: prisma, print: (text) => process.stdout.write(`${text}\n`) })
+trialRunCommand({ argv: process.argv.slice(2), databaseUrl: process.env.DATABASE_URL ?? "", folder: process.cwd(), client: prisma, print: (text) => process.stdout.write(`${text}\n`) })
   .then((status) => {
     process.exitCode = status;
   })
