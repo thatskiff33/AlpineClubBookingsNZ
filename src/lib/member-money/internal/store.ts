@@ -528,6 +528,14 @@ function coverageRoleGroup(role: MemberMoneyExportDocumentRole): MemberMoneyExpo
 }
 
 /**
+ * Cover that is LIVE: no release ends its manifest's coverage. The one
+ * condition every "is this already covered?" read puts on the covering manifest
+ * (`INV-SSOT`, #5724). A read that leaves it out takes cover already ended for
+ * cover that stands, and leaves the replacement document's debt uncovered.
+ */
+export const LIVE_COVER_MANIFEST = { release: { is: null } } as const satisfies Prisma.MemberMoneyExportManifestWhereInput;
+
+/**
  * The generation a new coverage row of `role` takes: one after the highest
  * generation of the same component its role group released, else 0. A live
  * row at that generation makes the insert fail on the unique key, which is the
@@ -562,7 +570,7 @@ export async function readLiveInvoiceCoverage(
   if (components.length === 0) return [];
   const rows = await db.memberMoneyExportCoverage.findMany({
     where: {
-      documentRole: { in: [...INVOICE_COVERAGE_ROLES] }, sliceKey: "", manifest: { release: { is: null } },
+      documentRole: { in: [...INVOICE_COVERAGE_ROLES] }, sliceKey: "", manifest: LIVE_COVER_MANIFEST,
       OR: components.map((c) => ({ account: c.account, chargeIdentity: c.chargeIdentity })),
     },
     select: { account: true, chargeIdentity: true, documentRole: true, manifest: { select: { settlementId: true, providerInvoiceId: true } } },

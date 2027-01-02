@@ -14,7 +14,7 @@ import {
 } from "./modification-credit-note-plan";
 import { readItemisedShareSliceEvents, readReviewClosure, readSupplementarySliceEvent } from "./supplementary-invoice-manifest";
 import { confirmBilledSliceDocument, type SliceEvent } from "./supplementary-invoice-plan";
-import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
+import { isCoverageRaceLostTwice, LIVE_COVER_MANIFEST, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * AN EDIT'S CREDIT NOTE'S EXPORT MANIFEST, FOR THE SENDER (#4525, Ledger M13;
@@ -69,7 +69,7 @@ async function refuseCoveredSlices(db: Db, plan: ModificationCreditNotePlan): Pr
     where: {
       documentRole: "MODIFICATION_CREDIT_NOTE",
       OR: plan.coverage.map((c) => ({ account: c.account, chargeIdentity: c.chargeIdentity, sliceKey: c.sliceKey ?? "" })),
-      manifest: { release: { is: null }, NOT: { legacyKey: plan.legacyKey } },
+      manifest: { ...LIVE_COVER_MANIFEST, NOT: { legacyKey: plan.legacyKey } },
     },
     select: { sliceKey: true, manifest: { select: { providerInvoiceId: true } } },
   });
