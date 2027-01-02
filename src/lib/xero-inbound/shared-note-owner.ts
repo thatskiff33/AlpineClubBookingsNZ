@@ -156,6 +156,71 @@ export function spillShareCents(spilledCents: number, elsewhere: ReadonlyArray<{
   return 0;
 }
 
+/** One edit link of a note (`MODIFICATION_CREDIT_NOTE`): the booking, or the edit of one, it says the note was raised for. */
+type AnchorLink = { localModel: string; localId: string; xeroObjectId: string };
+
+/** Every active edit link of these notes, in a fixed order. */
+const readAnchorLinks = (noteIds: readonly string[], store: Pick<Store, "xeroObjectLink">): Promise<AnchorLink[]> =>
+  store.xeroObjectLink.findMany({
+    where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: { in: [...noteIds] } },
+    select: { localModel: true, localId: true, xeroObjectId: true },
+    orderBy: [{ xeroObjectId: "asc" }, { localModel: "asc" }, { localId: "asc" }],
+  });
+
+/**
+ * The anchor each note's edit links name, by note: the payment of the one
+ * booking they all sit on. A note they name two bookings for, an edit that is
+ * gone, or a booking with no payment has none and is absent. The one home of
+ * that rule: `readNoteOwners` asks it of the stored links, and
+ * `readNoteAnchorPaymentIds` of the links a write is about to store.
+ */
+async function anchorPaymentsOfLinks(anchorLinks: readonly AnchorLink[], store: Pick<Store, "bookingModification" | "payment">): Promise<Map<string, string>> {
+  const editIds = [...new Set(anchorLinks.filter((link) => link.localModel === "BookingModification").map((link) => link.localId))];
+  const edits = editIds.length === 0 ? [] : await store.bookingModification.findMany({ where: { id: { in: editIds } }, select: { id: true, bookingId: true } });
+  const bookingOfEdit = new Map(edits.map((edit) => [edit.id, edit.bookingId]));
+
+  const anchorBookingByNote = new Map<string, string>();
+  for (const noteId of new Set(anchorLinks.map((link) => link.xeroObjectId))) {
+    const bookingIds = new Set<string | undefined>(
+      anchorLinks
+        .filter((link) => link.xeroObjectId === noteId)
+        .map((link) => (link.localModel === "Booking" ? link.localId : link.localModel === "BookingModification" ? bookingOfEdit.get(link.localId) : undefined)),
+    );
+    const [only, ...more] = bookingIds;
+    if (only !== undefined && more.length === 0) anchorBookingByNote.set(noteId, only);
+  }
+  const anchorBookingIds = [...new Set(anchorBookingByNote.values())];
+  const payments = anchorBookingIds.length === 0 ? [] : await store.payment.findMany({ where: { bookingId: { in: anchorBookingIds } }, select: { id: true, bookingId: true } });
+  const paymentOfBooking = new Map(payments.map((payment) => [payment.bookingId, payment.id]));
+  return new Map(
+    [...anchorBookingByNote].flatMap(([noteId, bookingId]) => {
+      const paymentId = paymentOfBooking.get(bookingId);
+      return paymentId === undefined ? [] : [[noteId, paymentId] as const];
+    }),
+  );
+}
+
+/**
+ * #5685: the payments a write of a note may move as its anchor: the anchor its
+ * stored edit links name now, and the one they will name once `incoming` (the
+ * note's edit links about to be stored) is written. Usually one payment; two
+ * when the write moves the note to another booking; none for a note no edit of
+ * one booking with a payment raised. Reads only; no lock.
+ */
+export async function readNoteAnchorPaymentIds(
+  creditNoteId: string,
+  incoming: ReadonlyArray<{ localModel: string; localId: string; active?: boolean | null }>,
+  store: Store,
+): Promise<string[]> {
+  const stored = await readAnchorLinks([creditNoteId], store);
+  const before = (await anchorPaymentsOfLinks(stored, store)).get(creditNoteId);
+  const key = (link: { localModel: string; localId: string }) => `${link.localModel}|${link.localId}`;
+  const rewritten = new Set(incoming.map(key));
+  const written = incoming.filter((link) => link.active ?? true).map(({ localModel, localId }) => ({ localModel, localId, xeroObjectId: creditNoteId }));
+  const after = incoming.length === 0 ? before : (await anchorPaymentsOfLinks([...stored.filter((link) => !rewritten.has(key(link))), ...written], store)).get(creditNoteId);
+  return [...new Set([before, after].filter((paymentId): paymentId is string => paymentId !== undefined))];
+}
+
 /**
  * Each note's owner, read on the caller's client, one statement at a time:
  * every payment's own rows for it (active or not, so `countedNoteRowsCents`
@@ -172,28 +237,7 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
     select: { localId: true, xeroObjectId: true, role: true, active: true, metadata: true },
     orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }, { role: "asc" }],
   });
-  const anchorLinks = await store.xeroObjectLink.findMany({
-    where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: { in: noteIds } },
-    select: { localModel: true, localId: true, xeroObjectId: true },
-    orderBy: [{ xeroObjectId: "asc" }, { localModel: "asc" }, { localId: "asc" }],
-  });
-  const editIds = [...new Set(anchorLinks.filter((link) => link.localModel === "BookingModification").map((link) => link.localId))];
-  const edits = editIds.length === 0 ? [] : await store.bookingModification.findMany({ where: { id: { in: editIds } }, select: { id: true, bookingId: true } });
-  const bookingOfEdit = new Map(edits.map((edit) => [edit.id, edit.bookingId]));
-
-  const anchorBookingByNote = new Map<string, string>();
-  for (const noteId of noteIds) {
-    const bookingIds = new Set<string | undefined>(
-      anchorLinks
-        .filter((link) => link.xeroObjectId === noteId)
-        .map((link) => (link.localModel === "Booking" ? link.localId : link.localModel === "BookingModification" ? bookingOfEdit.get(link.localId) : undefined)),
-    );
-    const [only, ...more] = bookingIds;
-    if (only !== undefined && more.length === 0) anchorBookingByNote.set(noteId, only);
-  }
-  const anchorBookingIds = [...new Set(anchorBookingByNote.values())];
-  const payments = anchorBookingIds.length === 0 ? [] : await store.payment.findMany({ where: { bookingId: { in: anchorBookingIds } }, select: { id: true, bookingId: true } });
-  const paymentOfBooking = new Map(payments.map((payment) => [payment.bookingId, payment.id]));
+  const anchorPaymentByNote = await anchorPaymentsOfLinks(await readAnchorLinks(noteIds, store), store);
 
   for (const noteId of noteIds) {
     const rowsByPayment = new Map<string, CountedNoteRow[]>();
@@ -203,8 +247,7 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
       }
     }
     const directPaymentIds = new Set([...rowsByPayment].filter(([, rows]) => countedNoteRowsCents(rows) !== null).map(([paymentId]) => paymentId));
-    const anchorBookingId = anchorBookingByNote.get(noteId);
-    const anchorPaymentId = anchorBookingId === undefined ? undefined : paymentOfBooking.get(anchorBookingId);
+    const anchorPaymentId = anchorPaymentByNote.get(noteId);
     if (directPaymentIds.size === 0 && anchorPaymentId === undefined) continue;
     owners.set(noteId, { anchorPaymentId, directPaymentIds });
   }

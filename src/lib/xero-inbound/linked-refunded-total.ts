@@ -6,12 +6,15 @@
  * refunded total from Xero: the inbound credit-note recount
  * (`repairRefundedPaymentBusinessState`, which adds the note being synced, for
  * any payment with a Xero invoice, #4444), and for a bank transfer the kept
- * settle (`decideInternetBankingReceiptFigure`) and the note sync's allocation
- * write (`writeCurrentCreditNoteAllocation`), the last two inside their own
+ * settle (`decideInternetBankingReceiptFigure`) and every write of an edit's
+ * note (`writeUnderNotePaymentRows`), the last two inside their own
  * locked transactions. #4370 (`INV-PAY-155`): what card refunds
  * Stripe failed later take off is subtracted here, so every writer keeps that
- * rule. It writes nothing and takes no lock; callers clamp and floor what it
- * returns, and the recount caps a card payment's at Stripe's refunds (#4444).
+ * rule. It writes nothing and takes no lock itself: a write of an edit's note
+ * calls it holding both the row of the payment it decides and that of the
+ * note's own edit's payment (#5685); any other caller holds at most the row it
+ * decides, and relies on the recount after the other one changes. Callers clamp
+ * and floor what it returns, and the recount caps a card payment's at Stripe's refunds (#4444).
  * #5466: a note two payments reach counts once (`shared-note-owner.ts`).
  */
 import { PaymentSource, type Prisma } from "@prisma/client";
@@ -503,10 +506,10 @@ export type AnchorSharedNotes = {
  *   leave out of its links' figure, with no spill into it, as every writer
  *   from Xero decides it.
  *
- * Reads only: the floors' alerts are dropped, and the anchor's row is not
- * locked, so a recipient's figure follows the anchor's at the anchor's next
- * recount (`repairRefundedPaymentBusinessState` recounts the recipients after
- * it). `rule` is the report's; `"card-cap-spill"` decides a card as a bank.
+ * Reads only: the floors' alerts are dropped, and it locks nothing. A write of
+ * the shared note itself holds the anchor's row already (#5685); for any other
+ * caller a recipient's figure follows the anchor's at the anchor's next recount
+ * (`repairRefundedPaymentBusinessState` recounts the recipients after it). `rule` is the report's; `"card-cap-spill"` decides a card as a bank.
  */
 export async function readAnchorSharedNotes(store: Store, anchorPaymentId: string, rule: SharedNoteRule = "shared-note-owner"): Promise<AnchorSharedNotes> {
   const none: AnchorSharedNotes = { notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 };

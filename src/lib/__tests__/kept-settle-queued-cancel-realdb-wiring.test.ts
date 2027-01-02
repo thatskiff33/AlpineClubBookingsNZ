@@ -51,6 +51,15 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("VOID FIRST, THEN THE ASK:");
   });
 
+  it("imports the proof of a shared note's sync against the cancellation of the booking it was raised for too (#5685)", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/xero-shared-note-cancel.realdb.test.ts");
+    const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/xero-shared-note-cancel.realdb.test.ts"), "utf8");
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain('from "./support/kept-bank-settle-fixture"');
+    for (const name of ["SYNC FIRST, $name", "CANCEL FIRST, $name"]) expect(suite).toContain(name);
+    for (const change of ["ALLOCATED", "REMOVED", "VOIDED", "MOVED"]) expect(suite).toContain(`name: "${change}"`);
+  });
+
   it("imports the organisation's late transfer proof too, through the real settle and the real closer (ALP-1111)", () => {
     expect(realdbFilesToRun()).toContain("src/lib/__tests__/organisation-late-capacity-hand-back.realdb.test.ts");
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/organisation-late-capacity-hand-back.realdb.test.ts"), "utf8");

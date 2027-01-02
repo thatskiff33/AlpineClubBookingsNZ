@@ -168,6 +168,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-no-advisory-key-the-payment-row-first-2901-alp-923) ·
 [shared edit note recount (#5466)](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466) ·
+[its own writes (#5685)](#an-edit-notes-own-writes-take-its-bookings-payment-row-too-5685) ·
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
@@ -12233,8 +12234,11 @@ transaction decides B; it writes only B.
 
 Who recounts what, after its own commit:
 
-- **The note's own sync** decides a bank-transfer recipient under its row (the
-  allocation write, the removal, the status write) and then, lock-free, acts
+- **The note's own sync** decides the anchor and each bank-transfer recipient
+  under their rows, in the transaction that changes the note's links (the
+  allocation write, the removal, the status write: #5685,
+  [below](#an-edit-notes-own-writes-take-its-bookings-payment-row-too-5685)),
+  and then, lock-free, as a retried backstop and for what the anchor spills, acts
   on the anchor from what is stored (`anchorDecisionOfSync`). It recounts the
   anchor when the sync names another payment, when an allocation link of the
   note, on or off, is on an invoice that names another payment (an older one
@@ -12349,33 +12353,71 @@ What keeps B right beside B's other writers:
   readings agree (in a writer's transaction), so the owner is never read apart
   from the rows it judges.
 
-**The anchor is decided outside any lock (stated limit).** The writers that
-decide a recipient B under B's `Payment` row (the allocation write, the
-removal, the status write) never lock the anchor A: A is decided after their
-commit, by the sync's recount, through its claim on A's row. Between B's commit
-and that claim, A's stored total is still the figure before the change, and a
-cancellation of A (`lock(1)`, then A's row) that commits in between refunds
-from it. Example: bank A paid $400 and its $50 edit note is newly allocated to
-B's invoice. A still reads $0, so the cancellation refunds $400, not $350, and
-the club pays the $50 twice (once on B's invoice, once in cash). Removing an
-allocation does the reverse: A still reads $50 and is refunded $350, not
-$400. The window runs from B's commit to the recount's claim on A in the same
-sync, normally milliseconds; if that recount fails, until the event's retry
-after its backoff. The recount (its claim lost to the cancellation, then its
-one re-run) or, failing it, the retry, which decides A from the stored links
-(`anchorDecisionOfSync`), sets A's stored figure from what both writers left. Cash
-already refunded is not taken back, and nothing alerts today: in the added
-case A's links read $450 and are clamped to $400 with only a warning in the
-log; in the removal case A ends at $350 refunded on a cancelled $400 booking,
-no floor alert fires, and the owner report does not list it. Only reconciling
-the bank statement against Xero would show it. Locking A beside B, the
-`Payment` rows in id order, closes the window; it changes this writer index and
-the lock inventory, so it is its own issue,
-[#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685).
-
 `xero-shared-note-counted-once.realdb.test.ts` drives each writer and the
-follow-on recount; removing any of those recounts fails it. No new lock, so the
-lock inventory tests are unchanged.
+follow-on recount; removing any of those recounts fails it. These recounts add
+no lock, so the lock inventory tests are unchanged by them.
+
+## An edit note's own writes take its booking's Payment row too (#5685)
+
+An edit's note counts on its anchor A, the payment of the booking it was raised
+for, even when Xero allocates it to another booking's invoice, B's. Every
+inbound write that changes what such a note counts goes through one transaction,
+`writeUnderNotePaymentRows` (`retire-unlisted-credit-note-allocations.ts`): the
+allocation write, the removal of an allocation Xero no longer lists, and the
+note's own status write. It decides A beside B, so no writer reads one changed
+and the other not.
+
+- **Order (`INV-LOCK-002`).** The `Payment` rows first, each once, ids sorted
+  whichever of the two sorts first (`lockPaymentForRefundedTotal`); then the
+  note's link rows, in one fixed order; then each payment's whole total, decided
+  once from the links as written. Budget `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`.
+- **Which rows.** The bank-transfer payment each changed invoice names, and A
+  whenever one of those invoices names a payment other than A: a card payment's
+  and an older invoice included, so A is taken with no bank-transfer recipient
+  at all. The status write takes A always, both the booking the stored links
+  name and the one the incoming links name (`readNoteAnchorPaymentIds`), and the
+  retirement guard's payment (#5678). A card A is locked, because B's figure is
+  read from it, and its Stripe-led total is left to the recount. An allocation
+  to an invoice naming no payment decides nobody (#3979).
+- **Re-read under the locks.** The payments are read before the transaction, and
+  again inside it before and after the links change. One that is not held rolls
+  the write back, and it starts again with that row too (three attempts, then the
+  event is retried): a row is never added out of order. A payment either reading
+  inside names is decided.
+- **One transaction for a reading.** A live reading's additions and removals go
+  together, so a note moved from B's invoice to another never reads twice its
+  amount on A. A cancelled reading's removal stays its own transaction: its
+  status write has already stopped the note counting.
+- **Cohort (`INV-LOCK-001`).** No advisory key, and nothing global after a
+  `Payment` row, as before. `INV-LOCK-003` gains no site: the participant is
+  written beside `payment-transactions.ts` in `advisory-lock-guard.test.ts`,
+  which pins the order for all three paths.
+- **After the commit.** The floor alerts, the payments left with no proof of
+  capture (#3911) and the recount go out per payment as before. No provider call
+  runs inside.
+
+The counterparts, unchanged:
+
+- **The paid cancellation of A** takes `lock(1)`, lodge and member credit, then
+  A's row, so it waits for the sync and reads the figure it committed, or goes
+  first and the sync starts from the cancelled booking. Before this, A was
+  decided after B's commit with no lock: a bank A that paid $400, with its $50
+  note newly put towards B's invoice, still read $0 refunded for a moment, and
+  removing one did the reverse. `countNotesBeforeCancel` (ALP-1230), which
+  counts a note the stored total misses, stays as the cancellation's own
+  defence.
+- **The kept settle** takes B's row after `lock(1)` and reads A plainly. It waits
+  on B's row as before.
+- **The app's own completion of an allocation** (#5289 B) takes its `Payment`
+  rows in the same id order, then its operation row and links.
+- **The recount** locks one `Payment` row at most. The nightly heal never waits
+  for one (`NOWAIT`), nor does a kept void (`SKIP LOCKED`).
+
+`xero-shared-note-cancel.realdb.test.ts` races the real cancellation of A
+against the real sync for a note allocated, removed, voided and moved, with the
+recount parked, in both queue orders and both id orders. It reads which backend
+blocks which from `pg_blocking_pids`. Without A's row, the allocated, removed
+and voided cases fail; with additions and removals apart, the moved one does.
 
 ## Refund-note link heal (#4161)
 
@@ -12467,8 +12509,9 @@ explicit-void path in its own transaction: that payment's row through
 in that transaction (`INV-LOCK-002`). A `REFUND_REQUEST_CREDIT_NOTE` link is
 not an explicit void (`explicitRefundCreditNoteVoid`): it takes its own link
 row only (`keepStoredRefundNoteVoid`). A modification note's link is written
-under the Payment row of every bank-transfer payment its allocations name,
-each total decided again under its row (#5251). As the sync does, a second
+under the Payment row of every bank-transfer payment its allocations name and
+of the booking it was raised for (#5685), each total decided again under its
+row (#5251). As the sync does, a second
 pass (`refundLinksForUncoveredPayments`) writes a `REFUND_CREDIT_NOTE` link the
 same way for a payment whose pointer was set to the note after the links were
 listed. Then `recountAfterCreditNoteReading`, the same function the inbound
@@ -13671,7 +13714,7 @@ writes, and before the recount, a live reading records this note's allocation
 links for the invoices `buildCreditNoteAllocationTargets` still lists, and
 turns off its active `MODIFICATION_CREDIT_NOTE_ALLOCATION` and
 `CREDIT_NOTE_ALLOCATION` links for every other invoice
-(`writeCurrentCreditNoteAllocation`, `retireUnlistedCreditNoteAllocations`).
+(`writeCurrentCreditNoteAllocations`, `retireUnlistedCreditNoteAllocations`).
 Each of those is the link funnel inside the transaction that locks that one
 allocation row and re-reads its stamp. A still-listed invoice first reserves a
 missing row (`createMany`, `skipDuplicates`, inactive) so two first writers
@@ -13680,18 +13723,20 @@ stored stamp newer than the reading leaves the row as that newer write
 recorded it, so an older reading cannot turn a removed allocation back on or
 switch a newer one off. It takes no advisory key, so `INV-LOCK-001`,
 `INV-LOCK-002` and `INV-LOCK-003` are unchanged: the only lock is that one
-row, and nothing else is taken while it is held, except the `Payment` row a
-bank-transfer write takes before it (#4449, below). A
+row, and nothing else is taken while it is held, except what an edit note's
+write takes: its `Payment` rows before the link, and its other links beside it,
+in one order (#4449, below; #5685,
+[above](#an-edit-notes-own-writes-take-its-bookings-payment-row-too-5685)). A
 same-invoice link at an older amount stays active; the recount keeps the
 newest. A live reading a stored void or a newer snapshot refuses turns nothing
 off, nor does a voided reading of any note but a modification note. #5289 A
 (owner decision D1): a VOIDED or DELETED reading of a modification note lists
-nothing, so every allocation link of the note still active goes off, each
-through the same write as a removal (its payment's `Payment` row, then the
-link, then the decision below); the payments it decided join the sync's
+nothing, so every allocation link of the note still active goes off, all
+through the same write as a removal (the `Payment` rows, then the
+links, then the decision below); the payments it decided join the sync's
 recount (`held.recountedPaymentIds`, one floor alert per sync attempt). The
-links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`), so
-a sync stopped after the first of two finishes the second on its retry. #5562:
+links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`) and
+go off in one transaction (#5685), so a retry finds all of them or none. #5562:
 a card payment on an allocated invoice takes no lock there; after the removal,
 a plain read of every allocation link of the note, on or off
 (`readCardPaymentsCountingNoteAllocations`), names the card payments only, and
@@ -13708,7 +13753,7 @@ modification note, an allocation write, turning a link on or (review item 4)
 off, whose invoice names exactly one bank-transfer payment by the settle's own
 rule (#5289 C, `bankTransferPaymentIdsOfInvoices`: its own invoice id or an
 active `PRIMARY_INVOICE` link), takes that `Payment` row FIRST (`lockPaymentForRefundedTotal`,
-`FOR NO KEY UPDATE`), then reserves and locks its allocation row as above,
+`FOR NO KEY UPDATE`; since #5685 beside its anchor's, ids sorted), then reserves and locks its allocation row as above,
 writes it, and decides the payment's whole refunded total under the row
 (`decideLinkedRefundedTotalCents`, then `decideXeroRefundedColumns`: the clamp
 of the Xero figure, the card raise-only floor (#5289 E), the bank-transfer
@@ -13776,7 +13821,8 @@ decision, 28 Nov 2026. The inbound sync writes a modification note's own
 changes whether the note counts (a cancelled reading, or a live one over a
 link that is missing, off or cancelled), it first takes the `Payment` row of
 every bank-transfer payment the note's active allocations name
-(`bankTransferPaymentsOfNoteAllocations`, the removal's read), ids sorted,
+(`bankTransferPaymentsOfNoteAllocations`, the removal's read) and, since #5685,
+of the booking it was raised for, ids sorted,
 then writes the note's link rows in one fixed order, then decides each total
 under the rows (`decideBankTransferRefundedTotal`, moving `updatedAt`), all in
 one transaction with `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`. The payments are

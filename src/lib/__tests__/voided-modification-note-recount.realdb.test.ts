@@ -186,7 +186,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(await activeAllocations()).toEqual([]);
     });
 
-    it("MUTATION (active links only): a removal that throws after the first of two links finishes the second on the retry", async () => {
+    it("MUTATION (#5685, one transaction): a removal that throws at the second of two links takes the first back with it, and the retry turns both off", async () => {
       await seed({ alsoOther: true });
       const xeroSync = await import("@/lib/xero-sync");
       const original = xeroSync.upsertXeroObjectLink;
@@ -200,18 +200,12 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       } finally {
         spy.mockRestore();
       }
-      // The first link went off; the second's write rolled back. #5251: the note's own status write had
+      // The two go off together or not at all. #5251: the note's own status write had
       // already taken the correction off the payment, under its Payment row, before the removal ran.
-      expect(await activeAllocations()).toEqual([allocationLinkId(INVOICE_ID)]);
+      expect((await activeAllocations()).sort()).toEqual([allocationLinkId(INVOICE_ID), allocationLinkId(OTHER_INVOICE_ID)].sort());
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "SUCCEEDED" });
 
-      // The retried event reads the same final note and finds only the link still active: the pass that
-      // stopped left a known prefix off, and the removal's read (`active: true`) never hands it the first again.
-      const { bankTransferPaymentsOfNoteAllocations } = await import("@/lib/xero-inbound/bank-transfer-payment-of-invoice");
-      const remaining = await bankTransferPaymentsOfNoteAllocations(NOTE_ID);
-      expect(remaining.map((allocation) => [allocation.link.xeroObjectId, allocation.invoiceId, allocation.paymentId])).toEqual([
-        [allocationLinkId(INVOICE_ID), INVOICE_ID, PAYMENT_ID],
-      ]);
+      // The retried event reads the same final note and finds both links still on.
       await syncCancelled("VOIDED");
       expect(await activeAllocations()).toEqual([]);
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "SUCCEEDED" });

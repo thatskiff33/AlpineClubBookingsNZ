@@ -1,0 +1,11 @@
+## Plan Deviation
+
+None
+
+## Concurrency And Lock Impact
+
+- Writer class(es), canonical lock key(s), and acquisition order: the three inbound writers that change what an edit's note counts (its allocation write, the removal of an allocation Xero no longer lists, its own status write) now also take the Payment row of the booking the note was raised for. Order: every Payment row once, ids sorted, through the existing `lockPaymentForRefundedTotal`; then the note's link rows in one fixed order; then each total (INV-LOCK-002). No advisory key and no new lock site (INV-LOCK-001, INV-LOCK-003); the participant is added to the inventory comments and the order assertions in `advisory-lock-guard.test.ts`.
+- Immutable pre-lock key source and mutable under-lock re-read: payment ids, read before the transaction from the stored links, the incoming links and the invoices. The same read is made again under the rows before the links change and after. A payment not held rolls everything back and the write starts again, three times at most, then the event is retried. No row is added out of order.
+- Status-guarded claim and proof that a lost claim runs no side effect: unchanged. Each total is still written by the claim on status, refunded total and `updatedAt`; a lost one throws and rolls back the links with it. Floor alerts, unproven payments and the recount are handed on only from the attempt that committed.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: last merged on these files: #6288, #6283, #6279, #6271 and #5647. Counterparts read and unchanged: the paid cancellation (`lock(1)`, lodge, member credit, then the one Payment row), the kept settle (`lock(1)` tiers, then its Payment row), the outbound allocation's completion (Payment rows ids sorted, then its operation row and links), the recount (one Payment row), an explicit void (Payment, then link), the nightly heal (`NOWAIT`) and a kept void (`SKIP LOCKED`). `xero-shared-note-cancel.realdb.test.ts` races the real cancellation in both queue orders and both id orders.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

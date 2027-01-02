@@ -86,7 +86,7 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
 import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync, readAnchorSharedNotes } from "@/lib/xero-inbound/linked-refunded-total";
 import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
-import { cardAnchorOverflowCents, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
+import { cardAnchorOverflowCents, readNoteAnchorPaymentIds, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
 import { findSharedNoteOwnerChanges, runSharedNoteOwnerReportCli } from "@/lib/xero-shared-note-owner-report";
 
 const PAID = 40_000;
@@ -836,5 +836,51 @@ describe("the read-only shared-note report (#5466)", () => {
       noteOf({ status: "AUTHORISED" });
       expect(await open()).toMatchObject([{ openCents: null }]);
     });
+  });
+});
+
+// #5685: the payment an edit note's writes lock and decide beside the recipients': the same owner the decision reads, from
+// the links stored now and from the links about to be.
+describe("the payment of the booking a note was raised for, before its links are written (#5685)", () => {
+  const anchorsOf = async (incoming: Array<{ localModel: string; localId: string; active?: boolean }> = []) =>
+    readNoteAnchorPaymentIds(NOTE, incoming, (await import("@/lib/prisma")).prisma as never);
+  /** The edit row alone: its link is the one about to be written. */
+  const edit = (key: string) => {
+    db.edits.push({ id: `edit-new-${key}`, bookingId: `booking-${key}` });
+    return { localModel: "BookingModification", localId: `edit-new-${key}` };
+  };
+  beforeEach(() => db.payments.push(pay("a"), pay("b")));
+
+  it("is the edit's booking's payment, by an edit link or a booking link, card or bank; none for a note no edit raised", async () => {
+    expect(await anchorsOf()).toEqual([]);
+    editNote("a");
+    expect(await anchorsOf()).toEqual(["pay-a"]);
+    db.links = [];
+    link({ localModel: "Booking", localId: "booking-b", xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "MODIFICATION_CREDIT_NOTE", metadata: {} });
+    expect(await anchorsOf()).toEqual(["pay-b"]);
+  });
+
+  it("MUTATION (a first link): an edit link not stored yet already names its booking's payment", async () => {
+    expect(await anchorsOf([edit("a")])).toEqual(["pay-a"]);
+  });
+
+  it("MUTATION (the ambiguity rule, before and after): a second booking's link leaves the note no owner, and the one it had is still named", async () => {
+    editNote("a");
+    expect(await anchorsOf([edit("b")])).toEqual(["pay-a"]);
+    db.links.push({ ...db.links[0], id: "link-b", localId: db.edits.find((row) => row.bookingId === "booking-b")!.id });
+    expect(await anchorsOf()).toEqual([]);
+    // The write that turns one of the two off gives the note its owner back.
+    expect(await anchorsOf([{ ...edit("b"), active: false }])).toEqual(["pay-a"]);
+  });
+
+  it("MUTATION (both sides of a move): one link off and another on names the payment it leaves and the one it joins", async () => {
+    editNote("a");
+    expect(await anchorsOf([{ localModel: "BookingModification", localId: `edit-a-${NOTE}`, active: false }, edit("b")])).toEqual(["pay-a", "pay-b"]);
+  });
+
+  it("names none for an edit that is gone, or a booking with no payment", async () => {
+    expect(await anchorsOf([{ localModel: "BookingModification", localId: "gone" }])).toEqual([]);
+    db.edits.push({ id: "edit-unpaid", bookingId: "booking-unpaid" });
+    expect(await anchorsOf([{ localModel: "BookingModification", localId: "edit-unpaid" }])).toEqual([]);
   });
 });

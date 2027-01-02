@@ -397,19 +397,18 @@ const chargeRefundedCents = async (id: string) => (await prisma.paymentTransacti
       { name: "A RECOUNT: a recount alone", write: () => recount() },
     ])("MUTATION VOID HELD OPEN, THEN $name that queues on the Payment row while the void's status write is uncommitted reads the link it leaves, and stores nothing refunded", async ({ write }) => {
       await keptThenRaised();
-      const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
-      const { decideBankTransferRefundedTotal } = retire;
+      const excess = await import("@/lib/xero-inbound/uncounted-note-excess");
+      const { recordUncountedNoteExcess } = excess;
       let voidPid = 0;
       let commit!: () => void;
       const mayCommit = new Promise<void>((resolve) => {
         commit = resolve;
       });
       // The status write's last step, in its own transaction: the link and the total are written, nothing is committed.
-      const held = vi.spyOn(retire, "decideBankTransferRefundedTotal").mockImplementationOnce(async (tx, ...rest) => {
-        const decided = await decideBankTransferRefundedTotal(tx, ...rest);
+      const held = vi.spyOn(excess, "recordUncountedNoteExcess").mockImplementationOnce(async (tx, ...rest) => {
+        await recordUncountedNoteExcess(tx, ...rest);
         voidPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
         await mayCommit;
-        return decided;
       });
       const repairs = await parkLaterRepairs("status write");
       const voiding = voidNote(CORRECTION, 10_000);

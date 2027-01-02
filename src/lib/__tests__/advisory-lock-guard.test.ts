@@ -2097,6 +2097,13 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // (`writeCreditNoteLinks`, no lock(1)), when the write changes whether the
   // note counts: the payments its active allocations name, ids sorted, FIRST,
   // then the note's link rows; each total decided under them. No new key.
+  // #5685: a fourth row joins all three of those inbound writes (#4449's
+  // allocation write, its removal, #5251's status write): the payment of the
+  // booking the edit's note was raised for, which counts the note wherever it is
+  // allocated. One transaction does it for all three
+  // (`writeUnderNotePaymentRows`): every row once, ids sorted, FIRST, then the
+  // links, then each total. So a cancellation of that booking (lock(1) -> lodge
+  // -> member credit -> this row) waits for the links it changes. No new key.
   "src/lib/payment-transactions.ts": 1,
   // #4161 / #4192: the nightly link cleanup's refund-note heal takes two
   // lock-only statements: the one `XeroObjectLink` row it is about to re-write
@@ -2151,11 +2158,12 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // one it no longer lists, each lock that one XeroObjectLink row, re-read its
   // stamp, then write through the link funnel in the same transaction. A
   // still-listed invoice reserves a missing row first; a removal does not. No
-  // advisory key. #4449: a modification note's write on the one bank-transfer
-  // payment of its invoice takes that Payment row FIRST, through
+  // advisory key. #4449, #5685: an edit note's write takes the Payment rows of
+  // its invoices' bank transfers and of the booking it was raised for FIRST, ids
+  // sorted, through
   // `lockPaymentForRefundedTotal` (still the one statement in
-  // payment-transactions.ts), then this row, and decides the payment's
-  // refunded total under both with a guarded claim; no writer takes an
+  // payment-transactions.ts), then these rows in one order, and decides each
+  // refunded total under them with a guarded claim; no writer takes an
   // allocation row and then a Payment row. Pinned below ("keeps the credit-note
   // allocation write on ..."). See docs/CONCURRENCY_AND_LOCKING.md, "An
   // allocation Xero no longer lists (#4447)" and "The allocation write decides
@@ -2504,7 +2512,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // #5289 B (INV-LOCK-002, INV-LOCK-003): a note's own allocation link
   // (`NOTE_ALLOCATION_ROLE`) is counted in a bank-transfer payment's refunded
   // total, so every writer of one takes that payment's row first and decides the
-  // total under it: the inbound sync through `writeCurrentCreditNoteAllocation`,
+  // total under it: the inbound sync through `writeNoteAllocations`,
   // and every outbound completion through `completeXeroSyncOperation`, which
   // routes a completion carrying one to `completeUnderPaymentRows`. A new file
   // naming the role is classified here: a writer must use one of those two.
@@ -2533,7 +2541,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       if (rel.includes("__tests__")) continue;
       const body = stripComments(text);
       if (/xeroObjectLink\.(?:create|createMany|upsert|update|updateMany)\([^)]*(?:NOTE_ALLOCATION_ROLE|"MODIFICATION_CREDIT_NOTE_ALLOCATION")/s.test(body)) {
-        throw new Error(`${rel} writes a note's own allocation link directly; route it through writeCurrentCreditNoteAllocation or completeXeroSyncOperation (#5289 B).`);
+        throw new Error(`${rel} writes a note's own allocation link directly; route it through writeCurrentCreditNoteAllocations or completeXeroSyncOperation (#5289 B).`);
       }
     }
     const sync = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-sync.ts")?.text ?? "");
@@ -2670,10 +2678,12 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("], "claim finish");
   });
 
-  // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a
-  // refunded-total writer with no advisory key. It must take the Payment row
-  // before the allocation row (#4200's "Payment first"), re-read the payment
-  // under it, claim with a guarded updateMany, and send no alert inside.
+  // #4449, #5685 (INV-LOCK-002, INV-LOCK-003): an edit note's allocation write,
+  // its removal and its status write are refunded-total writers with no advisory
+  // key, through one transaction. It must take every Payment row, ids sorted,
+  // before any link row (#4200's "Payment first"), re-read which payments the
+  // write moves before and after the links change, decide each under its row,
+  // claim with a guarded updateMany, and send no alert inside.
   it("keeps the credit-note allocation write on Payment row -> allocation row -> re-read -> guarded claim", () => {
     const raw = sources.find(({ rel }) => rel === "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts")?.text;
     expect(raw).toBeDefined();
@@ -2687,15 +2697,29 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     };
 
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockMemberCreditLedger/);
-    const write = between("export async function writeCurrentCreditNoteAllocation(", "async function writeLockedAllocation(");
+    const write = between("export async function writeUnderNotePaymentRows(", "async function paymentsOfAllocatedInvoices(");
     inOrder(write, [
+      "const named = await input.readTargets(prisma);",
+      "[...new Set([...named.map((target) => target.id), ...(input.alsoHold ?? [])])].sort()",
       "prisma.$transaction(",
-      "lockPaymentForRefundedTotal(tx, payment.id)",
-      "writeLockedAllocation(tx, link, readingAt)",
-      "decideBankTransferRefundedTotal(tx, payment, written)",
+      "for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);",
+      "const before = await readHeldTargets();",
+      "const written = await input.write(tx);",
+      "...(await readHeldTargets()), ...before]",
+      "decideBankTransferRefundedTotal(tx, target, written > 0)",
       "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS",
-    ], "allocation write");
-    expect(write).not.toMatch(/sendBankTransferFloorAlert|sendFloorAlerts|getClubFormat|notifyXeroSyncError/);
+    ], "edit note write");
+    expect(write).toContain("if (targets.some((target) => !paymentIds.includes(target.id))) throw new PaymentNotHeldError();");
+    expect(write.match(/lockPaymentForRefundedTotal\(/g), "no row is added out of order").toHaveLength(1);
+    expect(write).not.toMatch(/sendBankTransferFloorAlert|[sS]endFloorAlerts|getClubFormat|notifyXeroSyncError/);
+    // All three inbound paths go through it, each naming the payment of the booking the note was raised for.
+    const statusWrite = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/modification-note-status-write.ts")?.text ?? "");
+    const noteStatusWrite = statusWrite.slice(statusWrite.indexOf("async function paymentsCountingNote("));
+    inOrder(noteStatusWrite, ["readNoteAnchorPaymentIds(creditNoteId, noteLinks, db)", "bankTransferPaymentsOfNoteAllocations(creditNoteId, db)", "writeUnderNotePaymentRows({", "alsoHold: guard ? [guard.paymentId] : []", "readTargets: (db) => paymentsCountingNote(creditNoteId, noteLinks, db)", "guard?.check(tx, link)", "upsertXeroObjectLink(link, { store: tx })"], "status write");
+    expect(noteStatusWrite).not.toMatch(/lockPaymentForRefundedTotal|FOR UPDATE|pg_advisory/);
+    inOrder(between("async function paymentsOfAllocatedInvoices(", "export async function sendFloorAlerts("), ["bankTransferPaymentIdsOfInvoices(invoiceIds, db)", "readNoteAnchorPaymentIds(creditNoteId, [], db)", "writeUnderNotePaymentRows({", "readTargets: (db) => paymentsOfAllocatedInvoices(creditNoteId, invoiceIds, db)", "[...changes].sort(allocationOrder)", "writeLockedAllocation(tx, link)"], "allocation write");
+    // A note no edit raised decides nothing from here, so its write takes its own link row alone.
+    expect(between("export async function writeCurrentCreditNoteAllocation(", "async function writeLockedAllocation(")).toContain("return prisma.$transaction((tx) => writeLockedAllocation(tx, link));");
     inOrder(between("async function writeLockedAllocation(", "async function decideBankTransferRefundedTotal("), [
       "tx.xeroObjectLink.createMany(",
       "FOR UPDATE",
@@ -2705,7 +2729,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     // #4449 review: re-read under the lock, the one payment of the invoice re-counted there (#5289 C:
     // by the settle's own rule, on this transaction), the shared columns step, and a claim on the row
     // as re-read that also moves updatedAt.
-    const decide = between("async function decideBankTransferRefundedTotal(", "async function bankTransferPaymentIdsByInvoiceId(");
+    const decide = between("async function decideBankTransferRefundedTotal(", "class PaymentNotHeldError");
     inOrder(decide, [
       "tx.payment.findUnique(",
       "bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)",
@@ -2735,19 +2759,19 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(decide).toContain("status: payment.status, refundedAmountCents: payment.refundedAmountCents, updatedAt: payment.updatedAt");
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
-    const afterTheWrites = ["writeCurrentCreditNoteAllocation(", "holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts)", "sendFloorAlerts(floorAlerts)"];
-    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)], "current allocations");
+    const held = "await holdOrSendFloorAlerts(decisions, input.heldFloorAlerts)";
+    // #5685: an addition turns off what the live reading no longer lists in the same transaction, so a moved note is never half counted.
+    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["writeCurrentCreditNoteAllocation(link)", "isIncludedRefundCreditNoteStatus(reading.status) ? await unlistedAllocations({", "await writeNoteAllocations(input.creditNoteId, [", "...(moved ?? [])", held], "current allocations");
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
-    inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites], "unlisted allocations");
+    inOrder(text.slice(text.indexOf("async function unlistedAllocations(")), ["readingMayRetireAllocations(", "bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", "export async function retireUnlistedCreditNoteAllocations(", "await unlistedAllocations(input)", "await writeNoteAllocations(input.creditNoteId, unlisted)", held], "unlisted allocations");
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
     // #5233: that tail is one function, which the sync and the operator's retirement of a note Xero cannot find both call
     // after their status writes (`writeCreditNoteLinks`), seeding it with those writes' held alerts.
     const tail = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note-reading-recount.ts")?.text ?? "");
     inOrder(tail, [
       "return withHeldFloorAlerts(async (held) => {",
-      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts })",
-      "const removal = await retireUnlistedCreditNoteAllocations({",
-      "heldFloorAlerts: held.alerts,",
+      "writeCurrentCreditNoteAllocations(input.allocationLinks, { creditNoteId, isModificationNote, reading, unprovenPaymentIds, heldFloorAlerts: held.alerts })",
+      "const removal = await retireUnlistedCreditNoteAllocations({ ...reading, creditNoteId, isModificationNote, heldFloorAlerts: held.alerts })",
       "removal.decidedPaymentIds",
       "held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()])",
       "repairRefundedPaymentBusinessState(",
@@ -2760,7 +2784,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.
-    inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"], "held floor alerts");
+    inOrder(text.slice(text.indexOf("export async function withHeldFloorAlerts<T>(")), ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"], "held floor alerts");
   });
 
   it("keeps school held-reuse on global -> lodge -> re-read -> guarded claim", () => {
