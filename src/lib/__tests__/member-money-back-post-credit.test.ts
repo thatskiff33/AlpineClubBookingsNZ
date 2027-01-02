@@ -302,9 +302,10 @@ describe("never guessed", () => {
   it.each([
     ["$60.00 of it spent and $10.00 of that returned since: $40.00 was there", { spent: 6_000, back: 1_000, again: 0, cents: 4_000 }, true],
     ["the same, and $41.00 is a dollar more than there was", { spent: 6_000, back: 1_000, again: 0, cents: 4_100 }, false],
+    ["$50.00 spent five days later and $20.00 of it returned: never more than $50.00 to spare", { spent: 5_000, back: 2_000, again: 0, cents: 6_000, on: "06-15" }, false],
     ["$30.00 spent, returned and spent again: $70.00 was there", { spent: 3_000, back: 3_000, again: 3_000, cents: 7_000 }, true],
-  ])("MUTATION: $100.00 on 10 June, in the live journal, %s", async (_name, { spent, back, again, cents }, ready) => {
-    const t = oldCredit().grant("first", 10_000, day("02-01")).sold("a", spent + 1_000, day("06-01"), { cuts: [{ at: day("06-20"), cents: back }] }).spend("out", "a", spent, day("06-01")).back("returned", "a", back, day("06-20"));
+  ])("MUTATION: $100.00 on 10 June, in the live journal, %s", async (_name, { spent, back, again, cents, on = "06-01" }: { spent: number; back: number; again: number; cents: number; on?: string }, ready) => {
+    const t = oldCredit().grant("first", 10_000, day("02-01")).sold("a", spent + 1_000, day(on), { cuts: [{ at: day("06-20"), cents: back }] }).spend("out", "a", spent, day(on)).back("returned", "a", back, day("06-20"));
     if (again > 0) t.sold("c", again, day("06-25")).spend("again", "c", again, day("06-25"));
     const { client } = t.db.rollingBack();
     const live = await postCreditSubject(client as unknown as Prisma.TransactionClient, { memberId: M }, noFindings(), { journal: memberMoneyTestContext(), currency: "NZD", acknowledgements: [], wholeHistory: true, money: String });
