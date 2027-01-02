@@ -108,6 +108,7 @@ async function clean(): Promise<void> {
   await prisma.bookingRequest.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
   await prisma.adultMemberHostingPolicy.deleteMany({ where: { OR: [{ lodgeId: LODGE }, { lodgeId: null }] } });
+  await prisma.familyGroup.deleteMany({ where: { name: PREFIX } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
@@ -187,8 +188,8 @@ const save = async (row: Row, edit: Record<string, unknown>, as = row.ownerId) =
 const modify: Door = (row, guest, as) => save(row, { removeGuestIds: [row.guests[guest]] }, as);
 const DOORS: Array<[string, Door]> = [["the single removal", removal], ["/modify", modify]];
 const shorten = async (row: Row, body: Record<string, unknown>) => answer(await datesRoute.PUT(send("PUT", (await quoted(row, body)).edit), params(row)));
-const consent = async (row: Row & { gus: string }, action: "APPROVE" | "DECLINE") => {
-  asMember(row.gus);
+const consent = async (row: Row & { gus: string }, action: "APPROVE" | "DECLINE", as = row.gus) => {
+  asMember(as);
   return answer(await consentRoute.POST(send("POST", { action }), { params: Promise.resolve({ id: row.id, guestId: row.guests[1]! }) }));
 };
 const decide = async (row: Row, body: Record<string, unknown>) => {
@@ -508,6 +509,19 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await consent(row, "APPROVE")).toEqual({ http: 200, body: { outcome: "APPROVED", bookingCancelled: true } });
       await expectCancelledOnce(row);
       expect(await emails(row, "member-guest-consent-outcome")).toBe(0);
+    });
+    it("has a yes said for them by a family adult: they are told who answered, and that they have no place (`INV-GUEST-009`)", async () => {
+      await fill(BEDS);
+      const row = await withCode();
+      const deb = await newMember("Deb");
+      await prisma.member.update({ where: { id: row.gus }, data: { canLogin: false } });
+      await prisma.familyGroup.create({ data: { name: PREFIX, memberships: { create: [{ memberId: row.gus }, { memberId: deb }] } } });
+      expect(await consent(row, "APPROVE", deb)).toMatchObject({ http: 200, body: { bookingCancelled: true } });
+      await expectCancelledOnce(row);
+      expect([await emails(row, "member-guest-consent-outcome"), await emails(row, "member-guest-consent-answered")]).toEqual([0, 1]);
+      const told = mail.sent.find(({ subject }) => subject.includes("answered for"))!.html;
+      expect(told).toContain("has been cancelled");
+      expect(told).not.toContain("is now on the booking");
     });
     it("says yes with room: booked, and told nothing of a cancellation", async () => {
       await fill(BEDS - 2);

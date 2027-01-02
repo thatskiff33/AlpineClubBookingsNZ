@@ -1067,8 +1067,7 @@ async function runConsentAfterCommitSteps(
   // ALP-1230: after the Xero step, and not awaited, for the same reason. Never throws.
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) void tellOfficersOfHeldEditRefund(outcome.removal, format);
 
-  // ALP-1442: "is confirmed on your booking" is false of one their yes cancelled, and its owner has the email about that.
-  if (!consentCancelledBooking(outcome)) await notifyMemberGuestConsentOutcome({
+  await notifyMemberGuestConsentOutcome({
     format,
     bookingId,
     guestId,
@@ -1350,7 +1349,9 @@ async function notifyMemberGuestConsentOutcome(params: {
     // #3369: ONE home for "is there an address to send to?" — see
     // `bookingOwnerEmail()`.
     const ownerEmail = bookingOwnerEmail(booking);
-    if (ownerEmail) {
+    // ALP-1442: "is confirmed on your booking" is false of one their yes cancelled, and its owner has the email about that.
+    const bookingCancelled = consentCancelledBooking(outcome);
+    if (ownerEmail && !bookingCancelled) {
       try {
         await sendMemberGuestConsentOutcomeEmail({
           // #3369: a school has no member to name, and the recipient kind that
@@ -1401,7 +1402,7 @@ async function notifyMemberGuestConsentOutcome(params: {
         target: guest,
         answer:
           outcome.outcome === "APPROVED"
-            ? { kind: "APPROVED" }
+            ? { kind: bookingCancelled ? "APPROVED_BOOKING_CANCELLED" : "APPROVED" }
             : outcome.outcome === "DECLINED"
               ? { kind: "DECLINED_REMOVED" }
               : { kind: "DECLINED_STILL_ON_BOOKING" },
