@@ -134,7 +134,7 @@ The last review's four points. The cases named here run in both failure orders a
 | 65001 to 65100 | rows closed by an earlier release, two or three failing together | 0 | 0 | 1 | 0 |
 | 66001 to 66200 | all of these mixed, but for an earlier release and a mostly refunded payment | 0 | 0 | 29 | 0 |
 
-On `main` 111 of 1,000 end short, by $5,290.00 in all. These histories did not find the last review's four points, which rest on the written cases. That review's own 80 mixed histories left 2 short here ($60.00) against 52 on `main` ($2,520.00): that is ALP-1478, not fixed here.
+On `main` 111 of 1,000 end short, by $5,290.00 in all. These histories did not find the last review's four points, which rest on the written cases. The first five sets ran before one check that changed nothing was taken out of `withPaidNoneWhereCounted`; the mixed set was run again after it, with the same result. That review's own 80 mixed histories left 2 short here ($60.00) against 52 on `main` ($2,520.00): that is ALP-1478, not fixed here.
 
 ## Stated limits
 
