@@ -474,6 +474,14 @@ describe("the sixth refusal site, and the paths that were missing (#2543)", () =
     // Over the PROPOSED party, which is what covers adds, removals and date
     // changes in one place instead of one gate per request shape.
     expect(source).toContain("participants: guestsForPricing.map(");
+    // D-12, carried over from the guest-add route #5959 removed: a cross-family
+    // guest is added PENDING, so a row this edit adds is judged by the consent
+    // planned for it. Without this, naming any paid-up adult would satisfy the rule.
+    const call = source.indexOf("evaluateNonMemberPricingRequirements(tx, {");
+    const participants = source.slice(call, source.indexOf("});\n    if (nonMemberPricing", call));
+    expect(participants).toMatch(
+      /operationallyPresent: isOperationallyPresentConsent\(\s*proposedConsentStatus\(guest\),?\s*\)/,
+    );
   });
 
   it("single-guest removal re-evaluates the requirement over what is left", () => {

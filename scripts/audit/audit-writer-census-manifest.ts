@@ -516,8 +516,8 @@ export type HistoricalNullActionMapping = {
  *     `promo.update -> booking` was checked against the taxonomy rather than
  *     accepted from the table: `APPLIED_AUDIT_CATEGORIES` records the decision
  *     (#2581 decision 4, a promotional code is a booking-eligibility rule).
- *  3. REPOSITORY HISTORY, for the three `COMMITTEE_MEMBER_*` actions that
- *     nothing writes any more (`git log -S`).
+ *  3. REPOSITORY HISTORY, for the three `COMMITTEE_MEMBER_*` actions and
+ *     `booking.modify.guests.add`, which nothing writes any more (`git log -S`).
  *
  * NOTHING IS MAPPED BY PREFIX, FOLDER OR ACTOR, and nothing falls back to
  * `admin`/`system`. Every `admin` row below is `admin` because its current or

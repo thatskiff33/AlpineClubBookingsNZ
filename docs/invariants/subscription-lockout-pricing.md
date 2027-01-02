@@ -327,7 +327,7 @@ paid-up adult member on it. The Prisma column is `BookingGuest.consentStatus`;
 `toSubscriptionLockoutParticipants` reads that for a persisted row and the planned
 `memberGuestConsent.consentStatus` for a pre-persist one, so the create path (whose
 `guestInputs` already carry the PENDING columns `planMemberGuestConsentWrites` is about to
-write) and the edit path share one mapping instead of each inventing their own. The
+write) and the guest-removal path share one mapping instead of each inventing their own. The
 two PREVIEW surfaces hold no consent row, so they derive the same answer from the three
 facts the writer would use - a cross-family member guest lands PENDING exactly when the
 module is on, the club requires approval, and the actor is a member rather than an admin
