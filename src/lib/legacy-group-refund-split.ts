@@ -32,9 +32,9 @@ import { formatCentsPlain } from "@/lib/utils";
  *   worth nothing now, or was cancelled by its own member with nothing given back.
  * - **Refused**, never clamped or shared out again: nobody left to take it, a
  *   share above what the joiner's payment has left, a joiner whose ledger
- *   already carries this settlement's refund line, or one whose own
- *   cancellation or edit already gave money back. That last refund may be the
- *   same money as its saved share, and the owner's decision does not say
+ *   already carries this settlement's refund line, or one its own member
+ *   cancelled that has money already back or owed. That refund may be the same
+ *   money as its saved share, and the owner's decision does not say
  *   whether the club still owes it, so nothing is paid on a guess.
  *
  * No share is ever written yet when this is asked: the settlement is still

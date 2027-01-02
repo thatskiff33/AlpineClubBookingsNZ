@@ -171,6 +171,10 @@ describe("what is refused, never clamped or shared out again", () => {
     expect(await plan(joiners, { a: 400, gone: 600 }, options)).toEqual({ kind: "refused", reason: expect.stringMatching(reason) });
   });
 
+  it("a saved split that still fits, where a joiner's ledger already holds the refund line", async () => {
+    expect(await plan({ a: { value: 100 } }, { a: 50 }, { postedOn: "a" })).toEqual({ kind: "refused", reason: expect.stringMatching(/ledger already holds/) });
+  });
+
   it("waits while the group's cancellation has not finished with a joiner", async () => {
     expect(await plan({ a: { value: 100 }, b: { value: 100, status: "PAID" } }, { a: 1, b: 1 }, { groupStatus: "CANCELLED" })).toEqual({ kind: "group-cancelling" });
   });

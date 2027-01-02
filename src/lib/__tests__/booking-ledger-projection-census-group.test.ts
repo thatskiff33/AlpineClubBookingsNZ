@@ -212,6 +212,10 @@ describe("the census on a group-settled child (#3854)", () => {
       groupSettlement: { ...agreed.groupSettlement!, refundPlan: serializeDividedRefundPlan(new Map([[B, 2_250]]), { [B]: 4_000 }) },
     };
     expect(groupRefundDividedAfreshCents(row)).toBe(3_000 - 2_250);
+    // An appeal paid since did not stand at the cancel, so it takes nothing off that cap.
+    const appeal = { type: "REFUND_BOOKING_MODIFICATION" as const, status: "SUCCEEDED" as const, attempts: 1, nextRetryAt: null, amountCents: 500, allocationPlan: null, idempotencyKey: buildOrganiserChildAppealRefundKey("rr-1"), paymentId: row.payment.id, paymentIntentId: PI };
+    const appealed = { ...row, payment: { ...row.payment, refundedAmountCents: row.payment.refundedAmountCents + 500 }, recoveryOperations: [appeal] };
+    expect(groupRefundDividedAfreshCents(appealed)).toBe(3_000 - 2_250);
   });
 
   it("#5631: a joiner left out is out by its whole saved share; one its own member cancelled has none to explain", () => {
