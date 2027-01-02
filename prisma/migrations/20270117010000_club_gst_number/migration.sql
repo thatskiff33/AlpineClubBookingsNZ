@@ -1,5 +1,9 @@
 -- #5291: the club's GST number, for the "Tax invoice" the app makes while Xero
 -- is off. One new, empty table. No row, or a NULL number, means not set.
+--
+-- One transaction, so a failure leaves nothing half made.
+BEGIN;
+
 CREATE TABLE "ClubGstNumberSettings" (
     "id" TEXT NOT NULL DEFAULT 'default',
     "gstNumber" TEXT,
@@ -12,3 +16,5 @@ CREATE TABLE "ClubGstNumberSettings" (
 
 -- CreateIndex
 CREATE INDEX "ClubGstNumberSettings_updatedByMemberId_idx" ON "ClubGstNumberSettings"("updatedByMemberId");
+
+COMMIT;
