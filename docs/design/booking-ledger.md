@@ -626,7 +626,8 @@ cent: `NOTHING_CAPTURED` (a booking not paid whose payment is not captured);
 `CREDIT_MIRROR_XERO_CAP`; the refunded residual's `REFUND_MIRROR_HAND_BACK`,
 `_CREDIT_ALLOCATION`, `_FAILED_REFUND` (only where the refund's own line was
 posted and reversed) and `_LEGACY_SEED` (only what no credit or hand-back
-row explains: an allocation onto a backfilled transaction is counted once),
+row explains, a V3 hand-back included: an allocation onto a backfilled
+transaction is counted once),
 and `V3_LEGACY_HAND_BACK` (a completed late-capture hand-back on a deleted
 booking's card payment, `isLateCaptureHandBackTask`: the typed kind, or a row
 from before `kind` existed whose stored reason is one of the four frozen
@@ -644,7 +645,11 @@ hand-back, and never from the lines. A closed card refund counts only for what
 stands behind it, so a by-hand refund that is not the appeal's stays a
 disagreement (`INV-PAY-118`). An appeal's hand-back is never the
 cancel's in-flight or dismissed one, nor is its card refund still retrying the
-cancel's in-flight refund, because the cancel never netted either. A hand-back
+cancel's in-flight refund, because the cancel never netted either. A refund the app holds (ALP-1230,
+`INV-PAY-196`) is no appeal: nothing was kept for it, so while it waits, and on
+its task once approved, it is the cancel's in-flight hand-back. Answered as a second refund, it leaves
+what any refund known only from its credit note leaves: no line records that
+money, so the residual names no reason. A hand-back
 dismissed as raised in error (#5355) may duplicate one another task or line
 already accounts for, so the residual is tried with it counted and then
 without; one the member declined always counts. An unpaid,
@@ -665,6 +670,15 @@ refund is in flight while the recovery runner will still make it: pending,
 processing, or failed with a retry scheduled and attempts left
 (`isPaymentRecoveryOperationInFlight`, #3854 K1); an exhausted one is not, and
 the money it owes back is a disagreement.
+`GROUP_REFUND_DIVIDED_AFRESH` (#5631) is a joiner whose share of an old
+whole-group refund changed when Stuck States divided it by current booking
+value: the kept figure was posted less the share first saved, and stays as
+charged. It is the saved share less the recorded one, both read from the
+settlement's `refundPlan`, the saved one capped at what the payment could still
+return when the group was cancelled, so an appeal paid since is left out of that
+cap. An edit's card refund still owed at the cancel and made since is not. The
+kept figure never netted one, so that child disagrees, by the refund or, if less,
+by what its payment had left after its saved share.
 `V5_PLANNED_REFUND_SHORT` is a card cancel's refund plan short of the refund
 due. The plan is the cancel's own card refund rows: a member's cancel's one
 row, or a capacity race's, one per intent (`isBookingCancelCardRefundRecoveryKey`,

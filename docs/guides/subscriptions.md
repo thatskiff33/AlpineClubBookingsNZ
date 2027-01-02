@@ -87,6 +87,15 @@ configurable — see [Subscription lockout](subscription-lockout.md)).
 
 1. Click **Incremental Sync** for the normal low-cost refresh, or **Repair Stale
    Linked Members** for a broader backfill of linked members that may be stuck.
+   The first refresh of the day for a season can take a minute or two longer: it also
+   reads, one at a time, the invoices that may cover each
+   [voided bill](#run-the-annual-billing-batch). Keep the page open until it answers. For
+   a past season nothing else makes that check, so run it with that **Season Year** chosen.
+
+   Nothing in the app cuts the page's refresh short. If your club runs another proxy in
+   front of the site, that proxy may, and the page then says **Sync failed**. An AI app
+   stops waiting after 25 seconds and says it is not known whether this was done. Either
+   way the refresh carries on. Wait a few minutes and reload the page before you run it again.
 
 ### If the club does not use Xero
 
@@ -275,7 +284,78 @@ audit, never retried), and releases its coverage so the member becomes
 "Unpaid" subscription, so it also stops [locking the member out of
 bookings](subscription-lockout.md) — void an invoice only when you intend to
 re-bill or clear the obligation. The app's money ledger still records the voided
-amount as owed until a new bill replaces it.
+amount as owed until a new bill replaces it, or until it sees that another invoice
+covers the member.
+
+**When a voided duplicate stops being owed.** Sam is on the family's $300 invoice,
+and a $115 one was raised for him by mistake. You void the $115 in Xero. The app
+stops recording it as owed once it can read, in Xero, another approved or paid
+subscription invoice for the season on **Sam's own Xero contact**. If that invoice
+is later voided, credited in full or marked **Not a subscription for this season**,
+the $115 is owed again. The app checks when Xero reports a change, and at the first
+refresh of each day.
+
+Xero shows an invoice credited in full, or one for $0, as paid. Once the app has voided
+a bill of Sam's for the season, it does not count such an invoice raised by hand: at
+his next paid-status check he reads as not invoiced, and can be billed again.
+
+If you then raise Sam's subscription again by hand, put it on your usual subscription
+account. The app looks for a fee's own code only where **Item code matching** is set to
+**Use membership fee item codes**, which is not the default (see
+[Subscription lockout](subscription-lockout.md)). Even then, beside an invoice credited
+in full, one that carries only that code counts as his only if the voided bill was known
+by nothing more, because a hut fee can share that code. Otherwise he reads as not
+invoiced even after paying the new one. The billing preview then
+[points the invoice out](#when-the-preview-points-out-another-invoice): use
+**Mark as paid (manual)**, and do not bill him again. An invoice known only by the fee's
+code also never clears the voided bill from the money ledger, even where Sam reads as
+paid.
+
+**Not a subscription for this season** is offered only for a second invoice, not for
+the one Sam's own row is on. If that one is wrong, correct it in Xero. If it is
+somebody else's, change its contact there to that person. If it should not exist,
+void it, removing any payment first. The $115 is then owed again, and Sam can be
+billed.
+
+**If you changed the contact and Sam still can't be billed**, Xero did not tell the app.
+The $115 comes back at the next daily check, but Sam's row stays on the other invoice.
+
+1. Go to **Admin → Finance → Xero Sync**, open **Contact Sync**, and under **Targeted
+   force sync** choose **Membership status** and Sam. This works for the current season.
+   For a past season, open **Inbound Events** there instead, set **Category** to
+   **INVOICE** and press **Replay** on any event for that invoice (if none is listed,
+   change the invoice's reference in Xero, and the event Xero then sends does the same).
+2. Press **Refresh preview** here. If Sam is still under **Already invoiced** with that
+   invoice, choose **Not a subscription for this season** beside it.
+
+- **A family bill needs everyone covered.** If you void a $300 bill for Sam and Ann
+  and only Sam has another invoice, the whole $300 stays owed. The next daily check
+  tells you once in **Xero → Operations**, if Ann is still a member. To settle it,
+  raise Ann an invoice in Xero, on her own Xero contact, dated in the season, with the
+  subscription account. That contact must be linked to Ann in the app (see
+  [Members](members.md)). If it is not, the app cannot see her invoice, and the $300
+  stays owed with no reason shown. Once it can, it clears the $300 and closes the task. With a
+  per-family fee this is the only way: Sam's invoice holds the whole family back, so
+  **Refresh preview** offers nothing. With a per-member fee you can bill Ann here
+  instead, and that bill replaces the $300. The daily check also closes the task if Ann
+  is marked paid by hand or leaves, or if Sam's own invoice is voided, and opens it again
+  if it is needed.
+- **Give an invoice you raise by hand a new reference.** One copied in Xero from an
+  invoice the app raised keeps the app's reference (it starts `MEMSUB-`), so the app
+  takes it for its own and not as cover.
+- **An invoice on a parent's contact does not prove Sam is covered.** The app cannot
+  tell who a hand-made invoice is for, so his $115 stays recorded as owed. **Mark
+  family as already invoiced** does not change that. Check who the invoice covers. If
+  it covers Sam, do not collect the $115, and do not bill him again just to clear
+  it. If it does not, bill him: the new bill replaces the old debt.
+- **A bill with a payment on it is never cleared this way**, nor one marked paid by
+  hand or billed in the app only.
+- **Changing Sam's Xero contact brings the $115 back**, because the other invoice is
+  no longer on his contact. Cancelling his membership does not.
+- **While the release that brought this in is being deployed, a season can be owed twice.**
+  If the old version bills Sam again in those minutes, after his $115 was cleared and came
+  back, the app may show $230 owed. Collect only the newer bill, and give the older charge
+  to a developer.
 
 **Age-tier-exempt members are not billed and raise no exception.** When a
 membership type charges *by age tier* and a member's age tier does not require a
@@ -297,6 +377,64 @@ mapping — and records that the resolution came from the refresh (not a confirm
 run). Genuine, still-failing exceptions stay listed in their current wording.
 A view-only finance user's Refresh only re-reads the preview and never changes
 stored exceptions.
+
+### When the preview points out another invoice
+
+Under **Check before confirming**, the preview names a member it is about to bill who
+has another invoice in Xero for the season that the app did not count as a
+subscription. For example: "Sam Example has another invoice in Xero for this season
+that the app did not count as a subscription: INV-0003 for $115.00, paid." It is only
+a warning. Sam's charge stays in the preview, and confirming still bills him.
+
+1. Look at the invoice in Xero.
+2. If it was his subscription and is **paid**, use **Mark as paid (manual)** on his
+   row. For a family's charge, mark everyone the charge covers, or the family is still
+   billed.
+3. If it is his subscription and is **not fully paid**, do not bill him again. Move it
+   to your usual subscription account in Xero. Then press **Incremental Sync** on this
+   page, which uses the season you have chosen.
+4. Press **Refresh preview**. If the invoice was for something else, carry on.
+
+The preview leaves out an invoice that is plainly for something else: one for a booking
+in the app, one the app raised itself, one credited in full, and one whose every line
+uses a hut-fee, joining-fee or promo code, or your own hut-fee account, and no code or
+account a membership fee uses. A hut fee that shares a membership fee's code is still
+pointed out. An invoice some of which a credit note took off reads "part credited": the
+amount shown is the whole invoice, not what was paid.
+
+**Members not checked yet.** The list comes from each member's last paid-status check,
+not from Xero as the preview opens. A line above the charges says how many members
+billed here have not been checked. Press **Repair Stale Linked Members**, then
+**Refresh preview**. Do this at the start of each season, before the annual run. If the
+page then reports an error, or the preview still counts members, run it again, the next
+day if Xero's daily limit was reached. The app
+looks for new and changed invoices in the background, for the current season only. To
+see one at once, or for another season, choose the season, press **Incremental Sync**,
+then **Refresh preview**.
+
+**Members the app could not check.** A second line names members billed here whom the
+repair cannot clear. Look at their invoices in Xero before you confirm. They are:
+
+- **A member whose row still says Not Required** from before they owed a subscription.
+- **A member with no row for the season whose bill was voided in Xero.** The app keeps
+  what it finds on the row, and does not add one for a voided bill. They are not in the
+  list on this page, so there is no **Mark as paid (manual)** for them. If another
+  invoice of theirs is their subscription, do not bill them again: move it to your usual
+  subscription account in Xero, press **Incremental Sync**, then **Refresh preview**.
+
+A family's bill can cover a child who owes nothing under your club's rules. They are not
+named here.
+
+**What neither line covers.** Look in Xero yourself before you confirm for:
+
+- **A family's payer the charge does not cover**, such as a parent who needs no
+  subscription but receives the family's bill. The app does not look at the payer's own
+  invoices, so a family invoice already paid on their contact is not pointed out.
+- **A member merged from two records.** An invoice on the duplicate's Xero contact is
+  not pointed out after the merge.
+- **A member with no Xero contact**, who is never checked.
+
+A member billed as you approve their application is billed without a preview.
 
 ### Mark a member paid manually
 
@@ -328,7 +466,7 @@ stored exceptions.
 | Season Year / Status / Age Group / Xero Contact Group | Filter the member list | current season / all | A season runs from the month after the financial year-end — April–March by default |
 | Reset | Restore list filters, sort, and page | all / default sort / page 1 | Keeps the selected Season Year; disabled at defaults |
 | Incremental Sync | Low-cost Xero paid-status refresh | — | Only checks linked members |
-| Repair Stale Linked Members | Broader backfill for stuck linked members | — | Slower; linked members only |
+| Repair Stale Linked Members | Broader backfill for stuck linked members, and those not yet checked for other invoices | — | Slower; linked members only |
 | Decision date | The date the billing preview is computed for | today | NZ date-only |
 | Invoice due days | Days until an annual invoice is due | 30 | Integer 1–365 |
 | Family billing mode | Bill families via a billing member, or bill members individually | via billing member | Per-family fee schedules require billing-member mode |
@@ -360,6 +498,8 @@ stored exceptions.
 | **Mark as paid (manual)** isn't offered | The row already has a Xero invoice, is already paid, or is not required | Record the payment against the invoice in Xero instead |
 | **Confirm and queue annual batch** says "Billing configuration changed after preview." or "Billing preview changed; refresh and confirm the current preview." | Something the bill depends on changed after the preview was drawn up, such as a fee, a member's family, or a payment or Xero invoice recorded for one of the members, or for a relative in a family being billed, at that moment. Nobody was billed | Press **Refresh preview**, check it, and confirm again |
 | A member is missing from the preview | They are already paid, or already hold a live Xero invoice for the season | Check the collapsed **Already invoiced** panel; record payment against the existing invoice in Xero, or void it there to re-bill |
+| **Xero → Operations** says "A voided family subscription bill is still owed" | Another invoice covers only some of the members the voided bill was for | Check in Xero who the other invoice is for. If it leaves someone out, raise that member an invoice in Xero, on their own Xero contact, linked to them in the app, with the subscription account and a new reference: the app then clears the old debt and closes the task. With a per-member fee you can bill them here instead. If it covers everyone, do not collect the old amount, and choose **Resolve (fixed in Xero)** |
+| The subscription check still lists a voided duplicate as owed (`VOIDED_DEBT_STANDS`) | The app has not found another invoice on the member's own Xero contact that it can read as this season's subscription. The member may have no Xero contact linked in the app | Link the contact in [Members](members.md) if it is missing. Then see [when a voided duplicate stops being owed](#run-the-annual-billing-batch) |
 | A voided-invoice member still won't re-bill | The paid-status refresh has not run since you voided the invoice in Xero | Run **Incremental Sync** (or the daily refresh), then refresh the preview — the member reappears with a new charge |
 | A per-family fee raised an exception | The club bills individually but the schedule is per-family | Re-base the schedule to per-member/no-invoice in [Fees](fees.md), or switch the family billing mode here |
 | A mixed-basis family is billed again after a member's personal invoice | The personal invoice is a **per-member** charge, so it does not cover the family fee | Expected; if a real invoice already covered the whole family, use **Mark family as already invoiced** on that preview entry |

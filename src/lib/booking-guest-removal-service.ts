@@ -3,15 +3,11 @@ import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import {
   type AgeTier,
-  type MemberGuestConsentStatus,
   type Prisma,
 } from "@prisma/client";
 import { raiseEditRefundHandBackIfOwed } from "@/lib/edit-refund-hand-back";
-import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
-import {
-  type SeasonRateData,
-} from "@/lib/pricing";
+import { bookingPromoCodeLabel } from "@/lib/booking-promo-redemptions";
+import { loadSeasonRateData, recalculateBookingPromo } from "@/lib/booking-guest-reprice";
 import {
   assertMembershipTypeBookingAllowed,
   priceBookingGuestsWithMembershipTypePolicy,
@@ -25,7 +21,6 @@ import {
 import type { PromoCoverageNotice } from "@/lib/promo-cap-coverage";
 import {
   toEditTimeGroupDiscountConfig,
-  toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
 import {
   minorsReviewAlertShouldFire,
@@ -78,6 +73,7 @@ import {
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { settleFreeHoldAfterEdit, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { lockRosterDates } from "@/lib/roster-lock";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -87,12 +83,11 @@ import {
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
-import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
+import { getDefaultLodgeId } from "@/lib/lodges";
 import { formatDateOnly } from "@/lib/date-only";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import {
   calendarDateOfDateOnlyInstant,
-  type CalendarDate,
 } from "@/lib/club-time";
 // #2250 — the status half of the self-removal rule now lives in one module so
 // the booking page's affordance and the night-conflict card cannot drift from
@@ -146,6 +141,7 @@ export type RemoveBookingGuestResult = {
   policyRetainedAmountCents: number;
   xeroRefundAmountCents: number;
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; refundCheckRaised: boolean; // ALP-1230
   /** #3653: see `BookingModificationPaymentContext`. */
   organiserChildRefund: { amountCents: number } | null;
   xeroAdditionalAmountCents: number;
@@ -182,6 +178,8 @@ export type RemoveBookingGuestResult = {
   otherHalfNotice: string | null;
   /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
   freedNights: FreedBookingNights | null;
+  /** ALP-1431: what became of a hold this removal left free; `finishFreeHold` runs its after-commit half. */
+  freeHold: FreeHoldOutcome;
 };
 
 /**
@@ -221,6 +219,7 @@ export async function removeBookingGuestInTransaction({
   subscriptionLockoutMode,
   yearEndMonth,
   hostingCoverageOverride,
+  notifyMember = true,
   today,
   format,
   journal,
@@ -238,6 +237,8 @@ export async function removeBookingGuestInTransaction({
    * discloses the owner's other bookings (see `resolveDependentDisposition`).
    */
   hostingCoverageOverride?: HostingCoverageOverrideInput | null;
+  /** False when an officer chose not to email the member (#1705). */
+  notifyMember?: boolean;
   /**
    * The club's subscription-lockout mode (#2543), resolved by the caller BEFORE it
    * opened this transaction — `resolveSubscriptionLockoutMode` can refresh the
@@ -972,8 +973,12 @@ export async function removeBookingGuestInTransaction({
     }),
   });
 
+  const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+    format, journal, today, actorMemberId, notifyMember, refuseWithoutBeds: !leavesAnotherBooking,
+  });
+
   return {
-    booking: updatedBooking,
+    ...settled,
     removedGuest: guestToRemove,
     priceDiffCents,
     refundAmountCents: paymentImpact.refundAmountCents,
@@ -989,6 +994,7 @@ export async function removeBookingGuestInTransaction({
     policyRetainedAmountCents: paymentImpact.policyRetainedAmountCents,
     xeroRefundAmountCents: paymentImpact.xeroRefundAmountCents,
     appliedCreditGivenBackCents: paymentImpact.appliedCreditGivenBackCents,
+    heldForCheckCents: paymentImpact.heldForCheckCents, refundCheckRaised: paymentImpact.refundCheck !== null,
     organiserChildRefund: paymentImpact.organiserChildRefund,
     xeroAdditionalAmountCents: paymentImpact.xeroAdditionalAmountCents, primaryInvoiceBillsIncrease: paymentImpact.primaryInvoiceBillsIncrease, // #5288
     hasSucceededPayment: paymentImpact.hasSucceededPayment,
@@ -1013,22 +1019,6 @@ export async function removeBookingGuestInTransaction({
     ...otherHalves,
     freedNights: await readNightsFreedByEdit(tx, booking, today),
   };
-}
-
-export async function loadSeasonRateData(
-  tx: Prisma.TransactionClient,
-  lodgeId?: string,
-): Promise<SeasonRateData[]> {
-  const seasons = await tx.season.findMany({
-    where: { active: true, ...(lodgeId ? lodgeNullTolerantScope(lodgeId) : {}) },
-    include: { membershipTypeRates: true },
-  });
-
-  // #2756: through the shared mapper, which carries the season's `type`. Mapped
-  // by hand without it, `summerOnly` — the schema DEFAULT — could never be
-  // satisfied, so the guest-removal reprice and the waitlist confirm that shares
-  // this loader both priced at the full rate whatever the club had configured.
-  return toSeasonRateData(seasons);
 }
 
 async function removeGuestChoreAssignments(
@@ -1064,73 +1054,4 @@ async function removeGuestChoreAssignments(
   });
 
   return choreWarnings;
-}
-
-export async function recalculateBookingPromo({
-  tx,
-  bookingId,
-  booking,
-  newTotalPriceCents,
-  guestNightRates,
-  todayAtClub,
-}: {
-  tx: Prisma.TransactionClient;
-  bookingId: string;
-  booking: Prisma.BookingGetPayload<{
-    include: {
-          promoRedemptions: {
-            include: {
-              guestTargets: { select: { bookingGuestId: true } };
-              promoCode: {
-                include: {
-                  assignments: { select: { memberId: true } };
-                  lodges: { select: { lodgeId: true } };
-                };
-              };
-            };
-          };
-    };
-  }>;
-  newTotalPriceCents: number;
-  guestNightRates: Array<{
-    bookingGuestId?: string | null;
-    memberId: string | null;
-    isMember: boolean;
-    perNightRates: number[];
-    /** #3276: REQUIRED, so an adjustment row can be attributed to a night by date. */
-    nightDates: Date[];
-    firstNight?: Date | null;
-    /** #3827 (D-3813-4): REQUIRED — only a guest actually staying can benefit. */
-    consentStatus: MemberGuestConsentStatus | null;
-  }>;
-  /**
-   * The club's own calendar day (#3123, `INV-CONFIG-002`), resolved by whichever
-   * caller opened the transaction `tx` belongs to, BEFORE it opened it.
-   *
-   * REQUIRED. `INV-LOCK-004` names the club timezone as one of only two reads
-   * that cannot take a transaction client, and both callers hold the per-lodge
-   * capacity key and the promo row lock here. It decides the promotion's
-   * validity window inside `validateAndCalculatePromoDiscount`.
-   */
-  todayAtClub: CalendarDate;
-}) {
-  // #3827: every code the booking carries, in its stored order, through the
-  // one re-price (`booking-promotions.ts`) — which row-locks every code in one
-  // sorted call and re-reads each counter under it (INV-MONEY-023). The
-  // per-lodge capacity lock is already held, so the order stays lodge -> promo
-  // rows. A code that no longer applies is released on its own.
-  const redemptions = bookingPromoRedemptions(booking).filter(
-    (redemption) => redemption.promoCode,
-  );
-  return repriceBookingPromotions(tx, {
-    bookingId,
-    redemptions,
-    memberId: bookingOwner(booking).memberId,
-    bookingCheckIn: promoArrivalDate(booking),
-    totalPriceCents: newTotalPriceCents,
-    guests: guestNightRates,
-    lodgeId:
-      redemptions.length > 0 ? booking.lodgeId ?? (await getDefaultLodgeId(tx)) : booking.lodgeId,
-    todayAtClub,
-  });
 }

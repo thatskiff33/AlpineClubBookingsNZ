@@ -38,7 +38,9 @@ import {
   needsFreshAgreement,
   planReplacementConsent,
 } from "@/lib/member-guest-consent-replace";
-import { evaluateOtherLodgePricing } from "@/lib/waitlist-other-lodge-pricing";
+import { deliverWaitlistRefusalNotices, recordWaitlistRefusalNotices } from "@/lib/waitlist-refusal-notices";
+import type { WaitlistRefusalCode } from "@/lib/waitlist-refusal-wording";
+import { waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscription-lockout-pricing";
 import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
@@ -128,6 +130,8 @@ export async function quoteWaitlistEntryAtLodge(
   lodgeId: string,
   /** Resolved by the caller before opening the capacity transaction. */
   yearEndMonth: number,
+  /** What the offer pass read before its transaction, so pricing needs no second connection. */
+  resolved: Pick<Parameters<typeof priceBookingGuestsWithMembershipTypePolicy>[1], "subscriptionLockoutMode" | "readAgeTierSettings"> = {},
 ): Promise<CrossLodgeQuote> {
   if (!canOfferAtAnotherLodge(entry)) {
     return { offerable: false, reason: "promo" };
@@ -168,6 +172,7 @@ export async function quoteWaitlistEntryAtLodge(
       seasons: toSeasonRateData(seasons),
       seasonYear: seasonYearOfStoredDate(entry.checkIn, yearEndMonth), yearEndMonth,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
+      ...resolved,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended offer sweep
       // that DISCARDS the refusal entirely (see the catch below), so there is
       // nothing to collapse and no reason to spend a family-boundary read
@@ -243,7 +248,7 @@ const OFFER_CHANGED_ERROR = "This waitlist offer changed while it was being conf
 
 type CrossLodgeOfferEntry = Prisma.BookingGetPayload<{
   include: {
-    guests: { include: { nights: true } };
+    guests: { include: { nights: true, member: { select: { ageTier: true } } } };
     promoRedemptions: { select: { id: true } };
   };
 }>;
@@ -263,12 +268,18 @@ const CROSS_LODGE_MINIMUM_STAY_ERROR =
 /**
  * A refused cross-lodge offer back to the waitlist in its own transaction, so the
  * entry keeps its place. Never throws: the member's refusal stands either way.
- * After Phase 1, `validated` limits it to the offer the member accepted. Answers
- * whether the entry went back.
+ * After Phase 1, `validated` limits it to the offer the member accepted. With
+ * `refusalCode`, an entry that did go back owes the member the email saying why
+ * (`INV-CAP-047`). Answers whether the entry went back.
  */
-async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, after: string, validated?: CrossLodgeOfferEntry): Promise<boolean> {
+async function returnCrossLodgeOffer(
+  bookingId: string,
+  offeredLodgeId: string,
+  after: string,
+  { validated, refusalCode }: { validated?: CrossLodgeOfferEntry; refusalCode?: WaitlistRefusalCode },
+): Promise<boolean> {
   try {
-    return await prisma.$transaction(async (tx) => {
+    const owed = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       const current = validated ? await offerSnapshotAcrossWindowRestart(tx, validated) : await tx.booking.findUnique({
         where: { id: bookingId },
@@ -285,12 +296,16 @@ async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, 
           waitlistOfferedPriceCents: true,
         },
       });
-      if (current?.status !== BookingStatus.WAITLIST_OFFERED) return false;
+      if (current?.status !== BookingStatus.WAITLIST_OFFERED) return null;
       for (const lodgeId of [offeredLodgeId, current.lodgeId].sort()) {
         await acquireLodgeCapacityLock(tx, lodgeId);
       }
-      return revertOfferToWaitlisted(tx, current);
+      if (!(await revertOfferToWaitlisted(tx, current))) return null;
+      return recordWaitlistRefusalNotices(tx, refusalCode ? [{ bookingId, offeredLodgeId, refusalCode }] : []);
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+    if (!owed) return false;
+    await deliverWaitlistRefusalNotices(owed);
+    return true;
   } catch (err) {
     logger.error({ err, bookingId }, `Failed to revert cross-lodge offer after ${after}`);
     return false;
@@ -340,10 +355,13 @@ export async function confirmCrossLodgeWaitlistOffer(
   // rules their own lodge does not. Only an offer this member owns is
   // evaluated; Phase 1 re-derives ownership, status and expiry regardless.
   //
-  // #2543 — set by the paid-up-adult check in Phase 0b below and returned on
-  // success, so the member who has just accepted a repriced cross-lodge offer sees
-  // the same explanation the offer email gave them rather than only a bigger
-  // number. Null unless somebody on the promoted party is being repriced.
+  // The same call asks #2543's paid-up-adult rule at that lodge, which nothing
+  // else on this path would ask either (`INV-CAP-046`).
+  //
+  // `crossLodgeRateNotice` is set by that check and returned on success, so the
+  // member who has just accepted a repriced cross-lodge offer sees the same
+  // explanation the offer email gave them rather than only a bigger number. Null
+  // unless somebody on the promoted party is being repriced (#2543).
   let crossLodgeRateNotice: string | null = null;
   const preflight = await prisma.booking.findUnique({
     where: { id: bookingId },
@@ -375,59 +393,30 @@ export async function confirmCrossLodgeWaitlistOffer(
     // The nights left, as Phase 1 will find them (`INV-CAP-044`).
     const stay = waitlistStayLeft({ ...preflight, guests: offerGuests }, clubTodayAsStoredDate(clubZone));
     if (!stay) return { ...WAITLIST_STAY_FINISHED_REFUSAL };
-    const minimumStayRefusal = await offerMinimumStayRefusal({
-      bookingId,
-      offer: preflight,
-      stay,
-      lodgeId: offeredLodgeId,
-      ruleError: CROSS_LODGE_MINIMUM_STAY_ERROR,
-      logMessage: "Cross-lodge waitlist confirm refused: minimum-stay policy not satisfied",
+    const decision = await waitlistStayRefusal(prisma, {
+      mode: await resolveSubscriptionLockoutMode(), lodgeId: offeredLodgeId, yearEndMonth, stay,
+      ownerMemberId: bookingOwner(preflight).memberId, memberGuestPolicy,
+      basis: preflight.waitlistOfferMinimumStayBasis, cross: true, createdById: null,
     });
-    if (minimumStayRefusal) {
+    if (decision.kind === "MINIMUM_STAY") {
+      const minimumStayRefusal = await offerMinimumStayRefusal({
+        violations: decision.violations,
+        bookingId,
+        offer: preflight,
+        stay,
+        lodgeId: offeredLodgeId,
+        ruleError: CROSS_LODGE_MINIMUM_STAY_ERROR,
+        logMessage: "Cross-lodge waitlist confirm refused: minimum-stay policy not satisfied",
+      });
       // Fail closed WITHOUT consuming the offer, exactly as the no-longer-
       // eligible branch in Phase 1 does: the entry goes back to WAITLISTED so
       // the member keeps their place and the sweep can offer them their own
       // lodge (or this one again once the rule allows it).
-      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "minimum-stay refusal");
+      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "minimum-stay refusal", { refusalCode: decision.kind });
       return minimumStayRefusal;
     }
 
-    // Phase 0b — #2543's paid-up-adult requirement, on the path that PROMOTES a
-    // queue entry to a booking at another lodge.
-    //
-    // This path reached none of it. `confirmWaitlistOffer` gained the gate because
-    // the sweep re-bases a stored waitlisted price at current rates and inherits
-    // the unpaid-subscription reprice; the cross-lodge promotion does the same
-    // thing and then calls `createConfirmedBooking` DIRECTLY, so the create
-    // route's own gate never runs either. A party the create route would have
-    // refused with a 409 and an override door could therefore be promoted here
-    // and charged non-member rates instead — the reprice was universal, the
-    // safeguards were not. Same defect the removal and modify-apply paths had, and
-    // it is a consistency defect rather than a fresh policy question: the owner
-    // decided the rule.
-    //
-    // Evaluated against the OFFERED lodge, like the minimum-stay check above it,
-    // because that is the lodge the booking will exist at; club-wide as the rule
-    // is, that is what the violation's `effectiveLodgeId` should name.
-    //
-    // Deliberately OUTSIDE any transaction, for both house reasons:
-    // `resolveSubscriptionLockoutMode` can reseed the financial-year cache from
-    // Xero, and Phase 1 below holds the offered lodge's capacity lock.
-    //
-    // The offer pass asked the same question before offering, so this refuses only
-    // when something changed since; the entry then waits, and is not offered here
-    // again until the party passes.
-    const nonMemberPricing = await evaluateOtherLodgePricing(prisma, {
-      mode: await resolveSubscriptionLockoutMode(),
-      lodgeId: offeredLodgeId,
-      yearEndMonth,
-      stay,
-      // The enclosing condition has already established that this offer belongs to
-      // `memberId`, who stays the owner of the booking Phase 2 creates.
-      ownerMemberId: bookingOwner(preflight).memberId,
-      memberGuestPolicy,
-    });
-    if (nonMemberPricing?.violation) {
+    if (decision.kind === "PAID_UP_ADULT") {
       logger.warn(
         { bookingId, offeredLodgeId },
         "Cross-lodge waitlist confirm refused: no paid-up adult member on the booking (#2543)",
@@ -435,7 +424,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // Fail closed WITHOUT consuming the offer, exactly as the minimum-stay
       // branch above does, so the member keeps their place and can fix the party
       // or ask a Booking Officer instead of the offer being burnt.
-      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "a paid-up-adult refusal");
+      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "a paid-up-adult refusal", { refusalCode: decision.kind });
       return {
         success: false,
         // The waitlist flavour of the shared refusal, byte-identical to the
@@ -446,11 +435,11 @@ export async function confirmCrossLodgeWaitlistOffer(
         error: formatMissingPaidUpAdultWaitlistRefusal(),
         code: "PAID_UP_ADULT_MEMBER_REQUIRED",
         paidUpAdultRefusal: buildPaidUpAdultRefusalBody(
-          nonMemberPricing.violation,
+          decision.violation,
         ),
       };
     }
-    crossLodgeRateNotice = nonMemberPricing?.memberRateNotice ?? null;
+    crossLodgeRateNotice = decision.memberRateNotice;
   }
 
   // Phase 1 — validate the offer and re-check the quote under the offered
@@ -468,7 +457,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       const entry = await tx.booking.findUnique({
         where: { id: bookingId },
         include: {
-          guests: { include: { nights: true } },
+          guests: { include: { nights: true, member: { select: { ageTier: true } } } },
           promoRedemptions: { select: { id: true } },
         },
       });
@@ -696,7 +685,7 @@ export async function confirmCrossLodgeWaitlistOffer(
     lastName: guest.lastName,
     ageTier: guest.ageTier,
     isMember: guest.isMember,
-    memberId: guest.memberId ?? undefined,
+    memberId: guest.memberId ?? undefined, member: guest.member, // the age the offer judged (`INV-HOST-062`)
     stayStart: guest.stayStart,
     stayEnd: guest.stayEnd,
     nights: guest.nights.length > 0 ? guest.nights : null,
@@ -753,7 +742,7 @@ export async function confirmCrossLodgeWaitlistOffer(
     // here (INV-LOCK-006): the route answers its retryable 503.
     if (isTransactionContention(err)) throw err;
     if (err instanceof MemberGuestsSwitchedOffError) {
-      const returned = await returnCrossLodgeOffer(bookingId, offeredLodgeId, "member guests switched off", entry);
+      const returned = await returnCrossLodgeOffer(bookingId, offeredLodgeId, "member guests switched off", { validated: entry });
       return returned ? memberGuestsOff : { success: false, error: OFFER_CHANGED_ERROR };
     }
     if (isHostingCoverageParticipantRetry(err)) {

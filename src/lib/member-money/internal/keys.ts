@@ -35,6 +35,8 @@ export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(tas
 export const GROUP_CARD_RECEIPT_KEY_PART = ":stripe:";
 /** What every later card payment's receipt of one settlement starts with (`memberMoneyEventKeys.groupCardReceipt`). */
 export const groupCardReceiptKeyPrefix = (settlementId: string) => `${memberMoneyEventKeys.groupReceipt(settlementId)}${GROUP_CARD_RECEIPT_KEY_PART}`;
+/** What every later bank payment's receipt of one settlement starts with (`memberMoneyEventKeys.groupBankReceipt`). */
+export const groupBankReceiptKeyPrefix = (settlementId: string) => `${memberMoneyEventKeys.groupReceipt(settlementId)}:xero:`;
 
 /** What only a share's id holds, a task's own never: `part` refuses it in either half. */
 export const GROUP_HAND_BACK_SHARE_SEPARATOR = ":";
@@ -49,6 +51,9 @@ export const taskOfGroupHandBackShareId = (id: string) => (id.includes(GROUP_HAN
 
 /** What every `memberMoneyEventKeys.credit` key starts with, so the verifier can join a restore link to its application. */
 export const CREDIT_EVENT_KEY_PREFIX = "credit:";
+
+/** What every `memberMoneyEventKeys.refundUncollect` key starts with: a collection taken back for a refund, and its rest collected again. */
+export const REFUND_UNCOLLECT_KEY_PREFIX = "refund-uncollect|";
 
 export const memberMoneyEventKeys = {
   /** R01: once per booking, as the legacy confirmation posts once (`INV-MONEY-033`). */
@@ -99,6 +104,8 @@ export const memberMoneyEventKeys = {
    * joiner who came after, so the payment's own intent names its receipt.
    */
   groupCardReceipt: (id: string, paymentIntentId: string) => key(`${groupCardReceiptKeyPrefix(id)}${part(paymentIntentId, "group payment intent")}`),
+  /** R15 for each later bank payment on the same settlement (ALP-1418), named by the Xero invoice it paid. */
+  groupBankReceipt: (id: string, xeroInvoiceId: string) => key(`${groupBankReceiptKeyPrefix(id)}${part(xeroInvoiceId, "group payment invoice")}`),
   groupCollect: (id: string, bookingId: string) => key(`group-collect:${part(id, "settlement")}:${part(bookingId, "booking")}`),
   organiserExtraReceipt: (id: string) => key(`organiser-extra-receipt:${part(id, "transaction")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),
@@ -121,7 +128,7 @@ export const memberMoneyEventKeys = {
    * "Un-apply"), named by the funding event it makes room for. Its own event, never part of the funding batch: a
    * released reservation reverses its funding alone, so funding batches stay independent of each other.
    */
-  refundUncollect: (funding: MemberMoneyEventKey) => key(`refund-uncollect|${funding}`),
+  refundUncollect: (funding: MemberMoneyEventKey) => key(`${REFUND_UNCOLLECT_KEY_PREFIX}${funding}`),
   refund: (id: string) => key(`refund:${part(id, "refund")}`),
   refundAnswer: (id: string) => key(`refund-answer:${part(id, "refund")}`),
   paidAnotherWay: (id: string) => key(`paid-another-way:${part(id, "record")}`),
@@ -186,13 +193,16 @@ export const memberMoneyEventKeys = {
   subscriptionCharge: (chargeId: string) => key(`subscription-charge:${part(chargeId, "subscription charge id")}`),
   /** A member the billing run exempts for a season: one ZERO, named by the season row the run gave them. */
   subscriptionExemption: (subscriptionId: string) => key(`subscription-exemption:${part(subscriptionId, "subscription id")}`),
-  /** R19: once per member, as the member-unique `ENTRANCE_FEE_INVOICE` link allows one joining fee. */
+  /** R19: once per member, named by the fee's row (`MemberJoiningFeeCharge`), whose id is the member first charged. */
   joiningFee: (memberId: string) => key(`joining-fee:${part(memberId, "member id")}`),
   /** R08: the base of one charge's hand-recorded receipts. Unmarked and marked again is a new receipt, named by `memberMoneyChainKey`. */
   subscriptionManualReceipt: (chargeId: string) => key(`subscription-receipt:${part(chargeId, "subscription charge id")}`),
   /** R07: one Xero payment, named by its organisation and its own id. */
   subscriptionXeroReceipt: (tenantId: string, paymentId: string) =>
     key(`subscription-xero-receipt:${part(tenantId, "Xero tenant id")}:${part(paymentId, "Xero payment id")}`),
+  /** The same for a joining fee (ALP-1394): the payment names it, so no second invoice can post it again. */
+  joiningFeeXeroReceipt: (tenantId: string, paymentId: string) =>
+    key(`joining-fee-xero-receipt:${part(tenantId, "Xero tenant id")}:${part(paymentId, "Xero payment id")}`),
   /** R20: what one participant's approved cancellation let off. */
   subscriptionCancellation: (participantId: string) => key(`subscription-cancellation:${part(participantId, "cancellation participant id")}`),
   /** What an age-up credit took off its season invoice (`INV-MONEY-053`). */

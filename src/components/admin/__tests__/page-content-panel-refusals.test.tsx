@@ -6,8 +6,8 @@
  * bare 403 shows the shared reason on a write and the panel's own "cannot view"
  * sentence on the load (never the raw word "Forbidden"), a 4xx shows the
  * route's sentence and a 5xx or unreadable reply shows the panel's own message.
- * The page-content routes answer a permission denial with 401, which still
- * raises the standing notice.
+ * A page write's 403 also raises the standing notice, and a 401 (a lapsed
+ * sign-in) never blames the officer's role (#6011).
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -30,6 +30,23 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
   useAdminAreaEditAccess: () => true,
 }));
 
+// The officer `routeDenial` asks the real route and guard as.
+vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { id: "officer-1" } }) }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    member: {
+      findUnique: async () => ({
+        active: true,
+        canLogin: true,
+        forcePasswordChange: false,
+        role: "MEMBER",
+        accessRoles: [{ role: "ADMIN_MEMBERSHIP" }],
+      }),
+    },
+  },
+}));
+
+import { NextRequest } from "next/server";
 import { PageContentPanel, WysiwygEditor } from "@/components/admin/page-content-panel";
 
 type Answer = () => Response | Promise<Response>;
@@ -153,11 +170,24 @@ describe.each([
   itWordsA403Save({ submit });
 });
 
-describe("page content panel: a permission denial answered 401", () => {
-  it("raises the standing notice and the toast with the shared reason, never the raw word", async () => {
-    await hide(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
+/** What the real page-content route answers an officer who may not save pages. */
+async function routeDenial(): Promise<Response> {
+  const { PUT } = await import("@/app/api/admin/page-content/route");
+  return PUT(new NextRequest("http://localhost/api/admin/page-content", { method: "PUT", body: "{}" }));
+}
+
+describe("page content panel: an officer with no Website permission saves a page", () => {
+  it("reads that their role cannot, in the standing notice and the toast, never a bare word", async () => {
+    await savePage(routeDenial);
 
     await waitFor(() => expect(screen.getAllByText(ADMIN_FORBIDDEN_SAVE_REASON)).toHaveLength(2));
-    expect(screen.queryByText("Unauthorized")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^(Unauthorized|Forbidden)$/)).not.toBeInTheDocument();
+  });
+
+  it("does not blame their role when the sign-in has lapsed", async () => {
+    await savePage(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
+
+    expect(await screen.findByText("Unauthorized")).toBeInTheDocument();
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
   });
 });

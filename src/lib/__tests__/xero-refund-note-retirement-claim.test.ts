@@ -67,7 +67,7 @@ function link(over: Partial<Link> = {}): Link {
 const withMetadata = (extra: Record<string, unknown>) => link({ metadata: { status: "DELETED", total: 120, retiredNotFoundInXero: RETIRED, ...extra } });
 
 /** A transaction client as the claim reads it: the note's follow-ups, the payment's refund detail, and what was recorded since. */
-function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBacks?: HandBack[]; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
+function fakeDb(state: { followUps?: FollowUp[]; otherFollowUps?: OtherFollowUp[]; handBacks?: HandBack[]; refundedCents?: number | null; paidCents?: number; handBackCents?: number | null; newerLink?: boolean; newerResolved?: boolean; changeNotes?: Array<{ metadata: unknown }>; changeCreates?: Array<{ queueType: string | null; requestPayload: unknown; correlationKey: string | null }>; payment?: { source: string; xeroRefundCreditNoteId: string | null } | null; claimed?: number } = {}) {
   const db = {
     manualRefundTask: {
       findMany: vi.fn(async ({ select }: { select: { reviewContext?: true; createdAt?: true } }) => {
@@ -639,7 +639,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
     });
 
     it("MUTATION: refuses while a create of the same scope could still make a second note for the change", async () => {
-      const queued = (requestPayload: Record<string, unknown> = {}, queueType: string | null = "MODIFICATION_CREDIT_NOTE") => fakeDb({ changeCreates: [{ queueType, requestPayload }] });
+      const queued = (requestPayload: Record<string, unknown> = {}, queueType: string | null = "MODIFICATION_CREDIT_NOTE", correlationKey: string | null = null) => fakeDb({ changeCreates: [{ queueType, requestPayload, correlationKey }] });
       const db = queued();
       expect(await refused(ask(db, { link: change() }))).toEqual(WAITING);
       expect(db.xeroSyncOperation.findMany).toHaveBeenCalledWith({
@@ -647,7 +647,7 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
           direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "BookingModification", localId: "mod-1",
           AND: [rerunnableOperationWhere(), { OR: [{ xeroObjectId: null }, { xeroObjectId: { not: "cn-1" } }] }],
         },
-        select: { queueType: true, requestPayload: true },
+        select: { queueType: true, requestPayload: true, correlationKey: true },
       });
       // A row from before queue types were kept could be the change's own note.
       expect(await refused(ask(queued({}, null), { link: change() }))).toEqual(WAITING);
@@ -655,6 +655,8 @@ describe("refuseReplacedRetiredNote: a note replaced since it was retired is nev
       // A review's share, and the change's account-credit note, record something else.
       await expect(ask(queued({ reviewTaskId: "review-1" }), { link: change() })).resolves.toBeUndefined();
       await expect(ask(queued({}, "MODIFICATION_ACCOUNT_CREDIT_NOTE"), { link: change() })).resolves.toBeUndefined();
+      // Nor does a Retry of that one from before ALP-1270, which says so in its key alone.
+      await expect(ask(queued({}, null, "booking-mod:mod-1:mod-unapplied-credit-note:3000:v1"), { link: change() })).resolves.toBeUndefined();
     });
   });
 });

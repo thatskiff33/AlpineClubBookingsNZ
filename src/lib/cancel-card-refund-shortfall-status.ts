@@ -1,13 +1,12 @@
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 
+import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { isLaterTransfersTask } from "@/lib/late-cash-task-marks";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import {
   CANCEL_CARD_SHORTFALL_KEY_PREFIX,
   cancelCardShortfallPart,
   closeKeysOf,
-  type CardRefundState,
-  type CardShortfallTaskStatuses,
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
   buildBookingCancellationRefundIdempotencyKey,

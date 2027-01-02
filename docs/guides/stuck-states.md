@@ -45,16 +45,19 @@ by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 
 ### Bank transfer alerts not delivered
 
-This critical Finance item means one of two emails about a bank transfer failed
-three times: *Bank transfer amount needs checking*, or *Money on a cancelled
-booking's invoice* (ALP-1131). The existing Xero inbound job retries unsent
+This critical Finance item means one of three emails about a bank transfer failed
+three times: *Bank transfer amount needs checking*, *Money on a cancelled
+booking's invoice* (ALP-1131), or *Bank transfer refund to check* (ALP-1230). The existing Xero inbound job retries unsent
 markers older than ten minutes, using the same claim as invoice deliveries. After
 three failed sends it stops emailing; the item remains visible in Stuck States.
 Each row under the signal names the booking and its owner (#4959): open the
 booking, check the amount against Xero, and read its staff timeline for the
 marker. The timeline gives the amount to check and the invoice, not everything the
 email said, so for a cancelled booking check everything its invoice shows in Xero
-and return by hand what arrived after the cancellation. **Open** goes to Payments. No payment amount
+and return by hand what arrived after the cancellation. **Open** goes to Payments. A refund
+on hold is not there: answer it on
+[Refunds & Credits](refund-requests.md#answer-a-refund-on-hold). One whose refund
+task says **CHECK FIRST** is on Payments. No payment amount
 or booking status is changed by the retry (#4446).
 
 ### Close a card refund Stripe gave up on
@@ -80,6 +83,8 @@ whole-group refund does not. **Paid another way** on either records a refund
 Stripe already holds and pays nobody again, or records the bank payment and
 queues a Xero refund credit note, worded as a bank transfer, on each joiner's
 invoice; a joiner with no Xero invoice gets none, and the dialog says so first.
+An old refund whose bookings have changed since is divided for you
+([below](#an-old-whole-group-refund-whose-bookings-changed)).
 Never a new dashboard refund. A charge-backed row offers:
 
 - **Paid another way** - you paid the member back yourself, for example by
@@ -246,7 +251,7 @@ it again: it shows under **Refunds owed**, the officers are emailed once, and it
 is asked for again as a new request. Where it was the cancellation's own card
 refund, the member's booking page stops saying that amount was refunded and says where
 the new request stands: on its way, refunded again, waiting on the club, or
-paid back another way (#4166). Four kinds are not asked for again, and are
+paid back another way (#4166). Five kinds are not asked for again, and are
 listed here under **Card refunds Stripe gave up on** straight away, for you to
 pay the member another way and close:
 
@@ -266,7 +271,50 @@ pay the member another way and close:
   [the written repair](#card-refunds-that-ask-for-a-developer);
 - a refund whose debt another refund may already have paid (#5535) - the row says
   "Another refund on this booking may already have paid the member what it was
-  for". See below.
+  for". See below;
+- a refund made by hand in Stripe that a closed card refund had counted on
+  (ALP-1286, ALP-1347). See the next part.
+
+**A card refund was closed, and a Stripe refund made by hand that it counted on fails**
+(ALP-1286, ALP-1347). For example: a member was owed $90.00, someone refunded $70.00 by hand in
+the Stripe dashboard, and you paid the other $20.00 by bank and closed the card refund.
+If Stripe then fails the $70.00, the member has only had $20.00. The app lists the
+$70.00 here and emails the officers. It does not send it. This happens whether or not
+anyone has said what the hand-made refund was for.
+
+The same happens in these cases:
+
+- You were warned that a Stripe refund may have paid $50.00 of an $80.00 card refund, so
+  you paid $30.00 by bank and chose **The club keeps the rest**. The $50.00 then fails.
+- The payment had only $70.00 left to give back, so the app asked you for $70.00 of an
+  $80.00 card refund. A hand-made refund that had used up the payment then fails, and the
+  other $10.00 is listed.
+- You closed a card refund with **Nothing left owed** because a hand-made refund had paid
+  it, and that refund fails.
+
+If two Stripe refunds fail at the same time, each amount still owed is listed once.
+
+Only the part the member is still short of is listed, and only once.
+
+1. Check whether the member has already had the money.
+2. If not, pay it by bank transfer.
+3. Record it with **Paid another way**.
+
+If a bank transfer has already paid it, go to step 3. If a card refund has, do not use
+**Paid another way**: tell whoever looks after the site. Never make a new refund in
+Stripe. If the app's own refund of the same money landed after you closed the card
+refund, that one still pays the member, so nothing is listed unless it fails too. If it
+lands only once the row is listed here, the row stays: that is what step 1 is for.
+
+The list shows the amount and the buttons. These steps are in the email, not on the
+row. Another card refund of the same amount on this booking keeps its own buttons
+beside this row, before and after you settle it: they are different money. The
+exceptions are a card refund that replaced a payment, and one closed before this
+release: the app cannot say which debt their row owes, so the other's buttons stay off.
+
+You may see one amount listed for a check though nothing is owed. If the bank paid part
+of a card refund, and the app's own late refund of that same part then fails, the app
+lists it: the bank transfer may have been meant to pay it. Check before you pay.
 
 **One card refund paid twice, and one of the two fails** (#5535). Stripe can make
 the app's refund while its reply is lost, and an officer then refunds the same
@@ -332,8 +380,8 @@ report lists it as refund coverage above the refunded total, for you to correct
 in Xero.
 
 A refund the app did not make for the booking - one made by hand in the Stripe
-dashboard, or an older group refund - that fails is not asked for again and is
-not counted under Refunds owed. The officers are emailed with its Stripe refund
+dashboard, or an older group refund - that fails is not asked for again. Unless a
+card refund here had counted on it (above), it is not under Refunds owed either. The officers are emailed with its Stripe refund
 id, and the [audit log](audit-log.md) records it under **Payment**. Find it in
 the Stripe dashboard: if the member is still owed, pay them another way and
 record it - never with a new refund in the Stripe dashboard. If an officer
@@ -365,7 +413,8 @@ refund here:
      you have typed it or left the box. Then answer **What happens to the
      rest?** Nothing is chosen for you, and the close waits for an answer:
      - **The club keeps the rest**: the dialog says how much will
-       no longer be owed.
+       no longer be owed. If the row warned that a Stripe refund may have paid some
+       of it, that amount is recorded as paid by the refund, not kept.
      - **The rest is still owed to the member**: the dialog says how much
        stays on this list.
 
@@ -510,6 +559,32 @@ for the same refund, the row comes back with the new amount. If that happens
 while the dialog is open, the dialog says so; if it happens just as you mark it
 resolved, the app refuses and the list refreshes, so you only ever resolve the
 amount you saw.
+
+### An old whole-group refund whose bookings changed
+
+A group cancelled before refunds were made per joiner has one refund for the
+whole group, and a saved split of it between the joiners. If the bookings have
+changed since, that split may no longer fit: a booking has gone or was cancelled
+by its own member, or an edit's refund left too little on it for its share.
+
+Close it with **Paid another way** as usual, for the whole amount. The app
+divides the refund between the joiners itself, in proportion to what each
+booking is worth now (its price plus any change fee), and there is nothing for
+you to choose (owner decision, 30 Nov 2026). The shares always add up to the
+refund, to the cent. Each joiner's share goes on their booking and is credited on
+their Xero invoice. The audit log entry keeps the saved split, each joiner's
+value and share, and any booking left out.
+
+- **A booking left out** is one that is gone, is no longer cancelled, was
+  cancelled by its own member with no refund made, owed or recorded, has no
+  payment or is worth nothing now.
+- **If it says the group's cancellation has not finished**, wait until every
+  joiner's booking shows as cancelled, then close it again.
+- **If it says the refund cannot be divided**, nothing was written. One cause is
+  a joiner who cancelled their own booking and has had money back, is owed it, or
+  was told then that it was refunded: the whole refund might pay that share
+  twice. See
+  [Card refunds that ask for a developer](#card-refunds-that-ask-for-a-developer).
 
 ### Undo a refund the app matched by itself
 
@@ -805,7 +880,13 @@ Sometimes no answer can settle it. **Paid another way** is then offered, and the
 warns how much may already be paid. For example: "may already have paid $60.00 of
 this". Check that refund in Stripe before you pay. If it did pay that much of an
 $80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
-rest. The app then owes that rest nowhere. If you are later told that refund failed, pay
+rest. The app records the $60.00 as paid by that Stripe refund. If it says another Stripe
+refund may have paid part too, say what that one was for first, then close this again. You can still
+undo what that Stripe refund was recorded for on another card refund. That one is then owed again,
+and this one stays closed. You can't undo it on this one: if the refund did not pay it, tell
+whoever looks after the site. If the refund later
+fails, the $60.00 is listed here again for you to pay. A card refund you closed this way
+before the app recorded that is not listed: if you are told its Stripe refund failed, pay
 the rest to the member yourself. If the refund paid all of it, don't pay the member
 again: tell whoever looks after the site.
 
@@ -990,7 +1071,9 @@ could pay the member more than they are owed:
   match with a Stripe refund;
 - a refund Stripe failed later is on the same payment, whether it is still
   owed or has since been sent again. The two may be the same money, so **Paid
-  another way** is not offered either, and the row says why (#4492). If you have already
+  another way** is not offered either, and the row says why (#4492). Not where
+  that one is listed for what a bank payment left out of another card refund
+  (ALP-1286): both then keep their buttons. If you have already
   paid the member, do not pay it a second time because it is still listed: tell
   whoever looks after the site. One case is different: a refund the app stopped only to
   ask about ([below](#a-card-refund-on-hold-for-a-refund-made-by-hand)). The app still
@@ -1065,7 +1148,7 @@ buttons here. This is every such state (#5268):
 | "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | A group refund's button answers "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", or "Stripe holds another refund on the organiser's card" | Stripe holds a refund on the organiser's card that carries nothing to match it by: one made in the Stripe dashboard, or an older one. The app cannot tell whose refund it was | Yes, until #4361 stage 3 lets you match a dashboard refund here | **Procedure C** reports what Stripe holds on that card and writes nothing. Compare it with the group's rows. No procedure closes it until #4361 stage 3 ships |
-| An old whole-group refund's **Paid another way** answers "This old whole-group refund's plan no longer matches its cancelled bookings" | A group cancelled before refunds were made per joiner, whose bookings no longer take the whole planned refund | Only for those old refunds. New group refunds are per joiner | **Procedure C** reports it and writes nothing. No procedure closes it until #5631 ships: that will divide the refund across the bookings in proportion to what each one is now worth, with nothing for you to choose (owner decision, 30 Nov 2026) |
+| An old whole-group refund's **Paid another way** answers "This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them" | A group cancelled before refunds were made per joiner, whose bookings have changed since. **Paid another way** normally divides the refund between the joiners itself ([above](#an-old-whole-group-refund-whose-bookings-changed)). Here it could not: no joiner's booking is still worth anything, a share is more than a joiner's payment still holds, a refund is already on a joiner's booking, or a joiner who cancelled their own booking has had money back, is owed it or has a refund recorded on that cancellation | Only for those old refunds. New group refunds are per joiner | **Procedure C** names which of those it is and writes nothing; the report goes to the owner |
 | "This refund does not match the group organiser's card payment" | A group refund recorded against a card payment that is not the organiser's | Not expected | **Procedure C** reports it and writes nothing; the report goes to the owner |
 | "This card refund is recorded against a different booking from its payment, which should not happen" | Nothing in the app makes one. The check stays as a safeguard | No | **Procedure C** reports it. If you ever see it, it is a defect to report, not a refund to settle |
 

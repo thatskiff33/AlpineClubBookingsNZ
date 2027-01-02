@@ -75,6 +75,7 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import {
   applyPaymentAdjustments,
   assertBookingNotQuotePriced,
@@ -135,6 +136,7 @@ import {
   rosterOperationalDayRange,
 } from "@/lib/roster-lock";
 import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
@@ -160,6 +162,7 @@ import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-c
 import { changeFeeAddedToAmountOwedHistory } from "@/lib/change-fee-owed";
 import type { BookingModifiedRefundDestination } from "@/lib/booking-modified-email-copy";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { dateModificationResponse } from "@/lib/booking-date-modification-response";
 import type { DateModificationResponse, DateModificationTransactionResult } from "@/lib/booking-date-modification-transaction-result";
 
 export type ModifyBookingDatesInput = {
@@ -1014,6 +1017,10 @@ export async function modifyBookingDates({
       ...rangeCleanup.choreWarnings,
     ];
 
+    // Persisted capacity override (#1771): this date change checked the
+    // *new* nights, so an approval of the old ones is renewed or cleared —
+    // a stale one would suppress a legitimate cancel when they later fill.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1026,15 +1033,7 @@ export async function modifyBookingDates({
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
         ...supervisionReviewData(reviewUpdate),
-        // Persisted capacity override (#1771): this date change re-evaluates
-        // capacity against the *new* nights (capacityOverridden above), so the
-        // marker must be RECONCILED, not just set. Stamp the acting admin when
-        // the new range was admitted over capacity behind a confirm; CLEAR any
-        // prior stamp when the modification moved the booking back within
-        // capacity — otherwise a stale flag from the old nights would suppress
-        // a legitimate cancel when the new nights later fill.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });
@@ -1262,6 +1261,7 @@ export async function modifyBookingDates({
       paymentReference: booking.payment?.reference ?? null,
       xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents, refundCheckRaised: payments.refundCheck !== null,
       xeroAdditionalAmountCents,
       ownCardRefund,
       organiserChildRefund: payments.organiserChildRefund,
@@ -1341,25 +1341,7 @@ async function runDateChangeAfterCommitSteps({
     format,
   });
 
-  return {
-    booking: result.booking,
-    priceDiffCents: result.priceDiffCents,
-    changeFeeCents: result.changeFeeCents,
-    refundAmountCents: result.refundAmountCents,
-    accountCreditAmountCents: result.accountCreditAmountCents,
-    appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
-    settlementMethod: result.settlementMethod,
-    policyRetainedAmountCents: result.policyRetainedAmountCents,
-    additionalAmountCents: result.additionalAmountCents,
-    billedToOrganiserCents: result.billedToOrganiserCents,
-    additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret ?? null,
-    stripeRefundId: refund.stripeRefundId ?? null,
-    promoRemoved: result.promoRemoved,
-    promoCoverage: result.promoCoverage,
-    choreWarnings: result.choreWarnings,
-    capacityOverridden: result.capacityOverridden,
-    otherHalfNotice: result.otherHalfNotice,
-  };
+  return dateModificationResponse(result, { additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret, stripeRefundId: refund.stripeRefundId });
 }
 
 async function dispatchDatePostTransactionSideEffects({
@@ -1496,6 +1478,7 @@ async function dispatchDatePostTransactionSideEffects({
   // booking has no member row to re-read, and these three fields are the
   // person-shaped projection the invented school member used to supply, so the
   // school receives the same message at the same address.
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
   if (result.notifyMember) {
     sendBookingModifiedEmail({
       addedGuests: [], // #4030: a date change adds nobody
@@ -1516,6 +1499,7 @@ async function dispatchDatePostTransactionSideEffects({
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
       appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+      heldForCheckCents: result.heldForCheckCents,
       // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
       ...additionalAskEmailTerms(result, additionalMint),
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299
@@ -1621,7 +1605,7 @@ export async function adminShiftBookingDates({
       include: {
         guests: {
           include: {
-            nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+            nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
           },
         },
         payment: true,
@@ -1866,6 +1850,12 @@ export async function adminShiftBookingDates({
     const newStatus = recalculatedHold.releasesToPaymentPending ? "PAYMENT_PENDING" : booking.status;
 
     await writeSupervisionReview(tx, bookingId, reviewUpdate);
+    // Persisted capacity override (#1771): as on a recalculated date change. A booking
+    // whose status holds no bed is not checked, and nobody approved its new nights.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(
+      capacityOverridden ? "overbooked" : usesActiveBookingEditLifecycle(booking.status) ? "fits" : "status-holds-no-beds",
+      actor.id,
+    );
     // Update the booking envelope ONLY — every price field is left as booked.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
@@ -1874,14 +1864,7 @@ export async function adminShiftBookingDates({
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
-        // Persisted capacity override (#1771): this shift re-evaluates capacity
-        // against the *new* nights, so RECONCILE the marker — stamp when the
-        // shift was admitted over capacity behind a confirm, and CLEAR any
-        // prior stamp when the shift moved the booking back within capacity (or
-        // into a status that holds no bed), so a stale flag can't suppress a
-        // legitimate cancel on the new nights later.
-        capacityOverriddenAt: capacityOverridden ? new Date() : null,
-        capacityOverriddenByMemberId: capacityOverridden ? actor.id : null,
+        capacityOverriddenAt, capacityOverriddenByMemberId,
       },
       include: { guests: true, payment: true },
     });
@@ -2094,7 +2077,7 @@ export async function adminShiftBookingDates({
     changeFeeCents: 0,
     refundAmountCents: 0,
     accountCreditAmountCents: 0,
-    appliedCreditGivenBackCents: 0,
+    appliedCreditGivenBackCents: 0, heldForCheckCents: 0,
     settlementMethod: null,
     policyRetainedAmountCents: 0,
     additionalAmountCents: 0,

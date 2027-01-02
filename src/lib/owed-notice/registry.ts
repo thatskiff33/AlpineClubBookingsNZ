@@ -13,6 +13,7 @@
  */
 import { BUMP_NOTICE_DELIVERERS, legacyBumpMarkerSource } from "@/lib/booking-bump-notice-owed";
 import { REVIEW_WAITING_NOTICE_DELIVERERS } from "@/lib/booking-review-waiting-notice";
+import { FREE_HOLD_FULL_NOTICE_DELIVERERS } from "@/lib/free-hold-full-notices";
 import { HOLD_ENDED_NOTICE_DELIVERERS } from "@/lib/hold-ended-cancellation-notices";
 import { LODGE_FULL_NOTICE_DELIVERERS } from "@/lib/lodge-full-cancellation-notices";
 import { owedNoticeTableSource, type OwedNoticeDeliverer, type OwedNoticeSource } from "@/lib/owed-notice/deliver";
@@ -21,6 +22,7 @@ import { SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS } from "@/lib/saved-card-unusable
 import { SPLIT_GUEST_PAYMENT_LINK_NOTICE_DELIVERERS } from "@/lib/split-guest-payment-link-notice";
 import { WAITLIST_LAPSE_NOTICE_DELIVERERS } from "@/lib/waitlist-offer-expired-notice";
 import { WAITLIST_OFFER_NOTICE_DELIVERERS } from "@/lib/waitlist-offer-notices";
+import { WAITLIST_REFUSAL_NOTICE_DELIVERERS } from "@/lib/waitlist-refusal-notices";
 
 export interface OwedNoticeRegistry {
   deliverers: readonly OwedNoticeDeliverer[];
@@ -48,6 +50,8 @@ export function owedNoticeRegistry(): OwedNoticeRegistry {
       ...SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS,
       ...LODGE_FULL_NOTICE_DELIVERERS,
       ...REVIEW_WAITING_NOTICE_DELIVERERS,
+      ...FREE_HOLD_FULL_NOTICE_DELIVERERS,
+      ...WAITLIST_REFUSAL_NOTICE_DELIVERERS,
     ],
     sources: [owedNoticeTableSource, legacyBumpMarkerSource],
   };

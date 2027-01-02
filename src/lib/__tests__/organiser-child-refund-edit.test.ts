@@ -23,7 +23,14 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /** #3809: the club's day and format the shared settlement now takes, resolved before its transaction. */
 const SETTLEMENT_DAY = { todayAtClub: requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST };
-import { OrganiserChildRefundRefusedError } from "@/lib/organiser-child-refund";
+import {
+  OrganiserChildRefundRefusedError,
+  organiserCardCanReturnInFull,
+  planOrganiserChildModificationRefund,
+  reserveOrganiserChildModificationRefund,
+} from "@/lib/organiser-child-refund";
+import { ORGANISER_CHILD_REFUND_KEY_PREFIX } from "@/lib/payment-recovery-keys";
+import { groupCardPaymentFake, groupPaidAgainRows, type GroupCardPaymentRows } from "./support/group-card-payment-fake";
 import { reopenedRetryAt } from "@/lib/organiser-child-refund-executor";
 
 // `booking-modify-settlement` reaches `@/lib/cancellation`, which constructs the
@@ -31,6 +38,8 @@ import { reopenedRetryAt } from "@/lib/organiser-child-refund-executor";
 // #5061 follow-up: no capture here is disputed; the edit's hold is proved in
 // `stripe-dispute-edit.realdb.test.ts`.
 // ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
   (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
@@ -103,7 +112,10 @@ function txWithSettlement(settlement: Record<string, unknown> | null, groupStatu
     memberCredit: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
     // #3827 (composed by #3829): no open by-hand refund task on file.
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
-    paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
+    paymentRecoveryOperation: {
+      findMany: vi.fn(async () => []),
+      findFirst: vi.fn(async () => null), // ALP-1433: no refund debt names an earlier payment
+    },
     manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
   } as unknown as Parameters<typeof applyPaymentAdjustments>[0];
 }
@@ -519,5 +531,62 @@ describe("a reopened organiser child refund waits out Stripe's key window (fix r
   it("is due now once the window has already passed", () => {
     const now = new Date("2026-07-05T00:00:00.000Z");
     expect(reopenedRetryAt({ created }, now)).toEqual(now);
+  });
+});
+
+describe("an edit's reduction once the group has been paid again (ALP-1433)", () => {
+  const PAYMENT = { id: "pay-1", source: PaymentSource.STRIPE, status: PaymentStatus.SUCCEEDED, amountCents: 4_500, refundedAmountCents: 0 };
+  const JOINER = { organiserSettled: true, parentBookingId: "organiser-1", payment: PAYMENT };
+  const FIRST = { id: "settle-1", stripePaymentIntentId: "pi_first", amountCents: 9_000 };
+  const debt = (paymentIntentId: string, amountCents: number, status: string) => ({
+    id: "op-1", paymentId: PAYMENT.id, paymentIntentId, amountCents, status,
+    idempotencyKey: `${ORGANISER_CHILD_REFUND_KEY_PREFIX}mod_cut`, createdAt: new Date("2026-06-01T00:00:00.000Z"),
+  });
+  const plan = (rows: GroupCardPaymentRows, cents: number) =>
+    planOrganiserChildModificationRefund(groupCardPaymentFake(rows) as never, JOINER, cents);
+  const canReturn = (rows: GroupCardPaymentRows, cents: number) =>
+    organiserCardCanReturnInFull(groupCardPaymentFake(rows) as never, JOINER, PAYMENT, cents);
+  const reserve = async (rows: GroupCardPaymentRows, cents: number) =>
+    reserveOrganiserChildModificationRefund(groupCardPaymentFake(rows) as never, {
+      plan: await plan(rows, cents), bookingId: "child-1", payment: PAYMENT, bookingModificationId: "again", journal: {} as never, actorMemberId: null,
+    });
+
+  it("MUTATION: takes nothing from the second payment for a joiner still owed their whole $45.00 from the first", async () => {
+    const rows = groupPaidAgainRows();
+    rows.refunds = [{ paymentId: "pay-2", stripePaymentIntentId: "pi_first", amountCents: 4_500 }];
+    rows.debts = [debt("pi_first", 4_500, "PENDING")];
+    expect(await plan(rows, 2_250)).toEqual({ settlement: FIRST, amountCents: 2_250 });
+    await expect(reserve(rows, 2_250)).rejects.toBeInstanceOf(OrganiserChildRefundRefusedError);
+    expect(await canReturn(rows, 2_250)).toBe(false);
+  });
+
+  it("returns what the first payment still holds for the joiner, to the cent", async () => {
+    const rows = groupPaidAgainRows();
+    // $45.00 went to the other joiner and $30.00 to this one: $15.00 of the first payment is left, and $45.00 of the second.
+    rows.refunds = [
+      { paymentId: "pay-2", stripePaymentIntentId: "pi_first", amountCents: 4_500 },
+      { paymentId: PAYMENT.id, stripePaymentIntentId: "pi_first", amountCents: 3_000 },
+    ];
+    rows.debts = [debt("pi_first", 3_000, "SUCCEEDED")];
+    expect([await canReturn(rows, 1_500), await canReturn(rows, 1_501)]).toEqual([true, false]);
+  });
+
+  it("MUTATION: is refused when the app's rows do not prove the first payment", async () => {
+    const rows = groupPaidAgainRows();
+    rows.receipts = [];
+    rows.debts = [debt("pi_first", 3_000, "SUCCEEDED")];
+    await expect(plan(rows, 1)).rejects.toBeInstanceOf(OrganiserChildRefundRefusedError);
+    expect(await canReturn(rows, 1)).toBe(false);
+  });
+
+  it.each([
+    ["with no refund yet", [], 4_500],
+    ["with half already refunded", [debt("pi_second", 2_250, "SUCCEEDED")], 2_250],
+  ])("still comes out of the second payment for the joiner it paid for, %s", async (_name, debts, room) => {
+    const rows = groupPaidAgainRows();
+    rows.debts = debts;
+    rows.refunds = debts.map(({ amountCents }) => ({ paymentId: PAYMENT.id, stripePaymentIntentId: "pi_second", amountCents }));
+    expect(await plan(rows, 1_000)).toMatchObject({ settlement: { stripePaymentIntentId: "pi_second", amountCents: 4_500 }, amountCents: 1_000 });
+    expect([await canReturn(rows, room), await canReturn(rows, room + 1)]).toEqual([true, false]);
   });
 });

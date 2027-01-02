@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // #5238: these cases pin the save's own writes, driven through the route, not
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
+// ALP-1230: no credit note stands beside these payments' rows.
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
   requireEditQuotedFigures: () => {},
@@ -41,6 +43,7 @@ vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
 });
 
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
+import type { OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireCalendarDate } from "@/lib/club-time";
@@ -158,6 +161,7 @@ vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
 );
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
     manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })), findMany: vi.fn().mockResolvedValue([]) },
     paymentRecoveryOperation: {
       findUnique: (...args: unknown[]) => mockRecoveryOperationFindUnique(...args),
@@ -625,6 +629,7 @@ function makeTx(booking: ReturnType<typeof makeBooking>) {
     },
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
     paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
+    refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
     manualRefundTask: {
       // #3827 (`INV-PAY-117`): no open edit refund hand-back on file.
       aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })),
@@ -1028,7 +1033,11 @@ describe("PUT /api/bookings/[id]/modify", () => {
     const CLEARED = { capacityOverriddenAt: null, capacityOverriddenByMemberId: null };
 
     /** What the edit writes to the booking row, from a booking carrying an earlier stamp. */
-    async function written(input: Record<string, unknown>, stored: Record<string, unknown> = {}) {
+    async function written(
+      input: Record<string, unknown>,
+      stored: Record<string, unknown> = {},
+      officerWorkPartyCorrection?: OfficerWorkPartyCorrection,
+    ) {
       const booking = makeBooking({ ...EARLIER, ...stored });
       Object.assign(booking.guests[0]!, { isMember: false, memberId: null });
       const tx = makeTx(booking);
@@ -1045,6 +1054,9 @@ describe("PUT /api/bookings/[id]/modify", () => {
         actor: { id: "second-officer", role: "ADMIN" },
         input: input as never,
         ipAddress: "127.0.0.1",
+        ...(officerWorkPartyCorrection
+          ? { officerWorkPartyCorrection, tx: tx as never, preTransaction: TX_MODE_PRE_TRANSACTION }
+          : {}),
       });
       return tx.booking.update.mock.calls[0]![0].data;
     }
@@ -1054,8 +1066,23 @@ describe("PUT /api/bookings/[id]/modify", () => {
       ["a saved credit choice", { applyCreditCents: 0 }],
     ])("is left alone by %s, which checks no beds", async (_what, input) => {
       const data = await written(input);
-      expect(data).not.toHaveProperty("capacityOverriddenAt");
-      expect(data).not.toHaveProperty("capacityOverriddenByMemberId");
+      expect(data.capacityOverriddenAt).toBeUndefined();
+      expect(data.capacityOverriddenByMemberId).toBeUndefined();
+    });
+
+    // ALP-1384: it holds its beds, so no guest, night or bed was looked at.
+    it("is left alone by an officer's work-party correction of a booking that holds its beds", async () => {
+      const data = await written({ promoCodes: [] }, {}, { workPartyEventId: "wp1", promoCodeId: "wp-promo", direction: "remove" });
+      expect(mockCheckCapacity).not.toHaveBeenCalled();
+      expect(data.capacityOverriddenAt).toBeUndefined();
+      expect(data.capacityOverriddenByMemberId).toBeUndefined();
+    });
+
+    // Set up by hand; what the officer date shift writes too. Nobody checked the new nights.
+    it("is cleared by an officer's edit of a waitlisted booking, which holds no beds and checks none", async () => {
+      const data = await written({ checkIn: "2026-08-24", checkOut: "2026-08-26" }, { status: "WAITLISTED", payment: null });
+      expect(mockCheckCapacity).not.toHaveBeenCalled();
+      expect(data).toMatchObject(CLEARED);
     });
 
     it("is cleared by an edit that fits, even one that also corrects a name", async () => {
@@ -4114,6 +4141,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
       paymentRefund: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
       paymentRecoveryOperation: {
         findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null), // ALP-1433: no refund debt names an earlier payment
         findMany: vi.fn().mockResolvedValue([]),
         create: debtCreate,
       },

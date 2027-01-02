@@ -465,6 +465,7 @@ beforeEach(() => {
     newNonMemberHoldUntil: null,
     newStatus: BookingStatus.PAID,
     zeroDollarAutoPaid: false,
+    freeHold: { outcome: "not-free" },
     supersededPrimaryPaymentIntents: [],
   });
   mocks.drainSupersededPrimaryIntents.mockResolvedValue(undefined);

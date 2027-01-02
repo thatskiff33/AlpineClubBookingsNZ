@@ -181,6 +181,7 @@ import { POST as markNonReplayableOperation } from "@/app/api/admin/xero/operati
 import { POST as resolveOperation } from "@/app/api/admin/xero/operations/[id]/resolve/route";
 import { POST as resetStaleRunning } from "@/app/api/admin/xero/operations/reset-stale-running/route";
 import { POST as markFailedOperation } from "@/app/api/admin/xero/operations/[id]/mark-failed/route";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { GET as listOperations } from "@/app/api/admin/xero/operations/route";
 import { XeroOperationRetryError } from "@/lib/xero-operation-retry";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -670,8 +671,8 @@ describe("Xero operation admin retry routes", () => {
       id: "op_attempt", status: "FAILED", replayable: true, manuallyResolvedAt: null, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE",
       localModel: "BookingModification", localId: "edit-1", correlationKey: "shared-key", queueType: null, requestPayload: { invoices: [] }, ...over,
     });
-    const press = (route: typeof markNonReplayableOperation) =>
-      route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand" }) }), { params: Promise.resolve({ id: "op_attempt" }) });
+    const press = (route: typeof markNonReplayableOperation, answer: { billedAnotherWay?: true } = route === resolveOperation ? { billedAnotherWay: true } : {}) =>
+      route(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Fixed by hand", ...answer }) }), { params: Promise.resolve({ id: "op_attempt" }) });
     const beside = (over: Record<string, unknown> = {}) => ({ id: "op_beside", status: "RUNNING", startedAt: new Date(), completedAt: null, ...over });
 
     /** What the route read beside the row, straight after it. */
@@ -725,9 +726,17 @@ describe("Xero operation admin retry routes", () => {
 
     it("MUTATION: Resolve writes in the transaction that holds the keys, and looks for no retry after it", async () => {
       expect((await press(resolveOperation)).status).toBe(200);
-      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "made-by-hand", write: expect.any(Function) });
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt(), BESIDE, { says: "made-by-hand", namesAnInvoice: false, write: expect.any(Function) });
       expect(mocks.bareClientWrite).not.toHaveBeenCalled();
       expect(mocks.xeroOperationUpdateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: a failed one is never closed by a bare mark (ALP-1295); a part-finished one, whose invoice is in Xero, is", async () => {
+      expect((await press(resolveOperation, {})).status).toBe(400);
+      expect(mocks.markSupplementaryInvoiceAttempt).not.toHaveBeenCalled();
+      mocks.xeroOperationFindUnique.mockResolvedValue(attempt({ status: "PARTIAL" }));
+      expect((await press(resolveOperation, {})).status).toBe(200);
+      expect(mocks.markSupplementaryInvoiceAttempt).toHaveBeenCalledWith(attempt({ status: "PARTIAL" }), BESIDE, { says: "made-by-hand", write: expect.any(Function) });
     });
 
     it("MUTATION: Resolve names what is still going, sends the officer to Xero where one has just run, to the reset where one is stuck, and audits no success for either", async () => {
@@ -1057,7 +1066,7 @@ describe("Xero operation admin retry routes", () => {
       manuallyResolvedAt: null,
     });
     mocks.xeroOperationFindFirst.mockImplementation(async (args: { where: Record<string, unknown> }) =>
-      args.where.correlationKey === "payment:pay_1:refund-credit-note:5000:v2" &&
+      (args.where.correlationKey as { in?: string[] }).in?.includes("payment:pay_1:refund-credit-note:5000:v2") &&
       (args.where.status as { in: string[] }).in.includes("PENDING")
         ? { id: "op_live_copy" }
         : null
@@ -1564,6 +1573,16 @@ describe("Xero operation admin retry routes", () => {
           { id: "op_done", staleRunning: false },
         ],
       });
+    });
+
+    it("MUTATION: tells the panel that Xero may hold an earlier send of a booking's invoice, whatever its latest error (ALP-1295)", async () => {
+      const at = new Date("2026-06-30T00:00:00.000Z");
+      const refused = { ...stuckRow, status: "FAILED", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", queueType: "BOOKING_INVOICE", correlationKey: buildXeroBookingInvoiceCorrelationKey("booking_1"), lastErrorCode: "429", manuallyResolvedAt: null, xeroObjectId: null, replayable: true, requestPayload: {}, responsePayload: null, createdAt: at, updatedAt: at };
+      mocks.xeroOperationFindMany.mockResolvedValue([{ ...refused, id: "op_sent", requestPayload: { createSending: { earlierSendUnanswered: true, cents: 20_000 } } }, { ...refused, id: "op_never" }]);
+      mocks.resolveFailedXeroOperationStates.mockResolvedValue(new Map());
+      mocks.xeroOperationCount.mockResolvedValue(2);
+      const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations?status=FAILED"));
+      await expect(response.json()).resolves.toMatchObject({ data: [{ id: "op_sent", mayBeInXero: true }, { id: "op_never", mayBeInXero: false }] });
     });
   });
 });

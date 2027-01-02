@@ -727,7 +727,7 @@ describe("review finding source/schema contracts", () => {
       sliceFrom(
         requestShared,
         "export async function buildApprovalGuestCreates",
-        "export async function sendOwnerSubstitutionAdminAlert"
+        "export async function notifyMemberGuestsHoldReleased"
       )
     ).toContain("assertNoBookingMemberNightConflicts");
 
@@ -880,7 +880,7 @@ describe("review finding source/schema contracts", () => {
       [
         "src/lib/booking-guest-removal-service.ts",
         "export async function removeBookingGuestInTransaction",
-        "export async function loadSeasonRateData",
+        "async function removeGuestChoreAssignments",
       ],
       // F11 waitlist-confirm $0 PAID claim: a net-new capacity claim to a
       // capacity-holding status, so lock(1) then the per-lodge lock.

@@ -158,6 +158,10 @@ export function groupHistoryStripe() {
       }
       return refund;
     },
+    /** No case here needs Stripe's copy of the payment: the settlement or its receipt proves it (ALP-1424). */
+    async getPaymentIntent(id: string): Promise<never> {
+      throw new Error(`Stripe was asked for ${id}`);
+    },
     async listRefundsForPaymentIntent(paymentIntentId: string) {
       return [...byKey.values()].filter((refund) => refund.payment_intent === paymentIntentId);
     },
@@ -364,10 +368,12 @@ export type GroupHistoryName = (typeof GROUP_HISTORIES)[number];
 
 /**
  * Build every group history under `prefix` (fixtures from `seedHistoryFixtures`:
- * its lodge's one tier hands half back). Returns each group.
+ * its lodge's one tier hands half back). Returns each group. `keepLines` leaves every group as the live app holds it, journal
+ * and all (#4521).
  */
-export async function buildGroupLedgerHistories(prisma: PrismaClient, names: HistoryNames, prefix: string): Promise<Record<GroupHistoryName, GroupHistory>> {
+export async function buildGroupLedgerHistories(prisma: PrismaClient, names: HistoryNames, prefix: string, { keepLines = false }: { keepLines?: boolean } = {}): Promise<Record<GroupHistoryName, GroupHistory>> {
   const stripe = groupHistoryStripe();
+  const strip = async (g: GroupHistory) => { if (!keepLines) await stripGroupLines(prisma, g); };
   const groups = {
     "group-card": groupHistory(prefix, "group-card", "STRIPE", 2),
     "group-bank": groupHistory(prefix, "group-bank", "INTERNET_BANKING", 2),
@@ -384,8 +390,8 @@ export async function buildGroupLedgerHistories(prisma: PrismaClient, names: His
   }
 
   // Settled by card and by Internet Banking, nothing since.
-  await stripGroupLines(prisma, groups["group-card"]);
-  await stripGroupLines(prisma, groups["group-bank"]);
+  await strip(groups["group-card"]);
+  await strip(groups["group-bank"]);
 
   // A card plan frozen before #3653 (`{childId: cents}`, half each), cancelled
   // by the real organiser cancel. Its inline refund fails and the durable retry
@@ -403,22 +409,22 @@ export async function buildGroupLedgerHistories(prisma: PrismaClient, names: His
   expect(await executeGroupSettlementRefundPlan(legacy.settlement, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "already_refunded", mirroredChildren: 2 });
   const { markGroupSettlementRefundRecoverySucceeded } = await import("@/lib/payment-recovery");
   await markGroupSettlementRefundRecoverySucceeded({ settlementId: legacy.settlement });
-  await stripGroupLines(prisma, legacy);
+  await strip(legacy);
 
   // Internet Banking: the organiser cancel freezes the mirror plan (half each)
   // and writes the mirrors in each child's claim.
   await cancelGroupHistory(names, groups["group-bank-cancel"]);
-  await stripGroupLines(prisma, groups["group-bank-cancel"]);
+  await strip(groups["group-bank-cancel"]);
 
   // #3653: $15 off a card-settled child, refunded out of the combined payment.
   const refund = groups["group-refund"];
   await runGroupChildRefund(prisma, (await reserveGroupChildReduction(prisma, names, refund, refund.children[0]!, 1_500)).id, stripe);
-  await stripGroupLines(prisma, refund);
+  await strip(refund);
 
   // Settled before #3854 (no lines), then refunded the same way after it
   // shipped: the executor's own settlement sync posts the refund line alone.
   const pre = groups["group-pre3854-refund"];
-  await stripGroupLines(prisma, pre);
+  await strip(pre);
   await runGroupChildRefund(prisma, (await reserveGroupChildReduction(prisma, names, pre, pre.children[0]!, 1_500)).id, stripe);
 
   // Epic #3813: a child carrying two promo codes beside one with none, settled
@@ -426,6 +432,6 @@ export async function buildGroupLedgerHistories(prisma: PrismaClient, names: His
   // each), then every line stripped.
   const promo = groups["group-bank-promo-cancel"];
   await buildPromoHandBackGroup(prisma, names, promo, { handBack: false });
-  await stripGroupLines(prisma, promo);
+  await strip(promo);
   return groups;
 }

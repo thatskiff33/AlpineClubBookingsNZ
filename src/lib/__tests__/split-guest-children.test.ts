@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BookingStatus } from "@prisma/client";
-import { isSplitGuestChild, SPLIT_GUEST_CHILD_WHERE } from "@/lib/split-guest-children";
+import { isSplitGuestChild, isSplitGuestHalf, SPLIT_GUEST_CHILD_WHERE } from "@/lib/split-guest-children";
 
 /**
  * The one rule for which linked bookings are genuine split guest children,
@@ -29,5 +29,12 @@ describe("split guest children", () => {
     expect(isSplitGuestChild({ ...child, status: BookingStatus.CONFIRMED })).toBe(false);
     expect(isSplitGuestChild({ ...child, hasNonMembers: false })).toBe(false);
     expect(isSplitGuestChild({ ...child, groupBookingJoin: { id: "join-1" } })).toBe(false);
+  });
+
+  it("knows a split half in any status, which a joiner or a booking with no non-members is not", () => {
+    expect(isSplitGuestHalf(child)).toBe(true);
+    expect(isSplitGuestHalf({ ...child, parentBookingId: null })).toBe(false);
+    expect(isSplitGuestHalf({ ...child, hasNonMembers: false })).toBe(false);
+    expect(isSplitGuestHalf({ ...child, groupBookingJoin: { id: "join-1" } })).toBe(false);
   });
 });

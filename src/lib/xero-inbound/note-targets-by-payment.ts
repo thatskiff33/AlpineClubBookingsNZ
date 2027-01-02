@@ -73,7 +73,7 @@ async function paymentOfInvoice(invoiceId: string) {
 }
 
 /**
- * The reading's targets, one per payment (`INV-PAY-196`). A payment can have two
+ * The reading's targets, one per payment (`INV-PAY-198`). A payment can have two
  * invoices of its own (its booking's, and one reversing a card refund), and a booking
  * holds one amount per note: taken invoice by invoice, each would overwrite the last.
  *

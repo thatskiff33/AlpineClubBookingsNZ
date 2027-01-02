@@ -181,7 +181,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         paymentTransaction: { findMany: vi.fn(async () => []) },
         manualRefundTask: { aggregate: mocks.manualRefundTaskAggregate },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
-        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
+        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
         payment: { findUnique: mocks.paymentFindUnique },
       }),
     );
@@ -341,7 +341,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
 
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe("This refund request has already been reviewed");
-    expect(mocks.lockedRefundRequestFindUnique).toHaveBeenCalledWith({ where: { id: "refund_1" }, select: { status: true } });
+    expect(mocks.lockedRefundRequestFindUnique).toHaveBeenCalledWith({ where: { id: "refund_1" }, select: { status: true, requestedAmountCents: true } });
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockedRefundRequestFindUnique.mock.invocationCallOrder[0]!);
     expect(mocks.organiserCardAppealCap).not.toHaveBeenCalled();
     expect(mocks.refundRequestUpdateMany).not.toHaveBeenCalled();
@@ -384,12 +384,13 @@ describe("approving a refund appeal on a booking the group organiser paid for by
         $executeRaw: mocks.executeRaw,
         manualRefundTask: { aggregate: mocks.manualRefundTaskAggregate },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
-        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
+        refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, aggregate: async () => ({ _sum: { requestedAmountCents: null } }), updateMany: mocks.refundRequestUpdateMany },
         payment: { findUnique: mocks.paymentFindUnique },
-        groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue({ ...SETTLEMENT, status: "SUCCEEDED", refundPlan: null }) },
+        groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue({ ...SETTLEMENT, source: "STRIPE", status: "SUCCEEDED", refundPlan: null }) },
         paymentRecoveryOperation: {
           findUnique: vi.fn().mockResolvedValue(null),
-          findMany: vi.fn().mockResolvedValue([{ paymentId: "payment_child", amountCents: 2_000 }]),
+          // ALP-1433: the debt names the payment the settlement is on now.
+          findMany: vi.fn().mockResolvedValue([{ id: "debt", paymentId: "payment_child", paymentIntentId: SETTLEMENT.stripePaymentIntentId, idempotencyKey: buildOrganiserChildModificationRefundKey("edit"), createdAt: new Date("2026-06-01T00:00:00.000Z"), amountCents: 2_000 }]),
         },
         // $50 of the combined payment already refunded, all of it this joiner's.
         paymentRefund: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: 5_000 } }) },

@@ -193,7 +193,7 @@ describe("overpayment-backed lots (#5204)", () => {
   });
 });
 
-describe("releaseNewestSlicesFirst (`INV-PAY-196`)", () => {
+describe("releaseNewestSlicesFirst (`INV-PAY-198`)", () => {
   const held = (id: string, amountCents: number, minute: number) => ({ id, amountCents, createdAt: new Date(Date.UTC(2026, 5, 1, 0, minute)) });
   const slices = [held("b", 3_000, 1), held("a", 5_000, 0), held("c", 1_000, 1)];
 

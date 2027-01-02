@@ -394,6 +394,7 @@ const tx = {
   },
   paymentRefund: { findMany: (...a: unknown[]) => mocks.paymentRefundFindMany(...a) },
   stripeDispute: { findMany: (...a: unknown[]) => mocks.stripeDisputeFindMany(...a) },
+  refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
   manualRefundTask: {
     findUnique: (...a: unknown[]) => mocks.manualRefundTaskFindUnique(...a),
     updateMany: (...a: unknown[]) => mocks.manualRefundTaskUpdateMany(...a),

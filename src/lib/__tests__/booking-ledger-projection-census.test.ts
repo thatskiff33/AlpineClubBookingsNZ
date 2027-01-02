@@ -11,7 +11,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { deletedBookingModificationRefundReason } from "@/lib/late-capture-reason-sentences";
-import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { approvedAppealRefundedCents } from "@/lib/refund-request-card-refund-copy";
 
 vi.mock("server-only", () => ({}));
@@ -29,7 +29,7 @@ import {
 } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateBookingLedgerPages } from "@/lib/booking-ledger-projection-census-store";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
-import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
+import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents, liveOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { planSettlementLines, type PostedSettlementLine } from "@/lib/booking-ledger-settlement-posting";
 import { buildBookingLedgerRows, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
@@ -46,8 +46,11 @@ import {
   buildCardRefundFailedLaterRecoveryKey,
   isBookingCancelCardRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
+import { LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
+/** What every recovery row carries and no case here turns on. */
+const ROW_ID = { id: "recovery", createdAt: new Date("2026-05-01T00:00:00.000Z") };
 const B = "bk-3583";
 const LODGE = "lodge-3583";
 const D1 = new Date("2026-08-01T00:00:00.000Z");
@@ -326,7 +329,7 @@ function cardCancelled(plannedCents: number, refunded: boolean): BookingLedgerCe
     payment: payment({ refundedAmountCents: refunded ? plannedCents : 0 }),
     recoveryOperations: [
       {
-        type: "REFUND_BOOKING_MODIFICATION",
+        ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION",
         status: refunded ? "SUCCEEDED" : "PENDING",
         attempts: refunded ? 1 : 0,
         nextRetryAt: refunded ? null : LATER,
@@ -602,7 +605,7 @@ const offLedgerChild = (overrides: Partial<Omit<BookingLedgerCensusRow, "lines">
     groupSettlement: { id: "gs-3583", source: "STRIPE", status: "SUCCEEDED", amountCents: 19_000, stripePaymentIntentId: "pi-group", refundPlan: null, refundRecoveryInFlight: false, refundPaidByBank: false },
     groupChild: {
       pricing: { id: B, lodgeId: LODGE, totalPriceCents: 20_000, promoAdjustmentCents: -1_000, guests: GUESTS },
-      siblings: [{ id: B, lodgeId: LODGE, payment: { amountCents: 19_000, status: "SUCCEEDED", source: "STRIPE" } }],
+      siblings: [{ id: B, lodgeId: LODGE, payment: { amountCents: 19_000, status: "SUCCEEDED", source: "STRIPE", transactions: [] }, paymentRecoveryOperations: [] }],
       cancelledWithoutSnapshot: false,
       snapshotKept: null,
     },
@@ -824,7 +827,7 @@ describe("#3791's review closures: a line is judged by what the member was credi
   });
 
   it("#3835 (#3907): on a captured payment the task's own refund - its card debt or its hand-back - makes the stand-in with any give-back, and only that bears out a smaller hand-back", () => {
-    const debt = (cents: number, taskId = TASK) => ({ type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
+    const debt = (cents: number, taskId = TASK) => ({ ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
     const handBack = (cents: number, taskId = TASK) =>
       planHandBackLine({ bookingId: B, lodgeId: LODGE, manualRefundTaskId: taskId, amountCents: cents, settlementMethod: "INTERNET_BANKING", officerMemberId: "officer" });
     const captured = (lineCents: number, { debts = [] as ReturnType<typeof debt>[], handBacks = [] as number[], rows = [] as BookingLedgerCensusRow["credits"] }) =>
@@ -923,7 +926,7 @@ describe("#3791's review closures: a line is judged by what the member was credi
   });
 
   it("#3913 G1: a task that refunded the capture never mints, so an edit's unrelated share credit does not stand in for its missing give-back", () => {
-    const debt = (cents: number) => ({ type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(TASK), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
+    const debt = (cents: number) => ({ ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(TASK), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
     const editCredit = (cents: number) => credit("c-edit", "BOOKING_MODIFICATION_REFUND", cents);
     const cancelledBooking = { id: B, status: "CANCELLED" as const, deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 };
     // Card: a $25 stand-in, $15 to the card, the $10 give-back missing, a $10 edit credit beside it.
@@ -956,7 +959,7 @@ describe("#3791's review closures: a line is judged by what the member was credi
   it("#3913 G2: where siblings are each made alone but not together, the one line without which the rest are made is named alone; where more could be wrong, every line drawing on a row is", () => {
     const standIn = (taskId: string, cents: number) =>
       planAgreedAdjustmentLine({ bookingId: B, lodgeId: LODGE, manualRefundTaskId: taskId, direction: "REFUND_TO_MEMBER", amountCents: cents, note: "agreed", officerMemberId: "officer" });
-    const debt = (cents: number, taskId: string) => ({ type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
+    const debt = (cents: number, taskId: string) => ({ ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
     const cancelledBooking = { id: B, status: "CANCELLED" as const, deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 };
     // A: $50, $20 handed back and $30 given back. B and C: $10 each, and only
     // one $10 give-back left for them. Removing B or C makes the rest, so more
@@ -1003,7 +1006,7 @@ describe("#3791's review closures: a line is judged by what the member was credi
   });
 
   it("#3913 F2: stand-ins the rows could make another way at the same total fail closed as AMBIGUOUS_REVIEW_GIVE_BACK, swapped or not; one task's, or one way's, stays exact", () => {
-    const debt = (cents: number, taskId: string) => ({ type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
+    const debt = (cents: number, taskId: string) => ({ ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION" as const, status: "PENDING" as const, attempts: 0, nextRetryAt: LATER, amountCents: cents, idempotencyKey: buildEditFinancialReviewRefundRecoveryIdempotencyKey(taskId), paymentId: "pay-3583", paymentIntentId: "pi-3583" });
     const sibling = { ...task, id: "task-sibling", amountCents: 2_500 };
     const siblingLine = (cents: number) =>
       planAgreedAdjustmentLine({ bookingId: B, lodgeId: LODGE, manualRefundTaskId: sibling.id, direction: "REFUND_TO_MEMBER", amountCents: cents, note: "agreed", officerMemberId: "officer" });
@@ -1601,6 +1604,36 @@ describe("every named class lands in its class; a cent either way, or its eviden
     expect(handBack.explainedBy).toEqual([]);
   });
 
+  // MUTATION (ALP-1426): leave the V3 hand-back out of `legacySeedCents` and each case counts its $190.00 twice, $380.00 in all.
+  describe.each(LEGACY_BACKFILL_REASONS)("a V3 hand-back on a payment row filled in later (%s)", (reason) => {
+    /** $190.00 went back in all; the officer's hand-back is `handBackCents` of it. */
+    const onFilledInRow = (handBackCents = 19_000): BookingLedgerCensusRow => {
+      const subject = v3({ amountCents: handBackCents });
+      return { ...subject, transactions: subject.transactions.map((transaction) => ({ ...transaction, reason })) };
+    };
+    const refunded = (subject: BookingLedgerCensusRow) => identity(subject, "REFUNDED");
+
+    it("is explained once, by the hand-back; in owed terms it is still money no line records, once", () => {
+      expect(refunded(onFilledInRow())).toMatchObject({ status: "CLASSIFIED", deltaCents: 19_000, explainedBy: [{ name: "V3_LEGACY_HAND_BACK", cents: 19_000 }] });
+      expect(liveOwedComponents(onFilledInRow(), { priceCents: 0, withCarriedCents: 0, changeFeeCents: 0 })[0]).toContainEqual({ name: "UNPOSTED_LEGACY_REFUND", cents: 19_000 });
+    });
+
+    it("leaves the legacy seed only what the hand-back does not explain", () => {
+      expect(refunded(onFilledInRow(17_000))).toMatchObject({
+        status: "CLASSIFIED",
+        deltaCents: 19_000,
+        explainedBy: [
+          { name: "V3_LEGACY_HAND_BACK", cents: 17_000 },
+          { name: "REFUND_MIRROR_LEGACY_SEED", cents: 2_000 },
+        ],
+      });
+    });
+
+    it("a cent either way on the column is still a disagreement", () => {
+      for (const by of [1, -1] as const) expect(refunded(bumpPayment(onFilledInRow(), "refundedAmountCents", by)).status).toBe("DISAGREE");
+    });
+  });
+
   it("an in-flight card refund planned short is both classes at once, summing exactly", () => {
     const result = identity(cardCancelled(9_000, false), "PRICE");
     expect(result.status).toBe("CLASSIFIED");
@@ -1691,6 +1724,50 @@ describe("coverage: the gap before the back-post, named and holding the gate", (
   it("NO_LINES: money columns and no line at all", () => {
     expect(evaluateBookingLedgerIdentities(row({ lines: [], transactions: [txn("t1", 19_000)] })).coverage).toEqual(["NO_LINES"]);
     expect(evaluateBookingLedgerIdentities(row({ lines: [], booking: { id: B, status: "PENDING", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 }, payment: payment({ status: "PENDING" }) })).coverage).toEqual([]);
+  });
+
+  describe("#5950: an invoice nobody paid, cleared by its own credit note when the booking was cancelled", () => {
+    const clearedUnpaid = (): BookingLedgerCensusRow => row({
+      lines: [],
+      booking: { id: B, status: "CANCELLED", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 },
+      payment: payment({ source: "INTERNET_BANKING", status: "REFUNDED", refundedAmountCents: 19_000, xeroInvoiceId: "inv-1" }),
+      transactions: [txn("t1", 19_000, { source: "INTERNET_BANKING", status: "PENDING" })],
+      unpaidInvoiceClearedCents: 19_000,
+    });
+    const coverageOf = (subject: BookingLedgerCensusRow) => evaluateBookingLedgerIdentities(subject).coverage;
+
+    it("is no money: no gap and no line needed, whether the payment has a waiting row or none", () => {
+      expect(coverageOf(clearedUnpaid())).toEqual([]);
+      expect(coverageOf({ ...clearedUnpaid(), transactions: [] })).toEqual([]);
+    });
+
+    it("is no money where an edit had lowered the price first, so the payment asked for more than the note cleared", () => {
+      const reduced = { ...clearedUnpaid(), payment: payment({ source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 24_000, refundedAmountCents: 19_000 }) };
+      expect(coverageOf(reduced)).toEqual([]);
+      expect(coverageOf({ ...reduced, transactions: [txn("t1", 5_000, { source: "INTERNET_BANKING" })] })).toEqual(["NO_LINES"]);
+    });
+
+    const paid = (overrides: Parameters<typeof payment>[0]) => (subject: BookingLedgerCensusRow) => ({ ...subject, payment: { ...subject.payment!, ...overrides } });
+    it.each<[string, (subject: BookingLedgerCensusRow) => BookingLedgerCensusRow]>([
+      ["a captured payment row", (subject) => ({ ...subject, transactions: [txn("t1", 19_000, { source: "INTERNET_BANKING" })] })],
+      ["a part payment", (subject) => ({ ...subject, transactions: [txn("t1", 5_000, { source: "INTERNET_BANKING" })] })],
+      ["a recorded refund", (subject) => ({ ...subject, refunds: [{ id: "r1", status: "succeeded", amountCents: 19_000, paymentTransactionId: null }] })],
+      ["a payment that reads as captured", paid({ status: "SUCCEEDED" })],
+      ["a payment an officer marked paid", paid({ manuallyMarkedPaidAt: LATER })],
+      ["credit applied to the payment", paid({ creditAppliedCents: 1_000 })],
+      ["a cent more refunded than the note cleared", paid({ refundedAmountCents: 19_001 })],
+      ["a cent less refunded than the note cleared", paid({ refundedAmountCents: 18_999 })],
+      ["a note the stored records do not prove", (subject) => ({ ...subject, unpaidInvoiceClearedCents: null })],
+      ["a note nobody looked for", (subject) => ({ ...subject, unpaidInvoiceClearedCents: undefined })],
+      ["a booking that is not cancelled", (subject) => ({ ...subject, booking: { ...subject.booking, status: "PENDING" } })],
+      ["a joiner's place the organiser paid for", (subject) => ({ ...subject, booking: { ...subject.booking, organiserSettled: true } })],
+    ])("still reports the gap for %s", (_label, change) => {
+      expect(coverageOf(change(clearedUnpaid()))).toEqual(["NO_LINES"]);
+    });
+
+    it("still reports the gap for a credit row, which is a gap of its own too", () => {
+      expect([...coverageOf({ ...clearedUnpaid(), credits: [credit("c1", "CANCELLATION_REFUND", 19_000)] })].sort()).toEqual(["NO_LINES", "UNPOSTED_CREDIT"]);
+    });
   });
 
   it("NOT_CONFIRMED_ON_LEDGER: a paid booking with lines but no confirmation", () => {
@@ -2171,7 +2248,7 @@ describe("#3924 round 4 (M2): a dead card refund closed as paid another way is a
       payment: payment({ refundedAmountCents: 9_500 }),
       tasks: [{ id: "task-paw", kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", amountCents: 9_500, settlementDirection: null, paymentId: "pay-3583", lateCaptureApprovalIntentId: null, reason: "", occurrenceKey: null }],
       recoveryOperations: [
-        { type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, amountCents: 9_500, idempotencyKey: buildBookingCancellationRefundIdempotencyKey(B), paymentId: "pay-3583", paymentIntentId: "pi-3583" },
+        { ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, amountCents: 9_500, idempotencyKey: buildBookingCancellationRefundIdempotencyKey(B), paymentId: "pay-3583", paymentIntentId: "pi-3583" },
       ],
       cancellation: { refundMethod: "card", settledAmountCents: 9_500, keptCents: 9_500 },
     };
@@ -2419,6 +2496,15 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
     });
   });
 
+  it("MUTATION (ALP-1230): a refund the app holds is owed while it waits, and its task is the cancel's own once approved", () => {
+    const cancelled = cashCancelled("OPEN");
+    const held = (over: Partial<BookingLedgerCensusRow>) => identity({ ...cancelled, tasks: [], ...over }, "PRICE");
+    expect(held({ heldRefundCents: 9_500 })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "IN_FLIGHT_HAND_BACK", cents: 9_500 }] });
+    const task = { ...cancelled.tasks[0]!, occurrenceKey: refundRequestHandBackOccurrenceKey(`held_${B}_1`) };
+    expect(held({ tasks: [task] })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "IN_FLIGHT_HAND_BACK", cents: 9_500 }] });
+    expect(held({ tasks: [{ ...task, status: "DISMISSED" }] })).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "D2_DISMISSED_HAND_BACK", cents: 9_500 }] });
+  });
+
   it("MUTATION: part made, part still retrying - the appeal's own card refund is not the cancel's in-flight refund", () => {
     // $50 approved; Stripe made $40 and refused $10, which its recovery row retries.
     const subject = cardAppeal(4_000);
@@ -2427,7 +2513,7 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
       recoveryOperations: [
         ...subject.recoveryOperations,
         {
-          type: "REFUND_BOOKING_MODIFICATION",
+          ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION",
           status: "PENDING",
           attempts: 1,
           nextRetryAt: LATER,
@@ -2453,7 +2539,7 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
       ...subject,
       appeals: [{ id: "rr1", refundedCents: 4_000, recoveryKeys: [key] }],
       recoveryOperations: [...subject.recoveryOperations, {
-        type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: LATER,
+        ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 0, nextRetryAt: LATER,
         amountCents: 1_000, idempotencyKey: key, paymentId: "pay-3583", paymentIntentId: "pi-3583",
         allocationPlan: [{ paymentTransactionId: "t1", amountCents: 1_000, madeByOperationId: "original" }],
       }],
@@ -2478,7 +2564,7 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
       ],
       recoveryOperations: [
         ...subject.recoveryOperations,
-        { type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, amountCents: 4_000, idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("rr1"), paymentId: "pay-3583", paymentIntentId: "pi-3583" },
+        { ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, amountCents: 4_000, idempotencyKey: buildRefundRequestRefundRecoveryIdempotencyKey("rr1"), paymentId: "pay-3583", paymentIntentId: "pi-3583" },
       ],
       appeals: [{ id: "rr1", refundedCents }],
     });
@@ -2499,7 +2585,7 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
 describe("#4147: a capacity race's cancel is judged by its own refund rows and what it owes back", () => {
   const RACE_INTENT = "pi-race-4147";
   const raceOp = (plannedCents: number, refund: "made" | "retrying" | "dead", key = buildCapacityClaimFailedRefundRecoveryIdempotencyKey(B, RACE_INTENT)) => ({
-    type: "REFUND_BOOKING_MODIFICATION" as const,
+    ...ROW_ID, type: "REFUND_BOOKING_MODIFICATION" as const,
     status: refund === "made" ? ("SUCCEEDED" as const) : ("FAILED" as const),
     attempts: refund === "dead" ? 5 : 1,
     nextRetryAt: refund === "retrying" ? LATER : null,

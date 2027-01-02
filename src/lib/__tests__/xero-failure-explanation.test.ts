@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-explanation";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-stale-operations";
+import { BookingInvoiceNotRecordedError, CancelledBookingInvoiceInDoubtError } from "@/lib/xero-unrecorded-booking-invoice";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
@@ -301,6 +302,58 @@ describe("explainXeroFailure: fallbacks", () => {
   });
 });
 
+describe("ALP-1270: a send that ended unclearly", () => {
+  const raw = (statusCode: number, body: string) => JSON.stringify({ response: { statusCode, body }, body, writeUnanswered: true });
+  const booking = { entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", supported: true, resolveInvoiceAsk: "booking" as const };
+
+  it.each([["a dropped connection", raw(0, "read ECONNRESET")], ["a 503", raw(503, "Service unavailable")], ["a message that was hidden", "[REDACTED]"], ["none", null]])(
+    "MUTATION: %s is told by its code, never by its raw words", (_which, message) => {
+      const said = explainXeroFailure({ code: "XERO_WRITE_UNANSWERED", message, entityType: "INVOICE", unansweredRow: booking });
+      expect(said).toMatchObject({ kind: "TIMED_OUT", headline: "Xero did not answer in time." });
+      expect(said.nextStep).toMatch(/^Check Xero for the invoice first\..*give its number/);
+      expect(`${said.headline} ${said.whatItMeans} ${said.nextStep}`).not.toMatch(/ECONNRESET|503|unavailable|technical details/i);
+    });
+
+  it("MUTATION: a lost job's row has the same exits as one Xero never answered", () => {
+    const steps = (code: string, row: object) => explainXeroFailure({ code, message: null, entityType: "INVOICE", unansweredRow: { ...booking, ...row } }).nextStep;
+    for (const row of [{}, { localModel: "GroupBookingSettlement", resolveInvoiceAsk: null }, { localModel: "Member", resolveInvoiceAsk: null }]) {
+      expect(steps(XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, row)).toBe(steps("XERO_WRITE_UNANSWERED", row));
+    }
+    const extra = (code: string) => explainXeroFailure({ code, message: null, entityType: "INVOICE", extraInvoice: true, unansweredRow: { ...booking, resolveInvoiceAsk: "extra" } }).nextStep;
+    expect(extra(XERO_ORPHANED_STALE_RUNNING_ERROR_CODE)).toContain("asks for the invoice's number");
+    expect(extra(XERO_ORPHANED_STALE_RUNNING_ERROR_CODE)).toBe(extra("XERO_WRITE_UNANSWERED"));
+  });
+
+  it.each([["a 429", "429", raw(429, "Too many requests")], ["a refusal", "400", raw(400, "Refused")], ["a connection that never opened", "0", JSON.stringify({ response: { statusCode: 0, body: "connect ECONNREFUSED 127.0.0.1:443" } })]])(
+    "MUTATION: %s after a send Xero never answered sends the officer to Xero before any Retry (ALP-1295)", (_which, code, message) => {
+      const step = (row: object) => explainXeroFailure({ code, message, entityType: "INVOICE", unansweredRow: { ...booking, ...row } }).nextStep;
+      const plain = step({ mayBeInXero: false });
+      const warned = step({ mayBeInXero: true });
+      expect(warned).toMatch(/^Before you retry or raise anything: Xero never answered an earlier try.*Check Xero for the invoice first\..*give its number.*If it is not there, this is what to do about the latest error: /);
+      expect(warned.endsWith(plain)).toBe(true);
+      expect(plain).not.toContain("earlier try");
+      // Nothing sends this one again, so it is never told to Retry.
+      expect(step({ mayBeInXero: true, replayable: false, resolveInvoiceAsk: "booking-or-none" })).toMatch(/earlier try.*non-replayable.*Check Xero/);
+      expect(step({ mayBeInXero: true, replayable: false, resolveInvoiceAsk: "booking-or-none" })).not.toMatch(/press Retry|make this invoice in Xero by hand/i);
+      // The record's own activity panel, which is not told what Resolve asks.
+      expect(step({ mayBeInXero: true, resolveInvoiceAsk: undefined })).toMatch(/earlier try.*on the Xero operations screen/);
+    });
+
+  it("MUTATION: an invoice Xero refused says that Resolve asks for the number of one made by hand (ALP-1295)", () => {
+    const step = (ask: "booking-or-none" | "extra") => explainXeroFailure({ code: "400", message: raw(400, "Refused"), entityType: "INVOICE", extraInvoice: ask === "extra", unansweredRow: { ...booking, resolveInvoiceAsk: ask } }).nextStep;
+    expect(step("booking-or-none")).toMatch(/Retrying will fail again.*If you make this invoice in Xero by hand, .*asks for its number/);
+    expect(step("extra")).toContain("asks for the invoice's number");
+  });
+
+  it("MUTATION: what the app itself says of a booking's invoice is shown whole", () => {
+    for (const error of [new CancelledBookingInvoiceInDoubtError("Booking abc", ["INV-0042"]), new BookingInvoiceNotRecordedError("inv-1", "INV-0042")]) {
+      const said = explainXeroFailure({ code: error.code, message: error.message, entityType: "INVOICE", unansweredRow: booking });
+      expect(said.whatItMeans).toBe(error.message);
+      expect(said.nextStep).toContain("give its number");
+    }
+  });
+});
+
 describe("ALP-1125: the next step where a retry could bill twice", () => {
   const LOST = "Operation was stuck RUNNING past the staleness threshold and was marked FAILED by an operator.";
   const STANDARD_LOST_STEP = "Check Xero for the invoice first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
@@ -340,7 +393,7 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(extra.nextStep).not.toMatch(/Resolve \(fixed in Xero\)|press Retry/i);
     expect(extra.whatItMeans).toMatch(/cannot be sure whether Xero (received|raised) it/);
     // The request sent may be an earlier try's, on the row a Retry repeats, so the text never says it was this one.
-    if (kind === "TIMED_OUT") expect(extra.whatItMeans).toMatch(/^A request for this invoice was sent but no reply came back/);
+    if (kind === "TIMED_OUT") expect(extra.whatItMeans).toMatch(/^A request for this invoice was sent but no clear reply came back/);
     // Any other document keeps the step it had.
     const other = explainXeroFailure({ code, message, entityType: "INVOICE" });
     expect(other.nextStep).toMatch(/Retry in background/);

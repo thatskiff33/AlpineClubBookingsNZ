@@ -33,18 +33,13 @@ import logger from "@/lib/logger";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { prisma } from "@/lib/prisma";
-import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { lockChargesCovering, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
-import { callXeroApi } from "@/lib/xero-api-client";
-import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
+import { invoicesOfAnotherPurpose, otherInvoiceLink as otherLink } from "@/lib/subscription-cover-facts";
+import { settleVoidedChargesOfRow } from "@/lib/subscription-void-cover-settle";
+import { readInvoiceNow } from "@/lib/xero-hand-made-document";
 import { SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE } from "@/lib/xero-operation-error-codes";
-import { PRIMARY_INVOICE_REVIEW_ENTITY_TYPE } from "@/lib/xero-primary-invoice-review-task";
-import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
-
-/** The link role of a live invoice a season row was moved off. */
-export const OTHER_SUBSCRIPTION_INVOICE_ROLE = "OTHER_SUBSCRIPTION_INVOICE";
-
-const otherLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", role: OTHER_SUBSCRIPTION_INVOICE_ROLE };
+import { invoiceShownAs, raiseStandingReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 type InvoiceName = { id: string; number: string | null };
 
@@ -78,18 +73,8 @@ export async function readVoidedOtherInvoices(
   try {
     const rows = await prisma.memberSubscription.findMany({ where: onAnotherInvoice(rowIds, invoiceId), select: { xeroInvoiceId: true } });
     for (const otherId of new Set(rows.flatMap((row) => row.xeroInvoiceId ?? []))) {
-      try {
-        const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, otherId), {
-          operation: "getInvoice",
-          resourceType: "INVOICE",
-          workflow: "readVoidedOtherInvoices",
-          context: `other invoice ${otherId} on a season row`,
-          ...HAND_MADE_DOCUMENT_READ,
-        });
-        if (isGone(response.body.invoices?.[0]?.status)) voided.add(otherId);
-      } catch (err) {
-        logger.warn({ err, otherInvoiceId: otherId, invoiceId }, "Could not read the other invoice on a season row; it is treated as live");
-      }
+      const other = await readInvoiceNow({ xero, tenantId }, otherId, "readVoidedOtherInvoices");
+      if (isGone(other?.status)) voided.add(otherId);
     }
   } catch (err) {
     logger.warn({ err, invoiceId }, "Could not read which season rows are on another invoice; any found is treated as live");
@@ -124,11 +109,7 @@ export async function recordOtherLiveInvoices(
   for (const row of rows) {
     if (!row.xeroInvoiceId || voidedInvoiceIds.has(row.xeroInvoiceId)) continue;
     const other = { id: row.xeroInvoiceId, number: row.xeroInvoiceNumber };
-    // The app recorded this invoice as something else, such as a joining fee.
-    if (await tx.xeroObjectLink.findFirst({
-      where: { xeroObjectId: other.id, xeroObjectType: "INVOICE", role: { notIn: ["SUBSCRIPTION_INVOICE", "AGE_UP_CREDITED_INVOICE"] } },
-      select: { id: true },
-    })) continue;
+    if ((await invoicesOfAnotherPurpose(tx, [other.id])).has(other.id)) continue;
     const link = await upsertXeroObjectLink({
       ...otherLink,
       createOnly: true,
@@ -141,50 +122,26 @@ export async function recordOtherLiveInvoices(
   }
 }
 
-/** The redactor blanks a whole message over a number that reads like a phone or account number, so the Xero id stands in for one. */
-const shownAs = ({ id, number }: InvoiceName) => (number && redactSensitiveText(number) === number ? number : id);
-
 // test seam
 export function secondLiveInvoiceMessage(other: InvoiceName, own: InvoiceName): string {
-  const [first, second] = [shownAs(other), shownAs(own)];
+  const [first, second] = [invoiceShownAs(other), invoiceShownAs(own)];
   return `This member has two live subscription invoices in Xero for the same season: ${first}, which was already on their record, and ${second}, which the app raised for them and emails as usual. `
     + `Check both in Xero. If ${first} already covers everyone billed on ${second}, void ${second} in Xero, and give back anything paid on it. `
     + `Xero will not void an invoice that holds a payment, so in that case credit ${second} and refund the money in Xero instead. `
     + "If both are right, change nothing. Then choose Resolve (fixed in Xero).";
 }
 
-/**
- * Raises the officer's task: a FAILED, non-replayable `REVIEW` operation in one
- * insert, for the reasons `raisePrimaryInvoiceReviewTask` gives. One for a row
- * and pair of invoices, ever: an officer who resolved it has answered. The
- * caller holds the row's lock, so two writers cannot both find none.
- */
+/** Raises the officer's task, one for a row and pair of invoices, ever. The caller holds the row's lock, so two writers cannot both find none. */
 async function raiseSecondInvoiceTask(
   tx: Prisma.TransactionClient,
   { rowId, other, own, seasonYear }: { rowId: string; other: InvoiceName; own: InvoiceName; seasonYear: number },
 ): Promise<void> {
-  const task = {
-    entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
-    operationType: SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
+  await raiseStandingReviewTask(tx, {
+    code: SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
     correlationKey: `second-live-subscription-invoice:${rowId}:${[other.id, own.id].sort().join(":")}`,
-  };
-  if (await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true } })) return;
-  const now = new Date();
-  await tx.xeroSyncOperation.create({
-    data: {
-      ...task,
-      direction: "OUTBOUND",
-      localModel: "MemberSubscription",
-      localId: rowId,
-      status: "FAILED",
-      replayable: false,
-      lastErrorCode: SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
-      lastErrorMessage: redactSensitiveText(secondLiveInvoiceMessage(other, own)),
-      requestPayload: sanitizeForJson({ seasonYear, otherInvoiceId: other.id, ownInvoiceId: own.id }),
-      startedAt: now,
-      completedAt: now,
-    },
-    select: { id: true },
+    localModel: "MemberSubscription", localId: rowId,
+    message: secondLiveInvoiceMessage(other, own),
+    payload: { seasonYear, otherInvoiceId: other.id, ownInvoiceId: own.id },
   });
 }
 
@@ -251,6 +208,8 @@ export async function excludeOtherSubscriptionInvoice(
     return { excluded: true, cleared: count > 0 };
   });
   if (outcome.cleared) await settleHostingCoverageAfterCommit({ limit: 50 });
+  // ALP-1396: a voided bill's debt may have been cleared because this invoice covered the member.
+  if (outcome.excluded) await settleVoidedChargesOfRow({ memberId, seasonYear });
   return outcome.excluded;
 }
 

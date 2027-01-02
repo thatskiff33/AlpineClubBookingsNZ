@@ -5,7 +5,8 @@ import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-con
 import { readQueuedOutboxPayload, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { xeroInvoiceDisplayName } from "@/lib/xero-invoice-display";
 import { resolveObjectFromCandidates } from "@/lib/xero-booking-repair-object-resolution";
-import { getOperationQueueTypeHint, isAdmissibleRepairOperation } from "@/lib/xero-booking-repair-utils";
+import { isAdmissibleRepairOperation } from "@/lib/xero-booking-repair-utils";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 import { xeroObjectLinkSelect, xeroOperationSelect, type XeroOperationRecord } from "@/lib/xero-booking-repair-types";
 import { asRecord } from "@/lib/xero-json";
 import { stableDigest } from "@/lib/stable-digest";

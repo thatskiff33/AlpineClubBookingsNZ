@@ -15,20 +15,26 @@ import {
 import {
   editRefundHandBackOccurrenceKey,
   OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT,
-  OPEN_NON_CANCELLATION_HAND_BACKS_SELECT,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
   GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE,
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE,
   REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
 } from "@/lib/edit-financial-review-refund-refusals";
+import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/open-non-cancellation-hand-backs";
 import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
 import { cardRefundOwedBesideSupersededHeldBack } from "@/lib/open-card-refund-owed-by-charge";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
+import { type HeldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask } from "@/lib/xero-inbound/unproved-note-refund";
+import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { waitingHeldRefundCents } from "@/lib/xero-inbound/held-refund-answers";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
@@ -133,7 +139,8 @@ export async function raiseEditRefundHandBackIfOwed(
     bookingId: string;
     paymentId: string | null;
     bookingModificationId: string;
-    adjusted: Parameters<typeof editRefundGoesBackByHand>[0];
+    /** `refundCheck` (ALP-1230, `INV-PAY-196`): a credit note this task's payer has to check first. */
+    adjusted: Parameters<typeof editRefundGoesBackByHand>[0] & { refundCheck?: HeldTaskCheck | null };
     /** What changed, for the task's reason line (e.g. "date change"). */
     editLabel: string;
     /** #3949: whether the group organiser paid for it, whom the reason names as the payee. */
@@ -147,6 +154,7 @@ export async function raiseEditRefundHandBackIfOwed(
   const payee = editRefundBankTransferPayee(adjusted, booking);
   if (payee === null || paymentId === null) return false;
   if (payee === "organiser") await refuseOrganiserHandBackWhileGroupCancelInProgress(tx, bookingId);
+  const check = adjusted.refundCheck ?? null;
   await tx.manualRefundTask.createMany({
     data: [
       {
@@ -158,16 +166,17 @@ export async function raiseEditRefundHandBackIfOwed(
         occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId),
         // #5290: raised because no card could carry it, unless a dispute holds a card refund; its close's bank line reads it.
         reviewContext: noCardRefundAtRaiseContext(!adjusted.refundHeldForDispute),
-        reason: (adjusted.refundHeldForDispute
+        reason: reasonWithHeldCheck(adjusted.refundHeldForDispute
           ? disputedEditRefundHandBackReason({ bookingId, editLabel, disputes: await editRefundHoldingDisputes(tx, paymentId) })
-          : editRefundHandBackReason({ bookingId, editLabel, payee })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+          : editRefundHandBackReason({ bookingId, editLabel, payee }), check?.held ?? null, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],
     skipDuplicates: true,
   });
   // The task is read only when something needs its id: the organiser binding, or the journal's R05.
-  if (payee !== "organiser" && !params.journal) return true;
+  if (payee !== "organiser" && !params.journal && !check) return true;
   const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId) }, select: { id: true, amountCents: true } });
+  if (check) await recordHeldCheckOnTask(tx, check, { id: task.id, cents: task.amountCents ?? 0 });
   if (payee === "organiser") await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id });
   // Replay posts nothing more: the obligation's key is already live.
   if (params.journal && task.amountCents) {
@@ -229,7 +238,7 @@ export async function raiseRefundRequestHandBack(
         // #5290 (PR #5650 review): whether no card could carry it, fixed here, so its close's bank refund line never
         // re-reads a card that appeared since (the same record an edit's and a cancel's hand-back keep).
         reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
-        reason: refundRequestHandBackReason({ bookingId, payee }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+        reason: refundRequestHandBackReason({ bookingId, payee, held: isHeldRefundRequestId(refundRequestId) }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],
     skipDuplicates: true,
@@ -238,48 +247,12 @@ export async function raiseRefundRequestHandBack(
   if (params.journal) {
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(refundRequestId) }, select: { id: true, amountCents: true } });
     if (task.amountCents) {
-      // An appeal's give-back is a concession, as the card part's is (refund-requests/[id]/route.ts, design R05).
-      await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "OFFICER", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row", concession: true });
+      // An appeal's give-back is a concession, as the card part's is (refund-requests/[id]/route.ts, design R05). A held
+      // refund (ALP-1230) is not: the policy or the edit owed it, and no fee was posted for it, so the member's account still holds it.
+      await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "OFFICER", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row", concession: !isHeldRefundRequestId(refundRequestId) });
     }
   }
   return raised.count;
-}
-
-/**
- * The one read a refund sizer needs for the money below: a client that can
- * aggregate `ManualRefundTask`. A transaction under the caller's locks, or the
- * pooled client for an advisory quote that holds none.
- */
-export type OpenNonCancellationHandBackDb = Pick<PrismaClient, "manualRefundTask">;
-
-/**
- * #3827 (`INV-PAY-117`): MONEY ALREADY PROMISED BACK, NOT YET SENT.
- *
- * An edit refund hand-back is raised when the edit commits, but the payment's
- * `refundedAmountCents` moves only when the treasurer marks it paid back. Until
- * then the payment still reads as if that money were refundable, so a second
- * reduction, a guest's acceptance or a cancellation would size its own refund
- * off cash the club has already promised - $250 of tasks against $200 taken.
- *
- * This is the sum of the OPEN edit refund hand-backs on one payment - and,
- * since D-3813-7, of the OPEN refund-request hand-backs, which an approved
- * appeal on an internet-banking booking raises on the same terms (without them
- * a second appeal could be approved against the cash the first one promised).
- * A completed one has moved `refundedAmountCents` and drops out here as it
- * does; a dismissed one was never sent, so its money is refundable again.
- */
-export async function openNonCancellationHandBackCents(
-  db: OpenNonCancellationHandBackDb,
-  paymentId: string | null | undefined,
-  /** #3949: a hand-back sizing its OWN completion leaves itself out. */
-  excludeTaskId?: string,
-): Promise<number> {
-  if (!paymentId) return 0;
-  const open = await db.manualRefundTask.aggregate({
-    where: { paymentId, ...OPEN_NON_CANCELLATION_HAND_BACKS_SELECT.where, ...(excludeTaskId ? { NOT: { id: excludeTaskId } } : {}) },
-    _sum: { amountCents: true },
-  });
-  return open._sum.amountCents ?? 0;
 }
 
 /**
@@ -322,22 +295,32 @@ export async function refundableCashNetOfOpenHandBacks(
  * `withoutCardDebtCents` is the same figure before the card part,
  * `refundableCents` the figure before either part and `cardRefundOwedCents` the
  * card part itself, so a refusal can say which of the card refund still owed
- * and the open hand-backs it is up against. Both
+ * and the open hand-backs it is up against. `noteToCheckCents` (ALP-1230,
+ * `INV-PAY-196`) is what the bank transfer's notes take off it: a refund held for an officer's check, what a
+ * credit note nobody has been asked about may have given back, and what the notes
+ * show beyond the stored total. Both
  * callers hold `lock(1)` and then the Payment row (`INV-LOCK-002`): the
  * failed-later card debt is written under the Payment row alone (#4104).
  */
 export async function editHandBackCashCeiling(
-  db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,
+  db: Prisma.TransactionClient,
   paymentId: string | null | undefined,
-): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number }> {
-  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0 };
-  const handBackCents = await openNonCancellationHandBackCents(db, paymentId);
+  /** ALP-1230: `notOwedCents` as `refundAppealApprovalCeiling`'s. */
+  { notOwedCents = 0 }: { notOwedCents?: number } = {},
+): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number; noteToCheckCents: number }> {
+  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0, noteToCheckCents: 0 };
+  const paidFrom = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, source: true } });
+  const heldCents = (paidFrom && (await readHeldBankRefund(db, paidFrom))?.leftAloneIfSecondCents) || 0;
+  const openCents = await openNonCancellationHandBackCents(db, paymentId);
+  const handBackCents = Math.max(0, openCents + heldCents - notOwedCents);
   const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
+  const ceilingCents = getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents);
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents),
+    ceilingCents,
     withoutCardDebtCents: getRemainingRefundableCentsNetOf(payment, handBackCents),
     refundableCents: getRemainingRefundableCents(payment),
     cardRefundOwedCents,
+    noteToCheckCents: getRemainingRefundableCentsNetOf(payment, openCents + cardRefundOwedCents) - ceilingCents,
   };
 }
 
@@ -355,16 +338,18 @@ export async function editHandBackCashCeiling(
  * still refuse the amount. Otherwise it keeps the hand-backs' wording.
  */
 export async function assertByHandReviewRefundWithinUnpromisedCash(
-  db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,
+  db: Prisma.TransactionClient,
   paymentId: string,
   amountCents: number,
 ): Promise<void> {
-  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents } = await editHandBackCashCeiling(db, paymentId);
+  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents, noteToCheckCents } = await editHandBackCashCeiling(db, paymentId);
   if (amountCents <= ceilingCents) return;
   const cardRefundOwed = cardRefundOwedCents > 0;
   const handBacksLower = withoutCardDebtCents < refundableCents;
   throw new ManualBookingPaymentError(
-    !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
+    // Without the note there would be enough, so the note is what the officer has to settle.
+    amountCents <= ceilingCents + noteToCheckCents ? REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE
+      : !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
       : handBacksLower ? REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE
       : REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
     400,
@@ -403,8 +388,9 @@ export type RefundAppealCapDb = Pick<PrismaClient, "manualRefundTask" | "memberC
 
 /**
  * #3827 (`INV-PAY-118`): the sum of EVERY open hand-back on one payment - any
- * kind, the cancellation's own included. Only a refund appeal's cap reads
- * this; an edit or a cancel reads `openNonCancellationHandBackCents`, which
+ * kind, the cancellation's own included. A refund appeal's cap reads this, and
+ * so does the room an old whole-group refund's split leaves each joiner
+ * (`INV-PAY-197`); an edit or a cancel reads `openNonCancellationHandBackCents`, which
  * leaves the cancellation's task out by design.
  */
 export async function openHandBackCentsForRefundAppeal(
@@ -511,22 +497,35 @@ async function openCardRefundDebtCents(
  * (`cardRefundOwedBesideSupersededHeldBack`).
  */
 export async function refundAppealApprovalCeiling(
-  db: RefundAppealCapDb & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">,
+  db: Prisma.TransactionClient,
   payment: { id: string; bookingId: string },
+  /**
+   * ALP-1230 (`INV-PAY-196`): `answeringRequestId` is the held request being answered, which leaves itself out of what
+   * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free,
+   * and a card refund still owed takes nothing from them: it is capped at what the payment has left, so a refund the member already has comes first.
+   * `notOwedCents`: what of the open hand-backs and the waiting request the answer being recorded says nobody is owed (`notOwedIfSecondCents`).
+   */
+  { answeringRequestId, countingNotes = false, notOwedCents = 0 }: { answeringRequestId?: string; countingNotes?: boolean; notOwedCents?: number } = {},
 ): Promise<{
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
   payment: Pick<Payment, "id" | "source" | "status" | "amountCents" | "refundedAmountCents"> | null;
+  /** What the credit notes took off, for a refusal to say so. */
+  uncountedNoteCents: number;
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
   const handedBack = await refundAppealHandedBackParts(db, payment, heldBack);
+  // ALP-1230: a refund on hold is promised, and what the notes show beyond the stored total has gone back already.
+  const uncountedNoteCents = countingNotes ? 0 : await readUncountedNoteRefundCents(db, payment.id);
+  const heldCents = (await waitingHeldRefundCents(db, payment.id, answeringRequestId)) + uncountedNoteCents;
   const fresh = await db.payment.findUnique({
     where: { id: payment.id },
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(fresh, totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents),
+    ceilingCents: getRemainingRefundableCentsNetOf(fresh, Math.max(0, totalRefundAppealHandedBackCents(countingNotes ? { ...handedBack, cardRefundOwedCents: 0 } : handedBack) + heldCents - notOwedCents) + heldBack.totalCents),
     handedBack,
     payment: fresh,
+    uncountedNoteCents,
   };
 }

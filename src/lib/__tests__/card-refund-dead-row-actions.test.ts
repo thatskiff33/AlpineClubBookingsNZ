@@ -90,6 +90,7 @@ import {
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
 import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { deadCardRefundStillOwed, deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, TOLD_TO_PAY_BY_BANK, toldToPayByBank, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
@@ -855,6 +856,35 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     expect(tryCardAgainRefusal(others({ id: "op-2", idempotencyKey: "booking_modification_refund_m2", status: "FAILED" }), own, owed)).toBeNull();
   });
 
+  // ALP-1286: a bank payment closed F without the $70.00 it had counted a hand-made refund as paying, and that failed.
+  it("MUTATION: but not beside one whose every slice names a debt of another card refund, closed and short of it, before or after it is paid", () => {
+    const f = { id: "op-f", idempotencyKey: "booking_modification_refund_m2", status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000, countedAtClose: "re_x" }] };
+    const says = { paymentTransactionId: "txn-1", amountCents: 7_000, madeByOperationId: "op-f", carriedDebt: "first" };
+    const both = (slices: object[], status: string, maker: object = f) => {
+      const payment = others(maker as typeof f, { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status, allocationPlan: slices });
+      return [tryCardAgainRefusal(payment, own, owed), failedLaterRefusal(payment as never, own as never, { ...owed, unsent: [] } as never, [])];
+    };
+    const refused = [expect.stringMatching(/failed later is on this payment/), expect.stringMatching(/failed later is on this payment/)];
+    for (const status of ["PENDING", "SUCCEEDED"]) {
+      expect(both([says], status)).toEqual([null, null]);
+      expect(both([says, { ...says, carriedDebt: undefined }], status)).toEqual(refused); // one slice does not say so
+      expect(both([{ ...says, madeByOperationId: own.id }], status)).toEqual(refused); // it is this one's
+      expect(both([{ ...says, madeByOperationId: null }], status)).toEqual(refused);
+      expect(both([], status)).toEqual(refused);
+      // ALP-1347: however that one closed. While it is open it owes the money itself.
+      expect(both([says], status, { ...f, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })).toEqual([null, null]);
+      expect(both([says], status, { ...f, status: "FAILED" })).toEqual(refused);
+      // Or unless the failed refund is marked on that very debt of it, which the raised row then owes instead.
+      const marked = (over: object = {}) => ({ ...f, status: "FAILED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000, madeRefundId: "re_x", ...over }] });
+      const ofF = { ...says, carriedDebt: raisedDebtKey(f.idempotencyKey, { paymentTransactionId: "txn-1", amountCents: 7_000 }) };
+      expect(both([ofF], status, marked())).toEqual([null, null]);
+      expect(both([ofF], status, marked({ madeRefundId: "re_other" }))).toEqual(refused);
+      expect(both([says], status, marked())).toEqual(refused);
+      // Asked of that card refund itself, it may be.
+      expect(both([{ ...ofF, madeByOperationId: own.id }], status, { ...marked(), id: own.id })).toEqual(refused);
+    }
+  });
+
   it("MUTATION: allows one the runner stopped only to ask what a hand-made refund was for, raised for a failed refund or beside one: it was about to send it (ALP-1242)", () => {
     const failedLater = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
     const asks = { ...own, lastError: `${refundsToCheckSentence(["re_hand"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` };
@@ -941,7 +971,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     const named = (over = {}) => deadOperation({ id: "named", idempotencyKey: "card_refund_named", amountCents: 8_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], lastError: asks(["re_hand", "re_two"]), ...over });
     const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[], failed = [] as string[], paidByAnAnswer = true } = {}) => paidAnotherWayRefusal(
       { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [["re_hand", status], ...failed.map((id) => [id, "failed"])].map(([stripeRefundId, is]) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents: cents, status: is, createdAt: new Date(), stripeCreatedAt: new Date() })) } as never,
-      operation as never, owed, [charge], { cents: 2_000, refundIds: [], paidByAnAnswer });
+      operation as never, owed, [charge], { cents: 2_000, centsByRefund: new Map(), paidByAnAnswer });
     const waiting = { ...own, lastError: asks(["re_hand", "re_two"]) };
 
     it("MUTATION: refuses a bank payment while a question is open, and only for what is over", () => {

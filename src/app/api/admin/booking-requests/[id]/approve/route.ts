@@ -5,7 +5,9 @@ import { BookingRequestType } from "@prisma/client";
 import { AdultMemberHostingRequiredError } from "@/lib/adult-member-hosting-refusal";
 import { approveBookingRequest, BookingRequestError } from "@/lib/booking-request";
 import { approveMemberWholeLodgeRequest, approveSchoolBookingRequest } from "@/lib/school-booking-request";
-import type { z } from "zod";
+import { z } from "zod";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
+import { SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
 import {
   adminBookingRequestApproveBodySchema,
   bookingRequestOwnerContactIdSchema,
@@ -32,6 +34,15 @@ import { clubFormatValues } from "@/lib/club-format-server";
 
 /** The body as sent: each branch parses its own fields. */
 type ApproveBody = Partial<Record<keyof z.input<typeof adminBookingRequestApproveBodySchema>, unknown>>;
+
+/** What the officer answers to the children's question, from a public request's approval (`INV-HOST-061`). */
+const supervisionAnswerSchema = z.object(supervisionAnswerShape);
+
+const lodgeFullResponse = (fullNights: string[]) =>
+  NextResponse.json(
+    { error: "The lodge is at capacity for one or more of the requested nights", fullNights },
+    { status: 409 },
+  );
 
 /** Each branch reads its fields with the schemas `adminBookingRequestApproveBodySchema` composes;
  * also the AI app action `approve_booking_request` (ALP-719). */
@@ -98,14 +109,7 @@ export async function POST(
       });
 
       if (result.type === "capacityExceeded") {
-        return NextResponse.json(
-          {
-            error:
-              "The lodge is at capacity for one or more of the requested nights",
-            fullNights: result.fullNights,
-          },
-          { status: 409 }
-        );
+        return lodgeFullResponse(result.fullNights);
       }
 
       const answer: AdminBookingRequestApprovalAnswer = {
@@ -150,13 +154,7 @@ export async function POST(
       });
 
       if (result.type === "capacityExceeded") {
-        return NextResponse.json(
-          {
-            error: "The lodge is at capacity for one or more of the requested nights",
-            fullNights: result.fullNights,
-          },
-          { status: 409 }
-        );
+        return lodgeFullResponse(result.fullNights);
       }
 
       const answer: AdminBookingRequestApprovalAnswer = {
@@ -171,6 +169,7 @@ export async function POST(
         teacherHutLeaderAssignmentsCreated:
           result.teacherHutLeaderAssignmentsCreated,
         alreadyConverted: result.alreadyConverted,
+        adultSupervisionReviewNights: result.adultSupervisionReviewNights,
         // Overlapping capacity-holding bookings when an exclusive whole-lodge
         // hold was set at approval (issue #119); the officer resolves them
         // manually (decision 1). Empty when no hold was set or nights are
@@ -180,20 +179,19 @@ export async function POST(
       return connectionJson(req, answer, ADMIN_BOOKING_REQUEST_APPROVAL_CONNECTION_SHAPE);
     }
 
+    const supervision = supervisionAnswerSchema.safeParse(body);
+    if (!supervision.success) {
+      return NextResponse.json({ error: "Invalid reason for a child's night with no adult" }, { status: 422 });
+    }
     const result = await approveBookingRequest({
       requestId: id,
       adminMemberId: session.user.id,
       ownerContactMemberId,
+      supervision: supervision.data,
     });
 
     if (result.type === "capacityExceeded") {
-      return NextResponse.json(
-        {
-          error: "The lodge is at capacity for one or more of the requested nights",
-          fullNights: result.fullNights,
-        },
-        { status: 409 }
-      );
+      return lodgeFullResponse(result.fullNights);
     }
 
     const answer: AdminBookingRequestApprovalAnswer = {
@@ -222,6 +220,7 @@ export async function POST(
     if (err instanceof MembershipTypeBookingPolicyError) {
       return NextResponse.json(getMembershipTypeBookingPolicyErrorBody(err), { status: err.status });
     }
+    if (err instanceof SupervisionReasonRequiredError) return NextResponse.json(err.question, { status: err.status });
     if (err instanceof BookingRequestError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

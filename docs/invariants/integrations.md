@@ -496,8 +496,7 @@ re-run, never offered for retry, never re-minted beside (owner decision,
   `where` clause spells it on `manuallyResolvedAt`. The mark leaves the row
   `FAILED`/`PARTIAL`, so status alone reads it live; a late success lands
   and alerts, except per `INV-INT-029`.
-- **Retries refuse it.** `getXeroOperationRetryMeta` refuses first; retry and
-  requeue answer 409; the drain cancels that queued row.
+- **Retry and requeue answer 409;** the drain cancels that row.
 - **Enqueues and the outbox respect it.** A resolved refund note covers its
   recorded amount, so later refunds still get notes, unless voided or deleted
   (#4250), a refund request's (#4265) or its retry's note counts (#4051); one
@@ -511,12 +510,12 @@ re-run, never offered for retry, never re-minted beside (owner decision,
   Gaps: clock skew; a `retryXeroSyncOperation` caller bypassing the drain.
 - **Applied-credit operations are retry-only.** The route refuses them; a
   pre-release mark on one is void on the retry path.
+- **A FAILED booking or extra invoice** takes no bare mark (`INV-INT-058`).
 - **Done is not absent.** `getBlockingOperation` returns `retryable`, `blocked`
   or `resolved`; a resolved row never outranks a live one, nor is dropped.
   `buildRetryAction` takes only `retryable`. The repair tool and booking page
-  report `RESOLVED_IN_XERO_BY_OFFICER` (info, no action) where no document is
-  recorded; the tool also for a hand-allocated note, the page also where none
-  is owed.
+  report `RESOLVED_IN_XERO_BY_OFFICER` where no document is recorded; the tool
+  also for a hand-allocated note, the page where none is owed.
 
 Pinned by `xero-operation-retry.test.ts`, `xero-operation-queue.test.ts`,
 `xero-operation-routes.test.ts`, `xero-operations-panel-failed-default.test.tsx`,
@@ -1588,38 +1587,42 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 ### INV-INT-058
 
-Xero requests end at a time limit. A write ended so may have landed, and Xero
-forgets its key in 6 minutes. The app never raises it again: either answer ends
-with one document.
+Xero forgets a key in 6 minutes. One maybe landed is never resent.
 
-- **Unanswered is never a refusal.** The operation fails under
-  `XERO_WRITE_UNANSWERED`. A read carries no code.
-- **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
-  unsent, and never speaks for the document. A payment's other refund notes and
-  a group's replacement invoice wait PENDING. The self-heal, Retry all and
-  booking repair never repeat it, nor a PARTIAL row whose later payment or
-  allocation went unanswered. A later run or officer settles it.
+- **Unanswered:** a time-out, dropped connection or 5xx on any try
+  (`XERO_WRITE_UNANSWERED`), or a dead worker (`ORPHANED_STALE_RUNNING`). Not
+  a refusal, unopened connection or read.
+- **What it holds.** A queued copy closes CANCELLED
+  unsent. A payment's other refund notes and a group's replacement invoice wait
+  PENDING. Self-heal, Retry all and booking repair never repeat it, nor a
+  PARTIAL row whose payment or allocation went unanswered. A later run or
+  officer settles it; a late answer, a stale reset's.
+- **A note's Retry has its own row,** grouped by the original it names. Only
+  the last unanswered send is retried, none while one runs; settling it settles
+  earlier ones.
+- **It pauses** like 5xx.
 - **Officers are told once** per money document (`INV-INT-042`).
-- **There: Resolve asks which.** A booking's invoice is named by number; its
-  Retry links it. An extra invoice takes its number or
-  "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
-  whose reference names another booking or membership fee; a group's invoice
-  (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
-  looks first).
-- **An invoice the app made** is named on its row; a Retry links it.
-- **Finance's task commits with the link:** booking cancelled
-  (`INV-PAY-194`), or unexplained money on it.
-- **An allocation sent again looks first,** and records one there.
-- **Card payments.** The credit-release sweep sends none again, nor a dead
-  worker's, and alerts daily.
-  A booking invoice's Retry looks first, by reference.
-- **Not held:** updates, voids and removals; creates that look in Xero first
+- **Resolve asks which, however it failed.** Its number, or "billed
+  another way": not for a booking's that Xero may have (`createMayBeInXero`) and
+  a Retry settles. Refused: a number naming another
+  booking or membership fee; a group's invoice (void, Retry); entrance
+  fees, subscriptions, age-group credits (Retry looks first).
+- **One named invoice per booking;** any run links it. Retry keeps
+  unanswered totals: accept those, or today's.
+- **Booking cancelled:** closed only once Xero shows none.
+- **Finance's task commits with the link** (`INV-PAY-194`).
+- **A repeated allocation looks first.**
+- **Card payments.** The credit-release sweep repeats none. A booking invoice's
+  Retry looks first, by reference; closes on an amount-only match, asking
+  finance; links its payment once read back live.
+- **Not held:** updates, voids, removals; creates that look first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
-- **Limits.** A dropped connection, a 5xx or, elsewhere, a dead worker is not
-  marked; a Retry stopped after a dead repair is. A failed contact is held.
+- **Limits.** Death before sending, contact failure: can hold.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
 `xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
 `xero-operation-outbox.test.ts`,
-`xero-held-documents-both-answers.realdb.test.ts` and
+`xero-held-documents-both-answers.realdb.test.ts`,
+`xero-unclear-endings.realdb.test.ts`, `xero-resolve-invoice.test.ts`,
+`xero-resolve-refused-invoice.realdb.test.ts`,
 `xero-unanswered-answers.realdb.test.ts`.

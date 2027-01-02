@@ -131,6 +131,41 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     }
   });
 
+  it("carries #4521's member-money trial run proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/member-money-back-post.realdb.test.ts");
+    const suite = source(resolve(REPO_ROOT, "src/lib/__tests__/member-money-back-post.realdb.test.ts"));
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    for (const caseName of [
+      "the same balances by account, booking and debt, with its old lines gone and with them kept",
+      "confirmed in March, edited in April and cancelled in May, its old lines %s: each event in its own month",
+      "a broken entry is refused with them, and reads as ready without",
+      "two runs over every booking give one report, try a paid group once and whole, and leave every table as it was",
+      "a live card refund (run %i) is recorded once, and the trial saves nothing",
+      "a live cancel (run %i) goes through, and the trial sees the booking before it or after it",
+    ]) {
+      expect(suite).toContain(caseName);
+    }
+  });
+
+  it("carries #4521's paid-group trial run proof into the PostgreSQL shards", () => {
+    expect(realdbFilesToRun()).toContain("src/lib/__tests__/member-money-back-post-group.realdb.test.ts");
+    const suite = source(resolve(REPO_ROOT, "src/lib/__tests__/member-money-back-post-group.realdb.test.ts"));
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    for (const caseName of [
+      "%s: the same balances by account, joiner and debt, live and from its records alone",
+      "one joiner has a night with no price: the whole $90.00 is left out, naming them, with the other joiner's figures beside",
+      "two whole runs give one report, each paid group in it once, and leave every table as it was",
+      "the organiser's payment settles (run %i): once, and the trial saw the group before it or after it",
+      "a joiner's card refund is recorded (run %i): once, and the trial saves nothing",
+      "the organiser cancels a group paid by %s (run %i): it goes through, and the trial saves nothing",
+    ]) {
+      expect(suite).toContain(caseName);
+    }
+    const paidTwice = source(resolve(REPO_ROOT, "src/lib/__tests__/member-money-group-refunds.realdb.test.ts"));
+    expect(paidTwice).toContain("by card, then by %s: every reader is right while it is asked for and once it is paid, and the trial rebuilds the second payment only");
+    expect(paidTwice).toContain("only the second payment, by %s, was journalled and holds the plain key: it is matched to the second, and the first is listed");
+  });
+
   it("runs #3583's seeded-history gate as a step of the migration-drift job, never on its own", () => {
     const workflow = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     expect(workflow).toContain("- name: Back-post a seeded booking history and require the census gate");
@@ -144,6 +179,11 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
       'grep -q "   cannot post: 0$"',
       "booking-ledger:census --write-acknowledgement-draft",
       "booking-ledger:census --acknowledged",
+      // #4521: the member-money trial run, before and after the old ledger's lines, leaving every table as it was.
+      "member-money:back-post --json",
+      "member_money_trial trial-before",
+      "member_money_trial trial-after",
+      '"$before" != "$after"',
     ]) {
       expect(gate).toContain(command);
     }

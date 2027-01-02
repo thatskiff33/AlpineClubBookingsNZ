@@ -5,11 +5,12 @@
  * number is searched for as typed, never trimmed or repaired, so what is
  * recorded is the text Xero was asked for (`xero-where.ts`).
  */
+import type { Invoice, XeroClient } from "xero-node";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { formatCents } from "@/lib/utils";
-import { XeroDailyLimitError } from "@/lib/xero-api-client";
+import { callXeroApi, XeroDailyLimitError } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { getXeroConnectedOrganisation, normaliseXeroCurrencyCode } from "@/lib/xero-organisation";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
@@ -25,7 +26,7 @@ interface HandMadeDocumentAsked {
 }
 
 /** What an invoice given by its number is for: a failed refund's reversal (ALP-1102), or the one a request Xero never answered made, for a booking or for a change to it (ALP-1198). */
-export type HandMadeInvoicePurpose = "reverse this refund" | "match this request" | "bill this change";
+export type HandMadeInvoicePurpose = "reverse this refund" | "match this request" | "bill this booking" | "bill this change";
 
 const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;
 
@@ -44,6 +45,24 @@ export function xeroReadFailureMessage(error: unknown, document: HandMadeDocumen
 
 /** The short-retry Xero reads behind an officer's answer: a person waits on them (review, security 4). */
 export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker: false } as const;
+
+/**
+ * One invoice as Xero holds it now; undefined when Xero answers that it holds none
+ * by that id; null, logged, when Xero did not answer. It never throws: each caller
+ * has its own answer for "not known". Never in a transaction. `once` sends one
+ * request and no more, for a caller that asks again later.
+ */
+export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string, { once = false } = {}): Promise<Invoice | null | undefined> {
+  try {
+    const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
+      operation: "getInvoice", resourceType: "INVOICE", workflow, context: `${workflow}(${invoiceId})`, ...HAND_MADE_DOCUMENT_READ, ...(once ? { maxRetries: 0 } : {}),
+    });
+    return response.body.invoices?.[0];
+  } catch (err) {
+    logger.warn({ err, invoiceId, workflow }, "Could not read an invoice in Xero");
+    return getXeroErrorStatusCode(err) === 404 ? undefined : null;
+  }
+}
 
 /** The statuses a Xero document that records or reverses a refund may carry: approved or paid (review, money 3). */
 export const LIVE_XERO_DOCUMENT_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
@@ -125,10 +144,19 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
   return null;
 }
 
+/**
+ * ALP-1295: the app may itself have made this invoice, for an amount a Retry of an
+ * older version then wrote over, and nothing on the row says so. So only one the
+ * officer knows is their own, with nothing paid on it, is ever to be voided.
+ */
+const ownBookingInvoiceAdvice = (after: string) =>
+  ` If you made or changed it in Xero yourself and nothing is paid on it, void it there. ${after} Otherwise leave it as it is: do not void it, remove a payment or press Retry. Ask the treasurer to check it, and any payment on it, before a bank transfer hold runs out.`;
+
 /** ALP-1102: a reversal invoice made for two failed refunds at once is the likely one, and "none was made" would be untrue. ALP-1198: an invoice for another amount is not what the app asked for. */
 const WRONG_AMOUNT_ADVICE: Partial<Record<HandMadeDocumentAsked["purpose"], string>> = {
   "reverse this refund": ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.`,
-  "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}. ${VOIDED_INVOICE_RETRY_STEP}`,
+  "match this request": ownBookingInvoiceAdvice(VOIDED_INVOICE_RETRY_STEP),
+  "bill this booking": ownBookingInvoiceAdvice("Then make one for the right amount, and give its number."),
   "bill this change": " If the change is billed on more than one invoice, say instead that it was billed another way.",
 };
 

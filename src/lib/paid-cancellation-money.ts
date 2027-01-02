@@ -25,7 +25,8 @@ import {
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { cardPlanHeldBackCents, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
-import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/open-non-cancellation-hand-backs";
+import { splitHeldRefund } from "@/lib/held-refund-request";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
 // it; re-exported here for readers already holding this module.
@@ -45,6 +46,11 @@ export { cancellationKeptCents };
  */
 export function cancelCashHeldBackCents(heldBack: CardPlanHeldBack, { organiserCard }: { organiserCard: boolean }): number {
   return organiserCard ? heldBack.superseded.totalCents : cardPlanHeldBackCents(heldBack);
+}
+
+/** The same cash by the charge it is owed on, by transaction id (`readCardAnchorHeldCents` sets a lost dispute against its own charge's). Pure. */
+export function cancelCashHeldBackByCharge(heldBack: CardPlanHeldBack, { organiserCard }: { organiserCard: boolean }): ReadonlyMap<string, number> {
+  return organiserCard ? heldBack.superseded.byTransaction : heldBack.byTransaction;
 }
 
 /**
@@ -186,5 +192,30 @@ export function paidCancellationMoney({
     paidAboveRefundableCents: Math.max(0, paidAmountCents - priceWithChangeFeeCents),
     appliedCreditBeyondMirrorCents: appliedCreditCents - payment.creditAppliedCents,
     appliedCreditAboveRefundableCents: payment.creditAppliedCents - appliedCreditBaseCents,
+  };
+}
+
+/**
+ * ALP-1230 (`INV-PAY-196`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
+ * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
+ * alone, and the split is `splitHeldRefund`'s. Everything else - the fee, the applied-credit slice, the
+ * base - is the first answer's: what is held is still this refund's, so it must
+ * neither charge the fee twice nor free applied credit in its place.
+ *
+ * What is held is not kept: no kept figure and no cancellation fee includes it,
+ * so no income or GST is posted for money the policy owes. The member's account
+ * and the booking ledger show it still owed until an officer answers, as they do
+ * an edit's; the CANCELLED event says how much is on hold.
+ */
+export function moneyWithHeldRefund(
+  held: { spokenForCents: number; heldCents: number; leftAloneIfSecondCents: number } | null,
+  sizeLeavingAlone: (cents: number) => PaidCancellationMoney,
+): { money: PaidCancellationMoney; newlyHeldCents: number; owedIfSecondCents: number } {
+  const whole = sizeLeavingAlone(held?.spokenForCents ?? 0);
+  const { owedIfSecondCents, newlyHeldCents } = splitHeldRefund(held, (cents) => sizeLeavingAlone(cents).refundAmountCents);
+  return {
+    money: { ...whole, refundAmountCents: whole.refundAmountCents - newlyHeldCents },
+    newlyHeldCents,
+    owedIfSecondCents,
   };
 }

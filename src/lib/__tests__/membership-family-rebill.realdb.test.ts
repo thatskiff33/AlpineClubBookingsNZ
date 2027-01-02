@@ -28,6 +28,7 @@
  *   pnpm exec vitest run src/lib/__tests__/membership-family-rebill.realdb.test.ts
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -483,7 +484,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
       const opened = await decisionRow();
       expect(opened.status).toBe("OPEN");
       await previewAndConfirm();
-      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false });
+      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, format: CLUB_FORMAT_TEST, xeroInvoicingOff: false });
       expect(await decisionRow()).toMatchObject({ id: opened.id, status: "OPEN", resolvedAt: null });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
 
@@ -498,7 +499,7 @@ let priorXeroModule: { xeroIntegration: boolean } | null = null;
         subscriptionId: childSubscription.id, direction: "paid", actingMemberId: OFFICER_ID, notifyMember: false,
         note: "Covered by the family fee",
       });
-      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false });
+      await billing.reconcileSubscriptionBillingExceptions({ seasonYear: SEASON_YEAR, decisionDate: DECISION_DATE, yearEndMonth: YEAR_END_MONTH, format: CLUB_FORMAT_TEST, xeroInvoicingOff: false });
       expect(await decisionRow()).toMatchObject({ id: opened.id, status: "RESOLVED", resolvedVia: "PREVIEW_RECONCILE" });
       expect(await familyChargeIds()).toEqual([OLD_CHARGE_ID]);
     });

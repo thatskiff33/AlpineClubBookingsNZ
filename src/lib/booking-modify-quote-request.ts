@@ -1,6 +1,7 @@
 import type { AgeTier } from "@prisma/client";
 import { z } from "zod";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
+import type { LinkedMemberAge } from "@/lib/linked-member-age";
 import { dependantIdentityDeclarationSchema } from "@/lib/booking-dependant-identity";
 import type { MemberGuestConsentGuestFields } from "@/lib/member-guest-add-policy";
 import { nameField } from "@/lib/zod-helpers";
@@ -187,7 +188,7 @@ export function isDateOnlyOverrideViolation(
   );
 }
 
-export type NormalizedAddGuest = MemberGuestConsentGuestFields & {
+export type NormalizedAddGuest = MemberGuestConsentGuestFields & LinkedMemberAge & {
   firstName: string;
   lastName: string;
   ageTier: AgeTier;

@@ -31,6 +31,8 @@ const PAID_PREVIEW = {
   cardShortfall: { cardCents: 8000, bankCents: 0, checkCents: 0 },
   refundDisputed: false,
   refundMethodForced: null,
+  heldForCheckCents: 0,
+  heldForCheckNote: "",
 };
 
 describe("expectActionContract", () => {

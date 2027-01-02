@@ -158,6 +158,23 @@ describe("Admin waitlist page", () => {
     );
   });
 
+  it("tells the officer which lodge a rule blocks, beside the unchanged position (ALP-1327)", async () => {
+    const waiting = {
+      ...waitlistEntry(),
+      status: "WAITLISTED",
+      offerBlock: { reasons: ["Lodge B: too short."], otherLodgeOpen: true },
+    };
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ entries: [waiting], page: 1, pageSize: 10, total: 1 }),
+    });
+    render(<AdminWaitlistPage />);
+    expect(await screen.findByText("Lodge B: too short.")).toBeInTheDocument();
+    expect(screen.getByText("Any other lodge they are waiting for may still offer them a place.")).toBeInTheDocument();
+    expect(screen.getByText(/The member keeps their place in the queue/)).toBeInTheDocument();
+    expect(screen.getByText(/Position #2/)).toBeInTheDocument();
+  });
+
   it.each([
     ["lodge_deactivated", false, /Offers paused while this lodge is deactivated/],
     ["alternates_only", false, /The member may still get offers at other open lodges they chose/],

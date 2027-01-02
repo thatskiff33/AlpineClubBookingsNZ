@@ -56,6 +56,7 @@ export const WAITLIST_APPROVAL_INCLUDE = {
         ...EDIT_DOOR_BOOKING_INCLUDE.guests.include.nights,
         select: { ...EDIT_DOOR_BOOKING_INCLUDE.guests.include.nights.select, id: true },
       },
+      member: EDIT_DOOR_BOOKING_INCLUDE.guests.include.member,
     },
   },
   heldForBookingRequest: { select: { id: true } },

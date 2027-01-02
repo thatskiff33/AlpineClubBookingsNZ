@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  UNMEASURED_FILE_SECONDS,
   dealRealdbShards,
   findRealdbFiles,
   parseRealdbShard,
@@ -11,12 +13,13 @@ import {
   realdbFilesForShard,
   realdbFilesToRun,
 } from "./realdb-files.mjs";
-import { REALDB_OTHER_FILE_SECONDS } from "./realdb-file-seconds.mjs";
+import { REALDB_FILE_SECONDS } from "./realdb-file-seconds.mjs";
+import { meanRealdbSeconds, realdbSecondsFromLog, renderRealdbSecondsModule } from "./record-realdb-file-seconds.mjs";
 import { CENSUS_TIMEOUT_MS } from "../../src/test/census-timeout.ts";
 
 const script = path.join(import.meta.dirname, "realdb-files.mjs");
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-const shardsOf = (files, total) => dealRealdbShards(files, total).map((shard) => shard.files);
+const shardsOf = (files, total, seconds) => dealRealdbShards(files, total, seconds).map((shard) => shard.files);
 
 // #5670: the real-PostgreSQL job runs as a matrix, each shard its share of the
 // list. Every file must run in exactly one shard, whatever the shard count.
@@ -39,22 +42,30 @@ describe("realdb shards (#5670)", () => {
     expect(shardsOf(["b", "a"], 3)).toEqual([["a"], ["b"], []]);
   });
 
-  it("deals the slow files first, each to the lightest shard, and fills up with the rest (ALP-1321)", () => {
-    const other = REALDB_OTHER_FILE_SECONDS;
-    const seconds = { slow: 6 * other, mid: 4 * other, renamed: 100 * other };
+  it("deals by measured time, longest first, each to the lightest shard (ALP-1321)", () => {
+    const seconds = { slow: 30, mid: 20, a: 5, b: 5, c: 5, d: 5, renamed: 500 };
     // slow goes to shard 1 and mid to shard 2, which then takes a and b; c goes to
     // shard 1 on the tie, and d to shard 2. "renamed" is a time for a file that is
     // gone, so it changes nothing.
     expect(dealRealdbShards(["mid", "d", "c", "slow", "b", "a"], 2, seconds)).toEqual([
-      { files: ["c", "slow"], seconds: 7 * other },
-      { files: ["a", "b", "d", "mid"], seconds: 7 * other },
+      { files: ["c", "slow"], seconds: 35 },
+      { files: ["a", "b", "d", "mid"], seconds: 35 },
     ]);
   });
 
-  it("splits the real list into disjoint shares that together are the whole list, for n = 1, 2, 3, 4 and 7", () => {
+  it("deals a file with no measured time as a slow one, so a new suite cannot quietly overfill a shard (ALP-1461)", () => {
+    // MUTATION: dealt as 5 seconds, as before ALP-1461, both new suites join "mid" on one shard.
+    const seconds = { slow: UNMEASURED_FILE_SECONDS + 1, mid: UNMEASURED_FILE_SECONDS - 10 };
+    expect(shardsOf(["slow", "mid", "new-1", "new-2"], 2, seconds)).toEqual([["mid", "slow"], ["new-1", "new-2"]]);
+    // Slow against the suites there are: nine in ten measured ones are quicker.
+    const quicker = Object.values(REALDB_FILE_SECONDS).filter((s) => s < UNMEASURED_FILE_SECONDS);
+    expect(quicker.length / Object.keys(REALDB_FILE_SECONDS).length).toBeGreaterThan(0.9);
+  });
+
+  it("splits the real list into disjoint shares that together are the whole list, for n = 1, 2, 3, 4, 5 and 7", () => {
     const files = realdbFilesToRun();
     expect(files.length).toBeGreaterThan(50);
-    for (const total of [1, 2, 3, 4, 7]) {
+    for (const total of [1, 2, 3, 4, 5, 7]) {
       const shards = Array.from({ length: total }, (_, i) => realdbFilesForShard({ index: i + 1, total }));
       expect(shards.flat().toSorted(), `n = ${total}`).toEqual(files);
       expect(new Set(shards.flat()).size, `n = ${total}: no file in two shards`).toBe(files.length);
@@ -97,4 +108,41 @@ describe("realdb shards (#5670)", () => {
       expect(result.stderr, args.join(" ")).toMatch(/^realdb-files\.mjs: /);
     }
   }, CENSUS_TIMEOUT_MS);
+});
+
+describe("the recorder of the files' times (ALP-1461)", () => {
+  const SHARD = "Real-PostgreSQL suites (1/5)";
+  const line = (time, text, job = SHARD) => `${job}\tRun this shard's real-PostgreSQL suites\t2027-01-01T10:${time}.0000000Z ${text}`;
+  const green = "\u001b[32m✓\u001b[39m";
+
+  it("charges each finished file the time since the one before it, whatever Vitest printed", () => {
+    const log = [
+      line("00:00", "Running 4 real-PostgreSQL files (shard 1/5)"),
+      line("00:20", ` ${green} src/a.realdb.test.ts \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 18000\u001b[2mms\u001b[22m\u001b[39m`),
+      line("00:20", `   ${green} a test that waited 4000ms`),
+      // Vitest's figure includes the wait for a's turn on the database.
+      line("00:50", " ✓ src/b.realdb.test.ts (1 test) 49000ms"),
+      // A failed file is not timed, and its time is not charged to the next one.
+      line("01:30", " ❯ src/failed.realdb.test.ts (3 tests | 1 failed) 90000ms"),
+      line("01:33", " ✓ src/lib/c.realdb.test.ts (2 tests) 93000ms"),
+      // Another shard keeps its own clock; its first file has no start line.
+      line("00:30", " ✓ src/unknown.realdb.test.ts (2 tests) 1000ms", "Real-PostgreSQL suites (2/5)"),
+      line("00:37", " ✓ src/d.realdb.test.ts (2 tests) 8000ms", "Real-PostgreSQL suites (2/5)"),
+      // The data-migration job runs some of the same files on a database to itself.
+      line("00:00", " ✓ src/a.realdb.test.ts (8 tests) 1000ms", "Data migration verification"),
+      line("09:00", " ✓ src/a.realdb.test.ts (8 tests) 1000ms", "Data migration verification"),
+    ].join("\n");
+    expect(realdbSecondsFromLog(log)).toEqual({ "src/a.realdb.test.ts": 20, "src/b.realdb.test.ts": 30, "src/lib/c.realdb.test.ts": 3, "src/d.realdb.test.ts": 7 });
+  });
+
+  it("averages the runs that timed a file, drops files no shard runs, keeps the time of one no log finished, and names one with no time", () => {
+    const runs = [{ a: 10, gone: 50, quick: 0.2 }, { a: 21, b: 7, quick: 0.1 }];
+    expect(meanRealdbSeconds(runs, ["a", "b", "kept", "new", "quick"], { a: 99, kept: 12 })).toEqual({ seconds: { a: 16, b: 7, kept: 12, quick: 1 }, kept: ["kept"], untimed: ["new"] });
+  });
+
+  it("holds the committed file to the recorder's own layout and name order, so a hand-added entry goes where a refresh puts it", () => {
+    const committed = readFileSync(path.join(import.meta.dirname, "realdb-file-seconds.mjs"), "utf8");
+    const source = /^\/\/ Source: (.*)\.$/m.exec(committed)?.[1];
+    expect(committed).toBe(renderRealdbSecondsModule(REALDB_FILE_SECONDS, source));
+  });
 });

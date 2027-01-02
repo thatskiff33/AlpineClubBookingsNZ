@@ -523,6 +523,14 @@ item 1).
 | `name_school_pending_adults` | Name a school request's pending adults | destructive | edit | `POST /api/admin/booking-requests/[id]/resolve-pending-adults` |
 | `resend_school_attendee_confirmation` | Resend a school's attendee confirmation email | destructive | edit | `POST /api/admin/booking-requests/[id]/resend-attendee-confirmation` |
 
+`approve_booking_request` refuses a public request when a child has a night with no adult,
+and saves nothing. The refusal names the children and nights. The app asks the officer why
+it is alright, then calls again with their reason (`adultSupervisionReason`) and those same
+children (`adultSupervisionShown`). A reason given for other nights is asked again. A school
+request is not refused for this: its answer lists any such nights in
+`adultSupervisionReviewNights`, and an officer decides them in **Approvals** before check-in
+(`INV-HOST-061`).
+
 #### Review queues, waitlist, occupancy and promo codes
 
 | Action | What it does | Kind | Needs | Route |
@@ -820,7 +828,7 @@ never to confirm on a preview it received only in part.
 | `retry_xero_operation`, `requeue_xero_operation` | Runs one operation again | destructive | `POST /api/admin/xero/operations/[id]/retry`, `…/requeue` |
 | `mark_xero_operation_failed` | Marks a stuck running operation failed | destructive | `POST /api/admin/xero/operations/[id]/mark-failed` |
 | `mark_xero_operation_non_replayable` | Marks an operation as never to be replayed | destructive | `POST /api/admin/xero/operations/[id]/mark-non-replayable` |
-| `resolve_xero_operation` | Records that an operation was put right in Xero by hand; a failed card refund's reversal invoice also needs its number, or that none was made; and records the invoice made in place of one voided in Xero | destructive | `POST /api/admin/xero/operations/[id]/resolve` |
+| `resolve_xero_operation` | Records that an operation was put right in Xero by hand; a failed card refund's reversal invoice also needs its number, or that none was made; a failed booking or extra invoice needs its number, or that it was billed another way; and records the invoice made in place of one voided in Xero | destructive | `POST /api/admin/xero/operations/[id]/resolve` |
 | `reset_stale_running_xero_operations` | Resets every stuck running operation | destructive | `POST /api/admin/xero/operations/reset-stale-running` |
 | `retry_all_failed_xero_operations` | Queues every active failed operation again | destructive | `POST /api/admin/xero/operations/retry-all` |
 | `list_xero_inbound_events` | Events Xero sent the site | read | `GET /api/admin/xero/inbound-events` |

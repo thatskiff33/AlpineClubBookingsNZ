@@ -38,7 +38,8 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-const PREFIX = `race-m7-${randomUUID().slice(0, 8)}-`;
+// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
+const PREFIX = `race-m7-x${randomUUID().slice(0, 8)}-`;
 const context = memberMoneyTestContext();
 const PAID_AT = new Date("2026-06-21T02:00:00Z");
 let db: PrismaClient;
@@ -206,7 +207,7 @@ async function merge(from: string, to: string) {
 
   it("R19 posts once at the first fee; an exempt member is one ZERO", async () => {
     const [joiner, exempt] = [await member(), await member()];
-    const post = (memberId: string, feeAmountCents: number | null) => db.$transaction((tx) => postJoiningFee(tx, context, { memberId, feeAmountCents }));
+    const post = (memberId: string, feeAmountCents: number | null) => db.$transaction((tx) => postJoiningFee(tx, context, { memberId, feeAmountCents, chargedAt: context.effectiveAt }));
     expect([await post(joiner, 2_300), await post(joiner, 9_900)]).toEqual([true, false]);
     expect([await post(exempt, null), await post(exempt, 2_300)]).toEqual([true, false]);
     expect([await balance(joiner), await balance(exempt)]).toEqual([2_300, 0]);

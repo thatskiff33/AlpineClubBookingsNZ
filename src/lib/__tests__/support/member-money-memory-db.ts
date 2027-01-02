@@ -25,35 +25,49 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyApplication: ["id", "applicationKey", "journalId", "sourceLineId", "obligationId", "amountCents", "reversesApplicationId"],
   // #4521: and the figures a pre-ledger payment's missing rows are seeded from.
   payment: ["id", "bookingId", "manuallyMarkedPaidAt", "source", "status", "amountCents", "refundedAmountCents", "stripePaymentIntentId", "stripePaymentMethodId",
-    "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "createdAt"],
-  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled"],
+    "additionalPaymentIntentId", "additionalAmountCents", "additionalPaymentStatus", "settledByTransactionId", "createdAt"],
+  booking: ["id", "lodgeId", "memberId", "organisationId", "createdAt", "parentBookingId", "organiserSettled", "status", "finalPriceCents"],
   paymentTransaction: ["id", "paymentId", "source", "kind", "status", "amountCents", "refundedAmountCents", "paymentMethodId", "stripePaymentIntentId", "reason", "xeroInvoiceId", "createdAt", "insertionSeq"],
   stripeBalanceTransactionEvidence: ["id", "type", "amountCents", "currency", "paymentIntentId", "stripeRefundId", "stripeCreatedAt"],
   bookingLedgerLine: ["id", "bookingId", "lodgeId", "side", "kind", "anchorKind", "anchorId", "reversesLineId", "amountCents", "postedAt", "postingKey"],
   // #4518 (M6a): the group settlement a combined receipt is read from, and the places its census walks.
   groupBooking: ["id", "organiserBookingId"],
   groupBookingJoin: ["id", "groupBookingId", "bookingId"],
-  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId"],
+  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId", "refundPlan"],
   // #4516 (M4c): reservations and their releases, the card refund rows R12 reads, and the rows a refund's debt is read from.
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
   paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripeChargeId", "stripePaymentIntentId", "amountCents", "currency", "status", "reason", "stripeCreatedAt", "createdAt", "updatedAt"],
-  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan"],
+  paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan", "createdAt", "succeededAt"],
   // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
     "answeredByMemberId", "undoneAt", "createdAt"],
   // #4519 (M7): the subscription charge a door reads its recipient and components from.
   membershipSubscriptionCharge: ["id", "recipientMemberId"],
   membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
+  // ALP-1394: a joining fee's row, and the member and Xero operation its invoice is traced through (`joining-fee-memory-db.ts`).
+  memberJoiningFeeCharge: ["id", "memberId", "chargedCents", "source", "chargedAt", "createdByMemberId", "xeroInvoiceId", "invoiceReadAt"],
+  member: ["id"],
+  xeroSyncOperation: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "responsePayload"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
-    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],
+    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext", "dismissalOutcome", "completedByMemberId"],
+  // #4521 (M9): the events, edits and credit rows an old booking's history is dated and judged by.
+  bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
+  bookingModification: ["id", "bookingId", "createdAt"],
+  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
+  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata"],
+  // #5724: the export manifests, what each covers, and the release that ends its cover.
+  memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
+  memberMoneyExportCoverage: ["id", "manifestId", "documentRole", "account", "chargeIdentity", "sliceKey", "coveredCents", "taxCode", "coverageGeneration"],
+  memberMoneyExportCoverageRelease: ["id", "manifestId", "reason"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */
 const DEFAULTS: Record<string, Row> = {
   paymentRecoveryOperation: { status: "PENDING" },
   manualRefundTask: { status: "OPEN" },
+  xeroObjectLink: { active: true },
 };
 
 const one = (model: string, local: string, foreign = "id"): Relation => ({ model, many: false, local, foreign });
@@ -61,7 +75,7 @@ const many = (model: string, foreign: string, local = "id"): Relation => ({ mode
 const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyEvent: { journal: { model: "memberMoneyJournal", many: false, local: "id", foreign: "eventId" } },
   memberMoneyJournal: { event: one("memberMoneyEvent", "eventId"), reversedBy: { model: "memberMoneyJournal", many: false, local: "id", foreign: "reversesJournalId" },
-    sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
+    sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId"), obligations: many("memberMoneyObligation", "journalId") },
   membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
   memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
@@ -70,17 +84,21 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
   memberMoneyLine: { reversedBy: { model: "memberMoneyLine", many: false, local: "id", foreign: "originalLineId" }, applications: many("memberMoneyApplication", "sourceLineId"),
     journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
-  memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"),
+  memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"), sourceLine: one("memberMoneyLine", "sourceLineId"),
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
-  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" } },
+  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" },
+    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId"), paymentRecoveryOperations: many("paymentRecoveryOperation", "bookingId") },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
     release: { model: "memberMoneyRefundReservationRelease", many: false, local: "id", foreign: "reservationId" } },
   memberMoneyRefundReservationRelease: { reservation: one("memberMoneyRefundReservation", "reservationId"), application: one("memberMoneyApplication", "applicationId") },
   cardRefundDashboardAnswer: { operation: one("paymentRecoveryOperation", "paymentRecoveryOperationId") },
+  memberMoneyExportManifest: { coverage: many("memberMoneyExportCoverage", "manifestId"),
+    release: { model: "memberMoneyExportCoverageRelease", many: false, local: "id", foreign: "manifestId" } },
+  memberMoneyExportCoverage: { manifest: one("memberMoneyExportManifest", "manifestId") },
 };
 
 /** The unique keys a writer here relies on: a replayed event, one source link per identity, one reversal each. */
@@ -94,6 +112,10 @@ const UNIQUE: Record<string, readonly (readonly string[])[]> = {
   memberMoneyRefundReservationRelease: [["reservationId"]],
   paymentRefund: [["stripeRefundId"]],
   paymentTransaction: [["stripePaymentIntentId"]],
+  memberJoiningFeeCharge: [["id"], ["xeroInvoiceId"]],
+  memberMoneyExportManifest: [["documentRole", "legacyKey"]],
+  memberMoneyExportCoverage: [["documentRole", "account", "chargeIdentity", "sliceKey", "coverageGeneration"]],
+  memberMoneyExportCoverageRelease: [["manifestId"]],
 };
 
 export class MemberMoneyMemoryDb {
@@ -114,10 +136,12 @@ export class MemberMoneyMemoryDb {
         const text = sql.join("?");
         // #5438: the owner-run repair takes `lock(1)` itself; held, `assertGlobalLockHeld` reads it.
         if (text.includes("pg_advisory_xact_lock(1)")) { this.globalLockHeld = true; return 1; }
+        // #4521: the deferred checks are PostgreSQL's; the realdb suite proves what they refuse.
+        if (text === "SET CONSTRAINTS ALL IMMEDIATE") return 0;
         const savepoint = /^(ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT|SAVEPOINT) (\w+)$/.exec(text);
         if (savepoint) { this.savepoint(savepoint[1]!, savepoint[2]!); return 0; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.
-        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`) && !text.includes(`FROM "MembershipSubscriptionCharge"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
+        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`) && !text.includes(`FROM "MembershipSubscriptionCharge"`) && !text.includes(`FROM "MemberJoiningFeeCharge"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
         return 1;
       },
       $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
@@ -195,7 +219,11 @@ export class MemberMoneyMemoryDb {
     const order = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Order[];
     /** The column an order names, through its to-one relations, and its direction. */
     const read = (from: string, row: Row | null, o: Order): [string | number, "asc" | "desc"] => {
-      const [k, dir] = Object.entries(o)[0]!;
+      const [k, spec] = Object.entries(o)[0]!;
+      // `{ sort: "asc", nulls: "first" }`, the one such order a writer here uses (ALP-1394).
+      const nullsFirst = typeof spec === "object" && spec.sort === "asc" && spec.nulls === ("first" as string);
+      if (nullsFirst && row?.[k] === null) return [-Infinity, "asc"];
+      const dir = nullsFirst ? "asc" : spec;
       if (typeof dir === "object") { const relation = RELATIONS[from]![k]!; return read(relation.model, row && this.related(row, relation) as Row | null, dir); }
       const v = row?.[k];
       return [(v instanceof Date ? v.getTime() : v) as string | number, dir];
@@ -248,10 +276,14 @@ export class MemberMoneyMemoryDb {
       findFirstOrThrow: async (args: Args) => orThrow(args),
       findMany: async (args: Args = {}) => this.find(model, args).map((row) => this.project(model, row, args)),
       count: async (args: Args = {}) => this.rows(model, args.where).length,
-      aggregate: async (args: { where?: WhereInput; _min: Record<string, true> }) => {
+      aggregate: async (args: { where?: WhereInput; _min?: Record<string, true>; _sum?: Record<string, true> }) => {
         const rows = this.rows(model, args.where);
-        return { _min: Object.fromEntries(Object.keys(args._min).map((key) =>
-          [key, this.sorted(model, rows.filter((r) => r[key] !== null), { [key]: "asc" })[0]?.[key] ?? null])) };
+        const each = (keys: Record<string, true> | undefined, of: (present: Row[], key: string) => unknown) =>
+          Object.fromEntries(Object.keys(keys ?? {}).map((key) => [key, of(rows.filter((r) => r[key] !== null), key) ?? null]));
+        return {
+          _min: each(args._min, (present, key) => this.sorted(model, present, { [key]: "asc" })[0]?.[key]),
+          _sum: each(args._sum, (present, key) => (present.length === 0 ? null : present.reduce((sum, r) => sum + Number(r[key]), 0))),
+        };
       },
       createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => ({ count: this.insert(model, args.data, args.skipDuplicates === true) }),
     };

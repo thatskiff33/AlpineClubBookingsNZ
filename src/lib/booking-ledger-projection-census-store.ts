@@ -24,12 +24,15 @@ import {
   type BookingLedgerCensusReport,
   type LedgerTableStatistics,
 } from "@/lib/booking-ledger-projection-census-report";
-import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-census-classes";
+import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-census-group";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
+import { HELD_REFUND_REQUEST_ID_PREFIX, isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { readUnpaidInvoiceClearedCents } from "@/lib/invoice-clearing-note-evidence";
 import { INTERNET_BANKING_SETTLEMENT_EVIDENCE_SELECT } from "@/lib/internet-banking-settlement-evidence";
 import { bookingIdOfCreditRow, bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
+import { GROUP_CHILD_SIBLING_SELECT, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { readBookingHandBackJournal, readBookingJournalCharges, readUnbalancedRefundFindings, type BookingHandBackJournal, type BookingJournalCharges, type UnbalancedRefundFinding } from "@/lib/member-money";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -107,7 +110,7 @@ const CENSUS_SELECT = {
   },
   paymentRecoveryOperations: {
     orderBy: ASC,
-    select: { type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, idempotencyKey: true, paymentId: true, paymentIntentId: true },
+    select: { ...JOINER_REFUND_DEBT_SELECT, type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, paymentId: true },
   },
   // #3854: a group child's settlement, through its organiser's booking.
   parentBooking: {
@@ -117,11 +120,11 @@ const CENSUS_SELECT = {
       },
     },
   },
-  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains.
+  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains; ALP-1230: a refund still on hold.
   refundRequests: {
-    where: { status: "APPROVED" },
+    where: { OR: [{ status: "APPROVED" }, { status: "PENDING", id: { startsWith: HELD_REFUND_REQUEST_ID_PREFIX } }] },
     orderBy: ASC,
-    select: { id: true, status: true, approvedAmountCents: true },
+    select: { id: true, status: true, approvedAmountCents: true, requestedAmountCents: true },
   },
   // #5289 review: the cancellation itself, never a settlement marker written after it.
   events: {
@@ -223,6 +226,7 @@ export function toCensusRow(
   journal: ReadonlyMap<string, BookingJournalCharges>,
   handBacks: ReadonlyMap<string, BookingHandBackJournal>,
   unbalancedRefunds: ReadonlyMap<string, readonly UnbalancedRefundFinding[]>,
+  unpaidInvoicesCleared: ReadonlyMap<string, number>,
 ): BookingLedgerCensusRow {
   const { payment } = booking;
   const settlement = booking.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement ?? null) : null;
@@ -250,6 +254,7 @@ export function toCensusRow(
           manuallyMarkedPaidAt: payment.manuallyMarkedPaidAt,
         }
       : null,
+    unpaidInvoiceClearedCents: unpaidInvoicesCleared.get(booking.id) ?? null,
     transactions: payment?.transactions ?? [],
     refunds: payment?.refunds ?? [],
     credits,
@@ -265,6 +270,7 @@ export function toCensusRow(
     recoveryOperations: booking.paymentRecoveryOperations,
     cancellation: cancellationOf(booking),
     appeals: appeals.get(booking.id) ?? [],
+    heldRefundCents: booking.refundRequests.reduce((sum, request) => (request.status === "PENDING" && isHeldRefundRequestId(request.id) ? sum + (request.requestedAmountCents ?? 0) : sum), 0),
     groupSettlement: settlement
       ? {
           ...settlement,
@@ -309,16 +315,18 @@ async function readLedgerTableStatistics(tx: Prisma.TransactionClient): Promise<
  * the same evaluation the census uses. Null where the booking does not exist.
  * It reads no hand-back facts (#5185): refund debts are not the back-post's to
  * fill, so the hand-back classes, `REFUND_PAYABLE_UNBALANCED` (#5668) and report v3 never refuse its lines.
+ * The member-money trial (#4521, M9) posts refund debts too, so it asks for them (`handBacks`).
  */
 export async function readBookingLedgerCensusRow(
   tx: CensusReadStore,
   bookingId: string,
+  options: { handBacks: boolean } = { handBacks: false },
 ): Promise<BookingLedgerCensusRow | null> {
   const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: CENSUS_SELECT });
   if (!booking) return null;
   const credits = await tx.memberCredit.findMany({ where: bookingsCreditRowsWhere([bookingId]), orderBy: ASC, select: CREDIT_SELECT });
   return (
-    await censusRows(tx, [booking], (id) => (id === bookingId ? credits.filter((credit) => bookingIdOfCreditRow(credit) === bookingId) : []), { handBacks: false })
+    await censusRows(tx, [booking], (id) => (id === bookingId ? credits.filter((credit) => bookingIdOfCreditRow(credit) === bookingId) : []), options)
   )[0]!;
 }
 
@@ -334,6 +342,7 @@ type CensusReadStore = Pick<
   Prisma.TransactionClient,
   "booking" | "memberCredit" | "paymentRecoveryOperation" | "payment" | "auditLog" | "manualRefundTask"
   | "memberMoneyEvent" | "memberMoneyJournal" | "memberMoneyLine" | "memberMoneyObligation" | "memberMoneySourceLink" | "paymentTransaction" | "cardRefundDashboardAnswer"
+  | "xeroObjectLink" | "xeroSyncOperation"
 >;
 
 /**
@@ -347,7 +356,7 @@ async function approvedAppeals(
   page: readonly StoredCensusBooking[],
 ): Promise<Map<string, BookingLedgerCensusRow["appeals"]>> {
   const requests = page.flatMap((booking) =>
-    booking.refundRequests.map((request) => ({
+    booking.refundRequests.filter((request) => !isHeldRefundRequestId(request.id)).map((request) => ({
       ...request,
       bookingId: booking.id,
       booking: { payment: booking.payment ? { id: booking.payment.id } : null },
@@ -416,11 +425,14 @@ async function censusRows(
     : new Map<string, BookingHandBackJournal>();
   // #5668: a booking's total cannot show a debt split between two members, so its refund families are read as well.
   const unbalancedRefunds = await readUnbalancedRefundFindings(tx, [...handBacks].filter(([, facts]) => facts.hasUnsettledRefundDebt).map(([bookingId]) => bookingId));
-  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks, unbalancedRefunds));
+  // #5950: a refunded total on a cancelled booking with no lines may only mirror the note that cleared its unpaid invoice.
+  const unpaidInvoicesCleared = await readUnpaidInvoiceClearedCents(tx, page.flatMap(({ id, status, ledgerLines, payment }) =>
+    status === "CANCELLED" && ledgerLines.length === 0 && payment && payment.refundedAmountCents > 0 ? [{ bookingId: id, paymentId: payment.id }] : []));
+  const rows = page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, new Map(), appeals, journal, handBacks, unbalancedRefunds, unpaidInvoicesCleared));
   const candidates = page.filter((_, index) => rows[index]!.groupSettlement !== null && isGroupSettlementOffLedger(rows[index]!));
   if (candidates.length === 0) return rows;
   const groupChildren = await groupChildEvidence(tx, candidates);
-  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks, unbalancedRefunds));
+  return page.map((booking) => toCensusRow(booking, creditsOf(booking.id), groupRefunds, groupChildren, appeals, journal, handBacks, unbalancedRefunds, unpaidInvoicesCleared));
 }
 
 /**
@@ -459,7 +471,7 @@ async function groupChildEvidence(
   const siblings = await tx.booking.findMany({
     where: { parentBookingId: { in: organiserIds }, organiserSettled: true },
     orderBy: ASC,
-    select: { id: true, lodgeId: true, parentBookingId: true, payment: { select: { amountCents: true, status: true, source: true } } },
+    select: { ...GROUP_CHILD_SIBLING_SELECT, parentBookingId: true },
   });
   const pricingById = new Map(pricing.map((booking) => [booking.id, booking]));
   const evidence = new Map<string, NonNullable<BookingLedgerCensusRow["groupChild"]>>();
@@ -472,7 +484,7 @@ async function groupChildEvidence(
       pricing: prices,
       siblings: siblings
         .filter((sibling) => sibling.parentBookingId === booking.parentBookingId)
-        .map(({ id, lodgeId, payment }) => ({ id, lodgeId, payment })),
+        .map(({ id, lodgeId, payment, paymentRecoveryOperations }) => ({ id, lodgeId, payment, paymentRecoveryOperations })),
       cancelledWithoutSnapshot: booking.status === "CANCELLED" && raw === null,
       // `cancellationKeptCents` of the retained figure with no credit applied or restored.
       snapshotKept: kept === null ? null : "retainedAmountCents" in kept ? { keptCents: kept.retainedAmountCents } : kept,

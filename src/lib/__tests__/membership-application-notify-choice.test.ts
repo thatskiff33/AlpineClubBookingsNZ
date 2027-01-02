@@ -78,7 +78,7 @@ vi.mock("@/lib/xero-operation-outbox", () => xeroOutboxMock);
 // #4519: what the fee comes to and what it posts are proved in `subscription-journal-writers.realdb.test.ts`.
 const joiningFeeMock = vi.hoisted(() => ({
   resolveJoiningFeeCharge: vi.fn(async (_memberId: string, _options: unknown) => ({ kind: "owed", feeAmountCents: 2_300, category: "ADULT" })),
-  postJoiningFeeCharge: vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined),
+  postJoiningFeeCharge: vi.fn(async (_tx: unknown, _journal: unknown, input: { fee: unknown }) => input.fee),
 }));
 vi.mock("@/lib/joining-fee-charge", () => joiningFeeMock);
 vi.mock("@/lib/membership-subscription-billing", () => subscriptionBillingMock);

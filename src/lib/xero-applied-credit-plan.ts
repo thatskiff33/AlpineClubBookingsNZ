@@ -206,7 +206,7 @@ export function fillLotsInOrder(
 }
 
 /**
- * THE RELEASE (`INV-SSOT`, `INV-PAY-196`): `releaseCents` taken off a booking's
+ * THE RELEASE (`INV-SSOT`, `INV-PAY-198`): `releaseCents` taken off a booking's
  * slices newest first, ties by the higher `id`, each giving up to all it holds.
  * What each slice then holds, by id; a slice left with nothing is 0. The app's
  * own give-back (`planAppliedCreditDeallocation`) and the inbound sync of a cut

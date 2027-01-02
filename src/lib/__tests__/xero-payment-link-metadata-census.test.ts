@@ -101,6 +101,8 @@ const KNOWN_WRITE_SITES: Record<string, string[]> = {
   "src/lib/xero-card-refund-reversal-invoice.ts": ["{ amountCents, bookingId, closeTaskId, invoiceId }"],
   "src/lib/xero-kept-late-capture-invoice.ts": ["{ amountCents, invoiceId }"],
   "src/lib/xero-refund-note-settlement.ts": ["{ amountCents, creditNoteId, invoiceId }"],
+  // ALP-1394: a joining fee's payment, beside its receipt. Merged, so a fuller read's amount stays; the amount that counts is the receipt's.
+  "src/lib/subscription-xero-receipts.ts": ["{ invoiceId }"],
   // The `where` of a guarded update: a JSON filter matching the stored metadata exactly (see "CANNOT see").
   "src/lib/xero-inbound/deleted-payment-links.ts": ["sameMetadata(metadata)"],
   // `createXeroPaymentForInvoice` passes its caller's metadata through; its callers are the sites above.

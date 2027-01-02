@@ -1,5 +1,5 @@
 /**
- * WHICH CREDIT AN ALLOCATION CAME FROM (`INV-PAY-196`, `INV-SSOT`): when Xero shows
+ * WHICH CREDIT AN ALLOCATION CAME FROM (`INV-PAY-198`, `INV-SSOT`): when Xero shows
  * one credit note allocated to a booking at an amount, this says what each of the
  * member's credit lots gives to it. The note's own slices on the booking are the
  * record. The app makes one note for a booking out of several lots that have none

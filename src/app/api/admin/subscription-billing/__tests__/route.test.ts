@@ -73,6 +73,7 @@ import {
   XERO_SWITCHED_OFF_DURING_CONFIRM_MESSAGE,
   XeroInvoicingOffError,
 } from "@/lib/xero-invoicing-off";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { ENVIRONMENT_CLUB_ZONE } from "@/lib/__tests__/helpers/environment-club-zone";
 import { GET, POST } from "@/app/api/admin/subscription-billing/route";
 
@@ -91,6 +92,8 @@ const preview = {
   ungroupedCategoryMembers: [],
   totalCents: 0,
   confirmationToken: "a".repeat(64),
+  uncheckedForOtherInvoices: 0,
+  couldNotCheckForOtherInvoices: [],
 };
 
 function request(body: unknown) {
@@ -302,7 +305,7 @@ describe("admin subscription billing route", () => {
     expect(mocks.requireAdmin).toHaveBeenCalledWith({ permission: { area: "finance", level: "edit" } });
     // The year-end is resolved HERE and handed to reconcile, so the reconcile
     // transaction never resolves it under the season's advisory lock (#3116).
-    expect(mocks.reconcile).toHaveBeenCalledWith({ seasonYear: 2026, decisionDate: expect.any(Date), yearEndMonth: 3, xeroInvoicingOff: false });
+    expect(mocks.reconcile).toHaveBeenCalledWith({ seasonYear: 2026, decisionDate: expect.any(Date), yearEndMonth: 3, format: CLUB_FORMAT_TEST, xeroInvoicingOff: false });
     expect(mocks.clubFinancialYearEndMonth).toHaveBeenCalled();
     const body = await response.json();
     expect(body).toMatchObject({ success: true, reconciledCount: 3, preview, settings: { invoiceDueDays: 30 } });

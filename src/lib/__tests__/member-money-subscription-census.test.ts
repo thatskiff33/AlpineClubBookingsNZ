@@ -17,6 +17,12 @@ interface Case {
   extraCharge?: boolean;
   live?: number;
   receipts?: { kind: "manual" | "xero"; cents: number; applied: number }[];
+  /** Part was let off first, so what was left was corrected away and R18 still stands. */
+  withdrawn?: boolean;
+  /** Brought back since: that reversal was itself reversed. */
+  broughtBack?: boolean;
+  /** Season rows whose member has another invoice this app knows of. */
+  onAnotherInvoice?: string[];
   /** An earlier voided charge over the same subscription, and what it still asks for. */
   voidedLive?: number;
   strayEvent?: boolean;
@@ -34,9 +40,10 @@ async function census(input: Case) {
       subscription: { status: row.status ?? "NOT_INVOICED", manuallyMarkedPaidAt: row.hand ? SINCE : null, member: { cancelledAt: row.left ? SINCE : null }, chargeCoverage: [{ chargeId: row.newestCharge ?? id }] } })),
   };
   const event = (chargeId: string, face: number, over = {}) => ({ eventKey: memberMoneyEventKeys.subscriptionCharge(chargeId), kind: "CHARGE", sourceIdentity: chargeId,
-    journal: { reversedBy: null, obligations: [{ faceCents: face }] }, ...over });
+    journal: { id: `r18-${chargeId}`, obligations: [{ faceCents: face }] }, ...over });
+  const reversals = input.reversed ? [{ id: "back-out", reversesJournalId: `r18-${id}` }, ...(input.broughtBack ? [{ id: "back-in", reversesJournalId: "back-out" }] : [])] : [];
   const events = [
-    ...(posted === null ? [] : [event(id, posted, input.reversed ? { journal: { reversedBy: { id: "r" }, obligations: [{ faceCents: posted }] } } : {})]),
+    ...(posted === null ? [] : [event(id, posted)]),
     ...(input.extraCharge ? [event(id, cents, { eventKey: "other" })] : []),
     ...(input.voidedLive === undefined ? [] : [event("old", input.voidedLive)]),
   ];
@@ -44,11 +51,14 @@ async function census(input: Case) {
   const legs = [leg(id, input.live ?? posted ?? 0), ...(input.voidedLive === undefined ? [] : [leg("old", input.voidedLive)])];
   const receipts = (input.receipts ?? []).map((receipt, index) => ({ sourceId: id, journal: { id: `j${index}`,
     event: { eventKey: receipt.kind === "manual" ? memberMoneyEventKeys.subscriptionManualReceipt(id) : memberMoneyEventKeys.subscriptionXeroReceipt("t", `p${index}`) },
-    lines: [{ amountCents: receipt.cents, applications: receipt.applied ? [{ amountCents: receipt.applied, journalId: "a" }] : [] }] } }));
-  const wanted = (where: { sourceIdentity?: { in: string[] } }) => where.sourceIdentity!.in;
+    lines: [{ amountCents: receipt.cents, evidence: {}, applications: receipt.applied ? [{ amountCents: receipt.applied, journalId: "a" }] : [] }] } }));
   const tx = {
-    membershipSubscriptionCharge: { findMany: async ({ cursor, where }: { cursor?: unknown; where?: unknown }) => (where ? [{ id }] : cursor ? [] : [charge]) },
-    memberMoneyEvent: { findMany: async ({ where }: { where: { sourceIdentity: { in: string[] } } }) => events.filter((row) => wanted(where).includes(row.sourceIdentity)) },
+    membershipSubscriptionCharge: { findMany: async ({ cursor, where }: { cursor?: unknown; where?: { xeroInvoiceId?: unknown } }) => (where ? (where.xeroInvoiceId ? [] : [{ id }]) : cursor ? [] : [charge]) },
+    memberMoneyEvent: { findMany: async ({ where }: { where: { sourceIdentity?: { in: string[] }; eventKey?: { in?: string[] }; kind: unknown } }) =>
+      where.kind === "ADJUSTMENT" ? (input.withdrawn ? [{ sourceIdentity: id, journal: { id: "withdrawal" } }] : [])
+        : events.filter((row) => where.eventKey?.in?.includes(row.eventKey) ?? where.sourceIdentity?.in.includes(row.sourceIdentity) ?? false) },
+    memberMoneyJournal: { findMany: async ({ where }: { where: { reversesJournalId: { in: string[] } } }) => reversals.filter((row) => where.reversesJournalId.in.includes(row.reversesJournalId)) },
+    memberSubscription: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => (input.onAnotherInvoice ?? []).filter((row) => where.id.in.includes(row)).map((row) => ({ id: row, xeroInvoiceId: `for-${row}` })) },
     memberMoneyLine: { findMany: async ({ where }: { where: { OR: { chargeIdentity: { startsWith: string } }[] } }) =>
       legs.filter((row) => where.OR.some((or) => row.chargeIdentity.startsWith(or.chargeIdentity.startsWith))) },
     memberMoneySourceLink: { findMany: async ({ where, cursor }: { where: { sourceId?: { in: string[] } }; cursor?: unknown }) =>
@@ -56,6 +66,7 @@ async function census(input: Case) {
         : cursor || !input.strayEvent ? [] : [{ id: "l", sourceId: "gone", journal: { lines: [{ amountCents: 700 }] } }] },
     membershipSubscriptionChargeCoverage: { findMany: async () => (input.voidedLive === undefined ? [] : [{ chargeId: "old", subscriptionId: "s0" }]) },
     xeroObjectLink: { findMany: async () => [] },
+    memberJoiningFeeCharge: { findMany: async () => [] },
     xeroSyncOperation: { findMany: async () => [] },
   } as unknown as Prisma.TransactionClient;
   const result = await readSubscriptionCensus(tx, { since: SINCE });
@@ -82,16 +93,41 @@ describe("the subscription census (#4519)", () => {
     ["a live charge that was reversed", { reversed: true, live: 0 }, [["REVERSAL_DRIFT", 11_500]]],
     ["a charge closed as paid and still owed", { charge: { status: "NOT_REQUIRED", covered: [{ status: "PAID", released: true }] } }, [["REVERSAL_DRIFT", 11_500]]],
     ["a mark no bill records, once the rest of its family was billed again", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, reversed: true, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
-    ["the same when part of that bill was let off first, so it was withdrawn and not reversed", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
+    ["the same when part of that bill was let off first, so it was withdrawn and not reversed", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, withdrawn: true, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
     ["an app-only charge with an invoice", { charge: { appOnly: true, xeroInvoiceId: "x" } }, [["APP_ONLY_CHARGE_IN_XERO", 11_500]]],
   ])("names %s", async (_name, input, faults) => {
     expect((await census(input)).faults).toEqual(faults);
   });
 
   it("leaves a replaced bill alone when the mark belongs to a later one, or its cash is still recorded here", async () => {
-    const replaced = (covered: Row): Case => ({ charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true, ...covered }] }, reversed: true, live: 0 });
+    const replaced = (covered: Row): Case => ({ charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true, ...covered }, { released: true, newestCharge: "later" }] }, reversed: true, live: 0 });
     expect((await census(replaced({ newestCharge: "later" }))).faults).toEqual(none);
     expect((await census({ ...replaced({}), receipts: [{ kind: "manual", cents: 11_500, applied: 0 }] })).faults).toEqual(none);
+  });
+
+  // ALP-1396: a voided bill another invoice covers is taken out of the books, and nothing replaced it.
+  describe("a voided bill cleared because another invoice covers everyone on it", () => {
+    const cleared = (over: Case = {}, covered: Row[] = [{ released: true }]): Case => ({ charge: { status: "VOIDED", covered }, reversed: true, live: 0, ...over });
+
+    it("is quiet while each of them has one, paid or not, however it was taken out", async () => {
+      expect(await census(cleared({ onAnotherInvoice: ["s0"] }))).toEqual({ faults: none, information: none });
+      expect(await census(cleared({ onAnotherInvoice: ["s0"] }, [{ released: true, status: "PAID" }]))).toEqual({ faults: none, information: none });
+      expect(await census(cleared({ reversed: false, withdrawn: true, onAnotherInvoice: ["s0"] }))).toEqual({ faults: none, information: none });
+    });
+
+    it("is a fault once one of them has none, and a let-off or replaced bill never is", async () => {
+      expect((await census(cleared())).faults).toEqual([["CLEARED_WITHOUT_COVER", 11_500]]);
+      expect((await census(cleared({ onAnotherInvoice: ["s0"] }, [{ released: true }, { released: true }]))).faults).toEqual([["CLEARED_WITHOUT_COVER", 11_500]]);
+      expect((await census(cleared({ reversed: false, withdrawn: true }))).faults).toEqual([["CLEARED_WITHOUT_COVER", 11_500]]);
+      expect((await census(cleared({ reversed: false }))).faults).toEqual(none);
+      expect((await census(cleared({}, [{ released: true, newestCharge: "later" }]))).faults).toEqual(none);
+      // Someone who has left does not get it back, so nothing is wrong.
+      expect((await census(cleared({}, [{ released: true, left: true }]))).faults).toEqual(none);
+    });
+
+    it("is listed as owed again once the debt is back", async () => {
+      expect(await census(cleared({ broughtBack: true, live: 11_500 }))).toEqual({ faults: none, information: [["VOIDED_DEBT_STANDS", 11_500]] });
+    });
   });
 
   it.each<[string, Case, unknown[]]>([

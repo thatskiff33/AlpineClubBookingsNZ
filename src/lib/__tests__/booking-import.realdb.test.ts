@@ -506,8 +506,8 @@ async function existingBooking(ref: string, guests: Line[]) {
       lodgeId: LODGE, effectiveMemberId: OTHER, sessionUserId: OTHER, isOnBehalf: false,
       checkIn: new Date("2026-08-10T00:00:00.000Z"), checkOut: new Date("2026-08-12T00:00:00.000Z"),
       guests: [
-        { firstName: PEOPLE.other.first, lastName: PEOPLE.other.last, isMember: true, memberId: OTHER, ageTier: "ADULT" },
-        { firstName: "Wyn", lastName: "Visitor", isMember: false, ageTier: "ADULT" },
+        { firstName: PEOPLE.other.first, lastName: PEOPLE.other.last, isMember: true, memberId: OTHER, member: { ageTier: "ADULT" }, ageTier: "ADULT" },
+        { firstName: "Wyn", lastName: "Visitor", isMember: false, member: null, ageTier: "ADULT" },
       ],
       status: "PAYMENT_PENDING", shouldBePending: false, holdDays: 7, notifyMember: false,
       subscriptionLockoutMode: "NO_BLOCK", guestDietarySeeding: bookingGuestDietarySeeding(false),

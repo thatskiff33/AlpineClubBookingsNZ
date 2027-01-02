@@ -2333,11 +2333,25 @@ async function batchRefusal(params: {
         },
       },
     });
+    const approval = { capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z"), capacityOverriddenByMemberId: OFFICER_ID };
+    const { bedsLostToCapacityCut, checkBedsForPayment } = await import("@/lib/payment-bed-check");
+    /** ALP-1384: the approval stands, so the other party is not told the lodge's capacity was cut (`INV-ADDPAY-007`). */
+    const expectApprovalStands = async () => {
+      const other = await prisma.booking.findUniqueOrThrow({
+        where: { id: OTHER_BOOKING_ID },
+        include: { guests: { include: { nights: true } }, originBookingRequest: { select: { id: true } } },
+      });
+      await prisma.$transaction(async (tx) => {
+        const { nightDetails } = await checkBedsForPayment(tx, LODGE_ID, other);
+        expect(await bedsLostToCapacityCut(tx, LODGE_ID, other, nightDetails)).toBe(false);
+      });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID } })).toMatchObject(approval);
+    };
     try {
       for (const [stay, eventId] of [[undefined, EVENT_ID], [STARTED_STAY, STARTED_EVENT_ID]] as const) {
         await clean();
         await seed("paid", stay);
-        await prisma.booking.update({ where: { id: BOOKING_ID }, data: { capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z") } });
+        await prisma.booking.update({ where: { id: BOOKING_ID }, data: approval });
         // The control: an ordinary edit of the same booking is refused for beds.
         const ordinary = await batchService
           .modifyBookingBatch({
@@ -2353,8 +2367,12 @@ async function batchRefusal(params: {
         const figures = await quote({}, eventId);
         const result = await apply(figures, {}, eventId);
         expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied" });
+        await expectApprovalStands();
         const removal = await removalQuote(eventId);
         expect(removal.priceDiffCents).toBe(-figures.priceDiffCents);
+        const removed = await removalApply(removal, eventId);
+        expect(removed, JSON.stringify(removed)).toMatchObject({ outcome: "applied" });
+        await expectApprovalStands();
       }
     } finally {
       await prisma.bookingGuest.deleteMany({ where: { bookingId: OTHER_BOOKING_ID } });

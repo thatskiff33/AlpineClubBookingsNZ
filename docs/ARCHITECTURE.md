@@ -1107,7 +1107,7 @@ outbound-document, inbound-reconciliation, and repair flows.
 | --- | --- | --- |
 | Infrastructure | `xero-oauth`, `xero-token-store`, `xero-api-client`, `xero-mappings`, `xero-sync-cursors` | OAuth, encrypted tokens, metered/retried API calls, mapping lookup, and sync cursors. |
 | Contacts | `xero-contacts`, `xero-contact-cache`, `xero-contact-groups`, `xero-duplicate-contacts`, `xero-bulk-contact-sync`, `xero-member-import` | Contact CRUD, local caches, managed groups, duplicate suggestions, bulk sync, and member import. |
-| Membership | `xero-membership-sync` | Subscription invoice discovery, status checks, history flushing, and linked-contact sync. |
+| Membership | `xero-membership-sync`, `xero-subscription-invoice-match` | Subscription invoice discovery, status checks, history flushing, and linked-contact sync; which invoice is a season's subscription. |
 | Invoice documents | `xero-invoice-helpers`, `xero-invoice-payments`, `xero-booking-invoices`, `xero-credit-notes`, `xero-supplementary-invoices`, `xero-modification-credit-notes`, `xero-entrance-fee-invoices` | Booking invoices, entrance-fee invoices, supplementary invoices, payments, refunds, credit notes, and allocation helpers. |
 | Operations and admin support | `xero-sync`, `xero-operation-outbox`, `xero-supplementary-invoice-enqueue`, `xero-operation-retry`, `xero-operation-queue`, `xero-record-activity`, `xero-record-links`, `xero-hardening`, `xero-inbound-reconciliation`, `xero-booking-repair`, `xero-contact-link-mismatches`, `xero-contact-sync`, `xero-booking-edit-settlement`, `xero-admin-cache`, `xero-admin-failures`, `xero-admin-health`, `xero-api-usage`, `xero-api-errors`, `xero-config`, `xero-error-alert`, `xero-error-shape`, `xero-feature-flags`, `xero-links`, `xero-oauth-state`, `xero-record-types` | Existing boundaries for queues, reconciliation, repair tooling, admin health, diagnostics, config, links, and error handling. |
 
@@ -2178,8 +2178,8 @@ control that finds a member to pick through one of the two search routes
 (`GET /api/admin/members`, `GET /api/admin/family-groups/member-search`) reads a
 refusal through `src/hooks/member-search-refusal.ts`, most of them by way of
 `useDebouncedMemberSearch`, and never says that nobody was found beside it. Both
-routes answer an admin without Membership view with the same 401 as a lapsed
-sign-in, so that sentence names both causes. Two reads of the members route are
+routes answer an admin without Membership view with the guard's 403; a 401 is
+only ever a lapsed sign-in, and is worded as one. Two reads of the members route are
 not such a control and keep their own handling: the members list, and the audit
 log's look-up of the name for a member id already in the address, which falls
 back to a neutral label. A Xero read keeps the worded 502 and
@@ -2540,8 +2540,9 @@ the club-wide one. Both run outside any transaction and fail closed without
 consuming the offer — the entry reverts to `WAITLISTED` under the relevant
 lodge's capacity lock and the member gets a plain sentence with code
 `MINIMUM_STAY_VIOLATION`. Once a night of the stay has passed, both count the
-nights the offer was stamped with (`INV-CAP-044`), and the offer pass asks the
-same question first. On the batch modify path the check runs only when the
+nights the offer was stamped with (`INV-CAP-044`). The offer pass asks the same
+question first. Neither asks it about a stay an officer put on the waitlist, at the
+lodge the officer chose (`INV-CAP-046`). On the batch modify path the check runs only when the
 edit actually moves a night (`resolveTargetDates().datesChanged`, the resolved
 envelope after any `guestStayRanges` widening); a guest add, removal, name fix
 or credit election leaves the nights alone, cannot admit a new violation, and is

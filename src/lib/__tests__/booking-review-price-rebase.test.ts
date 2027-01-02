@@ -14,7 +14,7 @@ vi.mock("server-only", () => ({}));
 // night prices, and (c) that it stores what comes back. Whether the recompute
 // itself caps correctly is proved where it lives, against the real pricing
 // engine, by the guest-removal and waitlist suites.
-vi.mock("@/lib/booking-guest-removal-service", () => ({
+vi.mock("@/lib/booking-guest-reprice", () => ({
   recalculateBookingPromo: (...a: unknown[]) =>
     mocks.recalculateBookingPromo(...a),
 }));

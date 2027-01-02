@@ -65,7 +65,7 @@ export function buildIdentityOnlyPricing(booking: LoadedBookingForModify): Prici
   return {
     kind: "priced",
     inProgressPlan: null,
-    capacityOverridden: false,
+    bedCheck: "beds-unchanged",
     newTotalPriceCents: booking.totalPriceCents,
     priceBreakdown: {
       totalPriceCents: booking.totalPriceCents,

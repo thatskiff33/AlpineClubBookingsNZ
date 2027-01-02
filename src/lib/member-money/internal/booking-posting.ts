@@ -104,6 +104,11 @@ export interface BookingLedgerJournalInput {
   event: BookingLedgerJournalEvent;
   /** The posting keys of the legacy lines this event just wrote. */
   postingKeys: readonly string[];
+  /**
+   * #4521 (Ledger M9), the whole-history back-post alone: post these lines and leave the booking's other unbridged
+   * lines to their own events, each on its own date. Every door leaves this unset, and sweeps them up (`postCatchUp`).
+   */
+  leaveOtherLines?: true;
 }
 
 /** Post one booking charge event beside its legacy lines; null when nothing is posted (see the module doc). */
@@ -129,7 +134,7 @@ export async function postBookingLedgerJournal(
   // Self-healing: a booking in the journal whose money lines a door wrote while
   // the journal was inactive posts them first, as one gap-fill batch, so the
   // live components match the legacy lines before this event plans against them.
-  if (charged) await postCatchUp(tx, context, input, new Set(lines.map((line) => line.id)), debtor);
+  if (charged && !input.leaveOtherLines) await postCatchUp(tx, context, input, new Set(lines.map((line) => line.id)), debtor);
   // A confirmation posts R01 even with no money (a ZERO event); nothing else does.
   if (lines.length === 0 && named.kind !== "confirmation") return null;
   const event: BookingChargeEvent = named.kind === "back-post" ? { kind: "back-post", firstLineId: lines[0]!.id }

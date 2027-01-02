@@ -10,7 +10,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 
-import { supervisionAnswerShape } from "@/lib/adult-supervision-confirm";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";

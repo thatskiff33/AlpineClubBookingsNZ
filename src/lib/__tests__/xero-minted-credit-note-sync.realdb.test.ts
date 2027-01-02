@@ -1,5 +1,5 @@
 /**
- * ALP-1430 (`INV-PAY-196`, `INV-MOD-017`): a credit note the app made itself, out
+ * ALP-1430 (`INV-PAY-198`, `INV-MOD-017`): a credit note the app made itself, out
  * of credit that had no Xero note, synced back from Xero, on a real PostgreSQL.
  *
  *  1. One or two such credits pay for a booking through one note. The note

@@ -9,6 +9,7 @@ import {
   CORRECTION_NOT_RELOADED_MESSAGE,
   REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE,
 } from "@/lib/booking-request-write-copy";
+import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import { unconfirmedServerWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -123,8 +124,13 @@ export const holdSlots = (response: Response, body: unknown) =>
   contendedWrite(response, body, "Failed to hold slots", HOLD_UNCONFIRMED);
 export const releaseHold = (response: Response, body: unknown) =>
   contendedWrite(response, body, "Failed to release hold", RELEASE_UNCONFIRMED);
-export const approve = (response: Response, body: unknown) =>
-  contendedWrite(response, body, "Failed to approve request", APPROVE_UNCONFIRMED);
+/** A refused approval. A full lodge names its full nights. */
+export function approve(response: Response, body: unknown, format: ClubDateFormat): ApiRefusalError {
+  const fullNights = jsonObjectOrNull(body)?.fullNights;
+  return response.status === 409 && Array.isArray(fullNights)
+    ? new ApiRefusalError(`The lodge is at capacity for: ${fullNights.map((night: string) => formatStayDate(night, format)).join(", ")}`)
+    : contendedWrite(response, body, "Failed to approve request", APPROVE_UNCONFIRMED);
+}
 export const decline = (response: Response, body: unknown) =>
   contendedWrite(response, body, "Failed to decline request", DECLINE_UNCONFIRMED);
 

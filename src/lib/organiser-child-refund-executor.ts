@@ -34,6 +34,7 @@ import {
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed, organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
 import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import { findProviderRefundForKey, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
+import { assertGroupCardPaymentCoversDebts, readGroupCardPaymentEvidence, requireGroupCardPaymentOfChild, type GroupCardPayment } from "@/lib/organiser-child-refund-source";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -51,7 +52,7 @@ import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJour
 import { lockPaymentForRefundedTotal, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { prisma } from "@/lib/prisma";
-import { listRefundsForPaymentIntent, processRefund, STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS } from "@/lib/stripe";
+import { getPaymentIntent, listRefundsForPaymentIntent, processRefund, STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS } from "@/lib/stripe";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { formatCents } from "@/lib/utils";
 import { getNextRefundedPaymentStatus } from "@/lib/xero-inbound/amounts";
@@ -90,7 +91,8 @@ export async function recordOrganiserChildRefundInTransaction(
   input: {
     operation: { id: string; paymentIntentId: string; idempotencyKey: string };
     paymentId: string;
-    settlement: { id: string; amountCents: number };
+    /** The card payment the refund came out of, proven by the caller (`findGroupCardPaymentOfChild`). */
+    settlement: Pick<GroupCardPayment, "settlementId" | "capturedCents">;
     refund: Stripe.Refund;
     /** The journal's context, resolved before the caller's transaction (`INV-LOCK-004`). */
     journal: BookingJournalContext;
@@ -158,14 +160,16 @@ export async function recordOrganiserChildRefundInTransaction(
     _sum: { amountCents: true },
   });
   const combinedRefundedCents = combined._sum.amountCents ?? 0;
-  if (combinedRefundedCents > settlement.amountCents) {
+  if (combinedRefundedCents > settlement.capturedCents) {
     throw new Error(
-      `Refunds recorded on the combined payment of settlement ${settlement.id} exceed what it captured`,
+      `Refunds recorded on the combined payment of settlement ${settlement.settlementId} exceed what it captured`,
     );
   }
+  // Only while the settlement is still on this payment: the status is the current payment's, and a refund out of an
+  // earlier one says nothing about it (ALP-1424).
   await tx.groupBookingSettlement.updateMany({
-    where: { id: settlement.id, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES] } },
-    data: { status: settlementStatusForRefunds(combinedRefundedCents, settlement.amountCents) },
+    where: { id: settlement.settlementId, stripePaymentIntentId: operation.paymentIntentId, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES] } },
+    data: { status: settlementStatusForRefunds(combinedRefundedCents, settlement.capturedCents) },
   });
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: input.claimWhere ?? { id: operation.id, status: { not: PaymentRecoveryOperationStatus.SUCCEEDED } },
@@ -189,11 +193,12 @@ export async function recordOrganiserChildRefundInTransaction(
 export async function processOrganiserChildRefundOperation(
   operation: PaymentRecoveryOperation,
   format: ClubFormat,
-  /** Test seam: the two Stripe calls, so the PostgreSQL proof can run without Stripe. */
+  /** Test seam: the three Stripe calls, so the PostgreSQL proof can run without Stripe. */
   stripe: {
     processRefund: typeof processRefund;
     listRefundsForPaymentIntent: typeof listRefundsForPaymentIntent;
-  } = { processRefund, listRefundsForPaymentIntent },
+    getPaymentIntent: typeof getPaymentIntent;
+  } = { processRefund, listRefundsForPaymentIntent, getPaymentIntent },
 ): Promise<string> {
   if (!isOrganiserChildRefundKey(operation.idempotencyKey)) {
     throw new Error(`Operation ${operation.id} is not an organiser child refund`);
@@ -205,17 +210,17 @@ export async function processOrganiserChildRefundOperation(
   if (!payment || payment.bookingId !== operation.bookingId || !payment.booking.organiserSettled) {
     throw new Error(`Organiser child refund ${operation.id} has no organiser-settled child payment`);
   }
-  const settlement = await findCombinedCardSettlementForChild(prisma, payment.booking);
-  if (!settlement || settlement.stripePaymentIntentId !== operation.paymentIntentId) {
-    throw new Error(`Organiser child refund ${operation.id} does not match its group's combined card payment`);
-  }
+  // The row's own payment, which a later one may have replaced on the settlement (ALP-1424). Stripe is read only when
+  // the app's rows do not prove it, and before any transaction; each `lock(1)` step below repeats the rule on that read.
+  const evidence = await readGroupCardPaymentEvidence(payment.booking, operation.paymentIntentId, stripe.getPaymentIntent);
+  const { settlementId } = await requireGroupCardPaymentOfChild(prisma, operation, payment.booking, evidence);
 
   const key = operation.idempotencyKey;
   // Byte-identical on every attempt, built from the row alone: Stripe answers a
   // repeated key with the original refund only when the body matches.
   const metadata = {
     bookingId: operation.bookingId,
-    groupBookingSettlementId: settlement.id,
+    groupBookingSettlementId: settlementId,
     organiserChildRefundKey: key,
     reason: organiserChildRefundReasonForKey(key),
   };
@@ -224,6 +229,7 @@ export async function processOrganiserChildRefundOperation(
   // send follows; a live match is recorded and not sent again.
   let refund: Stripe.Refund | null = await findProviderRefundForKey(stripe, operation.paymentIntentId, key);
   if (!refund) {
+    await assertGroupCardPaymentCoversDebts(operation, payment.booking, evidence, format);
     await reserveGroupCardRefundAttempt(journal, operation);
     refund = await stripe.processRefund({
       paymentIntentId: operation.paymentIntentId,
@@ -242,7 +248,7 @@ export async function processOrganiserChildRefundOperation(
     return recordOrganiserChildRefundInTransaction(tx, {
       operation,
       paymentId: payment.id,
-      settlement,
+      settlement: await requireGroupCardPaymentOfChild(tx, operation, payment.booking, evidence),
       refund,
       journal,
     });
@@ -251,7 +257,7 @@ export async function processOrganiserChildRefundOperation(
   await finishRecordedOrganiserChildRefund({
     operation,
     payment,
-    settlementId: settlement.id,
+    settlementId,
     refund,
     recorded,
     format,

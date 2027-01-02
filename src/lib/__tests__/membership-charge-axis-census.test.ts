@@ -46,6 +46,7 @@ const ACCESSOR = "src/lib/membership-charge-axis.ts";
 const SCANNED_FILES = [
   "src/lib/membership-subscription-billing.ts",
   "src/lib/subscription-charge-already-paid.ts",
+  "src/lib/subscription-charge-invoice-lines.ts",
   "src/lib/xero-subscription-invoices.ts",
   "src/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel.tsx",
 ];

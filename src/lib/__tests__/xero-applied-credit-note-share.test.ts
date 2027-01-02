@@ -1,5 +1,5 @@
 /**
- * ALP-1430 (`INV-PAY-196`): which of a member's credits an allocation came from, and
+ * ALP-1430 (`INV-PAY-198`): which of a member's credits an allocation came from, and
  * how a change Xero shows is shared over them. The rows are held in memory; the free
  * cents are worked out by the engine's own `freeCreditLots`.
  */

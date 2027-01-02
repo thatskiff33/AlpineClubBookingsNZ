@@ -1798,9 +1798,9 @@ capacity or double-booking violation.
 
 - **Once a waiting member's first night has passed, the waitlist offers only the
   nights left** (ALP-1269, #4480). A
-  night has passed when the club's day is after it (`INV-DATE-002`). Place
-  kept: `createdAt` never moves (`INV-CAP-041`).
-- Every offer, accept, hand confirm and approval shortens through
+  night has passed when the club's day is after it (`INV-DATE-002`). `createdAt`
+  never moves (`INV-CAP-041`).
+- Offers, accepts, hand confirms and approvals shorten through
   `waitlist-nights-left.ts`. Guests with none left leave.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
@@ -1812,7 +1812,7 @@ capacity or double-booking violation.
   price). Paying later keeps the accepted price.
 - **Review before payment:** a paying party with an undecided child's night (`INV-HOST-055`), or open review, at its
   own lodge waits in `AWAITING_REVIEW`; elsewhere any such night waits.
-  **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  **Approval, parked or not, never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
   take off the nights left what they did then or do now, whichever totals
   more.
@@ -1822,9 +1822,9 @@ capacity or double-booking violation.
   whole.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
-  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
-  the nights asked for. Accept reads only the offer's stamp. Force-confirm never
-  checks it.
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, the nights
+  asked for. Accept reads only the offer's stamp. Force-confirm never
+  checks it. See `INV-CAP-046`.
 - Guards: `waitlist-nights-left.test.ts`,
   `waitlist-nights-left.realdb.test.ts`,
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
@@ -1856,6 +1856,63 @@ capacity or double-booking violation.
   same run, or the next day's pass, can offer the same bed to someone else; the
   first to accept gets it.
 - Guards: `waitlist-day-pass.realdb.test.ts`, `waitlist-queue.test.ts`.
+
+### INV-CAP-046
+
+- **No waiting member is offered a stay the accept would refuse under the
+  lodge's minimum stay or paid-up-adult rule** (ALP-1327, #4480). The offer pass and
+  both accepts ask one function, `waitlistStayRefusal`, about the lodge offered.
+- **A refused entry is skipped, not changed.** The pass tries the next person.
+  The entry keeps its `createdAt` (`INV-CAP-041`) and its other lodges, and is
+  considered again on every later pass. Rules, age tiers and who is paid up are
+  read once for a pass, not for each person (`waitlistRuleReads`).
+- **The accept asks afresh**, outside its transaction, because a rule can change
+  while an offer is open. A refusal returns the entry to `WAITLISTED`, place
+  kept, and starts no pass.
+- **The minimum stay** counts the nights `INV-CAP-044` says. It is waived only
+  for an entry whose `createdById` is set, and only at its own lodge. Joining sets
+  it when an officer books for a member: they may have allowed a short stay there,
+  and said nothing about other lodges. Nothing compares it with the owner, so it
+  survives a merge of the two records. Deleting that record clears it.
+- **The paid-up-adult rule is never waived** (`INV-LOCKOUT-015`,
+  `INV-LOCKOUT-024`). At another lodge it is judged on the consent the new booking
+  will hold (`INV-GUEST-021`).
+- **They are told.** The booking page and the officer's Waitlist page name each
+  open lodge that is blocked, and why, from the same function
+  (`waitlistOfferBlocked`), and the member is emailed once (`INV-CAP-047`).
+  Reading a page writes and sends nothing, and the reason never says whose subscription is unpaid. Joining greys out another lodge
+  the stay is too short for, as a courtesy.
+- **Not covered:** the hosting rule and overlapping stays can still refuse an
+  accept. Force-confirm asks neither rule.
+- Guards: `waitlist-stay-refusal.realdb.test.ts`,
+  `waitlist-offer-blocked.test.ts`, `use-alternate-lodge-rules.test.tsx`.
+
+### INV-CAP-047
+
+- **A waiting member is emailed once for each lodge and rule that stops an
+  offer** (ALP-1447, #4480): at the first offer pass that skips them under
+  `INV-CAP-046`, whichever lodge started it and whether or not a bed is free, or
+  when a refused accept really puts them back on the waitlist. Only the
+  booking's owner is emailed.
+- **Once is a row**, `WaitlistRefusalReceipt`, unique on booking, lodge offered
+  and refusal code. It stands for an email sent, owed or failed for good: a rule
+  lifted and brought back is not told again, and no pass can email in a loop.
+- **An unsent email frees its receipt** when it was out of date (in one
+  transaction with its notice or its retired copy) or withheld by "No emails"
+  (at the next refusal). The next pass can then tell them.
+- **Recorded where it happened**, in the pass's or the return's own transaction,
+  under its locks. Only a new receipt owes a notice. A rollback or a lost claim
+  leaves neither. An entry offered another lodge in the same pass records
+  nothing, nor does one that could not move to that lodge: a promo code, or
+  `INV-GUEST-021`. Limit: that lodge's access and rates are not asked.
+- **Sent after the commit, while it is true.** The first send, the sweep and the
+  retry job each ask `waitlistBlockedLodges` again; a retry also stops if the
+  lodge, dates or rule it states have changed. If the unpaid-subscription setting
+  or the age tiers cannot be read, the notice waits.
+- **It names** the lodge, the dates and the rule, and says they keep their place.
+  It never says whose subscription is unpaid, and says nothing of other lodges.
+- "No emails" keeps an entry out of the pass (`INV-LOCKOUT-060`).
+- Guard: `waitlist-refusal-notices.realdb.test.ts`.
 
 ### INV-LIFE-062
 

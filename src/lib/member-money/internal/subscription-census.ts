@@ -1,9 +1,11 @@
 import type { Prisma } from "@prisma/client";
 import { exactPrefix } from "../../prisma-exact-prefix";
 import { isChargeClosedAsAlreadyPaid, isSubscriptionSettled } from "../../subscription-charge-already-paid";
+import { isReplacedByLaterCharge, NEWEST_CLAIM, readCoverCandidates } from "../../subscription-cover-facts";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
-import { subscriptionComponentPrefix } from "./subscription-charges";
-import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-read";
+import { journalStandingOfCharges, liveCentsOfCharges } from "./charge-standing";
+import { readJoiningFeeCensus } from "./joining-fee-census";
+import { receiptsOfCharges, retiredPaymentIds, type ChargeReceipt } from "./subscription-receipt-read";
 
 /**
  * THE SUBSCRIPTION CENSUS (#4519, Ledger M7; `INV-MONEY-061`). Each subscription
@@ -17,7 +19,7 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
  * - `CHARGE_WITHOUT_EVENT`: created since the deploy, with no R18.
  * - `CHARGE_AMOUNT_DRIFT`: R18 is not the charge's frozen amount.
  * - `CHARGE_POSTED_TWICE`: more than one CHARGE event names the charge.
- * - `EVENT_WITHOUT_CHARGE`: an R18 or a receipt whose charge does not exist.
+ * - `EVENT_WITHOUT_CHARGE`: an R18 whose charge does not exist, or a receipt of neither a charge nor a joining fee.
  * - `PAID_WITHOUT_PROOF`: the charge reads as paid and the journal holds no payment for the rest. A Xero payment this
  *   app has not read yet, an invoice settled by a credit made in Xero, or a mark the journal missed.
  * - `PAYMENT_ON_UNSETTLED_CHARGE`: a payment marked by hand still stands while a member it covers is not settled.
@@ -26,22 +28,27 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
  * - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a member is marked paid by hand on a voided family bill, and the rest of the
  *   family was then billed again without them. The old bill is out of the books, so nothing records what they paid. How
  *   much that was is not known (the mark carries no amount), so it is named here and never guessed at as held cash.
+ * - `CLEARED_WITHOUT_COVER`: a voided charge was taken out of the books because another invoice covered its members, and
+ *   this app now knows of none for one of them who is still a member. The next check of that member brings the debt back, once.
  * - `REVERSAL_DRIFT`: a charge closed as already paid is still owed, or a live one is reversed.
  * - `DELETED_PAYMENT_STANDS`: a receipt whose Xero payment is known to be deleted.
  * - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or operation.
+ * - `JOINING_FEE_*`, and the joining fees in information: `joining-fee-census.ts`.
  *
  * INFORMATION. True and expected, listed so an officer can act.
  * - `CASH_HELD`: money received on a charge that pays nothing now.
  * - `PART_MARKED_FAMILY`: some of a family are marked paid by hand, so no receipt is posted yet.
  * - `NOBODY_LEFT_TO_PAY`: a bill made in the app only still owed after every member it covers left. An older release
  *   approved the cancellation, or the family was part marked paid.
- * - `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+ * - `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again, and that no other invoice is known to cover.
  */
 export type SubscriptionCensusFault =
   | "CHARGE_WITHOUT_EVENT" | "CHARGE_AMOUNT_DRIFT" | "CHARGE_POSTED_TWICE" | "EVENT_WITHOUT_CHARGE" | "PAID_WITHOUT_PROOF"
   | "PAYMENT_ON_UNSETTLED_CHARGE" | "PAID_CHARGE_BILLED_AGAIN" | "REPLACED_CHARGE_STILL_OWED" | "REVERSAL_DRIFT"
-  | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO" | "MARK_WITHOUT_RECEIPT_AFTER_REBILL";
-export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "NOBODY_LEFT_TO_PAY" | "VOIDED_DEBT_STANDS";
+  | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO" | "MARK_WITHOUT_RECEIPT_AFTER_REBILL"
+  | "CLEARED_WITHOUT_COVER" | "JOINING_FEE_WITHOUT_EVENT" | "JOINING_FEE_AMOUNT_DRIFT" | "JOINING_FEE_INVOICE_DRIFT";
+export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "NOBODY_LEFT_TO_PAY" | "VOIDED_DEBT_STANDS"
+  | "JOINING_FEE_WITHOUT_ROW" | "JOINING_FEE_INVOICE_UNNAMED" | "TWO_JOINING_FEES";
 export interface SubscriptionCensusFinding<Kind extends string> { kind: Kind; chargeId: string; seasonYear: number | null; cents: number }
 export interface SubscriptionCensus {
   charges: number;
@@ -54,8 +61,7 @@ const CHARGE_SELECT = {
   id: true, seasonYear: true, status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, chargedAmountCents: true, createdAt: true,
   coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: {
     status: true, manuallyMarkedPaidAt: true, member: { select: { cancelledAt: true } },
-    // The newest charge to cover them: the one a mark made now is recorded on.
-    chargeCoverage: { orderBy: [{ charge: { createdAt: "desc" } }, { chargeId: "desc" }], take: 1, select: { chargeId: true } },
+    chargeCoverage: NEWEST_CLAIM,
   } } } },
   ageUpAdjustment: { select: { xeroInvoiceStatus: true } },
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
@@ -66,6 +72,8 @@ interface Books {
   /** Null: no R18 at all. */
   postedCents: number | null;
   reversed: boolean;
+  /** Taken out whole, by R18's reversal or by a correction of what was left: a re-bill, a close, or another invoice's cover. */
+  takenOut: boolean;
   liveCents: number;
   chargeEvents: number;
   receipts: ChargeReceipt[];
@@ -73,28 +81,22 @@ interface Books {
 const collectedOf = (books: Books) => books.receipts.reduce((sum, receipt) => sum + receipt.appliedCents, 0);
 
 async function booksOf(tx: Prisma.TransactionClient, chargeIds: readonly string[]): Promise<Map<string, Books>> {
-  const books = new Map<string, Books>(chargeIds.map((id) => [id, { postedCents: null, reversed: false, liveCents: 0, chargeEvents: 0, receipts: [] }]));
+  const books = new Map<string, Books>(chargeIds.map((id) => [id, { postedCents: null, reversed: false, takenOut: false, liveCents: 0, chargeEvents: 0, receipts: [] }]));
   const events = await tx.memberMoneyEvent.findMany({
     where: { sourceKind: "SUBSCRIPTION", sourceIdentity: { in: [...chargeIds] }, kind: { in: ["CHARGE", "ZERO"] } },
-    select: { eventKey: true, kind: true, sourceIdentity: true, journal: { select: { reversedBy: { select: { id: true } }, obligations: { select: { faceCents: true } } } } },
+    select: { eventKey: true, kind: true, sourceIdentity: true, journal: { select: { obligations: { select: { faceCents: true } } } } },
   });
   for (const event of events) {
     const book = books.get(event.sourceIdentity)!;
     if (event.kind === "CHARGE") book.chargeEvents++;
     if (event.eventKey !== memberMoneyEventKeys.subscriptionCharge(event.sourceIdentity)) continue;
     book.postedCents = event.journal?.obligations.reduce((sum, obligation) => sum + obligation.faceCents, 0) ?? 0;
-    book.reversed = event.journal?.reversedBy != null;
   }
   const posted = [...books].filter(([, book]) => book.postedCents !== null).map(([id]) => id);
-  if (posted.length > 0) {
-    const legs = await tx.memberMoneyLine.findMany({
-      where: { account: "SUBSCRIPTION_REVENUE", OR: posted.map((id) => ({ chargeIdentity: exactPrefix(subscriptionComponentPrefix(id)) })) },
-      select: { chargeIdentity: true, side: true, grossCents: true, amountCents: true },
-    });
-    for (const leg of legs) {
-      const id = posted.find((chargeId) => leg.chargeIdentity!.startsWith(subscriptionComponentPrefix(chargeId)))!;
-      books.get(id)!.liveCents += (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents);
-    }
+  for (const [id, cents] of await liveCentsOfCharges(tx, posted)) books.get(id)!.liveCents = cents;
+  for (const [id, standing] of await journalStandingOfCharges(tx, posted)) {
+    books.get(id)!.reversed = !standing.stands;
+    books.get(id)!.takenOut = standing.takenOutBy !== null;
   }
   for (const receipt of await receiptsOfCharges(tx, chargeIds)) books.get(receipt.chargeId)!.receipts.push(receipt);
   return books;
@@ -131,16 +133,21 @@ export async function readSubscriptionCensus(tx: Prisma.TransactionClient, input
     census.charges += page.length;
     const books = await booksOf(tx, page.map((charge) => charge.id));
     const voided = await voidedBefore(tx, page);
-    const deleted = await deletedPayments(tx, page);
+    const deleted = await retiredPaymentIds(tx, "MembershipSubscriptionCharge", page.map((charge) => charge.id));
     const inXero = await appOnlyWithXeroWork(tx, page);
+    const cleared = page.filter((charge) => charge.status === "VOIDED" && books.get(charge.id)!.takenOut && !isReplacedByLaterCharge(charge));
+    const cover = await readCoverCandidates(tx, cleared.flatMap((charge) => charge.coverage.map((row) => row.subscriptionId)));
     for (const charge of page) {
       const fault = (kind: SubscriptionCensusFault, cents: number) => census.faults.push({ kind, chargeId: charge.id, seasonYear: charge.seasonYear, cents });
       const note = (kind: SubscriptionCensusNote, cents: number) => census.information.push({ kind, chargeId: charge.id, seasonYear: charge.seasonYear, cents });
+      if (cleared.includes(charge) && charge.coverage.some((row) => row.subscription.member.cancelledAt === null && cover.get(row.subscriptionId)!.length === 0)) fault("CLEARED_WITHOUT_COVER", charge.chargedAmountCents);
       if (inXero.has(charge.id)) fault("APP_ONLY_CHARGE_IN_XERO", charge.chargedAmountCents);
       compareCharge(charge, books.get(charge.id)!, { voided, deletedPayments: deleted, since: input.since }, fault, note);
     }
   }
-  census.faults.push(...await eventsWithoutCharge(tx));
+  const joiningFees = await readJoiningFeeCensus(tx);
+  census.faults.push(...joiningFees.faults, ...await eventsWithoutCharge(tx));
+  census.information.push(...joiningFees.information);
   return census;
 }
 
@@ -193,15 +200,6 @@ function compareCharge(
   if (charge.appOnly && unpaid > 0 && active.every((row) => row.subscription.member.cancelledAt !== null)) note("NOBODY_LEFT_TO_PAY", unpaid);
 }
 
-/** Xero payment ids this app has retired as deleted, on these charges' invoices. */
-async function deletedPayments(tx: Prisma.TransactionClient, charges: readonly Charge[]): Promise<Set<string>> {
-  const rows = await tx.xeroObjectLink.findMany({
-    where: { localModel: "MembershipSubscriptionCharge", localId: { in: charges.map((charge) => charge.id) }, xeroObjectType: "PAYMENT", active: false },
-    select: { xeroObjectId: true },
-  });
-  return new Set(rows.map((row) => row.xeroObjectId));
-}
-
 async function appOnlyWithXeroWork(tx: Prisma.TransactionClient, charges: readonly Charge[]): Promise<Set<string>> {
   const appOnly = charges.filter((charge) => charge.appOnly);
   if (appOnly.length === 0) return new Set();
@@ -211,7 +209,7 @@ async function appOnlyWithXeroWork(tx: Prisma.TransactionClient, charges: readon
   return new Set([...appOnly.filter((charge) => charge.xeroInvoiceId !== null).map((charge) => charge.id), ...[...links, ...operations].flatMap((row) => row.localId ?? [])]);
 }
 
-/** The other direction: every R18, and every receipt, names a charge that exists. */
+/** The other direction: every R18, and every receipt, names a charge or joining fee that exists. */
 async function eventsWithoutCharge(tx: Prisma.TransactionClient): Promise<SubscriptionCensusFinding<SubscriptionCensusFault>[]> {
   const prefix = eventKeyPrefixOf(memberMoneyEventKeys.subscriptionCharge);
   const found: SubscriptionCensusFinding<SubscriptionCensusFault>[] = [];
@@ -224,7 +222,8 @@ async function eventsWithoutCharge(tx: Prisma.TransactionClient): Promise<Subscr
     if (links.length === 0) return found;
     cursor = links.at(-1)!.id;
     const rows = await tx.membershipSubscriptionCharge.findMany({ where: { id: { in: links.map((link) => link.sourceId) } }, select: { id: true } });
-    const known = new Set(rows.map((row) => row.id));
+    const fees = await tx.memberJoiningFeeCharge.findMany({ where: { id: { in: links.map((link) => link.sourceId) } }, select: { id: true } });
+    const known = new Set([...rows, ...fees].map((row) => row.id));
     for (const link of links) {
       if (!known.has(link.sourceId)) found.push({ kind: "EVENT_WITHOUT_CHARGE", chargeId: link.sourceId, seasonYear: null, cents: link.journal.lines.reduce((sum, line) => sum + line.amountCents, 0) });
     }

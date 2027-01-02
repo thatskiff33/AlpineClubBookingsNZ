@@ -2531,6 +2531,8 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
   the group (the class above then lists that part). Look the payment up in Stripe: if
   the listed cents were not refunded, the group rightly has them and only the journal
   is wrong. Do not collect them again; give it to a developer.
+  It is also listed when two of a group's receipts name one payment, by card or by
+  bank transfer: give that to a developer too.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
@@ -2575,7 +2577,10 @@ currency is told so.
 - `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
   The new bill is not in the journal. Decide which one the member owes.
 - `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
-  the bill that replaced it.
+  the bill that replaced it. One known cause: while a release carrying ALP-1396 went
+  out, the old version billed again a voided charge whose debt had been cleared and had
+  come back. Collect only the newer bill, and give the charge to a developer: nothing
+  takes the old one out by itself.
 - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
   paid by hand, and the rest were then billed again without them. The new bill took
   what was left of the old one out of the journal, so nothing records what that member paid. The cents
@@ -2585,10 +2590,21 @@ currency is told so.
   sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
   payment against that invoice in Xero instead.
   If they paid for the whole family, ask a developer.
+- `CLEARED_WITHOUT_COVER`: a voided charge stopped being owed because another invoice
+  covered its members, and the app now knows of none for one of them. Run
+  **Incremental Sync**; the next check of that member, or the day's first refresh,
+  brings the debt back. If it stays, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
   operation. If Xero holds an invoice for it, void it there.
+- `JOINING_FEE_WITHOUT_EVENT`, `JOINING_FEE_AMOUNT_DRIFT`: a joining fee's record and
+  its journal entry disagree, or it has none. One charged while the journal was paused
+  is posted by itself within about six hours of the currency being fixed.
+- `JOINING_FEE_INVOICE_DRIFT`: a joining fee's Xero invoice is for another amount than
+  the fee recorded, raised by an older version after the fee schedule changed. The cents
+  shown are the difference. Decide which is right; correct the invoice in Xero, or ask
+  a developer.
 
 `information` is expected, and lists what an officer may want to act on:
 
@@ -2598,7 +2614,22 @@ currency is told so.
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it
   covers has left.
-- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again, and that the
+  app has not seen another invoice cover. If a hand-made invoice on somebody else's
+  Xero contact covers the member, the amount is not to be collected
+  ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
+- `JOINING_FEE_WITHOUT_ROW`: an older version charged this joining fee. The app makes
+  its record by itself within about six hours while Xero is on, or when the fee is next
+  used. A member an older version only recorded as exempt is not listed. One whose member was merged away in the meantime stays listed: the member kept
+  already owes it, so do not charge them a joining fee again.
+- `JOINING_FEE_INVOICE_UNNAMED`: a joining fee's record names no Xero invoice, while
+  its member has one linked. Either an older version made the fee's invoice and the app
+  cannot prove it, or a merge brought an older invoice. A payment on it is not counted
+  against the fee, and the app raises no other. Open the member's joining fee invoice in
+  Xero. If it is for this fee, ask a developer to record it on the fee.
+- `TWO_JOINING_FEES`: two members with a joining fee each were merged, so the one kept
+  has both. If only one was due, void the other's invoice in Xero; its debt stays in
+  the journal until a developer takes it out.
 
 Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
 
@@ -2942,7 +2973,11 @@ It prints:
 
 - per identity, how many bookings it applies to, agree, disagree, are
   classified, or are a coverage gap;
-- **coverage**: bookings with money and no lines (`NO_LINES`), paid bookings not
+- **coverage**: bookings with money and no lines (`NO_LINES`; not a cancelled
+  booking whose refunded total is only the credit note that cleared its unpaid
+  invoice, where that note's stored record proves it to the cent, #5950. One
+  cleared by a note from before #3535, or whose price was raised before the
+  cancel, cannot be proved and stays listed), paid bookings not
   confirmed on the ledger, edits, change fees or account-credit rows no line
   records, captured transactions and recorded card refunds with no live line
   of their own (`UNPOSTED_SETTLEMENT`), and money handed back before the
@@ -3325,11 +3360,21 @@ per booking that posts or cannot:
   or the payment took an earlier extra it no longer names: an officer compares
   the payment with Stripe, and the owner is asked on #4521 what to do with the
   figures printed. No acknowledgement releases it.
+  `ONE_CHARGE_NAMED_TWICE` (#4521) — the payment names one Stripe charge as both
+  its $200.00 first charge and its $5.00 extra, and one charge cannot be both:
+  compare the payment with Stripe. `CHARGE_ON_ANOTHER_PAYMENT` (#4521) — the
+  $120.00 charge is already recorded on another booking's payment: find which
+  booking it paid for.
   `LEGACY_REFUND_UNPROVEN` (#4521) — a card refund has no refund row,
   and Stripe's stored records do not prove it to the cent; both figures follow.
   Fetch the records with `pnpm run member-money:stripe-evidence --since <date>`,
   from before the refund, and re-run; if it is still listed, an officer looks at
-  the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
+  the payment in Stripe. A late payment an officer handed back by bank on a
+  deleted booking is not asked for here: no card refund was made. It is listed
+  `CENSUS_WOULD_NOT_PASS`, a `PRICE` disagreement for the amount handed back,
+  because no ledger line records that hand-back. Check it was paid, then
+  acknowledge that figure and, for the census, its `V3_LEGACY_HAND_BACK` class.
+  `LEGACY_REFUND_STARTS_WORK`
   (#4521) — Stripe's records prove the refund, but recording it would have the
   app raise something new: a Xero refund note paid from the Stripe account
   (tonight, on an officer's answer about a voided note, or once the booking has a
@@ -3457,7 +3502,8 @@ unclassified disagreement, any coverage gap (a booking the back-post listed
 `CANNOT POST` still has one), any integrity finding, every
 `KNOWN_DEFECT_HISTORY` booking until an officer corrects it or you write it off
 in the acknowledgement file on #3583 (owner decision 1), and every other class
-instance until you acknowledge it to the cent. `REFUND_APPEAL_PAID` (an appeal
+instance until you acknowledge it to the cent, a joiner whose old group refund
+was divided afresh (`GROUP_REFUND_DIVIDED_AFRESH`, #5631) included. `REFUND_APPEAL_PAID` (an appeal
 paid back exactly as recorded, #4075) is listed only. `GROUP_SETTLEMENT_OFF_LEDGER` is
 listed only; a group-settled child whose planned lines would not agree
 outright — refused by the back-post (correct the history), or posted with a
@@ -3465,6 +3511,104 @@ class to acknowledge (run the back-post, then acknowledge) — is never in it,
 but the gap `GROUP_SETTLEMENT_UNPOSTABLE`, which holds. The gate is open when `--fail-on-gap` exits 0 and the census prints
 `VERDICT: GATE_OPEN`. CI runs this same sequence on every pull request over a
 seeded history (`scripts/booking-ledger-seed-gate.sh`).
+
+### Try the member-money back-post on a restored copy (#4521)
+
+`pnpm run member-money:back-post` (`scripts/member-money-back-post.ts`) is a
+trial run. It works out what the member-money journal would hold of every old
+booking, prints it, and saves nothing. It posts each booking's whole history
+through the live posting code, checks it, and rolls it back. Where a group's
+organiser paid, the payment and every joiner it paid for are one item, all ready
+or all left out.
+
+Example: a booking made in March was paid $300.00 by card, then cut by $60.00,
+and $60.00 was refunded. The run prints charge $240.00, received $300.00,
+refunded to card $60.00, left owing $0.00. Another: an organiser paid $90.00 by
+card for two joiners at $45.00 each, and one was cancelled with $22.50 sent back.
+The run prints one group, each joiner with their own figures, both owing $0.00.
+If one joiner cannot be proved, all $90.00 is left out and the line names them.
+
+> **Run it on a restored copy, never on the live site.** It takes the club-wide
+> booking lock about once a booking, so on the live site members' payments,
+> edits and cancellations would wait behind it. One large group can hold the lock
+> for up to 30 seconds, and payments and cancellations may fail in that time.
+> Restore a backup to a throwaway database first, as the cut-over gate above does for its rehearsal.
+
+```bash
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group counting as one
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
+```
+
+`--booking` and `--limit` cannot be used together. There is no option that
+saves, no money moves, and nothing is sent to Stripe,
+Xero or anyone's email. Bookings are named by id, never by a person's name.
+
+**What each line means**
+
+| Line | Meaning |
+| --- | --- |
+| `READY` | Every check passes. Any note under it is worth a look, not a fault. A `group` line says how the organiser paid, with a line for each joiner under it. A joiner nobody has paid for yet is run as a booking of their own |
+| `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out or only part refunded, is right as it stands |
+| `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
+| `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
+
+A gap line gives two figures: what the records say, or the ledger holds, and what
+the trial found.
+
+**What a `LEFT OUT` reason asks of you.** The `booking-ledger:back-post` reasons
+above keep their meaning. Anything you answer or fetch is done on the **live
+site**; then take a new backup, restore it and run the trial on that. The rest:
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `DATE_UNKNOWN` | A $200.00 booking paid, then cancelled before the app kept events (14 June 2026), so nothing says when | Nothing on the live site. It stays on the list, because nothing is dated by guess. Give the list to the club's owner, who will be asked for the day in a later part (Sekreton ALP-1446) |
+| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`. Where the line says the nightly check has not finished, wait for it |
+| `LEGACY_REFUND_UNPROVEN` | The payment says $100.00 went back, and no stored Stripe record shows it | On the live site, fetch Stripe's records: `pnpm run member-money:stripe-evidence --since` |
+| `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
+| `GROUP_JOINER_LEFT_OUT` | $90.00 paid for two joiners, and one has a night with no price | Put that joiner right on the live site. The line gives their own reason and what it asks |
+| `GROUP_PAID_AGAIN` | $90.00 by card, all refunded, then $45.00 by card for a new joiner, and the $90.00 payment is not in the journal | Nothing on the live site. It stays on the list with both payments. Give the list to the club's owner |
+| `GROUP_REFUND_NOT_RECORDED` | $45.00 went back in one old combined refund, or two refunds of $15.00 to one joiner were for two different debts, and no record says which was which. Or a group paid by bank transfer was cancelled, and no hand-back record says whose share of the $45.00 was repaid | Nothing on the live site. It stays on the list. Give the list to the club's owner |
+| `GROUP_SHARES_DO_NOT_RECONCILE` | The organiser paid $135.00 and the joiners' places add to $90.00 | Correct the group |
+| `PAID_DURING_THE_RUN` | The organiser paid $45.00 for a new joiner after the run had tried the group | Run it again |
+| `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
+| `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
+| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking or group, or it did not finish in 30 seconds | Run it again. A large refunded group can need more than 30 seconds (below) |
+
+**Days.** Each amount takes the day its own record says. A card payment takes
+Stripe's stored record. With none stored, the payment that settled the booking
+takes the event that recorded it paid, a group's payment takes the day the app
+marked the group paid, and any other payment takes its row's own day. A note names every amount whose day is not proved. That includes each bank
+transfer Xero reported and each payment that came in with an imported booking,
+because the app kept when it was told, not when the money arrived. Fetch Stripe's records before the backup is taken
+(`pnpm run member-money:stripe-evidence --since`) to have fewer of those.
+
+**Bank or cash.** The app did not keep whether an old hand-back went by bank or
+in cash. It is shown as paid from the bank, as the old ledger records it, and a
+note gives the amount.
+
+**How long it takes.** In trials each booking held the lock for 0.2 to 0.3
+seconds, 0.9 at worst, with a 250 ms pause between bookings. Allow 45 to 50
+minutes for 5,000 bookings. A group takes longer, and longer still as the journal
+grows: one of 20 joiners, all refunded, took 7 seconds on a nearly empty journal,
+18 to 22 seconds on one holding about 5,000 bookings, and did not finish in 60
+seconds on one holding about 20,000 (measured on a small test computer, 1 January
+2027). Past 30 seconds it is listed as `TOOK_TOO_LONG`. Making that read faster is
+Sekreton ALP-1357. The last line gives the lock times. Apart from
+those, two runs over the same copy give the same list.
+
+**Exit status.** 0 means nothing needs a person. 2 means a booking or a
+group is left out, a booking that is no sale received and gave back
+different amounts, or an acknowledgement matches nothing any more. 1 means the
+run itself failed.
+
+**The summary.** It totals the ready bookings, and the ones already posted,
+apart: what members still owe, refunds the club still owes, and account credit
+still to come. A ready group's joiners are in those totals. What the left-out bookings took and gave back, in money and in
+account credit, is said on a line of its own, from their own records, and is in no other figure.
 
 ### Census the booking ledger identity (#3340)
 
@@ -3832,11 +3976,23 @@ never writes:
   lists what Stripe holds on the
   organiser's card and which of those refunds the app has recorded; the
   treasurer compares them with the group's rows.
-- **An old whole-group refund whose plan no longer matches its cancelled
-  bookings.** #5631 will divide it across those bookings automatically, in
-  proportion to each booking's current value (owner decision, 30 Nov 2026).
-  Until that ships nothing closes the row and nothing here writes it; keep
-  the report for that issue.
+- **An old whole-group refund that cannot be divided between its joiners.**
+  Where its saved split no longer matches its cancelled bookings, **Paid
+  another way** divides it automatically, in proportion to each booking's
+  current value (#5631; owner decision, 30 Nov 2026). The report reads Stripe
+  first, as the button does. Where Stripe already holds the refund, or the group
+  payment already reads as refunded, the button records the saved split and pays
+  nobody. It records nothing for a booking that is gone, not cancelled or
+  cancelled by its own member, and only the ledger line for one whose payment
+  already shows another refund, so the report lists that split to check first. Any
+  other live refund on that card is refused. Otherwise the report
+  prints the split it would record, or why there is none: no booking left that
+  is worth anything, a share above what a joiner's payment still holds, a refund
+  line already on a joiner's ledger, or a joiner who cancelled their own booking
+  and has money already back, owed or recorded as refunded on that
+  cancellation, which may be the same money. Take a report
+  that gives one of those to the club's owner; no procedure writes it. Where it
+  says the group's cancellation has not finished, wait for it, then close the row.
 - **A replaced payment's refund whose payment as a whole reads as holding
   less than both the row and its charge.** **Paid another way** says "reads as
   holding less than both this refund and its charge" and the row's note names
@@ -3900,6 +4056,16 @@ Rolling the application back past #4280 or #4488 restores the old subtraction:
 a late card refund failing after a close, or after a shortfall was paid back,
 could again take the total below that cash. The same holds for a failure the old
 version handles during a deploy. This audit still lists any such payment.
+
+**A live booking short by a refund only a Xero credit note records (ALP-1230,
+`INV-PAY-196`).** Before ALP-1230 an edit's refund marked paid was stored as the
+larger of itself and an older refund known only from its credit note, never the
+two together. Such a payment is listed with a shortfall another reason explains
+and no invoice correction. Its next recount or credit note sync puts it right, and
+a cancel or an edit on this version leaves that money alone even before that. Only
+an old server, during a deploy or after a rollback, would give the smaller refund
+again. To clear the list, replay the credit note's `CREDITNOTE` event (Xero,
+Inbound events, Replay), then run the audit again.
 
 **A payment short by its invoice corrections (ALP-1068).** Before ALP-1068, an
 edit's card request, a card payment or a later refund on a paid bank transfer
@@ -4455,9 +4621,24 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
      note's and give B back $400 where $350 is right. It never gives back more than
      came in this way, but the club loses the $50 it was entitled to keep.
    - **A has an open refund task for the price cut its note came from.** Complete or
-     dismiss it before cancelling B, or B gives back $400 as well as the $50.
-   - **A lost card dispute on A.** The app counts only what was taken off A's refund
-     by hand. If the bank took more, B can give back money that has already gone.
+     dismiss it before cancelling B, or B gives back $400 as well as the $50. If you
+     dismiss it because a lost card dispute already gave the cardholder the $50, B
+     still gives back $400, $800 in all: take it to the owner first.
+   - **A card dispute on A.** The app counts all the bank took once the dispute is
+     lost, and gives it back to A if Stripe later reports it won. The loss comes off
+     A's own $350 first and the note's $50 last, so it does not matter which booking
+     is cancelled first, bar the last case here. Four cases are left. While the
+     dispute is open nothing counts, so wait for its result before cancelling B: if B
+     was already cancelled, its $400 cannot be taken back, and a loss above $350 then pays out too much
+     ($770 if $370 was lost, $800 if all $400 was). If A had $50 paid back by hand
+     and all $400 is then lost, $800 goes out even with B at $350. If A is never
+     cancelled, a $20 loss still lets B have its full $400, so the $20 is between the
+     club and A's member. And if A paid $300 by card and $100 credit, had $50 paid
+     back by hand, lost all $300 and was cancelled at 50%, B gives back $350 until
+     A's refund by hand is closed, and $375 after: close it before cancelling B.
+   - **A is a joiner whose place a group organiser paid for by card, and the bank
+     took that payment back.** The app cannot tell whose share was lost, so none of
+     it counts on A, and B can give back money that has already gone.
    - **The club later refunded a share its policy had kept of A's price cut.** If
      another of A's notes also paid B, B can give back too little, by up to that
      share.

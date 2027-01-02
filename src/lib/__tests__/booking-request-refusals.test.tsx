@@ -18,6 +18,7 @@ import * as refusals from "@/components/admin/booking-requests/booking-request-r
 import { MEMBER_SEARCH_FORBIDDEN_REASON, MEMBER_SEARCH_UNAUTHORISED_REASON } from "@/hooks/member-search-refusal";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { CORRECTION_NOT_RELOADED_MESSAGE, REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 
 vi.mock("next/navigation", () => ({
@@ -169,7 +170,7 @@ describe("public request: member search", () => {
   it.each([
     ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, MEMBER_SEARCH_FORBIDDEN_REASON],
-    ["the 401 the search route sends", refused401, MEMBER_SEARCH_UNAUTHORISED_REASON],
+    ["the 401 a lapsed sign-in gets", refused401, MEMBER_SEARCH_UNAUTHORISED_REASON],
     ["a success that cannot be read", page200, "Failed to search members"],
     ["a dropped connection", dropped, "Failed to search members"],
   ])("words %s", async (_case, answer, expected) => {
@@ -386,7 +387,7 @@ describe("the writers the panels share", () => {
   it.each([
     "review", "quoteSend", "holdSlots", "releaseHold", "approve", "decline", "changeDecision", "exceptionDecision",
   ] as const)("%s keeps the route's busy 503", (write) => {
-    expect(refusals[write](busy(), { error: TRANSACTION_CONTENDED_MESSAGE }).message).toBe(TRANSACTION_CONTENDED_MESSAGE);
+    expect(refusals[write](busy(), { error: TRANSACTION_CONTENDED_MESSAGE }, CLUB_FORMAT_TEST).message).toBe(TRANSACTION_CONTENDED_MESSAGE);
   });
 
   it.each(["changeDecision", "exceptionDecision"] as const)("%s keeps the route's still-pending 500", (write) => {

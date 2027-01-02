@@ -120,7 +120,7 @@ async function recordProviderTarget(
  * closed. Cents an overpayment or prepayment covers (#5204) are in the ledger
  * rows but never in a note slice, so the slices answer for the rest. With a
  * provider target (only the inbound Xero path), the note's slices are brought to
- * that observed amount (`recordProviderTarget`, `INV-PAY-196`), preserving both
+ * that observed amount (`recordProviderTarget`, `INV-PAY-198`), preserving both
  * ledger history and allocation-link history.
  */
 export async function repairLegacyAppliedCreditNoteAllocationsForBooking(

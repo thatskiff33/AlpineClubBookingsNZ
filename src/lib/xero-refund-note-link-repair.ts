@@ -538,6 +538,27 @@ const RETRYABLE_CREATE_STATUSES = ["FAILED", "PARTIAL"];
  */
 const BLOCKING_REQUEUE_STATUSES = ["PENDING", "RUNNING"];
 
+/** The rows that could still drive `createXeroCreditNote`, whoever's note it is: the one spelling both readers below use. */
+const mayStillRaiseANoteWhere = () => [
+  { operationType: "CREATE", status: { in: EXECUTOR_LIFECYCLE_CREATE_STATUSES } },
+  { operationType: "CREATE", status: { in: RETRYABLE_CREATE_STATUSES }, ...MAY_RUN_AGAIN },
+  { operationType: XERO_REQUEUE_OPERATION_TYPE, status: { in: BLOCKING_REQUEUE_STATUSES } },
+];
+
+/**
+ * ALP-1230 (`INV-ADDPAY-021`): whether a booking change's own credit note could still be raised. Until it is, Xero
+ * shows less refunded than the app recorded, by design.
+ */
+export async function editNoteMayStillBeRaised(bookingId: string, db: Prisma.TransactionClient): Promise<boolean> {
+  const edits = await db.bookingModification.findMany({ where: { bookingId }, select: { id: true } });
+  if (edits.length === 0) return false;
+  const operation = await db.xeroSyncOperation.findFirst({
+    where: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", localModel: "BookingModification", localId: { in: edits.map((edit) => edit.id) }, OR: mayStillRaiseANoteWhere() },
+    select: { id: true },
+  });
+  return operation !== null;
+}
+
 /**
  * The id of any operation row that could still drive `createXeroCreditNote`
  * for this payment, or null. Scoped to OUTBOUND CREDIT_NOTE operations on
@@ -557,21 +578,7 @@ export async function findBlockingRefundCreditNoteOperationId(
     where: {
       ...paymentCreditNoteOperationWhere(paymentId),
       ...(ignored.length > 0 ? { AND: [{ OR: [{ xeroObjectId: null }, { xeroObjectId: { notIn: [...ignored] } }] }] } : {}),
-      OR: [
-        {
-          operationType: "CREATE",
-          status: { in: EXECUTOR_LIFECYCLE_CREATE_STATUSES },
-        },
-        {
-          operationType: "CREATE",
-          status: { in: RETRYABLE_CREATE_STATUSES },
-          ...MAY_RUN_AGAIN,
-        },
-        {
-          operationType: XERO_REQUEUE_OPERATION_TYPE,
-          status: { in: BLOCKING_REQUEUE_STATUSES },
-        },
-      ],
+      OR: mayStillRaiseANoteWhere(),
     },
     select: { id: true },
   });

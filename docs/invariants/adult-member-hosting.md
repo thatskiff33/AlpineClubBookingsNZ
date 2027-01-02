@@ -1249,10 +1249,10 @@ compliant indefinitely.
 - **Who counts, and which nights.** A child is CHILD, YOUTH or INFANT whatever
   their consent. An adult is any ADULT guest who has agreed to come (D-12, #3770),
   member or not. Nights are read as `INV-HOST-005` reads them, never the departure
-  day.
+  day. Whose age counts: `INV-HOST-062`.
 - **The party is the booking and the other half of a split one**, by bed
   placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
-  a Group Trip joiner, even once merged into the organiser's account. An adult on any other booking does not count for
+  a Group Trip joiner (`INV-HOST-060`), even once merged into the organiser's account. An adult on any other booking does not count for
   children yet, whatever the lodge's host scopes say.
 - **A change to one half is judged on both.** The other half's review opens, or
   clears, in the same transaction, on its review columns only: its status, beds and
@@ -1312,7 +1312,7 @@ compliant indefinitely.
   ran. An approval covers what was listed. The queue sends a key of those nights; an
   approval with another key is a 409 that changes nothing. When the hosting review is open
   too, the same approval decides it, in the same transaction, and needs a written
-  reason.
+  reason, as a group join's always does (`INV-HOST-060`).
 
   Pins: `children-need-an-adult.realdb.test.ts`,
   `adult-member-hosting-call-sites.test.ts`.
@@ -1329,9 +1329,9 @@ compliant indefinitely.
   a draft when the lodge is full (`INV-MOD-013`); a hold stays PENDING. Sending never
   confirms: with every night covered it is 409 `ADULT_SUPERVISION_NIGHTS_COVERED`.
 - **A hold whose last non-member has gone** is paid by its owner now (`isHoldPaidNow`).
+  Owing nothing, it is judged and booked (`INV-MOD-065`).
 - **The hold job** opens the review and leaves the booking PENDING, its hold unchanged.
-  A gap never cancels it, but an ordinary hold keeps no beds meanwhile, so the lodge can
-  fill. The run that ends an unpaid stay after its check-in day does not ask.
+  A gap never cancels it, but an ordinary hold keeps no beds meanwhile. The run that ends an unpaid stay after its check-in day does not ask.
 - **Officers get one email**, owed until sent, and dropped once the booking is paid or
   cancelled. The member gets none for a stopped hold; their booking page says it.
 - **An officer's confirm** asks for the reason, given for the nights shown
@@ -1339,8 +1339,8 @@ compliant indefinitely.
   A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`; nothing is written.
 - **What an officer approved is never asked again** (`INV-HOST-056`). A booking already
   awaiting payment, or paid, is not judged here.
-- **Not covered yet** (ALP-1415): a hold paid by a guest payment link before it is due,
-  and one an officer records as paid.
+- **Not covered yet** (ALP-1415): a hold paid by a split guest payment link
+  before it is due, or recorded as paid.
 
   One helper: `judgeAtConfirm` (`src/lib/adult-supervision-confirm.ts`). Pin:
   `children-need-an-adult-confirm.realdb.test.ts`.
@@ -1361,3 +1361,76 @@ compliant indefinitely.
 
   One home: `settleReviewsAfterAgreement` (`src/lib/adult-supervision-consent.ts`).
   Pin: `children-need-an-adult-confirm.realdb.test.ts`.
+
+### INV-HOST-060
+
+- **Only the joiner's party counts for children**, not yet other adults on the same
+  group trip even where enabled (ALP-1386). A gap alone does not refuse the family: the join waits in
+  AWAITING_REVIEW with its beds, unpaid, and officers get one email.
+- **A signed-in member** is asked after every other refusal but a full lodge, so the
+  question reveals nobody: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with names and nights. Their
+  reason sends the join. With every night covered by then it is 409
+  `ADULT_SUPERVISION_NIGHTS_COVERED` and nothing is booked.
+- **Someone with no login** sees only dates at sign-up and on a live, unused
+  confirmation link. Sign-up asks before the member lookup,
+  so a known and an unknown address get the same answer. The same dates sent back go on.
+- **The confirm judges the saved rows**, after the join row is written, so the
+  organiser's booking is never read as the other half. A gap makes no payment row or link;
+  the approval email carries the link. The used link says waiting, payable, paid or ended.
+- **An officer's own written reason approves it** while the card lists nights
+  (`reasonRequired`). The joiner's reason, or the automatic one, never stands in.
+- **A joiner on hold from before this rule** is judged when their link asks for a card payment,
+  after the arms for a payment taken or going through. A gap opens the review and
+  refuses the payment. A payment already made is recorded, never refunded for it.
+- **A waiting joiner is on no organiser bill**, and once the organiser has paid they pay
+  for themselves (`INV-PAY-109`). If the organiser cancels first, their group cancellation
+  releases the waiting place, ends the review (`INV-MOD-057`) and emails the joiner.
+
+  Homes: `src/lib/group-join-supervision.ts`, `joinGroupBookingAsMember`. Pin:
+  `children-need-an-adult-joins.realdb.test.ts`.
+
+### INV-HOST-061
+
+- **The public form shows the dates, and never stops the request.** The quote route
+  answers a child's nights with no adult, with prices shown or hidden: dates only, never a
+  name. Any change to the party clears them. A stay longer than `BOOKING_HORIZON_DAYS` is
+  refused a quote before its nights are listed, because anybody can ask.
+- **Approving a public request asks the officer for a reason** when a child has a night
+  with no adult on the party: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the names and
+  nights. It is judged once the booking's guests are written, held beds or not, and before
+  any payment or link, so a question rolls everything back. The reason comes back with the
+  nights it was given for (`INV-HOST-057`), in any order; for others it is asked again. It is recorded as the
+  officer's approval, with an audit entry, in the approval's transaction. With no gap, a
+  reason sent is ignored.
+- **Approving a school request asks nothing** and always goes through (`INV-HOST-020`).
+  Submitting, correcting and naming adults all keep a teacher on the party, so a gap means
+  the teacher was linked to a child or youth member (`INV-HOST-062`), or the request was
+  damaged or edited by hand. Its review then opens by itself with an automatic reason and blocks
+  check-in, and the approving officer is told the nights.
+- **A member's whole-lodge request** has only adult placeholders, so it is not judged here.
+- **The choice at the moment of approval decides.** A request already turned into a
+  booking is never judged by approving it again.
+- **Only this party's adults count**, not yet those on other bookings (ALP-1386).
+
+  Home: `src/lib/booking-request-supervision.ts`. Pin:
+  `children-need-an-adult-requests.realdb.test.ts`.
+
+### INV-HOST-062
+
+- **For the children's rule, a guest linked to a member is judged by the member's recorded
+  age**, not the one on the guest row, at every door. The two differ when an officer links
+  a guest, or the member's age changes later.
+- **The row's age and its price are never changed for it.** A request's price is agreed.
+- **A change of the member's age opens nothing by itself.** The booking is judged by the
+  new age the next time a door judges it, such as an edit, the hold job or an officer's confirm.
+- A member marked NOT_APPLICABLE has no age recorded, so the row's is used and a child is
+  never missed.
+- **A party not saved yet states the member's age beside the row's.** `BookingGuestInput`
+  requires `member`. A waitlist offer accepted at another lodge passes on the saved row's, and
+  an edit that links a guest judges the newly linked member, in the preview and the save.
+  Only a guest linked to nobody has `member: null`.
+
+  One home: `supervisionAgeTier` (`src/lib/adult-supervision.ts`). A read that does not
+  load `member` does not type-check as a `SupervisionGuest`. Pins:
+  `children-need-an-adult-requests.realdb.test.ts`, `children-need-an-adult.realdb.test.ts`,
+  `waitlist-cross-lodge-consent.realdb.test.ts`, `adult-supervision.test.ts`.

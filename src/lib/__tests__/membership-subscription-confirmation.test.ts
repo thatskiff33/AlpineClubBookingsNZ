@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   exceptionUpsert: vi.fn(),
   operationCount: vi.fn(),
   operationCreate: vi.fn(),
+  operationUpdateMany: vi.fn(),
   transaction: vi.fn(),
   mapping: vi.fn(),
   fee: vi.fn(),
@@ -52,7 +53,7 @@ vi.mock("@/lib/prisma", () => {
     member: { findMany: mocks.memberFindMany },
     membershipType: { findMany: mocks.typeFindMany },
     memberSubscription: { createMany: mocks.subscriptionCreateMany, findUniqueOrThrow: mocks.subscriptionFind, findMany: mocks.subscriptionFindMany, updateMany: mocks.subscriptionUpdateMany },
-    xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate },
+    xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate, updateMany: mocks.operationUpdateMany },
   };
   mocks.client = client;
   return { prisma: client };
@@ -67,6 +68,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
 
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { postSubscriptionCharge, TEST_JOURNAL } from "./support/subscription-doors-double";
 import {
   buildSubscriptionBillingPreview,
@@ -128,6 +130,61 @@ describe("membership subscription confirmation", () => {
     mocks.categoryFee.mockResolvedValue(null);
   });
 
+  describe("another Xero invoice the app did not count (ALP-1462, INV-MONEY-064)", () => {
+    const INVOICE = { id: "third", number: "INV-0003", totalCents: 11_500, partCredited: false, paid: true };
+    const memberWith = (uncountedXeroInvoices: unknown) => mocks.memberFindMany.mockResolvedValue([{
+      id: "member-1", firstName: "Sam", lastName: "Example", email: "sam@example.test", role: "USER", xeroContactId: "contact-1",
+      subscriptions: [{ createdAt: new Date("2026-04-02T00:00:00Z"), status: "NOT_INVOICED", uncountedXeroInvoices }],
+      seasonalMembershipAssignments: [{ membershipType: { id: "type-1", key: "FULL", name: "Full", subscriptionBehavior: "REQUIRED" } }], familyGroupMemberships: [],
+    }]);
+    const preview = (xeroInvoicingOff = false) => buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z"), memberIds: ["member-1"], yearEndMonth: 3, xeroInvoicingOff });
+    const confirmed = (made: Awaited<ReturnType<typeof preview>>, source: "ANNUAL_BATCH" | "NEW_MEMBER_APPROVAL") =>
+      confirmSubscriptionBillingPreview({ preview: made, expectedConfirmationToken: made.confirmationToken, source, confirmedByMemberId: "officer-1" });
+    const audited = () => JSON.parse(mocks.audit.mock.calls.at(-1)![0].details);
+
+    it("is pointed out beside the ordinary entry, and an officer's confirm bills it and records what was seen", async () => {
+      memberWith([INVOICE]);
+      const made = await preview();
+      expect(made.entries.map((entry) => entry.chargedAmountCents)).toEqual([12_000]);
+      expect(made.exceptions).toEqual([expect.objectContaining({ code: "UNCOUNTED_XERO_INVOICE", memberId: "member-1", message: expect.stringContaining("INV-0003 for $115.00, paid") })]);
+      expect(await confirmed(made, "ANNUAL_BATCH")).toEqual({ chargeIds: ["charge-1"], exceptionCount: 0 });
+      expect(mocks.exceptionUpsert).not.toHaveBeenCalled();
+      expect(audited()).toMatchObject({ exceptionCount: 0, acknowledgedWarnings: [{ code: "UNCOUNTED_XERO_INVOICE", context: { memberId: "member-1", uncountedInvoices: [INVOICE] } }] });
+    });
+
+    it("an approval neither withholds nor stores it, for a family's charge either", async () => {
+      memberWith([INVOICE]);
+      const [member] = await mocks.memberFindMany();
+      mocks.memberFindMany.mockResolvedValue([{ ...member, billingFamilyGroupId: "family-1", familyGroupMemberships: [{ familyGroupId: "family-1", familyGroup: { billingMembership: {
+        familyGroupId: "family-1", member: { id: "member-1", firstName: "Sam", lastName: "Example", email: "sam@example.test", active: true, archivedAt: null } } } }] }]);
+      mocks.fee.mockResolvedValue({ id: "fee-1", amountCents: 12_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" });
+      const made = await preview();
+      expect([made.entries.map((entry) => entry.familyGroupId), made.exceptions.map((item) => item.code)]).toEqual([["family-1"], ["UNCOUNTED_XERO_INVOICE"]]);
+      expect(await confirmed(made, "NEW_MEMBER_APPROVAL")).toEqual({ chargeIds: ["charge-1"], exceptionCount: 0 });
+      expect(mocks.exceptionUpsert).not.toHaveBeenCalled();
+      expect(audited()).toMatchObject({ exceptionCount: 0, acknowledgedWarnings: [] });
+    });
+
+    it("one that appears after the preview asks for a refresh, and bills nobody", async () => {
+      memberWith([]);
+      const made = await preview();
+      expect(made.exceptions).toEqual([]);
+      memberWith([INVOICE]);
+      await expect(confirmed(made, "ANNUAL_BATCH")).rejects.toThrow("refresh and confirm the current preview");
+      expect(mocks.chargeUpsert).not.toHaveBeenCalled();
+    });
+
+    it("counts a member nobody has checked, which a check can clear without asking for a refresh, and none while Xero is off", async () => {
+      memberWith(null);
+      const made = await preview();
+      expect([made.uncheckedForOtherInvoices, made.exceptions]).toEqual([1, []]);
+      expect((await preview(true)).uncheckedForOtherInvoices).toBe(0);
+      memberWith([]);
+      expect((await preview()).uncheckedForOtherInvoices).toBe(0);
+      expect((await confirmed(made, "ANNUAL_BATCH")).chargeIds).toEqual(["charge-1"]);
+    });
+  });
+
   describe("the money journal and billing in the app only (#4519)", () => {
     const decisionDate = new Date("2026-07-13T00:00:00.000Z");
     const row = { id: "charge-1", billingBasis: "PER_MEMBER", chargedAmountCents: 12_000, recipientMemberId: "member-1", createdAt: new Date("2026-07-13T02:00:00Z"),
@@ -158,6 +215,14 @@ describe("membership subscription confirmation", () => {
       await confirmOf(await previewIn(false));
       expect(globalLockTaken()).toBe(0);
       expect(vi.mocked(postSubscriptionCharge).mock.calls[0]?.[2]).toMatchObject({ voidedChargeIds: ["charge-voided"] });
+      // ALP-1396: an officer asked to bill the rest of that family has nothing left to do.
+      expect(mocks.operationUpdateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        where: expect.objectContaining({ correlationKey: { in: ["voided-family-bill-part-covered:charge-voided"] }, manuallyResolvedAt: null }) }));
+    });
+
+    it("billing a season with nothing voided closes no task", async () => {
+      await confirmOf(await previewIn(false));
+      expect(mocks.operationUpdateMany).not.toHaveBeenCalled();
     });
 
     it("with Xero off, confirms the charge for the app only: still posted, and nothing queued for Xero", async () => {
@@ -704,6 +769,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        format: CLUB_FORMAT_TEST,
         xeroInvoicingOff: false,
       });
       expect(result).toEqual({ resolvedCount: 4 });
@@ -735,6 +801,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        format: CLUB_FORMAT_TEST,
         xeroInvoicingOff: false,
       });
       const where = (mocks.exceptionUpdateMany.mock.calls[0][0] as { where: { fingerprint?: { notIn: string[] } } }).where;
@@ -750,6 +817,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        format: CLUB_FORMAT_TEST,
         xeroInvoicingOff: false,
       });
       const options = mocks.transaction.mock.calls[0]![1] as { timeout?: number } | undefined;
@@ -763,6 +831,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        format: CLUB_FORMAT_TEST,
         xeroInvoicingOff: false,
       });
       const execRaw = (mocks.client as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw;

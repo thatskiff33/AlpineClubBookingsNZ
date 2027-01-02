@@ -10,7 +10,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import type { ListedRefund } from "@/lib/card-refund-answer-plan";
-import { restNotUndoable } from "@/lib/card-refund-answer-undo";
+import { keepsItsMark, restNotUndoable } from "@/lib/card-refund-answer-undo";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { planPaidBy } from "@/lib/card-refund-part-repaid";
@@ -53,5 +53,21 @@ describe("undoing an answer that paid part of a card refund", () => {
     expect(why({ status: "SUCCEEDED", allocationPlan: paidRest("re_z") }, [], ["re_x", "re_z"])).toBeNull();
     expect(why({ status: "SUCCEEDED", allocationPlan: paidRest("re_app"), lastError: null })).toBe("$30.00 has already gone back to the card, so this answer cannot be undone.");
     expect(why({ status: "SUCCEEDED", lastError: NOTHING_LEFT_OWED_MARKER })).toMatch(/An officer has closed the rest/);
+  });
+
+  // ALP-1347: a bank payment of $30.00 closed $30.00 and $50.00, and the refund an answer names elsewhere paid the $50.00 whole.
+  it("MUTATION: a card refund an officer closed since keeps the mark, on a piece or on a whole part, but not a match the app made of it by itself", () => {
+    const slices = (...parts: object[]) => parts.map((each) => ({ paymentTransactionId: "txn-1", ...each })) as unknown as Prisma.JsonArray;
+    const whole = slices({ amountCents: 3_000 }, { amountCents: 5_000, madeRefundId: "re_x" });
+    const closed = { status: "SUCCEEDED", lastError: "Closed by the treasurer: paid another way (#3372)", allocationPlan: whole } as const;
+    const keeps = (over: Partial<PaymentRecoveryOperation>, source = "officer", paymentRecoveryOperationId: string | null = "U") =>
+      keepsItsMark(row({ ...closed, ...over }), { stripeRefundId: "re_x", source, paymentRecoveryOperationId }, { madeByHand: new Set(["re_x"]), format });
+    expect([keeps({}), keeps({}, "officer", "A"), keeps({}, "automatic", "U")]).toEqual([true, true, true]);
+    expect(keeps({}, "automatic", "A")).toBe(false);
+    expect(keeps({ allocationPlan: cut as unknown as Prisma.JsonArray })).toBe(true);
+    // Still open, closed by the app, or with nothing left that the bank can have paid.
+    expect([keeps({ status: "FAILED" }), keeps({ lastError: null })]).toEqual([false, false]);
+    for (const other of [{ madeRefundId: "re_z" }, { owedAgain: true }]) expect(keeps({ allocationPlan: slices({ amountCents: 3_000, ...other }, { amountCents: 5_000, madeRefundId: "re_x" }) })).toBe(false);
+    expect(keeps({ allocationPlan: slices({ amountCents: 3_000 }, { amountCents: 5_000, madeRefundId: "re_z" }) })).toBe(false);
   });
 });

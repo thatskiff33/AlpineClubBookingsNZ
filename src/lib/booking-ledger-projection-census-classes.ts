@@ -19,8 +19,8 @@ import type { LedgerLineKind, ManualRefundTaskStatus } from "@prisma/client";
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
-import { inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
-import { captureKey, creditKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
+import { approvedAppealsPaidCents, groupRefundDividedAfreshCents, inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
+import { captureKey, creditKey, groupSettlementShareKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { reviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { settlementChainWalker } from "@/lib/booking-ledger-settlement-posting";
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
@@ -33,10 +33,11 @@ import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCredit
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
-import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { isAppealHandBackTask, isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
+import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
-import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey } from "@/lib/payment-recovery-keys";
+import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
 import {
   LEGACY_BACKFILL_REASONS,
   isCapturedTransactionStatus,
@@ -98,6 +99,7 @@ export const BOOKING_LEDGER_CENSUS_CLASSES = [
   "AMBIGUOUS_REVIEW_GIVE_BACK",
   "KNOWN_DEFECT_HISTORY",
   "GROUP_SETTLEMENT_OFF_LEDGER",
+  "GROUP_REFUND_DIVIDED_AFRESH",
 ] as const;
 export type BookingLedgerCensusClass = (typeof BOOKING_LEDGER_CENSUS_CLASSES)[number];
 
@@ -255,12 +257,13 @@ function capturedTransactions(row: BookingLedgerCensusRow) {
 /**
  * Settlement sources with no live line of their own (`UNPOSTED_SETTLEMENT`):
  * a captured transaction with no live `capture:<id>` chain, a recorded refund
- * with no live `refund:<id>` chain — the same sources, holding on the same
- * rule, the settlement sync posts from (`planSettlementLines`).
+ * with no live `refund:<id>` chain — the same sources, on the same rule, the settlement sync
+ * posts from (`planSettlementLines`). A group joiner's share row is posted by the settlement's share line.
  */
 export function unpostedSettlements(row: BookingLedgerCensusRow): { capturedCents: number; refundedCents: number; count: number } {
   const walk = settlementChainWalker(row.lines);
-  const captures = capturedTransactions(row).filter((txn) => walk(captureKey(txn.id)).live === null);
+  const shareKey = row.groupSettlement ? groupSettlementShareKey(row.groupSettlement.id, row.booking.id) : null;
+  const captures = capturedTransactions(row).filter((txn) => walk(txn.reason === ORGANISER_SHARE_RECEIPT_REASON && shareKey ? shareKey : captureKey(txn.id)).live === null);
   const refunds = row.refunds.filter(
     (refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0 && walk(refundKey(refund.id)).live === null,
   );
@@ -402,16 +405,16 @@ export function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: Bookin
  * A refund the legacy backfill seeded onto a transaction with no refund row.
  * Each cent of the column is explained once: a credit allocation or hand-back
  * raises the same per-transaction totals, and its own row explains it first
- * (`REFUND_MIRROR_CREDIT_ALLOCATION`, `REFUND_MIRROR_HAND_BACK`, an unposted
- * allocating row), so the seed is only what no row explains, and never more
- * than the legacy transactions hold.
+ * (`REFUND_MIRROR_CREDIT_ALLOCATION`, `REFUND_MIRROR_HAND_BACK`,
+ * `V3_LEGACY_HAND_BACK`, an unposted allocating row), so the seed is only what
+ * no row explains, and never more than the legacy transactions hold.
  */
 export function legacySeedCents(row: BookingLedgerCensusRow): number {
   const isLegacy = (txn: BookingLedgerCensusRow["transactions"][number]) => LEGACY_BACKFILL_REASONS.includes(txn.reason ?? "");
   const onLegacy = row.transactions.filter(isLegacy).reduce((sum, txn) => sum + unrecordedRefundedCents(row, txn), 0);
   if (onLegacy <= 0) return onLegacy;
   const unrecorded = row.transactions.reduce((sum, txn) => sum + unrecordedRefundedCents(row, txn), 0);
-  const explainedByRows = creditAllocationCents(row) + unpostedAllocationCents(row) + handBackCents(row);
+  const explainedByRows = creditAllocationCents(row) + unpostedAllocationCents(row) + handBackCents(row) + v3Cents(row);
   return Math.min(onLegacy, Math.max(0, unrecorded - explainedByRows));
 }
 
@@ -579,9 +582,9 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     nonCardPayment
       ? row.tasks
           // #4042: a group organiser's hand-back repays the joiners' refunds, not this booking's.
-          // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it, so
+          // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it (a refund the app held is: ALP-1230), so
           // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`.
-          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isRefundRequestHandBackTask(task) && counted(task))
+          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isAppealHandBackTask(task) && counted(task))
           // ALP-1136: less a receipt set to 0 because its money never arrived, which leaves nothing to explain.
           .reduce((sum, task) => sum + Math.max(0, (task.amountCents ?? 0) - (task.neverArrivedReceiptCents ?? 0)), 0)
       : 0;
@@ -599,10 +602,10 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
     )
     // #4117: less the slices its plan marks made - those are on the ledger already.
     .reduce((sum, operation) => sum + cardRefundOperationUnmadeCents(operation), 0);
-  // V5: the card refund plan - a member cancel's row, or a capacity race's per intent (#4147) - paid less than the
+  // V5: the card refund plan - a member cancel's row, a group joiner's (#4521), or a capacity race's per intent (#4147) - paid less than the
   // refund due: the snapshot's, or all a capacity race did not retain that the ledger captured (its settled is the plan's, #4125).
   const plannedCents = row.recoveryOperations
-    .filter((operation) => isBookingCancelCardRefundRecoveryKey(row.booking.id, operation.idempotencyKey))
+    .filter(({ idempotencyKey }) => isBookingCancelCardRefundRecoveryKey(row.booking.id, idempotencyKey) || organiserChildRefundOwedBy(idempotencyKey)?.door === "cancellation")
     .reduce((sum, operation) => sum + operation.amountCents, 0);
   const card = row.cancellation?.refundMethod === "card" ? row.cancellation : null;
   const race = card?.capacityRace;
@@ -614,16 +617,16 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   const v5 = Math.max(0, policyRefundCents - plannedCents - shortfallPaidCents);
   // #4120: an approved refund appeal gives back more than the cancel kept, and no charge line says so: what each
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
-  const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  return dismissedCents.map((dismissed) => [
-    { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") },
+  return [...new Set([0, groupRefundDividedAfreshCents(row)])].flatMap((divided) => dismissedCents.map((dismissed) => [
+    { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") + (row.heldRefundCents ?? 0) },
     { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
     { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
     { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },
-    { name: "REFUND_APPEAL_PAID", cents: -appealPaidCents },
+    { name: "REFUND_APPEAL_PAID", cents: -approvedAppealsPaidCents(row) },
+    { name: "GROUP_REFUND_DIVIDED_AFRESH", cents: divided },
     { name: "UNPOSTED_CREDIT", cents: unpostedCredits(row).reduce((sum, credit) => sum + credit.amountCents, 0) },
     ...knownDefectHistory(row),
-  ]);
+  ] satisfies ResidualComponent[]));
 }
 
 /**
@@ -674,25 +677,4 @@ function knownDefectHistory(row: BookingLedgerCensusRow): ResidualComponent[] {
     found.push({ name: "KNOWN_DEFECT_HISTORY", cents: applied, detail: "#3792" });
   }
   return found;
-}
-
-/**
- * The SHAPE of `GROUP_SETTLEMENT_OFF_LEDGER`: money that moved ONLY through the
- * organiser's settlement (owner decision 2 on #3583; its poster is #3854). Any
- * money of the child's own — a transaction, a refund, a credit row, or a
- * credit, refund or change-fee column — is money a poster here should have
- * recorded, so the child is coverage instead. The shape is necessary, not
- * sufficient: the census names the class only where the group child planner's
- * lines would agree (`booking-ledger-projection-census.ts`, #3854 F1).
- */
-export function isGroupSettlementOffLedger(row: BookingLedgerCensusRow): boolean {
-  const payment = row.payment;
-  return (
-    row.booking.organiserSettled &&
-    row.lines.length === 0 &&
-    row.transactions.length === 0 &&
-    row.refunds.length === 0 &&
-    row.credits.length === 0 &&
-    (payment === null || (payment.creditAppliedCents === 0 && payment.refundedAmountCents === 0 && payment.changeFeeCents === 0))
-  );
 }

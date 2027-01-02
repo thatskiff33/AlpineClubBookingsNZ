@@ -269,7 +269,7 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     );
   });
 
-  // `INV-PAY-196`: the app made one note for the booking, and its one record hangs on the Payment.
+  // `INV-PAY-198`: the app made one note for the booking, and its one record hangs on the Payment.
   describe("a note the app made from two of the member's credits", () => {
     const lots = [{ id: "lot-1", memberId: "member-1", xeroCreditNoteId: null }, { id: "lot-2", memberId: "member-1", xeroCreditNoteId: null }];
     const two = (first: number, second: number) => [

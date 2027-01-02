@@ -75,7 +75,9 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
+import { bookingInvoiceRetryClaim, settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
+import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, closingOnRepairPayment, confirmRepairPayment, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -108,7 +110,6 @@ export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
 // allocations were all already linked) - or, below, a credit note allocation.
 export const REPAIR_RESET_NOT_CLOSED_MESSAGE = "This operation was reset while the repair ran, so it was not closed. Retry it once to close it.";
 export const MODIFICATION_NOTE_REPAIR_CLAIM_LOST_MESSAGE = "The credit note allocation was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
-import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { NOTE_ALLOCATION_ROLE, readBookingClearingNoteRetryInput, recordedClearingTargets, RedactedClearingPlanError, unallocatedClearingTargets, type ClearingAllocationTarget } from "@/lib/xero-clearing-allocations";
 import {
   recordedRefundNoteOutcome,
@@ -348,19 +349,22 @@ async function runWithClaimedOriginal<T>(
   // #4256: a PARTIAL repair claims only PARTIAL and stamps its marker code; a
   // throw, or a stale reset of a dead run, gives the row back PARTIAL with its
   // payload, so it stays repairable. ALP-1300: `mayBeInXero` keeps its unanswered code through the give-back. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
-  options?: { from: "PARTIAL"; mayBeInXero: boolean; marker?: never } | { from: "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
+  options?: { from: "PARTIAL"; mayBeInXero: boolean; storedMessage?: string | null; marker?: never } | { from: "FAILED"; marker?: never; bookingRetry?: ReturnType<typeof bookingInvoiceRetryClaim> } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
 ): Promise<T> {
   const claimedAt = new Date();
+  const bookingRetry = options?.from === "FAILED" ? options.bookingRetry : undefined;
   const claimed = await prisma.xeroSyncOperation.updateMany({
     // #3635: a resolve landing after the read makes this claim lose; #4256: so
     // does a mark non-replayable.
     where: {
       id: operationId,
+      ...(bookingRetry && { updatedAt: bookingRetry.updatedAt }),
       status: options?.from ?? (options?.marker ? "FAILED" : { in: ["FAILED", "PARTIAL"] }),
       ...MAY_RUN_AGAIN,
     },
     data: {
       startedAt: claimedAt,
+      ...(bookingRetry?.requestPayload && { requestPayload: bookingRetry.requestPayload }),
       ...(options && options.from !== "FAILED" ? { lastErrorCode: options.from ? XERO_PARTIAL_REPAIR_RUNNING_CODE : options.marker } : {}),
       status: "RUNNING",
     },
@@ -379,7 +383,7 @@ async function runWithClaimedOriginal<T>(
         // Not `abandonedClaimErrors`: the original is back to PARTIAL, not FAILED.
         await prisma.xeroSyncOperation.updateMany({
           where: { id: operationId, ...ownRunningClaim({ id: operationId, startedAt: claimedAt }) },
-          data: { status: "PARTIAL", ...repairFailureFields(error, options.mayBeInXero), completedAt: new Date() },
+          data: { status: "PARTIAL", ...repairFailureFields(error, options.mayBeInXero, options.storedMessage), completedAt: new Date() },
         });
       } else {
         const abandoned = await failXeroSyncOperation({ id: operationId, startedAt: claimedAt }, error, undefined, {
@@ -1365,8 +1369,8 @@ export async function retryXeroSyncOperation(
   if (!retryMeta.supported) {
     throw unsupportedRetryError(operation, retryMeta.reason);
   }
-  if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
-
+  const settledRefusal = await settledNoteRetryRefusal(operation); // Asked again as it runs.
+  if (settledRefusal) throw new XeroOperationRetryError(settledRefusal, 409);
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);
   if (organiserExtra) {
     await requeueOutboxRowForRetry(operation, { ...organiserExtra }, ["FAILED", "PARTIAL"], "organiser invoice adjustment");
@@ -1516,11 +1520,11 @@ export async function retryXeroSyncOperation(
               REPAIR_RESET_NOT_CLOSED_MESSAGE,
             );
           }
-          const recorded = await findRepairPayment(operation, repair, mayBeInXero);
+          const recorded = await findRepairPayment(operation, repair);
           if (recorded) {
             const result = await close(
               { payment: { paymentID: recorded.paymentId, amount: recorded.amountCents / 100 } },
-              "The payment was already recorded in Xero; closed the operation without paying again.",
+              await closingOnRepairPayment(operation.localId!, repair.invoiceId, recorded, createdByMemberId),
               "The payment is already recorded in Xero; retry once to close this operation.",
               recorded.extraLinks,
             );
@@ -1532,8 +1536,7 @@ export async function retryXeroSyncOperation(
           const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued ?? undefined);
           if (gapSkip) return close(gapSkip.paymentOutcome, gapSkip.message); // #4494: overlaps the credit-release sweep's share.
           const paymentId = await xero.createXeroPaymentForInvoice({
-            localModel: operation.localModel!,
-            localId: operation.localId!,
+            localModel: operation.localModel!, localId: operation.localId!,
             invoiceId: repair.invoiceId,
             amountCents: repair.amountCents,
             idempotencyKey: repair.idempotencyKey,
@@ -1541,6 +1544,7 @@ export async function retryXeroSyncOperation(
             role: repair.linkRole,
             createdByMemberId,
             metadata: invoicePaymentLinkMetadata({ invoiceId: repair.invoiceId, amountCents: repair.amountCents }),
+            confirmAnswered: confirmRepairPayment(operation.localModel, repair),
           });
           const result = await close(
             { payment: { paymentID: paymentId, amount: repair.amountCents / 100 } },
@@ -1551,7 +1555,7 @@ export async function retryXeroSyncOperation(
           await recordRepairCaptureReceipt(receiptRow, repair, paymentId);
           return result;
         },
-        { from: "PARTIAL", mayBeInXero },
+        { from: "PARTIAL", mayBeInXero, storedMessage: operation.lastErrorMessage },
       );
     }
 
@@ -1673,21 +1677,14 @@ export async function retryXeroSyncOperation(
   if (operation.entityType === "INVOICE" && operation.operationType === "CREATE") {
     if (operation.localModel === "Payment") {
       const bookingId = await getPaymentBookingId(operation.localId!);
-      // #2262 H3 — CLAIM FIRST. Without this the retry minted inline while the
-      // row sat FAILED throughout, invisible to the manual mark-paid
-      // settle-time fence (whose in-flight set is PENDING/RUNNING/
-      // WAITING_PAYMENT): a settle could commit mid-retry and the retry's
-      // create then fired with shouldEmailInvoice flipped TRUE by the settle's
-      // source change — Xero emailing an invoice for cash already collected.
-      // The status-fenced claim makes the retry visible to that fence for its
-      // whole execution, serialises concurrent retries (count !== 1 -> 409),
-      // and passing the claim through makes completion/abandon reporting
-      // land on THIS row (accurate outbox/ops-panel state instead of a
-      // permanently-FAILED row behind a false success message). #3462: the
-      // claim and its abandon live in `runWithClaimedOriginal`.
+      // #2262 H3, #3462: claim first so a manual settlement sees the retry
+      // and cannot cause an invoice for cash already collected. Complete or
+      // abandon this same row. Keep the first unanswered send on the claim
+      // before contact lookup, and on the rebuilt request (ALP-1295).
+      const bookingRetry = bookingInvoiceRetryClaim(operation);
       const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
-        xero.createXeroInvoiceForBooking(bookingId, { createdByMemberId, repairExistingLink: true, syncOperation: claim }),
-      { from: "FAILED" });
+        xero.createXeroInvoiceForBooking(bookingId, { createdByMemberId, repairExistingLink: true, syncOperation: claim, createSending: bookingRetry.createSending }),
+      { from: "FAILED", bookingRetry });
       if (invoiceId === null) {
         return { message: await abandonedInvoiceRetryMessage(operation.id, bookingId) };
       }
@@ -1865,7 +1862,7 @@ export async function retryXeroSyncOperation(
 
       await xero.createUnappliedXeroCreditNote(operation.localId!, retryInput.amountCents, format, {
         createdByMemberId,
-        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, // #4685
+        repairExistingLink: true, memberCreditId: retryInput.memberCreditId, retryOfOperationId: operation.id, // #4685, ALP-1270
       });
       return { message: "Retried Xero account-credit note creation." };
     }
@@ -1920,13 +1917,9 @@ export async function retryXeroSyncOperation(
 
       // An account-credit settlement must be rebuilt as an UNAPPLIED credit
       // note, never applied against the invoice — the member already holds
-      // the matching spendable credit locally. Discriminate via the queued
-      // payload, falling back to the enqueue-time queueType column when a
-      // prior execution overwrote the payload (#1354 decision 2).
-      const isAccountCredit =
-        queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE ||
-        (!queuedPayload &&
-          operation.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE);
+      // the matching spendable credit locally. A Retry's own row from before
+      // ALP-1270 says so in its key alone (#1354 decision 2).
+      const isAccountCredit = getOperationQueueTypeHint(operation) === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE;
       if (isAccountCredit) {
         const paymentId =
           queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE
@@ -1949,7 +1942,7 @@ export async function retryXeroSyncOperation(
           bookingModificationId: operation.localId!,
           // #3791: a review task's share rebuilds its own task-scoped key.
           reviewTaskId: retriedReviewTaskId,
-          createdByMemberId,
+          createdByMemberId, retryOfOperationId: operation.id, // ALP-1270
           format,
         });
         return { message: "Retried Xero modification account-credit note creation." };

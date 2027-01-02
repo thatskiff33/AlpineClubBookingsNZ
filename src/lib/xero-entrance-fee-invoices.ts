@@ -12,6 +12,11 @@ import {
   LineItem,
   type XeroClient,
 } from "xero-node";
+import type { Prisma } from "@prisma/client";
+import { INVOICE_ALREADY_LINKED_REASON, joiningFeeToInvoice, linkedMemberInvoice, stampJoiningFeeInvoice, TWO_JOINING_FEES_MESSAGE, type JoiningFeeToInvoice } from "@/lib/joining-fee-invoice";
+import { MEMBER_INVOICE_ROLE } from "@/lib/joining-fee-links";
+import { JOINING_FEE_RECORDED_EXEMPT_MESSAGE } from "@/lib/joining-fee";
+import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -21,6 +26,7 @@ import {
   failXeroSyncOperation,
   sanitizeForJson,
   startXeroSyncOperation,
+  type XeroObjectLinkInput,
 } from "@/lib/xero-sync";
 import {
   callXeroApi,
@@ -58,7 +64,8 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
-import { assertXeroWhereValue, xeroWhereEquals } from "@/lib/xero-where";
+import { findXeroInvoicesByReference } from "@/lib/xero-invoices-by-reference";
+import { assertXeroWhereValue } from "@/lib/xero-where";
 
 export interface CreateXeroEntranceFeeInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -67,37 +74,9 @@ export interface CreateXeroEntranceFeeInvoiceOptions
 }
 
 // F21 (#1886): look an entrance-fee invoice up in Xero by its stable reference
-// so a replay can adopt a prior mint instead of creating a duplicate. Mirrors
-// `findExistingByReference` in the subscription-invoice path.
-async function findEntranceFeeInvoicesByReference(
-  xero: XeroClient,
-  tenantId: string,
-  reference: string,
-) {
-  const where = xeroWhereEquals("Reference", reference);
-  const response = await callXeroApi(
-    () =>
-      xero.accountingApi.getInvoices(
-        tenantId,
-        undefined,
-        where,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        1,
-        false,
-      ),
-    {
-      operation: "getInvoices",
-      resourceType: "INVOICE",
-      workflow: "createXeroEntranceFeeInvoice",
-      context: `find entrance fee invoice ${reference}`,
-    },
-  );
-  return response.body.invoices ?? [];
-}
+// so a replay can adopt a prior mint instead of creating a duplicate.
+const findEntranceFeeInvoicesByReference = (xero: XeroClient, tenantId: string, reference: string) =>
+  findXeroInvoicesByReference({ xero, tenantId }, reference, { workflow: "createXeroEntranceFeeInvoice", context: `find entrance fee invoice ${reference}` });
 
 // #1931 (E5) adopt-time dual-read: the joining-fee re-key deliberately flips
 // the display category for two cohorts (composition-family adults FAMILY ->
@@ -244,14 +223,40 @@ async function searchableEntranceFeeLegacyReference(
   return legacyReference;
 }
 
+/**
+ * ALP-1394 (`INV-MONEY-063`): a fee with a row is recorded on it, and both its links
+ * are written, in one transaction before the operation completes. A fee with no row,
+ * from before the ledger, keeps the member's link alone, written with the completion.
+ */
+async function recordInvoiceOfFee(input: {
+  memberId: string; fee: JoiningFeeToInvoice | null; operationId: string; invoice: Invoice; metadata: Prisma.JsonObject;
+}): Promise<XeroObjectLinkInput[]> {
+  const { memberId, fee, operationId, invoice } = input;
+  const id = invoice.invoiceID!;
+  const link = { xeroObjectNumber: invoice.invoiceNumber ?? null, xeroObjectUrl: buildXeroInvoiceUrl(id) };
+  if (!fee) return [{ ...link, localModel: "Member", localId: memberId, xeroObjectType: "INVOICE", xeroObjectId: id, role: MEMBER_INVOICE_ROLE, metadata: input.metadata }];
+  const outcome = await prisma.$transaction((tx) => stampJoiningFeeInvoice(tx, fee.id, { id, number: link.xeroObjectNumber, url: link.xeroObjectUrl, metadata: { ...input.metadata, operationId } }), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS); // a merge may hold the row
+  // Xero answers a repeated request with its first answer for some minutes.
+  if (outcome === "void") throw new Error(`Xero answered with joining fee invoice ${id}, which was voided. Retry in ten minutes to raise a new one.`);
+  if (outcome === "other") {
+    logger.error({ memberId, feeId: fee.id, invoiceId: id }, "A joining fee already names another Xero invoice; this one was not recorded on it");
+    await notifyXeroSyncError({ errorType: "joining-fee-second-invoice", operation: `createXeroEntranceFeeInvoice:${memberId}`,
+      errorMessage: `Joining fee invoice ${id} for member ${memberId} is in Xero, but the fee already has another invoice. Check both in Xero and void the one that is not needed.` });
+  }
+  return [];
+}
+
 export async function createXeroEntranceFeeInvoice(
   memberId: string,
   options?: CreateXeroEntranceFeeInvoiceOptions
 ): Promise<string | null> {
   const entranceFee = options?.precomputedEntranceFee ?? (await getEntranceFeeContext(memberId));
-  const { category, feeMapping } = entranceFee;
+  const { category } = entranceFee;
   const queuedOperation = options?.syncOperation ?? null;
   const queuedOperationId = queuedOperation?.id ?? null;
+  // ALP-1394 (`INV-MONEY-063`): a fee already charged is invoiced at its own amount, whatever was queued.
+  const fee = await joiningFeeToInvoice(memberId, queuedOperationId);
+  const feeMapping = { ...entranceFee.feeMapping, amountCents: fee?.chargedCents ?? entranceFee.feeMapping.amountCents };
 
   // Organisations/schools are exempt from joining fees (owner decision,
   // 2026-07-07). The fresh tier read also covers replayed operations that
@@ -264,13 +269,13 @@ export async function createXeroEntranceFeeInvoice(
         select: { ageTier: true },
       })
     )?.ageTier === "NOT_APPLICABLE";
-  if (entranceFee.exempt || exemptByCurrentTier) {
+  if (entranceFee.exempt || exemptByCurrentTier || fee?.chargedCents === null) {
     if (queuedOperation) {
       await completeXeroSyncOperation(queuedOperation, {
         status: "SUCCEEDED",
         responsePayload: {
           skipped: true,
-          reason: ENTRANCE_FEE_EXEMPT_MESSAGE,
+          reason: entranceFee.exempt || exemptByCurrentTier ? ENTRANCE_FEE_EXEMPT_MESSAGE : JOINING_FEE_RECORDED_EXEMPT_MESSAGE,
           category,
         },
       });
@@ -279,13 +284,13 @@ export async function createXeroEntranceFeeInvoice(
     return null;
   }
 
-  if (!feeMapping.amountCents || feeMapping.amountCents <= 0) {
+  if (fee?.twoFees || !feeMapping.amountCents || feeMapping.amountCents <= 0) {
     if (queuedOperation) {
       await completeXeroSyncOperation(queuedOperation, {
         status: "SUCCEEDED",
         responsePayload: {
           skipped: true,
-          reason: "No joining fee is configured for this membership type.",
+          reason: fee?.twoFees ? TWO_JOINING_FEES_MESSAGE : "No joining fee is configured for this membership type.",
           category,
         },
       });
@@ -308,22 +313,13 @@ export async function createXeroEntranceFeeInvoice(
   // either writes the link. Adopting the already-linked invoice here stops the
   // second one minting a duplicate. Mirrors the subscription/supplementary
   // guards.
-  const existingLink = await prisma.xeroObjectLink.findFirst({
-    where: {
-      localModel: "Member",
-      localId: memberId,
-      xeroObjectType: "INVOICE",
-      role: "ENTRANCE_FEE_INVOICE",
-      active: true,
-    },
-    select: { xeroObjectId: true, xeroObjectNumber: true, xeroObjectUrl: true },
-  });
+  const existingLink = fee ? fee.invoice : await linkedMemberInvoice(prisma, memberId);
   if (existingLink) {
     if (queuedOperation) {
       await completeXeroSyncOperation(queuedOperation, {
         responsePayload: {
           adopted: true,
-          reason: "Joining fee invoice already linked for this member.",
+          reason: INVOICE_ALREADY_LINKED_REASON,
           category,
         },
         xeroObjectType: "INVOICE",
@@ -363,7 +359,7 @@ export async function createXeroEntranceFeeInvoice(
   // Xero mint idempotency key (member scoped) — converges concurrent mints for
   // one member onto a single invoice regardless of amount/category. See
   // buildEntranceFeeInvoiceMintIdempotencyKey for the full rationale.
-  const mintIdempotencyKey = buildEntranceFeeInvoiceMintIdempotencyKey(memberId);
+  const mintIdempotencyKey = buildEntranceFeeInvoiceMintIdempotencyKey(memberId, fee?.voidedInvoiceIds);
   let operationId = queuedOperationId;
   let operationClaim = queuedOperation;
 
@@ -593,29 +589,15 @@ export async function createXeroEntranceFeeInvoice(
 
     const adoptable = adoptableCandidates[0];
     if (adoptable?.invoiceID) {
+      const extraLinks = await recordInvoiceOfFee({ memberId, fee, operationId: operationId!, invoice: adoptable,
+        metadata: { category, feeAmountCents, description: entranceFee.description ?? null, adopted: true } });
       await completeXeroSyncOperation(operationClaim!, {
         responsePayload: { adopted: true, invoice: adoptable },
         xeroObjectType: "INVOICE",
         xeroObjectId: adoptable.invoiceID,
         xeroObjectNumber: adoptable.invoiceNumber ?? null,
         xeroObjectUrl: buildXeroInvoiceUrl(adoptable.invoiceID),
-        extraLinks: [
-          {
-            localModel: "Member",
-            localId: memberId,
-            xeroObjectType: "INVOICE",
-            xeroObjectId: adoptable.invoiceID,
-            xeroObjectNumber: adoptable.invoiceNumber ?? null,
-            xeroObjectUrl: buildXeroInvoiceUrl(adoptable.invoiceID),
-            role: "ENTRANCE_FEE_INVOICE",
-            metadata: {
-              category,
-              feeAmountCents: feeMapping.amountCents,
-              description: entranceFee.description ?? null,
-              adopted: true,
-            },
-          },
-        ],
+        extraLinks,
       });
 
       logger.info(
@@ -659,6 +641,8 @@ export async function createXeroEntranceFeeInvoice(
     if (!created?.invoiceID) {
       throw new Error("Failed to create Xero entrance fee invoice");
     }
+    const extraLinks = await recordInvoiceOfFee({ memberId, fee, operationId: operationId!, invoice: created,
+      metadata: { category, feeAmountCents, description: entranceFee.description ?? null } });
 
     await completeXeroSyncOperation(operationClaim!, {
       responsePayload: response.body,
@@ -666,22 +650,7 @@ export async function createXeroEntranceFeeInvoice(
       xeroObjectId: created.invoiceID,
       xeroObjectNumber: created.invoiceNumber ?? null,
       xeroObjectUrl: buildXeroInvoiceUrl(created.invoiceID),
-      extraLinks: [
-        {
-          localModel: "Member",
-          localId: memberId,
-          xeroObjectType: "INVOICE",
-          xeroObjectId: created.invoiceID,
-          xeroObjectNumber: created.invoiceNumber ?? null,
-          xeroObjectUrl: buildXeroInvoiceUrl(created.invoiceID),
-          role: "ENTRANCE_FEE_INVOICE",
-          metadata: {
-            category,
-            feeAmountCents: feeMapping.amountCents,
-            description: entranceFee.description ?? null,
-          },
-        },
-      ],
+      extraLinks,
     });
 
     logger.info(

@@ -53,6 +53,8 @@ export interface XeroRecordActivityOperation {
   /** ALP-1179: stuck running, by the server's clock, as the operations list says it. */
   staleRunning: boolean
   manuallyResolvedAt: string | null
+  /** ALP-1295: as the operations list says it. */
+  mayBeInXero?: boolean
 }
 
 export interface XeroRecordObjectLink {

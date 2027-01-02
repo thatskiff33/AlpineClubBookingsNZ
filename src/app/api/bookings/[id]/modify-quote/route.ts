@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { buildShiftPreviewResponse } from "@/lib/booking-shift-preview";
 import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
-import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
+import { editRefundHeldCents, readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import {
@@ -98,9 +98,11 @@ import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
   getBookingGuestValidationErrorResponse,
+  type LinkedBookingMember,
   normalizeBookingGuestInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import { linkedMemberAge } from "@/lib/linked-member-age";
 import {
   loadMemberGuestAddPolicy,
   markCrossFamilyGuestsOnBooking,
@@ -295,7 +297,7 @@ export async function POST(
       // Per-night sets (issue #713): preserve unedited guests' gaps in the quote.
       // Guest order is the document order, matching the apply path (#2266).
       guests: {
-        include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } } },
+        include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } } },
         orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       payment: true,
@@ -691,7 +693,7 @@ export async function POST(
     ? await getMemberCreditBalance(creditBalanceMemberId)
     : 0;
 
-  let normalizedAddGuests: NormalizedAddGuest[] | undefined = addGuests;
+  let normalizedAddGuests: NormalizedAddGuest[] | undefined;
   let guestNameUpdates: ReturnType<typeof resolveGuestNameUpdates> = [];
 
   try {
@@ -816,8 +818,9 @@ export async function POST(
     if (refused) return refused;
   }
 
+  let linkedMembers: Map<string, LinkedBookingMember>;
   try {
-    const { members: linkedMembers, boundary } =
+    const { members, boundary } =
       await resolveLinkedBookingMembersWithBoundary(
         prisma,
         bookingOwner(booking).memberId,
@@ -851,7 +854,7 @@ export async function POST(
           }),
         }
       );
-
+    linkedMembers = members;
     await assertLinkedBookingMembersCanBeBooked(
       prisma,
       linkedMembers,
@@ -1106,7 +1109,7 @@ export async function POST(
         // #2337: preview the linked placeholder with the MEMBER identity so the
         // quote prices it at the member rate — matching what the save writes.
         isMember: link ? true : entry.guest.isMember,
-        memberId: link ? link.memberId : (entry.guest.memberId ?? null),
+        memberId: link ? link.memberId : (entry.guest.memberId ?? null), member: link ? linkedMemberAge(link.memberId, linkedMembers) : entry.guest.member,
         otherLodgeMember,
         stayStart: entry.stayStart,
         stayEnd: entry.stayEnd,
@@ -1121,7 +1124,7 @@ export async function POST(
       bookingGuestId: null,
       ageTier: g.ageTier as AgeTier,
       isMember: g.isMember,
-      memberId: g.memberId ?? null,
+      memberId: g.memberId ?? null, member: g.member,
       stayStart: g.stayStart,
       stayEnd: g.stayEnd,
       nights: g.nights,
@@ -2214,7 +2217,7 @@ export async function POST(
   // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
   // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ; (#5516) with the
   // split, and (#3809) what saving would give back of the applied credit.
-  const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub });
+  const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub, advice: true });
 
   // A child's nights with no adult that this edit would open (`INV-HOST-056`): the
   // member gives a reason before saving, and an officer sees what they approve.
@@ -2226,17 +2229,14 @@ export async function POST(
       checkIn: newCheckIn,
       checkOut: newCheckOut,
       guests: guestsForPricing.map((guest, index) => {
-        const named =
-          booking.guests.find((held) => held.id === guest.bookingGuestId) ??
-          addedNames[index - (guestsForPricing.length - addedNames.length)];
+        const stored = booking.guests.find((held) => held.id === guest.bookingGuestId);
+        const named = stored ?? addedNames[index - (guestsForPricing.length - addedNames.length)];
         return {
           id: guest.bookingGuestId,
-          firstName: named?.firstName,
-          lastName: named?.lastName,
-          ageTier: guest.ageTier,
+          firstName: named?.firstName, lastName: named?.lastName,
+          ageTier: guest.ageTier, member: guest.member,
           consentStatus: previewConsentStatus(guest),
-          stayStart: guest.stayStart,
-          stayEnd: guest.stayEnd,
+          stayStart: guest.stayStart, stayEnd: guest.stayEnd,
           nights: guest.nights,
         };
       }),
@@ -2259,7 +2259,7 @@ export async function POST(
     // ask, and what is left of that ask afterwards (0: nothing left to pay).
     unpaidAskOffsetCents: reduction.offsetCents,
     askLeftCents: reduction.askLeftCents,
-    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents,
+    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents, heldRefundCents: await editRefundHeldCents(prisma, { booking, reduction, todayAtClub, untiered: false }),
     // #2266: create-flow parity (api/bookings/quote/route.ts) — the member's
     // live balance so the edit panel can offer credit against the new price.
     availableCreditCents,

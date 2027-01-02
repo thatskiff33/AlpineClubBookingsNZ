@@ -41,6 +41,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { groupXeroQueuedMessage, xeroQueuedMessage, xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
 import { LastFailureWarnings } from "@/components/admin/dead-card-refund-last-failure-warnings";
+import { restOutcome, restSettled } from "@/components/admin/dead-card-refund-rest-words";
 import { AnsweredCardRefundsWaitingList } from "@/components/admin/answered-card-refunds-waiting-list";
 import { DashboardRefundAnswerDialog } from "@/components/admin/dashboard-refund-answer-dialog";
 import {
@@ -88,6 +89,10 @@ export interface DeadCardRefundPanelRow {
   paidAnotherWayRefusal: string | null;
   /** `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid; absent or 0 for none. */
   refundsMayHavePaidCents?: number;
+  /** ALP-1347: what it is short of beyond `owedCents`, which stops at what the payment still holds; absent or 0 for none. */
+  owedBeyondPaymentCents?: number;
+  /** How many Stripe refunds `refundsMayHavePaidCents` is from; absent where it is from one or none. */
+  refundsMayHavePaidCount?: number;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
   /** Every card refund on the payment, for the answer dialog to name; absent where nothing is asked. */
@@ -226,14 +231,6 @@ function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
   if (!row.undoneRefundId) return `Refund started ${on}`;
   const undone = `the match with Stripe refund ${row.undoneRefundId} was undone`;
   return row.owedCents === 0 ? `Raised on ${on}, when ${undone}. Nothing is owed on it now.` : `Owed again on ${on}: ${undone}. Nothing has been sent.`;
-}
-
-/** What a part close says of the rest, as the treasurer chose it. */
-function restOutcome(rest: PaidBackRestChoice | null, restCents: number | null, format: ClubFormat): string {
-  if (rest === null || restCents === null) return "";
-  return rest === "club-keeps"
-    ? `${formatCents(restCents, format)} will no longer be owed to the member: the club keeps it, as this close records.`
-    : `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`;
 }
 
 /** What the list holds and how each row is closed. */
@@ -396,6 +393,7 @@ export function DeadCardRefundsPanel({
     target !== null && paidBack === "partial" && partialCents !== null && amountProblem === null
       ? target.owedCents - partialCents
       : null;
+  const warned = { mayBePaidCents: seenMayBePaidCents, beyondPaymentCents: target?.owedBeyondPaymentCents ?? 0, refundCount: target?.refundsMayHavePaidCount ?? 1 };
   const noLongerOwedCents = rest === "club-keeps" ? restCents : null;
 
   function fail(message: string) {
@@ -469,10 +467,7 @@ export function DeadCardRefundsPanel({
         const recorded =
           paidBack === "full"
             ? `Closed. ${formatCents(amountCents, format)} recorded as paid back in full.`
-            : `Closed. ${formatCents(amountCents, format)} recorded as paid back; the other ${formatCents(
-                target.owedCents - amountCents,
-                format,
-              )} ${rest === "still-owed" ? "is still owed to the member and stays on this list." : "is kept by the club and no longer owed."}`;
+            : `Closed. ${formatCents(amountCents, format)} recorded as paid back; ${restSettled(rest, target.owedCents - amountCents, warned, format)}`;
         toast.success(`${recorded} ${xeroQueuedMessage(data.xeroQueued, bankNoteWording)}`);
       }
       setListNotice(`The card refund for booking ${target.bookingReference} was closed as paid another way.`);
@@ -627,7 +622,7 @@ export function DeadCardRefundsPanel({
                     error={amountTouched ? amountProblem : null}
                   />
                   <p id={warningId} role="status" className="text-xs font-medium text-warning-11 empty:hidden">
-                    {restOutcome(rest, restCents, format)}
+                    {restOutcome(rest, restCents, warned, format)}
                   </p>
                 </div>
               ) : null}

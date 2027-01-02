@@ -185,6 +185,60 @@ async function getItemCodeMapping(key: string): Promise<string | null> {
   return mapping.itemCode;
 }
 
+type MappingStore = Prisma.TransactionClient | typeof prisma;
+
+/** What one fee schedule's components stamp on their invoice lines. */
+type FeeScheduleCodes = { accountCodes: string[]; itemCodes: string[] };
+
+/** Which of a fee schedule's components carry a code of their own, and the two columns that hold it. */
+const FEE_SCHEDULE_CODES = {
+  where: { OR: [{ xeroItemCode: { not: null } }, { xeroAccountCode: { not: null } }] },
+  select: { xeroItemCode: true, xeroAccountCode: true },
+  distinct: ["xeroItemCode", "xeroAccountCode"],
+} satisfies Prisma.MembershipAnnualFeeComponentFindManyArgs & Prisma.SubscriptionCategoryFeeComponentFindManyArgs;
+
+/**
+ * The two fee schedules billing can charge from: the membership type's, and the
+ * independent subscription category's. Every historical fee row contributes, as
+ * prior seasons were billed under retired ones. Each read throws on failure, and
+ * the caller decides what that means.
+ */
+const FEE_SCHEDULE_ROWS = [
+  (store: MappingStore) => store.membershipAnnualFeeComponent.findMany(FEE_SCHEDULE_CODES),
+  (store: MappingStore) => store.subscriptionCategoryFeeComponent.findMany(FEE_SCHEDULE_CODES),
+] as const;
+
+async function readFeeScheduleCodes(
+  rowsOf: (typeof FEE_SCHEDULE_ROWS)[number],
+  store: MappingStore,
+): Promise<FeeScheduleCodes> {
+  const rows = await rowsOf(store);
+  return {
+    accountCodes: rows.flatMap((row) => row.xeroAccountCode || []),
+    itemCodes: rows.flatMap((row) => row.xeroItemCode || []),
+  };
+}
+
+/**
+ * Every account and item code a membership fee can be invoiced with: both fee
+ * schedules' own, and the `subscriptionIncome` mapping they fall back to
+ * (ALP-1462). Unlike {@link getSubscriptionItemCodes} it THROWS when any of them
+ * cannot be read, because its caller must not take "could not be read" for "no
+ * fee uses this code".
+ */
+export async function getMembershipFeeCodes(
+  store: MappingStore = prisma,
+): Promise<{ accountCodes: ReadonlySet<string>; itemCodes: ReadonlySet<string> }> {
+  const [mapping, ...schedules] = await Promise.all([
+    getResolvedAccountMapping("subscriptionIncome", store, { throwOnReadError: true }),
+    ...FEE_SCHEDULE_ROWS.map((rowsOf) => readFeeScheduleCodes(rowsOf, store)),
+  ]);
+  return {
+    accountCodes: new Set([...schedules.flatMap(({ accountCodes }) => accountCodes), ...(mapping.code ? [mapping.code] : [])]),
+    itemCodes: new Set([...schedules.flatMap(({ itemCodes }) => itemCodes), ...(mapping.itemCode ? [mapping.itemCode] : [])]),
+  };
+}
+
 /**
  * The full set of Xero item codes that mark an invoice line as a membership
  * subscription when fee-schedule look-through is enabled (#2109). It is the
@@ -207,35 +261,13 @@ export async function getSubscriptionItemCodes(
   store: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<string[]> {
   const codes = new Set<string>();
-  try {
-    const rows = await store.membershipAnnualFeeComponent.findMany({
-      where: { xeroItemCode: { not: null } },
-      select: { xeroItemCode: true },
-      distinct: ["xeroItemCode"],
-    });
-    for (const row of rows) {
-      if (row.xeroItemCode) codes.add(row.xeroItemCode);
+  for (const rowsOf of FEE_SCHEDULE_ROWS) {
+    try {
+      for (const code of (await readFeeScheduleCodes(rowsOf, store)).itemCodes) codes.add(code);
+    } catch {
+      // Best effort, each schedule on its own: the other one, and the flat item
+      // code the mapping resolves below, still take part in matching.
     }
-  } catch {
-    // Fee-schedule read failed: fall back to whatever the single mapping resolves
-    // below so the flat item code still participates in matching.
-  }
-  try {
-    // Subscription-category decoupling: the independent category-axis fee
-    // schedule's own component item codes, unioned in the same way as the
-    // membership-type fee schedule above — a category charge stamps these
-    // codes onto its invoice lines exactly as a type charge stamps the
-    // membership-annual-fee ones, so detection must recognize both.
-    const categoryRows = await store.subscriptionCategoryFeeComponent.findMany({
-      where: { xeroItemCode: { not: null } },
-      select: { xeroItemCode: true },
-      distinct: ["xeroItemCode"],
-    });
-    for (const row of categoryRows) {
-      if (row.xeroItemCode) codes.add(row.xeroItemCode);
-    }
-  } catch {
-    // Same best-effort degrade as the fee-schedule read above.
   }
   const mapping = await getResolvedAccountMapping("subscriptionIncome", store);
   if (mapping.itemCode) codes.add(mapping.itemCode);
@@ -577,12 +609,17 @@ export function buildEntranceFeeInvoiceIdempotencyKey(
 // fee is a one-time per-member charge, so a member-only key matches the
 // domain. Kept distinct from the amount-scoped correlation key above, which
 // still governs outbox-operation dedupe semantics.
-export function buildEntranceFeeInvoiceMintIdempotencyKey(memberId: string) {
+//
+// ALP-1394: after a void it also names every invoice of this fee voided so far.
+// Xero answers a repeated key with its first answer for some minutes, which
+// would hand the voided invoice back. The first invoice's key is unchanged.
+export function buildEntranceFeeInvoiceMintIdempotencyKey(memberId: string, voidedInvoiceIds: readonly string[] = []) {
   return buildXeroIdempotencyKey(
     "member",
     memberId,
     "entrance-fee-invoice",
     "mint",
-    "v1"
+    "v1",
+    ...voidedInvoiceIds
   );
 }

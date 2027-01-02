@@ -21,6 +21,11 @@
  *  - CARD_MONEY_LEFT_OFF (ALP-1294): a cancelled booking's invoice was too small
  *    to hold all its card money: part was refunded, or more was taken, by a
  *    change the invoice does not show. A person puts Xero's bank right.
+ *  - UNPROVEN_CARD_PAYMENT (ALP-1312, `INV-INT-058`): an officer's Retry found a
+ *    payment of the card payment's amount on the invoice, and nothing shows the
+ *    app sent it as that. The Retry took it as the card payment and sent none; a
+ *    person checks. Not UNMATCHED_CASH, whose one task for the invoice may have
+ *    been answered already about other money.
  *
  * THE TASK IS A `XeroSyncOperation` ROW, written FAILED and not replayable, so
  * it shows in the Xero Operations panel as an active failure with its message,
@@ -32,8 +37,8 @@
  * repair query mistakes it for a document's operation, and its correlation key
  * is its own, so it neither dedups against nor is counted with the create. It
  * is anchored on the booking (`localModel` `Booking`) so the booking shows it.
- * One per invoice and direction: a re-run of the check finds the first and
- * raises no second.
+ * One per invoice and direction, and for an UNPROVEN_CARD_PAYMENT per payment: a
+ * re-run of the check finds the first and raises no second.
  *
  * WHO BILLS A SHORTFALL (ALP-1257, owner decision 29 Dec 2026, `INV-PAY-136`).
  * While its task is open the app sends the invoice itself as soon as it can and
@@ -45,6 +50,7 @@
 import { PaymentSource, Prisma } from "@prisma/client";
 
 import type { ClubFormat } from "@/lib/club-format";
+import { formatClubDate, type CalendarDate } from "@/lib/club-time";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
@@ -54,11 +60,72 @@ import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { formatCents } from "@/lib/utils";
 import { asRecord } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
-import { APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { APP_CLOSED_TASK_REASON_PREFIX, APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 export const PRIMARY_INVOICE_REVIEW_ENTITY_TYPE = "REVIEW";
 export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP";
+
+/**
+ * An officer's task about something that stands in Xero, not a send that failed:
+ * a FAILED, non-replayable `REVIEW` operation in one insert, for the reasons
+ * above. One for its key, ever: an officer who resolved it has answered. One the
+ * app closed (`closeStandingReviewTasks`) opens again. One still open has its words
+ * brought up to date, and nobody is told twice. The caller holds the row the
+ * key names, so two writers cannot both find none. Returns whether an officer is
+ * told now.
+ */
+export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, input: {
+  code: string; correlationKey: string; localModel: string; localId: string; message: string; payload: Record<string, unknown>;
+}): Promise<boolean> {
+  const task = { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: input.code, correlationKey: input.correlationKey };
+  const told = await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true, manuallyResolvedAt: true, lastErrorMessage: true } });
+  const lastErrorMessage = redactSensitiveText(input.message);
+  const now = new Date();
+  if (told) {
+    if (!told.manuallyResolvedAt) {
+      // Only its words: when it was raised, and where it sits in the list, stay as they were.
+      if (told.lastErrorMessage !== lastErrorMessage) await tx.xeroSyncOperation.updateMany({ where: { id: told.id, manuallyResolvedAt: null }, data: { lastErrorMessage } });
+      return false;
+    }
+    const { count } = await tx.xeroSyncOperation.updateMany({
+      where: { id: told.id, manuallyResolvedById: null, manuallyResolvedReason: { startsWith: APP_CLOSED_TASK_REASON_PREFIX } },
+      data: { manuallyResolvedAt: null, manuallyResolvedReason: null, lastErrorMessage, completedAt: now },
+    });
+    return count > 0;
+  }
+  await tx.xeroSyncOperation.create({
+    data: {
+      ...task, direction: "OUTBOUND", localModel: input.localModel, localId: input.localId, status: "FAILED", replayable: false,
+      lastErrorCode: input.code, lastErrorMessage, requestPayload: sanitizeForJson(input.payload),
+      startedAt: now, completedAt: now,
+    },
+    select: { id: true },
+  });
+  return true;
+}
+
+const openTasksOf = (code: string, correlationKeys: readonly string[]) =>
+  ({ entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: code, correlationKey: { in: [...correlationKeys] }, manuallyResolvedAt: null }) satisfies Prisma.XeroSyncOperationWhereInput;
+
+/** Which of these keys have such a task that nobody has closed. */
+export async function openStandingReviewTasks(db: Pick<Prisma.TransactionClient, "xeroSyncOperation">, { code, correlationKeys }: { code: string; correlationKeys: readonly string[] }): Promise<ReadonlySet<string>> {
+  if (correlationKeys.length === 0) return new Set();
+  const open = await db.xeroSyncOperation.findMany({ where: openTasksOf(code, correlationKeys), select: { correlationKey: true } });
+  return new Set(open.flatMap(({ correlationKey }) => correlationKey ?? []));
+}
+
+/** Closes such tasks where the app finds nothing left to do, in the transaction that settled it. One already closed, by an officer or the app, is left as it is. */
+export async function closeStandingReviewTasks(tx: Prisma.TransactionClient, { code, correlationKeys, why }: { code: string; correlationKeys: readonly string[]; why: string }): Promise<void> {
+  if (correlationKeys.length === 0) return;
+  await tx.xeroSyncOperation.updateMany({
+    where: openTasksOf(code, correlationKeys),
+    data: { manuallyResolvedAt: new Date(), manuallyResolvedById: null, manuallyResolvedReason: `${APP_CLOSED_TASK_REASON_PREFIX}: ${why}` },
+  });
+}
+
+/** An invoice as such a task names it. The redactor blanks a whole message over a number that reads like a phone or account number, so the Xero id stands in for one. */
+export const invoiceShownAs = ({ id, number }: { id: string; number: string | null }) => (number && redactSensitiveText(number) === number ? number : id);
 
 export type PrimaryInvoiceReviewKind = keyof typeof PRIMARY_INVOICE_REVIEW_CODES;
 /** The booking's own card payment on an invoice an officer named: on it by this run or an earlier one, or not known to be. Left out where the app put none there. */
@@ -67,13 +134,14 @@ export type CardPaymentWrite = "recorded" | "failed";
 /** The transaction a task commits with, and the club format its caller read before opening it. */
 export type ReviewTaskTransaction = { tx: Prisma.TransactionClient; format: ClubFormat };
 
-/** The task's own key: one per booking, invoice and direction. */
+/** The task's own key: one per booking, invoice and direction, and (ALP-1312) per payment for an UNPROVEN_CARD_PAYMENT: an answer about one payment says nothing of the next. */
 export function primaryInvoiceReviewCorrelationKey(input: {
   bookingId: string;
   xeroInvoiceId: string;
   kind: PrimaryInvoiceReviewKind;
+  xeroPaymentId?: string;
 }): string {
-  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId}`;
+  return `primary-invoice-review:${input.kind.toLowerCase()}:${input.bookingId}:${input.xeroInvoiceId}${input.xeroPaymentId ? `:${input.xeroPaymentId}` : ""}`;
 }
 
 interface PrimaryInvoiceReviewWording {
@@ -99,6 +167,8 @@ interface PrimaryInvoiceReviewWording {
   cardPaymentWrite?: CardPaymentWrite;
   /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
   notCountedAsCardMoney?: boolean;
+  /** An UNPROVEN_CARD_PAYMENT task's (ALP-1312): that payment's date in Xero, which tells it from another of the same amount. Left out where Xero gave none. */
+  xeroPaymentDate?: CalendarDate;
 }
 
 /**
@@ -132,6 +202,9 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
       : "recorded no additional card payment";
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. The ${amount} may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
   }
+  if (input.kind === "UNPROVEN_CARD_PAYMENT") {
+    return `Please check a payment on the primary Xero invoice of ${reference}. The booking's card payment of ${amount} had not been recorded there. When an officer pressed Retry, the invoice already held a payment of ${amount}${input.xeroPaymentDate ? ` dated ${formatClubDate(input.xeroPaymentDate, format)}` : ""}, and the app cannot prove that it is this card payment. The app took it as the card payment, closed the invoice's own operation and recorded no other. It may be the card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer or another card payment, this card payment is missing from Xero: record ${amount} from the Stripe account on the invoice by hand. If the invoice has no room for it, the member has paid too much: refund the extra or keep it as the member's credit. Then choose Resolve (fixed in Xero).`;
+  }
   if (input.kind === "REFUND_NOTE_REFUSED") {
     return `The booking of ${reference} was cancelled, and its primary Xero invoice carries the whole card payment, ${amount} of which was refunded. The app did not queue that refund's credit note: a refund note on this payment was settled by hand, and the app cannot tell what it covers. Check in Xero whether a credit note for the ${amount} is there. If not, raise it against the invoice and record its refund from the Stripe account. Then choose Resolve (fixed in Xero).`;
   }
@@ -158,10 +231,10 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
     const kept = formatCents(input.keptCardCents, format);
     const ifNot = input.cardPaymentWrite === "failed" ? "; if not, press Retry on this invoice's own operation first"
       : input.cardPaymentWrite === "recorded" ? "" : "; if not, put the payments right in Xero by hand first";
-    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept ${kept} of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it${ifNot}. Then credit only what is above ${kept} and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).`;
+    return `The app had no record of the primary invoice of ${reference}, and an officer has since given its number: it is in Xero for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept ${kept} of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it${ifNot}. Then credit only what is above ${kept} and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound) {
-    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. Check in Xero whether any of it is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;
+    return `The app had no record of the primary invoice of ${reference}, and an officer has since given its number: it is in Xero for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. Check in Xero whether any of it is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;
   }
   if (input.kind === "UNDERBILLED" && input.keptInvoiceBillsChange) {
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices in Xero: only the part of ${amount} that invoice does not already bill is still due. ${appSendsItOnlyIf("the late card payment's invoice is withdrawn before it reaches Xero, or finishes with no invoice there")}`;
@@ -200,7 +273,7 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
   return `The change was settled by ${parts.join(", ")}; account for that too. `;
 }
 
-type ReviewTaskKey = { kind: PrimaryInvoiceReviewKind; bookingId: string; xeroInvoiceId: string };
+type ReviewTaskKey = { kind: PrimaryInvoiceReviewKind; bookingId: string; xeroInvoiceId: string; xeroPaymentId?: string };
 type ReviewTaskStore = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
 const REVIEW_TASK_SELECT = {
@@ -343,7 +416,7 @@ export async function closeShortfallTasksForInvoice(
  * every write above takes all of them.
  */
 export async function raisePrimaryInvoiceReviewTask(
-  input: PrimaryInvoiceReviewWording & { xeroInvoiceId: string; figures: Record<string, unknown>; createdByMemberId?: string },
+  input: PrimaryInvoiceReviewWording & { xeroInvoiceId: string; xeroPaymentId?: string; figures: Record<string, unknown>; createdByMemberId?: string },
   within?: ReviewTaskTransaction,
 ): Promise<{ operationId: string; alreadyRaised: boolean }> {
   const db = within?.tx ?? prisma;

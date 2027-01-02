@@ -15,6 +15,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { getClubFormat } from "@/lib/club-format-settings";
+import { requireCalendarDate } from "@/lib/club-time";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
@@ -125,6 +126,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
   it.each([
     ["an overcharge, first told of a price drop", "OVERBILLED", { gapCents: -5_000, cancelledBeforeFound: true }],
     ["cash on a named invoice", "UNMATCHED_CASH", { gapCents: 4_000 }],
+    ["a payment a Retry closed on by its amount (ALP-1312)", "UNPROVEN_CARD_PAYMENT", { gapCents: 4_000 }],
   ] as const)("MUTATION ALP-1257: %s: an earlier task is answered as it stands, open or resolved, and never sent for by the app", async (_case, kind, over) => {
     for (const earlier of [held(), held(BY_A_PERSON)]) {
       mocks.xeroSyncOperation.findMany.mockResolvedValue([earlier]);
@@ -265,6 +267,14 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     for (const over of [{}, { anotherInvoiceForChange: true }, { keptInvoiceBillsChange: true }]) expect(say(over)).toContain(first);
   });
 
+  it("MUTATION ALP-1312: names the date of the payment a Retry closed on, so two of one amount are told apart, and the redactor leaves it", () => {
+    const task = { kind: "UNPROVEN_CARD_PAYMENT" as const, bookingId: "abcdefgh-1", gapCents: 10_000 };
+    const dated = primaryInvoiceReviewMessage({ ...task, xeroPaymentDate: requireCalendarDate("2026-06-29") }, CLUB_FORMAT_TEST);
+    expect(dated).toContain("already held a payment of $100.00 dated 29 Jun 2026, and the app cannot prove");
+    expect(redactSensitiveText(dated)).toBe(dated);
+    expect(primaryInvoiceReviewMessage(task, CLUB_FORMAT_TEST)).toContain("already held a payment of $100.00, and the app cannot prove");
+  });
+
   it.each([
     ["nothing else is out", {}],
     ["another invoice is out", { anotherInvoiceForChange: true }],
@@ -281,6 +291,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     ["a kept late card payment's invoice bills the change", "UNDERBILLED", { keptInvoiceBillsChange: true }],
     ["an overcharge", "OVERBILLED", {}],
     ["cash on a named invoice (ALP-1198)", "UNMATCHED_CASH", {}],
+    ["a payment a Retry closed on by its amount (ALP-1312)", "UNPROVEN_CARD_PAYMENT", {}],
   ] as const)("MUTATION ALP-1257: the Xero panel shows the whole task and never calls it paid: %s", (_case, kind, over) => {
     for (const cardAlreadyTaken of [false, true]) {
       const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "OVERBILLED" ? -8_000 : 8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);
@@ -289,6 +300,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       expect(shown.headline).toBe(
         kind === "UNMATCHED_CASH"
           ? "A payment on this booking's first Xero invoice needs checking."
+          : kind === "UNPROVEN_CARD_PAYMENT" ? "A payment the app took as this booking's card payment needs checking."
           : `This booking's first Xero invoice bills ${kind === "UNDERBILLED" ? "less" : "more"} than the booking is worth.`,
       );
       expect(shown.nextStep).not.toMatch(/nothing more is needed|clear the row/);
@@ -298,6 +310,8 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
   });
 
   it("tells the treasurer what to do in each direction, in plain figures", () => {
+    // ALP-1312: an officer's answer about one payment never silences the question about another.
+    expect(primaryInvoiceReviewCorrelationKey({ bookingId: "b", xeroInvoiceId: "i", kind: "UNPROVEN_CARD_PAYMENT", xeroPaymentId: "p2" })).toBe("primary-invoice-review:unproven_card_payment:b:i:p2");
     expect(primaryInvoiceReviewCorrelationKey({ bookingId: "b", xeroInvoiceId: "i", kind: "UNDERBILLED" })).toBe(
       "primary-invoice-review:underbilled:b:i",
     );
@@ -338,7 +352,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     it("says to keep the invoice where the club kept some of the card payment", async () => {
       // MUTATION: the kept money left out, so the task says only to void or credit what is not due.
       expect(await wordsFor({ source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 10_000 })).toBe(
-        "Xero never answered for the primary invoice of Booking abcdefgh, and an officer has since found it there for $200.00. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept $100.00 of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above $100.00 and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).",
+        "The app had no record of the primary invoice of Booking abcdefgh, and an officer has since given its number: it is in Xero for $200.00. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept $100.00 of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above $100.00 and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).",
       );
     });
 

@@ -124,6 +124,8 @@ vi.mock("@/lib/school-organisation-preview", async (importOriginal) => ({
   previewSchoolRecordForName: h.previewSchoolRecord,
 }));
 
+import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { GET as listRequests } from "@/app/api/admin/booking-requests/route";
 import { GET as pendingCounts } from "@/app/api/admin/booking-requests/pending-counts/route";
 import { POST as approve } from "@/app/api/admin/booking-requests/[id]/approve/route";
@@ -794,6 +796,7 @@ describe("approve_booking_request", () => {
       teacherCount: 2,
       teacherHutLeaderAssignmentsCreated: true,
       alreadyConverted: false,
+      adultSupervisionReviewNights: ["2026-08-01"],
       exclusiveHoldConflicts: null,
     };
     h.approveSchool.mockResolvedValue({
@@ -807,6 +810,7 @@ describe("approve_booking_request", () => {
       teacherCount: 2,
       teacherHutLeaderAssignmentsCreated: true,
       alreadyConverted: false,
+      adultSupervisionReviewNights: ["2026-08-01"],
       exclusiveHoldConflicts: null,
     });
 
@@ -847,6 +851,7 @@ describe("approve_booking_request", () => {
       requestId: "req-1",
       adminMemberId: OFFICER,
       ownerContactMemberId: undefined,
+      supervision: {},
     });
     const answer = {
       success: true,
@@ -858,6 +863,27 @@ describe("approve_booking_request", () => {
     };
     expect(connection).toEqual(answer);
     expect(browser).toEqual(answer);
+  });
+});
+
+// `INV-HOST-061`: the app answers a question from a reply, so the two halves must fit.
+describe("approve_booking_request: a child's night with no adult (ALP-1436)", () => {
+  it("takes back the children and nights exactly as the refusal listed them, with the reason", async () => {
+    h.prisma.bookingRequest.findUnique.mockResolvedValue({ type: "GENERAL", requestedByMemberId: null, exclusivityRequested: false });
+    h.approveGeneral.mockResolvedValue({
+      type: "approved", bookingId: "booking-new", memberId: "member-new", priceCents: 28000, paymentLinkExpiresAt: day("2026-07-08"),
+    });
+    const { adultSupervision } = adultSupervisionQuestion(
+      { children: [{ name: "Mia Reid", nights: ["2026-08-01"] }], nights: ["2026-08-01"] }, CLUB_FORMAT_TEST,
+    );
+
+    await runAsConnectionAndBrowser("approve_booking_request", approve, {
+      id: "req-1", adultSupervisionReason: "Aunt is next door.", adultSupervisionShown: adultSupervision.children,
+    });
+
+    expect(h.approveGeneral).toHaveBeenCalledWith(
+      expect.objectContaining({ supervision: { adultSupervisionReason: "Aunt is next door.", adultSupervisionShown: adultSupervision.children } }),
+    );
   });
 });
 

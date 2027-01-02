@@ -511,7 +511,7 @@ ask for a payment that would be refused.
 
 > **Upgrade note (#5403).** The officers' **Admin Booking Bumped** alert is sent
 > again. The pending-booking job sends it, once per booking, when it releases a
-> pending booking at its hold deadline because there is no longer room for its
+> pending booking because there is no longer room for its
 > party. Its subject names the member, the stay dates and the booking reference
 > (`{{bookingReference}}`), so officers can tell two bumps for the same member
 > apart. A subject your club saved on an earlier version has no booking
@@ -712,6 +712,16 @@ ask for a payment that would be refused.
 > saved its own wording for that email, the dates and price in it are already
 > right, but the sentence appears only once you add the token.
 
+> **Upgrade note (ALP-1447, waitlist offers a rule blocks).** A new email,
+> **Waitlist Offer Blocked** (`waitlist-offer-blocked`), tells a waiting member that
+> one of their lodges cannot offer them a place, because their stay is shorter than
+> its minimum or their party has no paid-up adult member. It goes once for each
+> booking, lodge and reason ([when it goes](waitlist.md#when-a-rule-blocks-an-offer)).
+> Its wording is editable. Your version must keep `{{lodgeRefusalNote}}`, the sentence
+> that names the lodge, the dates and the rule. Before a copy that failed is tried
+> again, the app checks that the sentence is still true. If it is not, the copy is
+> dropped, and the next search that passes the member over can send a new one.
+
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
 > officers each time the app decides by itself that a refund made in the Stripe
@@ -872,6 +882,20 @@ ask for a payment that would be refused.
 > before it sends these emails as it always did, with nothing kept for a
 > later run.
 
+> **Upgrade note (ALP-1431).** A member gets one new email, **Booking Free Hold Lodge
+> Full**, when their own free booking was left on hold and the lodge is now full, so the
+> hold job cancels it. It says the lodge is full, that nothing was charged, and that they
+> can book other dates or contact the club. If account credit had been used on the booking,
+> it also says how much went back: **Booking Bumped** and **Booking Guests Cancelled** now do
+> the same, through `{{creditRestoredMessage}}`. If you saved your own wording for either
+> of those two, add that token to show it; it is empty when there was none. The new email is not **Booking Bumped**, which speaks of
+> a non-member booking, so wording you saved for that message does not apply here. Keep
+> `{{checkIn}}` and `{{checkOut}}` if you edit it. Officers get **Admin Booking Bumped**
+> with a reason that says the same. Its built-in text no longer says "at its hold
+> deadline", because these bookings have none; if you saved your own wording, check that
+> line. **Admin Booking Review Waiting** can now also say that a booking with nothing to
+> pay was stopped; approving that one confirms it at once if the lodge has room.
+
 > **Upgrade note (ALP-1385).** Officers get one new email, **Admin Booking Review
 > Waiting**, when a booking on hold is stopped before it is confirmed, or a member
 > sends an unpaid booking in, because a child has a night with no adult who has agreed
@@ -881,6 +905,12 @@ ask for a payment that would be refused.
 > you edit the wording: the first two say which of the two happened and what becomes of
 > the beds. If the app is stopped from sending it, it goes on a later run, for up to
 > seven days while the booking still waits.
+
+> **Upgrade note (ALP-1405).** The same email now also goes out when someone joins a
+> group and a child in their party has a night with no adult, and when someone who joined
+> before this version goes to pay for such a place. `{{waitingNote}}` and
+> `{{waitingBedsNote}}` say which it is, so keep them. For a group join it replaces the
+> **new booking** email, so officers hear once.
 
 > **Upgrade note (ALP-1376).** A booking that holds no beds can be paid after the
 > lodge has filled. The booking is then cancelled and the money goes back. A
@@ -1033,6 +1063,14 @@ Two consequences worth knowing before you edit one:
   list beside a refund only its Xero credit note records, it says why and what to
   check (ALP-1245). `{{amount}}` is the amount to check and `{{paidAmount}}` what the
   invoice shows. The message is locked to always send.
+- **`{{heldRefundNote}}` on *Bank transfer refund to check* says what to check
+  and how to answer (ALP-1230).** It gives the amount, each credit note's number,
+  amount and date, when the earlier refund was raised, and either the two answers
+  on the Refund requests page or that the refund task has to be checked before it
+  is paid. The message is locked to always send.
+- **`{{heldRefundAnswer}}` on *Your refund on hold* is the club's answer
+  (ALP-1230):** the refund is still owed and comes by bank transfer, or it had
+  already been made. One message serves both, so keep the token.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute
   closes, and once more if a dispute already reported lost is later reported

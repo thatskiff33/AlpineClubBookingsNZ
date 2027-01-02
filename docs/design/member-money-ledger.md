@@ -435,7 +435,7 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R23 | Xero credit-note allocation, allocation removal, note/payment void, hand-made note adoption | Post/reverse the specific Xero-owned application or settlement fact through section 6, using its object/version and original links. An allocation changes which debt is settled; it never posts Bank/Stripe cash without a payment fact. App-origin echoes acknowledge coverage only. A void reverses the provider-owned fact once and creates one treasurer task where an app obligation/document still needs resolution. Never reverse an independently evidenced Stripe/officer cash fact just because its note was voided. Legacy note-derived bank hand-backs use section 10's explicit decision. |
 | R24 | Late, superseded, duplicate or deleted-booking capture, retained or refunded | Record actual cash by R06 even if the booking is archived. Automatic return/approval creates RP by R05 and pays it by R12. Held money stays a liability/unapplied negative AR, not income. A keep decision applies it to an existing charge or creates the explicitly retained charge once; rendering uses that charge's invoice. Refunding an unexported/unbilled capture creates no credit against an unrelated booking invoice. |
 | R25 | Ask raised/replaced/carried/withdrawn; intent setup/cancel; reminder; invoice delivery/retry; source-only name/date correction | No new money legs. Instruments name obligations and collectible slices; withdrawing an instrument leaves debt. A real price change is R02. Preserve #3340's collection scope: no automatic catch-up billing of historical under-collection, no card ask for a bank invoice already collecting it. |
-| R26 | Historical import, back-post and correction | Link existing booking lines, credit lots, subscription snapshots, provider receipts and refund facts once. Reconstruct exact event pairs where evidence allows; otherwise an approved, explicitly labelled opening event uses Opening control. Unknown cents/attribution remain a blocking finding, never zero or an invented receipt. Corrections reverse/re-post with provenance; historical export coverage is adopted, not resent. |
+| R26 | Historical import, back-post and correction | Link existing booking lines, credit lots, subscription snapshots, provider receipts and refund facts once. Reconstruct exact event pairs where evidence allows; otherwise an approved, explicitly labelled opening event uses Opening control. Unknown cents/attribution remain a blocking finding, never zero or an invented receipt. Corrections reverse/re-post with provenance; historical export coverage is adopted, not resent. The trial run (#4521) is described [after the steps in section 8](#the-trial-run-of-old-bookings-4521). |
 
 A deposit settle (#5008, `INV-ADDPAY-053`) posts R01 for the whole charge and the
 deposit's R08 applied to it, leaving the rest open; the balance request it raises
@@ -661,7 +661,7 @@ whole components, so `sliceKey` stays empty. `createXeroCreditNote` and
 the note's and the payment's existing keys, with the Xero id as the provider
 object; a replay hashes the stored request's lines, never rebuilt ones. A note
 whose cents differ is `CENTS`; one naming no single debt (a watermark note) or a
-missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note already
+missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note still
 covers is `ALREADY_COVERED`. The coverage key refuses a race that loses; the
 losing document retries once, sees the winner and records `ALREADY_COVERED`, so
 it still has a manifest (#5553; all three roles here). One limit: a Stripe
@@ -852,9 +852,7 @@ a successor from covering a stay cancelled since. An update of the
 child's invoice stands on the successor once it exists; an update recorded
 before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
 so (manifests are write-once). It loses nothing: an update copies the issued
-invoice's amounts and covers no component. The refund roles' own cover read
-does not yet skip released cover (`release: { is: null }`); that is #5724,
-separate from this. Primaries refused before this release have no row, and
+invoice's amounts and covers no component. Primaries refused before this release have no row, and
 none is backfilled. A read-only query lists the candidates: every group
 child's created primary invoice with no manifest row. That is wider than the
 refused ones (it includes a child invoice created before primary manifests were
@@ -877,7 +875,15 @@ Coverage ends only by an insert-only `MemberMoneyExportCoverageRelease` row,
 written by `releaseCombinedGroupInvoiceManifest` (from the void handlers, the
 recorder or the payments cycle's sweep below) when Xero holds the invoice void
 or holds no such invoice, never when it carries money; the next document then
-covers the component at the next coverage generation. A replacement invoice
+covers the component at the next coverage generation. Every check for cover
+already held, the invoices', the edit credit note's and the three refund
+roles', counts only live cover, by one condition (`LIVE_COVER_MANIFEST`,
+#5724). Nothing releases refund or edit-note cover yet. Whoever builds that
+release must also settle two things these checks do not: a note recorded
+`ALREADY_COVERED` before the release stays a conflict, as only the two invoice
+roles have a successor under `|after-release`; and a capture receipt's sum of
+the cents other receipts cover (`coveredByOtherReceipts`) still counts
+released rows. A replacement invoice
 whose settlement's earlier invoice still covers a child is `ALREADY_COVERED`
 like any other: a visible conflict row with no coverage, so nothing sent to
 Xero goes unrecorded, even behind an earlier invoice that carries money and
@@ -1108,6 +1114,85 @@ crossed. Before G save durable per-row legacy values and ship a dry-run-first
 reconstruction tool, prove it with post-switch events and parity. After H a
 schema rollback alone does not restore money. Never restore a production backup
 as an automatic downgrade and lose intervening events.
+
+### The trial run of old bookings (#4521)
+
+M9 part 2 delivered step B's dry run for bookings (2a) and paid groups (2b):
+`pnpm run member-money:back-post`, in
+[`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
+It always rolls back. Account credit, subscriptions and the run that saves are
+later parts.
+
+Each booking is one transaction, in this order:
+
+1. The old ledger's missing lines, then R01, an R26 for each edit and review,
+   and R04, each event with its own lines on its own day.
+2. R06 and R07, one payment row at a time, oldest first, each posted `deferred`.
+3. R05 where a stored row names the debt and accounts for every cent of it; then
+   R12 by the slice key that row marks, and R14. A refund no row names is
+   posted unapplied, and said. Then R08: each receipt, oldest first, collects
+   what the charge still owes. Collected before the refunds, $300.00 in, $60.00
+   back and $50.00 more in on a $290.00 charge would leave the $50.00
+   uncollected. Where the booking has account credit the journal lacks, nothing
+   is collected, so part 3 can post the credit first.
+4. A voided bank refund note nobody has answered leaves the booking out (D2).
+5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
+   They wait for a commit, so a rolled-back run would never meet them.
+6. The judgement: the booking-ledger census with its journal comparisons, the
+   receipt and refund censuses, the application caps, the old ledger's card and
+   bank money against the journal's, and what the app's records say is owed or
+   kept against what the journal holds. Anything that differs leaves the whole
+   booking out. Two findings are the live journal's own expected state, and pass
+   on a booking it already held: cash collected on a charge cut since, as far as
+   the cut goes, and a reservation whose card refund row is still open. Funding
+   a refund takes its receipt's collection back and collects the rest again.
+   That is no new collection, and the excess it leaves is that much smaller.
+
+A booking with no charge to post is "not a sale" only where nothing says it was
+one. A paid event, money received before any cancellation, or account credit a
+cancellation did not give back leaves it out instead. A paid event a later
+reversal took back says nothing, and neither does a $0.00 one on a $0.00 booking
+with no money and no credit on it. The reason is `DATE_UNKNOWN` where its
+cancellation has no day, else `SALE_WITHOUT_CHARGE`. The old ledger confirms a
+cancelled booking only from its cancellation's stored figures, so one cancelled
+before events were kept, or refunded in full first, has none.
+
+Two limits. An edit whose price is already inside the confirmation's nights has
+only its fee left to post, so a booking back-posted before its edit shows the
+later price from the first day. The app did not keep whether an old hand-back
+was cash, so it posts from the bank and the list says so.
+
+#### A paid group
+
+One settlement and every joiner its organiser ever paid for are one
+transaction, because one receipt (R15) pays for all of them. Each joiner takes
+the steps above. What is the group's own:
+
+- **Which payment paid for a joiner** is one rule (`INV-PAY-195`). Only a card
+  payment can be followed by another, so an earlier payment's joiners all have a
+  refund debt naming it.
+- **The receipt** of the payment the settlement is on now posts through the live
+  door, dated by Stripe's stored record of the charge, or `paidAt` where there is
+  none, and no share is collected until the refunds are in. An
+  earlier payment has no door that could post it. Its receipt must be in the
+  journal already, told by its own cash leg and never by its key. Otherwise the
+  group is left out (`GROUP_PAID_AGAIN`).
+- **A card payment made too late for anyone** is given back whole and leaves the
+  settlement `REFUNDED` with no joiner, or only ones whose place is free. It has no receipt to post, and the group
+  is judged on its earlier payment, or has nothing to post.
+- **A card refund** names no debt: the app kept its row with no key. A joiner's
+  closed debts and recorded refunds on one card payment are paired only where
+  they pair one to one with no two amounts equal. $15.00 twice is
+  `GROUP_REFUND_NOT_RECORDED`, and so is an old combined refund (before #3653).
+- **A bank share** is paid back by the organiser's one hand-back. Its stored
+  shares must match the old ledger's refund lines to the cent. It counts as paid
+  only once an officer completed it, though the old ledger has it as refunded
+  from the cancel.
+- **The judgement** takes each joiner's share of the receipt off before comparing
+  cash, because that cash leg names no booking, then reads the group census.
+
+One joiner who cannot be proved leaves the whole group out, named, with their own
+reason. Half of one payment is never posted.
 
 ## 9. Bug-scenario acceptance matrix
 
@@ -1619,18 +1704,30 @@ payment. A payment the group's receipt already names is not recorded this way
 either, even after it was refunded in full and the settlement moved to another card
 payment.
 
-**A settlement paid more than once (ALP-1367).** When every joiner's money has gone
-back, the group stays open, so a new joiner can be paid for by a second card payment
-on the same settlement. Each payment has its own receipt, once. The first keeps
-`group-receipt:<settlement>`; a later card payment posts
-`group-receipt:<settlement>:stripe:<intent>`. No stored key changes. A payment counts
-as recorded when any of the settlement's receipts names it, reversed or not. A later
-payment posts only when every earlier receipt proves it was for another one. Refunds,
-hand-backs, fees and the group census all use the receipt of the payment that paid
-for that joiner. A bank payment after a card one has no key of its own yet, so it posts
-no receipt and the group census lists it (ALP-1418). A second bank payment after a first
-would post none either, but no way to reach one was found: after both hand-backs the app
-answers `already_settled`.
+**A settlement paid more than once (ALP-1367, ALP-1418).** When a card payment has gone
+back to every joiner, the group stays open, so a new joiner can be paid for by a second
+payment on the same settlement, by card or by bank transfer. Each payment has its own
+receipt, once:
+
+- the first, whatever paid it, keeps `group-receipt:<settlement>`;
+- a later card payment posts `group-receipt:<settlement>:stripe:<intent>`;
+- a later bank payment posts `group-receipt:<settlement>:xero:<invoice>`, named by the
+  Xero invoice it paid.
+
+No stored key changes. A payment counts as recorded when any of the settlement's receipts
+names it, reversed or not. What a receipt is of comes from its own cash line: the Stripe
+intent, or the Xero invoice. A later payment posts only when every earlier receipt proves
+it was for another one. Bank cash that names no invoice proves it was no card payment, but
+may be any bank payment. Refunds, hand-backs, fees and the group census all use the receipt
+of the payment that paid for that joiner. A payment the provider gives no date for is dated
+when it settles, whichever key it takes, never by the settlement's paid date, which is then
+empty or an earlier payment's.
+
+An invoice voided and raised again has no receipt until one is paid, and then only for the
+one paid. Nothing follows a bank payment today: a hand-back leaves the settlement paid, so
+the app answers `already_settled` to a card or a second bank transfer. The rule covers both
+orders all the same. A later bank payment settled before ALP-1418 has no receipt; the group
+census lists it and M9 posts it under these keys.
 
 Until Stripe answers, and again if the refund later fails, report v3 rightly lists
 the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
@@ -1841,12 +1938,17 @@ Owner decisions on #4519: a new bill for a season whose unpaid invoice was voide
 replaces the old debt (10 Nov 2026); M7 ships whole (18 Nov 2026); and, on
 31 Dec 2026, subscriptions bill in the app only while Xero is off, cash on a
 charge closed as already paid stays held for the member, and a part reduction is
-split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
+split in proportion; and a voided bill's debt clears while another live or paid
+invoice covers everyone on it (ALP-1396). The rules are `INV-MONEY-060`,
+`INV-MONEY-061` and `INV-MONEY-062`.
 
 - **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
   id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live
   hand payment, plus its top-up where a payment beside it was deleted. R20 is named by the cancellation participant or the age-up
   adjustment.
+- **Clear and return.** A covered voided bill's R18 is reversed exactly, and a return
+  reverses that reversal, so the number of journals in the chain says whether the
+  charge stands. A bill partly let off is withdrawn instead, under a chained key.
 - **Receipt and collection are separate events.** A close can then let go of the
   cash without reversing it, and an unmark can still reverse it later.
 - **Reductions.** R20 takes whole components out and charges what is left back
@@ -1861,9 +1963,14 @@ split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
 - **The census** (`member-money:subscription-census`) takes the deploy time from
   the operator and never guesses it.
 
-Not in M7: withdrawing an app-only bill confirmed by mistake, taking payment for a
-joining fee in the app, recording a joining fee an officer invoices later, and
-history from before the deploy (M9, #4521).
+- **Joining fees** (ALP-1394, `INV-MONEY-063`). Each has a row of its own, so its Xero
+  payments (`joining-fee-xero-receipt:<organisation>:<payment>`), its void and a later
+  officer invoice run through the subscription engine (`charge-posting.ts`), told which
+  kind of charge it is by a `ChargeSubject`. A bank transfer recorded with Xero off
+  (M14) uses the same row and door.
+
+Not in M7: withdrawing an app-only bill confirmed by mistake, taking cash for a
+joining fee in the app, and history from before the deploy (M9, #4521).
 
 ## 11. Proposed children, in shipping order
 

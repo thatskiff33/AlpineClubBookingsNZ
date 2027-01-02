@@ -10,6 +10,8 @@ import {
   IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
   IB_LATE_CASH_UNPROVED_EVENT_REASON,
   IB_LATE_CASH_CLOSED_TASK_EVENT_REASON,
+  BANK_REFUND_HELD_EVENT_REASON,
+  BANK_REFUND_TO_CHECK_EVENT_REASON,
   IB_LATE_CASH_NOTE_REFUND_EVENT_REASON,
   GROUP_JOINER_PAYS_OWN_EVENT_REASON,
 } from "@/lib/manual-settlement-reversal-event";
@@ -804,6 +806,8 @@ describe("getStuckStateDashboard", () => {
                     IB_LATE_CASH_CLOSED_TASK_EVENT_REASON,
                     // ALP-1245: the same notice for money left off the refund list beside a refund only its note records, no cancel.
                     IB_LATE_CASH_NOTE_REFUND_EVENT_REASON,
+                    BANK_REFUND_HELD_EVENT_REASON,
+                    BANK_REFUND_TO_CHECK_EVENT_REASON,
                     // #3672: the group payer-switch marker.
                     GROUP_JOINER_PAYS_OWN_EVENT_REASON,
                   ],

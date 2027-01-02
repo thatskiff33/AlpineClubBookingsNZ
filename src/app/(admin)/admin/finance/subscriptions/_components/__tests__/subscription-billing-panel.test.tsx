@@ -747,6 +747,46 @@ describe("subscription billing panel", () => {
     expect(mocks.confirm.mock.calls[0]![0].description).toMatch(/1 exception will be recorded without invoicing\. 1 warning below: confirming invoices that charge\./);
   });
 
+  it("points out another Xero invoice the app did not count, and still lets the officer confirm (ALP-1462)", async () => {
+    mocks.canEdit.mockReturnValue(true);
+    const base = payload({ decisionDate: CLUB_TODAY });
+    const seen = "Member One has another invoice in Xero for this season that the app did not count as a subscription: INV-0003 for $115.00, paid.";
+    servePayload({ ...base, exceptions: [], preview: { ...base.preview, exceptions: [{ fingerprint: "seen", message: seen, code: "UNCOUNTED_XERO_INVOICE" }] } });
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    expect((await screen.findByText(seen)).parentElement?.textContent).toContain("Check before confirming");
+    expect(screen.getByText("Open exceptions").nextSibling?.textContent).toBe("0");
+    expect(screen.getByRole("button", { name: "Confirm and queue annual batch" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it.each([
+    [12, "12 members billed here have not been checked for other invoices in Xero. Press Repair Stale Linked Members, then refresh this preview."],
+    [1, "1 member billed here has not been checked for other invoices in Xero. Press Repair Stale Linked Members, then refresh this preview."],
+    [0, null],
+  ])("with %i members not yet checked for other invoices, says so above the charges, and nothing at zero (ALP-1462)", async (uncheckedForOtherInvoices, line) => {
+    mocks.canEdit.mockReturnValue(true);
+    const base = payload({ decisionDate: CLUB_TODAY });
+    servePayload({ ...base, preview: { ...base.preview, uncheckedForOtherInvoices } });
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    const confirm = await screen.findByRole("button", { name: "Confirm and queue annual batch" });
+    const shown = screen.queryByText(/not been checked for other invoices/);
+    expect(shown?.textContent ?? null).toBe(line);
+    if (shown) expect(shown.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    [["Ann Example"], "1 member billed here could not be checked for other invoices. Look at their invoices in Xero before you confirm: Ann Example."],
+    [["Ann Example", "Sam Example"], "2 members billed here could not be checked for other invoices. Look at their invoices in Xero before you confirm: Ann Example, Sam Example."],
+    [[], null],
+  ])("names members the repair cannot check, %j, apart from those it can (ALP-1462)", async (names, line) => {
+    mocks.canEdit.mockReturnValue(true);
+    const base = payload({ decisionDate: CLUB_TODAY });
+    servePayload({ ...base, preview: { ...base.preview, uncheckedForOtherInvoices: 0, couldNotCheckForOtherInvoices: names.map((memberName) => ({ memberId: memberName, memberName })) } });
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    await screen.findByRole("button", { name: "Confirm and queue annual batch" });
+    expect(screen.queryByText(/could not be checked/)?.textContent ?? null).toBe(line);
+    expect(screen.queryByText(/Repair Stale Linked Members/)).toBeNull();
+  });
+
   it("asks the officer to decide for a closed family's member, counted and listed apart from the other exceptions (#4110 decision 4)", async () => {
     mocks.canEdit.mockReturnValue(true);
     mocks.confirm.mockResolvedValue(false);

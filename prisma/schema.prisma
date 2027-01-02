@@ -750,6 +750,8 @@ model Member {
   memberSubscriptionsManuallyPaid            MemberSubscription[]                    @relation("MemberSubscriptionManualPaidBy")
   membershipChargesReceived                  MembershipSubscriptionCharge[]          @relation("MembershipChargeRecipient")
   membershipChargesConfirmed                 MembershipSubscriptionCharge[]          @relation("MembershipChargeConfirmer")
+  joiningFeeCharges                          MemberJoiningFeeCharge[]                @relation("JoiningFeeChargeMember")
+  joiningFeeChargesCreated                   MemberJoiningFeeCharge[]                @relation("JoiningFeeChargeCreator")
   familyInvoiceMarkersMarked                 FamilyGroupSeasonInvoiceMarker[]        @relation("FamilyInvoiceMarkerMarkedBy")
   familyInvoiceMarkersReleased               FamilyGroupSeasonInvoiceMarker[]        @relation("FamilyInvoiceMarkerReleasedBy")
   membershipBillingExceptions                MembershipBillingException[]            @relation("MembershipBillingExceptionMember")
@@ -1242,6 +1244,13 @@ model MemberSubscription {
   // subscription never released, which keeps the idempotencyKey byte-identical
   // to the pre-#2147 shape.
   voidGeneration       Int       @default(0)
+  // ALP-1462 (INV-MONEY-064): the member's other live Xero invoices for the season
+  // that the last membership check did not count as their subscription, for the
+  // billing preview to point out: [{id, number, totalCents, partCredited, paid}] by id, in
+  // integer cents. Replaced whole by every check. [] is "looked, and none"; NULL
+  // is "not looked at", or a row on an invoice or not required. Shape and rules:
+  // src/lib/subscription-uncounted-invoice.ts. Never evidence that anyone paid.
+  uncountedXeroInvoices Json?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
 
@@ -1733,6 +1742,44 @@ model JoiningFee {
 
   @@unique([membershipTypeId, ageTier, effectiveFrom])
   @@index([membershipTypeId, ageTier, effectiveFrom, effectiveTo], map: "JoiningFee_effective_lookup_idx")
+}
+
+enum MemberJoiningFeeChargeSource {
+  APPROVAL
+  // An officer invoiced it after the approval.
+  LATER_INVOICE
+  // Rebuilt from a journal event an earlier release posted without a row.
+  LEDGER
+  // Copied in from before the ledger (ALP-1421).
+  HISTORY
+}
+
+// ALP-1394 (INV-MONEY-063): one member's joining fee, charged once and never
+// repriced. The row is what a writer locks, what a merge moves, and what names
+// the fee's one live Xero invoice.
+model MemberJoiningFeeCharge {
+  // The member it was first charged to, so R19 keeps its key
+  // (`joining-fee:<id>`). Not a relation: a merge deletes that member.
+  id                String                       @id
+  memberId          String
+  // Null: the member was exempt. Raw-SQL CHECK JoiningFeeCharge_amount_positive.
+  chargedCents      Int?
+  source            MemberJoiningFeeChargeSource
+  chargedAt         DateTime
+  createdByMemberId String?
+  // The live invoice. Cleared when Xero voids it, so the fee can be invoiced
+  // again. Raw-SQL CHECK JoiningFeeCharge_exempt_has_no_invoice.
+  xeroInvoiceId     String?                      @unique
+  // When that invoice was last read whole.
+  invoiceReadAt     DateTime?
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+
+  member    Member  @relation("JoiningFeeChargeMember", fields: [memberId], references: [id], onDelete: Restrict)
+  createdBy Member? @relation("JoiningFeeChargeCreator", fields: [createdByMemberId], references: [id], onDelete: SetNull)
+
+  @@index([memberId])
+  @@index([createdByMemberId])
 }
 
 model MembershipTypeAgeTier {
@@ -2395,6 +2442,7 @@ model Booking {
   otherLodge                  OtherLodge?                     @relation(fields: [otherLodgeId], references: [id], onDelete: Restrict)
   waitlistOfferedLodge        Lodge?                          @relation("BookingWaitlistOfferedLodge", fields: [waitlistOfferedLodgeId], references: [id], onDelete: SetNull)
   waitlistAlternateLodges     BookingWaitlistAlternateLodge[]
+  waitlistRefusalReceipts     WaitlistRefusalReceipt[]
   createdBy                   Member?                         @relation("BookingsCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   deletedBy                   Member?                         @relation("BookingsDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
   adminReviewedBy             Member?                         @relation("BookingsAdminReviewed", fields: [adminReviewedById], references: [id], onDelete: SetNull)
@@ -2942,7 +2990,8 @@ model GroupBookingSettlement {
   status                PaymentStatus @default(PENDING)
   // Per-child refund plan {childId: cents} persisted on the organiser-cancel
   // first run so a crash-interrupted re-drive applies the RECORDED amounts
-  // (never recomputes — tier drift is unsafe). #1236
+  // (never recomputes — tier drift is unsafe). #1236. #5631: a bank close that
+  // divided the refund afresh replaces it, with the first plan under `dividedFrom`.
   refundPlan            Json?
   // When a press was last given the card payment already on this settlement
   // (ALP-1144, INV-PAY-032). The clean-up waits two hours from it, and never
@@ -4570,6 +4619,29 @@ model BookingWaitlistAlternateLodge {
 
   @@unique([bookingId, lodgeId])
   @@index([lodgeId])
+}
+
+// ALP-1447 (`INV-CAP-047`): the record that a waiting member is owed, or was
+// sent, the one email saying this lodge cannot offer them a place for this
+// reason. The unique key is what makes it once: the row stays for the booking's
+// life, through the rule being lifted and brought back. Only an email that ended
+// unsent because it was out of date or withheld takes its row away. Written only by
+// `recordWaitlistRefusalNotices`, with its `OwedNotice`, in the transaction that
+// skipped the entry or returned it to the waitlist. `refusalCode` is a
+// `WaitlistRefusalCode`, kept as text so a release can add a rule the release
+// draining beside it does not know.
+model WaitlistRefusalReceipt {
+  id             String   @id @default(cuid())
+  bookingId      String
+  offeredLodgeId String
+  refusalCode    String
+  createdAt      DateTime @default(now())
+
+  booking      Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  offeredLodge Lodge   @relation(fields: [offeredLodgeId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, offeredLodgeId, refusalCode])
+  @@index([offeredLodgeId])
 }
 
 // ---------------------------------------------------------------------------
@@ -6284,6 +6356,7 @@ model Lodge {
   promoCodes               PromoCodeLodge[]
   waitlistOfferedBookings  Booking[]                       @relation("BookingWaitlistOfferedLodge")
   waitlistAlternateEntries BookingWaitlistAlternateLodge[] @relation("WaitlistAlternateLodge")
+  waitlistRefusalReceipts  WaitlistRefusalReceipt[]
   workPartyEvents          WorkPartyEvent[]
   instructions             LodgeInstruction[]
   bookingRequests          BookingRequest[]

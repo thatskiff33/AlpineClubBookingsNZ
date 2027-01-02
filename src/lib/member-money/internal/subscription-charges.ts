@@ -2,7 +2,8 @@ import type { MemberMoneyOrigin } from "@prisma/client";
 import type { CalendarDate } from "../../club-time";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyLegPlan, type MemberMoneyPlan, type MemberMoneySource } from "./plan";
-import { allocateByLargestRemainder, splitUnderPostedCode } from "./tax";
+import { allocateByLargestRemainder } from "../../money-largest-remainder";
+import { splitUnderPostedCode } from "./tax";
 
 /**
  * SUBSCRIPTION CHARGES, JOINING FEES AND THEIR RECEIPTS AS PLANS (#4519, Ledger
@@ -96,7 +97,7 @@ export function planJoiningFee(input: {
   if (!wholeCents(input.feeAmountCents) || input.feeAmountCents === 0) throw new MemberMoneyPlanError(["a joining fee needs positive integer cents"]);
   const debtor: MemberMoneyDebtor = { kind: "MEMBER", memberId: input.memberId };
   return {
-    ...common, kind: "CHARGE", reason: "Joining fee on an approved application",
+    ...common, kind: "CHARGE", reason: "Joining fee charged",
     obligations: [{ key: eventKey, kind: "CHARGE", debtor, faceCents: input.feeAmountCents, evidence: {} }],
     legs: [
       { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: input.feeAmountCents, debtor, obligationKey: eventKey, evidence: {} },

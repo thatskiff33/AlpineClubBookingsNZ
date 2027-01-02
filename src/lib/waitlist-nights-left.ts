@@ -3,7 +3,7 @@ import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-fina
 import {
   loadSeasonRateData,
   recalculateBookingPromo,
-} from "@/lib/booking-guest-removal-service";
+} from "@/lib/booking-guest-reprice";
 import { bookingOwner } from "@/lib/booking-owner";
 import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
 import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
@@ -22,6 +22,7 @@ import { toGroupDiscountConfig } from "@/lib/policies/booking-route-decisions";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { carriesUnvaluedStoredNight } from "@/lib/stored-night-price-write";
+import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
 import type { FreedNightRange } from "@/lib/waitlist-queue";
 import { firstNightLeft, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
 import { automaticReviewReason } from "@/lib/review-reason-label";
@@ -31,7 +32,7 @@ import { automaticReviewReason } from "@/lib/review-reason-label";
  * their nights, and every promo code in the shape the re-price needs.
  */
 export const WAITLIST_REPRICE_INCLUDE = {
-  guests: { include: { nights: true } }, // per-night sets (issue #713)
+  guests: { include: { nights: true, member: { select: { ageTier: true } } } }, // per-night sets (issue #713)
   promoRedemptions: {
     include: {
       guestTargets: { select: { bookingGuestId: true } },
@@ -152,6 +153,7 @@ export function freedNightsLeft(range: FreedNightRange, today: Date): FreedNight
 /** What shortening an entry reads of a guest, whichever load it came from. */
 type ShorteningGuest = Pick<BookingGuest, "id" | "ageTier" | "isMember" | "consentStatus" | "stayStart" | "stayEnd"> & {
   nights: ReadonlyArray<Pick<BookingGuestNight, "stayDate" | "priceCents">>;
+  member: { ageTier: AgeTier } | null;
 };
 
 /** What shortening an entry reads and writes of its no-adult review. */
@@ -314,6 +316,8 @@ export async function repriceWaitlistCandidate(
   // the offer the member is about to be sent and keeps a settings read out from
   // under the per-lodge capacity lock this transaction holds.
   subscriptionLockoutMode?: SubscriptionLockoutMode,
+  /** Age tiers the offer pass read before its transaction, for the same reason as the mode. */
+  readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<number | null> {
   const shortened = stay.requestedCheckIn !== null;
   /**
@@ -380,6 +384,7 @@ export async function repriceWaitlistCandidate(
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
       seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
       subscriptionLockoutMode,
+      readAgeTierSettings,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
       // refusal FOR, and the operator reading the failure needs the name.

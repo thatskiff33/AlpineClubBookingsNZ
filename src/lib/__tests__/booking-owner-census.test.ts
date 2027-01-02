@@ -653,7 +653,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/bookings/[id]/arrival-time/route.ts::bookingOwner(booking).memberId !== user.id &&#1",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#0",
   "src/app/api/bookings/[id]/arrival-time/route.ts::onBehalf: bookingOwner(booking).memberId !== session.user.id,#1",
-  "src/app/api/bookings/[id]/cancel-preview/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !officerReach) {#0",
+  "src/app/api/bookings/[id]/cancel-preview/route.ts::const ownBooking = bookingOwner(booking).memberId === session.user.id;#0",
   "src/app/api/bookings/[id]/change-requests/quote/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#1",
@@ -976,13 +976,18 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // declares `organisation`.
   "src/app/api/admin/booking-reviews/route.ts::organisation: { select: { name: true, email: true } },#0",
   "src/app/api/admin/payments/manual-refund-tasks/route.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1295: `BOOKING_OWNER_XERO_CONTACT_SELECT`, what `bookingOwnerXeroContactId`
+  // reads. Verified by hand: written `satisfies Prisma.BookingSelect`, and given
+  // to a payment's, a refund task's and the extra invoice's own booking; Booking
+  // declares `organisation`.
+  "src/lib/bank-refund-void-answer.ts::organisation: { select: { name: true, xeroContactId: true } },#0",
   "src/lib/bed-allocation-removal.ts::organisation: { select: { name: true, email: true } },#0",
   // #5407: `BUMP_NOTICE_BOOKING_SELECT`, what the bump-notice sweep reads
   // again. Verified by hand: written through
   // `Prisma.validator<Prisma.BookingSelect>()`, read back through
   // `Prisma.BookingGetPayload<{ select: typeof … }>`, and passed as `select` to
   // `booking.findUnique`; Booking declares `organisation`.
-  "src/lib/booking-bump-notice-owed.ts::organisation: { select: { name: true, email: true } },#0",
+  "src/lib/booking-bump-notice-common.ts::organisation: { select: { name: true, email: true } },#0",
   // #3750: the change-request decision route's `includeRequestDetail`, moved
   // out of the route file to keep it in budget. Verified by hand: it is passed
   // as `include` to `bookingChangeRequest.findUnique`, and `organisation` sits
@@ -1082,6 +1087,11 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // `Prisma.validator<Prisma.BookingSelect>()` and passed as `select` to
   // `booking.findUnique`; Booking declares `organisation`.
   "src/lib/waitlist-offer-window-restart.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1447: inside `NOTICE_SELECT`, what a waitlist refusal notice reads again.
+  // Verified by hand: written through
+  // `Prisma.validator<Prisma.WaitlistRefusalReceiptSelect>()` under its `booking`
+  // relation; Booking declares `organisation`.
+  "src/lib/waitlist-refusal-notices.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-booking-repair-types.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-inbound/settlement-conflicts.ts::include: { booking: { include: { member: true, organisation: { select: { name: true, email: true } } } } };#0",
   // #5528: a type position (`Prisma.BookingGetPayload`), compile-checked against Booking.

@@ -122,7 +122,7 @@ export async function completeUnderPaymentRows<T>(
  * committed, the status it left is never marked paid, and any later recount of
  * the payment decides it again.
  */
-async function recountUnprovenPayments(paymentIds: readonly string[]): Promise<void> {
+export async function recountUnprovenPayments(paymentIds: readonly string[]): Promise<void> {
   if (paymentIds.length === 0) return;
   try {
     const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");

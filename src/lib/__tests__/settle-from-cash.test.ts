@@ -20,6 +20,7 @@ vi.mock("@/lib/xero-inbound/refund-request-paid-back", () => ({ readRefundReques
 vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
   const read = async (tx: unknown, readNotes: (db: unknown) => Promise<unknown>) => ({ notesCounted: await readNotes(tx), centsByPayment: leaves.failedCardCents });
   return {
+    readFailedLaterCardRefunds: async () => [],
     readFailedCardRefundRecountCentsIn: (tx: unknown, _payments: unknown, readNotes: (db: unknown) => Promise<unknown>) => read(tx, readNotes),
     readFailedCardRefundRecountCentsByPayment: () => {
       throw new Error("the settle decides on its own transaction, never the root client's snapshot");
@@ -426,6 +427,8 @@ describe("decideInternetBankingReceiptFigure: a keep's whole refunded total (#44
         findMany: async () => [{ kind: "PRIMARY", source: "INTERNET_BANKING", status: "PENDING", amountCents: 30_000, refundedAmountCents: 0, reason: "internet_banking_booking_payment" }],
         aggregate: async () => ({ _sum: { refundedAmountCents: 0 } }),
       },
+      // ALP-1230: no refund on the refund list either, so no note is weighed against one.
+      manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: null } }) },
       memberCredit: { findMany: async () => [] },
       xeroObjectLink: { findMany: linkFindMany },
       // #5466: no edit on the booking anchors a note.

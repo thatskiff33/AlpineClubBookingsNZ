@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
 import { groupOrganiserHandBackTasksWhere, readGroupOrganiserHandBackShares } from "../../group-organiser-hand-back-rules";
+import { JOINER_REFUND_DEBT_SELECT, paidByEarlierGroupPayment } from "../../group-joiner-payment";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "../../payment-recovery-keys";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
@@ -15,7 +16,7 @@ import { cardRefundObligationOfRecoveryKey } from "./refund-obligation-map";
 import { readSettlementGroupReceipts } from "./stripe-clearing-read";
 
 /**
- * THE GROUP CENSUS (#4518, Ledger M6a and M6b). A settlement refunded in full can be paid again by card (ALP-1367), so
+ * THE GROUP CENSUS (#4518, Ledger M6a and M6b). A settlement refunded in full can be paid again (ALP-1367, ALP-1418), so
  * it is read one payment at a time (`settlementPayments`): each receipt with the shares it paid for and the refunds out
  * of its own payment, and whatever no receipt covers. M6b's classes, on what goes back out of each payment
  * (`INV-MONEY-058`). A refund with no R12, and a reservation no refund answered, are the refund census's
@@ -53,8 +54,10 @@ interface GroupPayment {
   shares: Share[];
   /** What it took: the settlement's total for its current payment, receipt or not, and an earlier one's own frozen shares. */
   cents: number;
-  /** The settlement for its current payment, or what no receipt covers; an earlier card payment's intent. */
+  /** The settlement for its current payment, or what no receipt covers; an earlier payment's own intent or invoice. */
   identity: string;
+  /** What its receipt says paid it: a Stripe intent, or the Xero invoice a bank payment paid. */
+  named: string | null;
   /** Its Stripe intent, where it is a card payment one can be named for. */
   intent: string | null;
   /**
@@ -70,24 +73,24 @@ const creditsOn = (receipt: Receipt, bookingId: string) =>
 
 /**
  * The uncovered shares an EARLIER payment than the settlement's own paid for, on what the record names, never amount or
- * date: a card refund of the joiner's share out of another payment, or bank cash on a card settlement and the reverse. A
- * share with neither stays with the current payment, whose cash is its settlement's total either way.
+ * date: the one rule on the joiner's refund debts (`paidByEarlierGroupPayment`), or bank cash on a card settlement and
+ * the reverse. No live door leaves that second pair without such a debt, so only damaged records show it, and the old
+ * ledger's census reports the share itself. A share with neither stays with the current payment, whose cash is its settlement's total either way.
  */
 async function paidByAnEarlierPayment(tx: Db, settlement: Settlement, uncovered: readonly Share[]): Promise<ReadonlySet<string>> {
-  const refunds = uncovered.length === 0 ? [] : await tx.paymentRefund.findMany({
-    where: { paymentTransactionId: null, stripePaymentIntentId: { not: null }, payment: { bookingId: { in: uncovered.map((share) => share.bookingId) } } },
-    select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
-  const elsewhere = new Set(refunds.filter((row) => row.stripePaymentIntentId !== settlement.stripePaymentIntentId).map((row) => row.payment.bookingId));
+  const debts = uncovered.length === 0 ? [] : await tx.paymentRecoveryOperation.findMany({
+    where: { bookingId: { in: uncovered.map((share) => share.bookingId) }, ...ORGANISER_CHILD_REFUND_KEY_WHERE }, select: { ...JOINER_REFUND_DEBT_SELECT, bookingId: true } });
+  const earlier = (share: Share) => paidByEarlierGroupPayment(settlement, debts.filter((debt) => debt.bookingId === share.bookingId));
   const otherKind: CaptureKind = settlement.source === "STRIPE" ? "BANK_RECEIPT" : "CARD_CAPTURE";
-  return new Set(uncovered.filter((share) => elsewhere.has(share.bookingId) || share.kind === otherKind).map((share) => share.id));
+  return new Set(uncovered.filter((share) => earlier(share) || share.kind === otherKind).map((share) => share.id));
 }
 
 /**
- * The settlement's payments (ALP-1367). A receipt is of the payment its own cash leg names, never of the one the
- * settlement points at now; one that names none is held to the settlement's total only while it stands alone. A share
- * belongs to the receipt it is bridged to, or that credits its joiner. What no receipt covers is the current payment's
- * where that was captured and has no receipt, unless the record shows an earlier one paid for it
- * (`paidByAnEarlierPayment`); the rest is an earlier payment's, known only by its shares.
+ * The settlement's payments (ALP-1367, ALP-1418). A receipt is of the payment its own cash leg names, never of the one the
+ * settlement points at now, a bank one by its invoice as a card one by its intent; one that names none is held to the
+ * settlement's total only while it stands alone. A share belongs to the receipt it is bridged to, or that credits its
+ * joiner. What no receipt covers is the current payment's where that was captured and has no receipt, unless the record
+ * shows an earlier one paid for it (`paidByAnEarlierPayment`); the rest is an earlier payment's, known only by its shares.
  */
 async function settlementPayments(tx: Db, settlement: Settlement, shares: readonly Share[]): Promise<GroupPayment[]> {
   const proven = await readSettlementGroupReceipts(tx, settlement.id);
@@ -95,8 +98,10 @@ async function settlementPayments(tx: Db, settlement: Settlement, shares: readon
     .map((event) => [event.eventKey, event.journal]));
   const receipts = proven.flatMap(({ eventKey, payment }) => { const journal = journals.get(eventKey); return journal ? [{ payment, journal }] : []; });
   const pointer = settlement.stripePaymentIntentId;
-  const current = receipts.find(({ payment }) => (pointer ? payment.kind === "CARD" && payment.intent === pointer : payment.kind === "BANK"))
-    ?? (receipts.length === 1 && receipts[0]!.payment.kind === "UNPROVEN" ? receipts[0]! : null);
+  const namesNone = ({ payment }: (typeof receipts)[number]) => payment.kind === "UNPROVEN" || (!pointer && payment.kind === "BANK" && payment.invoice === null);
+  const current = receipts.find(({ payment }) => (pointer ? payment.kind === "CARD" && payment.intent === pointer
+    : payment.kind === "BANK" && payment.invoice !== null && payment.invoice === settlement.xeroInvoiceId))
+    ?? (receipts.length === 1 && namesNone(receipts[0]!) ? receipts[0]! : null);
   const links = await tx.memberMoneySourceLink.findMany({ where: { bookingLedgerLineId: { in: shares.map((share) => share.id) } }, select: { bookingLedgerLineId: true, journalId: true } });
   const bridge = new Map(links.map((link) => [link.bookingLedgerLineId, link.journalId]));
   const receiptOf = new Map(shares.map((share) => [share.id, (receipts.find(({ journal }) => journal.id === bridge.get(share.id))
@@ -104,16 +109,17 @@ async function settlementPayments(tx: Db, settlement: Settlement, shares: readon
   const payments = receipts.map((receipt): GroupPayment => {
     const own = shares.filter((share) => receiptOf.get(share.id) === receipt.journal);
     const intent = receipt.payment.kind === "CARD" ? receipt.payment.intent : receipt === current ? pointer : null;
-    return { current: receipt === current, receipt: receipt.journal, shares: own, intent, settled: true,
-      ...(receipt === current ? { cents: settlement.amountCents, identity: settlement.id } : { cents: sumCents(own), identity: intent ?? settlement.id }) };
+    const named = receipt.payment.kind === "BANK" ? receipt.payment.invoice : intent;
+    return { current: receipt === current, receipt: receipt.journal, shares: own, intent, named, settled: true,
+      ...(receipt === current ? { cents: settlement.amountCents, identity: settlement.id } : { cents: sumCents(own), identity: named ?? settlement.id }) };
   });
   const uncovered = shares.filter((share) => !receiptOf.get(share.id));
   const captured = !current && isCapturedTransactionStatus(settlement.status);
   const earlier = captured ? await paidByAnEarlierPayment(tx, settlement, uncovered) : new Set(uncovered.map((share) => share.id));
   const [older, own] = [uncovered.filter((share) => earlier.has(share.id)), uncovered.filter((share) => !earlier.has(share.id))];
-  if (older.length > 0) payments.push({ current: false, receipt: null, shares: older, cents: sumCents(older), identity: settlement.id, intent: null, settled: true });
+  if (older.length > 0) payments.push({ current: false, receipt: null, shares: older, cents: sumCents(older), identity: settlement.id, intent: null, named: null, settled: true });
   if (!current) {
-    payments.push({ current: true, receipt: null, shares: own, cents: settlement.amountCents, identity: settlement.id, intent: pointer,
+    payments.push({ current: true, receipt: null, shares: own, cents: settlement.amountCents, identity: settlement.id, intent: pointer, named: pointer,
       settled: captured && settlement.paidAt !== null && ((receipts.length === 0 && older.length === 0) || own.length > 0) });
   }
   return payments;
@@ -195,14 +201,14 @@ function checkReceipt(payment: GroupPayment, add: AddFinding): void {
   if (credited !== cents || receipt.lines.length !== shares.length + 1) add("GROUP_SHARE_AMOUNT_DRIFT", null, identity, cents - credited);
 }
 
-/** What only two receipts read together show: one joiner, or one card payment, in both. */
+/** What only two receipts read together show: one joiner, or one payment, in both. */
 function checkReceiptsTogether(payments: readonly GroupPayment[], shares: readonly Share[], settlementId: string, add: AddFinding): void {
-  const live = payments.flatMap(({ receipt, intent }) => (receipt && !receipt.reversedBy ? [{ receipt, intent }] : []));
+  const live = payments.flatMap(({ receipt, named }) => (receipt && !receipt.reversedBy ? [{ receipt, named }] : []));
   const credited = new Map<string, number>();
   const taken = new Set<string>();
-  for (const { receipt, intent } of live) {
-    if (intent && taken.has(intent)) add("GROUP_CAPTURE_COUNTED_TWICE", null, intent, sumCents(receipt.lines.filter((line) => line.side === "DEBIT")));
-    if (intent) taken.add(intent);
+  for (const { receipt, named } of live) {
+    if (named && taken.has(named)) add("GROUP_CAPTURE_COUNTED_TWICE", null, named, sumCents(receipt.lines.filter((line) => line.side === "DEBIT")));
+    if (named) taken.add(named);
     for (const bookingId of new Set(receipt.lines.flatMap((line) => line.bookingId ?? []))) {
       const cents = sumCents(creditsOn(receipt, bookingId));
       const before = credited.get(bookingId);

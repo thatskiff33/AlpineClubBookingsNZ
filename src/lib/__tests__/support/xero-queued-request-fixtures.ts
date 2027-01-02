@@ -37,6 +37,8 @@ function unallocatedNote(id: string, cents: number) {
 
 export type FakeCreditNotes = Map<string, ReturnType<typeof unallocatedNote>>;
 
+type PaymentBody = { amount?: number; reference?: string; invoice?: { invoiceID?: string } };
+
 /**
  * The real senders against a fake Xero: the client, the invoiced party's
  * contact, the contact-repair wrapper and the refund settlement are stood in
@@ -56,6 +58,15 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
   const invoicePayments = await import("@/lib/xero-invoice-payments");
   // An edit's credit note reads its invoice's amount due before creating anything (#3993).
   const invoices = new Map<string, Record<string, unknown>>();
+  /** A payment is then on the invoice it names, as in Xero: an officer's Retry reads it back before it links it (ALP-1312). `amountDue` stays whole: suites queue a change's note on a paid invoice. */
+  const recordPayment = (operation: SentPayment["operation"], { amount = 0, reference, invoice }: PaymentBody = {}) => {
+    const paymentID = `${prefix}xero-payment-${++documents}`;
+    const cents = Math.round(amount * 100);
+    paid.push({ operation, cents, paymentID });
+    const paidInvoice = invoices.get(invoice?.invoiceID ?? "");
+    if (paidInvoice) paidInvoice.payments = [...((paidInvoice.payments as unknown[] | undefined) ?? []), { paymentID, amount, reference, status: "AUTHORISED" }];
+    return { body: { payments: [{ paymentID }] } };
+  };
   const handlers: Record<string, (...args: never[]) => unknown> = {
     createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines; contact?: unknown }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
       const known = idempotencyKey ? answered.get(idempotencyKey) : undefined;
@@ -66,9 +77,9 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       const cents = linesCents(body.invoices[0]!.lineItems);
       sent.push({ operation: "createInvoices", cents });
       const id = `${prefix}xero-invoice-${++documents}`;
-      const invoice = { invoiceID: id, invoiceNumber: `INV-${id}`, status: "AUTHORISED", contact: body.invoices[0]!.contact, total: cents / 100, amountDue: cents / 100, amountPaid: 0 };
+      const invoice: Record<string, unknown> = { invoiceID: id, invoiceNumber: `INV-${id}`, status: "AUTHORISED", contact: body.invoices[0]!.contact, total: cents / 100, amountDue: cents / 100, amountPaid: 0 };
       invoices.set(id, invoice);
-      const reply = { body: { invoices: [invoice] } };
+      const reply = { body: { invoices: [{ ...invoice }] } };
       if (remembersKeys && idempotencyKey) answered.set(idempotencyKey, { at: Date.now(), body: asSentToXero(body), reply });
       return reply;
     },
@@ -77,18 +88,10 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
     getInvoice: async (_tenant: string, invoiceId: string) => {
       const invoice = invoices.get(invoiceId);
       if (!invoice) throw new Error(`The fake Xero holds no invoice ${invoiceId}`);
-      return { body: { invoices: [invoice] } };
+      return { body: { invoices: [{ ...invoice }] } };
     },
-    createPayment: async (_tenant: string, body: { amount?: number }) => {
-      const paymentID = `${prefix}xero-payment-${++documents}`;
-      paid.push({ operation: "createPayment", cents: Math.round((body.amount ?? 0) * 100), paymentID });
-      return { body: { payments: [{ paymentID }] } };
-    },
-    createPayments: async (_tenant: string, body: { payments?: Array<{ amount?: number }> }) => {
-      const paymentID = `${prefix}xero-payment-${++documents}`;
-      paid.push({ operation: "createPayments", cents: Math.round((body.payments?.[0]?.amount ?? 0) * 100), paymentID });
-      return { body: { payments: [{ paymentID }] } };
-    },
+    createPayment: async (_tenant: string, body: PaymentBody) => recordPayment("createPayment", body),
+    createPayments: async (_tenant: string, body: { payments?: PaymentBody[] }) => recordPayment("createPayments", body.payments?.[0]),
     createCreditNotes: async (_tenant: string, body: { creditNotes: Array<{ lineItems: Lines }> }) => {
       const cents = linesCents(body.creditNotes[0]!.lineItems);
       sent.push({ operation: "createCreditNotes", cents });
@@ -144,11 +147,12 @@ let runs = 0;
 /**
  * The outbox worker running `operationId` alone: made the oldest row, so the
  * scan takes it first (after 2010, where the tax schedule starts). #4234:
- * first, no PENDING row but the suite's own (`prefix`) may be there to consume.
+ * first, no PENDING row but the suite's own may be there to consume: those under
+ * `prefix`, and `alsoOwned`, its rows on ids the app itself made.
  */
-export async function runOutboxRow(prisma: PrismaClient, operationId: string, prefix: string) {
+export async function runOutboxRow(prisma: PrismaClient, operationId: string, prefix: string, alsoOwned: readonly string[] = []) {
   const pending = await prisma.xeroSyncOperation.findMany({ where: { status: "PENDING", localId: { startsWith: prefix } }, select: { localId: true } });
-  await assertNoForeignPendingXeroOperations(prisma, pending.map((row) => row.localId!));
+  await assertNoForeignPendingXeroOperations(prisma, [...pending.map((row) => row.localId!), ...alsoOwned]);
   const oldest = new Date(Date.UTC(2020, 0, 1) - ++runs * 1_000);
   await prisma.$executeRaw`UPDATE "XeroSyncOperation" SET "createdAt" = ${oldest}, "updatedAt" = ${oldest} WHERE "id" = ${operationId}`;
   const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");

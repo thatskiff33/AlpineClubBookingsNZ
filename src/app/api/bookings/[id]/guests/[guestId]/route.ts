@@ -1,8 +1,10 @@
 import { loadModificationLinesAuditFields } from "@/lib/booking-modification-lines";
 import { editRefundBankTransferPayee } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
+import { finishFreeHold } from "@/lib/free-hold-settle";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -170,6 +172,7 @@ export async function DELETE(
         settlementMethod,
         subscriptionLockoutMode,
         hostingCoverageOverride,
+        notifyMember,
         today: clubTodayDateOnly,
       }), LOCK1_HOLDER_TRANSACTION_BUDGET
     );
@@ -234,6 +237,8 @@ export async function DELETE(
       bookingId,
       supersededPrimaryPaymentIntents: result.supersededPrimaryPaymentIntents,
     });
+
+    await finishFreeHold(bookingId, result.freeHold, { format, job: "guestRemoval", actorMemberId: session.user.id });
 
     // Process the Stripe refund outside the transaction (avoids holding the
     // advisory lock during the Stripe API call). Only the Stripe-refundable
@@ -329,6 +334,7 @@ export async function DELETE(
     // #3369: the owner as the transaction already resolved them — a school's
     // booking has no member row to re-read, and these are the person-shaped
     // projection the invented school member used to supply.
+    await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
     const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);
     if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
@@ -352,6 +358,7 @@ export async function DELETE(
         refundAmountCents: result.refundAmountCents,
         accountCreditAmountCents: result.accountCreditAmountCents,
         appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+        heldForCheckCents: result.heldForCheckCents,
         unpaidAskCancelled: result.unpaidAskCancelled,
         // #2390: same words as the edit preview and the booking history when a
         // usage cap stopped the promotion reaching somebody on this booking.
@@ -388,6 +395,7 @@ export async function DELETE(
       priceDiffCents: result.priceDiffCents,
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
+      heldForCheckCents: result.heldForCheckCents,
       settlementMethod: result.settlementMethod,
       policyRetainedAmountCents: result.policyRetainedAmountCents,
       stripeRefundId: refund.stripeRefundId ?? null,

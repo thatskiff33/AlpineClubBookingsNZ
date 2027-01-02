@@ -1,5 +1,6 @@
 import { reconcileOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
 import { type Invoice } from "xero-node";
+import { isJoiningFeeInvoiceRole, recordJoiningFeeInvoice, repairJoiningFeeOfInvoice } from "@/lib/joining-fee-invoice";
 import { prisma } from "@/lib/prisma";
 import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubToday } from "@/lib/club-time";
@@ -11,12 +12,11 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
-import {
-  buildSubscriptionInvoiceMatchOptions,
-  checkMembershipStatus,
-  hasStrongSubscriptionInvoiceMatch,
-} from "@/lib/xero-membership-sync";
-import { OTHER_SUBSCRIPTION_INVOICE_ROLE, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { checkMembershipStatus } from "@/lib/xero-membership-sync";
+import { buildSubscriptionInvoiceMatchOptions, hasStrongSubscriptionInvoiceMatch } from "@/lib/xero-subscription-invoice-match";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
+import { retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { settleVoidedChargesOnInvoice } from "@/lib/subscription-void-cover-settle";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledSupplementaryInvoiceStamp } from "@/lib/xero-cancelled-invoice-status";
@@ -108,6 +108,8 @@ export async function reconcileXeroInvoice(
 
   await reconcileOrganiserExtraInvoiceCash(invoice);
   const invoiceUrl = buildXeroInvoiceUrl(invoice.invoiceID);
+  // ALP-1394: before the links are read, so a joining fee's own link is among them.
+  const ofJoiningFee = await repairJoiningFeeOfInvoice(invoice.invoiceID);
   const [existingLinks, recoveredBookingScopedLinks] = await Promise.all([
     prisma.xeroObjectLink.findMany({
       where: {
@@ -141,6 +143,8 @@ export async function reconcileXeroInvoice(
     (invoice.overpayments?.length ?? 0) + (invoice.prepayments?.length ?? 0);
   for (const link of relatedLinks) {
     if (link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE) continue;
+    // ALP-1394: written only under the fee's row, so a stale read never turns a voided invoice's links back on.
+    if (ofJoiningFee && isJoiningFeeInvoiceRole(link.role)) continue;
     // A voided reversal stops counting as coverage and is not raised again (`INV-PAY-151`).
     const retired = retiredCardRefundReversalLink(link.role, invoice.status);
     await upsertXeroObjectLink({
@@ -245,6 +249,8 @@ export async function reconcileXeroInvoice(
   // R07 (#4519): a subscription or top-up charge's payments, from this full read,
   // and those the check above confirmed deleted.
   await recordSubscriptionInvoicePayments({ tenantId, invoice, deletedPaymentIds: deletedPaymentLinks.confirmedDeleted });
+  // The same for a joining fee's invoice, and its void (ALP-1394).
+  await recordJoiningFeeInvoice({ tenantId, invoice, deletedPaymentIds: deletedPaymentLinks.confirmedDeleted });
 
   const seasonYear = await buildSeasonYearFromInvoice(invoice, yearEndMonth);
   // Member-less inbound gate (#2109 FIX-3): the reconciler sees ONE invoice at a
@@ -279,6 +285,9 @@ export async function reconcileXeroInvoice(
       }
     }
   }
+
+  // ALP-1396: this invoice may cover a member whose own bill was voided, or have stopped covering them.
+  await settleVoidedChargesOnInvoice(invoice.invoiceID);
 
   await writeXeroInboundAuditLogs({
     source: "xero-inbound-invoice",

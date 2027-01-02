@@ -1,5 +1,5 @@
 /**
- * The record that Xero holds an applied-credit allocation (`INV-PAY-196`,
+ * The record that Xero holds an applied-credit allocation (`INV-PAY-198`,
  * `INV-MOD-017`), per credit note and invoice, in one of two shapes and never both:
  *
  * - ONE ANCHOR on the Payment (`APPLIED_CREDIT_REMAINDER_ALLOCATION`), where the app

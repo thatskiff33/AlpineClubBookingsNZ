@@ -59,15 +59,16 @@ export function getBookingPaymentMode(
 }
 
 /**
- * ALP-1385 (`INV-HOST-058`): a hold whose last non-member has gone. No hold job picks
- * it up (its hold date is cleared), so its owner pays for it now, on the terms
- * `create-payment-intent` takes the payment on. Never an organiser-settled place.
+ * ALP-1385 (`INV-HOST-058`): a hold whose last non-member has gone. Its hold date is
+ * cleared and no card is charged later, so its owner pays for it now, on the terms
+ * `create-payment-intent` takes the payment on. One that owes nothing is booked instead
+ * (`settleFreeHold`, `INV-MOD-065`). Never an organiser-settled place.
  */
 export function isHoldPaidNow(booking: BookingPaymentFlowState): boolean {
   return booking.status === "PENDING" && canCreateImmediatePaymentIntent(booking);
 }
 
-/** Query form of `isHoldPaidNow`, for the dashboard's read. */
+/** Query form of `isHoldPaidNow`, for the dashboard's read and the hold job's. */
 export const HOLD_PAID_NOW_WHERE = {
   status: "PENDING",
   hasNonMembers: false,

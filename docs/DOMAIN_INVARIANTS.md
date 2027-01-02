@@ -151,6 +151,9 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 | `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
 | `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
+| `INV-MONEY-062` | A voided bill's debt clears while another invoice covers everyone on it |
+| `INV-MONEY-063` | A joining fee has one row, one debt, one live Xero invoice |
+| `INV-MONEY-064` | Billing preview points out a Xero invoice the app did not count |
 
 ## Booking Dates And Capacity
 
@@ -219,6 +222,8 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-043` | An offer's window runs from the email that tells the member |
 | `INV-CAP-044` | A late waitlist offer covers only the nights left |
 | `INV-CAP-045` | A passed night starts one offer pass per lodge a day |
+| `INV-CAP-046` | No waitlist offer the lodge's own rules would refuse |
+| `INV-CAP-047` | A rule blocking a waitlist offer is emailed once |
 | `INV-CAP-011` | Waitlisted and offered bookings hold no capacity until confirmed |
 | `INV-CAP-012` | A waitlist offer reprices at current rates and states what is payable |
 | `INV-CAP-013` | A member is present on only one live booking per lodge night |
@@ -433,7 +438,9 @@ Prefix `INV-PAY`.
 | `INV-PAY-192` | A refund only its Xero note records counts once |
 | `INV-PAY-193` | A payment that finds the lodge full tells member and officers once |
 | `INV-PAY-194` | A cancelled booking is invoiced only for money or credit it settled |
-| `INV-PAY-196` | A synced credit note is shared over the member's credits one way |
+| `INV-PAY-196` | A refund a credit note may repeat is held until answered |
+| `INV-PAY-197` | An old whole-group refund is divided by booking value |
+| `INV-PAY-198` | A synced credit note is shared over the member's credits one way |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -442,6 +449,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-036` | Each group-cancel child's refund credit-note enqueue commits inside that child's cancel transaction |
 | `INV-PAY-037` | Failed settlement refunds stay durably owed; no child mirror applies twice |
 | `INV-PAY-114` | An organiser child's refund: one recorded Stripe refund from the combined payment |
+| `INV-PAY-195` | A joiner's refund comes out of its own group card payment |
 | `INV-PAY-123` | An organiser-card child's appeal refunds from the combined payment |
 | `INV-PAY-105` | Group settlements stay bound to their emailed invoice until paid or voided |
 | `INV-PAY-181` | Settling a group never replaces an unread, processing or taken card payment |
@@ -558,7 +566,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
 | `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
-| `INV-MOD-065` | Approving a parked booking that owes nothing books it |
+| `INV-MOD-065` | Booking a stay that owes nothing once it waits for nobody |
 
 ### Adult-member hosting
 
@@ -629,6 +637,9 @@ Prefix `INV-HOST`.
 | `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
 | `INV-HOST-058` | Children's rule asked again before a booking is confirmed or charged |
 | `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
+| `INV-HOST-060` | Joining a group with a child's night and no adult |
+| `INV-HOST-061` | Approving a request with a child's night and no adult |
+| `INV-HOST-062` | Whose age the children's rule goes by for a linked guest |
 
 ### Booking requests
 

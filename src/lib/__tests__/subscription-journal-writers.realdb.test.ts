@@ -30,7 +30,8 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-const PREFIX = `race-m7w-${randomUUID().slice(0, 8)}-`;
+// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
+const PREFIX = `race-m7w-x${randomUUID().slice(0, 8)}-`;
 const SEASON = 2026;
 const DECISION = new Date("2026-07-01T00:00:00.000Z");
 const TYPE = `${PREFIX}type`;
@@ -568,7 +569,8 @@ const censusOf = async (chargeIds: string[]) => {
     if (action === "void") {
       await sync.releaseVoidedSubscriptionInvoice({ memberId: b, subscriptionId: bRow, seasonYear: SEASON, voidedInvoiceId: invoiceId });
     } else {
-      const { excludeOtherSubscriptionInvoice, OTHER_SUBSCRIPTION_INVOICE_ROLE } = await import("@/lib/subscription-other-live-invoice");
+      const { excludeOtherSubscriptionInvoice } = await import("@/lib/subscription-other-live-invoice");
+      const { OTHER_SUBSCRIPTION_INVOICE_ROLE } = await import("@/lib/subscription-cover-facts");
       const link = await db.xeroObjectLink.create({ data: { localId: bRow, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: OTHER_SUBSCRIPTION_INVOICE_ROLE } });
       try {
         expect(await excludeOtherSubscriptionInvoice({ memberId: b, seasonYear: SEASON, invoiceId }, officer)).toBe(true);
@@ -810,7 +812,7 @@ const censusOf = async (chargeIds: string[]) => {
     const journal = await doors.resolveSubscriptionMoneyPostingContext();
     const approve = (memberId: string, amountCents: number | null = null) => db.$transaction(async (tx) => {
       const resolved = await joining.resolveJoiningFeeCharge(memberId, { store: tx, amountCents, seasonYear: SEASON, asOf });
-      await joining.postJoiningFeeCharge(tx, journal, { memberId, fee: resolved, actorMemberId: officer });
+      await joining.postJoiningFeeCharge(tx, journal, { memberId, fee: resolved, actorMemberId: officer, source: "APPROVAL", seasonYear: SEASON, asOf });
       return resolved.kind;
     });
     expect([await approve(joiner), await balance(joiner)]).toEqual(["owed", 2_300]);

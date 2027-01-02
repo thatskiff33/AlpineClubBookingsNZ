@@ -108,6 +108,7 @@ const mockTx = {
   $executeRaw: mockExecuteRaw,
   // ALP-1269: no row, so the minimum stay counts the nights asked for.
   waitlistMinimumStayPolicy: { findMany: async () => [] },
+  minimumStayPolicy: { findMany: async () => [] },
   member: { findMany: fenceMemberFindMany() },
   lodge: {
     findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),
@@ -252,7 +253,8 @@ vi.mock("@/lib/bed-allocation-lifecycle", async () => {
 // before it turns an offer into held capacity. Only that one export is stubbed
 // (partial mock) so the rest of the policy module stays real for every other
 // consumer in this graph.
-const mockValidateMinimumStay = vi.fn();
+// No minimum refuses a stay unless a test says so: the offer pass asks of every stay (`INV-CAP-046`).
+const mockValidateMinimumStay = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({ valid: true, violations: [] }));
 vi.mock("@/lib/booking-policies", async () => {
   const actual =
     (await vi.importActual("@/lib/booking-policies")) as typeof import("@/lib/booking-policies");
@@ -308,7 +310,7 @@ vi.mock("@/lib/membership-type-policy", () => ({
   priceBookingGuestsWithMembershipTypePolicy: (...args: unknown[]) =>
     mockPriceWithPolicy(...args),
 }));
-vi.mock("@/lib/booking-guest-removal-service", () => ({
+vi.mock("@/lib/booking-guest-reprice", () => ({
   loadSeasonRateData: (...args: unknown[]) => mockLoadSeasonRateData(...args),
   recalculateBookingPromo: (...args: unknown[]) =>
     mockRecalculateBookingPromo(...args),

@@ -33,8 +33,8 @@ function answeredRefundHasMoreThanItsDebt(payment: AnsweredPayment, operationId:
 /** What `readSpareOnDebt` found another card refund's hand-made refund could pay of this one, and whether an answer given again would pay it. */
 export interface SpareOnDebt {
   cents: number;
-  /** The refunds those cents are from. */
-  refundIds: string[];
+  /** The refunds those cents are from, oldest recorded first, and how many are from each. */
+  centsByRefund: ReadonlyMap<string, number>;
   paidByAnAnswer: boolean;
 }
 

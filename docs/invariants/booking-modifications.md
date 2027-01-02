@@ -200,7 +200,13 @@ arrive in and whatever gaps they hold: `deriveStayEnvelopeFromNights` in
 `src/lib/stay-envelope-from-nights.ts` [INV-DATE-012] is the one definition
 the create and modification writers share. A guest stay range outside the
 current envelope is not rejected —
-it auto-expands the booking's dates (issue #713). The database enforces the
+it auto-expands the booking's dates (issue #713). So when the booking editor
+sends night sets and the typed dates change, `fitPartyNights`
+(`src/components/edit-booking/fit-guest-nights.ts`) refits every guest's nights
+to those dates. Nights outside go. Everyone who held the stay's first or last
+night gains extensions at that end, keeping interior gaps. If a shortened end
+is empty, the same guests cover it. An end nobody held gains nothing. A guest
+left with no nights gets the full new stay (ALP-1311). The database enforces the
 envelope as a safety net with deferred constraint triggers
 (`BookingGuest_stay_range_within_booking`,
 `Booking_dates_consistent_with_guests`) that validate at COMMIT, so a
@@ -224,7 +230,7 @@ season-rate change between booking and edit never rolls into unchanged nights
 exactly theirs, policy permitting). Edits also price each untouched guest over
 exactly the night set they hold (#1093): a partial-stay guest never grows
 phantom nights because an unrelated guest was added or removed. A booking date
-change is the deliberate reset: it moves every guest — partial stays included —
+change without explicit stays for guests resets every guest — partial stays included —
 onto the full new range (the batch-path policy) and re-syncs their
 `BookingGuestNight` rows to the newly priced nights, and a guest added mid-life
 gets night rows at creation so later edits honour the prices they joined at.
@@ -712,22 +718,34 @@ cancel commits (`settleableStatusesFor`). One an edit's new price superseded goe
 
 ## INV-MOD-065
 
-Approving the review of a booking parked in AWAITING_REVIEW that owes nothing
-books it in the same transaction (ALP-1324): the $0 payment, PAID, its
-confirmation ledger lines. PAYMENT_PENDING at $0 is a dead end, because no pay
-door takes it.
+A booking that owes nothing is booked where it stops waiting, in that transaction:
+the $0 payment, PAID, its confirmation ledger lines. No pay door takes $0.
 
-- **Owes nothing** is price less credit applied, read under the locks. Credit
-  above the price goes back.
+- **An officer approves its review** (ALP-1324): parked in AWAITING_REVIEW, or left
+  PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`) because the
+  review opened without parking it (ALP-1407).
+- **The last non-member leaves a hold** (ALP-1431): the edit books it
+  (`settleFreeHold`). A child's night with no adult opens a review instead
+  (`INV-HOST-058`). No room refuses an owner's or officer's edit, never someone
+  leaving or accepting.
+- **The hold job** takes such a hold still waiting, oldest first. With no room it
+  cancels it and tells the owner and officers, but never one that owes money, has an
+  open review, or checks in today or earlier.
+- **Owes nothing** is price and any recorded change fee, less credit applied, read
+  under the locks. Credit above the price goes back.
 - **Beds.** The nights still to come must fit, the booking itself uncounted, or
-  carry an overbooking stamp; otherwise the approval is refused and nothing
-  changes. A finished stay needs none.
+  hold their beds or carry an overbooking stamp (`checkBedsForPayment`); otherwise the
+  approval is refused and nothing changes. A finished stay needs none, and no edit or
+  job books one.
 - **Whole.** No night comes off and nothing is repriced. A stay held from the
-  waitlist is cut to its nights left first (`INV-CAP-044`).
-- **Left out:** a booking that belongs to a booking request, and one that has a
-  payment row.
+  waitlist is cut to its nights left first (`INV-CAP-044`), and then booked if it
+  owes nothing, even when its review opened without parking it (`INV-MOD-013`).
+- **Left out:** a booking request's own booking; one invoiced, switched to internet
+  banking or paid (`isInvoicedOrPaid`; a card payment never finished is no bar,
+  ALP-1406); a DRAFT; and, unless parked, a place its group's organiser pays for.
 
-One writer, `approveParkedStay`. Pins: `waitlist-review-approval.test.ts`,
+One settle step, `settleReleasedStay` (`src/lib/released-stay-settle.ts`). Pins:
+`free-hold-settle.realdb.test.ts`, `waitlist-review-approval.test.ts`,
 `waitlist-nights-left.realdb.test.ts`, `children-need-an-adult.realdb.test.ts`.
 
 ## INV-MOD-014
@@ -809,7 +827,7 @@ active or inactive allocation-link history for the old note/invoice remains a
 tombstone and still blocks reconstruction; only provider-observed inbound repair
 may recreate working state.
 Inbound provider-observed increases/decreases reconcile the slices
-(`INV-PAY-196`) and append a signed offset, never rewriting the historical
+(`INV-PAY-198`) and append a signed offset, never rewriting the historical
 application; superseded links are deactivated, not erased.
 Because Xero omits zero allocations from credit-note responses, inbound repair
 also diffs active applied-credit allocation links and treats a previously linked
@@ -911,9 +929,9 @@ any edit (`INV-MONEY-039`) but judged on the earlier of today and the
 check-in day, so a code that lapsed during the stay is kept, never billed back.
 A correction moves no guest or night, so on a booking whose status already
 holds its beds the pricing pass skips the bed check (through
-`skipBookingLifecycleRules`, which there gates only capacity; a census pins
-that). A booking holding none yet takes the check, as a $0 settle makes it
-PAID. The money is triyder/AlpineClubBookingsNZ#129's: no change fee, an Add's
+`skippedBedCheck`, which gates only capacity; a census pins that) and an
+officer's overbooking approval stands (`INV-LOCKOUT-042`). A booking holding
+none yet takes the check, as a $0 settle makes it PAID. The money is triyder/AlpineClubBookingsNZ#129's: no change fee, an Add's
 reduction returned in full and untiered, a Remove's increase owed on the
 booking, with credit already given and refunds already paid left alone. Every
 other in-progress edit still refuses a promo change (`INV-MOD-019`).

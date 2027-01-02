@@ -10,10 +10,11 @@ import { prisma } from "@/lib/prisma";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
+import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
 import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
-import { isUnansweredCreatingRow, isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { endedInDoubtBeforeCodes, isUnansweredCreatingRow, isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -181,7 +182,7 @@ export const QUEUED_LIVE_COPY_REFUSAL =
 
 /**
  * A live copy of the same document queued beside this operation (review N3):
- * same correlation key, still PENDING, RUNNING or WAITING_PAYMENT. Resolving
+ * same correlation key by either of its names (`documentKeys`), still PENDING, RUNNING or WAITING_PAYMENT. Resolving
  * now would leave that copy to mint a second document. The outbox also
  * cancels such a copy after a resolve (`findResolvedSiblingSince`); this is the
  * cheap, earlier answer.
@@ -214,7 +215,7 @@ export async function findQueuedLiveCopy(
   return db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },
-      correlationKey: operation.correlationKey,
+      correlationKey: { in: documentKeys(operation.correlationKey) },
       entityType: operation.entityType,
       operationType: operation.operationType,
       status: { in: XERO_ACTIVE_OPERATION_STATUSES.filter((status) => !fenced || status !== "PENDING") },
@@ -258,6 +259,7 @@ export async function resolvePrecheckRefusal(operation: {
   startedAt: Date | null;
   queueType: string | null;
   requestPayload: unknown;
+  responsePayload?: unknown;
   correlationKey: string | null;
   entityType: string;
   operationType: string;
@@ -265,6 +267,7 @@ export async function resolvePrecheckRefusal(operation: {
   manuallyResolvedAt: Date | null;
   xeroObjectId: string | null;
   localModel: string | null;
+  replayable?: boolean;
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
     return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
@@ -287,7 +290,7 @@ export async function resolvePrecheckRefusal(operation: {
   }
   const heldInvoice = unansweredInvoiceResolveRefusal(operation);
   if (heldInvoice) return heldInvoice;
-  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && isUnansweredCreatingRow(operation)) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
+  if (operation.replayable !== false && operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && (isUnansweredCreatingRow(operation) || endedInDoubtBeforeCodes(operation))) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).
@@ -298,11 +301,13 @@ export async function resolvePrecheckRefusal(operation: {
 /**
  * #3635 (`INV-INT-025`): the plain mark, status-guarded - the mirror of the
  * retry claims' `manuallyResolvedAt: null` guard, so a retry that claimed the
- * row after the route's read wins. True when this call wrote it.
+ * row after the route's read wins. True when this call wrote it. `asRead`, the
+ * row's `updatedAt`, makes any other change since the read win too: an invoice
+ * another officer has just named on the row (ALP-1295).
  */
-export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string }, db: OperationReader = prisma): Promise<boolean> {
+export async function claimResolvedInXeroMark(input: { id: string; resolvedAt: Date; reason: string; resolvedById: string; asRead?: Date }, db: OperationReader = prisma): Promise<boolean> {
   const claimed = await db.xeroSyncOperation.updateMany({
-    where: { id: input.id, status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null },
+    where: { id: input.id, status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, ...(input.asRead ? { updatedAt: input.asRead } : {}) },
     data: { manuallyResolvedAt: input.resolvedAt, manuallyResolvedReason: input.reason, manuallyResolvedById: input.resolvedById },
   });
   return claimed.count === 1;

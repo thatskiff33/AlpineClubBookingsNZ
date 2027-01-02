@@ -9,6 +9,10 @@ import { OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT, refundAppealCeilingParts } fr
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { organiserCardAppealCeilingFor } from "@/lib/organiser-child-refund";
 import { readApprovedAppealOutcomes } from "@/lib/refund-appeal-outcome";
+import { waitsForStripeRefundAnswer } from "@/lib/held-refund-approval";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
+import { readHeldRequestNotes } from "@/lib/xero-inbound/unproved-note-refund";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
 export async function GET(req: NextRequest) {
@@ -111,7 +115,8 @@ export async function GET(req: NextRequest) {
       const { payment: loadedPayment, ...bookingRest } = listed.booking;
       // #4872 (`INV-PAY-150`): less a live superseded capture's hold-back, which the approval nets too.
       const heldBack = loadedPayment ? await readSupersededCaptureHeldBack(prisma, loadedPayment.id) : undefined;
-      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBack);
+      const ceiling = refundAppealCeilingParts(loadedPayment, listed.booking.creditsFromCancellation, heldBack,
+        loadedPayment && listed.status === "PENDING" ? await readUncountedNoteRefundCents(prisma, loadedPayment.id) : 0);
       // The payment's own columns only, named: never its hand-back or card-refund rows.
       const screenPayment = loadedPayment && {
         id: loadedPayment.id,
@@ -124,6 +129,8 @@ export async function GET(req: NextRequest) {
       const request = {
         ...listed,
         ...outcomes.get(listed.id),
+        // ALP-1230 (`INV-PAY-196`): the credit notes a held request asks about, and which Xero has voided since.
+        ...(isHeldRefundRequestId(listed.id) ? { heldRefund: await readHeldRequestNotes(prisma, { bookingId: listed.bookingId, refundRequestId: listed.id }), stripeRefundToAnswer: waitsForStripeRefundAnswer(loadedPayment) } : {}),
         booking: {
           ...bookingRest,
           payment: screenPayment,

@@ -14,6 +14,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // #5238: these cases pin the save's own writes, driven through the route, not
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
   requireEditQuotedFigures: () => {},
@@ -1287,6 +1289,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
       paymentRefund: { aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }) },
       paymentRecoveryOperation: {
         findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null), // ALP-1433: no refund debt names an earlier payment
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: "op_child" })),
       },

@@ -114,7 +114,7 @@ import {
   enqueueGroupSettlementRefundRecovery,
   markGroupSettlementRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
-import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, isMirrorRefundPlan, legacyRefundPlanTotalCents, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
 import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
 import { reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -134,6 +134,7 @@ import { applyLocalRefundAllocation, foldIntoTransactionRefundedAmount, lockPaym
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { heldAfterRecount, readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -161,6 +162,8 @@ async function planGroupCancelChildRefund(
   if (child.status !== BookingStatus.PAID || !child.payment) return null;
   const payment = extras ? await tx.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
   if (!hasCapturedPayment(payment)) return null;
+  // ALP-1230 (`INV-PAY-196`): what an unanswered credit note may have given back, or a recount has yet to count. No officer is asked here.
+  const noteHeld = await readHeldBankRefund(tx, payment, { officerPays: true });
   const heldBack = await readCardPlanHeldBack(tx, payment.id);
   const refundedAfterCents = await readRefundedAfterCardPlanHeldBack(tx, payment.id);
   const basisCents = cancelRefundableBaseCents({
@@ -168,7 +171,7 @@ async function planGroupCancelChildRefund(
     refundedAmountCents: Math.max(payment.refundedAmountCents, refundedAfterCents ?? 0),
     ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
     // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already promised back by hand is not refunded twice.
-    openNonCancellationHandBackCents: await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false }),
+    openNonCancellationHandBackCents: (await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false })) + (noteHeld ? (await heldAfterRecount(tx, noteHeld, refundedAfterCents ?? 0)).leftAloneIfSecondCents : 0),
     finalPriceCents: child.finalPriceCents,
   });
   return { basisCents, ...calculateRefundAmount(basisCents, tier.days, tier.policy, "card") };
@@ -926,9 +929,9 @@ export type GroupSettlementRefundReplayResult = {
 /**
  * One child's mirror of a frozen pre-#3653 plan, inside the caller's
  * transaction. The replay and the Stuck States bank close share this body.
- * `paidBackBy` says where the money went. Only `card` enqueues a card credit
- * note: a bank close's joiner notes are its records' (#5267). A `bank` close
- * posts the child's plan refund as the bank refund it was (`INV-PAY-153`).
+ * `paidBackBy`: only `card` enqueues a card credit note (a bank close's are its
+ * records', #5267); `bank` posts the plan refund as a bank refund (`INV-PAY-153`)
+ * and its planner has found the share unwritten (`INV-PAY-197`), so is not asked.
  */
 export async function applyLegacyGroupChildRefundMirror(
   tx: Prisma.TransactionClient,
@@ -947,7 +950,7 @@ export async function applyLegacyGroupChildRefundMirror(
   if (!payment.claimedByGroupCancel) {
     return { applied: false, raised: false, refundedCents: 0, queuedOperationId: null };
   }
-  if (payment.planShareWritten) {
+  if (payment.planShareWritten && paidBackBy === "card") {
     await postGroupSettlementRefundLedgerLine({
       store: tx,
       settlement,
@@ -1055,10 +1058,7 @@ export async function executeGroupSettlementRefundPlan(
   }
 
   const plan = deserializeRefundPlan(settlement.refundPlan);
-  let totalRefundCents = 0;
-  for (const cents of plan.values()) {
-    totalRefundCents += cents;
-  }
+  const totalRefundCents = legacyRefundPlanTotalCents(settlement.refundPlan);
   if (totalRefundCents <= 0) {
     return { outcome: "nothing_to_do", mirroredChildren: 0 };
   }

@@ -264,6 +264,7 @@ async function clean() {
   await prisma.bookingRequest.deleteMany({ where: { id: mine } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: ids } });
   await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: ids } });
+  await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: ids } } });
   await prisma.payment.deleteMany({ where: { bookingId: ids } });
   await prisma.booking.deleteMany({ where: { id: ids } });
   await prisma.lodgeBed.deleteMany({ where: { id: mine } });
@@ -748,7 +749,7 @@ async function clean() {
       at(SECOND_MORNING);
       await threeNightMinimum(LODGE_A);
       await booking(SAM);
-      await booking(PAT, { checkIn: "2026-09-02", minute: 5 });
+      await booking(PAT, { checkIn: "2026-09-02", checkOut: "2026-09-05", minute: 5 });
     });
 
     it.each([
@@ -1223,6 +1224,17 @@ async function clean() {
       expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 20000 });
     });
 
+    /** Pat, a guest on Sam's booking, takes themselves off. */
+    async function takeSelfOff(guestId: string) {
+      const { removeBookingGuestInTransaction } = await import("@/lib/booking-guest-removal-service");
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      const journal = await resolveBookingMoneyPostingContext();
+      await prisma.$transaction((tx) => removeBookingGuestInTransaction({
+        tx, bookingId: SAM, guestId, actorMemberId: `${PAT}m`, actorRole: "USER",
+        subscriptionLockoutMode: "NO_BLOCK", yearEndMonth: 3, today: day("2026-08-30"), format: CLUB_FORMAT_TEST, journal,
+      }), { timeout: 20_000 });
+    }
+
     // An invited adult has agreed, so nobody left trips the no-adult rule. The review must stay, or nobody can decide it.
     it("still lets an officer decide a parked party once its only child has left", async () => {
       at("2026-08-30T00:00:00Z");
@@ -1235,13 +1247,7 @@ async function clean() {
       await prisma.bookingGuest.update({ where: { id: child.id }, data: { memberId: `${PAT}m` } });
       await pass();
       expect(await accept("2026-09-01")).toMatchObject({ success: true });
-      const { removeBookingGuestInTransaction } = await import("@/lib/booking-guest-removal-service");
-      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
-      const journal = await resolveBookingMoneyPostingContext();
-      await prisma.$transaction((tx) => removeBookingGuestInTransaction({
-        tx, bookingId: SAM, guestId: child.id, actorMemberId: `${PAT}m`, actorRole: "USER",
-        subscriptionLockoutMode: "NO_BLOCK", yearEndMonth: 3, today: day("2026-08-30"), format: CLUB_FORMAT_TEST, journal,
-      }), { timeout: 20_000 });
+      await takeSelfOff(child.id);
       expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING", finalPriceCents: 15000 });
       expect((await approve()).status).toBe(200);
       expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED", finalPriceCents: 15000 });
@@ -1334,6 +1340,111 @@ async function clean() {
       expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/nothing was changed. decline this booking, then make a new one/i) } });
       expect(await stored(SAM)).toEqual(before);
       expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
+    });
+
+    // ALP-1362 (`INV-MOD-013`): a full lodge never keeps someone who is leaving, so the review opens with the status as it was and no beds.
+    describe("a stay whose review opened again in a full lodge, so it was not parked", () => {
+      const OTHERS = `${PREFIX}others`;
+      const LEFT_OPEN = { status: "PAYMENT_PENDING", adminReviewStatus: "PENDING" };
+
+      /** Approved and waiting for payment, an adult joins, the lodge fills, and the adult takes themselves off. */
+      async function reopenUnparked() {
+        await park("2026-08-30T00:00:00Z"); // a member cannot edit a stay that has begun
+        expect((await approve()).status).toBe(200);
+        await setCapacity(LODGE_A, 2);
+        const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+        const { requireCalendarDate } = await import("@/lib/club-time");
+        await modifyBookingBatch({
+          bookingId: SAM, actor: { id: `${SAM}m`, role: "USER" }, ipAddress: "127.0.0.1",
+          input: { addGuests: [{ firstName: "Pat", lastName: "Test", ageTier: "ADULT", isMember: false }] },
+          todayAtClub: requireCalendarDate("2026-08-30"), format: CLUB_FORMAT_TEST,
+        });
+        expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false, finalPriceCents: 30000 });
+        await booking(OTHERS, { status: "PAID", guests: [guestRow("2026-09-01", "2026-09-04"), guestRow("2026-09-01", "2026-09-04")] });
+        await booking(PAT, { status: "PAID", checkIn: "2026-10-01", checkOut: "2026-10-02" }); // makes Pat's member exist
+        const adult = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: SAM, ageTier: "ADULT" } });
+        await prisma.bookingGuest.update({ where: { id: adult.id }, data: { memberId: `${PAT}m` } });
+        await takeSelfOff(adult.id);
+        expect(await row(SAM)).toMatchObject({ ...LEFT_OPEN, requiresAdminReview: true });
+        expect(await stored(SAM)).toMatchObject({ ...WHOLE, askedFrom: "2026-09-01" });
+      }
+      const freeTheLodge = () => prisma.booking.update({ where: { id: OTHERS }, data: { status: "CANCELLED" } });
+
+      it("is approved for the nights left, at $100.00", async () => {
+        await reopenUnparked();
+        at(SECOND_MORNING);
+        expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", priceCents: 10000, booked: false } });
+        expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+      });
+
+      it("keeps the accepted price when no night has passed", async () => {
+        await reopenUnparked();
+        expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 15000, booked: false } });
+        expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...WHOLE, askedFrom: "2026-09-01" });
+      });
+
+      const holdNonMembers = () => prisma.booking.update({ where: { id: SAM }, data: { status: "PENDING", nonMemberHoldUntil: day("2026-08-31") } });
+
+      it("is booked, with no hold left, when it was on hold for its non-members and owes nothing", async () => {
+        await reopenUnparked();
+        await holdNonMembers();
+        await applyCredit(10000);
+        await freeTheLodge();
+        at(SECOND_MORNING);
+        expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000, booked: true } });
+        expect(await row(SAM)).toMatchObject({ status: "PAID", nonMemberHoldUntil: null });
+      });
+
+      it("keeps a hold on its non-members while it is cut", async () => {
+        await reopenUnparked();
+        await holdNonMembers();
+        at(SECOND_MORNING);
+        expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000, booked: false } });
+        expect(await stored(SAM)).toEqual({ status: "PENDING", ...SHORTENED });
+      });
+
+      it("cancels a card payment still open at the old price", async () => {
+        const settlement = await import("@/lib/booking-modification-settlement");
+        // The queued cancellation is what is proved; running it would call Stripe.
+        const drained = vi.spyOn(settlement, "drainSupersededPrimaryIntents").mockResolvedValue(undefined);
+        await reopenUnparked();
+        await prisma.payment.create({ data: { bookingId: SAM, amountCents: 15000, status: "PENDING", stripePaymentIntentId: "pi_alp1362", transactions: {
+          create: { kind: "PRIMARY", source: "STRIPE", status: "PENDING", amountCents: 15000, stripePaymentIntentId: "pi_alp1362" },
+        } } });
+        at(SECOND_MORNING);
+        expect((await approve()).status).toBe(200);
+        expect(await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: SAM } })).toMatchObject([{ type: "CANCEL_PAYMENT_INTENT", paymentIntentId: "pi_alp1362" }]);
+        expect(drained).toHaveBeenLastCalledWith({ bookingId: SAM, supersededPrimaryPaymentIntents: [expect.anything()] });
+        expect((await row(SAM)).finalPriceCents).toBe(10000);
+        drained.mockRestore();
+      });
+
+      it.each([
+        ["credit covers it", () => applyCredit(12000), { priceCents: 5000, creditReturnedCents: 7000 }],
+        ["its nights left are free", twoFreeNights, { priceCents: 0, creditReturnedCents: 0 }],
+      ] as const)("is booked only once the lodge has a bed, when %s", async (_, pay, expected) => {
+        await reopenUnparked();
+        await pay();
+        at(THIRD_MORNING);
+        const [before, credit] = [await stored(SAM), await balance()];
+        expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/no bed.*nothing was changed/i) } });
+        expect(await stored(SAM)).toEqual(before);
+        expect(await row(SAM)).toMatchObject(LEFT_OPEN);
+        expect(await balance()).toBe(credit);
+        expect(await prisma.payment.count({ where: { bookingId: SAM } })).toBe(0);
+        await freeTheLodge();
+        expect(await approve()).toMatchObject({ status: 200, body: { ...expected, booked: true } });
+        expect(await stored(SAM)).toMatchObject({ status: "PAID", stay: "2026-09-03 to 2026-09-04", finalPriceCents: expected.priceCents });
+        expect(await balance()).toBe(expected.creditReturnedCents || null);
+        expect(await ledger()).toBeGreaterThan(0);
+      });
+
+      it("cannot be approved once every night has passed", async () => {
+        await reopenUnparked();
+        at(FOURTH_MORNING);
+        expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/decline/i) } });
+        expect(await row(SAM)).toMatchObject(LEFT_OPEN);
+      });
     });
 
     // ALP-1324 (`INV-MOD-065`): held for review with no mark from the waitlist, so nothing is repriced.

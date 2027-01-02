@@ -305,7 +305,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.notifyXeroSyncError).not.toHaveBeenCalled();
   });
 
-  // `INV-PAY-196`: every rise on a live booking, whatever its note, is held to the member's balance.
+  // `INV-PAY-198`: every rise on a live booking, whatever its note, is held to the member's balance.
   describe("a rise the member's balance cannot cover", () => {
     /** One sync of a $30 allocation raised to $40, which leaves the member `balanceCents`. */
     async function raised(balanceCents: number, laterTargets: Array<{ invoiceId: string; amountCents: number }> = [], allocated: (args: never) => unknown = async () => ({ _sum: { amountCents: 4000 } })) {

@@ -47,6 +47,13 @@ export interface OwedNoticeMarker {
   payload: Prisma.JsonValue | null;
 }
 
+/** One whole number from a marker's payload, or null when this release cannot read it. */
+export function owedNoticePayloadNumber({ payload }: Pick<OwedNoticeMarker, "payload">, key: string): number | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const value = payload[key];
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+}
+
 type OwedNoticeStore = Pick<typeof prisma, "owedNotice">;
 
 /**

@@ -15,7 +15,8 @@
  * (the officer's guest and promo entry, the request `version`, a proposal's
  * hash), each promo code's per-member allocation rows (the redemptions report
  * answers usage), the internals of an email delivery attempt, and which pause
- * a waitlist entry is under (the catalogue entry says when there is no place).
+ * or lodge rule a waitlist entry is under (the catalogue entry says when there
+ * is no place).
  */
 import type {
   AdminReviewStatus,
@@ -46,6 +47,7 @@ import type { ExceptionProposalSnapshot, FrozenPolicyExceptionEvidence } from "@
 import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
 import type { BookingReviewReasonCode } from "@/lib/booking-review";
 import { connectionShapeFor, type ConnectionShapeFor } from "@/lib/connection-projection";
+import type { WaitlistOfferBlock } from "@/lib/waitlist-offer-blocked";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 
@@ -362,6 +364,7 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
       uncoveredNights: { name: true, nights: true },
       hostingNights: { name: true, nights: true },
       hostingPending: true,
+      reasonRequired: true,
     },
   },
 });
@@ -387,6 +390,8 @@ export interface AdminWaitlistEntry {
   waitlistPosition: number | null;
   /** Why there is no own-lodge number, including when offers may still come from another lodge. */
   waitlistPausedReason: WaitlistPausedReason | null;
+  /** Which of its lodges a rule blocks (`INV-CAP-046`); null when none does. */
+  offerBlock: WaitlistOfferBlock | null;
   waitlistOfferedAt: string | null;
   waitlistOfferExpiresAt: string | null;
   requiresAdminReview: boolean;

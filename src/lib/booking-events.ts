@@ -70,6 +70,8 @@ export interface CancellationEventSnapshot {
    * the part the club checks first. Absent otherwise.
    */
   cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
+  /** ALP-1230 (`INV-PAY-196`): the held refund request beside this cancel, and how much of it this cancel put there: neither refunded nor in `retainedAmountCents`. */
+  heldRefund?: { refundRequestId: string; cents: number; newlyHeldCents: number };
   /**
    * #4125: the system cancelled it, not the member - the dates filled up while
    * payment was completing (the capacity race). Absent on a member's cancel.
@@ -89,6 +91,8 @@ export interface BumpEventSnapshot {
    * could not be accommodated (the "only book if my guests can come" flag).
    */
   flagged: boolean;
+  /** ALP-1431: a free booking of the member's own, with no guest it was waiting on. */
+  freeHold?: boolean;
 }
 
 export interface RecordBookingEventInput {

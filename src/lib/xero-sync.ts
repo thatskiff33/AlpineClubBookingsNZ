@@ -29,7 +29,7 @@ import { unansweredStepErrorFields, xeroSyncErrorFields } from "@/lib/xero-sync-
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { keepRetiredModificationNote } from "@/lib/xero-missing-refund-note";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
-import { keepIfReplacedByHand, outcomeWriteGuard, refusedOutcomeWrite, type KeepResolvedByHand, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { clearNoAnswerFromOwnRow, keepIfReplacedByHand, outcomeWriteGuard, refusedOutcomeWrite, type KeepResolvedByHand, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { successAfterResolutionAlert } from "@/lib/xero-success-after-resolution-alert";
 
 export interface XeroSyncOperationInput {
@@ -963,8 +963,7 @@ export async function completeXeroSyncOperation(
   options?: { store?: Prisma.TransactionClient; retryClaim?: true; alert?: false; replacedByHand?: (tx: Prisma.TransactionClient) => Promise<boolean> } & KeepResolvedByHand,
 ): Promise<(XeroSyncOperation & { deferredPostCommit?: () => Promise<void> }) | null> {
   const operationId = claim.id;
-  // #2314: organisation-agnostic in the column, organisation applied on read —
-  // see the note on the object-link funnel above.
+  // #2314: organisation-agnostic in the column, organisation applied on read — see the note on the object-link funnel above.
   const xeroObjectUrl = stripXeroOrgShortCode(
     completion.xeroObjectUrl ??
       (completion.xeroObjectType && completion.xeroObjectId
@@ -992,6 +991,7 @@ export async function completeXeroSyncOperation(
     const replacedByHand = options?.replacedByHand && (() => options.replacedByHand!(tx));
     const keepResolvedByHand = options?.keepResolvedByHand ?? (await keepIfReplacedByHand(tx, claim, replacedByHand));
     const guard = outcomeWriteGuard(claim, status, { retryClaim: options?.retryClaim, keepResolvedByHand });
+    if (status === "PARTIAL" && !("lastErrorCode" in data)) await clearNoAnswerFromOwnRow(tx, operationId, guard); // ALP-1270
     const claimed = await tx.xeroSyncOperation.updateMany({ where: { id: operationId, ...guard }, data });
     if (claimed.count === 0) {
       // #4373 review F1: a success refused on a later claim still records its links.

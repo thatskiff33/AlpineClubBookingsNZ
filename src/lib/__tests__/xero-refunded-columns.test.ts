@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Each caller's own suite pins that it calls this; this pins the step itself.
 
 const mocks = vi.hoisted(() => ({ floor: vi.fn(), rows: vi.fn(), cap: vi.fn(), warn: vi.fn(), error: vi.fn(), notify: vi.fn(), sendBank: vi.fn(), format: vi.fn() }));
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({ bankTransferFloorCents: mocks.floor, sendBankTransferFloorAlert: mocks.sendBank }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: mocks.format }));
@@ -14,6 +15,7 @@ vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: mocks.notify }))
 // The status rule is the real one (`refundedTotalStatus`), reading the payment's rows on the caller's client.
 
 import { decideXeroRefundedColumns, sendCardLedgerFloorAlert, sendLastDecisionFloorAlerts } from "@/lib/xero-inbound/xero-refunded-columns";
+import { PAID_STATUS_UNCONFIRMED_ERROR_TYPE, type PaidStatusUnconfirmedAlert } from "@/lib/xero-inbound/unproven-unrefund";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
 const store = { paymentTransaction: { findMany: mocks.rows } } as never;
@@ -207,6 +209,16 @@ describe("sendLastDecisionFloorAlerts (#5714): each payment's floor alerts once,
     expect(sentCardMessages()[0]).toMatch(/payment A .*30\.00|30\.00.*payment A /);
     expect(mocks.sendBank).toHaveBeenCalledTimes(1);
     expect(mocks.sendBank).toHaveBeenCalledWith(bank("B", 1_000), CLUB_FORMAT_TEST);
+  });
+
+  it("MUTATION (#5779, every decision's paid status): a later decision without the paid-status alert does not drop it, and floors stay last-only", async () => {
+    const paidStatusAlert: PaidStatusUnconfirmedAlert = {
+      paymentId: "B", bookingId: "booking-B", creditNoteId: null, creditNoteNumber: null, reason: "no-payment-records", statusLeft: "PARTIALLY_REFUNDED",
+    };
+    await sendLastDecisionFloorAlerts([{ ...decision("B", { floorAlert: bank("B", 1_000), cardFloorAlert: card("B", 1_000) }), paidStatusAlert }, { ...decision("B"), paidStatusAlert: null }]);
+    // The one email is the paid-status one: the first decision's floor alerts are still dropped.
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorType: PAID_STATUS_UNCONFIRMED_ERROR_TYPE, operation: "inbound-credit-note-repair:recount:B" }));
+    expect(mocks.sendBank).not.toHaveBeenCalled();
   });
 
   it("the stated limit: a club format that cannot be read drops the alerts, logged, never thrown", async () => {

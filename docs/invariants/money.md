@@ -1006,9 +1006,9 @@ check the others.
   provider-side convergence pattern as the contact path, F7/#1355) rather than a
   DB lock held across the provider call; the DB-level backstop is the raw partial
   unique index `XeroObjectLink_entrance_fee_active_unique` guaranteeing at most
-  one ACTIVE entrance-fee link per member. Residual: a same-day re-issue after a
-  void can be returned the voided invoice by the idempotency key within Xero's
-  key-retention window — acceptable for a one-time charge. Second residual: the
+  one ACTIVE entrance-fee link per member. A fee with a row is judged by that row
+  instead, and its key names each voided invoice, so a re-issue is never handed one
+  (`INV-MONEY-063`). Residual: the
   member-scoped mint key makes convergence Xero's responsibility, so if Xero ever
   failed to collapse a concurrent duplicate, a second invoice could mint and its
   link upsert would then fail on the partial unique index — leaving an orphan
@@ -1429,8 +1429,8 @@ Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.r
 
 Money back out of a group organiser's payment is owed on the JOINER's
 booking, by the joiner's owner, and funded only from their own credit on
-that payment's receipt (#4518). Each card payment has its own receipt, matched by
-its own cash line ([ALP-1367](../design/member-money-ledger.md#m6b-group-refunds-and-hand-backs)).
+that payment's receipt (#4518). Each payment has its own receipt, matched by
+its own cash line ([ALP-1367, ALP-1418](../design/member-money-ledger.md#m6b-group-refunds-and-hand-backs)).
 Each refund a joiner's edit, cancellation or approved appeal owes posts its R05
 with its recovery row. Each sender reserves it, under the key it will send, before
 Stripe is asked: a broken cap sends nothing; the edit or cancellation
@@ -1461,6 +1461,8 @@ Pins: `member-money-group-refunds.realdb.test.ts`,
 `card-refund-obligation-census.test.ts`.
 
 ## INV-MONEY-059
+
+**Related: `INV-MONEY-062`.**
 
 A season row (`MemberSubscription`) names one Xero invoice. Where a charge's own
 invoice takes over a row already on a different live one, that other invoice is
@@ -1496,7 +1498,7 @@ Pins: `subscription-second-live-invoice.realdb.test.ts`,
 
 ## INV-MONEY-060
 
-**Related: `INV-MONEY-061`, `INV-INT-040`, `INV-LIFE-002`.**
+**Related: `INV-MONEY-061`, `INV-MONEY-062`, `INV-INT-040`, `INV-LIFE-002`.**
 
 A subscription charge or joining fee is a debt in the money journal from the
 moment the app records it, whether or not Xero is on (#4519, Ledger M7).
@@ -1507,15 +1509,19 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
   gives a new season row, post an explicit zero.
 - **R19, once per member**, in the approval, at the approval's own price. One
   resolution (`resolveJoiningFeeCharge`) feeds both the journal and the invoice.
-  A repeat, a changed schedule or a later push never prices it again. An
-  officer's own skip posts nothing.
+  A repeat, changed schedule or later push never prices it again
+  (`INV-MONEY-063`). An officer's own skip posts nothing.
 - **A void posts nothing.** Voiding an invoice in Xero is a fact about a document,
-  so the debt stands. A new bill for the same season takes the voided one out of
+  so the debt stands unless another invoice covers everyone on it
+  (`INV-MONEY-062`). A new bill for the same season takes the voided one out of
   the books in the same transaction and posts its own (owner decision,
   10 Nov 2026). The voided charge is found by its covered subscriptions, never by
   amount or date.
 - **A voided charge that holds a payment is never replaced.** The new bill then
   posts nothing, and the census names it.
+- **A voided bill is not paid by an invoice credited in full**, listed or
+  not. Beside one, an invoice known only by fee code replaces it only if the
+  bill was known no better (`findSeasonInvoice`).
 - **Older charges post nothing.** A charge from before M7 is back-posted by M9
   (#4521); no later event invents or catches it up.
 
@@ -1560,3 +1566,104 @@ Pins: `member-money-subscription-posting.test.ts`, `member-money-subscriptions.r
 `subscription-journal-writers.realdb.test.ts`,
 `member-money-subscription-census.test.ts`, `membership-cancellation-xero.test.ts`,
 `manual-subscription-payment.test.ts`.
+
+## INV-MONEY-062
+
+**Related: `INV-MONEY-059`, `INV-MONEY-060`, `INV-LOCK-001`, `INV-LOCK-002`.**
+
+A voided subscription bill's debt leaves the journal while EVERY member it covered
+has another live or paid invoice for that season, and comes back, once, when one of
+them has not (owner decision, 31 Dec 2026, ALP-1396).
+
+- **Cover is read in Xero, never assumed.** The app's records only name candidates
+  (`readCoverCandidates`): the row's invoice and its active links, less any retired or
+  excluded, recorded for another purpose, or raised for an app charge, known by its
+  id or reference (`membershipFeeInvoices`). Each must then read as a sales invoice, approved or paid, above zero after credit
+  notes, a strong subscription match for the season, on the member's own contact.
+  Amounts are never compared.
+- **Doubt changes nothing:** an unreadable invoice, or a member with no contact. An
+  invoice on a contact the member no longer has is a "no": the debt returns. It never
+  returns because a member left.
+- **Never cleared:** a bill holding any payment, applied or held; one a covered
+  member is marked paid by hand on; one billed in the app only; one with a claim not
+  yet released; one a later charge replaced. A mark after a clear brings the debt
+  back, then records its cash.
+- **A family partly covered stays owed in full.** The season's look tells an officer
+  once (`VOIDED_FAMILY_BILL_PART_COVERED`); the task closes once nothing remains.
+- **Exact entries.** A clear reverses R18, or withdraws what was left of a bill
+  partly let off; a return reverses that journal. Whether a charge stands is read
+  from the whole chain (`journalStandingOfCharges`).
+- **Order.** Xero is read with no transaction open, then `lock(1)`, the charge row
+  and every local fact again. After a clear commits, Xero is read again.
+
+Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.test.ts`,
+`member-money-subscription-posting.test.ts`, `member-money-subscription-census.test.ts`.
+
+## INV-MONEY-063
+
+**Related: `INV-MONEY-060`, `INV-MONEY-061`, `INV-LOCK-001`, `INV-LOCK-002`.**
+
+A member's joining fee has one row, `MemberJoiningFeeCharge`, one debt and at most
+one live Xero invoice (ALP-1394).
+
+- **The row answers first.** A charged fee is invoiced at the row's amount
+  whatever the schedule or queue says. A different amount is refused.
+  An exempt member stays exempt. Its id is the member first charged, so R19's key
+  survives a merge, which moves `memberId`.
+- **A later officer invoice charges the fee**: row, R19 and the queued invoice
+  commit together, under the member's lifecycle key (`chargeJoiningFeeLater`).
+- **Payments** post as a subscription's do (`INV-MONEY-061`), from a whole
+  read of the invoice the row names. Each leaves a payment link, so its later deletion
+  is noticed.
+- **A void leaves the debt, once.** It reverses the payments recorded on THAT
+  invoice, clears it from the row and turns its links off, recorded as VOIDED. A
+  later event about it finds no fee. A stamp never names a voided invoice, and turns
+  off links to it. The next one's idempotency key names every voided one.
+- **Two fees after a merge** both stand. Neither is invoiced again.
+- **An earlier release's gaps** are closed from its records
+  (`ensureJoiningFeeCharge`): at the next charge, invoice read or merge, or by the
+  six-hourly sweep, which also re-reads invoices, a paid fee's every four weeks, and
+  posts a fee charged while the journal was paused. An invoice is a fee's only when
+  the operation that made it was for that fee's own member. A fee with neither row nor
+  R19 is the copy-in's (ALP-1421), through `recordPastJoiningFee`.
+- **Locks.** Payments, stamps and voids hold only the fee's row, after any
+  subscription charge and before credit, `MemberSubscription` and `Member`.
+
+A Xero credit note is not cash and posts nothing.
+
+Pins: `joining-fee-ledger.realdb.test.ts`, `joining-fee-ledger.test.ts`, `member-money-subscription-posting.test.ts`.
+
+## INV-MONEY-064
+
+**Related: `INV-MONEY-060`, `INV-MONEY-062`, `INV-SSOT-001`.**
+
+The billing preview points out each member it bills who has another live Xero invoice
+for the season that the app did not count as theirs (ALP-1462).
+
+- **A warning, never a block.** The entry stays and confirming bills it. It is never
+  stored as an exception or withheld, on an approval either (`exceptionWithholds`).
+  It marks nobody paid: a hut fee can share the fee's code.
+- **The fact is the membership check's.** `MemberSubscription.uncountedXeroInvoices`
+  is what `findSeasonInvoice` or `findBesideVoid` left over, saved in the
+  transaction that leaves the season free to bill, and replaced whole by each check.
+  It is no evidence of payment. The preview makes no Xero call.
+- **It alters no bill.** Releasing a void never adds a season row: "Age today" billing
+  may read its creation date as a join day.
+- **Billed members with a Xero contact read one of three ways** (`seasonRowReading`).
+  Checked: the row holds a list. Unchecked: no row, or a not-invoiced
+  `NULL` one; counted, for **Repair Stale Linked Members**. Could not be checked: any
+  other `NULL` row, or no row where the last check's record ends on a void
+  (`membersLeftOnVoid`); named, unless they owe nothing under the club's rule.
+- **Not covered:** a payer outside the charge; a merged duplicate's contact.
+- **Quiet only when plainly something else:** not approved or paid, $0, credited in
+  full, the app's own, recorded for another purpose, excluded by an officer, naming
+  a booking the app holds, or with every line on another fee's code and none on a
+  membership fee's. In doubt, it warns.
+- **Part of the confirmation token**, so one that appears after the preview asks for a
+  refresh. Who was not checked is not.
+
+Home: `src/lib/subscription-uncounted-invoice.ts`.
+
+Pins: `subscription-uncounted-invoice.test.ts`,
+`xero-membership-charge-reconciliation.test.ts`,
+`membership-subscription-confirmation.test.ts`, `subscription-void-cover.realdb.test.ts`.

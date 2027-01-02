@@ -52,6 +52,7 @@ import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import { requestIsOtherLodgeRateElectionOnly } from "@/lib/booking-other-lodge-rate";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -100,6 +101,8 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { LINKED_MOVE_CHANGE_FEE_WAIVED_REASON } from "@/lib/linked-move-change-fee-waived-reason";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
 import { prisma } from "@/lib/prisma";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET, type PrismaTransactionClient, withOptionalTransaction } from "@/lib/db-transaction";
@@ -114,7 +117,8 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
+import { finishFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -136,7 +140,7 @@ import { loadCancellationPolicy } from "@/lib/cancellation";
 import { calculateFullReductionSettlementOptions, fullReductionLockedReads, refundableCashForModification } from "@/lib/booking-modify-settlement-options";
 import { buildIdentityOnlyPricing } from "@/lib/booking-identity-only-pricing";
 import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
-import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkipsBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
+import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkippedBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { postModificationLedgerLines } from "@/lib/booking-ledger-modification-sync";
 import { computeModificationPricing } from "@/lib/booking-modification-pricing";
@@ -170,22 +174,6 @@ import {
 } from "@/lib/booking-finished-stay-correction";
 import { batchModificationResultFacts, unpaidAskResultFacts, type BatchModificationSettlementFacts, type BatchModificationTransactionResult, type ModifiedBooking } from "@/lib/booking-batch-modification-transaction-result";
 
-/**
- * WHY a change fee on this booking was waived, as it is stored (#3232 D2).
- *
- * ONE HOME, because it is written twice — onto the `BookingModification` row and
- * onto the audit row — and read by a treasurer reconciling change-fee income
- * against the club's setting. Two string literals that must agree is exactly the
- * shape `INV-SSOT-001` is about: the pair that drifted would be the pair a query
- * for waived fees silently under-counts.
- *
- * There is only ever one reason today, and the constant is named for the value
- * rather than for "the reason" so a second one can be added beside it rather than
- * by changing what this one means.
- */
-export const LINKED_MOVE_CHANGE_FEE_WAIVED_REASON =
-  "LINKED_MOVE_SUPERVISION_RULE" as const;
-
 export type BatchModificationResponse = BatchModificationSettlementFacts & {
   booking: ModifiedBooking;
   quotedFigures: EditQuotedFigures;
@@ -201,6 +189,7 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
   accountCreditAmountCents: number;
   /** #3809: applied credit the reduction gave back, as account credit. */
   appliedCreditGivenBackCents: number;
+  heldForCheckCents: number; // ALP-1230
   /** F20 (#1887): an UNPAID booking's applied credit above its new worth, returned to the balance. */
   refundedExcessCreditCents: number;
   additionalAmountCents: number;
@@ -1165,7 +1154,7 @@ export async function modifyBookingBatch({
           // borrows ADMIN only for the reviewed minimum-stay override) prices
           // the party under the family boundary it was actually planned under.
           skipAuthorization: guestPlan.guestAuthorizationIsAdmin,
-          skipBookingLifecycleRules: dates.skipBookingLifecycleRules || workPartyCorrectionSkipsBedCheck(officerWorkPartyCorrection, booking.status), // Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: no bed claimed on a booking already holding its beds
+          skippedBedCheck: dates.skipBookingLifecycleRules ? "status-holds-no-beds" : workPartyCorrectionSkippedBedCheck(officerWorkPartyCorrection, booking.status), // Fork triyder/AlpineClubBookingsNZ#127/triyder/AlpineClubBookingsNZ#130: no bed claimed on a booking already holding its beds
           // Multi-lodge: season rates are resolved for the booking's lodge.
           seasonRateData: await loadActiveSeasonRates(tx, bookingLodgeId),
           // Issue #1668: over-capacity warns-and-confirms under admin override.
@@ -1180,7 +1169,7 @@ export async function modifyBookingBatch({
         });
 
     // Whether an admin confirmed an overbooking to make this edit fit.
-    const capacityOverridden = pricingResult.capacityOverridden;
+    const capacityOverridden = pricingResult.bedCheck === "overbooked";
 
     /**
      * Whether the promotion figures are stubbed HERE: a price-preserving echo
@@ -1566,6 +1555,9 @@ export async function modifyBookingBatch({
 
     // The added guests' rows are written by now, so the evidence names them by id.
     const reviewColumns = await settledSupervisionReviewData(tx, { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, guestPlan.reviewUpdate, booking.guests);
+    // Persisted capacity override (#1771): what the bed check answered, or why
+    // there was none, decides whether an earlier approval still stands.
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(pricingResult.bedCheck, actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1583,15 +1575,7 @@ export async function modifyBookingBatch({
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
         ...reviewColumns,
-        // Persisted capacity override (#1771): calculateModifiedPricing checked
-        // capacity against the new nights/guests, so RECONCILE the marker —
-        // stamp when admitted over capacity behind a confirm, CLEAR a prior
-        // stamp when the change fits, so a stale flag can't suppress a
-        // legitimate cancel later. A price-preserving edit moved no guest or night
-        // and re-checked nothing, so the approval still stands (ALP-1282).
-        ...(pricePreservingModification
-          ? {}
-          : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
+        capacityOverriddenAt, capacityOverriddenByMemberId,
         // #2266: the stored credit election (#2265). A conditional spread so
         // an edit that carried no credit input leaves the column untouched.
         ...(creditElectionCentsUpdate !== undefined
@@ -1961,8 +1945,12 @@ export async function modifyBookingBatch({
     };
     if (hostingReconcile !== "CALLER") await reconcileHosting();
 
+    const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+    });
+
     return {
-      booking: updatedBooking,
+      ...settled,
       quotedFigures,
       pendingHostingReconcile:
         hostingReconcile === "CALLER" ? reconcileHosting : undefined,
@@ -2019,6 +2007,7 @@ export async function modifyBookingBatch({
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
       xeroRefundAmountCents: payments.xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents, refundCheckRaised: payments.refundCheck !== null,
       ownCardRefund,
       refundedExcessCreditCents: lifecycle.refundedExcessCreditCents,
       organiserChildRefund: payments.organiserChildRefund,
@@ -2069,38 +2058,7 @@ export async function modifyBookingBatch({
         ],
         entriesByMemberId: guestPlan.memberGuestEntries,
       }),
-      /**
-       * MG4 (#2309): the cross-family member guests this modification took OFF
-       * the booking, carried out for the same post-commit dispatch.
-       *
-       * A NON-NULL `consentStatus` IS THE WHOLE TEST, and it is the right one:
-       * it means a consent record exists for this row, which means the member
-       * was told something — either asked (PENDING) or told they were on it
-       * (CONFIRMED) — and that is precisely the population for whom being
-       * removed silently would leave a false belief standing. A family-scope
-       * row (NULL) was never the subject of any message, so removing it owes
-       * nobody an email, exactly as before MG4.
-       *
-       * The ACTOR is excluded: a member using #2250 self-removal does not need
-       * an email telling them what they just did.
-       */
-      withdrawnMemberGuests: guestPlan.removedGuests
-        .filter(
-          (guest) =>
-            guest.memberId != null &&
-            guest.consentStatus != null &&
-            guest.memberId !== actor.id,
-        )
-        .map((guest) => ({
-          targetMemberId: guest.memberId as string,
-          // A request nobody has answered yet is "called off"; a settled place
-          // is "taken off". Two different things to the reader, so the composed
-          // sentence tells them apart.
-          context:
-            guest.consentStatus === "PENDING"
-              ? ("REQUEST_CANCELLED" as const)
-              : ("TAKEN_OFF" as const),
-        })),
+      withdrawnMemberGuests: memberGuestsTakenOff(guestPlan.removedGuests, actor.id),
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies BatchModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -2138,6 +2096,7 @@ export async function modifyBookingBatch({
       bookingId,
       supersededPrimaryPaymentIntents: result.supersededPrimaryPaymentIntents,
     });
+    await finishFreeHold(bookingId, result.freeHold, { format, job: "batchModify", actorMemberId: actor.id });
 
     const refund = await executeBookingModificationRefund({
       format,
@@ -2375,6 +2334,8 @@ async function dispatchBatchPostTransactionSideEffects({
   // it, best-effort — an email failure must never affect the completed edit.
   alertBlockedForReview(bookingId, result);
 
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
+
   // #2266: a credit-election-only edit changes nothing about the stay, so no
   // change-notification email — same silence as an identity-only name fix.
   if (result.identityOnlyModification || result.creditElectionOnlyModification) {
@@ -2417,6 +2378,7 @@ async function dispatchBatchPostTransactionSideEffects({
     refundAmountCents: result.refundAmountCents,
     accountCreditAmountCents: result.accountCreditAmountCents,
     appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+    heldForCheckCents: result.heldForCheckCents,
     // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
     ...additionalAskEmailTerms(result, additionalMint),
     billedToOrganiserCents: result.billedToOrganiserCents, // #4299

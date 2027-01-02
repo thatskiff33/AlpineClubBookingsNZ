@@ -64,6 +64,7 @@ export function subscriptionJournalFixture(prefix: string, database: () => Prism
     await db.hostingCoverageReevaluation.deleteMany({ where: { memberId: mine } });
     await db.memberSubscription.deleteMany({ where: { memberId: mine } });
     await db.seasonalMembershipAssignment.deleteMany({ where: { memberId: mine } });
+    await db.memberJoiningFeeCharge.deleteMany({ where: { memberId: mine } });
     await db.joiningFee.deleteMany({ where: { membershipTypeId: mine } });
     await db.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: mine } });
     await db.membershipAnnualFee.deleteMany({ where: { id: mine } });

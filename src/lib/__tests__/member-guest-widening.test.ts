@@ -915,8 +915,12 @@ describe("consent columns have exactly one writer", () => {
     // Reads the status of a guest the edit REMOVED, to decide whether the
     // member was ever told about this booking and which sentence they are
     // owed. A null status means no message was ever sent about that row.
-    "src/lib/booking-batch-modification-service.ts":
-      "the batch edit reads a removed guest's consent state to decide who is owed a withdrawal notice",
+    // ALP-1431: the removal's promo re-price, moved out of its service. It
+    // types each guest's stored status for the shared re-price, and writes none.
+    "src/lib/booking-guest-reprice.ts":
+      "the shared promo re-price takes each guest's stored consent status, so a guest yet to agree takes no code",
+    "src/lib/booking-guest-notices.ts":
+      "the batch edit's notices read a removed guest's consent state to decide who is owed a withdrawal notice",
     // #5149: the identity-only pricing echo, moved verbatim out of the batch
     // service. A READER: it carries each guest's stored `consentStatus` into
     // the echoed night rates unchanged, and writes nothing.
@@ -1022,6 +1026,12 @@ describe("consent columns have exactly one writer", () => {
       "the valued strand reader (#4317) carries each guest's stored consent to the acceptance promo re-price",
     "src/lib/waitlist-accepted-price.ts":
       "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
+    "src/app/api/admin/waitlist/route.ts":
+      "reads each waiting guest's consent for the notes on a waiting booking, and answers none of it",
+    "src/lib/waitlist-offer-blocked.ts":
+      "the notes on a waiting booking hand each guest's stored consent to the rule the offer pass asks",
+    "src/lib/waitlist-refusal-notices.ts":
+      "the waiting member's email hands each guest's stored consent to the same rule, and writes none of it",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
     "src/app/api/promo-codes/validate/route.ts":

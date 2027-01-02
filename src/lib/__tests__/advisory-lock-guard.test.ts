@@ -102,7 +102,7 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  * the order is half of what makes the site correct.
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
-  // #4519 (Ledger M7): the five writers that take subscription revenue back out of the journal. Each reads what the charge's
+  // #4519 (Ledger M7): the writers that take subscription revenue back out of the journal. Each reads what the charge's
   // components still carry and writes on that read, so the store refuses it without this key.
   {
     site: "confirmSubscriptionBillingPreview#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -111,6 +111,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
     site: "closeAlreadyPaidSubscriptionCharge#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
     reason: "#4519: the close reverses the charge in the journal exactly and lets go of the cash applied to it, excluding a cancellation credit or an age-up credit letting off part of the same charge. Taken first, then the charge row by its guarded claim. No provider call inside.",
+  },
+  {
+    site: "applyChange#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "ALP-1396: takes a voided charge out of the journal because another invoice covers everyone on it, or puts it back once that cover goes, excluding a re-bill, a cancellation credit or an age-up credit of the same charge. A short transaction after the Xero reads: this key, then the charge row, then every local fact again. Not taken for the officer's task, which moves no money.",
   },
   {
     site: "reviewMembershipCancellationParticipant#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
@@ -123,6 +127,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
     site: "settleAgeUpCreditOnInvoice#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#4519: the part of an age-up credit its season invoice took comes off that charge in the journal, excluding a close, a re-bill or a cancellation credit of it. Taken before the member's credit-ledger key, which guards the lot written for the rest. The note was raised before this transaction.",
+  },
+  {
+    site: "declineHeldRefund#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "ALP-1230: an officer closes a held bank transfer refund as a second refund, so its credit note's cents are counted on the payment with the claim. Global, the booking row, then the Payment row, in the approval's own order. Excludes the cancels and edits that add to the request or size a refund, the approval and a hand-back's close; the note and the refund cap are read under them, and an answer to an amount since raised is refused. No provider call; the email goes after the commit.",
   },
   {
     site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
@@ -190,6 +198,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "ALP-1385: the officer's confirm-pending-guests branch with money owing and no card judges the children's rule on the party before PENDING -> PAYMENT_PENDING, so it excludes an edit, a consent answer, the hold job and a cancel of the same booking; then the lodge key, because it reconciles that booking's beds.",
+    invariant: "INV-LOCK-002",
+  },
+  {
+    site: "openJoinerReviewAtLink#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1405: a group joiner's payment link judges the children's rule on a PENDING booking and may open its review in place of a payment, so it excludes the hold job, an edit, an officer's review and a cancel of the same booking; then the lodge key, in the hold job's order.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -678,10 +693,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
-    site: "lockBookingForBackPost#1",
+    site: "lockBookingsForBackPost#1",
     tier: "GLOBAL",
     reason:
-      "#3583: the operator back-post posts a historical booking's ledger lines on a live database, and asks the same questions the live posters ask under this key — is the booking confirmed on the ledger, which line is live — so a settle, cancel, edit or closure on the same booking either commits before it reads or waits until it commits; without it both could see 'not yet confirmed' and both post. First lock of each booking's transaction, then a 5s lock_timeout bounding every later wait while it is held, the lodge key, the owner read under it (member merge re-points it holding the lodge key), the member credit-ledger keys and the payment and booking rows; no provider is called.",
+      "#3583: the operator back-post posts a historical booking's ledger lines on a live database, and asks the same questions the live posters ask under this key — is the booking confirmed on the ledger, which line is live — so a settle, cancel, edit or closure on the same booking either commits before it reads or waits until it commits; without it both could see 'not yet confirmed' and both post. First lock of each booking's transaction, then a 5s lock_timeout bounding every later wait while it is held, the lodge key, the owner read under it (member merge re-points it holding the lodge key), the member credit-ledger keys and the payment and booking rows; no provider is called. #4521: the trial run, which always rolls back, takes it for a paid group's joiners and its organiser's booking together, each kind of lock sorted, and reads which joiners are paid for only once it is held.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -887,6 +902,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "#3653: recording an organiser child's Stripe refund against the combined payment - the refund row, the child's mirror, its Xero note, the settlement status and the debt's close - commits as one unit on the settlement cohort's key, so a concurrent edit or cancel reading the combined headroom sees the debt either owed or recorded, never neither or both. Then the Payment row (`lockPaymentForRefundedTotal`), the order every refunded-total writer takes. The Stripe call has already returned.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "assertGroupCardPaymentCoversDebts#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1424: the cap before an organiser child's refund is sent out of the group card payment its debt names, which a later payment may have replaced on the settlement. Refunds made, debts still owed and bank closes on that payment are written under this key by the recorders, the debt's writers and the close, so the three are read as one. It writes nothing, takes no row lock, and commits before the reservation and the Stripe call.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -1139,14 +1161,14 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "reopenInTransaction#1",
     tier: "GLOBAL",
     reason:
-      "DISMISSED -> OPEN puts a settled money question back in the global settlement cohort, so it serialises with cancel, capture and refund. (It once also re-armed the pending-review fence; #4343 stopped edit reviews being reopened and #4344 wave C2 retired the fence.) It makes no provider call, so the bounded exception that keeps resolveManualRefundTask lock-free does not apply. #4124: an approved appeal's task is measured by the appeal's ceiling, which nets the payment's open card refund debts, so for that task it takes the Payment row (lockPaymentForRefundedTotal) after this key and before the ceiling's reads, as the approval does. #4343: an EDIT_FINANCIAL_REVIEW is refused before the claim. #5197: the core both reopenManualRefundTask (an officer) and reopenHandBackAfterLateWin (a lost Stripe dispute later won; every lock wait bounded by lock_timeout) run. A dispute-loss hand-back takes its booking row (lockBookingRowForOwnerRead) right after the task read, re-reads the task, then its Payment row: exactly its Dismiss and Reduce order (this key, booking row, Payment row), so the restored R05, which reads its debtor under the booking row, adds no Payment -> booking edge. #5480: every journal hand-back takes the booking row there, as any one's R05 may be restored; an appeal's Payment row follows it. #5355: so does a hand-back the member declined (CLUB_KEEPS), whose close-out the claim's caller reverses before the restore, in its keep's order. ALP-907: a cancellation's own hand-back on a captured payment is capped at the appeal's ceiling less a superseded capture's hold-back, read under that same Payment row, which every cancellation's own hand-back already takes. Past the ceiling a cancellation's own goes back for the ceiling, its reduced amountCents and raisedAmountCents written by the claim itself (at a ceiling of 0, or on a late win, it is refused before the claim), and lowerReopenedHandBackObligation then re-takes that same Payment row (lockMemberMoneyPayment) after the restore, adding no key or edge. ALP-1004 (INV-PAY-117): an edit's hand-back is capped by editHandBackCashCeiling, which nets the card refunds the payment still owes, so it takes its Payment row after this key (re-taking it where the journal rule already took it) and reads the payment afresh under it. ALP-1034: so does a dismissed bank refund void follow-up, capped by the same figure; no journal hand-back, it takes no booking row, so that Payment row is its only row lock. The late win's (dispute, task) marker is written with the claim. No provider call; no new key. ALP-1136 (INV-PAY-188): a late bank transfer's hand-back closed as money that never arrived takes that Payment row already; under it, and before the cash ceiling is read and the claim, the reopen reads the payment's other such tasks and its audit entries (refuseIfNewerLateCashTask) and puts the receipt's cents and reason back (putNeverArrivedReceiptBack: a PaymentTransaction update, the payment recounted, the journal corrected). The write precedes the claim in the same transaction, so a lost claim, which throws, rolls it back. The claim clears neverArrivedReceiptCents. Still no provider call under the key and no new key. ALP-1218: a cancellation's own hand-back that goes back for less then reads, after the claim, the payment's tasks and their reopen audit entries (loweredMetadata), and writes which refund requests took the rest on its own audit entry; every writer of those entries holds this key.",
+      "DISMISSED -> OPEN puts a settled money question back in the global settlement cohort, so it serialises with cancel, capture and refund. (It once also re-armed the pending-review fence; #4343 stopped edit reviews being reopened and #4344 wave C2 retired the fence.) It makes no provider call, so the bounded exception that keeps resolveManualRefundTask lock-free does not apply. #4124: an approved appeal's task is measured by the appeal's ceiling, which nets the payment's open card refund debts, so for that task it takes the Payment row (lockPaymentForRefundedTotal) after this key and before the ceiling's reads, as the approval does. #4343: an EDIT_FINANCIAL_REVIEW is refused before the claim. #5197: the core both reopenManualRefundTask (an officer) and reopenHandBackAfterLateWin (a lost Stripe dispute later won; every lock wait bounded by lock_timeout) run. A dispute-loss hand-back takes its booking row (lockBookingRowForOwnerRead) right after the task read, re-reads the task, then its Payment row: exactly its Dismiss and Reduce order (this key, booking row, Payment row), so the restored R05, which reads its debtor under the booking row, adds no Payment -> booking edge. #5480: every journal hand-back takes the booking row there, as any one's R05 may be restored; an appeal's Payment row follows it. #5355: so does a hand-back the member declined (CLUB_KEEPS), whose close-out the claim's caller reverses before the restore, in its keep's order. ALP-907: a cancellation's own hand-back on a captured payment is capped at the appeal's ceiling less a superseded capture's hold-back, read under that same Payment row, which every cancellation's own hand-back already takes. Past the ceiling a cancellation's own goes back for the ceiling, its reduced amountCents and raisedAmountCents written by the claim itself (at a ceiling of 0, or on a late win, it is refused before the claim), and lowerReopenedHandBackObligation then re-takes that same Payment row (lockMemberMoneyPayment) after the restore, adding no key or edge. ALP-1004 (INV-PAY-117): an edit's hand-back is capped by editHandBackCashCeiling, which nets the card refunds the payment still owes, so it takes its Payment row after this key (re-taking it where the journal rule already took it) and reads the payment afresh under it. ALP-1034: so does a dismissed bank refund void follow-up, capped by the same figure; no journal hand-back, it takes no booking row, so that Payment row is its only row lock. The late win's (dispute, task) marker is written with the claim. No provider call; no new key. ALP-1136 (INV-PAY-188): a late bank transfer's hand-back closed as money that never arrived takes that Payment row already; under it, and before the cash ceiling is read and the claim, the reopen reads the payment's other such tasks and its audit entries (refuseIfNewerLateCashTask) and puts the receipt's cents and reason back (putNeverArrivedReceiptBack: a PaymentTransaction update, the payment recounted, the journal corrected). The write precedes the claim in the same transaction, so a lost claim, which throws, rolls it back. The claim clears neverArrivedReceiptCents. Still no provider call under the key and no new key. ALP-1218: a cancellation's own hand-back that goes back for less then reads, after the claim, the payment's tasks and their reopen audit entries (loweredMetadata), and writes which refund requests took the rest on its own audit entry; every writer of those entries holds this key. ALP-1230 (INV-PAY-196): a live bank transfer's refunded total is decided again after the won claim and before the audit row, under this key, the booking row where one is taken, then the Payment row (setNotesAgainstReopenedHandBack), so a credit note its dismissal counted is set against it again. No new key or order.",
     invariant: "INV-LOCK-001",
   },
   {
     site: "finishUnfinishedReopen#1",
     tier: "GLOBAL",
     reason:
-      "#5355 (review MEDIUM 2): finishes a reopen an older server made during a blue-green deploy, which set a four-way dismissal's task OPEN but left its dismissalOutcome (and a kept hand-back's close-out) in place. Run by finishingUnfinishedReopen only after a closure door (resolveManualRefundTask, setAsideManualRefundTask, reduceDisputedHandBack, giveImportedRefundAsCredit) found that state under its own locks and rolled back before its claim, in a transaction of its own. Exactly reopenInTransaction's order and key: this key first, the task read, its booking row (lockBookingRowForOwnerRead), the task re-read, then the Payment row (lockPaymentForRefundedTotal) of a kept hand-back, or of a late bank transfer's whose receipt is still at 0 (ALP-1136); then a claim guarded on status OPEN and on the outcome and neverArrivedReceiptCents it read, the close-out reversed (restoreReopenedHandBackDebt) or that receipt put back, and an audit row. ALP-1136 (INV-PAY-188): where a newer task may hold the late transfer's money, the same claim instead goes OPEN -> DISMISSED with no closing officer, and the debt is withdrawn. No provider call under the key (the invoice is read again after the commit); no new key.",
+      "#5355 (review MEDIUM 2): finishes a reopen an older server made during a blue-green deploy, which set a four-way dismissal's task OPEN but left its dismissalOutcome (and a kept hand-back's close-out) in place. Run by finishingUnfinishedReopen only after a closure door (resolveManualRefundTask, setAsideManualRefundTask, reduceDisputedHandBack, giveImportedRefundAsCredit) found that state under its own locks and rolled back before its claim, in a transaction of its own. Exactly reopenInTransaction's order and key: this key first, the task read, its booking row (lockBookingRowForOwnerRead), the task re-read, then the Payment row (lockPaymentForRefundedTotal) of a kept hand-back, or of a late bank transfer's whose receipt is still at 0 (ALP-1136); then a claim guarded on status OPEN and on the outcome and neverArrivedReceiptCents it read, the close-out reversed (restoreReopenedHandBackDebt) or that receipt put back, and an audit row. ALP-1136 (INV-PAY-188): where a newer task may hold the late transfer's money, the same claim instead goes OPEN -> DISMISSED with no closing officer, and the debt is withdrawn. No provider call under the key (the invoice is read again after the commit); no new key. ALP-1230 (INV-PAY-196): a live bank transfer's refunded total is decided again after the won claim and before the audit row, under this key, the booking row where one is taken, then the Payment row (setNotesAgainstReopenedHandBack), so a credit note its dismissal counted is set against it again. No new key or order.",
     invariant: "INV-LOCK-001",
   },
   // ── A Stripe dispute event reporting a dispute WON (#5197) ──
@@ -1648,7 +1670,9 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
 const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // #4519 (Ledger M7): the charge rows, in id order, that every journal event after R18 is written holding. After lock(1)
   // where a door takes revenue back, and before the subscription's own guarded write, as the invoice worker and the close order them.
-  "src/lib/member-money/internal/subscription-posting.ts": 1,
+  // ALP-1394: and the joining fee rows (`lockJoiningFeeCharges`), after them, held by whoever records or takes back a fee's payment, names its
+  // invoice or takes one off; its counterparts are the member merge, straight after its charges, and each other.
+  "src/lib/member-money/internal/subscription-posting.ts": 2,
   // #4519: a billing confirm's last claim, `FOR SHARE` on the members it bills, so a cancellation still committing is waited for.
   "src/lib/member-season-subscription.ts": 1,
   "src/lib/school-organisations.ts": 1,
@@ -2489,6 +2513,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const NOTE_ALLOCATION_ROLE_FILES: Record<string, string> = {
       "src/lib/xero-note-allocation-link-roles.ts": "defines the role",
       "src/lib/xero-clearing-allocations.ts": "re-exports it and reads the links (the clearing-note readers)",
+      "src/lib/xero-clearing-allocation-links.ts": "pure: what such a link records, over links its callers have read (#4767, #4786)",
       "src/lib/xero-booking-repair-classify.ts": "reads the links to classify a booking; its backfill actions are written by xero-booking-repair-passes.ts",
       "src/lib/xero-inbound/linked-refunded-total.ts": "reads the links for the refunded-total decision",
       "src/lib/xero-inbound/live-note-link.ts": "reads whether a payment has such a link at all, for the recount of its rows and the audit over it (ALP-1068)",
@@ -3086,7 +3111,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     };
     for (const [file, start, end, roster] of [
       ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
-      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "async function removeGuestChoreAssignments(", "await removeGuestChoreAssignments("],
       ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
     ] as const) {
       const door = between(source(file), start, end);

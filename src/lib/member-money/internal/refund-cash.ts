@@ -67,7 +67,7 @@ export const refusedReleaseVersion = (attemptKey: string) => `${REFUSED_RELEASE_
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
-export async function journalOf(tx: Db, eventKey: string) {
+export async function journalOf(tx: Pick<Db, "memberMoneyEvent">, eventKey: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true, reversedBy: { select: { id: true } },
     applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true, evidence: true } } } } } });
   return event?.journal ?? null;
@@ -136,6 +136,8 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   justAnswered?: ReadonlySet<string>;
   /** #5535: the answer an officer is undoing now, so the reversal it posts, and no other, names them. */
   undone?: { stripeRefundId: string; memberId: string };
+  /** #4521 (M9), history alone: the day each refund was answered to its debt, or its answer undone. A live caller's answer is made now, its context's day. */
+  answeredOn?: ReadonlyMap<string, Date>;
 }): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
   const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true, booking: { select: { lodgeId: true } } } });
@@ -146,6 +148,10 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
   const dashboard = await dashboardAnswers(tx, input.paymentId);
+  const answering = (stripeRefundId: string) => {
+    const on = input.answeredOn?.get(stripeRefundId);
+    return on ? receiptFactContext(context, on) : context;
+  };
   let reversed = 0; // by this run, so what a later step is refused is news
   const catchUp = catchUpStep(tx, booking.bookingId, (id) => reversed > 0 || input.undone !== undefined || input.firstRecorded?.has(id) === true || input.justAnswered?.has(id) === true);
   let posted = 0;
@@ -153,7 +159,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   for (const row of rows) {
     const answers = dashboard.get(row.stripeRefundId);
     if (isRecordedRefundStatus(row.status)) {
-      if (answers) posted += await catchUp(row.stripeRefundId, () => reverseUngivenAnswer(tx, context, input.paymentId, row, answers.live, input.undone));
+      if (answers) posted += await catchUp(row.stripeRefundId, () => reverseUngivenAnswer(tx, answering(row.stripeRefundId), input.paymentId, row, answers.live, input.undone));
       continue;
     }
     const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
@@ -177,17 +183,17 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     const answers = dashboard.get(row.stripeRefundId);
     if (answers) {
       if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, undefined);
-      posted += await catchUp(row.stripeRefundId, () => applyDashboardAnswer(tx, context, booking, input.paymentId, row, answers.live));
+      posted += await catchUp(row.stripeRefundId, () => applyDashboardAnswer(tx, answering(row.stripeRefundId), booking, input.paymentId, row, answers.live));
       continue;
     }
     if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, attemptKey);
-    else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await catchUp(row.stripeRefundId, () => postRefundAnswer(tx, context, booking, row, [{ attemptKey, amountCents: row.amountCents }], r12));
+    else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await catchUp(row.stripeRefundId, () => postRefundAnswer(tx, answering(row.stripeRefundId), booking, row, [{ attemptKey, amountCents: row.amountCents }], r12));
   }
   // Last, so a dashboard refund the record says pays the slice has it first. Only its answers are ever undone (`dashboard`).
   if (dashboard.size === 0) return posted;
   for (const row of rows) {
     if (!isRecordedRefundStatus(row.status) || dashboard.has(row.stripeRefundId)) continue;
-    posted += await catchUp(row.stripeRefundId, () => applyLateRefund(tx, context, booking, input.paymentId, row, input.attemptKeys.get(row.stripeRefundId)));
+    posted += await catchUp(row.stripeRefundId, () => applyLateRefund(tx, answering(row.stripeRefundId), booking, input.paymentId, row, input.attemptKeys.get(row.stripeRefundId)));
   }
   return posted;
 }

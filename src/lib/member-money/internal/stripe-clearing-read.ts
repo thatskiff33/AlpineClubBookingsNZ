@@ -2,8 +2,8 @@ import { Prisma, type MemberMoneySide } from "@prisma/client";
 import { z } from "zod";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
-import { CAPTURE_EVIDENCE_KEYS, evidenceIntent } from "./application-read";
-import { eventKeyPrefixOf, groupCardReceiptKeyPrefix, memberMoneyEventKeys } from "./keys";
+import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, evidenceString, GROUP_RECEIPT_INVOICE_EVIDENCE_KEY } from "./application-read";
+import { eventKeyPrefixOf, groupBankReceiptKeyPrefix, groupCardReceiptKeyPrefix, memberMoneyEventKeys } from "./keys";
 
 /**
  * Every leg the journal has posted to Stripe clearing, with the event that
@@ -12,7 +12,7 @@ import { eventKeyPrefixOf, groupCardReceiptKeyPrefix, memberMoneyEventKeys } fro
  *
  * `kind` says what moved clearing, decided here beside the key builders so no
  * caller parses an event key: an R06 capture (`capture:<intent>`), a group
- * receipt (`group-receipt:<settlement>`, or `group-receipt:<settlement>:stripe:<intent>` for a later payment), an R12
+ * receipt (`group-receipt:<settlement>`, or `group-receipt:<settlement>:stripe:<intent>` for a later card payment), an R12
  * refund (`refund:<refund>`), an R16 fee (`stripe-fee:<txn>`, #4520), an R17
  * payout or its return (`stripe-payout:<txn>`, `stripe-payout-return:<txn>`), or
  * anything else (a reversal of any, a capture keyed by its row, a kept capture). `reversesEventKey` names the event a
@@ -129,31 +129,49 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
   });
 }
 
-/** Every receipt key one settlement can have: its first payment's, and each later card payment's own (ALP-1367). */
+/** Every receipt key one settlement can have: its first payment's, and each later payment's own, by card (ALP-1367) or bank (ALP-1418). */
 const settlementReceiptKeysWhere = (settlementId: string) =>
-  ({ OR: [{ eventKey: memberMoneyEventKeys.groupReceipt(settlementId) }, { eventKey: exactPrefix(groupCardReceiptKeyPrefix(settlementId)) }] });
+  ({ OR: [{ eventKey: memberMoneyEventKeys.groupReceipt(settlementId) },
+    ...[groupCardReceiptKeyPrefix, groupBankReceiptKeyPrefix].map((prefixOf) => ({ eventKey: exactPrefix(prefixOf(settlementId)) }))] });
 
-/** Whether a key is exactly one the builders make for this settlement and intent. */
+/** Whether a key is exactly one the builders make for this settlement and card payment. */
 const isGroupReceiptKeyOf = (eventKey: string, settlementId: string, intent: string) =>
   eventKey === memberMoneyEventKeys.groupReceipt(settlementId) || eventKey === `${groupCardReceiptKeyPrefix(settlementId)}${intent}`;
+
+/** Which payment of a group one is: a card payment by its Stripe intent, a bank payment by the Xero invoice it paid. */
+export type GroupPaymentIdentity = { kind: "CARD"; intent: string } | { kind: "BANK"; invoice: string };
 
 /** One receipt a group's settlement posted, reversed or not, and the payment its own cash leg proves it is of. */
 export interface SettlementGroupReceipt {
   eventKey: string;
-  /** `CARD` with its intent; `BANK`; or `UNPROVEN`: card cash whose evidence names no payment, or not its key's. */
-  payment: { kind: "CARD"; intent: string } | { kind: "BANK" } | { kind: "UNPROVEN" };
+  /** What the payment took, off the same cash leg. */
+  cashCents: number;
+  /**
+   * The payment, or `UNPROVEN`: evidence that names none, or not its key's. Bank cash under the settlement's own key that
+   * names no invoice is `BANK` with a null one: no card payment's, but it may be any bank payment's.
+   */
+  payment: GroupPaymentIdentity | { kind: "BANK"; invoice: null } | { kind: "UNPROVEN" };
+}
+
+/** The payment a receipt's own cash legs prove it is of. */
+function provenPayment(eventKey: string, settlementId: string, cash: readonly { account: string; evidence: unknown }[]): SettlementGroupReceipt["payment"] {
+  if (cash.length > 0 && cash.every((line) => line.account === "BANK")) {
+    const invoice = evidenceString(cash[0]!.evidence, GROUP_RECEIPT_INVOICE_EVIDENCE_KEY);
+    const isItsKey = eventKey === memberMoneyEventKeys.groupReceipt(settlementId) || eventKey === `${groupBankReceiptKeyPrefix(settlementId)}${invoice}`;
+    return isItsKey ? { kind: "BANK", invoice } : { kind: "UNPROVEN" };
+  }
+  const card = cash.find((line) => line.account === "STRIPE_CLEARING");
+  const intent = card ? evidenceIntent(card.evidence, CAPTURE_EVIDENCE_KEYS.receipt) : null;
+  return intent && isGroupReceiptKeyOf(eventKey, settlementId, intent) ? { kind: "CARD", intent } : { kind: "UNPROVEN" };
 }
 
 /** Every receipt the journal holds of one settlement, its first payment's first. Never read off the settlement's own pointer, which moves. */
 export async function readSettlementGroupReceipts(db: Pick<Prisma.TransactionClient, "memberMoneyEvent">, settlementId: string): Promise<SettlementGroupReceipt[]> {
   const events = await db.memberMoneyEvent.findMany({ where: settlementReceiptKeysWhere(settlementId), orderBy: { eventKey: "asc" },
-    select: { eventKey: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, evidence: true } } } } } });
+    select: { eventKey: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, amountCents: true, evidence: true } } } } } });
   return events.map(({ eventKey, journal }) => {
     const cash = journal?.lines ?? [];
-    if (cash.length > 0 && cash.every((line) => line.account === "BANK")) return { eventKey, payment: { kind: "BANK" } };
-    const card = cash.find((line) => line.account === "STRIPE_CLEARING");
-    const intent = card ? evidenceIntent(card.evidence, CAPTURE_EVIDENCE_KEYS.receipt) : null;
-    return { eventKey, payment: intent && isGroupReceiptKeyOf(eventKey, settlementId, intent) ? { kind: "CARD", intent } : { kind: "UNPROVEN" } };
+    return { eventKey, cashCents: cash.reduce((sum, line) => sum + line.amountCents, 0), payment: provenPayment(eventKey, settlementId, cash) };
   });
 }
 

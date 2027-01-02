@@ -8,6 +8,7 @@ import { groupChildHandBacksFromRows, mirrorPlanShareWritten } from "@/lib/booki
 import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
 import { assertGroupMirrorHandBackWithinUnpromisedCash } from "@/lib/edit-refund-hand-back";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
+import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { mirrorPlanRefundedCents } from "@/lib/group-settlement-refund-plan";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -252,12 +253,14 @@ export async function applyGroupSettlementMirrorRefund({
 export async function readGroupChildMirrorForPlanReplay(
   tx: Prisma.TransactionClient,
   child: { bookingId: string; paymentId: string },
-): Promise<{ amountCents: number; refundedAmountCents: number; planShareWritten: boolean; claimedByGroupCancel: boolean }> {
+  /** False only for a screen or report that writes nothing from the answer. */
+  options: { lock: boolean } = { lock: true },
+): Promise<{ status: PaymentStatus; amountCents: number; refundedAmountCents: number; planShareWritten: boolean; claimedByGroupCancel: boolean; ownCancellationSettledCents: number }> {
   const { bookingId, paymentId } = child;
-  await lockPaymentForRefundedTotal(tx, paymentId);
+  if (options.lock) await lockPaymentForRefundedTotal(tx, paymentId);
   const payment = await tx.payment.findUniqueOrThrow({
     where: { id: paymentId },
-    select: { amountCents: true, refundedAmountCents: true },
+    select: { status: true, amountCents: true, refundedAmountCents: true },
   });
   // Review round 3: EVERY completion that may have written the mirror, sorted by the planner's own rule
   // (`groupChildHandBacksFromRows`): an edit's, an appeal's and a joiner cancel's hand-back, and a review's refund.
@@ -276,6 +279,8 @@ export async function readGroupChildMirrorForPlanReplay(
     ...payment,
     planShareWritten: mirrorPlanShareWritten(payment.refundedAmountCents, groupChildHandBacksFromRows(paymentId, completed)),
     claimedByGroupCancel: (cancelled?.snapshot ?? null) === null,
+    // #5631: what the member's own cancellation says it gave back. Before #3653 that could be all there is: no refund row, debt or task.
+    ownCancellationSettledCents: parseCancelledEventSnapshot(cancelled?.snapshot)?.settledAmountCents ?? 0,
   };
 }
 

@@ -43,7 +43,10 @@ describe("what settles a create Xero never answered", () => {
   it("a payment that is one part of a larger job is settled with that job", () => {
     const part = row({ entityType: "PAYMENT", localModel: "ManualRefundTask", supported: false });
     expect(said(part)).toMatch(/Resolve \(fixed in Xero\)” on this row and on that job; if not, press Retry in background on that job/);
-    expect(said({ ...part, localModel: "PaymentTransaction" })).toMatch(/^Nothing to do on this row.*Retry in background on that job, which looks in Xero first/);
+    // ALP-1270: the credit-release sweep's own payment is part of no larger job, and nothing sends it again.
+    const swept = said({ ...part, localModel: "PaymentTransaction" });
+    expect(swept).toMatch(/never sends this card payment again\. Check the booking's invoice in Xero, and record the payment there by hand if it is missing\. Then use “Resolve/);
+    expect(swept).not.toMatch(/larger job|press Retry/i);
   });
 
   it("a booking's invoice is resolved with its number, and the app then links it", () => {
@@ -71,6 +74,26 @@ describe("what settles a create Xero never answered", () => {
     for (const entityType of ["INVOICE", "CREDIT_NOTE"]) {
       expect(said(row({ entityType, resolveInvoiceAsk: null, resolveAsksCreditNoteNumber: false, resolveRefusal: "Press Retry in background instead." }))).toBe("Press Retry in background instead.");
     }
+  });
+
+  it.each([["INVOICE", "UPDATE"], ["CONTACT", "UPDATE"], ["INVOICE", "VOID"]])("MUTATION: %s %s is retried without a look: the invoice being there says nothing of the change (ALP-1270)", (entityType, operationType) => {
+    const steps = said(row({ entityType, operationType, resolveInvoiceAsk: null }));
+    expect(steps).toMatch(/^Press Retry in background\./);
+    expect(steps).not.toContain("Resolve");
+  });
+
+  it("MUTATION: one marked non-replayable is never told to press Retry: Resolve is its way out (ALP-1270)", () => {
+    for (const over of [{}, { localModel: "GroupBookingSettlement" }, { localModel: "Member" }, { entityType: "CREDIT_NOTE", localModel: "MemberSubscriptionAgeUpAdjustment" }]) {
+      const steps = said(row({ ...over, replayable: false, supported: false }));
+      expect(steps).toContain(RESOLVE);
+      expect(steps).not.toMatch(/press Retry/i);
+    }
+  });
+
+  it.each(["INVOICE", "CREDIT_NOTE"])("MUTATION: the row a Retry of a %s runs on sends the officer to the operation it was retrying, never to make the document by hand (ALP-1270)", (entityType) => {
+    const steps = said(row({ entityType, operationType: "REQUEUE", replayable: false, supported: false }));
+    expect(steps).toMatch(/^Nothing to do on this row: it only records a Retry\..*follow the steps on that one/);
+    expect(steps).not.toMatch(/by hand|Resolve/);
   });
 
   it("only one sentence says how long Xero remembers a request", () => {

@@ -78,7 +78,9 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   "booking-cancelled": ["creditRestoredMessage", "calendarRemovalNote"],
   "booking-lodge-full-cancelled": ["creditRestoredMessage", "calendarRemovalNote"], // ALP-1376
   // #5249: the calendar sentences, EMPTY unless an entry was offered.
-  "booking-bumped": ["calendarRemovalNote"],
+  "booking-bumped": ["creditRestoredMessage", "calendarRemovalNote"],
+  "booking-free-hold-lodge-full": ["creditRestoredMessage", "calendarRemovalNote"], // ALP-1431
+  "booking-guests-cancelled": ["creditRestoredMessage"], // ALP-1431
   "booking-modified": ["paymentNote", "calendarUpdateNote"],
   // #2268 sweep. Each of these was an "[only when …]" annotated line.
   "checkin-reminder": ["choreListNote"],
@@ -141,6 +143,7 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   ],
   "refund-request-approved": ["adminNotesLine"],
   "refund-request-declined": ["adminNotesLine"],
+  "held-refund-answered": ["adminNotesLine"],
   "booking-request-declined": ["reasonNote"],
   "split-guest-portion-cancelled": ["bookingReferenceNote"],
   "booking-review-approved": ["adminNotesLine"],

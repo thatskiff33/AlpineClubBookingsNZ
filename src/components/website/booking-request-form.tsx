@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgeTier } from "@prisma/client";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { useAgeTierOptions } from "@/lib/use-age-tier-options";
 import { useClubTime } from "@/components/club-time-provider";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NoAdultDatesBox } from "@/components/group-booking/no-adult-dates";
 import { LodgeNotSetUpNotice } from "@/components/lodge-not-set-up-notice";
 import { isLodgeSetUpForBookings } from "@/lib/lodge-booking-readiness";
 
@@ -24,6 +25,71 @@ interface RequestGuest {
 
 function emptyGuest(): RequestGuest {
   return { firstName: "", lastName: "", ageTier: "ADULT" };
+}
+
+type Quote = { indicativePriceCents: number | null; uncoveredNights: string[] };
+type QuoteAnswer = Quote & { requestJson: string };
+const NO_ANSWER: Quote = { indicativePriceCents: null, uncoveredNights: [] };
+
+/** One answer from the quote route. A refusal or a lost connection says nothing. */
+async function readQuote(requestJson: string): Promise<Quote> {
+  try {
+    const res = await fetch("/api/booking-requests/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: requestJson,
+    });
+    if (!res.ok) return NO_ANSWER;
+    const data = await res.json();
+    return {
+      indicativePriceCents: data.indicativePriceCents ?? null,
+      uncoveredNights: Array.isArray(data.uncoveredNights) ? data.uncoveredNights : [],
+    };
+  } catch {
+    return NO_ANSWER;
+  }
+}
+
+/**
+ * What the server says of the party as it is typed: an indicative price, when the club
+ * shows one, and the nights a child has no adult (`INV-HOST-061`), which are shown and
+ * never stop the request. Asked with prices hidden too, for the nights.
+ */
+function useBookingRequestQuote({ ready, checkIn, checkOut, guests, lodgeId }: {
+  ready: boolean;
+  checkIn: string;
+  checkOut: string;
+  guests: readonly RequestGuest[];
+  lodgeId: string | undefined;
+}) {
+  // Keyed on the request as it is sent, not the array identity: the guest list is a fresh
+  // filter result every render, so using it directly would re-arm the debounce timer on
+  // unrelated re-renders.
+  const requestJson = ready ? JSON.stringify({ checkIn, checkOut, guests, lodgeId }) : null;
+  // The answer is kept with the request it answers. Once the form has changed it is about
+  // an earlier party, so its price and its nights both go at once.
+  const [answer, setAnswer] = useState<QuoteAnswer | null>(null);
+
+  useEffect(() => {
+    if (requestJson === null) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      const received = await readQuote(requestJson);
+      // A late reply about an earlier party is dropped.
+      if (current) setAnswer({ requestJson, ...received });
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [requestJson]);
+
+  const shown = answer !== null && answer.requestJson === requestJson ? answer : NO_ANSWER;
+  return {
+    indicativePriceCents: shown.indicativePriceCents,
+    uncoveredNights: shown.uncoveredNights,
+    quoteLoading: requestJson !== null && shown === NO_ANSWER,
+  };
 }
 
 /**
@@ -83,8 +149,6 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
     null,
   );
   const [showPricing, setShowPricing] = useState<boolean | null>(null);
-  const [indicativePriceCents, setIndicativePriceCents] = useState<number | null>(null);
-  const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
@@ -126,51 +190,14 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
   // up yet, and the request cannot be sent (the server would refuse it).
   const lodgeNotSetUp = !isLodgeSetUpForBookings(effectiveCapacity);
 
-  // The quote refetch is keyed on the serialized guest list, not the array
-  // identity: `validGuests` is a fresh filter result every render, so using it
-  // directly would re-arm the debounce timer on unrelated re-renders.
-  const validGuestsJson = JSON.stringify(validGuests);
-
-  const fetchQuote = useCallback(async () => {
-    const quoteGuests = JSON.parse(validGuestsJson) as RequestGuest[];
-    if (
-      !showPricing ||
-      !datesValid ||
-      quoteGuests.length === 0 ||
-      (lodgeChoiceRequired && !lodgeId)
-    ) {
-      setIndicativePriceCents(null);
-      return;
-    }
-    setQuoteLoading(true);
-    try {
-      const res = await fetch("/api/booking-requests/quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          checkIn,
-          checkOut,
-          guests: quoteGuests,
-          lodgeId: lodgeChoiceRequired ? lodgeId : undefined,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setIndicativePriceCents(data.indicativePriceCents ?? null);
-      } else {
-        setIndicativePriceCents(null);
-      }
-    } catch {
-      setIndicativePriceCents(null);
-    } finally {
-      setQuoteLoading(false);
-    }
-  }, [showPricing, datesValid, checkIn, checkOut, lodgeChoiceRequired, lodgeId, validGuestsJson]);
-
-  useEffect(() => {
-    const timer = setTimeout(fetchQuote, 400);
-    return () => clearTimeout(timer);
-  }, [fetchQuote]);
+  const { indicativePriceCents, uncoveredNights, quoteLoading } = useBookingRequestQuote({
+    // Not until the settings have said whether there is a lodge to choose.
+    ready: showPricing !== null && datesValid && validGuests.length > 0 && (!lodgeChoiceRequired || Boolean(lodgeId)),
+    checkIn,
+    checkOut,
+    guests: validGuests,
+    lodgeId: lodgeChoiceRequired ? lodgeId : undefined,
+  });
 
   function updateGuest(index: number, field: keyof RequestGuest, value: string) {
     setGuests((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
@@ -482,6 +509,15 @@ export function BookingRequestForm({ club }: { club: ClubIdentity }) {
               maxLength={1000}
               placeholder="Anything else we should know about your stay?"
             />
+          </div>
+
+          {/* Always here, so a screen reader announces the dates when they arrive. */}
+          <div role="status" className={uncoveredNights.length > 0 ? undefined : "sr-only"}>
+            {uncoveredNights.length > 0 ? (
+              <NoAdultDatesBox nights={uncoveredNights}>
+                <p>You can still send this request. The club will look at it before approving.</p>
+              </NoAdultDatesBox>
+            ) : null}
           </div>
 
           <LodgeNotSetUpNotice show={lodgeNotSetUp} />

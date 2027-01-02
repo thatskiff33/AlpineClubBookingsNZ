@@ -72,19 +72,21 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
-import { BackPostRollback, cannotPost, errorMessage, isLockTimeout, namedClasses, type CannotPost } from "@/lib/booking-ledger-back-post-outcome";
+import { BackPostRollback, cannotPost, errorMessage, isLockTimeout, namedClasses, withFigure, type CannotPost, type CannotPostWithFigure } from "@/lib/booking-ledger-back-post-outcome";
 import { completedReviewsWithoutRebase, judgeBackPost, seedLegacyPaymentRows, settleLegacyCardRefunds } from "@/lib/booking-ledger-back-post-legacy";
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
-import { postBookingLedgerJournal, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { journalOnDay, postBookingLedgerJournal, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postHistoricCharges, postKeptCancellation } from "@/lib/booking-ledger-back-post-history";
+import { changeFeeOnlyPlan, editMovementCents } from "@/lib/booking-ledger-back-post-edits";
+import { readBookingChargeDates } from "@/lib/member-money-back-post-dates";
 import { planConfirmationChargeLines } from "@/lib/booking-ledger-confirmation-posting";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import {
   liveLines,
   planModificationChargeLines,
   pricingSideFromLiveLedger,
-  type ModificationPostingPlan,
 } from "@/lib/booking-ledger-modification-posting";
 import { handBackKey, modificationChangeFeeKey } from "@/lib/booking-ledger-posting-keys";
 import { postConfirmationEditsWithoutLines } from "@/lib/booking-ledger-projection-census";
@@ -103,17 +105,13 @@ import {
 import { modificationPromoDeltaCents } from "@/lib/booking-modification-promo-delta";
 import {
   diffGuestNights,
-  parseModificationLines,
   pricingSideFromWrittenGuests,
-  sumModificationLines,
-  type ModificationPricingSide,
 } from "@/lib/booking-modification-lines";
 import {
   backPostTotals,
   NO_BACK_POST_EXTRAS,
   type BackPostExtras,
   type BackPostLegacyRefund,
-  type BackPostRefusal,
   type BookingBackPostOutcome,
   type BookingLedgerBackPostRun,
 } from "@/lib/booking-ledger-back-post-report";
@@ -131,46 +129,67 @@ import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/m
 type Tx = Prisma.TransactionClient;
 
 /** What every booking of a run is posted and judged with, read once before the first. */
-type RunContext = { journal: BookingJournalContext; currency: string; acknowledgements: readonly BookingLedgerAcknowledgement[] };
+export type BackPostRunContext = {
+  journal: BookingJournalContext;
+  currency: string;
+  acknowledgements: readonly BookingLedgerAcknowledgement[];
+  /**
+   * #4521 (Ledger M9), the member-money trial alone (`member-money-back-post.ts`): post the booking's whole charge
+   * history into the journal, one made before the journal began included, each event on its own day. The
+   * booking-ledger back-post leaves it unset: it fills gaps in a journal-era booking, dated the day it runs.
+   */
+  wholeHistory?: true;
+};
 
 // ---------------------------------------------------------------------------
 // Locks: the live posters' own, in canonical order (INV-LOCK-002)
 // ---------------------------------------------------------------------------
 
 /**
- * Global `lock(1)` → the lodge key → every member credit-ledger key the
- * booking's credit rows name (sorted, so two lockers cannot deadlock) → the
- * payment row → the booking row. Returns false where the booking is gone.
+ * Global `lock(1)` → every lodge key, sorted → every member credit-ledger key
+ * the bookings' owners and credit rows name (sorted, so two lockers cannot
+ * deadlock) → the payment rows → the booking rows, each in id order. Returns
+ * the bookings that are there, and holds all of them.
+ *
+ * `readIds` is asked only once the global key is held, because which joiners a
+ * group's organiser paid for can change until then (#4521). `onGlobalLock` is
+ * told the moment that key is held, for a caller that reports how long it was.
  */
-async function lockBookingForBackPost(tx: Tx, bookingId: string): Promise<boolean> {
+export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<readonly string[]>, onGlobalLock?: () => void): Promise<string[]> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+  onGlobalLock?.();
   // Every later wait in this transaction happens while the global key is held,
-  // so it is bounded: a booking whose rows another writer holds for longer is
+  // so it is bounded: bookings whose rows another writer holds for longer are
   // rolled back and listed for a re-run (`LOCK_TIMEOUT`), never left blocking
-  // every settle behind it. `lock(1)` itself waits as every poster's does.
+  // every settle behind them. `lock(1)` itself waits as every poster's does.
   await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
   // The lodge never changes for a booking; read once, under lock(1).
-  const lodge = await tx.booking.findUnique({ where: { id: bookingId }, select: { lodgeId: true } });
-  if (!lodge) return false;
-  await acquireLodgeCapacityLock(tx, lodge.lodgeId);
-  // The owner is read only under the lodge key, which member merge holds when
+  const found = await tx.booking.findMany({ where: { id: { in: [...(await readIds())] } }, orderBy: { id: "asc" }, select: { id: true, lodgeId: true } });
+  if (found.length === 0) return [];
+  const ids = found.map((booking) => booking.id);
+  for (const lodgeId of [...new Set(found.map((booking) => booking.lodgeId))].sort()) await acquireLodgeCapacityLock(tx, lodgeId);
+  // The owners are read only under the lodge keys, which member merge holds when
   // it re-points a booking's owner (the settle path's order since #3792).
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
+  const bookings = await tx.booking.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" }, select: { memberId: true } });
   const creditMembers = await tx.memberCredit.findMany({
-    where: bookingsCreditRowsWhere([bookingId]),
+    where: bookingsCreditRowsWhere(ids),
     select: { memberId: true },
     distinct: ["memberId"],
   });
-  const owner = bookingOwner(booking).memberId;
-  await lockMemberCreditLedgers([...(owner ? [owner] : []), ...creditMembers.map((row) => row.memberId)], tx);
-  // The payment row before the booking row, as the card-refund writer takes it
+  await lockMemberCreditLedgers([...bookings.flatMap((booking) => bookingOwner(booking).memberId ?? []), ...creditMembers.map((row) => row.memberId)], tx);
+  // The payment rows before the booking rows, as the card-refund writer takes them
   // (`lockPaymentForRefundedTotal`) — the one settlement writer that reaches the
   // ledger without lock(1) — and NO KEY UPDATE on both, so a ledger line's
   // foreign-key share lock on the booking is not refused. Booking-first with
   // FOR UPDATE deadlocked against a live card refund on real PostgreSQL.
-  await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "bookingId" = ${bookingId} FOR NO KEY UPDATE`;
-  await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ${bookingId} FOR NO KEY UPDATE`;
-  return true;
+  await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "bookingId" = ANY(${ids}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  return ids;
+}
+
+/** {@link lockBookingsForBackPost} for one booking. Returns false where it is gone. */
+export async function lockBookingForBackPost(tx: Tx, bookingId: string, onGlobalLock?: () => void): Promise<boolean> {
+  return (await lockBookingsForBackPost(tx, async () => [bookingId], onGlobalLock)).length > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -258,49 +277,6 @@ async function cancellationKept(
 // The charge side
 // ---------------------------------------------------------------------------
 
-const EMPTY_SIDE: ModificationPricingSide = { guests: [], promoAdjustmentCents: 0 };
-
-/**
- * One edit's change fee alone, through the edit planner itself: with no nights
- * on either side it plans exactly the `CHANGE_FEE` line a live edit posts,
- * under the same key and anchor.
- */
-function changeFeeOnlyPlan(bookingId: string, lodgeId: string, modificationId: string, changeFeeCents: number): ModificationPostingPlan {
-  return planModificationChargeLines({
-    bookingId,
-    lodgeId,
-    bookingModificationId: modificationId,
-    before: EMPTY_SIDE,
-    after: EMPTY_SIDE,
-    changeFeeCents,
-    expectedCents: changeFeeCents,
-    postedLines: [],
-  });
-}
-
-/** The figure an unposted edit moved the price by, checked against its own stored lines. */
-function editMovementCents(
-  modification: BackPostBooking["modifications"][number],
-  census: BookingLedgerCensusRow,
-): { cents: number } | { refusal: BackPostRefusal; detail: string } {
-  if (modification.modificationType === "PRICE_REBASE") {
-    const rebase = census.modifications.find((row) => row.id === modification.id)?.reviewRebase ?? null;
-    if (!rebase) return { refusal: "REBASE_MOVEMENT_UNREADABLE", detail: `re-price ${modification.id} records no readable movement` };
-    return { cents: rebase.movementCents };
-  }
-  if (modification.priceLines !== null) {
-    const lines = parseModificationLines(modification.priceLines);
-    const total = lines === null ? null : sumModificationLines(lines);
-    if (total !== modification.priceDiffCents) {
-      return {
-        refusal: "PRICE_LINES_DISAGREE",
-        detail: `edit ${modification.id}: stored lines come to ${total ?? "unreadable"}, its price difference is ${modification.priceDiffCents}`,
-      };
-    }
-  }
-  return { cents: modification.priceDiffCents };
-}
-
 type ChargePlan = { postings: BookingLedgerPosting[]; steps: string[] };
 
 /**
@@ -314,7 +290,7 @@ async function planHistoricChargeLines(
   census: BookingLedgerCensusRow,
   /** A child a group settlement paid: confirmed as the group settle confirms it, cancelled or not (#3854). */
   groupPaid: boolean,
-): Promise<ChargePlan | CannotPost> {
+): Promise<ChargePlan | CannotPost | CannotPostWithFigure> {
   const cancelled = booking.status === "CANCELLED";
   const postings: ChargePlan["postings"] = [];
   const steps: string[] = [];
@@ -342,10 +318,9 @@ async function planHistoricChargeLines(
     }
     if (!plan.reconciles) {
       const posted = plan.postings.reduce((sum, posting) => sum + ledgerLineAmountCents(posting), 0);
-      return cannotPost(
-        booking.id,
-        "CONFIRMATION_DOES_NOT_RECONCILE",
-        `the night rows and promotion come to ${posted}, the final price is ${booking.finalPriceCents}`,
+      return withFigure(
+        cannotPost(booking.id, "CONFIRMATION_DOES_NOT_RECONCILE", `the night rows and promotion come to ${posted}, the final price is ${booking.finalPriceCents}`),
+        "Final price (the second figure is what its nights and promotion add up to)", booking.finalPriceCents, posted,
       );
     }
     postings.push(...plan.postings);
@@ -416,7 +391,11 @@ async function planHistoricChargeLines(
     let movementCents = 0;
     for (const modification of edits) {
       const movement = editMovementCents(modification, census);
-      if ("refusal" in movement) return cannotPost(booking.id, movement.refusal, movement.detail);
+      if ("refusal" in movement) {
+        const outcome = cannotPost(booking.id, movement.refusal, movement.detail);
+        return movement.lineCents === undefined ? outcome
+          : withFigure(outcome, `Price change of edit ${modification.id} (the second figure is what its stored lines add up to)`, modification.priceDiffCents, movement.lineCents);
+      }
       movementCents += movement.cents;
     }
     // The latest of them carries the nights they all moved: the night rows hold
@@ -440,11 +419,13 @@ async function planHistoricChargeLines(
     // A parked edit's review still open: its closure posts the nights, as live.
     const openReview = booking.manualRefundTasks.some((task) => task.kind === "EDIT_FINANCIAL_REVIEW" && task.status === "OPEN");
     if (plan.reason === "UNPRICED_NIGHT" && openReview) break;
-    return cannotPost(
+    const refused = cannotPost(
       booking.id,
       "EDIT_NOT_DERIVABLE",
       `edit(s) ${edits.map((modification) => modification.id).join(", ")}: ${plan.reason}${plan.plannedCents === undefined ? "" : ` (planned ${plan.plannedCents}, the edits moved ${movementCents + latest.changeFeeCents})`}`,
     );
+    return plan.plannedCents === undefined ? refused
+      : withFigure(refused, "What the edits moved the price by (the second figure is what the nights show)", movementCents + latest.changeFeeCents, plan.plannedCents);
   }
   const anchor = derived ? derived.edits[derived.edits.length - 1]!.id : null;
   if (derived && derived.postings.length > 0) {
@@ -476,7 +457,7 @@ async function planHistoricChargeLines(
  * and judge the result. Throws `BackPostRollback` for a refusal; returns the
  * outcome otherwise (the caller rolls a dry run back itself).
  */
-async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, acknowledgements }: RunContext): Promise<BookingBackPostOutcome> {
+export async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, acknowledgements, wholeHistory }: BackPostRunContext): Promise<BookingBackPostOutcome> {
   if (!(await lockBookingForBackPost(tx, bookingId))) {
     const acknowledgementsGone = acknowledgements.filter((entry) => entry.bookingId === bookingId);
     return { ...NO_BACK_POST_EXTRAS, bookingId, kind: "NOTHING_TO_POST", classes: [], acknowledgementsGone };
@@ -495,8 +476,10 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   // (#3854 F1), so it is never left in `GROUP_SETTLEMENT_OFF_LEDGER`.
   // Every refusal names the reviews that closed with no re-price on record (#4521 Q4).
   const unrebased = completedReviewsWithoutRebase(first);
-  const refuse = (outcome: CannotPost) =>
-    new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} have no re-price on record (they may have needed none)` });
+  const refuse = (refused: CannotPost | CannotPostWithFigure) => {
+    const { outcome, figure } = refused.kind === "WITH_FIGURE" ? refused : { outcome: refused, figure: null };
+    return new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} have no re-price on record (they may have needed none)` }, figure);
+  };
   if (seeding.kind === "refused") throw refuse({ ...cannotPost(bookingId, seeding.reason, seeding.detail), disagreements: seeding.figures });
   const seededRows = seeding.rows;
 
@@ -553,27 +536,41 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   if ("kind" in charges) throw refuse(charges);
   await writeBookingLedgerRows(tx, buildBookingLedgerRows([...charges.postings, ...(group?.postings ?? [])]));
   steps.push(...charges.steps, ...(group?.steps ?? []));
+  // #4521 (M9): the whole history, each event on its own day. Read now, with the payment's missing rows seeded.
+  const dates = wholeHistory ? await readBookingChargeDates(tx, bookingId) : null;
+  if (dates) {
+    const undated = await postHistoricCharges(tx, journal, booking, dates);
+    if (undated) throw refuse(cannotPost(bookingId, "DATE_UNKNOWN", undated));
+  }
   // #4627: a journal-era booking confirmed with no R01 (this fill, or a door while the journal was
   // inactive) posts it here; then every unbridged charge line of an R01 booking goes as R26 batches
   // (the door's catch-up). One confirmed before M3b posts nothing: M9's whole.
-  const confirmationKeys = (await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorKind: "CONFIRMATION", side: "CHARGE" }, select: { postingKey: true } }))
+  const confirmationKeys = dates ? [] : (await tx.bookingLedgerLine.findMany({ where: { bookingId, anchorKind: "CONFIRMATION", side: "CHARGE" }, select: { postingKey: true } }))
     .flatMap((line) => (line.postingKey ? [line.postingKey] : []));
   if (confirmationKeys.length > 0 && isJournalEraBooking(booking.createdAt, await readJournalSince(tx))) {
     await postBookingLedgerJournal(tx, journal, { bookingId, lodgeId: booking.lodgeId, event: { kind: "confirmation" }, postingKeys: confirmationKeys });
   }
-  await postBookingLedgerJournal(tx, journal, {
-    bookingId, lodgeId: booking.lodgeId, event: { kind: "back-post" },
-    postingKeys: charges.postings.map((posting) => posting.postingKey),
-  });
+  if (!dates) {
+    await postBookingLedgerJournal(tx, journal, {
+      bookingId, lodgeId: booking.lodgeId, event: { kind: "back-post" },
+      postingKeys: charges.postings.map((posting) => posting.postingKey),
+    });
+  }
 
   // The cancellation, once the stay it takes back is on the ledger.
   const cancellationPosted = first.lines.some((line) => line.anchorKind === "CANCELLATION" && line.side !== "SETTLEMENT");
-  if (booking.status === "CANCELLED" && !cancellationPosted && (await bookingHasConfirmationLines(tx, bookingId))) {
+  const cancels = booking.status === "CANCELLED" && (await bookingHasConfirmationLines(tx, bookingId));
+  if (dates && !dates.cancellation && (cancels || cancellationPosted)) {
+    throw refuse(cannotPost(bookingId, "DATE_UNKNOWN", "no event says when the booking was cancelled"));
+  }
+  const cancellationJournal = dates?.cancellation ? journalOnDay(journal, dates.cancellation) : journal;
+  if (dates && cancellationPosted) await postKeptCancellation(tx, cancellationJournal, booking);
+  if (cancels && !cancellationPosted) {
     const kept = group?.cancellationKeptCents != null ? { keptCents: group.cancellationKeptCents } : await cancellationKept(tx, booking);
     if (kept === null) {
       throw refuse(cannotPost(bookingId, "CENSUS_WOULD_NOT_PASS", "the CANCELLED event's snapshot holds no kept or retained figure"));
     }
-    await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: booking.lodgeId, ...kept, site: "booking-ledger-back-post" });
+    await postCancellationLedgerLines({ store: tx, journal: cancellationJournal, bookingId, lodgeId: booking.lodgeId, ...kept, site: "booking-ledger-back-post" });
     steps.push(`cancellation (kept ${kept.keptCents})`);
   }
 
@@ -618,7 +615,7 @@ async function backPostOne(
   client: Pick<PrismaClient, "$transaction">,
   bookingId: string,
   apply: boolean,
-  context: RunContext,
+  context: BackPostRunContext,
 ): Promise<BookingBackPostOutcome> {
   try {
     return await client.$transaction(
@@ -660,7 +657,7 @@ export async function runBookingLedgerBackPost(args: {
   // #4627: the journal's posting context, once per run, before any booking's transaction.
   // #4521: with it, the currency a stored Stripe refund must be in.
   const acknowledgements = args.acknowledgements ?? [];
-  const context: RunContext = { journal: await resolveBookingMoneyPostingContext(), currency: (await getClubFormat()).currencyCode, acknowledgements };
+  const context: BackPostRunContext = { journal: await resolveBookingMoneyPostingContext(), currency: (await getClubFormat()).currencyCode, acknowledgements };
   const one = async (bookingId: string) => {
     const outcome = await backPostOne(args.client, bookingId, args.apply, context);
     outcomes.push(outcome);

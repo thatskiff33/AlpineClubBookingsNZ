@@ -177,6 +177,14 @@ rules — see
    the set. Review every deletion and keep the automatic pre-apply backup. This
    is the sole replace-set exception — ordinary config categories do not delete.
 
+#### Waitlist: members already waiting
+
+A minimum stay also decides who is offered a bed from the waitlist. A member whose
+stay is too short for a lodge is passed over there, even if they joined before you
+added the rule. They keep their place, and the
+[Waitlist page](waitlist.md#when-a-rule-blocks-an-offer) says why. The setting
+below is a different question: which nights to count once one has passed.
+
 #### Waitlist: when a night has passed
 
 Someone on the waitlist keeps their place when their first night passes, and is
@@ -240,7 +248,9 @@ non-member guests. A lodge may override one and inherit the others.
    - **Allowed, no adult needed** turns the rule off. A review already open stays
      open for you to decide.
 
-   Any adult counts, member or not, as long as they have agreed to come. An adult
+   Any adult counts, member or not, as long as they have agreed to come. A guest linked
+   to a member counts by the age on the member's record, not the age typed on the booking
+   or request. An adult
    on another booking does not count for children yet, even where it counts for
    non-member guests. Changing the setting never re-opens a booking already paid
    or approved. Saving the card for another reason leaves this choice as it was,
@@ -260,12 +270,31 @@ non-member guests. A lodge may override one and inherit the others.
    If the last non-member is taken off a booking on hold, it is no longer charged later.
    The member pays for it on their booking page, and is shown the nights there first.
    **Confirm pending guests now** does not apply to it, so approve it in **Approvals**
-   and the member then pays. If such a booking has nothing to pay, nobody can confirm it
-   yet and it keeps no beds: cancel it and make the booking again.
+   and the member then pays. If nothing is left to pay, the booking is confirmed with its
+   beds as soon as the last non-member comes off, and the member is emailed. If the lodge
+   has no room for the rest of the party, the change is refused. Someone who takes
+   themselves off is never refused. The booking then waits for the next hold run, which
+   confirms it, or cancels it if the lodge is full and emails the member and officers.
 
    Only a Full Admin can confirm another member's free draft, and they are asked for
    a reason too. No screen confirms a priced draft for a member: they send it to you
    or pay for it themselves.
+
+   **People joining a group are asked too.** Only their own party counts, not the
+   organiser's adults. A member who joins from their account sees the nights and says
+   why. Someone joining without signing in sees the dates, and can still go on. Either
+   way the booking waits in **Approvals** with its beds held and nothing to pay, and
+   officers get one email. To approve it you write your own reason in **Admin notes**.
+   Approving someone who joined without signing in emails them their payment link; no
+   link is sent before that. If you choose not to email them, no link is made. If the organiser pays for the group, anyone still waiting is
+   not in the organiser's payment.
+
+   **Public booking requests are asked about when you approve them.** The request form
+   shows the dates to the person asking, and they can still send it. When you approve, you
+   see each child's name and nights, and give a reason before the booking is made. A
+   school request never asks you, because it always has a teacher. If that teacher is
+   linked to a member recorded as a child or youth, the booking is still made and waits in **Approvals**
+   before check-in.
 
    When an invited adult agrees to come, nights they cover come off the review by
    themselves, except on a booking still waiting for you before payment.
@@ -455,8 +484,10 @@ a draft asks the same question in the same place. The reason and your name are
 stored with the booking, so "who let this through, and why" has an answer months
 later.
 
-**Requests you approve.** Approving a public booking request, a school request or
-a member's whole-lodge request never asks you for a reason, and under **Allow the
+**Requests you approve.** For non-member guests with no adult member, approving a
+public booking request, a school request or a member's whole-lodge request never asks you
+for a reason. (A child's night with no adult at all is a separate rule: see **Children
+without an adult** above.) Under **Allow the
 booking, but send it to a Booking Officer to review** it is never blocked either —
 but because those parties are all non-member guests, the booking appears for review
 just like any other. Approving the request is not the same as accepting the hosting

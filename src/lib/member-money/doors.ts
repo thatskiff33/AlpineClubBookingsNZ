@@ -37,9 +37,12 @@ export {
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext } from "./internal/door-context";
 
-export { postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
-export { postGroupSettlementReceipt } from "./internal/group-receipt";
-export { postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
+export { journalOnDay, postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
+// #4521 (M9): what the journal holds of one booking, its deferred checks run early, for the whole-history trial.
+export { eventPosted } from "./internal/booking-journal-read";
+export { journalEventStands, readBookingCredit, readBookingJournalPosition, readChargeCutSinceCollectedCents, readBookingUnpostedCredit, readBridgedLineIds, runDeferredJournalChecks, type BookingJournalPosition } from "./internal/booking-history-read";
+export { collectGroupReceipt, postGroupSettlementReceipt } from "./internal/group-receipt";
+export { postOrganiserExtraReceiptHistory, postOrganiserExtraReceipts } from "./internal/organiser-extra-receipt";
 
 // #4516 (M4c): card refunds. R05 at the doors, the sender's reservation step, R12/R13 in the one cash writer,
 // a "Paid another way" close's R14, and which debt a recovery row pays.
@@ -48,11 +51,13 @@ export { closeKeptCaptureReturn, postRefundObligation, withdrawRefundObligation,
 export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseHandBackCloseOut, reverseKeptCapture } from "./internal/hand-backs";
 // #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { lowerReopenedHandBackObligation, restoreHandBackObligation } from "./internal/hand-backs";
+export { stripeKeyOfReservation } from "./internal/refund-family";
 export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
 // #4518 (M6b): one joiner's share of a group organiser's hand-back.
 export { groupHandBackShareId } from "./internal/keys";
 // #4518 (M6b): a group card payment that settled nothing, and its refund, on the organiser's booking.
 export {
+  groupCardReceiptCents,
   groupReceiptNamesPayment,
   postHandMadeSupersededGroupRefund,
   postSupersededGroupCapture,
@@ -60,6 +65,7 @@ export {
   reverseSupersededGroupRefund,
   supersededGroupRefundRecordedRefused,
   supersededGroupCaptureOwedBack,
+  supersededGroupCaptureStands,
   unansweredSupersededGroupRefund,
 } from "./internal/superseded-group-capture";
 export { postCardRefundCash } from "./internal/refund-cash";
@@ -94,18 +100,26 @@ export { resolveStripeProviderFactClock } from "./internal/door-context";
 
 // #4519 (M7): subscription charges (R18), exemptions, joining fees (R19), their receipts (R07, R08), a close, and what is let off (R20).
 export {
+  clearCoveredVoidedCharge,
   closeSubscriptionCharge,
+  lockJoiningFeeCharges,
   lockSubscriptionCharges,
   lockSubscriptionChargesOfMembers,
   postHeldSubscriptionManualReceipt,
   postJoiningFee,
+  postJoiningFeeXeroReceipt,
   postSubscriptionCharge,
   postSubscriptionExemption,
   postSubscriptionManualReceipt,
   postSubscriptionXeroReceipt,
+  restoreClearedVoidedCharge,
+  reverseJoiningFeeXeroReceipt,
+  reverseJoiningFeeXeroReceiptsOfVoid,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
   reverseSubscriptionXeroReceiptsOfVoid,
   topUpSubscriptionManualReceipt,
   waiveSubscriptionCharge,
 } from "./internal/subscription-posting";
+// ALP-1396: whether a voided charge is owed or was taken out, and whether a payment stands on it. A read.
+export { voidedChargeBooks, type VoidedChargeBooks } from "./internal/charge-standing";

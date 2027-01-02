@@ -13,12 +13,15 @@ export interface GroupIntentRefund {
   metadata?: { organiserChildRefundKey?: string | null } | null;
 }
 
-function childKey(refund: GroupIntentRefund): string | null {
+/** What tells one refund on the intent from another; when it was made is the re-arm's alone. */
+type IntentRefundIdentity = Omit<GroupIntentRefund, "created">;
+
+function childKey(refund: IntentRefundIdentity): string | null {
   const key = refund.metadata?.organiserChildRefundKey;
   return typeof key === "string" && key.length > 0 ? key : null;
 }
 
-function live(refunds: readonly GroupIntentRefund[]): GroupIntentRefund[] {
+function live(refunds: readonly IntentRefundIdentity[]): IntentRefundIdentity[] {
   return refunds.filter((refund) => !isRefusedRefundStatus(refund.status));
 }
 
@@ -44,7 +47,7 @@ export function classifyOrganiserChildIntentRefunds(
  * plan's total carrying no joiner key. Any other live refund is `other`.
  */
 export function classifyLegacyGroupIntentRefunds(
-  refunds: readonly GroupIntentRefund[],
+  refunds: readonly IntentRefundIdentity[],
   planTotalCents: number,
 ): "match" | "other" | "none" {
   const rows = live(refunds);

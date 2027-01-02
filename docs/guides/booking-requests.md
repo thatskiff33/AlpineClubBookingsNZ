@@ -102,8 +102,10 @@ then Save or Cancel.
    member's reason for booking (for example "Club committee trip, approved
    verbally by President"). Use **view booking** to open the full booking.
 3. In **Admin notes**, explain your decision. A note is required to reject. It is
-   optional to approve, unless the card also says that non-member guests have
-   nights with no adult member: approving then decides both, and needs a note.
+   optional to approve, with two exceptions. If the card also says that non-member
+   guests have nights with no adult member, approving decides both and needs a note. If
+   someone joined a group and the card lists a child's nights with no adult, approving
+   needs your own note: the reason they gave is not enough.
    The booking's owner reads this note on the booking's page, and in
    the decision email if you send one. A member who is only a guest on the
    booking sees on its page that it was approved or declined, not the note. A
@@ -126,7 +128,8 @@ then Save or Cancel.
      adult took themselves off, or declined, while the lodge was full, or when a member saved a
      draft with a child's night no adult covers while the lodge was full. A `PENDING`
      one can also be a hold that was due and was stopped before it was confirmed,
-     because a child has a night with no adult, and a `DRAFT` or `PENDING` one can be
+     because a child has a night with no adult, or a place in a group stopped when the
+     joiner went to pay, and a `DRAFT` or `PENDING` one can be
      a booking its member sent to you for that reason. The card says
      **No beds are held for this booking.** when that is so. It cannot
      be paid by the member until you decide; an officer can still record a
@@ -174,19 +177,22 @@ then Save or Cancel.
    next hold run, within about three hours, if the lodge still has room. To do it now,
    open the booking and press **Confirm pending guests now**. A waiting hold usually
    keeps no beds, so do not leave it long. If its last non-member has been taken off,
-   neither applies: the member pays on their booking page once you approve. One with
-   nothing to pay cannot be confirmed yet: cancel it and make the booking again.
+   neither applies: the member pays on their booking page once you approve.
 
-   If an `AWAITING_REVIEW` booking has nothing left to pay, because it is free or
-   account credit covers it, approving books it at once. Credit above the price
+   If a booking has nothing left to pay, because it is free or account credit covers
+   it, approving books it at once, whether it waited in `AWAITING_REVIEW`, on hold
+   with no non-member left, or for a payment. Credit above the price
    goes back to the member. If you choose to email the member, they get the
    approval and the confirmation. If a night still to come has no bed, the approval
    is refused and nothing changes. The message says which it is: the lodge has no
    bed, so free a bed and approve again, or decline; or another booking holds the
    whole lodge, so clear that hold and approve again, or decline. This can happen
    even to a booking that kept its beds while it waited, if others were then booked
-   over capacity or given the whole lodge. A booking made from a booking request,
-   or one that already has a payment record, is only approved, not booked.
+   over capacity or given the whole lodge. Some are only approved, not booked: a
+   booking made from a booking request, one already paid, invoiced or switched to
+   internet banking, a draft, and a place on hold or waiting for payment that a
+   group's organiser pays for. A card payment that was started and never finished does
+   not matter.
 
    A booking that came from the waitlist may have lost nights while it waited.
    See [When you approve a stay from the waitlist](waitlist.md#when-you-approve-a-stay-from-the-waitlist).
@@ -508,6 +514,18 @@ then Save or Cancel.
    can be cancelled. Before approving, check there is room, or tell the requester
    that paying before the deadline is what secures the beds.
 
+   **If a child has a night with no adult**, approving a general request stops and lists
+   each child's name and nights. Nothing has been saved. Type why it is alright in
+   **Reason**, then press **Record the reason and approve**. Your reason and your name
+   are kept with the booking. If you correct the request or choose another contact, the
+   question goes away and you are asked again when you approve. If somebody else corrects
+   the request first, nothing is approved, and it has to be priced again. A reason given
+   for other nights never counts: you are shown the new ones. A guest you linked to a member
+   counts by the age on the member's record, not the age on the request. A lodge set to **Allowed, no adult needed** is never asked
+   ([Booking Policies](booking-policies.md)). The request form normally shows the dates to
+   the person asking, and tells them they can still send it. Requests sent before this was
+   added were not shown them.
+
    After school approval, the success message confirms the booking and whether
    teacher hut-leader assignments were created (they are, only when the
    booking's lodge ticks **A teacher on the booking** under **Who can be hut
@@ -523,7 +541,11 @@ then Save or Cancel.
    nights, the message becomes a warning that names them (up to five, then how
    many more) with their dates, and stays until you close it. None of them is
    cancelled or moved, so sort them out with the people involved. The school's
-   own booking is never listed. If the check for other bookings fails, the
+   own booking is never listed. The message is also a warning if a school child has a
+   night with no adult. That is rare, because a school request always has a teacher: it
+   usually means the teacher is linked to a member whose own record says they are a child
+   or youth. The booking is still confirmed, but the group cannot check in until an
+   officer decides the review in **Approvals**. If the check for other bookings fails, the
    message says so: open the booking to see any that overlap. A member's
    whole-lodge approval gives the same warning.
 
@@ -848,7 +870,8 @@ Two things worth knowing:
   who has agreed to come, and beside them any nights a non-member guest has no
   adult member hosting. Approving covers the nights shown and no others: if the
   booking later changes so that another night is uncovered, it comes back. When the
-  hosting nights are there too, one approval decides both and needs admin notes. If
+  hosting nights are there too, one approval decides both and needs admin notes. A group
+  join with nights listed needs them as well. If
   the booking changed since you opened the page, the approval is refused and you
   are asked to reload.
 - **An approved new booking emails the member** what was approved and what is
@@ -899,7 +922,7 @@ therefore keeps its **All** context rather than disappearing from view.
 
 | Tab | Filters | Key actions |
 | --- | --- | --- |
-| Approvals | Pending (default), Approved, Rejected, All | Approve; Reject and cancel (Admin notes required to reject, and to approve when the card also lists nights with no adult member) |
+| Approvals | Pending (default), Approved, Rejected, All | Approve; Reject and cancel (Admin notes required to reject, and to approve when the card also lists nights with no adult member, or lists nights on a group join) |
 | Changes | Requested (default), Approved, Rejected, All | Acknowledge as approved (stay still running) or Approve and apply (stay finished, #3750), with **Promo code to apply** and, on a promo-only correction, the member email choice (#4533); Reject. Both need the member-facing explanation; optional internal note the member never sees; optional linked modification id (acknowledgement only) |
 | Policy Exceptions | Requested (default), Approved, Rejected, Cancelled, Superseded, Expired, All | Approve and apply (confirmation required; member-facing explanation required for an adult-member hosting override); Refuse (member-facing explanation required). Both actions also take an optional internal note the member never sees |
 | Public Requests | Queue (default), Awaiting verification, Verified, Priced, Quoted, Quote sent, Query, Modify, Accepted, Approved, Declined, Cancelled, Converted, All | Save quote; Send quote; Approve & send payment link / Approve & invoice school; Decline; Hold slots (school) |
@@ -1060,6 +1083,7 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A booking needs a review, but it is not on the Approvals tab. Its page says **Admin review required.** and the member cannot pay | An earlier version did not record that anyone was waiting to decide. To find these, open **Bookings**, set **Changes** to **Requires review**, and open each unpaid booking whose stay has not ended. **Awaiting admin review.** or **Approved by admin.** means it is fine | Check it as you would any review. If you are happy with it and check-in is after today, open **Edit Booking** and save a small change, such as correcting a guest's name. That approves it in your name, and the member can then pay. Before you save, the panel lists each child's nights with no adult, which are the nights you approve. Only a non-member's name can be corrected: if every guest is a member, add a night and save, then take it off again. That needs room in the lodge, and so does any change when guests stay different nights. If check-in is today, or the stay has started, a small change is refused. Tick **Move locked/past dates (admin override)** instead, choose **Recalculate price**, move check-out one day later and save, then do the same to move it back. If the lodge is full, each save first asks you to tick that you are overbooking it; a whole-lodge hold on those nights refuses it. Do not move check-out if guests stay different nights: it puts everyone on every night and raises the price. Cancel that booking and make it again. If you are not happy with it, or cannot make room, cancel it |
 | After you approve, a member is told **Fully credit-covered bookings do not take card payment** | Their account credit covers the whole price, and approving did not book it. That happens to a booking approved before an update fixed this, and to one that already had a payment record, came from a booking request, or was not `AWAITING_REVIEW` on its card. Any other is booked when you approve it | Check the lodge has room, then open **Edit Booking** and save a small change, such as correcting a guest's name. That marks it paid and returns any credit above the price. It needs a check-in after today and a non-member guest whose name can be corrected. Without those it cannot be finished in the app yet |
 | A member cannot take a guest off or correct a name, and is told **Not enough beds available for these changes** | The booking is unpaid and holds no beds yet, and the lodge is full. Taking a guest off in **Edit Booking** then needs free beds, and so does any change that sends the booking to an officer. Your own change to a `DRAFT` needs them too if it leaves it waiting on **Approvals**; adding an adult does not, and nor does **Shift dates only**. Nothing was changed. A full lodge never stops a guest taking themselves off | Free some beds and ask the member to try again, or cancel the booking. For a name on a booking already on **Approvals**, deciding the review is enough |
+| Approving a public request asks for a reason, and nothing was saved | A child has a night with no adult on the request | Type the reason and press **Record the reason and approve**, or press **Decline**. Before the requester accepts a quote you can also correct the request to add an adult, then price it again |
 | Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request. If the request already holds beds, only the extra ones need room |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |

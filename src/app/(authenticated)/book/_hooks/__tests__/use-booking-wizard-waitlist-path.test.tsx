@@ -72,6 +72,8 @@ interface StubOptions {
   createFull?: boolean;
   /** Set to hold the date check's two answers until each is let go. */
   dateChecks?: { beds: Promise<void>; rules: Promise<void> };
+  /** A lodge whose minimum stay is longer than the stay asked about. */
+  tooShortAt?: string;
 }
 
 const FULL_AT_CREATE = { code: "CAPACITY_EXCEEDED", canWaitlist: true, fullNights: [CHECK_IN] };
@@ -140,6 +142,9 @@ function stubFetch(options: StubOptions) {
     }
     if (u.includes("/api/booking-policies/check")) {
       await options.dateChecks?.rules;
+      if (options.tooShortAt && u.includes(`lodgeId=${options.tooShortAt}`)) {
+        return jsonResponse({ valid: false, message: "A minimum stay of 3 nights applies." });
+      }
       return jsonResponse({ valid: true });
     }
     if (u.includes("/api/bookings/quote")) {
@@ -211,6 +216,32 @@ describe("the waitlist join carries the money the screen showed (#2930)", () => 
     // And still no payment method — contract point 5 is unaffected.
     expect((post[0].body as { paymentMethod?: string }).paymentMethod).toBeUndefined();
     expect((post[0].body as { waitlist?: boolean }).waitlist).toBe(true);
+  });
+});
+
+describe("another lodge the stay is too short for (ALP-1327)", () => {
+  it.each([
+    ["is not sent with the join", "lodge-b", undefined],
+    ["is sent when its rules allow the stay", undefined, ["lodge-b"]],
+  ])("%s", async (_, tooShortAt, sent) => {
+    const calls = stubFetch({ availability: { lodgeCapacity: 4, nightDetails: FULL_NIGHTS }, tooShortAt });
+    const { result } = renderHook(() => useBookingWizard());
+    await act(async () => result.current.handleLodgeChange("lodge-a"));
+    act(() => result.current.setWaitlistAlternateLodgeIds(() => ["lodge-b"]));
+    act(() => result.current.handleGuestsChange(ONE_MEMBER_GUEST));
+    await act(async () => {
+      await result.current.handleDateSelect(CHECK_IN, CHECK_OUT);
+    });
+    await act(async () => {
+      await result.current.handleGuestsDone();
+    });
+    await waitFor(() => expect(result.current.waitlistAlternateLodgeIds).toEqual(sent ?? []));
+    await act(async () => {
+      await result.current.handleJoinWaitlist();
+    });
+    const post = calls.find((call) => call.url.endsWith("/api/bookings") && call.body);
+    expect(post?.body).toMatchObject({ waitlist: true });
+    expect((post?.body as { alternateLodgeIds?: string[] }).alternateLodgeIds).toEqual(sent);
   });
 });
 

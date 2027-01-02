@@ -1,4 +1,3 @@
-import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { sendAdminBookingBumpedAlert } from "@/lib/email";
@@ -39,7 +38,7 @@ async function bumpedBookingLodgeName(lodgeId: string): Promise<string | null> {
 
 /**
  * #5403: tell the Booking Officers the confirm-pending cron bumped a pending
- * booking. Sent for both variants, as the pre-#738 alert was for every
+ * booking. Sent for every variant, as the pre-#738 alert was for every
  * whole-booking bump; the reason line tells them apart. Recipients are
  * `sendToAdmins`'s rule for the `adminBookingBumped` preference.
  *
@@ -61,7 +60,8 @@ async function bumpedBookingLodgeName(lodgeId: string): Promise<string | null> {
  */
 export async function alertOfficersOfBump(
   booking: BumpedBooking,
-  flagged: boolean,
+  /** Why, from `booking-bump-reason.ts`. */
+  reason: string,
   /** #5433: the job sending it, for the logs (the confirm-pending job, or the email retry job's sweep). */
   job: string,
 ): Promise<OwedNoticeOutcome> {
@@ -73,7 +73,7 @@ export async function alertOfficersOfBump(
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       guestCount: booking.guests.length,
-      reason: bookingBumpReason(flagged),
+      reason,
     }),
   );
 }

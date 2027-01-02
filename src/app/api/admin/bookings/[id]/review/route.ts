@@ -76,6 +76,8 @@ const CARD_OUT_OF_DATE_MESSAGE =
   "The nights on this review have changed since the page was loaded. Nothing was changed. Reload the page, check the nights and decide again.";
 const HOSTING_REASON_REQUIRED_MESSAGE =
   "This booking also has non-member guests with no adult member hosting them. Add admin notes saying why that is alright, then approve again.";
+const JOIN_REASON_REQUIRED_MESSAGE =
+  "A child on this group join stays with no adult. Add admin notes saying why that is alright, then approve again.";
 
 /**
  * The rejection committed but the cancellation after it threw. A contended
@@ -182,13 +184,13 @@ export async function PATCH(
 
       const decision = await loadSupervisionDecision(tx, bookingId);
       if (!decision) return null;
-      const { uncoveredNights, hostingPending, key } = decision.card;
+      const { uncoveredNights, hostingPending, reasonRequired, key } = decision.card;
       const showsSomething = uncoveredNights.length > 0 || hostingPending;
       if (parsed.data.reviewKey === undefined ? showsSomething : parsed.data.reviewKey !== key) {
         return NextResponse.json({ error: CARD_OUT_OF_DATE_MESSAGE, code: "REVIEW_CARD_OUT_OF_DATE" }, { status: 409 });
       }
-      if (hostingPending && !parsed.data.adminNotes) {
-        return NextResponse.json({ error: HOSTING_REASON_REQUIRED_MESSAGE }, { status: 400 });
+      if (reasonRequired && !parsed.data.adminNotes) {
+        return NextResponse.json({ error: hostingPending ? HOSTING_REASON_REQUIRED_MESSAGE : JOIN_REASON_REQUIRED_MESSAGE }, { status: 400 });
       }
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;

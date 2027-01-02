@@ -490,6 +490,33 @@ describe("POST /api/bookings/[id]/guests notify choice (#1769b)", () => {
   });
 });
 
+// ALP-1384 (`INV-LOCKOUT-042`): this door checks the beds for the party it leaves,
+// so an earlier overbooking approval no longer describes the booking.
+describe("POST /api/bookings/[id]/guests and an officer's overbooking approval", () => {
+  const APPROVED = { capacityOverriddenAt: new Date("2026-06-01T00:00:00.000Z"), capacityOverriddenByMemberId: "officer" };
+
+  async function add() {
+    const tx = makeTx(makeBooking(APPROVED));
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
+    const res = await POST(guestsRequest({ guests: [NON_MEMBER_GUEST] }), params);
+    return { res, tx };
+  }
+
+  it("is cleared when the bigger party fits", async () => {
+    const { res, tx } = await add();
+    expect(res.status).toBe(200);
+    expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({ capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+  });
+
+  it("is left alone when the add is refused for beds", async () => {
+    mockedCheckCapacityForGuestRanges.mockResolvedValue({ available: false, minAvailable: -1, nightDetails: [] } as any);
+    const { res, tx } = await add();
+    expect(res.status).toBe(400);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/bookings/[id]/guests is not held up by an old open edit review (#4344 wave C2)", () => {
   /**
    * The pending-review fence used to refuse this door with a 409 while an
@@ -646,6 +673,7 @@ describe("POST /api/bookings/[id]/guests clears a flagged review in place (#3500
       adminReviewStatus: "PENDING",
     });
     booking.guests[0].ageTier = "YOUTH";
+    Object.assign(booking.guests[0], { member: { ...hostingMemberRow("owner-1"), ageTier: "YOUTH" } });
     const tx = makeTx(booking);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
     const { POST } = await import("@/app/api/bookings/[id]/guests/route");
@@ -675,6 +703,7 @@ describe("POST /api/bookings/[id]/guests: a pending outsider adult is not the re
   function bookingWithOutsiderAdult(consentStatus: "PENDING" | "CONFIRMED") {
     const booking = makeBooking();
     booking.guests[0].ageTier = "YOUTH";
+    Object.assign(booking.guests[0], { member: { ...hostingMemberRow("owner-1"), ageTier: "YOUTH" } });
     booking.guests.push({
       ...booking.guests[0],
       id: "g2",

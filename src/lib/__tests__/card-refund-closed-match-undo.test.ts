@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { CLOSED_MATCH_NOT_CLOSABLE_AGAIN, MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, MATCH_TOO_LITTLE_LEFT, closedMatchPaidByAnother, closedMatchUndo, dashboardMatchUndoStanding, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_ANOTHER_WAY } from "@/lib/card-refund-answer-undo";
 import { deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { planPaidBy } from "@/lib/card-refund-part-repaid";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
@@ -426,7 +427,7 @@ describe("what the list and the email say of a match", () => {
     });
 
     it("MUTATION: says an officer closed the rest, where one did", () => {
-      expect(standing(cutRow({ lastError: NOTHING_LEFT_OWED_MARKER })).refusal).toBe("An officer has closed the rest of this card refund, so this answer cannot be undone.");
+      expect(standing(cutRow({ lastError: NOTHING_LEFT_OWED_MARKER })).refusal).toBe(CLOSED_ANOTHER_WAY);
     });
   });
 

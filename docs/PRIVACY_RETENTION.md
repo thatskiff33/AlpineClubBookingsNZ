@@ -218,6 +218,7 @@ kinds stay as they were either way:
 | `PartnerInviteToken` | Invitation recipient, inviter and family link | Until expired / confirmed under existing invitation cleanup | Delete through existing invitation cleanup |
 | `MemberSubscription` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionCharge` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `MemberJoiningFeeCharge` | The joining fee a member was charged, or their exemption, and its live Xero invoice | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeComponent` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeCoverage` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MemberSubscriptionAgeUpAdjustment` | Member billing: a mid-season age-up's part-season top-up or credit (#5190) | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
@@ -270,6 +271,7 @@ kinds stay as they were either way:
 | `PromoCodeAssignment` | Member promotion entitlement, guest targets and applied discounts | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `ChoreAssignment` | Guest chore assignments, completion and guest access | Stay operations; tokens expire at expiresAt | Keep assignment history; tokens invalid after expiry |
 | `BookingWaitlistAlternateLodge` | Booking-linked alternative-lodge preference | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `WaitlistRefusalReceipt` | Which lodge and rule a waiting booking has been, or is owed, one email about; never whose subscription is unpaid | Kept with the booking, so the email is not repeated; goes with the booking or the lodge, or when its email ended unsent because it was out of date or withheld | Keep |
 | `HostingCoverageIncident` | Host, guest / officer evidence and safety reevaluation | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `HostingCoverageReevaluation` | Host, guest / officer evidence and safety reevaluation | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `IntegrationCredential` | Encrypted integration secrets and updating user | While integration / credential is configured | Keep current credential; replace / remove through integration administration |

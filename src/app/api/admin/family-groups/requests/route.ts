@@ -12,21 +12,12 @@ import {
   FAMILY_GROUP_REQUEST_REVIEWED_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/membership-family-groups";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
-};
-
 /**
  * GET /api/admin/family-groups/requests
  * List pending family group change requests.
  */
 export async function GET(request: Request) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "view" },
   });
   if (!guard.ok) return guard.response;
@@ -41,7 +32,6 @@ export async function GET(request: Request) {
  */
 export async function PUT(req: NextRequest) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "edit" },
   });
   if (!guard.ok) return guard.response;

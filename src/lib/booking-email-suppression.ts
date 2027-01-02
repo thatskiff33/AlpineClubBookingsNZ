@@ -94,6 +94,8 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "booking-cancelled",
     // ALP-1376: sent by src/lib/email/lodge-full-cancelled.ts, same `{ bookingId, recipientMemberId }` context.
     "booking-lodge-full-cancelled",
+    // ALP-1431: sent by src/lib/email/free-hold-lodge-full.ts, same context.
+    "booking-free-hold-lodge-full",
     "split-guest-portion-cancelled",
     "booking-review-approved",
     "booking-review-approved-payment-link",
@@ -122,6 +124,7 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "waitlist-confirmation",
     "waitlist-offer",
     "waitlist-offer-expired",
+    "waitlist-offer-blocked",
     // #2649: the restored-place notice an admin's stranded-confirm repair sends.
     // Same sender module, same `{ bookingId, recipientMemberId }` context as its
     // three siblings — a waitlist entry IS a booking row — so the per-booking
@@ -155,6 +158,8 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     // them and the retry cron still refuses to replay a NULL-bookingId row.
     "refund-request-approved",
     "refund-request-declined",
+    // ALP-1230: the answer on a refund the app held, to the same member.
+    "held-refund-answered",
     // Retired by #2321 but RETAINED here on purpose. This set's one job (see
     // above) is the NULL-bookingId legacy window: a fork that jumps several
     // releases in one deploy can still hold pre-#2258 FAILED rows queued under

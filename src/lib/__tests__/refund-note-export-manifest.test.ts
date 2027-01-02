@@ -463,7 +463,7 @@ describe("recordRefundNoteManifest", () => {
     await recordRefundNoteManifest(built({ cardRefundId: "re_1" }));
 
     expect(mocks.coverageFindFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { documentRole: "REFUND_NOTE", OR: [{ account: "REFUND_PAYABLE", chargeIdentity: DEBT }] },
+      where: { documentRole: "REFUND_NOTE", OR: [{ account: "REFUND_PAYABLE", chargeIdentity: DEBT }], manifest: { release: { is: null } } },
     }));
     expect(written()).toEqual([expect.objectContaining({ outcome: "CONFLICT", reason: "ALREADY_COVERED", coverage: [] })]);
   });

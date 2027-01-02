@@ -507,8 +507,9 @@ nobody has decided about.
 ## Entrance-fee invoices
 
 `ENTRANCE_FEE_INVOICE` is a one-off per-member charge (#1886, F21). Before
-minting, `createXeroEntranceFeeInvoice` re-checks the durable
-`ENTRANCE_FEE_INVOICE` link and then adopts by reference: it searches Xero by
+minting, `createXeroEntranceFeeInvoice` re-checks the invoice named on the fee's own
+row (`INV-MONEY-063`), or, for a fee with none, the durable
+`ENTRANCE_FEE_INVOICE` link, and then adopts by reference: it searches Xero by
 the member-unique reference (`Entrance fee (<Tier>) - <full member id>`) and
 adopts only THIS member's own `AUTHORISED` invoice for the expected amount.
 Voided/deleted/draft invoices are ignored (so a re-issue is never suppressed), a
@@ -1033,20 +1034,23 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoice-mark` | An officer's mark (non-replayable, or resolved) on a failed extra invoice, written under the keys a Retry claims its row under and rolled back where one started beside it, or ran since the route read the row (ALP-1179). |
 | `xero-supplementary-invoice-officer-marks` | What an officer's mark leaves the app free to bill on a change: the marked attempt, and what was marked and billed together where that is certain. The enqueue asks it, and an officer's Retry of a change's own invoice, as it is planned and just before it sends (ALP-1258). Also the keys a mark or a Retry takes, a share's own change included (ALP-1225, `INV-PAY-183`). |
 | `xero-supplementary-invoice-restate` | Raising a queued extra invoice in place to a change's larger settled total, never beside a mark. Moved out of the enqueue, which holds the key (ALP-1225). |
-| `xero-resolve-mark` | The resolve route's mark on any row that asks for no credit note number: an extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
+| `xero-resolve-mark` | The resolve route's mark on any row that asks for no number, and a booking's that needs no invoice: a part-finished extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
 | `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125), and does no officer's mark stand on it (ALP-1179) or, for a Retry, on another amount for the same change (ALP-1258). It also puts every try of the call through two checks: Xero still remembers the key (ALP-1154), and the run still owns its row (ALP-1179). It includes the organiser-extra waiver check (#4299). |
-| `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
-| `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count, whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
+| `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`, and so does one whose connection dropped or that Xero answered with a 5xx on any try: the error is marked here, or carried across tries by `withXeroRetry` (ALP-1270). A refusal, a connection that never opened (refused, timed out as it opened, or its name not found) and a read are not marked. A write left so with no status starts the same two-minute pause as a 5xx, so one run holds one document, not the whole queue. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
+| `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count (either of `ENDED_WITHOUT_AN_ANSWER_CODES`, so a dead worker's too, ALP-1270), which send of a document is the last, so the only one an officer may retry (`otherSendRetryRefusal`: a credit note's Retry has a row of its own), when one send of a note settles another (`readNoteSettlement`, the one rule, which the failed-operation overview asks too), whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
 | `xero-outbox-held-copy` | The outbox's last look before any Xero call: a copy of a document an officer resolved, or one Xero never answered for, is closed unsent, and a refund note, or a group's replacement invoice, waits (`INV-INT-025`, `INV-INT-058`). |
+| `xero-invoices-by-reference` | The one look for the invoices Xero holds under a reference: an entrance fee's, a subscription's, and a cancelled booking's (ALP-1270). |
+| `xero-cancelled-invoice-in-doubt` | Before a cancelled booking's invoice operation closes as "nothing owed": where an earlier send of it went unanswered, the app looks in Xero by reference, and the row stays held if an invoice is there or Xero cannot be asked (ALP-1270, `INV-INT-058`). |
+| `xero-operation-queue-type-hint` | Which kind of document an operation is, from its queue type or else its key, and every key one document can carry (`documentKeys`): a booking change's account credit note is queued under one name and retried under another, and a Retry from before ALP-1270 says nothing else of what it is. The retry groups, the failed-operation overview, Resolve, Retry and the booking repair all ask here. |
 | `xero-requeue-key` | Leaf, pure: the key that ties an officer's queued retry to the operation it repeats. |
 | `xero-unanswered-exit` | Leaf, pure: how an officer settles each kind of create Xero never answered, whichever way the look in Xero goes (ALP-1198). The Xero screens show it; the resolve route refuses by the same rows. |
 | `xero-unanswered-write-alert` | Tells the officers once of each invoice, credit note, payment, allocation or bank transaction Xero never answered for (ALP-1198), stored so the payments cron can send it again (`INV-INT-042`). |
 | `xero-unrecorded-allocation` | The one look for an allocation Xero holds that the app never recorded, before it is sent again: a credit note's (ALP-1198) and cash credit's (#5204). |
 | `xero-remainder-note` | The credit note an applied-credit allocation makes for credit no Xero note backs: its key, its rows, and the wait while Xero may already hold it (ALP-1198). |
-| `xero-applied-credit-note-share`, `xero-applied-credit-allocation-provenance` | ALP-1430 (`INV-PAY-196`): how the inbound sync shares one credit note's allocation over the member's credits, and the one record that Xero holds it: an anchor on the Payment for a note the app made, or a link on each slice. |
+| `xero-applied-credit-note-share`, `xero-applied-credit-allocation-provenance` | ALP-1430 (`INV-PAY-198`): how the inbound sync shares one credit note's allocation over the member's credits, and the one record that Xero holds it: an anchor on the Payment for a note the app made, or a link on each slice. |
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
-| `xero-resolve-invoice` | "Resolve by hand" on an invoice Xero never answered for (ALP-1198, `INV-INT-058`): which rows ask for a number and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
-| `xero-resolve-booking-invoice` | A booking's own invoice: the number is checked in Xero, named on the unanswered row under `lock(1)` and the Payment row, and that row's own Retry queued. |
+| `xero-resolve-invoice` | "Resolve by hand" on a failed booking or extra invoice, whether or not Xero answered (ALP-1198, ALP-1295, `INV-INT-058`): which rows ask for a number, which may say instead that none is needed, and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
+| `xero-resolve-booking-invoice` | Checks the number in Xero, then under `lock(1)` and the Payment row refuses a number if another row names an invoice. Otherwise it records the number and queues Retry. An unanswered send needs the amount sent. After a failed Retry that remembers it, the amount of any other unanswered send and the booking's current worth are also accepted. A refusal alone needs the current worth. That check counts the recorded fee as billed. "None is needed" uses `xero-resolve-mark`. |
 | `xero-named-invoice` | What the booking invoice worker does with an invoice its operation names, by an officer (ALP-1198) or by the app itself (ALP-1294): reads it instead of creating another, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`, `INV-PAY-194`), and one where a named invoice already held money that is not the booking's card payment. |
 | `xero-booking-invoice-mark` | An operation row that names its booking invoice before the booking is linked to it: the officer's mark, the app's own, written as soon as Xero answers (ALP-1294), and its clearing at the link. |
 | `xero-booking-invoice-fences` | The bookings a create raises no invoice for, asked before Xero is asked for anything: settled another way, on the organiser's combined invoice, or cancelled owing nothing. |
@@ -1113,6 +1117,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-contact-status` | `INV-SSOT`: which `contactStatus` values count as a live contact, including Xero's `GDPRREQUEST`. One classifier for the census, the group import and the erasure review. |
 | `xero-duplicate-contacts`, `xero-contact-link-mismatches`, `xero-contact-sync` | Admin diagnostics: duplicate detection, link-mismatch snapshots, contact update payload builders. |
 | `xero-membership-sync` | Subscription status per season derived from Xero invoices; incremental `refreshAllMembershipStatuses` driver. |
+| `xero-subscription-invoice-match` | Which Xero invoice is a membership subscription for a season, and how strong the match is. |
 
 ### Repair, hardening, admin
 
@@ -2277,6 +2282,34 @@ Otherwise the alert is a real shortfall in Xero: usually a refund whose note
 was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
+**A refund only its note records, beside one on the rows (ALP-1230,
+`INV-PAY-196`).** Every writer of a bank transfer's refunded total adds the two
+(`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
+and an edit's $40 paid back are $400, whether or not the edit's own note is in
+Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
+recorded after a refund on the rows, or one still on the refund list, may be that refund's paperwork, so its cents
+come off what the links count until an officer answers the held refund request.
+A card refund Stripe failed later leaves its note in Xero, and one that names no
+refund reads as a bank refund. It is matched to a note the app raised for exactly
+its cents since it was made, and that note is neither counted nor asked about
+(`readFailedCardRefundNotes`). A note typed into Xero never matches: it may be the
+same cents sent by bank instead. Where more notes of those cents stand, each
+failure still takes one, and every other it could have had is held, whenever it was
+recorded, because nothing says what it is. Where no note matches, or a voided one
+may have been its own, that much of a later note is held like any other doubt. The
+total is counted again once the failure itself is on record, or a cancel straight
+after would still take the refund's own note for money that went back.
+The officer answering a held refund compares the bank and the cash records with every
+refund the app has on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
+not at the bank, and a note may be the paperwork for either of two that are. The
+note asked about is in the list in no form, even once another question's answer
+has counted it as a second refund.
+The payment's own live refund note now opens the recount and the audit
+(`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
+while a held refund waits, while an edit's own note can still be raised
+(`editNoteMayStillBeRaised`), or where the note left out is itself that refund's
+paperwork.
+
 **A refund request's own note, voided (#4195).** The same void rule holds for
 a refund request's own note (`REFUND_REQUEST_CREDIT_NOTE`, `INV-PAY-118`). The
 inbound sync writes its voided mirror inactive; it never names the pointer, so
@@ -3074,8 +3107,21 @@ only one goes. The limits are at the end of this section.
     never went back, B gives back $400. What has gone back is
     `organiserChildRefundedCents`, the one answer the cancellations and the card
     cap use: the larger of the payment's stored total and its refund rows, so
-    one refund is never counted twice, plus what a lost card dispute has taken off
-    A's refunds by hand (`lossAppliedOnPayment`). That A's own refunded total cannot show
+    one refund is never counted twice, plus all that lost card disputes took from
+    A, once: the part an open hand-back has still to give up to the loss is
+    counted there, as owed, and not again (`lostToDisputesCents`). So is the part
+    lost on a charge that still owes a card refund, or is a duplicate to go back:
+    Stripe refunds nothing on a lost charge. A refund owed on another of A's
+    charges still goes out in full, so it takes none of the loss
+    (`lossWithinOwedCardRefundsCents`). A loss comes off
+    A's own price first, then off what the club kept of A's price cuts, and off the
+    note's money last, whether A is cancelled yet or not. So B gives back the same
+    whichever goes first, and A's cancellation recounts nothing. One case differs:
+    A paid partly with credit and cancelled at less than 100%, in the limits below.
+    Up to $350 lost:
+    the $50 is still held and B gives back $400. $370 lost: $30 is held, B gives
+    back $380. All $400 lost: nothing is held, B gives back $350. Each way $750 goes
+    out once A is cancelled too. That A's own refunded total cannot show
     the note, because Stripe refunded nothing for it, moves nothing and claims
     nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
@@ -3110,8 +3156,8 @@ withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
 repair recount the payments the note reaches after their commit
 (`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
 repaired payment's booking), and report a recount that did not settle in their
-result. A writer that records money going back on a card payment recounts the
-payments its notes reach after its commit (`recountAfterCardReturn`), never the
+result. A writer that records money going back on a card payment, a lost dispute
+included, recounts the payments its notes reach after its commit (`recountAfterCardReturn`), never the
 card payment itself, so a refund made in Stripe's dashboard reaches B at once.
 Any recount of an anchor then recounts the payments its notes spill into. Writers
 that change an anchor without a recount (a refund note recorded, a link backfill,
@@ -3173,10 +3219,27 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
   Dismissed because a lost dispute already gave the cardholder the $50, the note
   still counts nowhere, so B gives back $400 and $800 goes out.
-- **A card dispute lost for more than A was owed by hand.** Only the part set
-  against A's refund by hand is counted as gone back. A paid $400, its $50 note
-  paid B, and a dispute is lost for all $400: B gives back $400, $800 out of $750.
-  Before cancelling B, check A for a lost dispute.
+- **More than A's own price lost after B is finished.** B cancelled first gave
+  back $400, rightly then, and nothing can be taken back from a finished
+  cancellation. A loss of up to $350 then comes off A's own refund and $750 goes
+  out. Above that it does not fit: $770 goes out at $370 lost, $800 at $400. A
+  dispute still open counts nothing, so wait for its result before cancelling B.
+- **Money already paid back by hand, and then the whole card lost.** A paid $400
+  by card, a second $50 cut was paid by hand, and all $400 is then lost. A alone
+  has cost the club $450, so $800 goes out even with B at $350.
+- **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
+  paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
+  lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
+  $25 of the loss, so B gives back $375 once A is cancelled, as B's own
+  cancellation recounts first (ALP-1230). If B went first it gives back $350: $725
+  out of $750, $25 short for B's member. It never pays out more than came in.
+  Cancel A before B.
+- **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
+  full $400. A's member has had the $20 from the bank and still has the booking,
+  so the $20 is between the club and A's member. The app does not ask for it.
+- **A group organiser's disputed card payment.** It is one payment for several
+  bookings, and its dispute names no joiner's payment, so none of it counts on a
+  joiner's booking A. Before cancelling B, check the organiser's payment.
 - **Money the club kept that no edit recorded.** Held money is not matched to its
   reason. What an edit's policy kept is recorded and comes off, but a later cut's
   refund by hand that was dismissed, or an edit review's own decision to return
@@ -3846,7 +3909,8 @@ Scheduled hardening (cron tasks, all idempotent):
   The repeated-failure alert needs three failures in a day, so
   `alertUnansweredXeroWrite` sends the same email the first time an invoice,
   credit note, payment, allocation or bank transaction ends FAILED or PARTIAL
-  under `XERO_WRITE_UNANSWERED`: once ever for each document, by the key it was
+  under `XERO_WRITE_UNANSWERED` (a time-out, a dropped connection or a 5xx; a
+  dead worker's is not told, because an officer has just reset it): once ever for each document, by the key it was
   first sent under, so a Retry on a row of its own tells nobody again, and stored
   as owed so a stop before the send does not lose it. A contact is not told of, nor
   a payment or allocation row that is one part of a larger job, whose own row is.
@@ -5218,7 +5282,10 @@ recorded fee), not its fee alone:
   `INV-PAY-194`): what is still due on one the cancel overtook, committed with
   the link, a refund whose credit note was refused
   (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
-  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
+  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). One more is raised by an
+  officer's Retry that closed on a payment of the card payment's amount which
+  nothing shows is that payment (`PRIMARY_INVOICE_UNPROVEN_CARD_PAYMENT`,
+  ALP-1312), before the row closes. The booking-vs-Xero repair pass expects no invoice or
   note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
@@ -5302,7 +5369,9 @@ recorded fee), not its fee alone:
   zero repair amount on a non-zero invoice is reported as taken by applied
   credit, but that path is defensive and effectively unreachable today: every
   create that skips its payment records `paymentSkipped`, which refuses the
-  repair.
+  repair. What it may close on, and the one read after it pays, are in
+  [the retry's lifecycle](../STATE_MACHINES.md) (ALP-1312). How long live Xero
+  repeats an answer naming a payment deleted since is not verified.
 - **Limits.** A card capture of the anchor edit's own ask is recorded against
   the gap invoice by the capture's own receipt (#3953, `INV-PAY-139`, the row
   above): the link save queues receipts for captures the primary's cash does
@@ -6507,10 +6576,11 @@ once, by card, and Xero is told about the payment without a second invoice.
   held with a daily alert: the officer checks the invoice, records the payment if
   it is missing, then uses Mark failed and Resolve. A queued row is held at once.
   For queued rows and rows without a start time, Mark failed is unavailable:
-  ask the system administrator for help. One ended at its time limit or marked
-  failed after a stall is held at once. Resolved attempts stay fenced against
-  another send but no longer use a work slot or raise an alert. A dropped
-  connection or a 5xx still follows the ordinary retry policy (ALP-1270).
+  ask the system administrator for help. One ended at its time limit, by a
+  dropped connection or by a 5xx (ALP-1270), or marked failed after a stall, is
+  held at once. Resolved attempts stay fenced against
+  another send but no longer use a work slot or raise an alert. A refusal, or a
+  connection that never opened, still follows the ordinary retry policy.
 - **Xero first closes the request.** An unpaid request that carries nothing, or that
   carried only earlier credit-release requests (all of it stands on the booking's invoice),
   is closed when Xero shows its invoice paid (`credit-release-ask-close.ts`), the seam the

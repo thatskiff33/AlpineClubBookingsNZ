@@ -12,6 +12,7 @@ import {
   dependantIdentitySpeaksOnBehalf,
   standaloneAddGuestDependantRefusalMessage,
 } from "@/lib/booking-dependant-identity-doors";
+import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import {
   type AgeTier,
@@ -25,10 +26,7 @@ import {
   resolveBookingGuestDietary,
   resolveBookingGuestDietarySeeding,
 } from "@/lib/member-dietary-booking-writes";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import type { SeasonRateData } from "@/lib/pricing";
@@ -91,6 +89,7 @@ import {
   normalizeBookingGuestInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import type { LinkedMemberAge } from "@/lib/linked-member-age";
 import { noticeFamilyMembersAdded, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
@@ -289,7 +288,7 @@ export async function POST(
         include: {
           guests: {
             include: {
-              nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+              nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
             },
           },
           payment: true,
@@ -368,8 +367,8 @@ export async function POST(
       // the bookable-tier zod inference.
       let normalizedNewGuests: Array<
         Omit<(typeof newGuests)[number], "ageTier"> & { ageTier: AgeTier } &
-          MemberGuestConsentGuestFields
-      > = newGuests;
+          MemberGuestConsentGuestFields & LinkedMemberAge
+      >;
       // The cross-family rows this add will create, keyed by target member id.
       // Populated inside the transaction and consumed AFTER it commits.
       let memberGuestEntries = new Map<string, MemberGuestConsentWritePlanEntry>();
@@ -598,11 +597,10 @@ export async function POST(
         guests: [
           ...booking.guests,
           ...normalizedNewGuests.map((guest) => ({
-            ageTier: guest.ageTier,
+            ageTier: guest.ageTier, member: guest.member,
             consentStatus: guestConsentStatus(guest),
             // An added guest stays the whole booking.
-            stayStart: null,
-            stayEnd: null,
+            stayStart: null, stayEnd: null,
             nights: null,
           })),
         ],
@@ -855,7 +853,6 @@ export async function POST(
       // #3949 review round 6: settling itself (not through `applyPaymentAdjustments`), it asks the same refusal here.
       await refuseOrganiserBankChildPriceChangeInGroupCancel(tx, booking, { priceDiffCents, changeFeeCents: 0 });
 
-      // Update hasNonMembers
       const addingNonMembers = normalizedNewGuests.some((g) => !g.isMember);
       const hasNonMembers = booking.hasNonMembers || addingNonMembers;
 
@@ -963,7 +960,7 @@ export async function POST(
       // approved. A member's add that newly trips the rule was refused above, and
       // the edit door refuses AWAITING_REVIEW, so the only release from review is
       // the officer review route (#3500, `INV-MOD-013`).
-
+      const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit("fits", session.user.id);
       const updatedBooking = await tx.booking.update({
         where: { id: bookingId },
         data: {
@@ -973,6 +970,7 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
+          capacityOverriddenAt, capacityOverriddenByMemberId, // refused above unless the bigger party fits (ALP-1384)
           ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
         },

@@ -9,6 +9,7 @@ import type { BookingGuest, PaymentSource, PaymentStatus } from "@prisma/client"
 import type { NewlyBlockedBooking, OpenedOtherHalf } from "@/lib/adult-supervision-party";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
+import type { FreeHoldOutcome } from "@/lib/free-hold-settle";
 import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
 import type { BookingModificationSettlementMethod, ResolvedGuestNameUpdate } from "@/lib/booking-modify";
@@ -37,6 +38,8 @@ export type BatchModificationTransactionResult =
     booking: ModifiedBooking;
     /** #5238 (`INV-MOD-062`): the figures the save compared with its caller's. */
     quotedFigures: EditQuotedFigures;
+    /** ALP-1431: what became of a hold this edit left free; `finishFreeHold` runs its after-commit half. */
+    freeHold: FreeHoldOutcome;
     /** #3232: the deferred hosting reconciliation, when the caller asked for it. */
     pendingHostingReconcile?: () => Promise<void>;
     priceDiffCents: number;
@@ -109,6 +112,7 @@ export type BatchModificationTransactionResult =
     xeroAdditionalAmountCents: number;
     xeroRefundAmountCents: number;
     appliedCreditGivenBackCents: number;
+    heldForCheckCents: number; refundCheckRaised: boolean; // ALP-1230
     refundedExcessCreditCents: number; // F20 (#1887): an unpaid booking's applied credit the lower price freed
     settlementMethod: BookingModificationSettlementMethod | null;
     policyRetainedAmountCents: number;
@@ -185,6 +189,7 @@ export function batchModificationResultFacts(result: BatchModificationTransactio
     refundAmountCents: result.refundAmountCents,
     accountCreditAmountCents: result.accountCreditAmountCents,
     appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+    heldForCheckCents: result.heldForCheckCents,
     refundedExcessCreditCents: result.refundedExcessCreditCents,
     additionalAmountCents: result.additionalAmountCents,
     billedToOrganiserCents: result.billedToOrganiserCents,
