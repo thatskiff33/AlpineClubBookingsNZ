@@ -2701,12 +2701,16 @@ from. There is no environment variable.
   Which period a charge takes is fixed by its own anchor — a booking's or
   charge's creation date — never the day it is rendered or posted, so a
   booking keeps the treatment it was made under for its whole life.
-- **Who writes it.** A Full Admin schedules a change from the "GST / tax
-  treatment" card on `/admin/finance/xero`, or `PUT`/`DELETE
-  /api/admin/club-tax` directly. A change only ever adds a period that starts
-  after the club's today, so no document already rendered changes, and is
-  refused when Xero's own tax-rate list does not carry the chosen code,
-  active and usable on revenue, at the chosen rate.
+- **Who writes it.** A Full Admin adds, edits or deletes a period on
+  `/admin/finance/gst`, or with `PUT`/`DELETE /api/admin/club-tax` directly. A
+  change to today's treatment starts tomorrow at the earliest, and a change to
+  past dates is refused when anything was charged in them, so no document
+  already rendered changes. With the Xero module on, a code is refused when
+  Xero's own tax-rate list does not carry it, active and usable on revenue, at
+  the chosen rate. See [the GST guide](docs/guides/gst.md).
+- **The GST number.** One number for the club, set by any admin with finance
+  edit on the same page. The app prints it on the tax invoices it makes while
+  the Xero module is off.
 - **Tax categories.** Sales tax on expenses, Exempt and Zero rated map to
   the connected Xero organisation's own tax rates (`XeroTaxCategoryMapping`,
   `INV-CONFIG-008`, #5209), set by a Full Admin on the Xero setup screen;

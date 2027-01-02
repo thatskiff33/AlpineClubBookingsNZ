@@ -109,7 +109,7 @@ copy, and an officer sees the reason on the booking page:
 | The officer's note says | What to do |
 | --- | --- |
 | The club's GST number is not set | Set it on this page |
-| The booking has no recorded GST amount yet | The app has not recorded the booking's charge: for example, it has not been confirmed, or it was made before the app kept these records. Provide the document from the club's own records |
+| The booking has no recorded GST amount yet | The app has not recorded the booking's charge: for example, a card booking is not paid yet, the booking is awaiting review, or it was made before the app kept these records. Provide the document from the club's own records |
 | The recorded GST does not match the booking's price | Check the booking's charges, and provide the document from the club's own records until they agree |
 
 Ask the club's adviser to confirm the document shows everything the club needs.

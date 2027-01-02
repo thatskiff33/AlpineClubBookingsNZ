@@ -8,8 +8,8 @@
   with finance edit access can change it. Until it is set, those bookings keep the ask-the-club line, and
   officers see on the booking page what to set. Every change is in the audit log.
 
-  A booking with no charge recorded yet, such as one not confirmed, still asks the member to contact the
-  club. There is one number for the whole club, so an older booking's invoice downloaded after you change it
+  A booking with no charge recorded yet, such as a card booking not paid yet, still asks the member to
+  contact the club. There is one number for the whole club, so an older booking's invoice downloaded after you change it
   shows the new number. A club that is not registered, or has never recorded its GST status, sees no change:
   its document is still titled **Invoice**, with no GST wording. Ask the club's adviser to confirm the
   document shows everything the club needs. See [the GST guide](../docs/guides/gst.md#gst-number).

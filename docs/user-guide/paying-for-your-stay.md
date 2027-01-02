@@ -201,7 +201,8 @@ invoice the app makes from your booking:
 It has no bank details or payment instructions; pay the way your booking page
 shows. A booking the club has not approved yet (for example a school group
 awaiting review) gets an invoice marked **Not yet approved**: nothing is
-payable until the club approves it.
+payable until the club approves it. One that should get a **Tax invoice** may
+have none until then (see below).
 
 There is no invoice for a cancelled, draft or waitlisted booking, a place your
 group organiser pays for, or a booking with a night whose price the club is
@@ -213,8 +214,9 @@ to contact the club for a copy of the invoice when:
   club stopped using Xero);
 - an extra charge has been raised on the booking, even one later withdrawn; or
 - the booking should get a **Tax invoice**, but the club has not set its GST
-  number or the app has no matching GST amount recorded for the booking, as
-  when the booking is not confirmed yet.
+  number or the app has no matching GST amount recorded for the booking. That
+  is so for a card booking until it is paid, and usually for a booking still
+  awaiting review.
 
 Downloads count towards the same limits as above.
 
