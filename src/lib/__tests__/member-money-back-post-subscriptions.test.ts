@@ -266,6 +266,17 @@ describe("a season that cannot be proved is left out whole, and never guessed", 
     expect(await only()).toMatchObject({ kind: "SEASON_LEFT_OUT", reason: "AMOUNT_NOT_HELD", chargeIds: ["a", "b"], billedCents: 20_700 });
   });
 
+  it("a bill made again for a voided one that holds a mark's cash cannot be posted: a fault here, however old the bill, and it takes both with it", async () => {
+    member("sam", {}, { status: "PAID", manuallyMarkedPaidAt: day("2026-05-01") });
+    bill("a", 11_500, "2026-04-10", ["sam"], { xeroInvoiceId: null });
+    await r18("a");
+    await lived((tx) => postSubscriptionManualReceipt(tx, context, { chargeId: "a", paidAt: day("2026-05-01") }));
+    db.rows("membershipSubscriptionCharge", { id: "a" })[0]!.status = "VOIDED";
+    db.rows("membershipSubscriptionChargeCoverage", { chargeId: "a" })[0]!.releasedAt = day("2026-05-20");
+    bill("b", 9_200, "2026-06-10", ["sam"], { xeroInvoiceId: null });
+    expect(await only()).toMatchObject({ kind: "SEASON_LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", chargeIds: ["a", "b"], detail: expect.stringContaining("PAID_CHARGE_BILLED_AGAIN $115.00") });
+  });
+
   it("a file from another Xero organisation stops the run before anything is tried", async () => {
     samsSeason();
     await expect(run({ invoices: { ...file, tenantId: "tenant-2" } })).rejects.toThrow(/another Xero organisation/);
