@@ -191,20 +191,14 @@ async function readStripe<T>(paymentIntentId: string, read: () => Promise<T>): P
   }
 }
 
-function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
-  if (current === null || read === null) return current === read;
-  return current.id === read.id && current.status === read.status && current.stripePaymentIntentId === read.stripePaymentIntentId;
-}
-
 /**
- * {@link sameSettlement} for a per-joiner close. Another joiner's close or refund moves the status between paid, part
- * refunded and refunded (ALP-1454), which says nothing about this joiner's debt, so those three are one state here.
+ * Is the settlement as it was read? Whole-group: its exact status, which also moves when its split is divided. Per joiner,
+ * paid, part refunded and refunded are one: another joiner's close moves it (ALP-1454), not this debt.
  */
-function samePaidSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
-  if (current && read && isCapturedTransactionStatus(current.status) && isCapturedTransactionStatus(read.status)) {
-    return sameSettlement({ ...current, status: read.status }, read);
-  }
-  return sameSettlement(current, read);
+function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null, close: "per-joiner" | "whole-group"): boolean {
+  if (current === null || read === null) return current === read;
+  const bothPaid = close === "per-joiner" && isCapturedTransactionStatus(current.status) && isCapturedTransactionStatus(read.status);
+  return current.id === read.id && (bothPaid || current.status === read.status) && current.stripePaymentIntentId === read.stripePaymentIntentId;
 }
 
 async function claimSucceeded(
@@ -426,7 +420,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     select: { id: true, status: true, organiserSettled: true, parentBookingId: true, memberId: true, lodgeId: true },
   });
   if (!child?.organiserSettled) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);
-  if (!samePaidSettlement(await perJoinerSettlement(tx, child), snap.settlement)) throw new DeadCardRefundActionError(CHANGED, 409);
+  if (!sameSettlement(await perJoinerSettlement(tx, child), snap.settlement, "per-joiner")) throw new DeadCardRefundActionError(CHANGED, 409);
   // ALP-1424: the row's own payment, which a later one may have replaced on the settlement. The rule again, under the lock.
   const settlement = await findGroupCardPaymentOfChild(tx, child, snap.paymentIntentId, snap.evidence);
   if (!settlement) throw new DeadCardRefundActionError(NOT_THIS_INTENT, 409);
@@ -559,7 +553,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
     where: { id: snap.settlement?.id ?? groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey) },
     select: { ...SETTLEMENT_SNAP_SELECT, groupBookingId: true },
   });
-  if (!sameSettlement(current, snap.settlement)) throw new DeadCardRefundActionError(CHANGED, 409);
+  if (!sameSettlement(current, snap.settlement, "whole-group")) throw new DeadCardRefundActionError(CHANGED, 409);
   const owed = current ? legacyGroupSettlementRefundUnsentCents(current) : 0;
   if (owed !== input.expectedOwedCents) throw new DeadCardRefundActionError(CHANGED, 409);
 
