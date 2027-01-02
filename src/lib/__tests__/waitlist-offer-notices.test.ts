@@ -7,7 +7,7 @@
  * `waitlist-owed-notices.realdb.test.ts`) and the once-ever claim (proved in
  * `owed-notice-past-cutoff-once.test.ts`).
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   bookingFindUnique: vi.fn(),
@@ -192,16 +192,42 @@ beforeEach(() => {
 });
 
 describe("recording the offer's notices (#5433 WL-1)", () => {
-  it("writes the member's and the officers' markers in one insert, keyed and stamped by the offer's time, the position in the officers' payload", async () => {
+  it("writes the member's and the officers' markers in one insert, keyed and stamped by the offer's time, the offer's original deadline in the member's payload and the position in the officers'", async () => {
     const createMany = vi.fn().mockResolvedValue({ count: 2 });
     await expect(recordWaitlistOfferNoticesOwed({ owedNotice: { createMany } } as never, owed)).resolves.toBe(owed);
     expect(createMany).toHaveBeenCalledTimes(1);
     expect(createMany.mock.calls[0]![0]).toEqual({
       data: [
-        expect.objectContaining({ id: `waitlist-offer-member:booking1:${OFFERED_AT.getTime()}`, stampedAt: OFFERED_AT, payload: undefined }),
+        expect.objectContaining({ id: `waitlist-offer-member:booking1:${OFFERED_AT.getTime()}`, stampedAt: OFFERED_AT, payload: { originalExpiresAtMs: EXPIRES_AT.getTime() } }),
         expect.objectContaining({ id: `waitlist-offer-officers:booking1:${OFFERED_AT.getTime()}`, stampedAt: OFFERED_AT, payload: { position: 3 } }),
       ],
       skipDuplicates: true,
+    });
+  });
+
+  it("keeps the count of guests taken off beside the original deadline", async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 2 });
+    await recordWaitlistOfferNoticesOwed({ owedNotice: { createMany } } as never, { ...owed, removedGuestCount: 2 });
+    expect(createMany.mock.calls[0]![0].data[0].payload).toEqual({ originalExpiresAtMs: EXPIRES_AT.getTime(), removedGuestCount: 2 });
+  });
+
+  describe("under a window that is not a whole number of hours (#5467)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    });
+
+    it("MUTATION: still records the offer, its deadline in whole milliseconds: a fraction would be refused and roll the offer back", async () => {
+      vi.stubEnv("WAITLIST_OFFER_HOURS", "1.0000001");
+      vi.resetModules();
+      const fresh = await import("@/lib/waitlist-offer-notices");
+      const { waitlistOfferExpiresAt } = await import("@/lib/waitlist-offer-window");
+      const createMany = vi.fn().mockResolvedValue({ count: 2 });
+      await fresh.recordWaitlistOfferNoticesOwed({ owedNotice: { createMany } } as never, owed);
+      const { originalExpiresAtMs } = createMany.mock.calls[0]![0].data[0].payload;
+      // The very deadline the offer pass writes on the booking, which the restart compares it with.
+      expect(originalExpiresAtMs).toBe(waitlistOfferExpiresAt(OFFERED_AT).getTime());
+      expect(originalExpiresAtMs).toBe(OFFERED_AT.getTime() + HOUR);
     });
   });
 });
@@ -302,7 +328,7 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
     const sweepAt = new Date(NOW.getTime() + 5 * 60 * 1000);
     await expect(sweep(MEMBER, handle, sweepAt)).resolves.toBe("delivered");
 
-    expect(send.restart).toHaveBeenCalledWith({ bookingId: "booking1", offeredAt: OFFERED_AT, zone: "Pacific/Auckland", now: sweepAt });
+    expect(send.restart).toHaveBeenCalledWith({ bookingId: "booking1", offeredAt: OFFERED_AT, originalExpiresAt: null, zone: "Pacific/Auckland", now: sweepAt });
     expect(send.offer).toHaveBeenCalledTimes(1);
     expect(send.offer.mock.calls[0]![6]).toBe(RESTARTED_TO);
     expect(send.offer.mock.calls[0]![0]).toMatchObject({ idempotencyKey: waitlistOfferEmailKey("booking1", OFFERED_AT) });
@@ -316,6 +342,12 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
         metadata: { previousExpiresAt: EXPIRES_AT.toISOString(), expiresAt: RESTARTED_TO.toISOString() },
       }),
     );
+  });
+
+  it("hands the restart the original deadline the marker recorded, whatever the window is now (#5467)", async () => {
+    const madeWith = new Date(OFFERED_AT.getTime() + 24 * HOUR);
+    await sweep(MEMBER, ref({ ...memberMarker, payload: { originalExpiresAtMs: madeWith.getTime() } }));
+    expect(send.restart).toHaveBeenCalledWith(expect.objectContaining({ offeredAt: OFFERED_AT, originalExpiresAt: madeWith }));
   });
 
   it("writes no audit row when the deadline in force was not moved", async () => {

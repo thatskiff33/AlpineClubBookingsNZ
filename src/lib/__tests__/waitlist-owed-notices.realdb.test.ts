@@ -29,6 +29,10 @@
  * as not told, and the officers hear once; a suppressed address gets no
  * restart; a replayable `FAILED` offer email is retired once the offer is over.
  *
+ * #5467 adds an offer made under a 24 hour window and swept under a 48 hour one
+ * (its marker records the deadline it was made with, so it still gets its one
+ * restart), and a marker from a release that recorded none.
+ *
  * ALP-1221 adds an offer whose email never went and whose lodge has since been
  * switched off: the sweep sends nothing and puts the booking back on the
  * waitlist, raced against the switching off and against the member's accept.
@@ -42,7 +46,7 @@
  * the mail server then refuses until the retry job gives up, leaves the
  * officers with both their alerts, once each.
  */
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
@@ -198,6 +202,8 @@ const CASES = {
   closingRace: caseIds("clr", 76 + 31),
   closedAcceptFirst: caseIds("caf", 79 + 31),
   closedSweepFirst: caseIds("csf", 82 + 31),
+  windowChanged: caseIds("wch", 85 + 31),
+  olderMarker: caseIds("olm", 88 + 31),
 };
 
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
@@ -572,7 +578,7 @@ let harnessRole: { restore: () => void } | undefined;
       expect(await rows(ids)).toEqual({ offerEmails: [], expiredEmails: [], markers: [] });
       // The restart itself, handed the stale offer, claims nothing.
       await expect(
-        restartWaitlistOfferWindow({ bookingId: ids.bookingId, offeredAt, zone: "Pacific/Auckland" as never, now: new Date() }),
+        restartWaitlistOfferWindow({ bookingId: ids.bookingId, offeredAt, originalExpiresAt: null, zone: "Pacific/Auckland" as never, now: new Date() }),
       ).resolves.toMatchObject({ kind: "moved-on" });
       expect(await readBooking(ids)).toEqual(moved);
     });
@@ -969,6 +975,43 @@ let harnessRole: { restore: () => void } | undefined;
       expect(await prisma.auditLog.count({ where: { targetId: ids.bookingId, action: "waitlist.offer_window_restarted" } })).toBe(1);
     });
 
+    it("MUTATION: restarts an offer made under another window once, and only once: 24 hours when it was made, 48 when it is swept (#5467)", async () => {
+      const ids = CASES.windowChanged;
+      const offeredAt = new Date(Date.now() - 3 * HOUR);
+      const madeWith = new Date(offeredAt.getTime() + 24 * HOUR);
+      await commitOfferThenStop(ids, offeredAt);
+      // What the same commit writes while the window is 24 hours.
+      await prisma.booking.update({ where: { id: ids.bookingId }, data: { waitlistOfferExpiresAt: madeWith } });
+      await prisma.owedNotice.update({ where: { id: memberMarkerId(ids, offeredAt) }, data: { payload: { originalExpiresAtMs: madeWith.getTime() } } });
+
+      outage.down = true;
+      const before = Date.now();
+      await drainOwedNotices(new Date(), { deliverers: memberDeliverer() });
+      outage.down = false;
+      const restarted = (await readBooking(ids)).waitlistOfferExpiresAt!;
+      expect(restarted.getTime()).toBeGreaterThanOrEqual(before + WINDOW_MS);
+
+      await drainOwedNotices(new Date(Date.now() + HOUR), { deliverers: memberDeliverer() });
+      expect((await readBooking(ids)).waitlistOfferExpiresAt).toEqual(restarted);
+      expect(offerSendsFor(ids).at(-1)![6]).toEqual(restarted);
+      const audits = await prisma.auditLog.findMany({ where: { targetId: ids.bookingId, action: "waitlist.offer_window_restarted" }, select: { metadata: true } });
+      expect(audits).toEqual([{ metadata: expect.objectContaining({ previousExpiresAt: madeWith.toISOString() }) }]);
+    });
+
+    it("restarts an offer whose marker an older release wrote, with no original deadline in it, from today's window (#5467)", async () => {
+      const ids = CASES.olderMarker;
+      const offeredAt = new Date(Date.now() - 3 * HOUR);
+      await commitOfferThenStop(ids, offeredAt);
+      const marker = { where: { id: memberMarkerId(ids, offeredAt) } };
+      expect((await prisma.owedNotice.findUniqueOrThrow(marker)).payload).toEqual({ originalExpiresAtMs: offeredAt.getTime() + WINDOW_MS });
+      await prisma.owedNotice.update({ ...marker, data: { payload: Prisma.DbNull } });
+
+      const before = Date.now();
+      await drainOwedNotices(new Date(), { deliverers: memberDeliverer() });
+      expect((await readBooking(ids)).waitlistOfferExpiresAt!.getTime()).toBeGreaterThanOrEqual(before + WINDOW_MS);
+      expect(offerSendsFor(ids)).toHaveLength(1);
+    });
+
     it("sends no offer email, and alerts the officers instead, when less than the waitlist wait would remain (review D)", async () => {
       const ids = CASES.floor;
       // Its original deadline is ten minutes away, and its check-in date has
@@ -1039,7 +1082,7 @@ let harnessRole: { restore: () => void } | undefined;
       const holder = await holdLock1();
       const confirm = waitlist.confirmWaitlistOffer(ids.bookingId, ids.ownerId, CLUB_FORMAT_TEST);
       await untilWaiting(holder.pid, 1);
-      const restart = restartWaitlistOfferWindow({ bookingId: ids.bookingId, offeredAt, zone: "Pacific/Auckland" as never, now: new Date() });
+      const restart = restartWaitlistOfferWindow({ bookingId: ids.bookingId, offeredAt, originalExpiresAt: null, zone: "Pacific/Auckland" as never, now: new Date() });
       await untilWaiting(holder.pid, 2);
       holder.release();
       const [, confirmed, restarted] = await Promise.all([holder.held, confirm, restart]);

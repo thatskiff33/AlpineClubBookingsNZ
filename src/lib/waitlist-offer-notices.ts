@@ -111,7 +111,7 @@ import {
   waitlistOfferMovedOn,
   type OfferEmailState,
 } from "@/lib/waitlist-offer-email-state";
-import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
+import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferExpiresAt, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
 import { restartWaitlistOfferWindow } from "@/lib/waitlist-offer-window-restart";
 import { waitlistOfferLodgeId } from "@/lib/waitlist-queue";
 
@@ -130,20 +130,29 @@ export interface OwedWaitlistOffer {
   position: number;
 }
 
+const memberIdentity = (bookingId: string, offeredAt: Date) => ({ kind: MEMBER_KIND, subjectId: bookingId, eventAt: offeredAt });
+/**
+ * The payload keeps the deadline the offer was made with, which a later sweep
+ * may restart once: the club's window may have changed by then. In
+ * milliseconds, because a payload holds whole numbers and a window may not be
+ * a whole number of hours.
+ */
 const memberInput = (owed: Omit<OwedWaitlistOffer, "position">) => ({
-  kind: MEMBER_KIND,
-  ...(owed.removedGuestCount ? { payload: { removedGuestCount: owed.removedGuestCount } } : {}),
-  subjectId: owed.bookingId,
-  eventAt: owed.offeredAt,
+  ...memberIdentity(owed.bookingId, owed.offeredAt),
+  payload: {
+    originalExpiresAtMs: waitlistOfferExpiresAt(owed.offeredAt).getTime(),
+    ...(owed.removedGuestCount ? { removedGuestCount: owed.removedGuestCount } : {}),
+  },
 });
 
 /**
- * The offer email's marker, whether or not it still stands: its id keys the
+ * The offer email's marker, whether or not it still stands, for its id only
+ * (it carries no payload): the id keys the
  * once-ever claim of the officers' "not sent" alert for this offer, which the
  * past-cut-off step and a never-told lapse share (owner decision D5).
  */
 export function waitlistOfferMemberMarker(bookingId: string, offeredAt: Date): OwedNoticeMarker {
-  return owedNoticeMarker(memberInput({ bookingId, offeredAt }));
+  return owedNoticeMarker(memberIdentity(bookingId, offeredAt));
 }
 const officersInput = (owed: OwedWaitlistOffer) => ({
   kind: OFFICERS_KIND,
@@ -455,9 +464,11 @@ async function sendOfferEmailFromSweep(
       logger.warn({ ...log, state }, "The waitlist offer email cannot reach the member; alerting the officers instead");
       return alertOfficersWaitlistNoticeUnsent(notice, marker, "offer");
     }
+    const originalExpiresAtMs = owedNoticePayloadNumber(marker, "originalExpiresAtMs");
     const restart = await restartWaitlistOfferWindow({
       bookingId: marker.subjectId,
       offeredAt: marker.eventAt,
+      originalExpiresAt: originalExpiresAtMs === null ? null : new Date(originalExpiresAtMs),
       zone: notice.zone,
       now: context.now,
     });
