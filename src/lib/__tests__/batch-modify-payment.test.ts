@@ -53,9 +53,19 @@ vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
   };
 });
 
+// ALP-1492 (`INV-LIFE-074`): the family notice's real dispatcher runs; only the
+// send and the "who do we write to" lookup are doubles.
+const familyNotice = vi.hoisted(() => ({ send: vi.fn(), recipients: vi.fn() }));
+vi.mock("@/lib/email/family-booking", () => ({ sendFamilyMemberBookingAddedEmail: familyNotice.send }));
+vi.mock("@/lib/member-guest-delegate", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-guest-delegate")),
+  familyAdultDelegateResolver: { resolveNotificationRecipients: familyNotice.recipients },
+}));
+
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 import type { OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { NextRequest } from "next/server";
+import { addGuestsInEditBooking } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { z } from "zod";
 import { requireCalendarDate } from "@/lib/club-time";
 import {
@@ -219,7 +229,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     member: {
       findUnique: mockMemberFindUnique,
+      findMany: vi.fn(async () => []),
     },
+    notificationPreference: { findMany: vi.fn(async () => []) },
+    memberFieldsSettings: { findUnique: vi.fn(async () => null) },
   },
 }));
 
@@ -3870,6 +3883,79 @@ describe("PUT /api/bookings/[id]/modify", () => {
     const line = { err: expect.any(Error), bookingId: "bk1" };
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest add notifications");
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest withdrawal notifications");
+  });
+
+  describe("a family member added in Edit Booking is told so (ALP-1492, INV-LIFE-074)", () => {
+    /** The owner adds member `m5`, who stands in this relation to them. */
+    async function addMember(scope: "FAMILY" | "BEYOND_FAMILY") {
+      const tx = makeTx(makeBooking());
+      mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) => fn(tx));
+      const { computeMemberGuestBoundary } = await import("@/lib/booking-guests");
+      const { prisma } = await import("@/lib/prisma");
+      const nightDates = [new Date("2026-08-20T00:00:00.000Z"), new Date("2026-08-21T00:00:00.000Z")];
+      mockCalculateBookingPrice.mockImplementation(((_checkIn: unknown, _checkOut: unknown, guests: unknown[]) => ({
+        totalPriceCents: 5000 * guests.length,
+        guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates })),
+      })) as never);
+      vi.mocked(computeMemberGuestBoundary).mockResolvedValue({
+        scopeByMemberId: new Map([["m5", scope]]),
+        beyondFamilyMemberIds: scope === "BEYOND_FAMILY" ? ["m5"] : [],
+      } as never);
+      vi.mocked(prisma.booking.findUnique).mockImplementation((async ({ select }: { select?: Record<string, unknown> }) =>
+        select && "member" in select
+          ? { id: "bk1", checkIn: new Date("2026-08-20T00:00:00.000Z"), checkOut: new Date("2026-08-22T00:00:00.000Z"), lodgeId: "lodge-1", member: { firstName: "Alice", lastName: "Member" } }
+          : null) as never);
+      try {
+        return await addGuestsInEditBooking([
+          { firstName: "Cara", lastName: "Member", ageTier: "ADULT", isMember: true, memberId: "m5" },
+        ]);
+      } finally {
+        vi.mocked(computeMemberGuestBoundary).mockResolvedValue({ scopeByMemberId: new Map(), beyondFamilyMemberIds: [] } as never);
+        vi.mocked(prisma.booking.findUnique).mockReset();
+        vi.mocked(prisma.booking.findUnique).mockResolvedValue(null);
+      }
+    }
+
+    beforeEach(() => {
+      familyNotice.send.mockReset().mockResolvedValue({ status: "sent" });
+      familyNotice.recipients.mockReset().mockResolvedValue([
+        { memberId: "m5", email: "cara@example.test", firstName: "Cara", isTarget: true },
+      ]);
+    });
+
+    it("tells them once, naming who booked", async () => {
+      const response = await addMember("FAMILY");
+
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
+      expect(familyNotice.send).toHaveBeenCalledWith(
+        expect.objectContaining({ bookingId: "bk1", email: "cara@example.test", bookerName: "Alice Member", audience: { kind: "TARGET" } }),
+      );
+    });
+
+    it("sends a member from outside the family none of these: the member-guest notice is theirs", async () => {
+      expect((await addMember("BEYOND_FAMILY")).status).toBe(200);
+      expect(familyNotice.send).not.toHaveBeenCalled();
+    });
+
+    it("keeps the save, its money and its audit entry when the notice fails", async () => {
+      const { computeMemberGuestBoundary } = await import("@/lib/booking-guests");
+      const { prisma } = await import("@/lib/prisma");
+      vi.mocked(prisma.member.findMany).mockRejectedValueOnce(new Error("the read failed"));
+      const response = await addMember("FAMILY");
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).additionalAmountCents).toBeGreaterThan(0);
+      expect(familyNotice.send).not.toHaveBeenCalled();
+      expect(vi.mocked(computeMemberGuestBoundary)).toHaveBeenCalled();
+      const { default: logger } = await import("@/lib/logger");
+      expect(logger.error).toHaveBeenCalledWith(
+        { err: expect.any(Error), bookingId: "bk1" },
+        "Failed to dispatch family booking-add notifications",
+      );
+      const { logAudit } = await import("@/lib/audit");
+      expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "booking.modify.batch" }));
+    });
   });
 
   it("leaves the refund recovery it wrote before commit owed when the Stripe refund call fails (#818, #4992)", async () => {

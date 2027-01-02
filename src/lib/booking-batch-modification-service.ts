@@ -118,7 +118,7 @@ import {
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { bookedAtZero, finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
-import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
+import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeFamilyMembersAdded, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -2087,6 +2087,13 @@ export async function modifyBookingBatch({
       bookingId,
       rows: result.memberGuestNotificationRows,
       actor: memberGuestActor,
+    });
+    // `INV-LIFE-074`: a family member an edit puts on the booking is told too.
+    await noticeFamilyMembersAdded({
+      bookingId,
+      bookerMemberId: bookingOwner(result.booking).memberId,
+      actorMemberId: actor.id,
+      addedGuests: result.addedGuests,
     });
 
     // MG4 (#2309): and the other direction, on the same rules.
