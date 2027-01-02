@@ -27,6 +27,10 @@ export const MEMBERSHIP_REFUSALS = [
   "LET_OFF_DAY_UNKNOWN",
   /** A family part marked paid by hand, and no record says on which day the rest settled, while money or a let-off came after the last mark. */
   "SETTLED_DAY_UNKNOWN",
+  /** One invoice is linked to more than one member as their joining fee, and it was one member's. */
+  "INVOICE_LINKED_TWICE",
+  /** The joining fee's link to its invoice was turned off, and no fee on record names that invoice. */
+  "LINK_TURNED_OFF",
   /** Billed only in Xero, or marked paid by hand with no bill: part 4b (ALP-1495) reads these. */
   "WAITS_FOR_4B",
   /** Its bills changed while the run waited for them. */
@@ -47,6 +51,8 @@ const OWN_ADVICE: Record<OwnRefusal, { advice: string; runAgain?: true }> = {
   INVOICE_AMOUNT_DIFFERS: { advice: "It stays on this list with both amounts. Give the list to the club's owner" },
   LET_OFF_DAY_UNKNOWN: { advice: "It stays on this list, because nothing is dated by guess. Give the list to the club's owner" },
   SETTLED_DAY_UNKNOWN: { advice: "It stays on this list, because how much cash the mark stood for cannot be told. Give the list to the club's owner" },
+  INVOICE_LINKED_TWICE: { advice: "It stays on this list for each member named. Give the list to the club's owner: an officer has to say whose fee it was" },
+  LINK_TURNED_OFF: { advice: "It stays on this list. Give the list to the club's owner: an officer has to look at the invoice in Xero and say whose fee it was" },
   WAITS_FOR_4B: { advice: "Nothing to do yet: a later part reads these from Xero" },
   CHANGED_DURING_THE_RUN: { advice: "Run it again: something else was changing these bills", runAgain: true },
 };
@@ -67,10 +73,11 @@ export type MembershipMoney = {
 
 /**
  * Something true of ready bills that a person may want to look at: the subscription
- * census's own notes, and `NO_INVOICE_ON_RECORD`, a bill meant for Xero that names no
- * invoice, so what may have been paid on one is not known here.
+ * census's own notes; `NO_INVOICE_ON_RECORD`, a bill meant for Xero that names no
+ * invoice, so what may have been paid on one is not known here; and `VOID_NOT_RECORDED`,
+ * a bill or fee whose invoice Xero shows voided, which this database does not say.
  */
-type MembershipNoteKind = SubscriptionCensusNote | "NO_INVOICE_ON_RECORD";
+type MembershipNoteKind = SubscriptionCensusNote | "NO_INVOICE_ON_RECORD" | "VOID_NOT_RECORDED";
 export type MembershipNote = { kind: MembershipNoteKind; cents: number };
 
 type Posted = { money: MembershipMoney; notes: MembershipNote[] };
@@ -81,13 +88,14 @@ export type SeasonOutcome =
   /** The journal already holds all of it. */
   | ({ kind: "SEASON_ALREADY_POSTED"; seasonYear: number; chargeIds: string[] } & Posted)
   /** `billedCents`: what its bills not yet in the journal were for, by their own rows. */
-  | { kind: "SEASON_LEFT_OUT"; seasonYear: number | null; chargeIds: string[]; reason: MembershipRefusal; detail: string; billedCents: number | null }
-  /** One member's season on a Xero invoice no bill in the app names, or marked paid by hand with no bill. Counted, and left for part 4b. */
-  | { kind: "SEASON_ROW_WAITS"; seasonYear: number; subscriptionId: string; why: "BILLED_ONLY_IN_XERO" | "MARKED_PAID_BY_HAND" };
+  | { kind: "SEASON_LEFT_OUT"; seasonYear: number | null; chargeIds: string[]; reason: MembershipRefusal; detail: string; billedCents: number }
+  /** One member's season on Xero invoices no bill in the app names, all of them in `xeroInvoiceIds`, or marked paid by hand with no bill. Counted, and left for part 4b. */
+  | { kind: "SEASON_ROW_WAITS"; seasonYear: number; subscriptionId: string; why: "BILLED_ONLY_IN_XERO" | "MARKED_PAID_BY_HAND"; xeroInvoiceIds: string[] };
 
 export type JoiningFeeOutcome =
   | ({ kind: "FEE_READY"; memberId: string } & Posted)
-  | { kind: "FEE_LEFT_OUT"; memberId: string; reason: MembershipRefusal; detail: string; feeCents: number | null };
+  /** `feeCents`: null where no record says what the fee was. */
+  | { kind: "FEE_LEFT_OUT"; memberId: string; invoiceId: string; reason: MembershipRefusal; detail: string; feeCents: number | null };
 
 export type MembershipOutcome = SeasonOutcome | JoiningFeeOutcome;
 
@@ -115,13 +123,19 @@ export function membershipTotals(outcomes: readonly MembershipOutcome[]) {
   const [ready, alreadyPosted, leftOut, waits] = [of("SEASON_READY"), of("SEASON_ALREADY_POSTED"), of("SEASON_LEFT_OUT"), of("SEASON_ROW_WAITS")];
   const [feesReady, feesLeftOut] = [of("FEE_READY"), of("FEE_LEFT_OUT")];
   const reasons: Partial<Record<MembershipRefusal, number>> = {};
+  // An invoice linked to two members is listed for both, and was billed once.
+  const feesLeftOutByInvoice = new Map<string, number | null>();
+  for (const { invoiceId, feeCents } of feesLeftOut) feesLeftOutByInvoice.set(invoiceId, feesLeftOutByInvoice.get(invoiceId) ?? feeCents);
+  const leftOutFees = [...feesLeftOutByInvoice.values()];
   for (const outcome of [...leftOut, ...feesLeftOut]) reasons[outcome.reason] = (reasons[outcome.reason] ?? 0) + 1;
   return {
     seasons: { ready: ready.length, alreadyPosted: alreadyPosted.length, leftOut: leftOut.length, readyMoney: sumMoney(ready), alreadyPostedMoney: sumMoney(alreadyPosted),
-      /** As their own rows say; a family whose bills could not be read has none. */
-      leftOutBilledCents: leftOut.reduce((sum, outcome) => sum + (outcome.billedCents ?? 0), 0) },
+      /** As their own rows say. */
+      leftOutBilledCents: leftOut.reduce((sum, outcome) => sum + outcome.billedCents, 0) },
     waiting: { billedOnlyInXero: waits.filter((row) => row.why === "BILLED_ONLY_IN_XERO").length, markedPaidByHand: waits.filter((row) => row.why === "MARKED_PAID_BY_HAND").length },
-    fees: { ready: feesReady.length, leftOut: feesLeftOut.length, readyMoney: sumMoney(feesReady), leftOutCents: feesLeftOut.reduce((sum, outcome) => sum + (outcome.feeCents ?? 0), 0) },
+    fees: { ready: feesReady.length, leftOut: feesLeftOut.length, readyMoney: sumMoney(feesReady), leftOutCents: leftOutFees.reduce<number>((sum, cents) => sum + (cents ?? 0), 0),
+      /** Left out with no amount on record, so missing from `leftOutCents`. */
+      leftOutUnknown: leftOutFees.filter((cents) => cents === null).length },
     reasons,
   };
 }
@@ -136,6 +150,7 @@ const NOTE_WORDS: Record<MembershipNoteKind, (amount: string) => string> = {
   JOINING_FEE_WITHOUT_ROW: (amount) => `A joining fee of ${amount} is in the journal with no row of its own yet`,
   JOINING_FEE_INVOICE_UNNAMED: (amount) => `The member has an invoice linked that the joining fee of ${amount} does not name, so a payment on it may not be counted`,
   NO_INVOICE_ON_RECORD: (amount) => `A bill of ${amount} names no Xero invoice and was not made in the app only. If Xero holds one for it, what was paid on it is not counted`,
+  VOID_NOT_RECORDED: (amount) => `Xero shows its invoice for ${amount} as voided, and this database has no record of that`,
   TWO_JOINING_FEES: (amount) => `A merge left the member with more than one joining fee; this one is ${amount}`,
 };
 
@@ -155,17 +170,17 @@ export function formatMembershipOutcome(outcome: MembershipOutcome, money: Money
     case "SEASON_LEFT_OUT":
       return [
         `SUBSCRIPTION LEFT OUT  ${outcome.seasonYear ?? "season not read"}  ${billsOf(outcome.chargeIds)}  ${outcome.reason}: ${outcome.detail}`,
-        ...(outcome.billedCents === null ? [] : [`    its bills not yet in the journal are for ${money(outcome.billedCents)}`]),
+        `    its bills not yet in the journal are for ${money(outcome.billedCents)}`,
         `    what to do: ${membershipAdvice(outcome.reason).advice}`,
       ];
     case "SEASON_ROW_WAITS":
-      return [`SUBSCRIPTION WAITS  ${outcome.seasonYear}  season row ${outcome.subscriptionId}  WAITS_FOR_4B: ${WAITS_WORDS[outcome.why]}`];
+      return [`SUBSCRIPTION WAITS  ${outcome.seasonYear}  season row ${outcome.subscriptionId}  WAITS_FOR_4B: ${WAITS_WORDS[outcome.why]}${outcome.xeroInvoiceIds.length === 0 ? "" : `: ${outcome.xeroInvoiceIds.join(", ")}`}`];
     case "FEE_READY":
       return [`JOINING FEE READY  member ${outcome.memberId}  ${moneyWords(outcome.money, money)}`, ...noteLines(outcome.notes, money)];
     case "FEE_LEFT_OUT":
       return [
         `JOINING FEE LEFT OUT  member ${outcome.memberId}  ${outcome.reason}: ${outcome.detail}`,
-        ...(outcome.feeCents === null ? [] : [`    its own records say a fee of ${money(outcome.feeCents)}`]),
+        `    ${outcome.feeCents === null ? "no record says what the fee was" : `its own records say a fee of ${money(outcome.feeCents)}`}`,
         `    what to do: ${membershipAdvice(outcome.reason).advice}`,
       ];
   }
@@ -186,7 +201,7 @@ export function formatMembershipSummary(trial: MembershipTrial, money: Money): s
     "A family's season counts all of its bills, even where the journal already holds one of them, so do not add these figures to the journal's own.",
     `Joining fees from before the ledger: ready ${fees.ready}   left out ${fees.leftOut}`,
     `Ready joining fees come to: ${moneyWords(fees.readyMoney, money)}`,
-    `What is left out is in no figure above. Their own records say ${money(seasons.leftOutBilledCents)} of subscription bills and ${money(fees.leftOutCents)} of joining fees.`,
+    `What is left out is in no figure above. Their own records say ${money(seasons.leftOutBilledCents)} of subscription bills and ${money(fees.leftOutCents)} of joining fees.${fees.leftOutUnknown === 0 ? "" : ` ${fees.leftOutUnknown} joining fee(s) left out have no amount on record, so they are missing from that.`}`,
     `Waiting for part 4b (WAITS_FOR_4B), and in no figure above: ${waiting.billedOnlyInXero} season row(s) on a Xero invoice no bill in the app names, ${waiting.markedPaidByHand} marked paid by hand with no bill.`,
     ...reasons.map(([reason, count]) => `  left out, ${membershipAdvice(reason as MembershipRefusal).runAgain ? "run again" : "for a person"}: ${reason} ${count}`),
   ].join("\n");

@@ -13,7 +13,14 @@
   "paid in Xero, amount not held". One with a credit in Xero the app has no
   record of, an invoice for a different amount, or a payment with no date is
   listed too, never guessed. A season on a Xero invoice no bill in the app names,
-  or marked paid by hand with no bill, is counted and left for a later release. `--season <year>`
+  or marked paid by hand with no bill, is counted and left for a later release,
+  also where the member's season has since moved to another bill. An old joining
+  fee whose link a member merge turned off is listed, and so is one invoice
+  linked to two members. What is left out is totalled apart. Checks: the trial runs
+  only where the installation is declared a copy
+  (`APP_ENVIRONMENT_ROLE=non-production`). The read prints the database it is
+  pointed at and runs only on the one the site's settings name, keeps its file
+  outside the repository, and shows nothing of a damaged file. `--season <year>`
   tries one season's bills, and `--member <id>` now tries a member's bills and
   joining fee as well as their account credit. The command ends with status 2 when any
   of these is left out. No money moves and nothing changes in Xero.

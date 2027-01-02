@@ -530,11 +530,46 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       const byHand = await db.memberSubscription.create({ data: { memberId: kim.id, seasonYear: 2025, status: "PAID", manuallyMarkedPaidAt: day("2025-05-01") } });
       const outcomes = await run([sam.id, kim.id], await readFile());
       expect(outcomes).toEqual(expect.arrayContaining([
-        { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: onlyInXero.id, why: "BILLED_ONLY_IN_XERO" },
-        { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: byHand.id, why: "MARKED_PAID_BY_HAND" },
+        { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: onlyInXero.id, why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: [onlyInXero.xeroInvoiceId] },
+        { kind: "SEASON_ROW_WAITS", seasonYear: 2025, subscriptionId: byHand.id, why: "MARKED_PAID_BY_HAND", xeroInvoiceIds: [] },
       ]));
       expect(outcomes).toHaveLength(2);
       expect(await entries(db, [sam.id, kim.id])).toEqual({});
+    });
+
+    /** A season paid on an invoice made in Xero, with the row and the link the app keeps of it. */
+    async function paidOnlyInXero(cents: number) {
+      const sam = await member();
+      const invoiceId = fake.createInvoice(randomUUID(), sam.contact, cents).invoiceID;
+      fake.payInvoice(randomUUID(), invoiceId, cents, undefined, "2026-04-05");
+      const row = await db.memberSubscription.create({ data: { memberId: sam.id, seasonYear: 2026, status: "PAID", xeroInvoiceId: invoiceId } });
+      await db.xeroObjectLink.create({ data: { localModel: "MemberSubscription", localId: row.id, xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE" } });
+      return { sam, invoiceId, rowId: row.id, waits: { kind: "SEASON_ROW_WAITS", seasonYear: 2026, subscriptionId: row.id, why: "BILLED_ONLY_IN_XERO", xeroInvoiceIds: [invoiceId] } };
+    }
+
+    it("$300.00 paid on a Xero-only invoice, then the app's own $115.00 bill took the row: the $300.00 invoice still waits, and is read", async () => {
+      const { sam, invoiceId, rowId, waits } = await paidOnlyInXero(30_000);
+      expect(await run([sam.id], await readFile())).toEqual([waits]);
+      const own = await bill(sam, [11_500], "2026-05-01");
+      const { recordOtherLiveInvoices } = await import("@/lib/subscription-other-live-invoice");
+      await db.$transaction(async (tx) => {
+        await recordOtherLiveInvoices(tx, { rowIds: [rowId], invoice: { id: own.invoiceId!, number: null }, seasonYear: 2026, voidedInvoiceIds: new Set() });
+        await tx.xeroObjectLink.updateMany({ where: { localId: rowId, role: "SUBSCRIPTION_INVOICE" }, data: { active: false } });
+        await tx.memberSubscription.update({ where: { id: rowId }, data: { xeroInvoiceId: own.invoiceId, status: "UNPAID" } });
+      });
+      const outcomes = await run([sam.id], await readFile());
+      expect(outcomes).toMatchObject([{ kind: "SEASON_READY", chargeIds: [own.id], money: { billedCents: 11_500, receivedCents: 0, owingCents: 11_500 } }, waits]);
+      expect(await trial.listOldInvoiceIds(db)).toEqual(expect.arrayContaining([invoiceId, own.invoiceId]));
+    });
+
+    it("$115.00 paid on a Xero-only invoice, then the live membership check made its member exempt and cleared the row: it still waits, and is read", async () => {
+      const { sam, invoiceId, rowId, waits } = await paidOnlyInXero(11_500);
+      await db.member.update({ where: { id: sam.id }, data: { role: "LODGE" } });
+      const { checkMembershipStatus } = await import("@/lib/xero-membership-sync");
+      await checkMembershipStatus(sam.id, 2026, { yearEndMonth: 3 } as never);
+      expect(await db.memberSubscription.findUnique({ where: { id: rowId }, select: { status: true, xeroInvoiceId: true } })).toEqual({ status: "NOT_REQUIRED", xeroInvoiceId: null });
+      expect(await run([sam.id], await readFile())).toEqual([waits]);
+      expect(await trial.listOldInvoiceIds(db)).toContain(invoiceId);
     });
   });
 
@@ -598,6 +633,21 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       expect(await feeOf(differs.sam.id, null)).toMatchObject({ kind: "FEE_LEFT_OUT", reason: "AMOUNT_NOT_HELD" });
     });
 
+    it("two members who each paid an old $75.00 fee, then merged by the app: $75.00 is counted and the other $75.00 is listed", async () => {
+      const [kept, merged] = [await oldFee(7_500, "2026-03-05"), await oldFee(7_500, "2026-03-06")];
+      for (const one of [kept, merged]) fake.payInvoice(randomUUID(), one.invoiceId, 7_500, undefined, "2026-03-20");
+      const actor = await member();
+      await db.member.update({ where: { id: actor.id }, data: { role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+      const { buildMemberMergePreview, executeMemberMerge } = await import("@/lib/member-merge");
+      const pair = { masterId: kept.sam.id, loserId: merged.sam.id, actorMemberId: actor.id };
+      const preview = await buildMemberMergePreview(pair);
+      await executeMemberMerge({ ...pair, previewToken: preview.previewToken, confirmationText: preview.confirmationPhrase });
+      expect(await run([kept.sam.id, merged.sam.id], await readFile())).toMatchObject([
+        { kind: "FEE_READY", memberId: kept.sam.id, money: { billedCents: 7_500, receivedCents: 7_500 } },
+        { kind: "FEE_LEFT_OUT", memberId: merged.sam.id, invoiceId: merged.invoiceId, reason: "LINK_TURNED_OFF", feeCents: 7_500 },
+      ]);
+    });
+
     it("a fee the app already charged is not among them", async () => {
       const { sam, invoiceId } = await oldFee(7_500, "2026-03-05");
       await livedFee(sam, invoiceId, 7_500);
@@ -645,6 +695,24 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
       expect(runs[0]!.locks.map((lock) => lock.of)).toEqual([[first.id, second.id].sort()[0], kim.id].filter((of) => of !== kim.id));
       // What the live read asks Xero for names every one of them.
       expect(await trial.listOldInvoiceIds(db)).toEqual(expect.arrayContaining([first.invoiceId, second.invoiceId, invoice.invoiceID]));
+    });
+
+    it("the command with --member: the member's account credit, then their bills; nothing to do where they have neither", async () => {
+      const { memberMoneyBackPostCommand } = await import("@/lib/member-money-back-post-command");
+      const command = async (...ids: string[]) => {
+        const printed: string[] = [];
+        const status = await memberMoneyBackPostCommand({ argv: [...ids.flatMap((id) => ["--member", id]), "--json"], databaseUrl: process.env.DATABASE_URL!, folder: import.meta.dirname, client: db, print: (text) => { printed.push(text); } });
+        const { outcomes = [], membership } = JSON.parse(printed.at(-1)!) as { outcomes?: { memberId: string }[]; membership: { outcomes: { kind: string }[] } };
+        return { status, credit: outcomes.map((one) => one.memberId), bills: membership.outcomes.map((one) => one.kind) };
+      };
+      const [billed, credited, both, neither] = [await member(), await member(), await member(), await member()];
+      for (const one of [billed, both]) await bill(one, [11_500], "2026-04-10", { invoiced: false, over: { appOnly: true } });
+      for (const one of [credited, both]) await db.memberCredit.create({ data: { memberId: one.id, amountCents: 2_000, type: "ADMIN_ADJUSTMENT", description: "Goodwill" } });
+      expect(await command(billed.id)).toEqual({ status: 0, credit: [], bills: ["SEASON_READY"] });
+      // Whether the credit itself can be rebuilt is the credit suites'; here, that it was tried.
+      expect(await command(credited.id)).toMatchObject({ credit: [credited.id], bills: [] });
+      expect(await command(both.id)).toMatchObject({ credit: [both.id], bills: ["SEASON_READY"] });
+      expect(await command(neither.id)).toEqual({ status: 0, credit: [], bills: [] });
     });
 
     it("--season tries that season's bills and no joining fee", async () => {

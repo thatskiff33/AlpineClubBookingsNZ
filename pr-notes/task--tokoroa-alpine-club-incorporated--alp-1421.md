@@ -36,3 +36,13 @@
   - payments that cannot be relied on, in a batch and when posting: `R` "reads an invoice on its own ..." and "paid in Xero, amount not held, when its payments ..."
   - an old answer is asked again, and a refused batch one by one: `R` "an answer more than three days old ..." and "one id Xero refuses ..."
   - an unknown year-end stops the read: `R` "keeps the month the club's financial year ends ..."
+  - the trial runs on a declared copy only: `C` "is refused where the installation's role is ..." and "is refused on the database a live site's .env names ..." (`C` is `member-money-back-post-command.test.ts`)
+  - the read runs on the site's own database only: `O` "prints the database without its password ..." and "with no .env, as in a container ..." (`O` is `old-membership-invoice-command.test.ts`)
+  - no output path inside the repository: `O` "refuses a path inside the repository, however it is written ..."
+  - nothing of a damaged file is shown: `O` "says nothing of what a damaged file holds"
+  - the file is for its owner alone: `O` "writes the file for its owner alone ..."
+  - a member with no credit never runs every booking: `C` "--member with no credit: bills only ..."
+  - a season that left a Xero-only invoice still waits: `T` "a row moved off a Xero-only invoice ..."
+  - a fee link turned off, and one invoice linked twice, are listed: `T` "a fee link turned off ..." and "one invoice linked to two members ..."
+  - a fee that would not pass the census is left out: `T` "a fee that would not pass the census ..."
+  - what a failed season was for is in the left-out total: `T` "LOCK_TIMEOUT ..." and "a season that fails with one bill already in the journal ..."
