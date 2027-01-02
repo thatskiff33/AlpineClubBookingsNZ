@@ -114,7 +114,7 @@ import {
   enqueueGroupSettlementRefundRecovery,
   markGroupSettlementRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
-import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, isMirrorRefundPlan, legacyRefundPlanTotalCents, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
 import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
 import { reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -1058,10 +1058,7 @@ export async function executeGroupSettlementRefundPlan(
   }
 
   const plan = deserializeRefundPlan(settlement.refundPlan);
-  let totalRefundCents = 0;
-  for (const cents of plan.values()) {
-    totalRefundCents += cents;
-  }
+  const totalRefundCents = legacyRefundPlanTotalCents(settlement.refundPlan);
   if (totalRefundCents <= 0) {
     return { outcome: "nothing_to_do", mirroredChildren: 0 };
   }

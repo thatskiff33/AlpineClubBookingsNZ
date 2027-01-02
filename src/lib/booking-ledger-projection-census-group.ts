@@ -97,6 +97,9 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
   return plannedMirrorRefundCents(row);
 }
 
+/** What the booking's approved refund appeals have refunded so far, by whatever door. */
+export const approvedAppealsPaidCents = (row: Pick<BookingLedgerCensusRow, "appeals">): number => row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
+
 /**
  * #5631: what a Stuck States close moved off (positive) or onto (negative) this
  * child when it divided an old whole-group refund afresh. The child's kept
@@ -108,8 +111,9 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
  * (the figure `REFUND_APPEAL_PAID` explains). A child its own member cancelled
  * keeps what its own snapshot froze, so it has none.
  * STATED LIMIT: an edit's card refund still owed at the cancel and made since is
- * read as made before it. The kept figure never netted one, divided or not, so
- * such a child is an unexplained disagreement already, by that refund.
+ * read as made before it. The kept figure never netted one, so the child stays an
+ * unexplained disagreement, by that refund or, if less, by what its payment had
+ * left after its saved share. Undivided, it already disagrees by the whole refund.
  * The census tries without it first: a child back-posted after the division
  * already keeps the right figure.
  */
@@ -119,8 +123,7 @@ export function groupRefundDividedAfreshCents(row: BookingLedgerCensusRow): numb
   const shareCents = plannedMirrorRefundCents(row);
   const savedCents = savedPlan.get(row.booking.id) ?? 0;
   if (!row.payment) return savedCents - shareCents;
-  const appealsCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  const refundedAmountCents = Math.max(0, row.payment.refundedAmountCents - shareCents - appealsCents);
+  const refundedAmountCents = Math.max(0, row.payment.refundedAmountCents - shareCents - approvedAppealsPaidCents(row));
   return mirrorPlanRefundedCents({ amountCents: row.payment.amountCents, refundedAmountCents }, savedCents) - refundedAmountCents - shareCents;
 }
 

@@ -3976,8 +3976,10 @@ never writes:
   Where its saved split no longer matches its cancelled bookings, **Paid
   another way** divides it automatically, in proportion to each booking's
   current value (#5631; owner decision, 30 Nov 2026). The report reads Stripe
-  first, as the button does: a refund Stripe already holds is recorded by the
-  saved split, and any other live refund on that card is refused. Otherwise it
+  first, as the button does. A refund Stripe already holds is recorded by the
+  saved split, with nothing recorded for a booking that is gone, not cancelled or
+  cancelled by its own member, so the report lists that split to check first. Any
+  other live refund on that card is refused. Otherwise the report
   prints the split it would record, or why there is none: no booking left that
   is worth anything, a share above what a joiner's payment still holds, a refund
   line already on a joiner's ledger, or a joiner who cancelled their own booking

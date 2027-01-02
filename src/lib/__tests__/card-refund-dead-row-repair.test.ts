@@ -797,7 +797,7 @@ describe("the run: arguments, order, claim and audit", () => {
     });
 
     it.each<[string, { amount: number; status: string; metadata?: { organiserChildRefundKey: string } }[], RegExp, boolean]>([
-      ["this refund", [{ amount: 4_000, status: "succeeded" }], /Stripe already holds this refund\. Paid another way .* records it by the saved split, divides nothing/, false],
+      ["this refund", [{ amount: 4_000, status: "succeeded" }], /Stripe already holds this refund\. Paid another way .* records it on each joiner .* by the saved split, and pays nobody again\. .* booking b-1 40\.00/, false],
       ["another refund", [{ amount: 3_999, status: "pending" }], /Stripe holds another refund .* Paid another way refuses and writes nothing/, false],
       ["a joiner's refund of the same amount", [{ amount: 4_000, status: "succeeded", metadata: { organiserChildRefundKey: "k" } }], /Stripe holds another refund/, false],
       ["only a refund that failed", [{ amount: 4_000, status: "failed" }], /divides a bank payment/, true],
@@ -812,22 +812,29 @@ describe("the run: arguments, order, claim and audit", () => {
     it("MUTATION: #5631: an old whole-group report promises no split where Stripe could not be read, as the button then refuses", async () => {
       seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
       mocks.listRefundsOnCardCharge.mockRejectedValue(new Error("Stripe is down"));
-      expect((await run("C")).messages.join(" ")).toContain("cannot say what it would record");
+      const text = (await run("C")).messages.join(" ");
+      expect(text).toContain("cannot say what it would record");
+      expect(text).toContain("Stripe's refunds on pi_group could not be read.");
       expect(mocks.planLegacySplit).not.toHaveBeenCalled();
     });
 
-    it("on an old whole-group refund with nothing left to send, says so; where Stripe cannot be read on its card, says so", async () => {
+    it("MUTATION: #5631: a group payment already refunded sends nothing, and the button finishes the joiners' records", async () => {
       seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
-      mocks.findSettlement.mockResolvedValue({ id: "settle-1", status: "REFUNDED", stripePaymentIntentId: "pi_group", refundPlan: { "b-1": 4_000 } });
-      mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) => {
-        if (intent === "pi_group") throw new Error("Stripe is down");
-        return [];
-      });
+      mocks.findSettlement.mockResolvedValue({ id: "settle-1", status: "PARTIALLY_REFUNDED", stripePaymentIntentId: "pi_group", refundPlan: { "b-1": 4_000 } });
+      expect((await run("C")).messages.join(" ")).toMatch(/already reads as refunded, so nothing is left to send back\. .* finishes any refund record still missing/);
+      expect(mocks.planLegacySplit).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a plan for nothing", { status: "SUCCEEDED", refundPlan: {} }],
+      ["a payment that failed", { status: "FAILED", refundPlan: { "b-1": 4_000 } }],
+    ])("on an old whole-group refund with nothing left to send, says so: %s", async (_name, settlement) => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.findSettlement.mockResolvedValue({ id: "settle-1", stripePaymentIntentId: "pi_group", ...settlement });
       const report = await run("C");
       expect(report.row?.kind).toBe("legacy-group");
       expect(report.messages.join(" ")).toContain("nothing left to send back");
       expect(mocks.planLegacySplit).not.toHaveBeenCalled();
-      expect(report.messages.join(" ")).toContain("Stripe's refunds on pi_group could not be read.");
     });
 
     it("on a row that is not a card refund Stuck States lists, says so, with no Stripe refunds there", async () => {

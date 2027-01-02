@@ -4,12 +4,12 @@ import type { PaymentStatus, Prisma } from "@prisma/client";
 
 import { groupSettlementRefundKey } from "@/lib/booking-ledger-posting-keys";
 import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
+import { openHandBackCentsForRefundAppeal } from "@/lib/edit-refund-hand-back";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { groupSettlementChildWorthCents } from "@/lib/group-settlement-invoice-binding";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
 import { allocateByLargestRemainder } from "@/lib/money-largest-remainder";
-import { OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT } from "@/lib/manual-refund-task-settlement-rules";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 import { formatCentsPlain } from "@/lib/utils";
 
@@ -169,8 +169,7 @@ async function readRoom(
     ? await organiserChildCommittedRefundCents(db, { id: paymentId, refundedAmountCents: payment.refundedAmountCents }, settlement.stripePaymentIntentId)
     : payment.refundedAmountCents;
   // Every open hand-back, a cancellation's own (which carries no key) included: each is money still to go back.
-  const open = await db.manualRefundTask.aggregate({ where: { paymentId, ...OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT.where }, _sum: { amountCents: true } });
-  const promisedCents = open._sum.amountCents ?? 0;
+  const promisedCents = await openHandBackCentsForRefundAppeal(db, paymentId);
   return {
     spokenForCents: committedCents + promisedCents,
     leftCents: getRemainingRefundableCentsNetOf({ ...payment, refundedAmountCents: committedCents }, promisedCents),
