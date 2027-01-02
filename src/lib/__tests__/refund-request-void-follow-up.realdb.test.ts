@@ -179,10 +179,10 @@ interface FakeXero {
   }
   const all = (cents: number) => ({ total: cents, detail: cents, paidOut: cents });
   const followUps = (slot: Slot) =>
-    prisma.manualRefundTask.findMany({ where: { bookingId: bookingOf(slot), occurrenceKey: { startsWith: "bank-refund-void:" } }, orderBy: { createdAt: "asc" }, select: { id: true, status: true, amountCents: true, occurrenceKey: true, reviewContext: true } });
+    prisma.manualRefundTask.findMany({ where: { bookingId: bookingOf(slot), occurrenceKey: { startsWith: "bank-refund-void:" } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, status: true, amountCents: true, occurrenceKey: true, reviewContext: true } });
   const mine = <T extends { paymentId: string }>(result: { items: T[] }) => result.items.filter((item) => PAYMENTS.includes(item.paymentId));
   const notesOf = async (slot: Slot) =>
-    (await prisma.xeroObjectLink.findMany({ where: { localId: paymentOf(slot), xeroObjectType: "CREDIT_NOTE" }, orderBy: { createdAt: "asc" }, select: { xeroObjectId: true, role: true, active: true } })).map((link) => `${link.xeroObjectId}:${link.role}:${link.active ? "live" : "off"}`);
+    (await prisma.xeroObjectLink.findMany({ where: { localId: paymentOf(slot), xeroObjectType: "CREDIT_NOTE" }, orderBy: [{ createdAt: "asc" }, { xeroObjectId: "asc" }], select: { xeroObjectId: true, role: true, active: true } })).map((link) => `${link.xeroObjectId}:${link.role}:${link.active ? "live" : "off"}`);
   /** The route's half of an answer, then the completion it feeds. */
   async function answer(taskId: string, body: { answer: "fresh-note" } | { answer: "recorded-in-xero"; creditNoteNumber: string }) {
     const { prepareBankRefundVoidAnswer } = await import("@/lib/bank-refund-void-answer");
@@ -443,6 +443,13 @@ interface FakeXero {
     const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-0`, role: REQUEST_ROLE, active: false, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { correlationKey: `${failed.correlationKey}:${P}-cn-0` } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "deferred", blockingOperationId: operationId });
+    // Not once it can never run again, nor once a retry raised its note on another row.
+    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { replayable: false } });
+    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification.kind).not.toBe("deferred");
+    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { replayable: true } });
+    const retried = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-live`, role: REQUEST_ROLE, active: true, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "AUTHORISED" } } });
+    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification.kind).toBe("spare");
+    await prisma.xeroObjectLink.delete({ where: { id: retried.id } });
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { correlationKey: failed.correlationKey } });
     await prisma.xeroObjectLink.delete({ where: { id: second.id } });
     // It is the note a person asked for, so Retry is not refused; once the period is open it goes out as it was.

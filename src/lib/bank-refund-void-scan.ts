@@ -92,7 +92,7 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asRecord, readString } from "@/lib/xero-json";
-import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
+import { rerunnableOperationWhere, XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
@@ -555,13 +555,14 @@ async function blockingPaymentNoteCreateId(db: Reader, paymentId: string): Promi
 async function unfinishedRequestNoteCreateId(db: Reader, paymentId: string, refundRequestId: string | null): Promise<string | null> {
   if (refundRequestId === null) return null;
   const rows = (await db.xeroSyncOperation.findMany({
-    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), status: { in: [...XERO_ACTIVE_OPERATION_STATUSES, "FAILED", "PARTIAL"] }, manuallyResolvedAt: null },
+    where: { AND: [paymentRefundNoteCreateRowsWhere(paymentId), rerunnableOperationWhere()] },
     orderBy: { createdAt: "asc" }, select: { id: true, status: true, requestPayload: true, correlationKey: true, idempotencyKey: true },
   })) ?? [];
   const own = rows.filter((row) => readRefundRequestIdFromOperation(row) === refundRequestId);
   if (own.length === 0) return null;
-  const { cancelledIds } = await refundRequestOwnNotes(paymentId, refundRequestId, db);
-  return own.find((row) => !["FAILED", "PARTIAL"].includes(row.status) || isReRaiseAfterVoids(row, cancelledIds))?.id ?? null;
+  // A retry raises its note on a row of its own, so once the request has a live note its failed row is history.
+  const { live, cancelledIds } = await refundRequestOwnNotes(paymentId, refundRequestId, db);
+  return own.find((row) => (XERO_ACTIVE_OPERATION_STATUSES as readonly string[]).includes(row.status) || (live === null && isReRaiseAfterVoids(row, cancelledIds)))?.id ?? null;
 }
 
 /** #4391: what a refund request's own voided note calls for, once nothing has handled it and its amount is known (see the module comment). */

@@ -178,6 +178,15 @@ describe("#4391: no retry door re-raises a voided refund request note", () => {
     expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(409);
   });
 
+  it("MUTATION (#4391): Retry all never sends a fresh note whose day was locked, as a person may have raised it by hand; its own Retry still does", async () => {
+    const key = `${KEY}:after-void:cn_100`;
+    state.operations = [...state.operations, requestRow({ id: "op_locked", status: "FAILED", lastErrorCode: "REFUND_NOTE_DATE_LOCKED", createdAt: new Date("2026-06-03T00:00:00Z"), correlationKey: key, idempotencyKey: key, requestPayload: { ...queued, documentDate: "2026-03-14" } })];
+    mocks.getFailedXeroOperationOverview.mockResolvedValue({ activeOperations: [{ id: "op_locked", replayable: true }], legacyFailedCount: 0 });
+    const body = await (await retryAll(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }))).json();
+    expect(body).toMatchObject({ queued: 0, skippedOperations: [{ id: "op_locked", reason: expect.stringContaining("Look in Xero first") }] });
+    expect((await retryOne(request("/api/admin/xero/operations/op_locked/retry"), params("op_locked"))).status).toBe(202);
+  });
+
   it("no refusal points at a button that does not exist", () => {
     expect(VOIDED_REQUEST_NOTE_RETRY_REASON).toContain("Money to settle");
     expect(VOIDED_REQUEST_NOTE_RETRY_REASON).not.toMatch(/4214|Xero Operations/);
