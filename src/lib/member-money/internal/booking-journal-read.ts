@@ -2,6 +2,7 @@ import type { MemberMoneySide, Prisma } from "@prisma/client";
 import { bookingOwnerProviderMetadata } from "../../booking-owner";
 import { readBookingTaxAnchorInstant } from "../../booking-tax-anchor";
 import { clubCalendarDateOf, type CalendarDate, type ClubTimeZone } from "../../club-time";
+import { bookingAppliedCreditWhere } from "../../member-credit-booking-rows";
 import { BINDING_CHARGE_SOURCE_VERSION, type BookingChargeAccount } from "./booking-charges";
 import { componentKey, liveComponentGross, type PostedRevenueLeg } from "./components";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
@@ -115,7 +116,7 @@ async function readPeakChargeCents(db: Pick<Prisma.TransactionClient, "memberMon
  * post leaves the booking out with the spend.
  */
 export async function readHistoryCapCents(db: Pick<Prisma.TransactionClient, "memberMoneyLine" | "memberCredit">, bookingId: string, { asOf, since }: { asOf: Date; since: Date }): Promise<number> {
-  const cameBack = await db.memberCredit.findMany({ where: { appliedToBookingId: bookingId, type: "BOOKING_APPLIED", amountCents: { gt: 0 }, createdAt: { gte: asOf } }, select: { amountCents: true } });
+  const cameBack = await db.memberCredit.findMany({ where: { ...bookingAppliedCreditWhere(bookingId), amountCents: { gt: 0 }, createdAt: { gte: asOf } }, select: { amountCents: true } });
   return (await readPeakChargeCents(db, bookingId, since)) + cameBack.reduce((sum, row) => sum + row.amountCents, 0);
 }
 

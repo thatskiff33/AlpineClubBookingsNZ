@@ -48,7 +48,7 @@ const run = (bookingIds: string[], client: Client = prisma) => trial.runMemberMo
 const runOne = async (bookingId: string, client?: Client): Promise<TrialOutcome> => {
   const { outcomes } = await run([bookingId], client);
   // One with account credit on it is tried with its member's, and every other booking that credit touched.
-  return outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) 
+  return outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId)
     ?? outcomes.find((outcome) => isGroupOutcome(outcome) && joinerIdsOf(outcome)?.includes(bookingId)) ?? never(bookingId);
 };
 const never = (bookingId: string): never => { throw new Error(`the run says nothing of ${bookingId}`); };

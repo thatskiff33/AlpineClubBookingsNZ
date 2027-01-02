@@ -299,6 +299,32 @@ describe("never guessed", () => {
     expect(journal[keys.credit("between")]!.lots).toEqual({ other: -4_000 });
   });
 
+  it.each([
+    ["$60.00 of it spent and $10.00 of that returned since: $40.00 was there", { spent: 6_000, back: 1_000, again: 0, cents: 4_000 }, true],
+    ["the same, and $41.00 is a dollar more than there was", { spent: 6_000, back: 1_000, again: 0, cents: 4_100 }, false],
+    ["$30.00 spent, returned and spent again: $70.00 was there", { spent: 3_000, back: 3_000, again: 3_000, cents: 7_000 }, true],
+  ])("MUTATION: $100.00 on 10 June, in the live journal, %s", async (_name, { spent, back, again, cents }, ready) => {
+    const t = oldCredit().grant("first", 10_000, day("02-01")).sold("a", spent + 1_000, day("06-01"), { cuts: [{ at: day("06-20"), cents: back }] }).spend("out", "a", spent, day("06-01")).back("returned", "a", back, day("06-20"));
+    if (again > 0) t.sold("c", again, day("06-25")).spend("again", "c", again, day("06-25"));
+    const { client } = t.db.rollingBack();
+    const live = await postCreditSubject(client as unknown as Prisma.TransactionClient, { memberId: M }, noFindings(), { journal: memberMoneyTestContext(), currency: "NZD", acknowledgements: [], wholeHistory: true, money: String });
+    expect(live, JSON.stringify(live)).toMatchObject({ kind: "JUDGED", outcomes: expect.arrayContaining([expect.objectContaining({ kind: "CREDIT_READY" })]) });
+    t.sold("late", cents, day("06-10")).spend("between", "late", cents, day("06-10"));
+    const { outcomes } = await runMemberMoneyTrial({ client: client as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"], bookingIds: ["late"], pauseMs: 0 });
+    expect(outcomes.find((each) => "bookingId" in each && each.bookingId === "late"), JSON.stringify(outcomes)).toMatchObject({ kind: ready ? "READY" : "LEFT_OUT" });
+  });
+
+  it("MUTATION: a left-out deduction holds nothing of credit whose note was there by then", async () => {
+    const t = oldCredit().grant("noted", 5_000, day("01-10")).row("plain", 5_000, day("02-01"), "ADMIN_ADJUSTMENT");
+    t.db.rows("memberCredit", { id: "noted" })[0]!.xeroCreditNoteId = "note";
+    t.db.seed("xeroObjectLink", { id: "link", localModel: "MemberCredit", localId: "noted", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "note", role: "NOTE", createdAt: day("01-11") });
+    t.request("taken", -5_000);
+    t.row("taken", -5_000, day("03-01"), "ADMIN_ADJUSTMENT", t.officers({ approvalRequestId: "request-taken" })).sold("b", 5_000, day("04-01")).spend("fine", "b", 5_000, day("04-01"));
+    const { left, bookings } = await t.run();
+    expect(left).toEqual([["plain", "incomplete approval"], ["taken", "older unposted lot"]]);
+    expect(bookings.b).toMatchObject({ kind: "READY" });
+  });
+
   it("MUTATION: credit let go of a left-out booking for one note frees that note's credit alone", async () => {
     const at = day("04-01");
     const t = oldCredit().grant("first", 6_000, day("02-01")).grant("noted", 4_000, day("02-02")).sold("lost", 10_000, day("03-01")).spend("both", "lost", 10_000, day("03-01")).grant("next", 4_000, day("03-02"));

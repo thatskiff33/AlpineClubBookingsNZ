@@ -67,7 +67,7 @@ const FOR_THE_OWNER = "It stays on this list. Give the list to the club's owner"
 const FOR_A_DEVELOPER = "Give it to a developer";
 
 const ROW_ADVICE: Record<TrialCreditReason, string> = {
-  "booking left out": "It clears when the other credit on that booking does",
+  "booking left out": "It clears when the credit that line names does",
   "no charge obligation": `${FOR_A_DEVELOPER}: the booking has no charge for this credit to belong to`,
   "older unposted lot": "It clears when the older credit it needs does",
   "over remaining": FOR_THE_OWNER,

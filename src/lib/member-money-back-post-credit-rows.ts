@@ -94,8 +94,8 @@ export interface CreditReplay {
   held: Map<string, number>;
   /** The same, by the booking it was spent on, so credit given back on that booking frees it again. */
   heldOn: Map<string, Array<{ lotId: string; cents: number }>>;
-  /** What later give-backs put back on each lot, where the live journal holds them already: not there yet on an older day. */
-  cameBack: ReadonlyArray<{ at: Date; lotId: string; cents: number }>;
+  /** Per lot, each day's net move of it the live journal held before the run, oldest first, its own grant apart. */
+  liveMoves: ReadonlyMap<string, ReadonlyArray<{ at: number; cents: number }>>;
   /** Lots a left-out deduction may have drawn on, where the app did not keep how it was split. */
   unknown: Set<string>;
   /** Rows left out so far, by id. */
@@ -107,16 +107,38 @@ export interface CreditReplay {
 
 /** Before the first row is posted: what the live journal holds already is read here. */
 export async function startCreditReplay(tx: Tx, context: TrialContext, rows: readonly HistoryRow[], chargeDays: ReadonlyMap<string, Date>, carried: ReadonlySet<string>): Promise<CreditReplay> {
-  const giveBacks = new Map(rows.filter((row) => creditRowClass(row) === "give-back").map((row) => [memberMoneyEventKeys.credit(row.id) as string, row.createdAt]));
-  const lines = giveBacks.size === 0 ? [] : await tx.memberMoneyLine.findMany({ where: { account: "MEMBER_CREDIT", side: "CREDIT", journal: { is: { event: { is: { eventKey: { in: [...giveBacks.keys()] } } } } } },
-    select: { creditLotId: true, amountCents: true, journal: { select: { event: { select: { eventKey: true } } } } } });
-  const cameBack = lines.flatMap(({ creditLotId, amountCents, journal }) => (creditLotId === null ? [] : [{ at: giveBacks.get(journal.event.eventKey)!, lotId: creditLotId, cents: amountCents }]));
-  return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), cameBack, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
+  const lotIds = rows.filter((row) => row.amountCents > 0 && row.type !== "BOOKING_APPLIED").map((row) => row.id);
+  const lines = await tx.memberMoneyLine.findMany({ where: { account: "MEMBER_CREDIT", creditLotId: { in: lotIds } },
+    select: { creditLotId: true, side: true, amountCents: true, journal: { select: { event: { select: { eventKey: true, effectiveAt: true } } } } } });
+  const byLot = new Map<string, Map<number, number>>();
+  for (const { creditLotId, side, amountCents, journal: { event } } of lines) {
+    const lotId = creditLotId!;
+    if (event.eventKey === memberMoneyEventKeys.credit(lotId) || event.eventKey === memberMoneyEventKeys.creditRestore(lotId)) continue;
+    const days = byLot.get(lotId) ?? new Map<number, number>();
+    const at = event.effectiveAt.getTime();
+    byLot.set(lotId, days.set(at, (days.get(at) ?? 0) + (side === "CREDIT" ? amountCents : -amountCents)));
+  }
+  const liveMoves = new Map([...byLot].map(([lotId, days]) => [lotId, [...days].map(([at, cents]) => ({ at, cents })).sort((left, right) => left.at - right.at)]));
+  return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), liveMoves, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
 }
 
-const historyOf = ({ carried, held, cameBack, unknown }: CreditReplay, { createdAt }: HistoryRow): CreditHistory => {
+/**
+ * What a row may take of each credit is the least the live journal held of it from that day on, less what rows left out
+ * took. $100.00 given, $60.00 of it spent on 1 June and $10.00 of that returned on 20 June: on 10 June $40.00 was there,
+ * not the $50.00 there is now.
+ */
+const historyOf = ({ carried, held, liveMoves, unknown }: CreditReplay, { createdAt }: HistoryRow): CreditHistory => {
   const notThere = new Map(held);
-  for (const { lotId, cents } of cameBack.filter(({ at }) => at > createdAt)) notThere.set(lotId, (notThere.get(lotId) ?? 0) + cents);
+  for (const [lotId, moves] of liveMoves) {
+    let since = 0;
+    let most = 0;
+    for (const { at, cents } of [...moves].reverse()) {
+      if (at <= createdAt.getTime()) break;
+      since += cents;
+      most = Math.max(most, since);
+    }
+    if (most > 0) notThere.set(lotId, (notThere.get(lotId) ?? 0) + most);
+  }
   return { asOf: createdAt, carried, held: notThere, unknown };
 };
 const lotsOf = (replay: CreditReplay, row: HistoryRow, where: Prisma.MemberCreditWhereInput = {}): Promise<CreditLot[]> =>
@@ -222,6 +244,7 @@ async function deductionLots(replay: CreditReplay, row: HistoryRow): Promise<Ded
     }
     // Oldest first, credit that never had a note covers it before any that may have had none is reached.
     if (need <= 0) return { where: creditDeductionLotWhere(null, null), lots: { kind: "noteless" } };
+    if (perhaps.some((lot) => !lot.posted)) return { where: { id: { in: perhaps.map((lot) => lot.id) } } };
     if (!isShort(perhaps)) lots = perhaps;
   }
   if (isShort(lots)) return { where };
