@@ -21,7 +21,7 @@ const note = (id: string, cents: number | null, since: Date | null) => ({ linked
 
 let rowsCents: number;
 let status: "PAID" | "CANCELLED";
-let tasks: Array<{ kind: string; occurrenceKey: string; amountCents: number; createdAt: Date }>;
+let tasks: Array<{ id?: string; status?: string; kind: string; occurrenceKey: string; amountCents: number; createdAt: Date; reviewContext?: unknown }>;
 let openCents: number;
 let credits: Array<{ amountCents: number; createdAt: Date }>;
 let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number; countedCents?: number }>; secondRefundCountedAt?: string }>;
@@ -69,6 +69,20 @@ describe("beside a $200 refund on the rows", () => {
   it("MUTATION: proves a note recorded before that refund was raised", async () => {
     unnamed([note("a", 15_000, day(9))]);
     await expect(read()).resolves.toEqual({ provedCents: 15_000, unclearCents: 0, heldCents: 0 });
+  });
+
+  it("MUTATION: #4391: a refund request the club kept after its note was voided is no refund a note may repeat; one still asked about is", async () => {
+    const request = { id: "request-task", status: "COMPLETED", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: refundRequestHandBackOccurrenceKey("request-1"), amountCents: 15_000, createdAt: day(1) };
+    const followUp = (status: string) => ({
+      id: "follow-up", status, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "bank-refund-void:payment-1:voided", amountCents: 15_000, createdAt: day(3),
+      reviewContext: { refundRequestVoidFollowUp: { voidedCreditNoteId: "voided", voidedAt: day(2).toISOString(), originalTaskId: request.id, reversedLineId: "line-1", refundRequestId: "request-1" } },
+    });
+    unnamed([note("a", 15_000, day(9))]);
+    tasks = [request, followUp("DISMISSED"), editRefund(20_000, day(10))];
+    await expect(read()).resolves.toEqual({ provedCents: 15_000, unclearCents: 0, heldCents: 0 });
+    tasks = [request, followUp("OPEN"), editRefund(20_000, day(10))];
+    openCents = 15_000;
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 15_000, heldCents: 15_000 });
   });
 
   it("MUTATION: cannot place one recorded since, whether the refund was sent or given as credit", async () => {
