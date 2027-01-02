@@ -37,12 +37,17 @@ describe("the deduction correction payload (#5241)", () => {
 describe("the officers' pending corrections list (#5241)", () => {
   it("lists RESERVED corrections oldest first with their request's cents and reason", async () => {
     const createdAt = new Date("2026-07-01T00:00:00.000Z");
-    mocks.findMany.mockResolvedValue([{ id: "c1", requestId: "r1", createdAt, request: { amountCents: -2500, description: "Granted in error" } }]);
+    mocks.findMany.mockResolvedValue([
+      { id: "c1", requestId: "r1", createdAt, lines: [{ amountCents: 2000, completedAt: null }], request: { amountCents: -2500, description: "Granted in error" } },
+      { id: "c2", requestId: "r2", createdAt, lines: [{ amountCents: 700, completedAt: createdAt }, { amountCents: 300, completedAt: createdAt }, { amountCents: 1100, completedAt: null }], request: { amountCents: -2500, description: "Granted twice" } },
+    ]);
     await expect(getPendingCreditDeductionCorrections("m1")).resolves.toEqual([
-      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error" },
+      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error", correctedCents: 0, unfinishedCents: 2000, notelessCents: 500 },
+      { id: "c2", requestId: "r2", createdAt, amountCents: -2500, description: "Granted twice", correctedCents: 1000, unfinishedCents: 1100, notelessCents: 400 },
     ]);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { memberId: "m1", status: "RESERVED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: expect.objectContaining({ lines: { select: { amountCents: true, completedAt: true } } }),
     }));
   });
 });
@@ -67,13 +72,13 @@ describe("the one open-correction note guard (#5241, INV-SSOT)", () => {
     await expect(noteHasOpenDeductionCorrection(store as never, "n2")).resolves.toBe(false);
   });
 
-  it("treats only a COMPLETED VOID line as the app's own void", async () => {
+  it("treats only a VOID line the app carried out as its own void, not one a cancel gave back (#5551)", async () => {
     const store = db();
     store.adminCreditDeductionCorrectionLine.findFirst.mockResolvedValueOnce({ id: "l1" }).mockResolvedValueOnce(null);
     await expect(noteVoidedByDeductionCorrection(store as never, "n1")).resolves.toBe(true);
     await expect(noteVoidedByDeductionCorrection(store as never, "n2")).resolves.toBe(false);
     expect(store.adminCreditDeductionCorrectionLine.findFirst).toHaveBeenCalledWith({
-      where: { xeroCreditNoteId: "n1", mode: "VOID", correction: { status: "COMPLETED" } }, select: { id: true },
+      where: { xeroCreditNoteId: "n1", mode: "VOID", completedAt: { not: null }, correction: { status: "COMPLETED" } }, select: { id: true },
     });
   });
 });

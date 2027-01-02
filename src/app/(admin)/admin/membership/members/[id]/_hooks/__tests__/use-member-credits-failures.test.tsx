@@ -15,6 +15,7 @@ import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/fa
 
 vi.mock("sonner", async () => (await import("@/lib/__tests__/support/toast-to-document")).sonnerToDocument);
 
+import { toast } from "sonner";
 import { useMemberCredits } from "../use-member-credits";
 
 /** The member page's credit card, reduced to what these cases press. */
@@ -141,13 +142,26 @@ describe("member credit adjustments", () => {
       },
     });
 
-    it("reloads the credits after cancellation", async () => {
-      const fetchMock = installFetch({});
+    it("says what the server gave back and reloads the credits after cancellation", async () => {
+      const message = "Unfinished part cancelled and its credit restored. The rest of the deduction stays.";
+      const fetchMock = installFetch({ submit: () => Response.json({ success: true, message }) });
       render(<Harness />);
       fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
-      expect(await screen.findByText("Xero correction cancelled and credit restored")).toBeInTheDocument();
+      expect(await screen.findByText(message)).toBeInTheDocument();
       await vi.waitFor(() => expect(creditLoads(fetchMock)).toBe(2));
       expect(fetchMock).toHaveBeenCalledWith("/api/admin/members/member-1/credits/corrections/correction-1", { method: "POST" });
+    });
+
+    it.each([[true, 1], [false, 0]])("keeps the message on screen until it is closed only when the server warns (%s, #5551)", async (warning, warned) => {
+      const warn = vi.spyOn(toast, "warning");
+      const message = "Xero correction cancelled and credit restored. When Xero was checked, a credit note was voided.";
+      const fetchMock = installFetch({ submit: () => Response.json({ success: true, message, warning }) });
+      render(<Harness />);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(warn.mock.calls).toEqual(Array.from({ length: warned }, () => [message, { duration: Infinity, closeButton: true }]));
+      await vi.waitFor(() => expect(creditLoads(fetchMock)).toBe(2));
+      warn.mockRestore();
     });
   });
 

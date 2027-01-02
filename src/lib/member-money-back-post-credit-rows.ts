@@ -20,6 +20,7 @@ import "server-only";
  */
 import type { Prisma } from "@prisma/client";
 
+import { splitCorrectionLines } from "@/lib/admin-credit-deduction-lines";
 import { cancelledDeductionNotelessCents, creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
 import { approvedGrantFunding } from "@/lib/admin-credit-grant-account";
 import { bookingIdOfCreditRow, isCancellationCreditRestoreRow, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
@@ -379,16 +380,18 @@ type WriteDownsOf = { rowIds: string[] } | { approvalRequestId: string; exceptRo
 
 /**
  * A cancelled deduction's credit given back: the exact reversal of what was taken. The row does not name the deduction,
- * so it posts only where exactly one cancelled correction of the member's says the same words, officer and cents.
+ * so it posts only where exactly one correction of the member's that an officer cancelled says the same words, officer and
+ * cents. Found by `cancelledAt`, not by status: a cancel that kept its corrected lines ends COMPLETED (#5551), and gave back
+ * only the lines Xero had not corrected (`splitCorrectionLines`).
  */
 async function postDeductionCancelled({ tx, context }: CreditReplay, row: HistoryRow): Promise<Posted> {
   const corrections = await tx.adminCreditDeductionCorrection.findMany({
-    where: { memberId: row.memberId, status: "CANCELLED", cancelledById: row.approvedById },
-    select: { requestId: true, request: { select: { description: true, amountCents: true } }, lines: { select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } } },
+    where: { memberId: row.memberId, cancelledAt: { not: null }, cancelledById: row.approvedById },
+    select: { requestId: true, request: { select: { description: true, amountCents: true } }, lines: { select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true, completedAt: true } } },
   });
   const matches = corrections.filter(({ request }) => creditDeductionCancelledDescription(request.description) === row.description).flatMap(({ requestId, request, lines }): WriteDownsOf[] => {
     if (row.xeroCreditNoteId !== null) {
-      return lines.filter((line) => line.xeroCreditNoteId === row.xeroCreditNoteId && line.amountCents === row.amountCents).map((line) => ({ rowIds: [line.memberCreditId] }));
+      return splitCorrectionLines(lines).unfinished.filter((line) => line.xeroCreditNoteId === row.xeroCreditNoteId && line.amountCents === row.amountCents).map((line) => ({ rowIds: [line.memberCreditId] }));
     }
     return cancelledDeductionNotelessCents(request, lines) === row.amountCents ? [{ approvalRequestId: requestId, exceptRowIds: lines.map((line) => line.memberCreditId), cents: row.amountCents }] : [];
   });

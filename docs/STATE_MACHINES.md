@@ -3971,7 +3971,7 @@ held request approved (the same refund; the held amount only) -> OPEN officer re
 held request declined (a second refund) -> the note's cents counted on the payment, in the same transaction
 officer refund task that carries the check: COMPLETED (the same refund); DISMISSED as raised in error (a second refund) -> the note's cents counted, any rest a new OPEN task; DISMISSED otherwise -> the note stays unanswered
 admin credit requested -> approved/rejected -> MemberCredit created/applied
-admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
+admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored, or ended in part: COMPLETED with the uncorrected notes' cents restored, #5551)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
 mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-187)
 admin deduction naming a grant and a Xero document requested -> approved (Xero balance re-read; only that document's converted credit; applied at once, nothing sent to Xero, the advice to deduct ends) / rejected; never withdrawn (#5682, INV-PAY-187)
@@ -3994,24 +3994,39 @@ with a Xero credit note; deductions of noteless credit alone have none.
 deduction approved -> RESERVED (write-down rows hold the cents; one ADMIN_CREDIT_DEDUCTION_CORRECTION queued)
 RESERVED -> COMPLETED   every line voided or billed back in Xero; member-facing notice written
 RESERVED -> RESERVED    a Xero failure; the operation is FAILED and only Retry or Cancel moves it
-RESERVED -> CANCELLED   officer cancel, only while Xero holds nothing of the correction; restore rows give the cents back
+RESERVED -> CANCELLED   officer cancel with no line completed, only while Xero holds nothing of the correction; restore rows give the cents back
+RESERVED -> COMPLETED (part)   officer cancel with a line completed; restore rows give back only the other lines' cents (#5551)
 ```
 
 Every transition is a status-guarded `updateMany` under the credit-ledger lock
 of the member who holds the correction when the lock is taken: after a member
 merge the worker moves to the surviving member's lock, and a cancel under way
 is refused (ALP-1206). `providerMutationStartedAt` records that a Xero write may
-have landed; while set, cancel is refused. A failed run clears it only when no
-line has completed and the run ended on a definite answer: Xero refused a
+have landed; while set, cancel is refused. A failed run clears it only when
+the run ended on a definite answer: Xero refused a
 request outright, a call was refused before anything was sent, or Xero's own
 state refused the correction before that run wrote. Cancel claims the
 operation's row exactly as it read it before asking Xero (status, `startedAt`
 and `updatedAt`), so a run in between refuses the cancel. The operation can be
-retried or cancelled, never marked resolved. Once one line of several has
-completed, the correction can only be retried.
-Known limit (owner decision, 28 Nov 2026): if a later note is then changed in
-Xero so it can never be corrected, the correction stays `RESERVED` for good;
-the voided-note alert still fires. The officer guide has the manual steps.
+retried or cancelled, never marked resolved.
+
+"Partially completed" is derived, not a status: `COMPLETED` with `cancelledAt`
+and `cancelledById` set. Each of its lines with no `completedAt` had its cents
+restored; completed lines and noteless cents stay deducted. Cancel asks Xero
+only about the unfinished lines, and under the lock refuses if the completed
+set changed since it first read them. Member notice and invoice links are
+written as for a full completion, for the cents that stay deducted. A reader that
+sums ledger rows needs nothing more: each restored line's write-down row nets
+against its restore row. One that sums requests takes the restored lines off
+(`GIVEN_BACK_LINE_WHERE`), and one that asks what a line did in Xero requires
+its `completedAt`.
+
+A whole or part cancel keeps what it read of each note it gives credit back to.
+If that note was voided, or is for less than the app's credit from it, the
+message and the cancel's audit entry (`unbackedCents`) name the spendable cents
+with nothing behind them in Xero (`admin-credit-deduction-unbacked.ts`). A note
+merely used in Xero is not named: the outside-spend mirror takes that credit
+back. The warning never stops the cancel.
 
 ### A member's own money receipt (#5527)
 

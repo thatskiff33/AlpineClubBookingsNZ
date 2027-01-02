@@ -27,10 +27,13 @@ export async function noteHasOpenDeductionCorrection(db: Db, noteId: string): Pr
   return (await notesWithOpenDeductionCorrection(db, [noteId])).has(noteId);
 }
 
-/** True when a COMPLETED correction voided this note: the void is the app's own. */
+/**
+ * True when a COMPLETED correction voided this note: the void is the app's own. Not a
+ * line without `completedAt`: a cancel gave its cents back with the note unvoided (#5551).
+ */
 export async function noteVoidedByDeductionCorrection(db: Db, noteId: string): Promise<boolean> {
   const line = await db.adminCreditDeductionCorrectionLine.findFirst({
-    where: { xeroCreditNoteId: noteId, mode: "VOID", correction: { status: "COMPLETED" } },
+    where: { xeroCreditNoteId: noteId, mode: "VOID", completedAt: { not: null }, correction: { status: "COMPLETED" } },
     select: { id: true },
   });
   return line !== null;

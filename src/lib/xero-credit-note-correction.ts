@@ -72,14 +72,25 @@ async function findInvoices({ xero, tenantId }: Session, reference: string): Pro
 
 const NO_LONGER_AN_INVOICE: ReadonlySet<Invoice.StatusEnum | undefined> = new Set([Invoice.StatusEnum.VOIDED, Invoice.StatusEnum.DELETED]);
 
+/** What a cancel's read of a note showed, kept so the officer can be told (#5551). */
+export interface XeroCreditNoteReading {
+  noteId: string;
+  /** Xero's own number for the note, when it sent one. */
+  number: string | null;
+  /** The note no longer stands, so it holds no credit. Xero voids an approved note; only a draft can be deleted. */
+  voided: boolean;
+  /** What the note is for, whatever has since been used of it; null when Xero sent no exact amount. */
+  totalCents: number | null;
+}
+
 /**
- * Reads only. The caller must claim cancellation against a worker before restoring cents.
+ * Reads only, and returns what it read of the note. The caller must claim cancellation against a worker before restoring cents.
  * A correction invoice someone voided or deleted in Xero bills nothing and holds no
  * allocation, so it no longer counts. Only a VOID line can have voided the note itself;
  * an INVOICE line never changes the note's status, so a note voided some other way does
  * not hold that line's cancellation.
  */
-export async function assertXeroCreditNoteCorrectionUntouched(input: { noteId: string; reference: string; mode: "VOID" | "INVOICE" }): Promise<void> {
+export async function assertXeroCreditNoteCorrectionUntouched(input: { noteId: string; reference: string; mode: "VOID" | "INVOICE" }): Promise<XeroCreditNoteReading> {
   const session = await getAuthenticatedXeroClient();
   const note = await readNote(session, input.noteId);
   const invoices = (await findInvoices(session, input.reference)).filter(invoice => !NO_LONGER_AN_INVOICE.has(invoice.status));
@@ -87,6 +98,7 @@ export async function assertXeroCreditNoteCorrectionUntouched(input: { noteId: s
   if (input.mode === "VOID" && noteVoided || invoices.length) {
     throw new XeroCreditNoteCorrectionRefusal("CORRECTION_ALREADY_STARTED", "Xero already holds this correction.");
   }
+  return { noteId: input.noteId, number: note.creditNoteNumber ?? null, voided: noteVoided, totalCents: exactProviderAmountToCents(note.total) };
 }
 
 /**
@@ -107,8 +119,10 @@ export async function correctXeroCreditNote(input: XeroCreditNoteCorrectionInput
   const total = exactProviderAmountToCents(note.total);
   const remaining = exactProviderAmountToCents(note.remainingCredit);
   if (input.mode === "VOID") {
-    if (total !== input.cents) throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note total no longer matches the full deduction.");
+    // First, whatever its total: a voided note holds no credit, which is all this line asks for. Cancel cannot
+    // tell whose void it was and refuses it, so refusing a note edited and then voided here would strand the line (#5551).
     if (note.status === CreditNote.StatusEnum.VOIDED) return { xeroInvoiceId: null, xeroAllocationId: null };
+    if (total !== input.cents) throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note total no longer matches the full deduction.");
     if (note.status !== CreditNote.StatusEnum.AUTHORISED || remaining !== total || note.allocations?.some(a => !a.isDeleted) || note.payments?.length) {
       throw new XeroCreditNoteCorrectionRefusal("NOTE_CHANGED_IN_XERO", "the note is no longer wholly unused; cancel and request the deduction again.");
     }

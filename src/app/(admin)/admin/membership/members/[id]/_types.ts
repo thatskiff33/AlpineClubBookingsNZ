@@ -414,4 +414,10 @@ export interface PendingCreditDeductionCorrectionItem {
   amountCents: number;
   description: string;
   createdAt: string;
+  /** Cents of its credit notes already corrected in Xero; a cancel leaves these deducted (#5551). */
+  correctedCents: number;
+  /** Cents of its credit notes not corrected: what a cancel gives back once `correctedCents` is above 0. */
+  unfinishedCents: number;
+  /** Cents taken from credit with no Xero note: nothing to correct, and they stay deducted once `correctedCents` is above 0. */
+  notelessCents: number;
 }

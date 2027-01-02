@@ -216,6 +216,12 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     amountCents: number;
     description: string;
     createdAt: Date;
+    /** #5551: the cents of its notes already corrected in Xero. */
+    correctedCents: number;
+    /** And of those not corrected: what a cancel gives back once any are. */
+    unfinishedCents: number;
+    /** And of the credit it took that had no note, which needs no correction. */
+    notelessCents: number;
   }>;
   ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes;
   ownMoneyDocumentNotice: OwnMoneyDocumentNotice;
@@ -252,7 +258,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     approvalRequest: { createdAt: true, reviewedAt: true },
     receiptStatus: true,
   },
-  pendingCorrections: { id: true, requestId: true, amountCents: true, description: true, createdAt: true },
+  pendingCorrections: { id: true, requestId: true, amountCents: true, description: true, createdAt: true, correctedCents: true, unfinishedCents: true, notelessCents: true },
   pendingRequests: {
     id: true,
     amountCents: true,

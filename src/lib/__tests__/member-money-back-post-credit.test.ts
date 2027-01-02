@@ -448,15 +448,37 @@ describe("who gave it and who took it away", () => {
     const t = oldCredit().grant("grant", 5_000, day("02-01"));
     t.request("taken", -1_000);
     t.row("taken", -1_000, day("03-01"), "ADMIN_ADJUSTMENT", t.officers({ approvalRequestId: "request-taken" }));
-    t.db.seed("adminCreditDeductionCorrection", { id: "correction", requestId: "request-taken", memberId: M, status: "CANCELLED", cancelledById: OFFICER });
+    t.db.seed("adminCreditDeductionCorrection", { id: "correction", requestId: "request-taken", memberId: M, status: "CANCELLED", cancelledById: OFFICER, cancelledAt: day("03-02") });
     t.row("given-back", 1_000, day("03-02"), "ADMIN_ADJUSTMENT", { approvedById: OFFICER, description: creditDeductionCancelledDescription("taken") });
     const journal = t.watch();
     expect((await t.run()).credit).toMatchObject({ kind: "CREDIT_READY", ledgerCents: 5_000 });
     expect(journal["reversal for given-back"]!.lots).toEqual({ grant: 1_000 });
     // Two cancelled deductions of the same words and cents: which one this undid is not known.
     t.request("taken-twin", -1_000, { description: "taken" });
-    t.db.seed("adminCreditDeductionCorrection", { id: "twin", requestId: "request-taken-twin", memberId: M, status: "CANCELLED", cancelledById: OFFICER });
+    t.db.seed("adminCreditDeductionCorrection", { id: "twin", requestId: "request-taken-twin", memberId: M, status: "CANCELLED", cancelledById: OFFICER, cancelledAt: day("03-02") });
     expect((await t.run()).left).toEqual([["given-back", "unposted write-down"]]);
+  });
+
+  it("MUTATION: a deduction cancelled after one of its two Xero notes was corrected gives back the other's cents only, and nothing else of it can be given back (#5551)", async () => {
+    const partCancelled = (givenBack: { cents: number; note?: string }) => {
+      const t = oldCredit().grant("free", 500, day("02-01")).grant("one", 1_000, day("02-02")).grant("two", 2_000, day("02-03"));
+      for (const row of t.db.rows("memberCredit")) if (row.id !== "free") Object.assign(row, { xeroCreditNoteId: `note-${row.id}` });
+      t.request("taken", -3_300);
+      t.row("taken", -300, day("03-01"), "ADMIN_ADJUSTMENT", t.officers({ approvalRequestId: "request-taken" }));
+      t.db.seed("adminCreditDeductionCorrection", { id: "correction", requestId: "request-taken", memberId: M, status: "COMPLETED", cancelledById: OFFICER, cancelledAt: day("03-02") });
+      for (const [note, cents, completedAt] of [["one", 1_000, day("03-01")], ["two", 2_000, null]] as const) {
+        t.row(`taken-${note}`, -cents, day("03-01"), "ADMIN_ADJUSTMENT", t.officers({ description: "taken", xeroCreditNoteId: `note-${note}`, outsideSpendConvergedAt: day("03-01") }));
+        t.db.seed("adminCreditDeductionCorrectionLine", { id: `line-${note}`, correctionId: "correction", memberCreditId: `taken-${note}`, xeroCreditNoteId: `note-${note}`, amountCents: cents, completedAt });
+      }
+      const note = givenBack.note === undefined ? {} : { xeroCreditNoteId: `note-${givenBack.note}`, outsideSpendConvergedAt: day("03-02") };
+      return t.row("given-back", givenBack.cents, day("03-02"), "ADMIN_ADJUSTMENT", { ...note, approvedById: OFFICER, description: creditDeductionCancelledDescription("taken") });
+    };
+    const t = partCancelled({ cents: 2_000, note: "two" });
+    const journal = t.watch();
+    expect((await t.run()).credit).toMatchObject({ kind: "CREDIT_READY", ledgerCents: 2_200 });
+    expect(journal["reversal for given-back"]!.lots).toEqual({ two: 2_000 });
+    // No cancel writes either of these: the corrected line and the credit with no note stay deducted.
+    for (const never of [{ cents: 1_000, note: "one" }, { cents: 300 }]) expect((await partCancelled(never).run()).left).toEqual([["given-back", "unposted write-down"]]);
   });
 
   it("MUTATION: a deduction that could have come from either of two credits on one note is listed, and a later row that needs either", async () => {

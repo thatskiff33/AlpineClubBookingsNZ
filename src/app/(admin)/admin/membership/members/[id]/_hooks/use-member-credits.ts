@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import { useClubFormat } from "@/components/club-format-provider";
 import { readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
@@ -187,7 +188,9 @@ export function useMemberCredits(id: string) {
     try {
       const res = await fetch(`/api/admin/members/${id}/credits/corrections/${correctionId}`, { method: "POST" });
       if (!res.ok) throw await saveRefusalFromResponse(res, "Failed to cancel Xero correction");
-      toast.success("Xero correction cancelled and credit restored");
+      const data: { message: string; warning?: boolean } = await res.json();
+      if (data.warning) toast.warning(data.message, STAYS_UNTIL_CLOSED);
+      else toast.success(data.message);
       await fetchCredits();
     } catch (err) {
       setAdjustmentError(saveErrorMessage(err, "Failed to cancel Xero correction"));

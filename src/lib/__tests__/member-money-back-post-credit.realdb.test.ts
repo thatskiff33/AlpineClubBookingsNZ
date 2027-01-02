@@ -27,7 +27,7 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
 // The cancel asks Xero first whether its correction note was touched; here it never was.
-vi.mock("@/lib/xero-credit-note-correction", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-credit-note-correction")), assertXeroCreditNoteCorrectionUntouched: async () => undefined }));
+vi.mock("@/lib/xero-credit-note-correction", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-credit-note-correction")), assertXeroCreditNoteCorrectionUntouched: async ({ noteId }: { noteId: string }) => ({ noteId, number: null, voided: false, totalCents: null }) }));
 
 let prisma: PrismaClient;
 let t: CreditHistory;
@@ -141,6 +141,26 @@ async function sameBothWays(memberId: string, bookingIds: string[]) {
       await t.cancelDeduction(m, taken.requestId);
       const outcomes = await sameBothWays(m, []);
       expect(creditOf(outcomes, m)).toMatchObject({ ledgerCents: 4_800, money: { givenCents: 5_000, takenOffCents: 200 } });
+    }, 60_000);
+
+    it("a deduction over two Xero notes, cancelled once the first was corrected: only the second's cents come back (#5551)", async () => {
+      const m = await t.member("part-cancel");
+      await t.grant(m, 500, "No note");
+      for (const [cents, name] of [[1_000, "First"], [2_000, "Second"]] as const) {
+        const id = await t.grant(m, cents, name);
+        await prisma.memberCredit.update({ where: { id }, data: { xeroCreditNoteId: `${t.prefix}part-${name}` } });
+      }
+      const taken = await t.deduct(m, 3_300);
+      const lines = { where: { correction: { requestId: taken.requestId } } } as const;
+      // As the worker leaves it: the first note's line recorded, the second's refused by Xero.
+      const first = await prisma.adminCreditDeductionCorrectionLine.updateMany({ where: { ...lines.where, xeroCreditNoteId: `${t.prefix}part-First` }, data: { completedAt: new Date() } });
+      expect(first.count).toBe(1);
+      const unfinished = await prisma.adminCreditDeductionCorrectionLine.findFirstOrThrow({ where: { ...lines.where, completedAt: null } });
+      await t.cancelDeduction(m, taken.requestId);
+      expect(await prisma.adminCreditDeductionCorrection.findUniqueOrThrow({ where: { requestId: taken.requestId } })).toMatchObject({ status: "COMPLETED", cancelledAt: expect.any(Date) });
+      const outcomes = await sameBothWays(m, []);
+      const keptCents = 3_300 - unfinished.amountCents;
+      expect(creditOf(outcomes, m)).toMatchObject({ ledgerCents: 3_500 - keptCents, money: { givenCents: 3_500, takenOffCents: keptCents } });
     }, 60_000);
 
     it("credit spent in Xero outside the app and put back, and a booking's part let go for one", async () => {

@@ -64,8 +64,8 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4521 (M9 part 3): what says who approved a credit row, and what a cancelled deduction gave back. An age-group credit is named on its adjustment, above.
   openingCreditBatch: ["id", "reversedAt"],
   adminCreditAdjustmentRequest: ["id", "memberId", "status", "amountCents", "description", "requestedById", "reviewedById", "grantAccount", "ownMoneyReceiptAccount", "xeroCashCreditId"],
-  adminCreditDeductionCorrection: ["id", "requestId", "memberId", "status", "cancelledById"],
-  adminCreditDeductionCorrectionLine: ["id", "correctionId", "memberCreditId", "xeroCreditNoteId", "amountCents"],
+  adminCreditDeductionCorrection: ["id", "requestId", "memberId", "status", "cancelledById", "cancelledAt"],
+  adminCreditDeductionCorrectionLine: ["id", "correctionId", "memberCreditId", "xeroCreditNoteId", "amountCents", "completedAt"],
   xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata", "createdAt"],
   // #5724: the export manifests, what each covers, and the release that ends its cover.
   memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
