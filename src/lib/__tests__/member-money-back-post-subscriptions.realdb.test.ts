@@ -42,7 +42,7 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 /** The read of old invoices runs on the live site only; the harness may only ever declare a copy. So the read's own answer is given here, for the read alone. */
 const liveSite = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/environment-role", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/environment-role")>();
+  const real = (await importOriginal()) as typeof import("@/lib/environment-role");
   return { ...real, resolveEnvironmentRole: async (...args: Parameters<typeof real.resolveEnvironmentRole>) => (liveSite.on ? { ...(await real.resolveEnvironmentRole(...args)), role: "PRODUCTION" as const } : real.resolveEnvironmentRole(...args)) };
 });
 
