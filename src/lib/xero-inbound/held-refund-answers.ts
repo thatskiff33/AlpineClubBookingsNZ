@@ -16,7 +16,7 @@ import { BookingEventType, type Prisma } from "@prisma/client";
 import { HELD_REFUND_REQUEST_ID_PREFIX, heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
 import type { CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
 import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { readStandingRefundRequestTasks } from "@/lib/refund-request-hand-backs";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 
@@ -133,10 +133,8 @@ export async function readHeldRefundState(
   if (request.status !== "APPROVED") return request.status === "PENDING" ? "waiting" : "already_refunded";
   // Approved at $0: no task was raised, and none will be.
   if (request.approvedAmountCents === 0) return "nothing_left";
-  const task = await db.manualRefundTask.findUnique({
-    where: { occurrenceKey: refundRequestHandBackOccurrenceKey(request.id) },
-    select: { status: true, dismissalOutcome: true },
-  });
+  // #4391: once Xero voids its note, what the re-confirmation in its place says.
+  const task = (await readStandingRefundRequestTasks(db, [request.id])).get(request.id)?.[0];
   if (task?.status === "COMPLETED") return "paid";
   if (task?.status === "DISMISSED") return isDeclinedHandBackTask(task) ? "declined" : "closed";
   return "still_owed";

@@ -469,6 +469,12 @@ describe("bed allocation lock topology", () => {
     expectInOrder(blankLiterals(cancel), ["await lockMemberCreditLedger(", "await releaseBookingPromoRedemptions("]);
   });
 
+  // ALP-1442: an acceptance can end in that cancel, so it takes the key before it locks a promo row.
+  it("locks the member's credit before a guest acceptance re-prices the promo rows", () => {
+    const reprice = functionBody(stripComments(source("src/lib/booking-guest-acceptance-reprice.ts")), "async function repriceBookingAfterGuestAcceptance(");
+    expectInOrder(blankLiterals(reprice), ["await lockBookingOwnerCreditLedger(", "await priceStoredBookingPromotions("]);
+  });
+
   it("calls restoreCreditFromBooking only after the global (or member) key, and takes no wider key after it", () => {
     const CALL = "restoreCreditFromBooking(";
     const PAYMENT_ROW_TOKENS = [

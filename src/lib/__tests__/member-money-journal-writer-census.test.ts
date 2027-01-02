@@ -200,6 +200,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the pure list of old subscription bills and joining fees: it names the subscription census's note kinds (a type import; no read, no write)",
     importOnly: false,
   },
+  // #4521 (M9 part 3): a member's account credit. Its rows are posted by `-credit-rows.ts` below.
+  "src/lib/member-money-back-post-credit.ts": {
+    reason: "the trial run's members: their lots, what the journal holds of their credit, and the balance census under their keys (read-only; no write)",
+    importOnly: false,
+  },
+  "src/lib/member-money-back-post-credit-report.ts": {
+    reason: "the trial run's pure account credit report: reasons, totals and wording (a type import; no read, no write)",
+    importOnly: false,
+  },
   "src/lib/stripe-provider-posting-settings.ts": {
     reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
     importOnly: false,
@@ -265,6 +274,7 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-back-post-history.ts": "#4521 (M9): a whole booking's charge history, for the trial run",
   // #4521 (M9 part 2a): history through the live doors, in a transaction that always throws its rollback.
   "src/lib/member-money-back-post-booking.ts": "R06 to R08 of an old booking, in the trial run that never saves",
+  "src/lib/member-money-back-post-credit-rows.ts": "R09 to R11 and R22 of a member's old account credit, in the trial run that never saves",
   "src/lib/member-money-back-post-group.ts": "R15 of a paid group, in the trial run that never saves",
   "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
   // #4521 (M9 part 4a): a family's season of old subscription bills through the live doors, always rolled back.

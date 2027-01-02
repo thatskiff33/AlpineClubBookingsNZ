@@ -3913,7 +3913,7 @@ flowchart TD
 | `xero-membership-refresh` | Daily when enabled | Sync membership invoice state |
 | `xero-link-backfill` | Daily | Backfill canonical Xero object links into the ledger |
 | `xero-link-cleanup` | Daily | Clean stale canonical Xero object links |
-| `xero-bank-refund-void-follow-up` | Daily | Right after the link cleanup: undo each voided bank-transfer refund note and put it back on the refund list (#4162; report-only until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`) |
+| `xero-bank-refund-void-follow-up` | Daily | Right after the link cleanup: undo each voided bank-transfer refund note and put it back on the refund list (#4162; the payment's own notes report-only until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, a refund request's never, #4391) |
 | `xero-reconciliation-report` | Daily | Send the Xero reconciliation report |
 | `xero-credit-sync-check` | Daily | Reconcile BookingApp's stamped applied credit against Xero's live invoice allocations and warn admins on drift with the exact amount (#2501); read-only, self-throttled |
 | `xero-cash-credit-refresh` | Daily 02:50 (own Sentry monitor, after the credit-sync check) | Refresh the snapshot of unallocated Xero overpayments and prepayments the finance queue shows (#5204); reads Xero, writes only that snapshot, and a failed read changes nothing |

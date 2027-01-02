@@ -59,6 +59,11 @@ const mocks = vi.hoisted(() => ({
 // #3582: an edit's and a review closure's ledger lines are posted by one sync,
 // proved in its own suites and against Postgres; this suite tests what it
 // always tested.
+// A removal counts beds only for a booking an officer let in over capacity (ALP-1442).
+vi.mock("@/lib/capacity", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/capacity")),
+  checkCapacityForGuestRanges: vi.fn(async () => ({ available: false, minAvailable: 0, nightDetails: [] })),
+}));
 vi.mock("@/lib/booking-ledger-modification-sync", () => ({
   postModificationLedgerLines: vi.fn().mockResolvedValue(undefined),
   postReviewClosureLedgerLines: vi.fn().mockResolvedValue(undefined),

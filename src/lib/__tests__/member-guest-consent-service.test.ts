@@ -499,7 +499,7 @@ describe("respondToMemberGuestConsent — authorization", () => {
       delegateResolver: acceptDelegate,
     });
 
-    expect(result).toEqual({ outcome: "APPROVED" });
+    expect(result).toEqual({ outcome: "APPROVED", freeHold: { outcome: "not-free" } });
     expect(world().guests.get(GUEST)).toMatchObject({
       consentStatus: "CONFIRMED",
       consentRespondedAt: NOW,
@@ -531,7 +531,7 @@ describe("respondToMemberGuestConsent — authorization", () => {
       delegateResolver: acceptDelegate,
     });
 
-    expect(result).toEqual({ outcome: "APPROVED" });
+    expect(result).toEqual({ outcome: "APPROVED", freeHold: { outcome: "not-free" } });
     expect(world().guests.get(GUEST)?.consentRespondedByMemberId).toBe(DELEGATE);
     expect(world().guests.get(GUEST)?.consentRespondedByMemberId).not.toBe(TARGET);
   });

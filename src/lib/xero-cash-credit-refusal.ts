@@ -6,6 +6,7 @@
  * worker.
  */
 import { getXeroErrorBodyMessage, getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 
 /** The exact words finance sees when a locked or closed period stops a return (owner text, #5204). */
 export const CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE =
@@ -62,6 +63,15 @@ export function isLockedPeriodRefusal(error: unknown): boolean {
   return /lock date|lock period|locked period|period lock|period is (locked|closed)|closed period|period (has been )?closed|financial year (is |has been )?closed/i.test(
     xeroRefusalReason(error),
   );
+}
+
+/**
+ * Whether a thrown Xero error proves a lock-date refusal that created
+ * nothing. Shape first (a 400 validation refusal with no unanswered earlier
+ * try), then Xero's lock wording; the wording alone never counts.
+ */
+export function isDefiniteXeroPeriodLockRefusal(error: unknown): boolean {
+  return responseProvesXeroRefusedCreate(error) && isXeroValidationRefusal(error) && isLockedPeriodRefusal(error);
 }
 
 /** The first validation message Xero gave, else its body message, else the error's own text. */

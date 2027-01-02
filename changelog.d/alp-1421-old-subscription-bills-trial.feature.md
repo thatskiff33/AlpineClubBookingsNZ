@@ -14,5 +14,6 @@
   record of, an invoice for a different amount, or a payment with no date is
   listed too, never guessed. A season on a Xero invoice no bill in the app names,
   or marked paid by hand with no bill, is counted and left for a later release. `--season <year>`
-  and `--member <id>` try part of it. The command ends with status 2 when any
+  tries one season's bills, and `--member <id>` now tries a member's bills and
+  joining fee as well as their account credit. The command ends with status 2 when any
   of these is left out. No money moves and nothing changes in Xero.

@@ -29,11 +29,11 @@ const {
   findXeroBankTransfersByReference,
   findXeroBankTransactionsByReference,
   findXeroSpendReceiveByReference,
-  isDefiniteXeroPeriodLockRefusal,
   readXeroBankTransactionById,
   XeroBankTransactionReadError,
   XeroPeriodLockedRefusal,
 } = await import("@/lib/xero-bank-transactions");
+const { isDefiniteXeroPeriodLockRefusal } = await import("@/lib/xero-cash-credit-refusal");
 type SpendReceiveInput = import("@/lib/xero-bank-transactions").XeroSpendReceiveInput;
 type TransferInput = import("@/lib/xero-bank-transactions").XeroBankTransferInput;
 

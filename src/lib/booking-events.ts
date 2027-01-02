@@ -91,7 +91,7 @@ export interface BumpEventSnapshot {
    * could not be accommodated (the "only book if my guests can come" flag).
    */
   flagged: boolean;
-  /** ALP-1431: a free booking of the member's own, with no guest it was waiting on. */
+  /** ALP-1431, ALP-1442: a free booking of the member's own, with no guest it was waiting on. */
   freeHold?: boolean;
 }
 

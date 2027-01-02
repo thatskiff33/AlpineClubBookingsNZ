@@ -13,6 +13,7 @@ import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
 import { OWED_BOOKING_NOTICE_SELECT, owedNoticeOwnerName } from "@/lib/booking-notice-unsent-alert";
+import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
 import { reviewWaitingCauseOf, type ReviewWaitingCause } from "@/lib/email-message-review-waiting";
 import { sendAdminBookingReviewWaitingAlert } from "@/lib/email/booking-review-waiting";
 import logger from "@/lib/logger";
@@ -58,8 +59,8 @@ type WaitingBooking = Prisma.BookingGetPayload<{ select: typeof SELECT }>;
 
 const readBooking = (id: string) => prisma.booking.findUnique({ where: { id }, select: SELECT });
 
-/** Where a booking this email is about waits: a draft, a hold, or parked for review. */
-const NOT_YET_CONFIRMED: readonly BookingStatus[] = [BookingStatus.DRAFT, BookingStatus.PENDING, BookingStatus.AWAITING_REVIEW];
+/** Where a booking this email is about waits: a draft, a hold, one unpaid, or parked for review. */
+const NOT_YET_CONFIRMED: readonly BookingStatus[] = [...UNPAID_REVIEWABLE_STATUSES, BookingStatus.AWAITING_REVIEW];
 
 /** Null while the booking still waits; otherwise why nobody needs the email. */
 function noLongerWaits(booking: WaitingBooking): string | null {

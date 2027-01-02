@@ -267,6 +267,13 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
     expect(mocks.queueXeroBookingEditSettlement).toHaveBeenCalledWith(expect.objectContaining({ primaryInvoiceBillsIncrease: true }));
   });
 
+  // ALP-1442: the owner has the email about the cancellation, and there is no changed booking to describe.
+  it("MUTATION: sends no \"booking changed\" email, nor asks for a payment, when the removal cancelled the booking", async () => {
+    mocks.removeBookingGuestInTransaction.mockResolvedValue({ ...makeResult(), pendingRefundAmountCents: 0, freeHold: { outcome: "cancelled", owed: [] } });
+    expect((await DELETE(makeRequest(), { params })).status).toBe(200);
+    expect(mocks.sendBookingModifiedEmail).not.toHaveBeenCalled();
+  });
+
   it("does not refund or enqueue recovery when there is nothing to refund", async () => {
     mocks.removeBookingGuestInTransaction.mockResolvedValue(
       makeResult({

@@ -48,7 +48,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder", "label", "chargedAmountCents"],
   membershipSubscriptionChargeCoverage: ["chargeId", "subscriptionId", "releasedAt", "subscriptionStatusAtClose"],
   memberSubscription: ["id", "memberId", "seasonYear", "status", "xeroInvoiceId", "manuallyMarkedPaidAt", "manuallyMarkedPaidByMemberId"],
-  memberSubscriptionAgeUpAdjustment: ["id", "chargeId", "seasonChargeId", "kind", "status", "creditInvoiceId", "creditInvoiceAmountCents", "xeroInvoiceStatus"],
+  memberSubscriptionAgeUpAdjustment: ["id", "chargeId", "seasonChargeId", "kind", "status", "creditInvoiceId", "creditInvoiceAmountCents", "xeroInvoiceStatus", "memberCreditId"],
   // ALP-1394: a joining fee's row, and the member and Xero operation its invoice is traced through (`joining-fee-memory-db.ts`).
   memberJoiningFeeCharge: ["id", "memberId", "chargedCents", "source", "chargedAt", "createdByMemberId", "xeroInvoiceId", "invoiceReadAt"],
   member: ["id", "xeroContactId", "cancelledAt"],
@@ -59,7 +59,13 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4521 (M9): the events, edits and credit rows an old booking's history is dated and judged by.
   bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
   bookingModification: ["id", "bookingId", "createdAt"],
-  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
+  memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId", "createdAt", "openingCreditBatchId",
+    "approvalRequestId", "requestedById", "approvedById", "outsideSpendConvergedAt", "xeroCreditNoteId", "xeroCashCreditId"],
+  // #4521 (M9 part 3): what says who approved a credit row, and what a cancelled deduction gave back. An age-group credit is named on its adjustment, above.
+  openingCreditBatch: ["id", "reversedAt"],
+  adminCreditAdjustmentRequest: ["id", "memberId", "status", "amountCents", "description", "requestedById", "reviewedById", "grantAccount", "ownMoneyReceiptAccount", "xeroCashCreditId"],
+  adminCreditDeductionCorrection: ["id", "requestId", "memberId", "status", "cancelledById"],
+  adminCreditDeductionCorrectionLine: ["id", "correctionId", "memberCreditId", "xeroCreditNoteId", "amountCents"],
   xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata", "createdAt"],
   // #5724: the export manifests, what each covers, and the release that ends its cover.
   memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
@@ -102,6 +108,12 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
     release: { model: "memberMoneyRefundReservationRelease", many: false, local: "id", foreign: "reservationId" } },
   memberMoneyRefundReservationRelease: { reservation: one("memberMoneyRefundReservation", "reservationId"), application: one("memberMoneyApplication", "applicationId") },
+  memberCredit: { openingCreditBatch: one("openingCreditBatch", "openingCreditBatchId"), approvalRequest: one("adminCreditAdjustmentRequest", "approvalRequestId"),
+    ageUpAdjustment: { model: "memberSubscriptionAgeUpAdjustment", many: false, local: "id", foreign: "memberCreditId" },
+    deductionCorrectionLine: { model: "adminCreditDeductionCorrectionLine", many: false, local: "id", foreign: "memberCreditId" } },
+  adminCreditAdjustmentRequest: { approvedCredit: { model: "memberCredit", many: false, local: "id", foreign: "approvalRequestId" } },
+  adminCreditDeductionCorrection: { request: one("adminCreditAdjustmentRequest", "requestId"), lines: many("adminCreditDeductionCorrectionLine", "correctionId") },
+  adminCreditDeductionCorrectionLine: { correction: one("adminCreditDeductionCorrection", "correctionId") },
   cardRefundDashboardAnswer: { operation: one("paymentRecoveryOperation", "paymentRecoveryOperationId") },
   memberMoneyExportManifest: { coverage: many("memberMoneyExportCoverage", "manifestId"),
     release: { model: "memberMoneyExportCoverageRelease", many: false, local: "id", foreign: "manifestId" } },
@@ -180,6 +192,21 @@ export class MemberMoneyMemoryDb {
     for (const [model, rows] of Object.entries(held)) this.tables[model]!.splice(0, Infinity, ...rows);
   }
 
+  /** A client whose transactions are always undone, as the member-money trial's are; `opened` counts them (#4521). */
+  rollingBack(): { client: Omit<Prisma.TransactionClient, "$transaction"> & { $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown> }; opened: () => number } {
+    let opened = 0;
+    const $transaction = async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      opened += 1;
+      const held = Object.fromEntries(Object.entries(this.tables).map(([model, rows]) => [model, [...rows]]));
+      try {
+        return await work(this.tx);
+      } finally {
+        for (const [model, rows] of Object.entries(held)) this.tables[model]!.splice(0, Infinity, ...rows);
+      }
+    };
+    return { client: { ...this.tx, $transaction }, opened: () => opened };
+  }
+
   /** Insert fixture rows, every unnamed column null. */
   seed(model: string, ...rows: Row[]): Row[] {
     const full = rows.map((row) => ({ ...Object.fromEntries(COLUMNS[model]!.map((c) => [c, null])), ...DEFAULTS[model], ...row }));
@@ -247,8 +274,8 @@ export class MemberMoneyMemoryDb {
 
   private find(model: string, args: { where?: WhereInput; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string }; distinct?: string[] }): Row[] {
     let rows = this.sorted(model, this.rows(model, args.where), args.orderBy);
-    if (args.cursor) rows = rows.slice(rows.findIndex((r) => r.id === args.cursor!.id));
     if (args.distinct) rows = rows.filter((row, index) => rows.findIndex((other) => args.distinct!.every((key) => other[key] === row[key])) === index);
+    if (args.cursor) rows = rows.slice(rows.findIndex((r) => r.id === args.cursor!.id));
     rows = rows.slice(args.skip ?? 0);
     return args.take === undefined ? rows : rows.slice(0, args.take);
   }
@@ -293,6 +320,15 @@ export class MemberMoneyMemoryDb {
           _min: each(args._min, (present, key) => this.sorted(model, present, { [key]: "asc" })[0]?.[key]),
           _sum: each(args._sum, (present, key) => (present.length === 0 ? null : present.reduce((sum, r) => sum + Number(r[key]), 0))),
         };
+      },
+      groupBy: async (args: { by: string[]; where?: WhereInput; _sum: Record<string, true> }) => {
+        const groups = new Map<string, Row[]>();
+        for (const row of this.rows(model, args.where)) {
+          const key = JSON.stringify(args.by.map((column) => row[column]));
+          groups.set(key, [...(groups.get(key) ?? []), row]);
+        }
+        return [...groups.values()].map((rows) => ({ ...Object.fromEntries(args.by.map((column) => [column, rows[0]![column]])),
+          _sum: Object.fromEntries(Object.keys(args._sum).map((key) => [key, rows.reduce((sum, row) => sum + Number(row[key]), 0)])) }));
       },
       createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => ({ count: this.insert(model, args.data, args.skipDuplicates === true) }),
     };

@@ -20,7 +20,8 @@ const legacy = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 // One group's own decisions are `member-money-back-post-group.test.ts`'s; here it is what the run does with them.
-vi.mock("@/lib/member-money-back-post-group", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money-back-post-group")), postGroupHistory: legacy.postGroup }));
+vi.mock("@/lib/member-money-back-post-group", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money-back-post-group")), postGroupHistory: legacy.postGroup,
+  lockGroupForHistory: async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return []; } }));
 vi.mock("@/lib/booking-ledger-back-post", () => ({ backPostBooking: legacy.backPostBooking, lockBookingForBackPost: legacy.lockBookingForBackPost, lockBookingsForBackPost: vi.fn() }));
 vi.mock("@/lib/booking-ledger-projection-census-store", () => ({ evaluateWithJournal: legacy.evaluateWithJournal, readBookingLedgerCensusRow: async (tx: Prisma.TransactionClient, id: string) => ({ handBacks: (await readBookingHandBackJournal(tx, [id])).get(id) }) }));
 vi.mock("@/lib/bank-refund-void-scan", () => ({ classifyVoidedBankRefundNote: legacy.classifyVoidedBankRefundNote, isCardMoneyVoidReason: (reason: string) => reason === "card-refund" }));
@@ -182,6 +183,7 @@ describe("one booking's whole history", () => {
   it("a booking account credit paid whole has a paid event about the credit, so a card payment beside it keeps its own day", async () => {
     const t = oldBooking(20_000);
     t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -20_000, appliedToBookingId: ID });
+    t.db.seed("memberMoneyEvent", { id: "credit-event", eventKey: keys.credit("credit"), effectiveAt: APRIL }); // posted with its member's credit
     t.paid("late-card", 5_000, MARCH);
     t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 0, occurredAt: APRIL });
     await t.run();
@@ -192,6 +194,7 @@ describe("one booking's whole history", () => {
   it("a price cut below the credit spent leaves the paid event the payment's: $150.00 credit and $50.00 in cash on $200.00, since cut to $120.00", async () => {
     const t = oldBooking(12_000);
     t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -15_000, appliedToBookingId: ID });
+    t.db.seed("memberMoneyEvent", { id: "credit-event", eventKey: keys.credit("credit"), effectiveAt: APRIL });
     t.paid("cash", 5_000, MARCH, { kind: "CASH_RECORDED", intent: null });
     t.db.seed("bookingEvent", { id: "paid", bookingId: ID, type: "MEMBER_PAID", amountCents: 5_000, occurredAt: APRIL });
     await t.run();
@@ -282,17 +285,11 @@ describe("one booking's whole history", () => {
     expect(t.days()).toMatchObject({ [keys.capture("pi_card")]: "2026-03-10", [keys.capture("pi_later")]: "2026-05-20" });
   });
 
-  it("with account credit still to post, the cash waits uncollected so the credit can go first", async () => {
+  it("MUTATION: with account credit the journal does not hold, a booking on its own is never ready: the run posts it with the member's credit", async () => {
     const t = oldBooking(20_000);
     t.db.seed("memberCredit", { id: "credit", memberId: "member", type: "BOOKING_APPLIED", amountCents: -5_000, appliedToBookingId: ID });
     t.paid("card", 15_000, MARCH);
-    expect(await t.run()).toMatchObject({ kind: "READY", notes: [{ kind: "CREDIT_TO_COME", cents: 5_000 }], money: { leftOwingCents: 0 } });
-    expect(t.applied(keys.collect(keys.capture("pi_card")))).toBe(0);
-    // With no credit the same payment is collected at once.
-    const plain = oldBooking(15_000);
-    plain.paid("card", 15_000, MARCH);
-    await plain.run();
-    expect(plain.applied(keys.collect(keys.capture("pi_card")))).toBe(15_000);
+    expect(await t.run()).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_WOULD_NOT_PASS", detail: expect.stringContaining("account credit the journal does not hold: $50.00 spent and $0.00 given back") });
   });
 
   it("a receipt the M4b catch-up posted unapplied is collected; one its writer chose to hold is not", async () => {
@@ -539,6 +536,7 @@ describe("what leaves a booking out", () => {
   it.each([
     ["undo", { kind: "undo", amountCents: 6_000 }, 6_000],
     ["unmatched", { kind: "unmatched", remainingCents: 4_000 }, 4_000],
+    ["asked", { kind: "asked", followUpTaskId: "task", amountCents: 5_000 }, 5_000],
     ["deferred", { kind: "deferred" }, null],
     ["awaiting-heal", { kind: "awaiting-heal" }, null],
   ])("a voided bank refund note left %s is the officer's question", async (_kind, classification, cents) => {
@@ -882,6 +880,8 @@ describe("how much of a card refund row's debt its own records account for", () 
 });
 
 describe("the run", () => {
+  /** Nobody here has account credit: a member's is `member-money-back-post-credit.test.ts`'s. */
+  const noCredit = { findMany: async () => [], findFirst: async () => null };
   type Booking = { id: string; organiserSettled?: boolean; parentBookingId?: string; payment?: { status: string } | null };
   /** A client whose transactions say whether any was allowed to finish, which would have saved it. `locked` is what a transaction reads of a booking instead. */
   function client(bookings: Booking[], { failing, locked = {} }: { failing?: (nth: number) => unknown; locked?: Record<string, Partial<Booking>> } = {}) {
@@ -895,17 +895,18 @@ describe("the run", () => {
         findMany: async ({ where, take }: { where: { id?: { gt?: string; in?: string[] } }; take?: number }) =>
           rows.filter((row) => !where.id || (where.id.in ? where.id.in.includes(row.id) : row.id > where.id.gt!)).slice(0, take),
       },
-      groupBookingSettlement: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, source: "STRIPE", status: "SUCCEEDED", groupBooking: { organiserBookingId: `${id}-organiser` } })) },
+      memberCredit: noCredit,
+      groupBookingSettlement: { findFirst: async () => null, findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, amountCents: 9_000, source: "STRIPE", status: "SUCCEEDED", groupBooking: { organiserBookingId: `${id}-organiser` } })) },
       $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
         const failure = failing?.(++opened);
         if (failure) throw failure;
-        saved.push(await work({ booking: { findUnique: findUnique(locked) } }));
+        saved.push(await work({ booking: { findUnique: findUnique(locked) }, memberCredit: noCredit }));
       },
     } as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"] };
   }
   const lost = () => legacy.lockBookingForBackPost.mockImplementation(async (_tx: unknown, _id: string, onGlobalLock?: () => void) => { onGlobalLock?.(); return false; });
   const PAID = { status: "SUCCEEDED" };
-  const subjects = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => ("bookingId" in outcome ? outcome.bookingId : outcome.settlementId));
+  const subjects = (outcomes: TrialOutcome[]) => outcomes.map((outcome) => ("bookingId" in outcome ? outcome.bookingId : "settlementId" in outcome ? outcome.settlementId : outcome.memberId));
   /** The joiners each group's outcome speaks for. */
   const spokenFor: Record<string, string[]> = {};
   beforeEach(() => {
@@ -979,6 +980,20 @@ describe("the run", () => {
     const joiner = { organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID };
     const { outcomes } = await runMemberMoneyTrial({ client: client([{ id: "a", ...joiner }, { id: "new", ...joiner }]).client, pauseMs: 0 });
     expect(outcomes).toMatchObject([{ kind: "GROUP_READY", settlementId: "g1" }, { kind: "LEFT_OUT", bookingId: "new", reason: "PAID_DURING_THE_RUN", figures: null }]);
+  });
+
+  it("MUTATION: one with account credit on their place, paid for after the run has tried the group, is listed too, with their member", async () => {
+    lost();
+    spokenFor.g1 = ["a"];
+    legacy.groupIds.mockResolvedValue(["g1"]);
+    const joiner = { organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID };
+    const { client: db } = client([{ id: "a", ...joiner }, { id: "new", ...joiner }]);
+    const since = () => legacy.postGroup.mock.calls.length > 0;
+    const credit = { memberId: "m", type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: "new", sourceBookingId: null, restoredFromBookingId: null };
+    Object.assign(db, { memberCredit: { findMany: async ({ where }: { where: unknown }) => (since() && JSON.stringify(where).includes('"new"') ? [credit] : []), findFirst: async () => null },
+      groupBookingSettlement: { ...db.groupBookingSettlement, findFirst: async () => (since() ? { id: "g1" } : null) } });
+    const { outcomes } = await runMemberMoneyTrial({ client: db, pauseMs: 0 });
+    expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "GROUP_READY", settlementId: "g1" }, { kind: "CREDIT_NOT_TRIED", memberId: "m", reason: "CREDIT_DURING_THE_RUN" }, { kind: "LEFT_OUT", bookingId: "new", reason: "PAID_DURING_THE_RUN" }]);
   });
 
   it("a group whose transaction fails is left out with its payment, and its joiners' dollars are counted as not read", async () => {

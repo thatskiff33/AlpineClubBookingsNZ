@@ -14,10 +14,12 @@ const callXeroApi = vi.fn<(call: () => unknown, options?: unknown) => unknown>((
 
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   XeroDailyLimitError: ((await importOriginal()) as typeof import("@/lib/xero-api-client")).XeroDailyLimitError,
-  getAuthenticatedXeroClient: vi.fn(async () => ({ xero: { accountingApi: { getCreditNotes, getInvoice } }, tenantId: "tenant" })),
+  getAuthenticatedXeroClient: vi.fn(async () => ({ xero: { accountingApi: { getCreditNotes, getInvoice, getCreditNote: (...args: unknown[]) => getCreditNote(...args) } }, tenantId: "tenant" })),
   callXeroApi: (call: () => unknown, options?: unknown) => callXeroApi(call, options),
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { manualRefundTask: { findUnique } } }));
+const raisingRow = vi.fn();
+const getCreditNote = vi.fn();
+vi.mock("@/lib/prisma", () => ({ prisma: { manualRefundTask: { findUnique }, xeroSyncOperation: { findFirst: raisingRow } } }));
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 const reconcileXeroCreditNote = vi.fn();
 const notifyXeroSyncError = vi.fn();
@@ -248,8 +250,7 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
         kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "bank-refund-void:pay-1:cn-1", amountCents: 3_000, payment: { xeroInvoiceId: "inv-1" },
         booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
         reviewContext: copy.bankRefundVoidFollowUpReviewContext({
-          voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l", retiredNotFoundInXero: false,
-        }),
+          voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l", retiredNotFoundInXero: false, refundRequestId: null }),
       });
       await expect(prepareBankRefundVoidAnswer({ taskId: "f", answer: { answer: "recorded-in-xero", creditNoteNumber: "CN-0123" }, format: CLUB_FORMAT_TEST })).rejects.toMatchObject(REFUSED);
     });
@@ -276,8 +277,7 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
       booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
       reviewContext: copy.bankRefundVoidFollowUpReviewContext({
         voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
-        retiredNotFoundInXero: false,
-      }),
+        retiredNotFoundInXero: false, refundRequestId: null }),
     });
     findUnique.mockResolvedValue(followUp("inv-1"));
     await expect(
@@ -297,6 +297,48 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     await expect(
       prepareBankRefundVoidAnswer({ taskId: "f", answer: { answer: "recorded-in-xero", creditNoteNumber: "CN-0123" }, format: CLUB_FORMAT_TEST }),
     ).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("#4391: a refund request's fresh note is dated as the voided one was", () => {
+  const task = {
+    kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "bank-refund-void:pay-1:cn-1", amountCents: 35_000, paymentId: "pay-1",
+    payment: { xeroInvoiceId: "inv-1" }, booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
+    reviewContext: copy.bankRefundVoidFollowUpReviewContext({
+      voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l", retiredNotFoundInXero: false, refundRequestId: "rr-1",
+    }),
+  };
+  const fresh = () => prepareBankRefundVoidAnswer({ taskId: "f", answer: { answer: "fresh-note" }, format: CLUB_FORMAT_TEST });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    findUnique.mockResolvedValue(task);
+  });
+
+  const sentOn = (date: string) => raisingRow.mockResolvedValue({ id: "op", requestPayload: { creditNotes: [{ date }], refundRequestId: "rr-1" }, responsePayload: null });
+  const inXero = (note: Record<string, unknown>) => getCreditNote.mockResolvedValue({ body: { creditNotes: [note] } });
+
+  it("MUTATION: takes the date Xero holds, which may have been changed there since the app sent it", async () => {
+    sentOn("2026-03-31");
+    inXero({ status: "VOIDED", date: "2026-04-01T00:00:00" });
+    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-04-01" });
+    expect(getCreditNote).toHaveBeenCalledWith("tenant", "cn-1");
+  });
+
+  it("MUTATION: takes the date the app sent where Xero holds no such note, and refuses a hand-made one in words that can be acted on", async () => {
+    getCreditNote.mockRejectedValue(JSON.stringify({ response: { statusCode: 404 }, body: {} }));
+    sentOn("2026-03-14");
+    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-03-14" });
+    raisingRow.mockResolvedValue(null);
+    await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Make the credit note in Xero yourself") });
+  });
+
+  it("MUTATION: never dates it today: refused when neither says, and when Xero cannot be read, whatever the app sent", async () => {
+    raisingRow.mockResolvedValue(null);
+    inXero({ status: "VOIDED" });
+    await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("no date") });
+    sentOn("2026-03-14");
+    getCreditNote.mockRejectedValue(new Error("offline"));
+    await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("could not reach Xero") });
   });
 });
 
@@ -459,7 +501,7 @@ describe("the follow-up's copy (#4162)", () => {
   it("round-trips the context it stores, and refuses a partial one", () => {
     const context = {
       voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: null, voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
-      retiredNotFoundInXero: true,
+      retiredNotFoundInXero: true, refundRequestId: null,
     };
     expect(copy.readBankRefundVoidFollowUpContext(copy.bankRefundVoidFollowUpReviewContext(context))).toEqual(context);
     // A follow-up stored before #5233 has no flag: its note was voided in Xero.
@@ -467,6 +509,32 @@ describe("the follow-up's copy (#4162)", () => {
     expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: older })).toMatchObject({ retiredNotFoundInXero: false });
     expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: { voidedCreditNoteId: "cn-1" } })).toBeNull();
     expect(copy.readBankRefundVoidFollowUpContext(null)).toBeNull();
+  });
+
+  it("MUTATION (#4391, rollback): a refund request's context is read here, and holds nothing under the key an older app version reads", () => {
+    const context = {
+      voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
+      retiredNotFoundInXero: false, refundRequestId: "rr-1",
+    };
+    const stored = copy.bankRefundVoidFollowUpReviewContext(context);
+    expect(copy.readBankRefundVoidFollowUpContext(stored)).toEqual(context);
+    // v0.15's reader takes `bankRefundVoidFollowUp` alone: null, so its completion is refused and no payment-wide note is raised.
+    expect(stored).not.toHaveProperty("bankRefundVoidFollowUp");
+    expect(Object.keys(stored)).toEqual(["refundRequestVoidFollowUp"]);
+    // One naming no request is not taken for a payment's own.
+    expect(copy.readBankRefundVoidFollowUpContext({ refundRequestVoidFollowUp: { ...context, refundRequestId: null } })).toBeNull();
+    expect(copy.readBankRefundVoidFollowUpContext(copy.withFollowUpNoteNotRetired(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true })))).toEqual(context);
+  });
+
+  it("MUTATION (#4391): a request's fresh note is said to keep the voided note's day, the payment's own to take today", () => {
+    expect(copy.bankRefundVoidAnswerCopy(false)["fresh-note"].help).toMatch(/dated today\.$/);
+    expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).toContain("dated the same day as the note it replaces");
+    // Earlier releases told officers to make the replacement by hand, and the app does not know of it.
+    expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).toContain("if someone already made a replacement, choose the next answer instead");
+    expect(copy.bankRefundVoidAnswerCopy(false)["fresh-note"].help).not.toContain("Look in Xero first");
+    expect(copy.bankRefundVoidAnswerCopy(true)["fresh-note"].help).not.toContain("today");
+    expect(copy.bankRefundVoidCompletionMessage("fresh-note", null, true)).toContain("dated the same day as the note it replaces");
+    expect(copy.bankRefundVoidCompletionMessage("fresh-note")).toContain("dated today");
   });
 
   it("asks the owner's one question", () => {
@@ -497,7 +565,7 @@ describe("the follow-up's copy (#4162)", () => {
         .then(() => null, (thrown: { message: string; status: number }) => thrown);
       return error && { message: error.message, status: error.status };
     };
-    const raisedRetired = task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true }));
+    const raisedRetired = task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true, refundRequestId: null }));
     expect(await refusal({ task: raisedRetired, links: [retiredLink] })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
     // #5678: voided in Xero since, or no longer on record: the answer is still asked for, in a voided note's wording.
     const voidedSince = { ...retiredLink, metadata: { ...retiredLink.metadata, status: "VOIDED" } };
@@ -524,8 +592,7 @@ describe("the refund list's payload marks a bank refund to re-confirm (#4162)", 
       occurrenceKey: "bank-refund-void:pay-1:cn-1",
       reviewContext: copy.bankRefundVoidFollowUpReviewContext({
         voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
-        retiredNotFoundInXero: true,
-      }),
+        retiredNotFoundInXero: true, refundRequestId: null }),
       reason: "r", createdAt: new Date("2026-07-01T00:00:00.000Z"),
       booking: {
         checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"), member: { firstName: "Sam", lastName: "Lee" },

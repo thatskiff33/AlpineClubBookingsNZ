@@ -771,6 +771,8 @@ export function composeMemberGuestConsentOutcome(params: {
 /** What the delegate said, and whether the answer could actually be carried out. */
 export type MemberGuestDelegateAnswer =
   | { kind: "APPROVED" }
+  /** They said yes, which left the booking free in a full lodge, so it was cancelled (ALP-1442). */
+  | { kind: "APPROVED_BOOKING_CANCELLED" }
   | { kind: "DECLINED_REMOVED" }
   /** They said no, but the booking could not be changed; the club has to act. */
   | { kind: "DECLINED_STILL_ON_BOOKING" };
@@ -817,6 +819,12 @@ export function composeMemberGuestConsentAnswered(params: {
         heading,
         sentence: `${responderName} said yes for ${targetName}, so ${targetFirstName} is now on the booking at ${stay}.`,
         note: `If that is not what you expected, ask the person who made the booking, or the club, to change it.`,
+      };
+    case "APPROVED_BOOKING_CANCELLED":
+      return {
+        heading,
+        sentence: `${responderName} said yes for ${targetName} on the booking at ${stay}, but the lodge is full, so the booking could not be confirmed and has been cancelled.`,
+        note: `${targetFirstName} does not have a place at the lodge. You do not need to do anything.`,
       };
     case "DECLINED_REMOVED":
       return {

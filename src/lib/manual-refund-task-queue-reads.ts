@@ -4,7 +4,7 @@ import "server-only";
 
 import { ManualRefundTaskKind, Prisma } from "@prisma/client";
 
-import { BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY } from "@/lib/bank-refund-void-follow-up-copy";
+import { readBankRefundVoidFollowUpContext, withFollowUpNoteNotRetired } from "@/lib/bank-refund-void-follow-up-copy";
 import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-retired";
 import logger from "@/lib/logger";
 import {
@@ -14,7 +14,6 @@ import {
 import type { DismissedManualRefundTaskRow } from "@/lib/manual-refund-task-queue-payload";
 import { readPaymentHandBackTasks, type HandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
-import { asRecord } from "@/lib/xero-json";
 
 /**
  * The finance settlement queue's SECONDARY reads, and the rule that neither of
@@ -115,13 +114,10 @@ export async function withRetirementsStillStanding<T extends Parameters<typeof f
   const retired = await readOrDegrade(followUpNotesStillRetired(db, tasks).then((ids) => [...ids]), "retired credit notes on the open tasks");
   if (retired.unavailable) return tasks;
   const standing = new Set(retired.rows);
-  return tasks.map((task) => {
-    const context = asRecord(task.reviewContext);
-    const followUp = asRecord(context?.[BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]);
-    return followUp?.retiredNotFoundInXero === true && !standing.has(task.id)
-      ? { ...task, reviewContext: { ...context, [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...followUp, retiredNotFoundInXero: false } } }
-      : task;
-  });
+  return tasks.map((task) =>
+    readBankRefundVoidFollowUpContext(task.reviewContext)?.retiredNotFoundInXero && !standing.has(task.id)
+      ? { ...task, reviewContext: withFollowUpNoteNotRetired(task.reviewContext) }
+      : task);
 }
 
 /** What the queue shows of its open tasks as things stand now: #5678's note wording, the disputes on their bookings (#4516), and the refunds a task that carries a check lists (ALP-1230). */

@@ -42,6 +42,7 @@ afterEach(() => {
 });
 
 const base = {
+  mayAct: true,
   amountCents: 20_000,
   remainingCents: 20_000,
   foundVoidedAt: "2026-06-30T00:00:00.000Z",
@@ -72,7 +73,7 @@ const TYPED_NOTE = "Checked in Xero, nothing to take back.";
 /** Opens the dialog for the row and presses its action, which posts to `pick` or `answered`. */
 async function submit(mode: "pick" | "answer") {
   const row = mode === "pick" ? pickRow : answerRow;
-  const panel: ReactElement = <BankRefundVoidsToAnswerPanel rows={[row]} writesEnabled />;
+  const panel: ReactElement = <BankRefundVoidsToAnswerPanel rows={[row]} />;
   render(panel);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`${mode === "pick" ? "Pick the refund for" : "Answer"} the voided refund note on booking ${row.bookingReference}`) }));
   const dialog = within(await screen.findByRole("dialog"));
@@ -187,4 +188,20 @@ describe("the sentences an officer reads", () => {
       "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, it no longer needs an answer here.",
     );
   });
+});
+
+it.each([
+  ["linked-twice", /both as the payment's own and as a refund request's/],
+  ["resolved-by-hand", /answer "Yes, I already recorded it in Xero myself" with that note's number, and do not ask for a fresh one/],
+])("MUTATION (#4391): a %s note says what to check before its refund is picked", (reason, expected) => {
+  render(<BankRefundVoidsToAnswerPanel rows={[{ ...pickRow, reason }]} />);
+  expect(screen.getByText(expected)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Pick the refund for/ })).toBeInTheDocument();
+});
+
+it("MUTATION (#4391): a retired note whose refund is already asked about offers its Undo and no second answer", () => {
+  render(<BankRefundVoidsToAnswerPanel rows={[{ ...answerRow, reason: "asked", retiredNotFoundInXero: true }]} />);
+  expect(screen.getByText(/already on Money to settle, so answer the question there/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Undo the retirement/ })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /^(Answer|Pick)/ })).not.toBeInTheDocument();
 });
