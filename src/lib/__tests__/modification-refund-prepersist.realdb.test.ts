@@ -267,12 +267,42 @@ function remove(settlementMethod?: "card" | "credit", consentAuthority?: {
   }), { maxWait: 10_000, timeout: 20_000 });
 }
 
-/** #5290: the treasurer marks the booking's one open refund task paid back by bank transfer, through the real door. */
-async function markPaidBack(review?: { note: string; confirmedAmountCents: number }): Promise<string> {
-  const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
+/** #5290: the treasurer marks the booking's one open refund task (or its one of `kind`) paid back by bank transfer, through the real door. */
+async function markPaidBack(review?: { note: string; confirmedAmountCents: number }, kind?: "EDIT_FINANCIAL_REVIEW"): Promise<string> {
+  const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN", kind } });
   await resolution.resolveManualRefundTask({ taskId: task.id, resolution: "completed", note: review?.note ?? null, actingMemberId: OFFICER,
     confirmedAmountCents: review?.confirmedAmountCents ?? null, direction: "REFUND_TO_MEMBER", handedBackInCash: false, recordedNightPrices: null }, CLUB_FORMAT_TEST);
   return task.id;
+}
+
+/** #5290, #5661: an edit parked for a financial review of $100, naming the payment it was raised against, or none. */
+async function raiseEditReview(paymentId: string | null): Promise<void> {
+  const modification = await prisma.bookingModification.create({ data: {
+    bookingId: BOOKING, memberId: OWNER, modificationType: "DATE_CHANGE", previousData: {}, newData: {}, priceDiffCents: -10_000,
+  } });
+  await prisma.manualRefundTask.create({ data: {
+    bookingId: BOOKING, paymentId, kind: "EDIT_FINANCIAL_REVIEW", status: "OPEN",
+    amountCents: 10_000, raisedAmountCents: 10_000, occurrenceKey: "race-5290-review", reason: "race-5290 review",
+    reviewContext: {
+      version: 1,
+      occurrence: {
+        bookingId: BOOKING, bookingGuestId: LEAVING, cause: "NO_STORED_NIGHT_PRICES",
+        surrenderedNightDates: ["2026-09-02"], addedNightDates: [], storedEvidence: { guestTotalCents: null, nightPrices: [] },
+      },
+      guestMemberId: OWNER, bookingCheckIn: "2026-09-01", bookingCheckOut: "2026-09-03", bookingModificationId: modification.id,
+    },
+  } });
+}
+
+/** #5661: `run` under the lodge's cancellation policy with these percentages; the fixture's 100% is put back after. */
+async function withCancellationPolicy(percentages: { refundPercentage?: number; creditRefundPercentage?: number }, run: () => Promise<void>): Promise<void> {
+  const where = { lodgeId: LODGE };
+  await prisma.cancellationPolicy.updateMany({ where, data: percentages });
+  try {
+    await run();
+  } finally {
+    await prisma.cancellationPolicy.updateMany({ where, data: { refundPercentage: 100, creditRefundPercentage: 100 } });
+  }
 }
 
 /** #5290 review (N4), #5661: the booking cancelled by an officer through the real paid cancel, refunded to card or as account credit. */
@@ -530,13 +560,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     { journaled, percentage: 75, credit: 15_000 },
   ]))("cancel for credit without a Stripe record: $percentage%, journal $journaled", async ({ journaled, percentage, credit }) => {
     await seed("NO_STRIPE_RECORD", { journaled });
-    const policy = { lodgeId: LODGE };
-    await prisma.cancellationPolicy.updateMany({ where: policy, data: { creditRefundPercentage: percentage } });
-    try {
-      await cancel("credit");
-    } finally {
-      await prisma.cancellationPolicy.updateMany({ where: policy, data: { creditRefundPercentage: 100 } });
-    }
+    await withCancellationPolicy({ creditRefundPercentage: percentage }, () => cancel("credit"));
     expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: credit });
     expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { source: true, stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
       .toEqual([{ source: "STRIPE", stripePaymentIntentId: null, amountCents: 20_000, refundedAmountCents: credit }]);
@@ -553,6 +577,17 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
     expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT)))
       .toMatchObject([{ kind: "OVER_COLLECTED", cents: credit }]);
+  });
+
+  // #5661: a row already there is caught up, not written twice; an unpaid top-up captured nothing, so it does not stop the seed.
+  it.each([{ intentlessCapture: true }, { unpaidAsk: true }])("cancel for credit without a Stripe record, already holding $0", async (shape) => {
+    await seed("NO_STRIPE_RECORD", { journaled: true, ...shape });
+    await cancel("credit");
+    expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 20_000 });
+    expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT, status: "REFUNDED" }, select: { stripePaymentIntentId: true, amountCents: true } }))
+      .toEqual([{ stripePaymentIntentId: null, amountCents: 20_000 }]);
+    expect(await prisma.memberCredit.findMany({ where: { memberId: OWNER, sourceBookingId: BOOKING }, select: { amountCents: true } })).toEqual([{ amountCents: 20_000 }]);
+    expect(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } })).toEqual([{ amountCents: 20_000 }]);
   });
 
   // #5290: the treasurer can close that hand-back once the member is paid, whatever ledger rows the payment has.
@@ -573,7 +608,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       else expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
     });
 
-    // Only a hand-back's completion, which posts the row's receipt with R14, may write the row (review of #5290).
+    // Only an allocation given a journal, which posts the row's receipt with it, may write the row (review of #5290).
     it("an allocation with no journal to post its receipt refuses a payment with no ledger rows, writing none", async () => {
       await seed("NO_STRIPE_RECORD");
       // MUTATION: seeding without a journal writes the row here, with no receipt behind it.
@@ -833,23 +868,27 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
 
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {
       await seed("NO_STRIPE_RECORD");
-      const modification = await prisma.bookingModification.create({ data: {
-        bookingId: BOOKING, memberId: OWNER, modificationType: "DATE_CHANGE", previousData: {}, newData: {}, priceDiffCents: -10_000,
-      } });
-      await prisma.manualRefundTask.create({ data: {
-        bookingId: BOOKING, paymentId: PAYMENT, kind: "EDIT_FINANCIAL_REVIEW", status: "OPEN",
-        amountCents: 10_000, raisedAmountCents: 10_000, occurrenceKey: "race-5290-review", reason: "race-5290 review",
-        reviewContext: {
-          version: 1,
-          occurrence: {
-            bookingId: BOOKING, bookingGuestId: LEAVING, cause: "NO_STORED_NIGHT_PRICES",
-            surrenderedNightDates: ["2026-09-02"], addedNightDates: [], storedEvidence: { guestTotalCents: null, nightPrices: [] },
-          },
-          guestMemberId: OWNER, bookingCheckIn: "2026-09-01", bookingCheckOut: "2026-09-03", bookingModificationId: modification.id,
-        },
-      } });
+      await raiseEditReview(PAYMENT);
       // MUTATION: reading only `source === STRIPE` in `editReviewRefundGoesBackOnCard` sends this to the card, which refuses.
       await paidBackOnce(await markPaidBack({ note: "Two nights at the season rate", confirmedAmountCents: 10_000 }));
+    });
+
+    // #5661: a review raised before the booking was paid names no payment, so once the booking is cancelled it settles as
+    // account credit. The cancellation for card kept half and wrote no row (its part to check is still open), so this credit does.
+    it("an edit financial review settled as account credit after a cancellation records the money and credits it once", async () => {
+      await seed("NO_STRIPE_RECORD");
+      await raiseEditReview(null);
+      // The review nets against the policy the cancellation used, so both run under it.
+      await withCancellationPolicy({ refundPercentage: 50 }, async () => {
+        await cancel();
+        expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT } })).toBe(0);
+        await markPaidBack({ note: "Two nights at the season rate", confirmedAmountCents: 10_000 }, "EDIT_FINANCIAL_REVIEW");
+      });
+      // The $100 share less the half of it the cancellation already owes.
+      expect(await prisma.memberCredit.findMany({ where: { memberId: OWNER, sourceBookingId: BOOKING }, select: { amountCents: true } })).toEqual([{ amountCents: 5_000 }]);
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
+        .toEqual([{ stripePaymentIntentId: null, amountCents: 20_000, refundedAmountCents: 5_000 }]);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 5_000 });
     });
   });
 

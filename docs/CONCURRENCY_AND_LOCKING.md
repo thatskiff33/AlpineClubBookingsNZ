@@ -7595,8 +7595,9 @@ allocation): a deadlock, proved and closed by
 `card-refund-mirror-races.realdb.test.ts`. `NO KEY` strength, so a refund
 insert's foreign-key check (`FOR KEY SHARE`) on the same payment is not blocked.
 
-For cancellation as account credit (#5661), `applyLocalRefundAllocation`
-passes the claim's journal context to `seedUnevidencedCardCapture`. Under
+For a cancellation as account credit (#5661), the claim gives
+`applyLocalRefundAllocation` its journal context, which that passes to
+`seedUnevidencedCardCapture`. Under
 the same Payment lock it records missing card money and posts the receipt
 for a journalled booking before allocating the credit. All commit or roll
 back together. No new participant, key or order (`INV-LOCK-001` through

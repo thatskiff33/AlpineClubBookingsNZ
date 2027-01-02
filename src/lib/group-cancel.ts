@@ -181,10 +181,8 @@ async function planGroupCancelChildRefund(
  * #4299 (F2): a group cancel's refund on a child payment that carries
  * `PaymentTransaction` rows, recorded on those rows - the combined share's row
  * first, then the extra invoices' - and the aggregate re-derived from them, so
- * a later reconcile keeps it. Any refund still only on the mirror is folded
- * onto the rows first, as the paid cancel does (#1491). The caller requires
- * ORGANISER_SHARE_RECEIPT_REASON, which syncOrganiserExtraInvoiceCash writes
- * captured, so this allocation never needs to seed a missing card row.
+ * a later reconcile keeps it. Any refund still only on the mirror is folded first, as the paid cancel does (#1491).
+ * #5661: the caller requires the share's row, always written captured, so there is never a missing card row to seed.
  */
 async function recordGroupCancelRefundOnRows(
   tx: Prisma.TransactionClient,

@@ -1,1 +1,5 @@
-- Members can now take account credit when cancelling a booking marked paid by card even if the app has no Stripe record of the payment.
+- **Cancelling for account credit now works on a card booking Stripe has no
+  record of (#5661).** When a booking was marked paid by card but the app held
+  no Stripe payment for it, cancelling it for account credit failed. It now
+  completes: the app records the original payment and gives the credit. The
+  clearing report lists that payment for the treasurer to match by hand.

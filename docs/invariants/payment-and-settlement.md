@@ -5192,15 +5192,16 @@ edit's by-hand refund).
 - **A by-hand refund on a card payment with no card to refund closes by Mark
   paid back, and shows once in each record** (#5290, owner decision of 22 Nov
   2026): an edit's or cancellation's hand-back, and account credit for a
-  cancellation, guest removal, date change or batch edit. `bookingHasCardToRefund` alone
-  decides there is no card.
+  cancellation, guest removal, date change, batch edit or edit review.
+  `bookingHasCardToRefund` alone decides there is no card.
 - **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
   succeeded card payment with no captured rows as one captured intentless row,
   under the Payment lock. An edit hand-back's raise calls it, so a later
   card capture counts beside it; the close takes the refund off non-card rows
-  first. With a journal context the allocator calls it for older tasks,
-  edit or cancellation credit and a cancellation's
-  part to check, whose dismissal records no money; otherwise it refuses.
+  first. An allocation given a journal context (every hand-back close and
+  those credits pass one) calls it for older tasks, those credits and a
+  cancellation's part to check, whose dismissal records no money; otherwise it
+  refuses.
 - **The journal.** Its receipt posts with it, keyed by the row, in Stripe
   clearing for matching, once the charge is journalled. Its first poster
   collects what the charge still owes; R14 is funded from the rest. An
@@ -5211,8 +5212,8 @@ edit's by-hand refund).
   captured since. A dispute-held hand-back recorded a card: none. Older tasks
   read the live rule.
 - **Limits.** The receipt is dated when the row is written. A card captured
-  before a hand-back's raise, or a rowless task's close (older, part to
-  check), drops it from the recount (#5665). Edit review still refuses account credit.
+  before a hand-back's raise, a credit, or a rowless task's close (older, part
+  to check), drops it from the recount (#5665).
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,

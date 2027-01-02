@@ -637,6 +637,8 @@ describe("cancelBooking credit refunds", () => {
       paymentId: "payment_1",
       amountCents: 5000,
       store: expect.anything(),
+      // #5661: exact on purpose. Dropping the journal brings back the refusal on a card payment with no captured row.
+      journal: expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       heldBackByTransaction: new Map(),
     });
     // #4685: the row names the credit tx1 wrote, so its note stamps that credit by id.
@@ -1953,6 +1955,8 @@ describe("cancelBooking credit refunds", () => {
       paymentId: "payment_4",
       amountCents: 5000,
       store: expect.anything(),
+      // #5661: exact on purpose. Dropping the journal brings back the refusal on a card payment with no captured row.
+      journal: expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       heldBackByTransaction: new Map(),
     });
   });
