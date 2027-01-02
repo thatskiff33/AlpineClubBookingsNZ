@@ -20,7 +20,7 @@ import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { MemberMoneyPlanError, MemberMoneyPostingConflictError, MemberMoneyReservationRefused, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
 import { postBookingReceipts, postOrganiserExtraReceiptHistory, readBookingCredit, readBookingJournalPosition, readBookingUnpostedCredit, readChargeCutSinceCollectedCents, runDeferredJournalChecks, stripeKeyOfReservation, type BookingJournalPosition } from "@/lib/member-money/doors";
 import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/member-money-back-post-dates";
-import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
+import { isBookingOver, readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
 import { JoinerRefundNotRecorded, postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { grossCapturedCents } from "@/lib/payment-transaction-status";
@@ -72,10 +72,7 @@ async function postCashHistory(tx: Tx, context: TrialContext, input: { bookingId
   return { receipts, byHandCents, dayNotProvedCents: all.reduce((sum, { toPost, proved, amountCents }) => sum + (toPost && !proved ? amountCents : 0), 0) };
 }
 
-/** Whether the booking has account credit the journal still lacks (part 3's): its cash then stays uncollected, or that credit would later be refused. */
-export const waitsForCredit = async (tx: Tx, bookingId: string): Promise<boolean> => (await readBookingUnpostedCredit(tx, bookingId)).rows > 0;
-
-/** Each held receipt collects what the charge still owes, oldest first. The caller asks `waitsForCredit` first. */
+/** Each held receipt collects what the charge still owes, oldest first: after any account credit, which paid its part before the cash was asked for. */
 export async function collectHeldMoney(tx: Tx, context: TrialContext, paymentId: string, { receipts }: HeldMoney): Promise<void> {
   for (const receipt of receipts) {
     if (receipt.organiserExtra) await postOrganiserExtraReceiptHistory(tx, context.journal, { ...receipt, step: "collect" });
@@ -136,23 +133,24 @@ type Judgement = { kind: "passes"; money: TrialMoney; notes: TrialNote[] } | { k
 const ledgerFigure = (identity: string, heldCents: number, foundCents: number): TrialGap => ({ ...figure(identity, heldCents, foundCents), holder: "ledger" });
 
 /**
- * How much of a census finding is the live journal's own expected state (`docs/MAINTENANCE.md`), asked only of a booking
- * the journal already held. Two are, and no other: cash collected on a charge cut since, as far as the cut goes, and a
- * reservation for a card refund whose row is still open.
+ * How much of a census finding is the journal's own expected state (`docs/MAINTENANCE.md`). Two are, and no other:
+ * money or account credit collected on a charge cut since, as far as the cut goes, and, where the journal already held
+ * the booking (`wasHeld`), a reservation for a card refund whose row is still open.
  */
-async function expectedOfLiveJournal(tx: Tx, bookingId: string, paymentId: string): Promise<(finding: { kind: string; identity: string; cents: number }) => number> {
+async function readExpected(tx: Tx, bookingId: string, paymentId: string, wasHeld: boolean): Promise<(finding: { kind: string; identity: string; cents: number }) => number> {
   const cutCents = await readChargeCutSinceCollectedCents(tx, bookingId);
-  const stillToSend = await readRefundKeysStillToSend(tx, paymentId);
+  const stillToSend = wasHeld ? await readRefundKeysStillToSend(tx, paymentId) : new Set<string>();
   return ({ kind, identity, cents }) => (kind === "OVER_COLLECTED" ? Math.min(cents, cutCents)
     : kind === "STRANDED_RESERVATION" && stillToSend.has(stripeKeyOfReservation(identity)) ? cents : 0);
 }
 
 /**
  * Whether the journal, as this transaction leaves it, is right for the booking.
- * Two things pass as notes: a refund no stored row names a debt for, and cash
- * left uncollected for account credit still to come. For a booking the journal
- * already held (`wasHeld`), so does what `expectedOfLiveJournal` names. Anything
- * else fails.
+ * A refund no stored row names a debt for passes as a note. For a booking the
+ * journal already held (`wasHeld`), and one account credit was spent on, so does
+ * what `readExpected` names: credit, unlike this run's cash, collects on the day
+ * it was spent, before any later cut. Anything else fails, and so does account
+ * credit the journal still lacks: `-credit.ts` posts it before this is asked.
  * `said` is what the posting itself has to say: days and accounts no record proves. `group` is what a group's one payment
  * did for the booking, which the old ledger has on the booking and the journal on no booking, or not yet.
  */
@@ -172,22 +170,22 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
   if (cardCents !== position.cardCents) gaps.push(ledgerFigure("Card money", cardCents, position.cardCents));
   if (bankAndCashCents !== position.bankAndCashCents) gaps.push(ledgerFigure("Bank and cash money", bankAndCashCents, position.bankAndCashCents));
 
-  const credit = await readBookingUnpostedCredit(tx, bookingId);
+  const credit = await readBookingCredit(tx, bookingId);
+  const hasCredit = credit.usedCents > 0 || credit.givenBackCents > 0;
+  const unposted = await readBookingUnpostedCredit(tx, bookingId);
+  if (unposted.rows > 0) problems.push(`account credit the journal does not hold: ${context.money(unposted.usedCents)} spent and ${context.money(unposted.givenBackCents)} given back`);
   const notes: TrialNote[] = [];
   let unappliedCents = position.unappliedHandBackCents;
   if (paymentId !== null) {
     gaps.push(...await readRecordsNotInJournal(tx, { bookingId, paymentId }, row.handBacks));
-    const expected = wasHeld ? await expectedOfLiveJournal(tx, bookingId, paymentId) : () => 0;
+    const expected = wasHeld || hasCredit ? await readExpected(tx, bookingId, paymentId, wasHeld) : () => 0;
     const unexplained = (finding: { kind: string; identity: string; cents: number }) => {
       const explainedCents = expected(finding);
       if (finding.cents !== 0 && explainedCents === finding.cents) return;
       problems.push(`${finding.kind} (${finding.identity})`);
       gaps.push(ledgerFigure(`${finding.kind} (the second figure is what is explained)`, finding.cents, explainedCents));
     };
-    for (const finding of await readBookingReceiptCensus(tx, paymentId)) {
-      if (finding.kind === "UNAPPLIED_RECEIPT_ON_OPEN_CHARGE" && credit.rows > 0) continue;
-      unexplained(finding);
-    }
+    for (const finding of await readBookingReceiptCensus(tx, paymentId)) unexplained(finding);
     for (const finding of await readBookingRefundCensus(tx, paymentId)) {
       if (finding.kind === "UNAPPLIED_CARD_REFUND" || finding.kind === "RESERVATION_SKIPPED_NO_RECEIPT") {
         unappliedCents += finding.cents;
@@ -200,18 +198,16 @@ export async function judgeHistory(tx: Tx, context: TrialContext, bookingId: str
     return { kind: "fails", detail: `the journal would not agree with the old ledger: ${problems.join("; ") || "the money below"}`, gaps };
   }
 
-  // Credit spent will take the receivable down, and credit given back up, once part 3 posts each.
-  const leftOwingCents = position.receivableCents - credit.usedCents + credit.givenBackCents;
+  const leftOwingCents = position.receivableCents;
   const note = (kind: TrialNote["kind"], cents: number) => { if (cents > 0) notes.push({ kind, cents }); };
   note("UNAPPLIED_REFUND", unappliedCents);
-  note("CREDIT_TO_COME", credit.usedCents);
-  note("CREDIT_BACK_TO_COME", credit.givenBackCents);
   note("STILL_OWED", leftOwingCents);
   note("REFUND_STILL_OWED", position.refundPayableCents);
   note("PAID_MORE", -leftOwingCents);
   note("DAY_NOT_PROVED", said.dayNotProvedCents);
   note("BANK_ASSUMED", said.byHandCents);
-  return { kind: "passes", notes, money: { chargeCents: position.chargeCents, receiptCents: cash.receiptCents, cardRefundCents: cash.cardRefundCents, handBackCents: cash.handBackCents - group.stillToHandBackCents, leftOwingCents } };
+  return { kind: "passes", notes, money: { chargeCents: position.chargeCents, receiptCents: cash.receiptCents, cardRefundCents: cash.cardRefundCents, handBackCents: cash.handBackCents - group.stillToHandBackCents, leftOwingCents,
+    ...(hasCredit ? { credit: { spentCents: credit.usedCents, givenBackCents: credit.givenBackCents } } : {}) } };
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +221,7 @@ async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: stri
   const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedPaymentStatus(payment.status) ? payment.amountCents : 0;
   const credit = await readBookingCredit(tx, bookingId);
   // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
-  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED" && booking.status !== "BUMPED";
+  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && !isBookingOver(booking.status);
   return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
     figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, receivedCents, refundedCents: payment?.refundedAmountCents ?? 0, creditSpentCents: credit.usedCents, creditGivenBackCents: credit.givenBackCents } };
 }
@@ -315,6 +311,9 @@ export async function postHeldMoney(tx: Tx, context: TrialContext, start: Bookin
   }
 }
 
+/** A failure of the transaction itself, never of what was posted in it: out of time (`isTransactionContention` covers P2028), a write conflict, or a lock not given. */
+export const isTransactionFailure = (error: unknown): boolean => isTransactionContention(error) || isLockTimeout(error);
+
 /** Step 5, after the last posting and before the judging: why the database would refuse the save, or null. */
 export async function readFinalSaveRefusal(tx: Tx, ...ids: string[]): Promise<string | null> {
   try {
@@ -322,45 +321,70 @@ export async function readFinalSaveRefusal(tx: Tx, ...ids: string[]): Promise<st
     return null;
   } catch (error) {
     // Only a refusal is the journal's; running out of time, or losing a lock, is the transaction's.
-    if (isTransactionContention(error) || isLockTimeout(error)) throw error;
+    if (isTransactionFailure(error)) throw error;
     return `the database's own money checks refuse it at the final save: ${plainMessage(error, ...ids)}`;
   }
+}
+
+/** A booking with its charges and money in the journal and its receipts still held. */
+export interface HeldBooking {
+  kind: "HELD";
+  start: BookingStart;
+  money: HeldMoney;
+  acknowledgementsGone: BookingLedgerAcknowledgement[];
+}
+
+/** Steps 1 to 4. Its outcome where the booking cannot be proved. */
+export async function holdBookingHistory(tx: Tx, context: TrialContext, start: BookingStart): Promise<HeldBooking | TrialLeftOut> {
+  const charged = await postChargeHistory(tx, context, start);
+  if (charged.kind === "LEFT_OUT") return charged;
+  const held = await postHeldMoney(tx, context, start);
+  return held.kind === "LEFT_OUT" ? held : { kind: "HELD", start, money: held.money, acknowledgementsGone: charged.acknowledgementsGone };
+}
+
+/** The held receipts collect; the booking's outcome where the journal refuses, else null. */
+export async function collectBookingHistory(tx: Tx, context: TrialContext, { start: { bookingId, paymentId, figures }, money }: HeldBooking): Promise<TrialLeftOut | null> {
+  try {
+    if (paymentId !== null) await collectHeldMoney(tx, context, paymentId, money);
+    return null;
+  } catch (error) {
+    if (!isJournalRefusal(error)) throw error;
+    return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
+  }
+}
+
+/** Step 6: what the booking comes to, once everything is posted and the deferred checks have run. */
+export async function judgeBookingHistory(tx: Tx, context: TrialContext, { start, money, acknowledgementsGone }: HeldBooking): Promise<TrialBookingOutcome> {
+  const { bookingId, paymentId, awaitingCents, figures } = start;
+  const position = await readBookingJournalPosition(tx, bookingId);
+  if (!position.inJournal) {
+    const sale = await readSaleWithoutCharge(tx, bookingId, paymentId);
+    if (sale) return leftOut(bookingId, sale.reason, sale.detail, figures);
+    const cash = await readOldLedgerCash(tx, bookingId);
+    return { kind: "NOT_A_SALE", bookingId, receivedCents: cash.receiptCents, givenBackCents: cash.cardRefundCents + cash.handBackCents, awaitingCents, acknowledgementsGone };
+  }
+  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position, money, start.journal.inJournal);
+  if (judgement.kind === "fails") return inLastingNames(tx, [start], leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", judgement.detail, figures, judgement.gaps));
+  return { kind: postedMore(start.journal, position) ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone };
 }
 
 /**
  * Post one booking's whole money history in the caller's transaction, under its
  * locks, and judge it. Returns what it came to; the caller rolls it back. A
- * failure of the transaction itself is thrown.
+ * failure of the transaction itself is thrown. One with account credit on it is
+ * posted with its member's (`-credit.ts`), never here.
  */
 export async function postBookingHistory(tx: Tx, bookingId: string, context: TrialContext, onGlobalLock?: () => void): Promise<TrialBookingOutcome> {
   if (!(await lockBookingForBackPost(tx, bookingId, onGlobalLock))) {
     return { kind: "NOT_A_SALE", bookingId, receivedCents: 0, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: context.acknowledgements.filter((entry) => entry.bookingId === bookingId) };
   }
   const start = await readBookingStart(tx, bookingId);
-  const { paymentId, awaitingCents, figures } = start;
-  const charged = await postChargeHistory(tx, context, start);
-  if (charged.kind === "LEFT_OUT") return charged;
-  const held = await postHeldMoney(tx, context, start);
+  const held = await holdBookingHistory(tx, context, start);
   if (held.kind === "LEFT_OUT") return held;
-  try {
-    if (paymentId !== null && !(await waitsForCredit(tx, bookingId))) await collectHeldMoney(tx, context, paymentId, held.money);
-  } catch (error) {
-    if (!isJournalRefusal(error)) throw error;
-    return leftOut(bookingId, "JOURNAL_REFUSED", plainMessage(error, bookingId), figures);
-  }
+  const uncollected = await collectBookingHistory(tx, context, held);
+  if (uncollected) return uncollected;
   const refusal = await readFinalSaveRefusal(tx, bookingId);
-  if (refusal) return leftOut(bookingId, "JOURNAL_REFUSED", refusal, figures);
-
-  const position = await readBookingJournalPosition(tx, bookingId);
-  if (!position.inJournal) {
-    const sale = await readSaleWithoutCharge(tx, bookingId, paymentId);
-    if (sale) return leftOut(bookingId, sale.reason, sale.detail, figures);
-    const cash = await readOldLedgerCash(tx, bookingId);
-    return { kind: "NOT_A_SALE", bookingId, receivedCents: cash.receiptCents, givenBackCents: cash.cardRefundCents + cash.handBackCents, awaitingCents, acknowledgementsGone: charged.acknowledgementsGone };
-  }
-  const judgement = await judgeHistory(tx, context, bookingId, paymentId, position, held.money, start.journal.inJournal);
-  if (judgement.kind === "fails") return inLastingNames(tx, [start], leftOut(bookingId, "JOURNAL_WOULD_NOT_PASS", judgement.detail, figures, judgement.gaps));
-  return { kind: postedMore(start.journal, position) ? "READY" : "ALREADY_POSTED", bookingId, money: judgement.money, notes: judgement.notes, acknowledgementsGone: charged.acknowledgementsGone };
+  return refusal ? leftOut(bookingId, "JOURNAL_REFUSED", refusal, start.figures) : judgeBookingHistory(tx, context, held);
 }
 
 /** Whether this transaction posted anything of the booking. */

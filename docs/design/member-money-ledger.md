@@ -1117,11 +1117,10 @@ as an automatic downgrade and lose intervening events.
 
 ### The trial run of old bookings (#4521)
 
-M9 part 2 delivered step B's dry run for bookings (2a) and paid groups (2b):
+M9 parts 2 and 3 delivered step B's dry run for bookings (2a), paid groups (2b) and account credit (3):
 `pnpm run member-money:back-post`, in
 [`MAINTENANCE.md`](../MAINTENANCE.md#try-the-member-money-back-post-on-a-restored-copy-4521).
-It always rolls back. Account credit, subscriptions and the run that saves are
-later parts.
+It always rolls back. Subscriptions and the run that saves are later parts.
 
 Each booking is one transaction, in this order:
 
@@ -1133,8 +1132,8 @@ Each booking is one transaction, in this order:
    posted unapplied, and said. Then R08: each receipt, oldest first, collects
    what the charge still owes. Collected before the refunds, $300.00 in, $60.00
    back and $50.00 more in on a $290.00 charge would leave the $50.00
-   uncollected. Where the booking has account credit the journal lacks, nothing
-   is collected, so part 3 can post the credit first.
+   uncollected. A booking with account credit on it is tried with its member's
+   credit, below, and its receipts collect after that credit.
 4. A voided bank refund note nobody has answered leaves the booking out (D2).
 5. The journal's deferred checks, run with `SET CONSTRAINTS ALL IMMEDIATE`.
    They wait for a commit, so a rolled-back run would never meet them.
@@ -1193,6 +1192,57 @@ the steps above. What is the group's own:
 
 One joiner who cannot be proved leaves the whole group out, named, with their own
 reason. Half of one payment is never posted.
+
+#### A member's account credit
+
+A booking says what credit paid for it, and the credit says which bookings it
+paid, so neither is proved alone. The members, bookings and paid groups that
+credit rows tie together are one transaction: every booking's steps up to its
+refunds, then the credit, then the cash, then one judgement. A booking with no
+credit never waits for this.
+
+- **Order.** The rows the journal lacks post through the live doors (R09, R10,
+  R11, R22) in the app's own use order, each on its own day. A credit has to be
+  older than the spend that takes it. What earlier credit has left is read as it
+  stood then, so what is undone later does not count.
+- **The cap.** The charge stands at today's figure by now, and a spend may have
+  been larger before a reduction. So a spend is capped at the most the charge came
+  to from its day on, and what came back from the booking since. What then stands collected above the charge passes only as
+  far as the charge was cut after the credit's own day. Cash collects last and
+  never more than is owed, so it is not given that allowance.
+- **Left out.** A row no door can take keeps that door's reason
+  (`CREDIT_SKIP_REASONS`). Its booking is left out with every credit row on it, and
+  each later row that needs one of those. The booking is in the trial's journal by
+  then, so the transaction is rolled back and run again without it until nothing
+  more fails. Two faults are not narrowed to one booking: a refusal at the final
+  save, and an error no rule names on a credit row or a group's payment, list
+  every booking of the subject with that reason. A give-back that fails after a
+  spend on its booking posted leaves out that booking alone; rows that failed
+  after it are judged by the next try, with all of that booking's credit held.
+  A left-out spend holds what it took, so no later one is shown that credit.
+  Where which credit it took is not known, every credit it may have taken is
+  closed to later rows. A write-down left out and then undone on the same Xero
+  note holds nothing. A whole grant is not taken back while a left-out row holds
+  part of it.
+- **Nothing to post.** Credit spent on a booking with no sale in the journal, and
+  all of it back, never left the credit it came from, and is a note. So is credit
+  on a booking not paid yet.
+- **Judged by** the credit census's comparison and the app's own balance
+  (`getMemberCreditBalance`), to the cent. Any gap lists the member, and leaves out
+  every booking their credit touched where no row explains it.
+- **Merged members.** A merge moved the rows and each lot the journal held, so old
+  credit posts in the kept member's name. Credit on a booking whose charge is still
+  under the other name is `merged member`.
+
+Four limits. A booking cut before the old ledger kept lines is charged its later
+price from the first day. More credit than that stays listed (`over the live
+charge`), unless the rest was given back on the booking: $180.00 spent on
+$200.00, then a guest taken off for $50.00 back, is listed. A grant from before officers chose an account is shown as goodwill,
+as the owner decided for its Xero note, and the list says so. An old deduction
+that names no credit, where two could have paid it, is listed. Before #1641 a
+card booking with credit on it was charged its full price by card too (the
+owner's open question Q3 on #4521): that booking stays left out, with its credit,
+under the old ledger's own reason, and the run never answers it.
 
 ## 9. Bug-scenario acceptance matrix
 

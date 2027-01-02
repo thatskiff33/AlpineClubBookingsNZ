@@ -61,6 +61,18 @@ export function creditLotWhere(memberId: Prisma.MemberCreditWhereInput["memberId
 }
 
 /**
+ * {@link creditLotWhere} as it stood at `asOf` (#4521, Ledger M9's history alone): the credit that existed then. An
+ * opening credit reversed since, and a grant of the member's own money withdrawn since, were still lots. A withdrawal
+ * marks its lot as the convergence marks its rows, but every positive row the convergence wrote names a Xero note.
+ */
+export function creditLotAsOfWhere(memberId: Prisma.MemberCreditWhereInput["memberId"], asOf: Date): Prisma.MemberCreditWhereInput {
+  return { memberId, amountCents: { gt: 0 }, createdAt: { lte: asOf }, AND: [
+    { OR: [NOT_A_CONVERGENCE_ROW, { outsideSpendConvergedAt: { gt: asOf }, xeroCreditNoteId: null }] },
+    { OR: [...NOT_A_REVERSED_OPENING_CREDIT.OR, { openingCreditBatch: { is: { reversedAt: { gt: asOf } } } }] },
+  ] };
+}
+
+/**
  * THE FUNDING-LOT PREDICATE: a positive credit row stamped with a Xero note (this
  * one, or any matching `xeroCreditNoteId` filter), never one the credit-note
  * convergence wrote. The lookup below, the inbound mirror, its sweep and the early

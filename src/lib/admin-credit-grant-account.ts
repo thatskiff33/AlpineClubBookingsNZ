@@ -301,6 +301,26 @@ function adjustmentIsLegacyOwnMoneyGrant(request: AdjustmentSourceFields): boole
   return request.amountCents > 0 && request.grantAccount === "MEMBER_OWN_MONEY";
 }
 
+/**
+ * What funds an approved grant, as the member-money ledger posts it (design R11): the one rule, for the approval and
+ * for the old grants the ledger's history takes in (#4521, `INV-SSOT`). The approval refuses the last two
+ * (`adjustmentApprovalBlock`), so only history meets them: a grant approved before officers chose an account, and
+ * one of the member's own money from before the app asked where it arrived.
+ */
+export type ApprovedGrantFunding =
+  | { classification: "conversion" }
+  | { classification: "own-money"; receiptAccount: OwnMoneyReceiptAccount }
+  | { classification: "officer" }
+  | { classification: "no-account-chosen" }
+  | { classification: "own-money-account-unknown" };
+
+export function approvedGrantFunding(request: AdjustmentSourceFields): ApprovedGrantFunding {
+  if (request.xeroCashCreditId) return { classification: "conversion" };
+  if (request.ownMoneyReceiptAccount) return { classification: "own-money", receiptAccount: request.ownMoneyReceiptAccount };
+  if (adjustmentIsLegacyOwnMoneyGrant(request)) return { classification: "own-money-account-unknown" };
+  return { classification: request.grantAccount ? "officer" : "no-account-chosen" };
+}
+
 /** Why a request cannot be approved, or null when it can: the approval refuses it and the screens withhold Approve on it. */
 export function adjustmentApprovalBlock(request: AdjustmentSourceFields): string | null {
   if (adjustmentAwaitsAccount(request)) return GRANT_ACCOUNT_MISSING_MESSAGE;

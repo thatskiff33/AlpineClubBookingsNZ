@@ -166,6 +166,29 @@ describe("the ledger idempotency proof stays wired into CI (#3595)", () => {
     expect(paidTwice).toContain("only the second payment, by %s, was journalled and holds the plain key: it is matched to the second, and the first is listed");
   });
 
+  it("carries #4521's account credit trial run proof into the PostgreSQL shards", () => {
+    const suites = {
+      "member-money-back-post-credit.realdb.test.ts": [
+        "a group joiner's own account credit, with the whole group: the organiser pays what the credit left",
+        "$20.00 spent on a booking cancelled unpaid and all returned blocks no later spend",
+        "a booking no record dates is left out with the $80.00 it gave back, and so is the spend that needs it",
+        "credit the journal holds at other cents than the app is found by the balance, and its bookings go with it",
+      ],
+      "member-money-back-post-credit-runs.realdb.test.ts": [
+        "random history %i: every balance is the one SQL adds up, or the member is listed with the whole gap",
+        "every row the credit census has waiting is explained, two runs give one report, and every table is as it was",
+        "a live spend (run %i) goes through once, and the trial sees the credit before it or after it",
+        "credit spent on another booking while the run waits for the member's key is found under it, and tried with the rest",
+      ],
+    };
+    for (const [file, caseNames] of Object.entries(suites)) {
+      expect(realdbFilesToRun()).toContain(`src/lib/__tests__/${file}`);
+      const suite = source(resolve(REPO_ROOT, `src/lib/__tests__/${file}`));
+      expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+      for (const caseName of caseNames) expect(suite).toContain(caseName);
+    }
+  });
+
   it("runs #3583's seeded-history gate as a step of the migration-drift job, never on its own", () => {
     const workflow = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     expect(workflow).toContain("- name: Back-post a seeded booking history and require the census gate");

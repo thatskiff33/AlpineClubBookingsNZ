@@ -5,12 +5,13 @@
  * trial; this says what it found.
  *
  * Bookings are named by id, never by a person's name. A group's lines are
- * `-group-report.ts`'s. How long each held the
+ * `-group-report.ts`'s, and a member's account credit `-credit-report.ts`'s. How long each held the
  * club-wide lock differs run to run, so it is kept apart (`locks`): without it,
  * two runs over the same records are equal.
  */
 import { acknowledgementName, type BackPostDisagreement, type BackPostRefusal } from "@/lib/booking-ledger-back-post-report";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
+import { formatTrialCredit, formatTrialCreditSummary, isCreditOutcome, type TrialCreditOutcome } from "@/lib/member-money-back-post-credit-report";
 import { formatTrialGroup, isGroupOutcome, type TrialGroupOutcome } from "@/lib/member-money-back-post-group-report";
 
 /** The reasons the trial adds to the booking-ledger back-post's own. */
@@ -33,6 +34,10 @@ export const TRIAL_REFUSALS = [
   "GROUP_REFUND_NOT_RECORDED",
   /** The organiser paid for this joiner after the run had tried the group, so neither holds the payment; re-run to try both together. */
   "PAID_DURING_THE_RUN",
+  /** Some of the account credit spent on it, or given back, cannot be proved. A booking is never shown without its credit. */
+  "CREDIT_LEFT_OUT",
+  /** Account credit tied this booking or member to one the run had already tried; re-run to try them together. */
+  "CREDIT_DURING_THE_RUN",
 ] as const;
 export type TrialRefusal = BackPostRefusal | (typeof TRIAL_REFUSALS)[number];
 
@@ -42,14 +47,14 @@ export type TrialMoney = {
   receiptCents: number;
   cardRefundCents: number;
   handBackCents: number;
-  /** What the member still owes once account credit is in: below 0, what the club holds beyond the charge and any refund owed. */
+  /** What the member still owes, account credit counted: below 0, what the club holds beyond the charge and any refund owed. */
   leftOwingCents: number;
+  /** Account credit spent on it, and given back or issued for it; absent where it has none. */
+  credit?: { spentCents: number; givenBackCents: number };
 };
 
 export const TRIAL_NOTES = [
   "UNAPPLIED_REFUND",
-  "CREDIT_TO_COME",
-  "CREDIT_BACK_TO_COME",
   "STILL_OWED",
   "REFUND_STILL_OWED",
   "PAID_MORE",
@@ -90,10 +95,10 @@ export type TrialBookingOutcome =
   | { kind: "NOT_A_SALE"; bookingId: string; receivedCents: number; givenBackCents: number; awaitingCents: number; acknowledgementsGone: BookingLedgerAcknowledgement[] }
   | TrialLeftOut;
 
-/** One line of the list: a booking, or a paid group with every joiner it paid for, judged together. */
-export type TrialOutcome = TrialBookingOutcome | TrialGroupOutcome;
+/** One line of the list: a booking, a paid group with every joiner it paid for, or a member's account credit. */
+export type TrialOutcome = TrialBookingOutcome | TrialGroupOutcome | TrialCreditOutcome;
 
-/** How long one booking or group held the club-wide lock; `of` is the booking's id or the group settlement's. */
+/** How long one transaction held the club-wide lock; `of` is the booking's id, the group settlement's or the member's. */
 export type TrialLock = { of: string; heldMs: number };
 
 export type MemberMoneyTrial = {
@@ -132,6 +137,8 @@ export const TRIAL_ADVICE: Record<TrialRefusal, { advice: string; runAgain?: tru
   GROUP_PAID_AGAIN: { advice: "It stays on this list with both payments. Give the list to the club's owner" },
   GROUP_REFUND_NOT_RECORDED: { advice: "It stays on this list. Give the list to the club's owner" },
   PAID_DURING_THE_RUN: { advice: "Run it again: the organiser paid while this was running", runAgain: true },
+  CREDIT_LEFT_OUT: { advice: "See the member's credit, listed below the bookings it was spent on. It clears when that credit does" },
+  CREDIT_DURING_THE_RUN: { advice: "Run it again: account credit changed while this was running", runAgain: true },
   TOOK_TOO_LONG: { advice: "Run it again", runAgain: true },
   UNEXPECTED_ERROR: { advice: "Run it again; if it repeats, give it to a developer", runAgain: true },
 };
@@ -151,8 +158,8 @@ function postedTotals(outcomes: readonly Posted[]) {
     membersOweCents: sum(({ money }) => Math.max(0, money.leftOwingCents)),
     clubHoldsCents: sum(({ money }) => Math.max(0, -money.leftOwingCents)),
     refundsStillOwedCents: noted("REFUND_STILL_OWED"),
-    creditToComeCents: noted("CREDIT_TO_COME"),
-    creditBackToComeCents: noted("CREDIT_BACK_TO_COME"),
+    creditSpentCents: sum(({ money }) => money.credit?.spentCents ?? 0),
+    creditGivenBackCents: sum(({ money }) => money.credit?.givenBackCents ?? 0),
   };
 }
 
@@ -194,15 +201,13 @@ const gone = (outcome: TrialOutcome) => ("acknowledgementsGone" in outcome ? out
 /** Whether the command must end with status 2: anything left out, money in and out of a booking that is no sale that does not match, or a sign-off that matches nothing any more. */
 export function trialNeedsAttention(trial: MemberMoneyTrial): boolean {
   return trial.acknowledgementsNotFound.length > 0
-    || trial.outcomes.some((outcome) => outcome.kind === "LEFT_OUT" || outcome.kind === "GROUP_LEFT_OUT" || keepsMoney(outcome) || gone(outcome).length > 0);
+    || trial.outcomes.some((outcome) => outcome.kind === "LEFT_OUT" || outcome.kind === "GROUP_LEFT_OUT" || outcome.kind === "CREDIT_LEFT_OUT" || outcome.kind === "CREDIT_NOT_TRIED" || keepsMoney(outcome) || gone(outcome).length > 0);
 }
 
 type Money = (cents: number) => string;
 
 const NOTE_WORDS: Record<TrialNote["kind"], (amount: string) => string> = {
   UNAPPLIED_REFUND: (amount) => `${amount} refund recorded, not matched to a debt`,
-  CREDIT_TO_COME: (amount) => `${amount} of account credit still to come (part 3)`,
-  CREDIT_BACK_TO_COME: (amount) => `${amount} given back as account credit still to come (part 3)`,
   STILL_OWED: (amount) => `The member still owes ${amount}`,
   REFUND_STILL_OWED: (amount) => `The club still owes a refund of ${amount}`,
   PAID_MORE: (amount) => `The club holds ${amount} more than the booking costs`,
@@ -232,14 +237,16 @@ const plainIdentity = (identity: string) => identity.replace(/([(,] ?)(column|le
 const gapWords = (gap: TrialGap, money: Money) =>
   `${plainIdentity(gap.identity)}: ${gap.holder === "ledger" ? "the ledger holds" : "the records say"} ${money(gap.columnCents)}, the trial found ${money(gap.ledgerCents)}, ${money(Math.abs(gap.deltaCents))} apart`;
 const heldWords = (sums: TrialMoney, money: Money) => `${moneyWords(sums, money)}, left owing ${money(sums.leftOwingCents)}`;
+const creditLine = ({ credit }: TrialMoney, money: Money) => (credit ? [`account credit: ${money(credit.spentCents)} spent, ${money(credit.givenBackCents)} given back`] : []);
 const noteWords = (note: TrialNote, money: Money) => NOTE_WORDS[note.kind](money(note.cents));
 
-/** One booking's or group's lines. A booking that is no sale and moved no money has nothing to say. */
+/** One booking's, group's or member's lines. A booking that is no sale and moved no money has nothing to say. */
 export function formatTrialOutcome(outcome: TrialOutcome, money: Money): string[] {
   if (isGroupOutcome(outcome)) {
-    return formatTrialGroup(outcome, { money, moneyIn: (sums) => heldWords(sums, money), note: (note) => noteWords(note, money), gap: (gap) => gapWords(gap, money),
+    return formatTrialGroup(outcome, { money, moneyIn: (sums) => [heldWords(sums, money), ...creditLine(sums, money)].join("; "), note: (note) => noteWords(note, money), gap: (gap) => gapWords(gap, money),
       advice: (reason) => TRIAL_ADVICE[reason].advice, signOff: (entry) => signOff(entry, money) });
   }
+  if (isCreditOutcome(outcome)) return formatTrialCredit(outcome, money, (reason) => TRIAL_ADVICE[reason].advice);
   const goneLines = gone(outcome).map((entry) => signOff(entry, money));
   switch (outcome.kind) {
     case "NOT_A_SALE":
@@ -261,6 +268,7 @@ export function formatTrialOutcome(outcome: TrialOutcome, money: Money): string[
     default:
       return [
         `${outcome.kind === "READY" ? "READY" : "ALREADY POSTED"}  ${outcome.bookingId}  ${heldWords(outcome.money, money)}`,
+        ...creditLine(outcome.money, money).map((line) => `    ${line}`),
         ...outcome.notes.map((note) => `    note: ${noteWords(note, money)}`),
         ...goneLines,
       ];
@@ -269,19 +277,20 @@ export function formatTrialOutcome(outcome: TrialOutcome, money: Money): string[
 
 function postedWords(sums: ReturnType<typeof postedTotals>, money: Money): string {
   return `${moneyWords(sums, money)}; members still owe ${money(sums.membersOweCents)}, the club still owes refunds of ${money(sums.refundsStillOwedCents)}, and holds ${money(sums.clubHoldsCents)} beyond what its bookings cost`
-    + `; still to come (part 3): ${money(sums.creditToComeCents)} of account credit spent, ${money(sums.creditBackToComeCents)} given back as credit`;
+    + `; account credit: ${money(sums.creditSpentCents)} spent, ${money(sums.creditGivenBackCents)} given back`;
 }
 
 export function formatTrialSummary(trial: MemberMoneyTrial, money: Money): string {
   const totals = trialTotals(trial.outcomes);
   const reasons = Object.entries(totals.reasons).sort(([left], [right]) => (left < right ? -1 : 1));
   return [
-    "Member-money trial run (#4521). NOTHING WAS SAVED: every booking and group was posted, checked and rolled back.",
+    "Member-money trial run (#4521). NOTHING WAS SAVED: every booking, group and member's credit was posted, checked and rolled back.",
     `Bookings: ${totals.bookings}   ready: ${totals.ready}   already posted: ${totals.alreadyPosted}   not a sale: ${totals.notASale}   left out: ${totals.leftOut}`,
     `Paid groups: ${totals.groups.ready + totals.groups.alreadyPosted + totals.groups.leftOut + totals.groups.nothingPaidFor}   ready: ${totals.groups.ready}   already posted: ${totals.groups.alreadyPosted}   left out: ${totals.groups.leftOut}   paid for nobody: ${totals.groups.nothingPaidFor}   (not counted above: ${totals.groups.joiners} joiners judged with them, ${totals.groups.joinersLeftOut} left out with them)`,
     `Ready bookings and groups come to: ${postedWords(totals.readyMoney, money)}`,
     ...(totals.alreadyPosted + totals.groups.alreadyPosted === 0 ? [] : [`Already posted bookings and groups come to: ${postedWords(totals.alreadyPostedMoney, money)}`]),
     `Not a sale: bookings never confirmed, such as requests, waitlist places and ones cancelled unpaid. Only one with money on it is listed above. They received ${money(totals.notASaleMoney.receivedCents)} and gave back ${money(totals.notASaleMoney.givenBackCents)}; for a person, where the two differ: ${totals.notASaleMoney.unbalanced}`,
+    ...formatTrialCreditSummary(trial.outcomes.filter((outcome) => isCreditOutcome(outcome)), money),
     `What is left out is in no figure above. Their own records say ${money(totals.leftOutMoney.receivedCents)} received and ${money(totals.leftOutMoney.refundedCents)} refunded${creditWords(totals.leftOutMoney, money)}${totals.leftOutMoney.unread === 0 ? "" : ` (${totals.leftOutMoney.unread} not read: its own run failed, or its group has no joiner left)`}`,
     ...reasons.map(([reason, count]) => `  left out, ${TRIAL_ADVICE[reason as TrialRefusal].runAgain ? "run again" : "for a person"}: ${reason} ${count}`),
     ...trial.acknowledgementsNotFound.map((entry) => `${signOff(entry, money).trim()} (no booking ${entry.bookingId})`),
