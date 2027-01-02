@@ -48,6 +48,7 @@ const REQUEST_ROLE = "REFUND_REQUEST_CREDIT_NOTE";
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let followUp: typeof import("@/lib/bank-refund-void-follow-up");
 let scan: typeof import("@/lib/bank-refund-void-scan");
+let awaiting: typeof import("@/lib/bank-refund-void-awaiting");
 let forAPerson: typeof import("@/lib/bank-refund-void-for-a-person");
 let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixture"))["CLUB_FORMAT_TEST"];
 
@@ -200,6 +201,7 @@ interface FakeXero {
     ({ prisma } = await import("@/lib/prisma"));
     followUp = await import("@/lib/bank-refund-void-follow-up");
     scan = await import("@/lib/bank-refund-void-scan");
+    awaiting = await import("@/lib/bank-refund-void-awaiting");
     forAPerson = await import("@/lib/bank-refund-void-for-a-person");
     ({ CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture"));
     await deleteFixtures();
@@ -398,14 +400,15 @@ interface FakeXero {
     await prisma.xeroSyncOperation.delete({ where: { id: row.id } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, stray.id))?.classification).toMatchObject({ kind: "unmatched", reason: "amount-unknown" });
     await refused();
-    // Both rows wait on a person, so the inbound recount alerts about a shortfall instead of leaving it to the nightly job.
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+    // The payment's own row takes no action while the switch is off, so the inbound recount stays quiet; once it does, both wait on a person.
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
 
     vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
     await followUp.pickRefundForUnmatchedVoid({ linkId: ownLink.id, lineId: rows.get(ownLink.id)!.pickableLines[0]!.lineId, actingMemberId: OFFICER_ID });
     expect(await money("a")).toEqual(all(0));
     expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((row) => row.bookingId === bookingOf("a"))).toEqual([]);
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
   });
 
   it("MUTATION (no other row): a note's second link that was never recorded voided is not listed, so it does not stop the answer", async () => {
@@ -500,12 +503,12 @@ interface FakeXero {
     const payload = failed.requestPayload as Prisma.JsonObject;
     expect(payload.afterVoidCreditNoteIds).toEqual([noteOf("a")]);
     // While it may still be retried, another voided note of the request is held back, never asked about beside it.
-    const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-0`, role: REQUEST_ROLE, active: false, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
+    const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-0`, role: REQUEST_ROLE, active: false, createdAt: new Date("2026-03-01T00:00:00.000Z"), metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: { ...payload, afterVoidCreditNoteIds: [noteOf("a"), `${P}-cn-0`] } } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "deferred", blockingOperationId: operationId });
     // Not once it can never run again, nor once a retry raised its note on another row.
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { replayable: false } });
-    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification.kind).not.toBe("deferred");
+    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toMatchObject({ kind: "unmatched", reason: "no-line" });
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { replayable: true } });
     const retried = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-live`, role: REQUEST_ROLE, active: true, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "AUTHORISED" } } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification.kind).toBe("spare");
@@ -699,25 +702,25 @@ interface FakeXero {
     expect((await forAPerson.listBankRefundVoidsForAPerson(prisma)).map((item) => item.linkId)).not.toContain(linkId);
   });
 
-  it("MUTATION (one place): a request's second voided note is listed nowhere while its refund is being asked about, and a shortfall is alerted meanwhile; once the club keeps it, a person answers the second", async () => {
+  it("MUTATION (one place): a request's second voided note is listed nowhere while its refund is being asked about, and no longer keeps the inbound recount quiet; once the club keeps it, a person answers the second", async () => {
     await paidBankTransfer("a");
     await refundedRequest("a", 35_000);
     const first = await voidInXero("a", 35_000);
-    const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-second`, role: REQUEST_ROLE, active: false, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
+    const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-second`, role: REQUEST_ROLE, active: false, createdAt: new Date("2026-03-01T00:00:00.000Z"), metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
     const night = mine(await followUp.runBankRefundVoidFollowUp());
     expect(night.map((item) => [item.linkId, item.outcome])).toEqual([[first, "undone"], [second.id, "asked"]]);
     const [question] = await followUps("a");
-    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "asked", followUpTaskId: question!.id });
+    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "asked", followUpTaskId: question!.id, amountCents: 35_000 });
     // However long the question waits, the second note is not listed beside it.
     const listed = async () => (await forAPerson.listBankRefundVoidsForAPerson(prisma, new Date("2030-01-01T00:00:00.000Z"))).filter((row) => row.paymentId === paymentOf("a")).map((row) => row.linkId);
     expect(await listed()).toEqual([]);
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
 
     const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
     await resolveManualRefundTask({ taskId: question!.id, resolution: "dismissed", note: "The club keeps it", actingMemberId: OFFICER_ID, recordedNightPrices: null }, CLUB_FORMAT_TEST);
     expect(await listed()).toEqual([second.id]);
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+    expect(await awaiting.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
     await followUp.markUnmatchedBankRefundVoidAnswered({ linkId: second.id, note: "Checked in Xero", actingMemberId: OFFICER_ID });
     expect(await listed()).toEqual([]);
     expect(await money("a")).toEqual(all(0));

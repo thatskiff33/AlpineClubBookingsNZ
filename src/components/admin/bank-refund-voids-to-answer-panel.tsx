@@ -63,7 +63,7 @@ export interface BankRefundVoidToAnswerRow {
   foundVoidedAt: string;
   /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero?: boolean;
-  /** Why it is here: unmatched (a reason), or `deferred` too long. */
+  /** Why it is here: unmatched (a reason), `deferred` too long, or `asked` about on Money to settle already. */
   reason: string;
   /** The payment's live bank refunds a person may pick as one the note recorded; `matchesNote` when it is exactly what is left. */
   pickableLines: ReadonlyArray<{ lineId: string; amountCents: number; matchesNote: boolean; recordedAt: string | null }>;
@@ -224,6 +224,7 @@ export function BankRefundVoidsToAnswerPanel({
         <ul className="space-y-2" aria-label={BANK_REFUND_VOIDS_TITLE}>
           {rows.map((row) => {
             const deferred = row.reason === "deferred";
+            const asked = row.reason === "asked";
             const pickable = row.pickableLines.length > 0;
             return (
               <li key={row.linkId} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2">
@@ -242,6 +243,11 @@ export function BankRefundVoidsToAnswerPanel({
                     <div className="text-xs text-muted-foreground">
                       Waiting for another credit note on this payment to finish in Xero for over a week. Check the
                       payment&apos;s Xero operations.
+                    </div>
+                  ) : asked ? (
+                    <div className="text-xs text-muted-foreground">
+                      Its refund is already on Money to settle, so answer the question there. If Xero holds this note after
+                      all, undo its retirement instead.
                     </div>
                   ) : row.reason === "paid-another-way" ? (
                     <div className="text-xs text-muted-foreground">
@@ -286,7 +292,7 @@ export function BankRefundVoidsToAnswerPanel({
                 {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
                   aria-label={`Undo the retirement of the refund note on booking ${row.bookingReference}`}
                   onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
-                {deferred || !row.mayAct ? null : (
+                {deferred || asked || !row.mayAct ? null : (
                   <ViewOnlyActionButton
                     canEdit={canEdit}
                     describeReason={false}

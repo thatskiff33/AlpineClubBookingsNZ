@@ -1,6 +1,6 @@
 import { PaymentSource, type Prisma } from "@prisma/client";
 
-import { hasVoidAwaitingFollowUp } from "@/lib/bank-refund-void-scan";
+import { hasVoidAwaitingFollowUp } from "@/lib/bank-refund-void-awaiting";
 import { editNoteMayStillBeRaised, findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 
 import type { ClubFormat } from "@/lib/club-format";
@@ -96,9 +96,10 @@ export async function bankTransferFloorCents(
     creditNoteId: string | null;
     creditNoteNumber?: string | null;
     /**
-     * ALP-1068: write none of the log lines below. For a reader that is not a
-     * sync from Xero (the recount of a payment's rows, and the audit over it),
-     * where a refund with no note yet is ordinary. The decision is the same.
+     * ALP-1068: no log line and no alert, so nothing below that only chooses
+     * between them is read. For a reader that is not a sync from Xero (the recount
+     * of a payment's rows, and the audit over it), where a refund with no note yet
+     * is ordinary. The cents are the same.
      */
     quiet?: boolean;
   },
@@ -118,10 +119,11 @@ export async function bankTransferFloorCents(
   if (input.beside && (input.beside.heldCents > 0 || xeroDerivedCents + input.beside.unclearCents >= floorCents)) {
     return { cents: floorCents, alert: null };
   }
+  if (input.quiet) return { cents: floorCents, alert: null };
   // A voided refund note the nightly follow-up will settle by itself explains
   // the divergence and resolves it: logged, not alerted (review, security 12).
   if (await hasVoidAwaitingFollowUp(store, payment.id)) {
-    if (!input.quiet) logger.info(
+    logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents },
       "Bank-transfer refund total kept at its detail while a voided refund note waits for the nightly follow-up (#4162 floor)",
     );
@@ -130,7 +132,7 @@ export async function bankTransferFloorCents(
   // #5289 D: a refund recorded in the app whose note is still queued for Xero: Xero is behind, not short.
   const queuedRefundNoteOperationId = await findBlockingRefundCreditNoteOperationId(payment.id, store);
   if (queuedRefundNoteOperationId) {
-    if (!input.quiet) logger.info(
+    logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents, queuedRefundNoteOperationId },
       "Bank-transfer refund total kept at its floor while a refund note for it waits in the Xero outbox (#5289 floor)",
     );
@@ -138,13 +140,13 @@ export async function bankTransferFloorCents(
   }
   // ALP-1230: nor while an edit's own note is still to be raised: its refund can be paid first.
   if (await editNoteMayStillBeRaised(payment.bookingId, store)) {
-    if (!input.quiet) logger.info(
+    logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents },
       "Bank-transfer refund total kept at its floor while a booking change's credit note waits in the Xero outbox (ALP-1230 floor)",
     );
     return { cents: floorCents, alert: null };
   }
-  if (!input.quiet) logger.warn(
+  logger.warn(
     {
       creditNoteId: input.creditNoteId,
       paymentId: payment.id,

@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({ beside: vi.fn(), refundNoteWaits: vi.fn(), editNot
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", () => ({ readNoteOnlyBesideRows: m.beside }));
 vi.mock("@/lib/xero-refund-note-link-repair", () => ({ findBlockingRefundCreditNoteOperationId: m.refundNoteWaits, editNoteMayStillBeRaised: m.editNoteWaits }));
-vi.mock("@/lib/bank-refund-void-scan", () => ({ hasVoidAwaitingFollowUp: m.voidWaits }));
+vi.mock("@/lib/bank-refund-void-awaiting", () => ({ hasVoidAwaitingFollowUp: m.voidWaits }));
 
 import { decideXeroRefundedColumns } from "@/lib/xero-inbound/xero-refunded-columns";
 

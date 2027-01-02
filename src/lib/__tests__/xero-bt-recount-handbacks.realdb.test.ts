@@ -32,7 +32,7 @@
  * loopback PostgreSQL the shard provisions; it owns and cleans its own
  * `race-4230-` fixtures.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -493,6 +493,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
           }
         });
 
+      vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
+      onTestFinished(() => void vi.unstubAllEnvs());
       // No bank refund on the books matches the voided note, so it waits on a person: nothing the nightly job does
       // explains the shortfall, and the alert fires.
       expect(await reconcileOther()).toHaveLength(1);

@@ -198,3 +198,10 @@ it.each([
   expect(screen.getByText(expected)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Pick the refund for/ })).toBeInTheDocument();
 });
+
+it("MUTATION (#4391): a retired note whose refund is already asked about offers its Undo and no second answer", () => {
+  render(<BankRefundVoidsToAnswerPanel rows={[{ ...answerRow, reason: "asked", retiredNotFoundInXero: true }]} />);
+  expect(screen.getByText(/already on Money to settle, so answer the question there/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Undo the retirement/ })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /^(Answer|Pick)/ })).not.toBeInTheDocument();
+});

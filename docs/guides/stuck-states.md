@@ -1246,6 +1246,11 @@ of its rows say what to check before you pick:
   request's.** It has a row for each. Check the payment in Xero before you pick.
   While one row still has a refund to pick, the other takes no answer.
 
+Where a request had two notes voided, only one question is asked. The other note
+waits while that refund is on Money to settle. It comes onto this list afterwards if
+the club kept the money: check Xero and record what you found. A note retired because
+Xero did not hold it stays listed meanwhile, for **Undo retirement** only.
+
 Until the club switches the follow-up on (`XERO_ENABLE_BANK_REFUND_VOID_WRITES`,
 see [`UPGRADING.md`](../UPGRADING.md)) a row for one of the payment's own notes is
 for information only, and says so. A refund request's row can always be acted on.

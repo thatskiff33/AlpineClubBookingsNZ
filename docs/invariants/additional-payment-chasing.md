@@ -657,7 +657,7 @@ a missing note hide from the missing-note detector.
 Internet Banking payments (#4162): Xero is followed both ways, never below
 their own transaction detail plus the corrections their links count, capped
 at the stored total (#5289). Below, it keeps the floor, logs and alerts (not
-while its note's create can run); only the nightly follow-up moves the
+while its note's create or nightly undo can run); only the nightly follow-up moves the
 detail, line and total together (`INV-ADDPAY-042`).
 
 - **A refund request's paid-back cash is not Xero's to drop** (#4215,
@@ -665,7 +665,7 @@ detail, line and total together (`INV-ADDPAY-042`).
   recount adds what each request's completed hand-back recorded
   (`COMPLETED_REFUND_REQUEST_HAND_BACK_TASK_WHERE`), never its note
   nor the canonical note, and not one a void undid (`INV-ADDPAY-042`), so the floor never alerts
-  on it and a total dropped before #4215 is raised back. It reads them after
+  on it and a total dropped before #4215 is raised back. Read after
   the payment row, so a completion in between loses the claim and the repair
   re-runs. The booking repair tool nets the same figure from the cash a cancellation's
   note answers (`readPaidBackRefundRequests`, #4231), and offers, for an officer to
@@ -1449,11 +1449,11 @@ _Legacy: settles tasks raised before #4317._
   checked live and tracked, never one another record tracks or an unfinished
   or hand-resolved create names (#4321, `INV-INT-028`). Undo retirement instead
   completes it with its original note and frees the key (`INV-PAY-189`).
-- **A request's note** (#4391) stands for that request alone. Its fresh note
+- **A request's note** (#4391) stands for that request alone; one refund is asked about once. Its fresh note
   keeps the voided note's date; a locked period fails, never re-dated.
 - **Report-only** until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, for the
   payment's own notes, never a request's (`mayWriteBankRefundVoid`). Undo retirement stays available.
-- Pinned by `bank-refund-void-follow-up` (unit, realdb), `bank-refund-void-answer`,
+- Pinned by `bank-refund-void-follow-up`, `bank-refund-void-scan`, `bank-refund-void-answer`,
   `refund-request-void-follow-up` and `advisory-lock-guard`.
 
 ### INV-ADDPAY-043

@@ -4,20 +4,25 @@
  * owner's count, and whether the inbound floor may stay quiet. The real-PostgreSQL suites prove the writes, the locks
  * and the scan's own SQL (`refund-request-void-follow-up.realdb.test.ts`, `bank-refund-void-follow-up.realdb.test.ts`).
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { hasVoidAwaitingFollowUp } from "@/lib/bank-refund-void-awaiting";
 import { countBankRefundVoids, formatBankRefundVoidCount } from "@/lib/bank-refund-void-count";
 import { bankRefundVoidFollowUpReviewContext } from "@/lib/bank-refund-void-follow-up-copy";
-import { bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidPickOccurrenceKey } from "@/lib/bank-refund-void-follow-up-key";
+import { bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidPickOccurrenceKey, bankRefundVoidUndoneOccurrenceKey } from "@/lib/bank-refund-void-follow-up-key";
 import { listBankRefundVoidsForAPerson, resolvePickedUndo } from "@/lib/bank-refund-void-for-a-person";
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
-import { bankRefundsOfOtherNotesCents, classifyVoidedBankRefundNote, hasVoidAwaitingFollowUp, recordedBankRefundsCents, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
+import { bankRefundsOfOtherNotesCents, classifyVoidedBankRefundNote, recordedBankRefundsCents, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
+import { isStandingRetirement, RETIRED_NOT_FOUND_IN_XERO_KEY } from "@/lib/xero-missing-refund-note";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { matchesWhere, type WhereInput } from "./support/prisma-where";
 
 type Row = Record<string, unknown>;
 const NIGHT = new Date("2026-06-30T00:00:00.000Z");
+/** When the notes and the hand-backs they record were made, and when a note asked for after the night of the undo was. */
+const RAISED = new Date("2026-03-14T00:00:00.000Z");
+const SINCE = new Date("2026-06-30T12:00:00.000Z");
 const PAYMENT = "pay-1";
 const BOOKING = "booking-1";
 const PAID = 50_000;
@@ -56,7 +61,7 @@ const REQUEST = "REFUND_REQUEST_CREDIT_NOTE";
 function note(noteId: string, role: string, metadata: Row, overrides: Row = {}) {
   tables.xeroObjectLink.push({
     id: linkOf(noteId, role), localModel: "Payment", localId: PAYMENT, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: noteId.toUpperCase(),
-    role, active: false, metadata: { status: "VOIDED", ...metadata }, createdAt: NIGHT, updatedAt: NIGHT, ...overrides,
+    role, active: false, metadata: { status: "VOIDED", ...metadata }, createdAt: RAISED, updatedAt: NIGHT, ...overrides,
   });
   return linkOf(noteId, role);
 }
@@ -65,7 +70,7 @@ const requestNote = (noteId: string, cents: number | null, overrides: Row = {}, 
 const ownNote = (noteId: string, cents: number | null, metadata: Row = {}, overrides: Row = {}) => note(noteId, OWN, { ...(cents === null ? {} : { amountCents: cents }), ...metadata }, overrides);
 
 function task(id: string, overrides: Row) {
-  tables.manualRefundTask.push({ id, paymentId: PAYMENT, bookingId: BOOKING, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", occurrenceKey: null, amountCents: null, raisedAmountCents: null, reviewContext: null, reason: "", ...overrides });
+  tables.manualRefundTask.push({ id, paymentId: PAYMENT, bookingId: BOOKING, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", occurrenceKey: null, amountCents: null, raisedAmountCents: null, reviewContext: null, reason: "", createdAt: RAISED, ...overrides });
 }
 function line(taskId: string, cents: number) {
   tables.bookingLedgerLine.push({ id: `line-${taskId}`, bookingId: BOOKING, postingKey: `handback:${taskId}`, reversesLineId: null, kind: "BANK_REFUND", sign: -1, quantity: 1, unitCents: cents, anchorKind: "REVIEW_TASK", anchorId: taskId, settlementMethod: "INTERNET_BANKING", narration: "" });
@@ -80,7 +85,7 @@ function undoneBy(noteId: string, originalTaskId: string, cents: number, status 
   tables.bookingLedgerLine = tables.bookingLedgerLine.filter((row) => row.anchorId !== originalTaskId);
   const id = `follow-up-${noteId}`;
   task(id, {
-    status, amountCents: cents, raisedAmountCents: cents, occurrenceKey: bankRefundVoidFollowUpOccurrenceKey(PAYMENT, noteId),
+    status, createdAt: NIGHT, amountCents: cents, raisedAmountCents: cents, occurrenceKey: bankRefundVoidFollowUpOccurrenceKey(PAYMENT, noteId),
     reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: noteId, voidedCreditNoteNumber: null, voidedAt: NIGHT.toISOString(), originalTaskId, reversedLineId: `line-${originalTaskId}`, retiredNotFoundInXero: false, refundRequestId: requestId }),
   });
   return id;
@@ -100,6 +105,7 @@ const classify = async (linkId: string) => (await classifyVoidedBankRefundNote(d
 const listed = async () => (await listBankRefundVoidsForAPerson(db, new Date("2026-07-01T00:00:00.000Z"))).map(({ creditNoteId, reason, pickableLines }) => ({ creditNoteId, reason, pickable: pickableLines.map((row) => row.amountCents) }));
 
 beforeEach(() => {
+  vi.unstubAllEnvs();
   tables = Object.fromEntries(MODELS.map((model) => [model, []])) as never;
   tables.payment.push({ id: PAYMENT, bookingId: BOOKING, source: "INTERNET_BANKING", amountCents: PAID, refundedAmountCents: 35_000, booking: { lodgeId: "lodge-1" } });
   tables.paymentTransaction.push({ id: "tx-1", paymentId: PAYMENT, source: "INTERNET_BANKING", kind: "PRIMARY", status: "SUCCEEDED", amountCents: PAID, refundedAmountCents: 35_000, stripePaymentIntentId: null, reason: null });
@@ -196,7 +202,7 @@ describe("one refund is asked about in one place (#4391)", () => {
 
   it("MUTATION: while the treasurer's question is open the older note is not on Stuck States; once the club keeps the money it is a person's", async () => {
     const { older, question } = twoVoidedNotes();
-    expect(await classify(older)).toEqual({ kind: "asked", followUpTaskId: question });
+    expect(await classify(older)).toEqual({ kind: "asked", followUpTaskId: question, amountCents: 35_000 });
     expect(await listed()).toEqual([]);
     Object.assign(tables.manualRefundTask.find((row) => row.id === question)!, { status: "DISMISSED" });
     expect(await classify(older)).toMatchObject({ kind: "unmatched", reason: "no-line" });
@@ -208,6 +214,45 @@ describe("one refund is asked about in one place (#4391)", () => {
     Object.assign(tables.manualRefundTask.find((row) => row.id === question)!, { status: "COMPLETED" });
     line(question, 35_000);
     requestNote("cn-fresh", 35_000, { active: true, metadata: { amountCents: 35_000, refundRequestId: "rr-1", status: "AUTHORISED" } });
+    expect(await classify(older)).toMatchObject({ kind: "spare" });
+  });
+
+  it("MUTATION: a confirmed refund is never undone for the older note, even once the fresh note can no longer be made", async () => {
+    const { older, question } = twoVoidedNotes("COMPLETED");
+    line(question, 35_000);
+    refunded(35_000);
+    operation("fresh", { status: "FAILED", replayable: false, requestPayload: { refundRequestId: "rr-1", afterVoidCreditNoteIds: ["cn-newer", "cn-older"] } });
+    expect(await classify(older)).toMatchObject({ kind: "unmatched", reason: "no-line" });
+    expect(await listed()).toEqual([{ creditNoteId: "cn-older", reason: "no-line", pickable: [] }]);
+  });
+
+  it("a note made for the confirmed refund, by the app, by hand or put back by an Undo, is matched to it when voided in its turn", async () => {
+    const { question } = twoVoidedNotes("COMPLETED");
+    line(question, 35_000);
+    refunded(35_000);
+    expect(await classify(requestNote("cn-fresh", 35_000, { createdAt: SINCE }))).toMatchObject({ kind: "undo", taskId: question });
+    const byHand = note("cn-hand", REQUEST, { amountCents: 35_000, refundRequestId: "rr-1", handBackTaskId: question });
+    expect(await classify(byHand)).toMatchObject({ kind: "undo", taskId: question });
+    Object.assign(tables.manualRefundTask.find((row) => row.id === question)!, { occurrenceKey: bankRefundVoidUndoneOccurrenceKey(PAYMENT, "cn-newer", question) });
+    expect(await classify(linkOf("cn-newer", REQUEST))).toMatchObject({ kind: "undo", taskId: question });
+  });
+
+  it("while the question is open: a note part picked or linked twice keeps its row, one beside a live note is a spare, and a retired one is listed for its Undo", async () => {
+    const { older } = twoVoidedNotes();
+    const row = tables.xeroObjectLink.find((link) => link.id === older)!;
+    Object.assign(row, { metadata: { amountCents: 35_000, refundRequestId: "rr-1", status: "DELETED", [RETIRED_NOT_FOUND_IN_XERO_KEY]: { tenantId: "tenant", actorId: "officer", retiredAt: NIGHT.toISOString() } } });
+    expect(isStandingRetirement(row as never)).toBe(true);
+    const [item] = await listBankRefundVoidsForAPerson({ ...(db as object), $queryRaw: async () => [{ id: older }] } as never);
+    expect(item).toMatchObject({ creditNoteId: "cn-older", reason: "asked", retiredNotFoundInXero: true, amountCents: 35_000, pickableLines: [] });
+
+    const twin = ownNote("cn-older", 35_000);
+    expect(await classify(older)).toMatchObject({ kind: "unmatched", reason: "linked-twice" });
+    tables.xeroObjectLink = tables.xeroObjectLink.filter((link) => link.id !== twin);
+    const pick = { status: "DISMISSED", amountCents: 5_000, raisedAmountCents: 5_000, occurrenceKey: bankRefundVoidPickOccurrenceKey(PAYMENT, "cn-older", "line-x") };
+    task("pick", pick);
+    expect(await classify(older)).toMatchObject({ kind: "unmatched", reason: "partly-picked" });
+    tables.manualRefundTask.pop();
+    requestNote("cn-live", 35_000, { active: true, metadata: { amountCents: 35_000, refundRequestId: "rr-1", status: "AUTHORISED" } });
     expect(await classify(older)).toMatchObject({ kind: "spare" });
   });
 
@@ -234,14 +279,14 @@ describe("one refund is asked about in one place (#4391)", () => {
 });
 
 describe("whether the inbound floor may stay quiet: only for a void the nightly job settles by itself", () => {
-  it.each([
-    ["an undo", () => void (paidBack("hand-back", 35_000, "rr-1"), requestNote("cn-1", 35_000)), true],
-    ["a spare", () => void (requestNote("cn-1", 35_000), requestNote("cn-live", 35_000, { active: true, metadata: { refundRequestId: "rr-1", status: "AUTHORISED" } })), true],
-    ["a deferred note", () => void (requestNote("cn-1", 35_000), operation("queued", { status: "PENDING", requestPayload: { refundRequestId: "rr-1" } })), true],
-    ["a payment's own note awaiting the heal", () => void ownNote("cn-own", 35_000, {}, { active: true }), true],
-    ["a payment's own undo", () => void (paidBack("hand-back", 35_000), ownNote("cn-own", 35_000)), true],
+  const cases: Array<[string, () => void, boolean]> = [
+    ["an undo", () => { paidBack("hand-back", 35_000, "rr-1"); requestNote("cn-1", 35_000); }, true],
+    ["a spare", () => { requestNote("cn-1", 35_000); requestNote("cn-live", 35_000, { active: true, metadata: { refundRequestId: "rr-1", status: "AUTHORISED" } }); }, true],
+    ["a deferred note", () => { requestNote("cn-1", 35_000); operation("queued", { status: "PENDING", requestPayload: { refundRequestId: "rr-1" } }); }, true],
+    ["a payment's own note awaiting the heal", () => { ownNote("cn-own", 35_000, {}, { active: true }); }, true],
+    ["a payment's own undo", () => { paidBack("hand-back", 35_000); ownNote("cn-own", 35_000); }, true],
     ["MUTATION: a request's note that waits on a person", () => void requestNote("cn-1", 35_000), false],
-    ["MUTATION: a payment's own note that waits on a person", () => void ownNote("cn-own", 35_000), false],
+    ["MUTATION: a payment's own note that waits on a person", () => { ownNote("cn-own", 35_000); }, false],
     ["MUTATION: a note whose refund is already asked about", () => {
       paidBack("hand-back", 35_000, "rr-1");
       requestNote("cn-older", 35_000);
@@ -250,9 +295,20 @@ describe("whether the inbound floor may stay quiet: only for a void the nightly 
     }, false],
     ["a live note", () => void requestNote("cn-1", 35_000, { active: true, metadata: { refundRequestId: "rr-1", status: "AUTHORISED" } }), false],
     ["no note", () => undefined, false],
-  ] as const)("%s", async (_name, seed, quiet) => {
+  ];
+  it.each(cases)("%s", async (_name, seed, quiet) => {
+    vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
     seed();
     expect(await hasVoidAwaitingFollowUp(db, PAYMENT)).toBe(quiet);
+  });
+
+  it("MUTATION: while the switch is off a payment's own unsettled note keeps it quiet, as its row takes no answer; a request's does not", async () => {
+    requestNote("cn-1", 35_000);
+    expect(await hasVoidAwaitingFollowUp(db, PAYMENT)).toBe(false);
+    ownNote("cn-own", 35_000);
+    expect(await hasVoidAwaitingFollowUp(db, PAYMENT)).toBe(true);
+    Object.assign(tables.xeroObjectLink[1]!.metadata as Row, { [BANK_REFUND_VOID_MARKER_KEY]: { outcome: "answered", at: NIGHT.toISOString() } });
+    expect(await hasVoidAwaitingFollowUp(db, PAYMENT)).toBe(false);
   });
 });
 

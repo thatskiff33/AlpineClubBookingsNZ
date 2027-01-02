@@ -127,6 +127,7 @@ export const VOIDED_LINK_SELECT = {
   role: true,
   active: true,
   metadata: true,
+  createdAt: true,
   updatedAt: true,
 } as const satisfies Prisma.XeroObjectLinkSelect;
 

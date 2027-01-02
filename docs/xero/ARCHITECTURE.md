@@ -4054,6 +4054,7 @@ classifier (`src/lib/bank-refund-void-scan.ts`) answers one of:
 | awaiting heal | The mirror is still active: the next night, after the heal. |
 | handled | Its nightly follow-up exists (the key is the claim); a link marker records a spare, a person's answer, or picks in full; or a person's picks add up to its amount (one pick when its amount cannot be read). Nothing more. |
 | deferred | A refund-note create on the payment could still mint (a row whose note Xero voided never counts). Tried again next night; listed on Stuck States after 7 days and counted in the run's summary (`deferredOverdue`). |
+| asked | A refund request's note only (#4391): another voided note of the same request already put its refund on Money to settle, and that question is open. Nothing moves and nothing is listed. |
 | spare | Live notes plus notes resolved by hand (`INV-INT-025`, never a resolved row whose own note Xero voided, #4250's shared rule, nor a refund request's note, #4265) still cover every bank hand-back and the eligible card refund cash (`resolveRefundNoteEligibleCash` less paid-another-way cash): nothing moves; a `bankRefundVoid` marker on the link records it. |
 | undo | In one transaction under `lock(1)` then the Payment row: insert the follow-up (`CANCELLED_BOOKING_HAND_BACK`, key `bank-refund-void:<paymentId>:<creditNoteId>`), unwind the amount from the allocation (`unwindLocalRefundAllocation`, oldest first, never below card refunds), reverse the hand-back's `BANK_REFUND` line (`settlementLineReversal`) and recompute the total (`reconcilePaymentAggregates`). No email, booking event or provider call. |
 | unmatched | The amount cannot be read, no single live hand-back line has it, the detail no longer holds it, it recorded a card refund's record (a "Paid another way" close or shortfall), it recorded a card refund itself (#4312, `card-refund`: a note keyed on its `PaymentRefund`, by its payload or its key), or a person has picked part of it: listed on Stuck States. A person picks the live bank refunds it recorded, one at a time, and the same undo runs for each (`pickRefundForUnmatchedVoid`, owner 18 Oct 2026), claimed under `bank-refund-void:<paymentId>:<creditNoteId>:<lineId>`; never a line its own task's live notes still record even in part (shown with its live share, left to a recorded answer), nor one larger than what is left of the note's amount. The pick that leaves nothing to pick writes a `picked` marker. A card refund's record has nothing to pick - its note is re-raised from the repair tool and the answer recorded; nor does a card refund's own note (`isCardMoneyVoidReason`), which takes a recorded answer once Xero is checked: nothing re-raises it, so a person raises it by hand where Xero should still show it. A late capture's refund is no exception: its voided note keeps its credit note's id, so the capture's sizing (`noteLateCaptureRefunds`, `classifyLateCaptureCardNote`) still counts it and a later refund of the capture asks only for itself; any other row with nothing to pick says why and takes a recorded answer. |
@@ -4080,8 +4081,10 @@ nothing else:
 - It is undone only when the request's own hand-back is live for exactly the
   note's amount. Where another voided note of the same request already put the refund
   on Money to settle and that question is open, it is `asked`: it has no refund left
-  and is not listed, so one refund is asked about in one place. Once the question is
-  answered it is classified afresh. It is unmatched, with a reason, where one note is linked in both
+  and is not listed, so one refund is asked about in one place (a retired one is, for
+  its **Undo retirement** alone). Once the question is answered it is classified
+  afresh, and never matched to the refund that answer recorded, which was made after
+  it. It is unmatched, with a reason, where one note is linked in both
   roles (`linked-twice`) or an officer resolved the request's note by hand and no
   number was recorded (`resolved-by-hand`). Both may still be picked, and the
   panel says what to check in Xero first. An answer on one row of a note
@@ -4141,7 +4144,7 @@ request's role.
 no transaction, no lock, no write, no provider call; `--list` adds ids,
 `--json` is machine-readable) sorts every voided note with the job's own
 classifier into: awaiting heal; handled (follow-up, spare, answered, picked);
-deferred; spare; undo with the payment's total already below its detail or
+deferred; asked; spare; undo with the payment's total already below its detail or
 still equal to it; unmatched by reason (amount unknown, no line, ambiguous,
 detail short, paid another way, coverage unknown, linked twice, resolved by hand, partly picked - counted at
 what is left to pick). It also counts bank-transfer payments whose
@@ -4472,8 +4475,9 @@ coverage hides the card cash. So the alert names the payment, its booking and
 the note whose change raised it, and its advice
 (`BANK_TRANSFER_REFUND_SHORTFALL_ADVICE`, quoted by the Xero guide's
 troubleshooting row) asks for a note by hand only for a refund whose note was
-never raised. A void reaches the alert only where it waits on a person or has been
-answered: while the nightly follow-up will settle a voided note by itself the floor logs at info and raises
+never raised. A void reaches the alert only where a person can act on it or has
+answered it: while the nightly follow-up will settle a voided note by itself, or a
+payment's own unsettled one takes no answer because its switch is off, the floor logs at info and raises
 nothing (`hasVoidAwaitingFollowUp`, the job's own classifier), and once the follow-up has undone it the
 rows no longer hold its cash. What is left is a void listed on Stuck States, or one answered with the cash
 still recorded (a `bankRefundVoid` marker on its link), whose replacement comes

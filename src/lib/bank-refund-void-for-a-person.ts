@@ -133,8 +133,8 @@ export interface BankRefundVoidForAPerson {
   foundVoidedAt: string;
   /** #5233: an operator retired the note because Xero does not hold it (`INV-PAY-172`); Xero never voided it. */
   retiredNotFoundInXero: boolean;
-  /** Why it is here: unmatched (a person picks), or deferred too long (shown, nothing to pick yet). */
-  reason: BankRefundVoidUnmatchedReason | "deferred";
+  /** Why it is here: unmatched (a person picks), deferred too long (shown, nothing to pick yet), or retired with its refund asked about on Money to settle (shown for its Undo alone, #4391). */
+  reason: BankRefundVoidUnmatchedReason | "deferred" | "asked";
   /** For an unmatched note, the payment's live bank refunds it may have recorded. Empty otherwise. */
   pickableLines: PickableHandBackLine[];
   /** For an unmatched note, the bank refunds not offered because their own live notes still record part of them. */
@@ -155,7 +155,9 @@ export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new 
     if (!note?.bookingId) continue;
     const c = note.classification;
     const unmatched = c.kind === "unmatched";
-    if (!unmatched && !(c.kind === "deferred" && note.link.updatedAt.getTime() < deferredBefore)) continue;
+    // #4391: a retired note keeps its row while its refund is asked about elsewhere, for the Undo retirement only it offers.
+    const listedForUndo = c.kind === "asked" && isStandingRetirement(note.link);
+    if (!unmatched && !listedForUndo && !(c.kind === "deferred" && note.link.updatedAt.getTime() < deferredBefore)) continue;
     items.push({
       linkId,
       role: note.link.role,
@@ -163,11 +165,11 @@ export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new 
       bookingId: note.bookingId,
       creditNoteNumber: note.link.xeroObjectNumber ?? null,
       creditNoteId: note.link.xeroObjectId,
-      amountCents: c.kind === "unmatched" ? c.amountCents : null,
+      amountCents: c.kind === "unmatched" || c.kind === "asked" ? c.amountCents : null,
       remainingCents: c.kind === "unmatched" ? c.remainingCents : null,
       foundVoidedAt: note.link.updatedAt.toISOString(),
       retiredNotFoundInXero: isStandingRetirement(note.link),
-      reason: c.kind === "unmatched" ? c.reason : "deferred",
+      reason: c.kind === "unmatched" ? c.reason : c.kind === "asked" ? "asked" : "deferred",
       pickableLines:
         c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason)
           ? await readPickableHandBackLines(db, note, note.bookingId, c.remainingCents)

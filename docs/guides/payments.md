@@ -867,9 +867,10 @@ does for a matched note - it then appears here with the same question. A note
 that recorded several refunds takes one pick per refund, each with its own
 question here, until the picks add up to its amount.
 
-This only happens once your administrator has switched it on (see
+For a payment's own refund notes this only happens once your administrator has switched it on (see
 [`UPGRADING.md`](../UPGRADING.md)); until then the app only reports what it
-would do, and the Stuck States list is read-only.
+would do, and their rows on Stuck States are read-only. A refund request's are
+always followed up (#4391).
 
 If **Refund to re-confirm** arose because a note was retired by mistake and
 the connected Xero organisation now holds it, use **Undo retirement** on that

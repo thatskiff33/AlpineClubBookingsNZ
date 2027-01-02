@@ -95,7 +95,7 @@ async function openHandBackQuestions(tx: Tx, paymentId: string): Promise<{ detai
     if (classification.kind === "not-in-scope" || classification.kind === "handled" || classification.kind === "spare") continue;
     // A note that recorded a card refund, or its "Paid another way" close, asks nothing: that record says what went back.
     if (classification.kind === "unmatched" && isCardMoneyVoidReason(classification.reason)) continue;
-    open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
+    open.push({ noteId: note.link.xeroObjectId, waiting: classification.kind === "awaiting-heal" || classification.kind === "deferred", cents: classification.kind === "undo" || classification.kind === "asked" ? classification.amountCents : classification.kind === "unmatched" ? classification.remainingCents : null });
   }
   if (open.length === 0) return null;
   const named = (notes: typeof open) => notes.map((note) => note.noteId).join(", ");
