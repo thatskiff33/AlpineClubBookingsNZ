@@ -62,10 +62,8 @@ test("read-only admin views every area but cannot write", async ({
   await expectSettled(page, heading(page, /finance workspace/));
   await expectSkipLinkReachesMain(page);
   // In-page fetch so the write carries the browser's full request context.
-  // The members route deliberately maps forbidden -> 401 "Unauthorized"
-  // (adminGuardOptions.forbiddenResponse override in
-  // src/app/api/admin/members/route.ts), so a refused write is 401 here, not
-  // the guard's default 403. Either way: view-only cannot create members.
+  // A signed-in role without the permission gets the guard's 403, never a 401,
+  // which means "not signed in" (#6011).
   const write = await page.evaluate(async () => {
     const res = await fetch("/api/admin/members", {
       method: "POST",
@@ -74,8 +72,8 @@ test("read-only admin views every area but cannot write", async ({
     });
     return { status: res.status, body: await res.text() };
   });
-  expect(write.status, `write response: ${write.body}`).toBe(401);
-  expect(write.body).toContain("Unauthorized");
+  expect(write.status, `write response: ${write.body}`).toBe(403);
+  expect(write.body).toContain("Forbidden");
 });
 
 test("booking officer manages bookings but is blocked from content", async ({

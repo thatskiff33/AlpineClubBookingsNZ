@@ -170,7 +170,7 @@ describe("public request: member search", () => {
   it.each([
     ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, MEMBER_SEARCH_FORBIDDEN_REASON],
-    ["the 401 the search route sends", refused401, MEMBER_SEARCH_UNAUTHORISED_REASON],
+    ["the 401 a lapsed sign-in gets", refused401, MEMBER_SEARCH_UNAUTHORISED_REASON],
     ["a success that cannot be read", page200, "Failed to search members"],
     ["a dropped connection", dropped, "Failed to search members"],
   ])("words %s", async (_case, answer, expected) => {

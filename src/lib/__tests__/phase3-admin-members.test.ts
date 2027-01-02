@@ -3253,7 +3253,7 @@ describe("Phase 3: Admin Member Management", () => {
   // ── Member Create (POST) ──
 
   describe("Member Create", () => {
-    it("returns 401 for non-admin", async () => {
+    it("returns 403 for non-admin", async () => {
       mockedAuth.mockResolvedValue(memberSession);
       vi.mocked(prisma.member.findUnique).mockResolvedValueOnce(userAccessMember as any);
       const req = new NextRequest("http://localhost/api/admin/members", {
@@ -3262,7 +3262,7 @@ describe("Phase 3: Admin Member Management", () => {
         headers: { "Content-Type": "application/json" },
       });
       const res = await createMember(req);
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
     });
 
     it("rejects duplicate email", async () => {
