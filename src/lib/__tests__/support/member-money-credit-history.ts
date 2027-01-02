@@ -149,8 +149,11 @@ export class CreditHistory {
     const credit = await import("@/lib/member-credit");
     this.tick();
     const journal = await this.journal();
-    await this.prisma.payment.update({ where: { bookingId }, data: { creditAppliedCents: { increment: cents } } });
-    await this.prisma.$transaction((tx) => credit.applyCreditToBooking(memberId, cents, bookingId, tx, CLUB_FORMAT_TEST, { journal }));
+    // Both in one transaction, as a booking writes them: a trial run reading between the two would find the payment and the credit rows apart.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({ where: { bookingId }, data: { creditAppliedCents: { increment: cents } } });
+      await credit.applyCreditToBooking(memberId, cents, bookingId, tx, CLUB_FORMAT_TEST, { journal });
+    });
   }
 
   async cancel(bookingId: string, refundMethod: "card" | "credit" = "credit"): Promise<void> {

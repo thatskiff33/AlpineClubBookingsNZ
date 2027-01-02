@@ -125,7 +125,7 @@ describe("the owner's list", () => {
   it("says what a member's credit came to, why each row is left out, and what to put right first", () => {
     expect(formatTrialOutcome(creditReady, money)).toEqual([
       "CREDIT READY  m-1  given $100.00, spent on bookings $60.00, came back from bookings $0.00, taken off $0.00; credit left $40.00, and the app says $40.00",
-      "    note: $100.00 was given before officers chose an account; it is shown as goodwill, the club's rule for old grants",
+      "    note: $100.00 was given before officers chose an account; it is shown as goodwill",
     ]);
     expect(formatTrialOutcome({ ...creditReady, kind: "CREDIT_ALREADY_POSTED", notes: [] }, money)).toEqual([expect.stringContaining("CREDIT ALREADY POSTED  m-1")]);
     expect(formatTrialOutcome(creditOut, (cents) => (cents < 0 ? `-${money(-cents)}` : money(cents)))).toEqual([

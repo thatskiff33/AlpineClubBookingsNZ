@@ -36,4 +36,5 @@
   - a failed give-back judges its own booking alone: `C` "a give-back that fails after a spend on its booking posted ..."
   - a whole grant is not taken back while part is held: `C` "a whole grant is not taken back while a left-out spend holds part of it"
   - the reason names what is wrong with the credit a Xero note funded: `C` "an outside spend on credit a deduction of unknown split may have drawn on ..."
+  - the app's own balance asked apart from the census: `C` "MUTATION: every row posted and the census content, but the app's balance a cent more ..."
   - a joiner paid for during the run: `B` "one with account credit on their place, paid for after the run ..."

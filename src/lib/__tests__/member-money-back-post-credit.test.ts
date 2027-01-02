@@ -8,7 +8,7 @@
 import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const legacy = vi.hoisted(() => ({ backPostBooking: vi.fn(), resolveContext: vi.fn(), locked: [] as Array<{ bookings: string[]; members: string[] }>, onLock: null as null | (() => void) }));
+const legacy = vi.hoisted(() => ({ backPostBooking: vi.fn(), resolveContext: vi.fn(), locked: [] as Array<{ bookings: string[]; members: string[] }>, onLock: null as null | (() => void), appCentsOut: 0 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/booking-ledger-back-post", () => {
   const lockBookingsForBackPost = async (_tx: unknown, readIds: () => Promise<string[]>, onGlobalLock?: () => void, readMemberIds?: () => Promise<string[]>) => {
@@ -19,6 +19,10 @@ vi.mock("@/lib/booking-ledger-back-post", () => {
     return bookings;
   };
   return { backPostBooking: legacy.backPostBooking, lockBookingsForBackPost, lockBookingForBackPost: async (tx: unknown, id: string, onGlobalLock?: () => void) => (await lockBookingsForBackPost(tx, async () => [id], onGlobalLock)).length > 0 };
+});
+vi.mock("@/lib/member-credit", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/member-credit");
+  return { ...real, getMemberCreditBalance: async (...args: Parameters<typeof real.getMemberCreditBalance>) => (await real.getMemberCreditBalance(...args)) + legacy.appCentsOut };
 });
 vi.mock("@/lib/booking-ledger-projection-census-store", () => ({
   evaluateWithJournal: ({ bookingId }: { bookingId: string }) => ({ bookingId, lineCount: 1, coverage: [], bookingClass: null, bookingInstances: [], integrity: [], identities: [], info: {} }),
@@ -140,6 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   legacy.locked.length = 0;
   legacy.onLock = null;
+  legacy.appCentsOut = 0;
   legacy.resolveContext.mockResolvedValue(memberMoneyTestContext());
 });
 
@@ -409,8 +414,14 @@ describe("who gave it and who took it away", () => {
     const { credit, left, words } = await t.run();
     expect(left).toEqual([["own", "incomplete approval"], ["unasked", "incomplete approval"]]);
     expect(credit).toMatchObject({ notes: [{ kind: "GOODWILL_ASSUMED", cents: 10_000 }] });
-    expect(words).toContain("    note: $100.00 was given before officers chose an account; it is shown as goodwill, the club's rule for old grants");
+    expect(words).toContain("    note: $100.00 was given before officers chose an account; it is shown as goodwill");
     expect(words).toContain("    +$5.00  own  incomplete approval: it was the member's own money, and the app did not keep which account it arrived in");
+  });
+
+  it("MUTATION: every row posted and the census content, but the app's balance a cent more: listed, never READY", async () => {
+    legacy.appCentsOut = 1;
+    const { credit } = await oldCredit().grant("given", 10_000, day("02-01")).run();
+    expect(credit).toMatchObject({ kind: "CREDIT_LEFT_OUT", ledgerCents: 10_000, appCents: 10_001, rows: [], problems: ["the journal's credit is not the app's balance"] });
   });
 
   it("an opening credit reversed, and own money withdrawn, each take back their own grant; a spend before then could use it", async () => {

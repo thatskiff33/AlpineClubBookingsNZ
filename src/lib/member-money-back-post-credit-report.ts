@@ -91,7 +91,7 @@ function advice(rows: readonly TrialCreditRow[]): string[] {
 }
 
 const NOTE_WORDS: Record<TrialCreditNote["kind"], (amount: string) => string> = {
-  GOODWILL_ASSUMED: (amount) => `${amount} was given before officers chose an account; it is shown as goodwill, the club's rule for old grants`,
+  GOODWILL_ASSUMED: (amount) => `${amount} was given before officers chose an account; it is shown as goodwill`,
   ON_A_BOOKING_NOT_PAID: (amount) => `${amount} is on a booking that is not paid yet, so the ledger still holds it as the member's; it joins the journal with that booking`,
   NEVER_SOLD: (amount) => `${amount} was spent on a booking with no sale to post, and all of it came back, so there is nothing to post`,
 };

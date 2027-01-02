@@ -19,6 +19,7 @@ import process from "node:process";
 import { describeBackPostTarget } from "../src/lib/booking-ledger-back-post-report";
 import { parseBookingLedgerAcknowledgements } from "../src/lib/booking-ledger-projection-census-report";
 import { getClubFormat } from "../src/lib/club-format-settings";
+import logger from "../src/lib/logger";
 import { runMemberMoneyTrial } from "../src/lib/member-money-back-post";
 import { formatTrialLocks, formatTrialOutcome, formatTrialSummary, trialNeedsAttention } from "../src/lib/member-money-back-post-report";
 import { prisma } from "../src/lib/prisma";
@@ -85,6 +86,8 @@ function parseArgs(argv: readonly string[]): Options {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
+  // The live doors log each credit row they leave for this run, on the same output as the report, which names every one itself.
+  logger.level = "warn";
   process.stdout.write(`${describeBackPostTarget(process.env.DATABASE_URL ?? "", { apply: false, confirmDatabase: null })}\n`);
   process.stdout.write("For a restored copy only: this takes the club-wide booking lock about once a booking. Nothing is saved.\n\n");
   const format = await getClubFormat();

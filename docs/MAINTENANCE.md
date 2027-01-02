@@ -3595,7 +3595,7 @@ not faults: credit spent on a booking with no sale in the journal, all of which
 came back, posts nothing, and credit on a booking not paid yet joins the journal
 with it.
 
-One fault is not narrowed to its booking. Where the database's own money checks
+Two faults are not narrowed to one booking. Where the database's own money checks
 refuse the final save (`JOURNAL_REFUSED`), or a credit row or a group's payment
 fails in a way no rule names (`UNEXPECTED_ERROR`), every booking the member's
 credit touched is listed with that reason, and the member's credit is not tried.
