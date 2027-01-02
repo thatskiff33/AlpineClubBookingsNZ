@@ -516,6 +516,21 @@ interface FakeXero {
     expect(await paidBack()).toEqual([5_000, 35_000]);
   });
 
+  it("MUTATION (never the payment's): a request's refund is another role's before, between and after the undo, so it makes no room for and takes none from the payment's own notes", async () => {
+    await paidBankTransfer("a");
+    await refundedRequest("a", 35_000);
+    const otherRoles = async () => {
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentOf("a") }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+      return { payments: (await scan.refundNoteHandBackTasks(prisma, payment.id)).size, others: await scan.bankRefundsOfOtherNotesCents(prisma, payment, (await money("a")).detail) };
+    };
+    expect(await otherRoles()).toEqual({ payments: 0, others: 35_000 });
+    await voidInXero("a", 35_000);
+    await followUp.runBankRefundVoidFollowUp();
+    expect(await otherRoles()).toEqual({ payments: 0, others: 0 });
+    await answer((await followUps("a"))[0]!.id, { answer: "fresh-note" });
+    expect(await otherRoles()).toEqual({ payments: 0, others: 35_000 });
+  });
+
   it("the ledger census explains an undone appeal at every step: waiting, answered, and kept by the club", async () => {
     const { readBookingLedgerCensusRow } = await import("@/lib/booking-ledger-projection-census-store");
     const { evaluateWithJournal } = await import("@/lib/booking-ledger-projection-census-store");
