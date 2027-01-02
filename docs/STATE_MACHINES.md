@@ -4041,6 +4041,18 @@ whatever the bed arithmetic says (`INV-CAP-021`), so the entry keeps its queue
 position until the hold is released rather than being offered or cancelled. The
 member is never told which of the two kept them waiting (ADR-001 decision 6).
 
+Each offer also stores an entry for the in-app notification feed (#5467,
+`INV-CAP-048`). Nothing shows one yet. It follows the offer and decides nothing:
+
+```text
+WAITLISTED -> WAITLIST_OFFERED -> entry stored, unread, in the same transaction
+window restarted -> entry unchanged
+offer ends, any way -> entry unchanged, and no longer counts
+same entry offered again -> a new entry, unread
+held offer with no entry -> the waitlist job stores one
+entry over 30 days old, its offer no longer held -> the waitlist job deletes it
+```
+
 Cross-lodge offers (ADR-004, `waitlistOfferedLodgeId` set) accept
 differently: the entry never changes lodge. Confirming re-checks the
 quoted price, creates a fresh booking at the offered lodge through the

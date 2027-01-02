@@ -166,6 +166,8 @@ const mockTx = {
     createMany: vi.fn().mockResolvedValue({ count: 0 }),
     findMany: vi.fn().mockResolvedValue([]),
   },
+  // #5467: the offer records its entry in the notification feed.
+  memberNotification: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
   emailLog: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   alertCooldown: { findMany: vi.fn().mockResolvedValue([]) },
 };

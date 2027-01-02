@@ -123,6 +123,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   LoginThrottle: OPERATIONAL,
   AlertCooldown: OPERATIONAL,
   OwedNotice: OPERATIONAL,
+  MemberNotification: "additionalRecords.MemberNotification",
   PaymentRecoveryOperation: OPERATIONAL,
   // The same financial evidence as a refund row: a payment that may be shared,
   // a Stripe refund id, and the officer who answered. Not filtered to one subject.

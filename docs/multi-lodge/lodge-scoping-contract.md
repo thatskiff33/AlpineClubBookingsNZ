@@ -693,6 +693,9 @@ new ADR:
   `OwedNotice` (#5433) is a notice a committed change still owes; it names
   its subject (a booking today) as a plain id with no relation, and the
   subject carries the lodge, so the marker has none.
+  `MemberNotification` (#5467, `INV-CAP-048`) is an entry in a member's in-app
+  notification feed; it names its booking the same way, and the booking carries
+  the lodge, and the lodge offered, so the entry has neither.
 - Inductions (`InductionChecklistTemplate`/`MemberInduction*`, all kinds
   including `HUT_LEADER`): inductions certify the member, not a building
   (recorded 2026-07-03). If hut-leader inductions ever diverge per lodge,

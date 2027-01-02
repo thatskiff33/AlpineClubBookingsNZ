@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { BookingStatus } from "@prisma/client";
 import { expireStaleOffers, processWaitlistForDates } from "./waitlist";
+import { ensureWaitlistOfferNotifications, pruneWaitlistOfferNotifications } from "@/lib/member-notifications";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -335,6 +336,25 @@ export async function processWaitlistCron(): Promise<{
   return result;
 }
 
+/**
+ * The notification feed's upkeep (#5467, `INV-CAP-048`). Before the waitlist's own
+ * work, which can throw once it is done (`WaitlistReofferFailedError`), and each
+ * step apart, so a failure here is logged and stops nothing.
+ */
+async function maintainOfferNotifications(): Promise<void> {
+  for (const [step, run] of [
+    ["reconcile", () => ensureWaitlistOfferNotifications()],
+    ["prune", () => pruneWaitlistOfferNotifications()],
+  ] as const) {
+    try {
+      const rows = await run();
+      if (rows > 0) logger.info({ step, rows, job: "waitlist-processor" }, "Waitlist offer notifications updated");
+    } catch (err) {
+      logger.error({ err, step, job: "waitlist-processor" }, "Waitlist offer notification upkeep failed; the waitlist run continues");
+    }
+  }
+}
+
 export async function runWaitlistProcessorCron(
   dependencies: WaitlistProcessorCronDependencies = {}
 ): Promise<WaitlistProcessorCronResult> {
@@ -351,6 +371,7 @@ export async function runWaitlistProcessorCron(
     };
   }
 
+  await maintainOfferNotifications();
   const result = await processWaitlistCron();
   return {
     cronStatus: "SUCCESS",

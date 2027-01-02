@@ -71,6 +71,7 @@ async function teardown() {
   await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.payment.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.memberNotification.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.booking.deleteMany({ where: { id: BOOKING } });
   await prisma.choreTemplate.deleteMany({ where: { id: P } });
   await prisma.memberAccessRole.deleteMany({ where: { memberId: { startsWith: P } } });
@@ -324,6 +325,17 @@ async function teardown() {
     expect(text).not.toContain(`${P}-pp-other`);
     const booker = await officerFile({ memberId: BOOKER });
     expect(booker.file.additionalRecords?.XeroCashCredit).toEqual([]);
+  });
+
+  it("includes notifications on the subject's own bookings, and never on one they are only a guest on (#5467)", async () => {
+    await prisma.memberNotification.create({
+      data: { id: `waitlist-offer:${BOOKING}:1`, kind: "waitlist-offer", bookingId: BOOKING, eventAt: night(1), readAt: night(2) },
+    });
+    const booker = await officerFile({ memberId: BOOKER });
+    expect(booker.file.additionalRecords?.MemberNotification).toEqual([
+      { kind: "waitlist-offer", bookingId: BOOKING, eventAt: night(1), readAt: night(2) },
+    ]);
+    expect((await ownFile()).file.additionalRecords?.MemberNotification).toEqual([]);
   });
 
   it("includes the subject's sign-offs on other people's inductions", async () => {

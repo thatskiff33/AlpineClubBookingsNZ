@@ -4082,6 +4082,29 @@ model OwedNotice {
   @@index([kind, stampedAt])
 }
 
+// #5467 (`INV-CAP-048`): an entry in the in-app notification feed: that a booking
+// event happened, and whether the member has seen it. Identity and read state
+// only; a deadline, lodge, date or price is read live from the booking. The id is
+// `<kind>:<bookingId>:<eventAtMs>`, so the write is by primary key with ON CONFLICT
+// DO NOTHING and can never abort the transaction. `kind` is plain text, so a
+// release can add one the release draining beside it does not know. `bookingId`
+// has NO foreign key, as on OwedNotice, so the offer's transaction locks no row
+// for it. No member column either: the entry is for the booking's owner, read
+// live (`INV-SSOT-005`), and follows the booking through a member merge.
+model MemberNotification {
+  id        String    @id
+  kind      String
+  bookingId String
+  // When the event happened; for an offer, `Booking.waitlistOfferedAt`, never its deadline.
+  eventAt   DateTime
+  // Null until the member has seen it.
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([bookingId])
+  @@index([kind, createdAt])
+}
+
 model PaymentRecoveryOperation {
   id                   String                         @id @default(cuid())
   type                 PaymentRecoveryOperationType

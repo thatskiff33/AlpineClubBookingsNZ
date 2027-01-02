@@ -2227,6 +2227,11 @@ The source of truth is `prisma/schema.prisma`. Key domains are:
   attempt never sent (`src/lib/owed-notice/`, Email Retry Lifecycle in
   `docs/STATE_MACHINES.md`). Ids and whole numbers only, and no foreign key
   to its subject.
+- Member notifications (`MemberNotification`, #5467, `INV-CAP-048`): the in-app
+  feed's entries, written by the booking event they are about
+  (`src/lib/member-notifications.ts`). Waitlist offers are the only kind, and
+  nothing shows one yet. An entry holds which event it is and when it was read;
+  everything else is read live from the booking, to which it has no foreign key.
 - Public website content records: `PageContent` owns routable page
   header/body/menu content, while `SiteContent` owns shared public chrome such
   as the editable footer columns that never appear in the website menu.

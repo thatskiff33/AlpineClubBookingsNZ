@@ -37,6 +37,7 @@ import { refuseBookingsWithFinancialHistory } from "./seed-financial-history-gua
 import { createPrismaPgAdapter } from "../src/lib/prisma-adapter";
 import { prisma as applicationPrisma } from "../src/lib/prisma";
 import { redeemPromoCode } from "../src/lib/promo";
+import { ensureWaitlistOfferNotifications } from "../src/lib/member-notifications";
 import { getClubFormat } from "../src/lib/club-format-settings";
 import { bankRefundVoidFollowUpOccurrenceKey } from "../src/lib/bank-refund-void-follow-up-key";
 import { bankRefundVoidFollowUpReviewContext } from "../src/lib/bank-refund-void-follow-up-copy";
@@ -182,6 +183,7 @@ async function cleanup() {
   await prisma.bookingRequest.deleteMany();
   await prisma.booking.updateMany({ data: { parentBookingId: null } });
   await prisma.booking.deleteMany();
+  await prisma.memberNotification.deleteMany();
   await prisma.workPartyEvent.deleteMany();
   await prisma.promoCodeAssignment.deleteMany();
   await prisma.promoCode.deleteMany();
@@ -1529,6 +1531,10 @@ async function main() {
 
     console.log("Second demo lodge seeded (DEMO_SECOND_LODGE=1): West Ridge Hut + 2 rooms + 3 bookings");
   }
+
+  // The seeded waitlist offers' notification entries (#5467): no offer pass made
+  // these offers, and the waitlist job does not run in staging.
+  await ensureWaitlistOfferNotifications(prisma);
 
   // -------------------------------------------------------------------------
   // Summary

@@ -53,6 +53,7 @@ import {
   recordWaitlistLapseNoticesOwed,
 } from "@/lib/waitlist-offer-expired-notice";
 import { claimWaitlistDayPass, waitlistDayPassOpportunities } from "@/lib/waitlist-day-pass";
+import { recordWaitlistOfferNotification } from "@/lib/member-notifications";
 import { waitlistOfferExpiresAt } from "@/lib/waitlist-offer-window";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
@@ -351,6 +352,7 @@ export async function processWaitlistForDates(
           },
         });
 
+        await recordWaitlistOfferNotification(tx, { bookingId: candidate.id, offeredAt });
         offeredBookingId = candidate.id;
         const owner = bookingOwner(candidate);
         offered = {

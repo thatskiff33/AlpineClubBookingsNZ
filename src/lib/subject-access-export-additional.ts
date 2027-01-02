@@ -25,7 +25,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
     AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
-    BookingCreateRequest,
+    BookingCreateRequest, MemberNotification,
   ] = await Promise.all([
     prisma.membershipSubscriptionChargeCoverage.findMany({ where: own, select: { chargeId: true, releasedAt: true, createdAt: true } }),
     prisma.memberJoiningFeeCharge.findMany({ where: own, select: { chargedCents: true, chargedAt: true } }),
@@ -137,6 +137,14 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     // fingerprint only match a repeat to its first press, so they are left out,
     // as is the booking's id: an officer's press books for somebody else.
     prisma.bookingCreateRequest.findMany({ where: { requestedById: memberId }, select: { createdAt: true } }),
+    // #5467: in-app notifications on their own bookings, and when they saw each.
+    // The row names only its booking (no relation), so the bookings are read first.
+    prisma.booking.findMany({ where: own, select: { id: true } }).then((bookings) =>
+      prisma.memberNotification.findMany({
+        where: { bookingId: { in: bookings.map(({ id }) => id) } },
+        orderBy: { eventAt: "asc" },
+        select: { kind: true, bookingId: true, eventAt: true, readAt: true },
+      })),
   ]);
   return {
     MembershipSubscriptionChargeCoverage, MemberJoiningFeeCharge, MembershipBillingException, SeasonalMembershipAssignment,
@@ -148,6 +156,6 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
     AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
-    BookingCreateRequest,
+    BookingCreateRequest, MemberNotification,
   } satisfies Record<AdditionalRecordModel, unknown>;
 }

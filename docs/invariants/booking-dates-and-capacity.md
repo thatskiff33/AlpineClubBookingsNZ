@@ -1914,6 +1914,32 @@ capacity or double-booking violation.
 - "No emails" keeps an entry out of the pass (`INV-LOCKOUT-060`).
 - Guard: `waitlist-refusal-notices.realdb.test.ts`.
 
+### INV-CAP-048
+
+- **Each waitlist offer has one entry in the in-app notification feed**
+  (#5467), `MemberNotification`, keyed by kind, booking and the offer's
+  `waitlistOfferedAt`. The offer pass writes it in the offer's own transaction,
+  so neither is stored without the other.
+- **It holds identity and read state only.** The deadline, lodge, dates, price
+  and owner are read live from the booking and never copied: a window restart
+  (`INV-CAP-043`) moves the deadline, and a member merge moves the owner. So
+  nothing that restarts, accepts, lapses, returns or cancels an offer writes to
+  it.
+- **An entry counts only while its booking still holds that offer**
+  (`waitlistOfferMovedOn`). A later offer has a new time, so a new entry.
+- **The entry is not "told"** for `INV-CAP-043`: it changes no deadline, email
+  or place in the queue.
+- **The waitlist job keeps it up**, before its own work and without failing it.
+  It gives an entry to any held offer without one (made before the table, or by
+  the previous release during a deploy), and deletes entries over 30 days old
+  whose offer is no longer held. An offer past its deadline and not yet lapsed is
+  still held, because a restart can revive it.
+- **No foreign key and no member column.** The write locks no other row inside
+  the offer's transaction, and deleting a booking leaves an entry for the job to
+  delete.
+- Limit: nothing shows an entry yet.
+- Guards: `member-notifications.realdb.test.ts`, `member-notifications.test.ts`.
+
 ### INV-LIFE-062
 
 A `HutLeaderAssignment` may additionally hold ONE bed (`bedId`), which makes it

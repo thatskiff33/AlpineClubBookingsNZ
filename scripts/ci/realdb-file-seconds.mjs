@@ -204,6 +204,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/member-money-refund-appeal-merge.realdb.test.ts": 40,
   "src/lib/__tests__/member-money-refunds.realdb.test.ts": 10,
   "src/lib/__tests__/member-money-subscriptions.realdb.test.ts": 5,
+  "src/lib/__tests__/member-notifications.realdb.test.ts": 8,
   "src/lib/__tests__/member-parent-partner-exclusion-races.realdb.test.ts": 3,
   "src/lib/__tests__/member-unarchive-races.realdb.test.ts": 2,
   "src/lib/__tests__/membership-family-rebill.realdb.test.ts": 5,

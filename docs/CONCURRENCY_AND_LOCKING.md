@@ -452,6 +452,21 @@ after the commit with no advisory key. A notice or a failed copy that is out of 
 is ended together with its receipt in a short transaction of its own, by primary
 key; the copy's retirement keeps its guard, and a lost one leaves the receipt. Raced in `waitlist-refusal-notices.realdb.test.ts`.
 
+**An offer's notification entry joins the offer pass, not a lock** (#5467,
+`INV-CAP-048`). `processWaitlistForDates` inserts one `MemberNotification` row
+just before the offer's owed notices, under the `lock(1)` and lodge keys it
+already holds. It is `ON CONFLICT DO NOTHING` on a primary key made from the
+booking and the offer's time, so it cannot raise a unique-key error, and the
+table has no foreign key, so it locks no `Booking` or `Member` row. The waitlist
+job's two upkeep steps, `ensureWaitlistOfferNotifications` and
+`pruneWaitlistOfferNotifications`, run before the job's own work with no
+transaction and no advisory key: each is one read of the held offers, then one
+insert or one delete. Neither can disagree with a pass running beside it. The insert
+uses the same id, and an entry whose offer ends after the read is inert. The
+delete takes only entries over 30 days old, and an offer that had ended by the
+read never comes back under the same time. No key, tier, order, budget or
+provider call is added. Raced in `member-notifications.realdb.test.ts`.
+
 #### The waitlist offer window's restart (#5433)
 
 `restartWaitlistOfferWindow` (`waitlist-offer-window-restart.ts`,

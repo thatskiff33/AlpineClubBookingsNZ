@@ -92,6 +92,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   LoginThrottle: "personal",
   AlertCooldown: "personal",
   OwedNotice: "personal",
+  MemberNotification: "personal",
   PaymentRecoveryOperation: "personal",
   // Which dashboard refund paid a card-refund debt, or that it paid none.
   // Financial evidence on the payment, plus the officer who answered.

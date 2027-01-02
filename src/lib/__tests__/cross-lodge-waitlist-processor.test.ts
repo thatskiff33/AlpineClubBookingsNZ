@@ -138,6 +138,8 @@ function makeTx(candidates: ReturnType<typeof candidate>[]) {
     },
     // #5433: the offer records its owed notices in this transaction.
     owedNotice: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    // #5467: and its entry in the notification feed.
+    memberNotification: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     waitlistRefusalReceipt: { findMany: vi.fn().mockResolvedValue([]), createManyAndReturn: vi.fn().mockResolvedValue([]) },
   };
 }
