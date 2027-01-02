@@ -238,7 +238,7 @@ vi.mock("@/lib/prisma", () => ({
       // #4447: the snapshot read and the unlisted-allocation retire are new
       // reads. They answer [] here, without taking a slot from the ordered
       // `linkFindMany` queue the cases below already set up. A live note still
-      // writes each allocation it lists through `writeCurrentCreditNoteAllocation`.
+      // writes each allocation it lists through `writeCurrentCreditNoteAllocations`.
       findMany: (args: { where?: Record<string, unknown>; select?: Record<string, unknown> }) => {
         const where = args?.where ?? {};
         const select = args?.select ?? {};
@@ -678,6 +678,8 @@ describe("processStoredXeroInboundEvents", () => {
           update: mocks.inboundUpdate,
         },
         payment: {
+          // #5685: no bank transfer on the allocated invoices, so a note's writes decide nobody and the recount does.
+          findMany: async () => [],
           findFirst: async ({ where }: { where: { id: string } }) => ({ id: where.id }),
           findUnique: mocks.paymentFindUnique,
           update: mocks.paymentUpdate,

@@ -2780,7 +2780,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.
-    inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"], "held floor alerts");
+    inOrder(text.slice(text.indexOf("export async function withHeldFloorAlerts<T>(")), ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"], "held floor alerts");
   });
 
   it("keeps school held-reuse on global -> lodge -> re-read -> guarded claim", () => {

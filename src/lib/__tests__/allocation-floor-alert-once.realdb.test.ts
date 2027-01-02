@@ -242,7 +242,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(floorAlerts).toHaveLength(1);
     });
 
-    it("MUTATION (send only on success): a later removal in the loop throws after an earlier one committed: the earlier removal's alert goes out once", async () => {
+    it("MUTATION (#5685, one transaction): a later link's removal that throws takes the earlier one back with it and alerts nobody; the retry turns both off and alerts once", async () => {
       await seed({ storedCents: 10_000, detailCents: 10_000, allocated: true, alsoOther: true });
       const xeroSync = await import("@/lib/xero-sync");
       const original = xeroSync.upsertXeroObjectLink;
@@ -256,6 +256,10 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       } finally {
         spy.mockRestore();
       }
+      expect(await allocationActive()).toBe(true);
+      expect(floorAlerts).toHaveLength(0);
+
+      await sync(false);
       expect(await allocationActive()).toBe(false);
       expect(floorAlerts).toHaveLength(1);
       expect(floorAlerts[0]!.operation).toBe(`inbound-credit-note-repair:${NOTE_ID}`);
