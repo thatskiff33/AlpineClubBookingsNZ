@@ -169,43 +169,32 @@ describe("who sees the card refunds Stripe gave up on", () => {
     cleanup();
 
     mocks.areas = ["support", "finance"];
-    mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([
-      {
-        linkId: "link-1", bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 20_000,
-        foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "no-line", partlyCoveredLines: [], pickableLines: [{ lineId: "line-1", amountCents: 20_000, matchesNote: true, recordedAt: null }],
-      },
-    ]);
-    // Report-only: shown, with no action and the reason why.
-    delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
+    const row = {
+      linkId: "link-1", bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 20_000,
+      foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "no-line", partlyCoveredLines: [], pickableLines: [{ lineId: "line-1", amountCents: 20_000, matchesNote: true, recordedAt: null }],
+    };
+    // MUTATION (#4391): each row by its own flag - the payment's own note report-only beside a refund request's, which may always be acted on.
+    mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([{ ...row, mayAct: false }, { ...row, linkId: "link-2", bookingReference: "B-456", creditNoteNumber: "CN-0457", mayAct: true }]);
     render(await AdminStuckStatesPage());
     expect(screen.getByText("Voided or retired bank refund notes to answer")).toBeInTheDocument();
-    expect(screen.getByTestId("bank-refund-voids-report-only")).toBeInTheDocument();
+    expect(screen.getAllByTestId("bank-refund-voids-report-only")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Pick the refund for the voided refund note on booking B-123" })).not.toBeInTheDocument();
-    cleanup();
-
-    process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES = "true";
-    try {
-      render(await AdminStuckStatesPage());
-      expect(screen.getByRole("button", { name: "Pick the refund for the voided refund note on booking B-123" })).toBeInTheDocument();
-      expect(screen.queryByTestId("bank-refund-voids-report-only")).not.toBeInTheDocument();
-    } finally {
-      delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
-    }
+    expect(screen.getByRole("button", { name: "Pick the refund for the voided refund note on booking B-456" })).toBeInTheDocument();
   });
 
   it("#4162 final review: a partly picked note says what is left; a row with nothing to pick says why in one line", async () => {
     mocks.areas = ["support", "finance"];
     mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([
       {
-        linkId: "link-1", bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 5_000,
+        linkId: "link-1", mayAct: true, bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: 5_000,
         foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "partly-picked", partlyCoveredLines: [], pickableLines: [{ lineId: "line-1", amountCents: 5_000, matchesNote: true, recordedAt: null }],
       },
       {
-        linkId: "link-2", bookingId: "booking-2", bookingReference: "B-456", creditNoteNumber: "CN-0457", amountCents: 9_000, remainingCents: 9_000,
+        linkId: "link-2", mayAct: true, bookingId: "booking-2", bookingReference: "B-456", creditNoteNumber: "CN-0457", amountCents: 9_000, remainingCents: 9_000,
         foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "detail-short", partlyCoveredLines: [{ lineId: "line-x", amountCents: 5_000, coveredCents: 2_000, recordedAt: null }], pickableLines: [],
       },
       {
-        linkId: "link-3", bookingId: "booking-3", bookingReference: "B-789", creditNoteNumber: "CN-0458", amountCents: null, remainingCents: null,
+        linkId: "link-3", mayAct: true, bookingId: "booking-3", bookingReference: "B-789", creditNoteNumber: "CN-0458", amountCents: null, remainingCents: null,
         foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "amount-unknown", partlyCoveredLines: [], pickableLines: [{ lineId: "line-3", amountCents: 4_000, matchesNote: false, recordedAt: null }],
       },
     ]);

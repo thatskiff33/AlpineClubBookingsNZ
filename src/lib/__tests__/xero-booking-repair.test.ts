@@ -656,10 +656,10 @@ function createDependencies(state: {
         findMany: vi.fn().mockImplementation(async ({ where }: any) =>
           where?.occurrenceKey?.in
             ? (state.paidAnotherWayCloses ?? []).filter((close) => where.occurrenceKey.in.includes(close.occurrenceKey))
-            : where?.occurrenceKey?.startsWith === "refund-request-hand-back:" && where?.status === "COMPLETED"
+            : where?.OR?.[0]?.occurrenceKey?.startsWith === "refund-request-hand-back:" && where.OR[0].status === "COMPLETED"
             ? (state.paidBackRefundRequests ?? [])
                 .filter((task) => where.paymentId.in.includes(task.paymentId))
-                .map((task) => ({ paymentId: task.paymentId, amountCents: task.amountCents, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `refund-request-hand-back:${task.refundRequestId ?? "rr_1"}` }))
+                .map((task, index) => ({ id: `task_paid_${index}`, status: "COMPLETED", reviewContext: null, paymentId: task.paymentId, amountCents: task.amountCents, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `refund-request-hand-back:${task.refundRequestId ?? "rr_1"}` }))
             : where?.kind === "CANCELLED_BOOKING_HAND_BACK"
             ? (state.handBackTasks ?? [])
             : where?.partPaymentReviewPaymentId
@@ -11385,7 +11385,7 @@ describe("a refund request's own note never answers for the payment's refund not
       ]);
     });
 
-    it("MUTATION (#4195, #4214): never for a request with a note row of any status - a voided note is the officer's to re-raise", async () => {
+    it("MUTATION (#4195, #4391): never for a request with a note row of any status - a voided note is a person's to re-raise", async () => {
       for (const status of ["SUCCEEDED", "FAILED", "PARTIAL", "PENDING"]) {
         const booking = await run({ operations: [requestNote({ status })], links: [], payment: { refundedAmountCents: 3000 } });
         expect(requestNoteActions(booking.actions)).toEqual([]);
@@ -11477,11 +11477,11 @@ describe("a refund request's own note never answers for the payment's refund not
     expect(noNoteAmount.actions.map((action) => action.type)).not.toContain("QUEUE_REFUND_CREDIT_NOTE");
   });
 
-  // #4195 money lens F1, #4214 (owner decision: the officer re-raises): once
+  // #4195 money lens F1, #4391 (owner decision: a person re-raises): once
   // Xero voided the request's own note and nothing live replaces it, a stale
   // FAILED row gets no Retry, so `--apply` never raises a second live credit
   // beside the one the treasurer may have raised by hand.
-  describe("#4214: a request whose own note Xero voided is the officer's to re-raise", () => {
+  describe("#4391: a request whose own note Xero voided is a person's to re-raise, from the refund list", () => {
     const failedRow = requestNote({ status: "FAILED", xeroObjectId: null, xeroObjectType: null });
     // An earlier inline retry raised cn_request on a row of its own.
     const raisedRow = requestNote({ id: "operation_request_note_retry" });
@@ -11489,7 +11489,7 @@ describe("a refund request's own note never answers for the payment's refund not
       code: "BLOCKED_BY_XERO_OPERATION",
       safeToAutoApply: false,
       actions: [],
-      summary: expect.stringContaining("An officer decides whether to raise a fresh note"),
+      summary: expect.stringMatching(/Money to settle, where the treasurer says whether to raise a fresh note; this tool never raises one\.$/),
     });
 
     it("MUTATION: --apply raises nothing for a stale FAILED row once the request's note is voided", async () => {
@@ -11517,6 +11517,16 @@ describe("a refund request's own note never answers for the payment's refund not
       expect(legacy.findings).toContainEqual(officerDecides);
       const partial = await run({ operations: [requestNote({ status: "PARTIAL" })], links: [], payment: { refundedAmountCents: 3000 } });
       expect(partial.findings).toContainEqual(officerDecides);
+    });
+
+    it("MUTATION (#4391): the fresh note a person asked for, which then failed, keeps its Retry; one from before a later void does not", async () => {
+      const key = (...voided: string[]) => `payment:payment_1:refund-request-credit-note:rr_1:v1:after-void:${voided.join(":")}`;
+      const fresh = requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null, correlationKey: key("cn_request"), idempotencyKey: key("cn_request") });
+      const retried = await run({ operations: [raisedRow, fresh], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(retried.actions.map((action) => action.key)).toContain("retry:operation_fresh_note");
+      const overtaken = await run({ operations: [raisedRow, requestNote({ id: "operation_second", xeroObjectId: "cn_second", correlationKey: key("cn_request") }), fresh], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(overtaken.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
+      expect(overtaken.findings).toContainEqual(officerDecides);
     });
 
     it("a live own note leaves the Retry as it was", async () => {

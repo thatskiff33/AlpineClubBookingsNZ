@@ -1,3 +1,5 @@
+import { RefundNoteDateLockedError, refundNoteCreateFailure } from "@/lib/xero-refund-note-date-locked";
+import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { describe, expect, it } from "vitest";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-explanation";
@@ -169,6 +171,22 @@ describe("explainXeroFailure: codes the app names itself", () => {
     const result = explainXeroFailure({ code: CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE, message: "anything", entityType: "ALLOCATION" });
     expect(result.kind).toBe("CREDIT_TOO_LOW");
     expect(result.nextStep).toContain("by itself");
+  });
+
+  it("MUTATION (#4391): a refund request's fresh note whose day is locked goes to a person, and is never offered another date", () => {
+    const refused = { response: { statusCode: 400, body: { Message: "The document date cannot be before the period lock date." } } };
+    const failure = refundNoteCreateFailure(refused, "2026-03-14");
+    expect(failure).toBeInstanceOf(RefundNoteDateLockedError);
+    const { lastErrorCode, lastErrorMessage } = xeroSyncErrorFields(failure);
+    expect(lastErrorCode).toBe("REFUND_NOTE_DATE_LOCKED");
+    expect(lastErrorMessage).toMatch(/its date, 2026-03-14, is in a locked period.*Raise the credit note by hand in Xero/);
+    const explained = explainXeroFailure({ code: lastErrorCode, message: lastErrorMessage, entityType: "CREDIT_NOTE" });
+    expect(explained).toMatchObject({ kind: "PERIOD_LOCKED", nextStep: expect.stringContaining("Raise the credit note by hand in Xero") });
+    expect(explained.nextStep).not.toContain("which date to use");
+    // Any other refusal, or a note with no date of its own to keep, is Xero's own error unchanged.
+    expect(refundNoteCreateFailure(refused, null)).toBe(refused);
+    const other = new Error("Xero 503 on create");
+    expect(refundNoteCreateFailure(other, "2026-03-14")).toBe(other);
   });
 
   it("explains an orphaned stale running row whatever its message", () => {

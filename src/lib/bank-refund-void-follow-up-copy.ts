@@ -42,9 +42,9 @@ export interface BankRefundVoidFollowUpContext {
 /** The context as the task stores it: a request's under its own key, which an older app version cannot read. */
 export function bankRefundVoidFollowUpReviewContext(context: BankRefundVoidFollowUpContext): Record<string, Record<string, string | boolean | null>> {
   const { refundRequestId, ...facts } = context;
-  return refundRequestId === null
-    ? { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: facts }
-    : { [REFUND_REQUEST_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...facts, refundRequestId } };
+  return refundRequestId
+    ? { [REFUND_REQUEST_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...facts, refundRequestId } }
+    : { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: facts };
 }
 
 /** Why an operator retired a note (`INV-PAY-172`): the one spelling `bankRefundVoidNoteEnded` and the lists share. */

@@ -529,7 +529,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       await prisma.$executeRaw`UPDATE "XeroObjectLink" SET "updatedAt" = ${new Date("2026-06-20T00:00:00.000Z")} WHERE "id" = ${linkId}`;
       const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ linkId, reason: "deferred", pickableLines: [] })]);
-      expect((await followUp.runBankRefundVoidFollowUp({ writes: false })).deferredOverdue).toBeGreaterThanOrEqual(1);
+      expect((await followUp.runBankRefundVoidFollowUp({ paymentNoteWrites: false })).deferredOverdue).toBeGreaterThanOrEqual(1);
       await prisma.xeroSyncOperation.delete({ where: { id: pending.id } });
       // The voided note's own PARTIAL row does not block.
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "undone" });
@@ -993,7 +993,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
 
       const result = await followUp.runBankRefundVoidFollowUp();
 
-      expect(result.mode).toBe("report-only");
+      expect(result.modes).toEqual({ paymentNotes: "report-only", refundRequestNotes: "writes" });
       expect(result.items.filter((item) => item.linkId === linkId)).toEqual([expect.objectContaining({ outcome: "undone", detail: expect.stringContaining("Would undo") })]);
       expect(await money()).toEqual(before);
       expect(await followUpTasks()).toEqual([]);

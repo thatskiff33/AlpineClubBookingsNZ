@@ -42,6 +42,7 @@ afterEach(() => {
 });
 
 const base = {
+  mayAct: true,
   amountCents: 20_000,
   remainingCents: 20_000,
   foundVoidedAt: "2026-06-30T00:00:00.000Z",
@@ -72,7 +73,7 @@ const TYPED_NOTE = "Checked in Xero, nothing to take back.";
 /** Opens the dialog for the row and presses its action, which posts to `pick` or `answered`. */
 async function submit(mode: "pick" | "answer") {
   const row = mode === "pick" ? pickRow : answerRow;
-  const panel: ReactElement = <BankRefundVoidsToAnswerPanel rows={[row]} writesEnabled />;
+  const panel: ReactElement = <BankRefundVoidsToAnswerPanel rows={[row]} />;
   render(panel);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`${mode === "pick" ? "Pick the refund for" : "Answer"} the voided refund note on booking ${row.bookingReference}`) }));
   const dialog = within(await screen.findByRole("dialog"));

@@ -1,13 +1,13 @@
 /**
- * #4195 review F-A, #4214 (owner decision: the officer re-raises a voided
- * refund request note; nothing does it automatically).
+ * #4195 review F-A, #4391 (owner decision: a person re-raises a voided refund
+ * request note, from the refund list; nothing does it automatically).
  *
  * The Xero Operations doors - Retry all, a row's Retry and its Requeue - all
  * queue through the REAL `enqueueXeroSyncOperationRetry`, and the queued
  * retry's worker runs the REAL `retryXeroSyncOperation`. Over a fake ledger
  * holding a stale FAILED request-note row and the PARTIAL row whose retry
  * raised the request's note, which the treasurer then voided in Xero, every
- * door refuses with the #4214 reason and nothing is queued or raised.
+ * door refuses with the one reason and nothing is queued or raised.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -114,7 +114,7 @@ beforeEach(() => {
   });
 });
 
-describe("#4214: no retry door re-raises a voided refund request note", () => {
+describe("#4391: no retry door re-raises a voided refund request note", () => {
   it("MUTATION: Retry all queues neither row, and says why", async () => {
     const response = await retryAll(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }));
     const body = await response.json();
@@ -165,5 +165,21 @@ describe("#4214: no retry door re-raises a voided refund request note", () => {
     state.links = [];
     const response = await retryOne(request("/api/admin/xero/operations/op_a/retry"), params("op_a"));
     expect(response.status).toBe(202);
+  });
+
+  it("MUTATION: the fresh note a person asked for after the void is retried as itself, until that one is voided too", async () => {
+    const fresh = requestRow({ id: "op_fresh", status: "FAILED", createdAt: new Date("2026-06-03T00:00:00Z"), correlationKey: `${KEY}:after-void:cn_100`, idempotencyKey: `${KEY}:after-void:cn_100`, requestPayload: { ...queued, documentDate: "2026-03-14" } });
+    state.operations = [...state.operations, fresh];
+    expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(202);
+    // The rows from before the void stay refused beside it.
+    expect((await retryOne(request("/api/admin/xero/operations/op_a/retry"), params("op_a"))).status).toBe(409);
+    // A note made by hand for the request was voided since: this row no longer names every void.
+    state.links = [...state.links, noteLink({ active: false, xeroObjectId: "cn_hand", xeroObjectNumber: "CN-HAND" })];
+    expect((await retryOne(request("/api/admin/xero/operations/op_fresh/retry"), params("op_fresh"))).status).toBe(409);
+  });
+
+  it("no refusal points at a button that does not exist", () => {
+    expect(VOIDED_REQUEST_NOTE_RETRY_REASON).toContain("Money to settle");
+    expect(VOIDED_REQUEST_NOTE_RETRY_REASON).not.toMatch(/4214|Xero Operations/);
   });
 });
