@@ -34,21 +34,11 @@ export function isReRaiseAfterVoids(operation: { requestPayload: unknown }, void
   return Array.isArray(named) && named.length > 0 && [...voidedNoteIds].every((id) => named.includes(id));
 }
 
-/**
- * #4195, #4391 (owner decision: a person re-raises): true when a refund
- * request raised a note that Xero has since voided and no live note of its own
- * replaces it, read from the booking repair's rows and its ACTIVE links (an
- * inactive request mirror is one a void wrote off). Such a request is never
- * re-raised automatically: the nightly follow-up puts its refund on the refund
- * list to re-confirm (`INV-ADDPAY-042`). Asked of one row (`operation`), false
- * when that row is the fresh note a person then asked for.
- */
-export function refundRequestNoteVoidedWithNoLive(
-  refundRequestId: string,
-  operations: ReadonlyArray<{ entityType: string; operationType: string; xeroObjectId: string | null; requestPayload: unknown; correlationKey?: string | null; idempotencyKey?: string | null }>,
-  activeLinks: ReadonlyArray<{ xeroObjectType: string; role: string; xeroObjectId: string; metadata: unknown }>,
-  operation?: { requestPayload: unknown },
-): boolean {
+type RepairNoteRow = { entityType: string; operationType: string; xeroObjectId: string | null; requestPayload: unknown; correlationKey?: string | null; idempotencyKey?: string | null };
+type RepairNoteLink = { xeroObjectType: string; role: string; xeroObjectId: string; metadata: unknown };
+
+/** The notes a refund request raised, from the booking repair's rows and its ACTIVE links, and whether one of them is live. */
+export function requestNotesOnRecord(refundRequestId: string, operations: readonly RepairNoteRow[], activeLinks: readonly RepairNoteLink[]): { noteIds: Set<string>; live: boolean } {
   const noteIds = new Set(
     operations
       .filter((op) => op.entityType === "CREDIT_NOTE" && op.operationType === "CREATE" && op.xeroObjectId && readRefundRequestIdFromOperation(op) === refundRequestId)
@@ -60,9 +50,27 @@ export function refundRequestNoteVoidedWithNoLive(
       link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE &&
       (readRefundRequestIdFromPayload(link.metadata) === refundRequestId || noteIds.has(link.xeroObjectId)),
   );
-  const raised = noteIds.size > 0 || own.length > 0;
-  if (raised && operation && isReRaiseAfterVoids(operation, new Set([...noteIds, ...own.map((link) => link.xeroObjectId)]))) return false;
-  return raised && !own.some((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata));
+  return { noteIds: new Set([...noteIds, ...own.map((link) => link.xeroObjectId)]), live: own.some((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata)) };
+}
+
+/**
+ * #4195, #4391 (owner decision: a person re-raises): true when a refund
+ * request raised a note that Xero has since voided and no live note of its own
+ * replaces it, read from the booking repair's rows and its ACTIVE links (an
+ * inactive request mirror is one a void wrote off). Such a request is never
+ * re-raised automatically: the nightly follow-up puts its refund on the refund
+ * list to re-confirm (`INV-ADDPAY-042`). Asked of one row (`operation`), false
+ * when that row is the fresh note a person then asked for.
+ */
+export function refundRequestNoteVoidedWithNoLive(
+  refundRequestId: string,
+  operations: readonly RepairNoteRow[],
+  activeLinks: readonly RepairNoteLink[],
+  operation?: { requestPayload: unknown },
+): boolean {
+  const { noteIds, live } = requestNotesOnRecord(refundRequestId, operations, activeLinks);
+  if (noteIds.size === 0 || live) return false;
+  return !operation || !isReRaiseAfterVoids(operation, noteIds);
 }
 
 /** #4391: where a refund request's voided note is settled, in every finding and refusal about one. */

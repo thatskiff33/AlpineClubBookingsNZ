@@ -22,7 +22,7 @@ import {
 } from "./xero-booking-repair-utils";
 import { unsettledRefundNoteRows } from "@/lib/xero-refund-note-unsettled";
 import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "@/lib/refund-request-credit-note";
-import { refundRequestNoteVoidedWithNoLive, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-voided-request-note";
+import { refundRequestNoteVoidedWithNoLive, requestNotesOnRecord, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-voided-request-note";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
 import { isDateLockedRefundNote } from "@/lib/xero-operation-error-codes";
@@ -69,8 +69,8 @@ export function addFinding(
 export function buildRetryAction(
   bookingId: string,
   match: RetryableOperationMatch,
-  /** #4391: the same refund request's other send met the locked day; the note may have been raised by hand since. */
-  { anotherSendDateLocked = false } = {},
+  /** #4391: this send of a refund request's note, or another of the same note, met a locked day, so it may have been raised by hand since. */
+  { dateLocked = isDateLockedRefundNote(match.operation) } = {},
 ) {
   const { operation } = match;
   const unanswered = mayRepeatAnUnansweredWrite(operation);
@@ -79,7 +79,7 @@ export function buildRetryAction(
     bookingId,
     type: "REQUEUE_XERO_OPERATION" as const,
     description: `Requeue Xero operation ${operation.id} (${operation.entityType}/${operation.operationType}).${unanswered ? " Xero did not answer it, so what it sent may already be there: check Xero first." : ""}`,
-    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode) && !isDateLockedRefundNote(operation) && !anotherSendDateLocked && !unanswered,
+    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode) && !dateLocked && !unanswered,
     payload: {
       operationId: operation.id,
     },
@@ -178,15 +178,21 @@ export function addUnsettledRefundCreditNoteFindings(
     // and nothing live replaces it, a person decides - no Retry, never auto.
     // The fresh note they then asked for is an ordinary failed create.
     const refundRequestId = readRefundRequestIdFromOperation(operation)!;
-    const dateLocked = paymentOperations.some((row) => isDateLockedRefundNote(row) && !isResolvedInXero(row) && readRefundRequestIdFromOperation(row) === refundRequestId);
+    const { live } = requestNotesOnRecord(refundRequestId, paymentOperations, paymentLinks);
+    // #4391: this send, or another of the same note (its key), met the locked day, and the note is still to be made.
+    const dateLocked = !live && operation.xeroObjectId === null &&
+      paymentOperations.some((row) => isDateLockedRefundNote(row) && !isResolvedInXero(row) && row.correlationKey === operation.correlationKey);
+    const madeSince = live && isDateLockedRefundNote(operation);
     const voided = refundRequestNoteVoidedWithNoLive(refundRequestId, paymentOperations, paymentLinks, operation);
-    const match = voided ? null : toRetryableOperationMatch(operation);
-    const actionKeys = match ? [addAction(actionMap, buildRetryAction(bookingId, match, { anotherSendDateLocked: dateLocked })).key] : [];
+    const match = voided || madeSince ? null : toRetryableOperationMatch(operation);
+    const actionKeys = match ? [addAction(actionMap, buildRetryAction(bookingId, match, { dateLocked })).key] : [];
     addFinding(findings, {
       code: "BLOCKED_BY_XERO_OPERATION",
       severity: "warning",
       summary: voided
         ? `A refund request's Xero refund credit note was voided in Xero and nothing live replaces it. ${VOIDED_REQUEST_NOTE_HANDLED_BY}; this tool never raises one.`
+        : madeSince
+        ? "Xero would not take this send of a refund request's fresh credit note because its date was in a locked period, and the note has been made since. Mark this job resolved; do not raise another."
         : match && dateLocked
         ? "Xero would not take a refund request's fresh credit note because its date is in a locked period. Raise it by hand in Xero, then mark the job resolved. Retry it only if that period is open again and nobody has raised one by hand."
         : match

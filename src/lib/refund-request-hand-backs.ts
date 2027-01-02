@@ -37,9 +37,14 @@ export function handBacksKeptAfterVoid(tasks: ReadonlyArray<RefundRequestTaskFac
     const context = isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
     return context?.refundRequestId ? [[task.id, context.originalTaskId] as const] : [];
   }));
-  const firstPaid = (id: string): string => {
-    const original = originalOf.get(id);
-    return original === undefined ? id : firstPaid(original);
+  const firstPaid = (followUpId: string): string => {
+    const seen = new Set<string>();
+    let id = followUpId;
+    for (let original = originalOf.get(id); original !== undefined && !seen.has(id); original = originalOf.get(id)) {
+      seen.add(id);
+      id = original;
+    }
+    return id;
   };
   return new Set(tasks.filter((task) => task.status === "DISMISSED" && originalOf.has(task.id)).map((task) => firstPaid(task.id)));
 }

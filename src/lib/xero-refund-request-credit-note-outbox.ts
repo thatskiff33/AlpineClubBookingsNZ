@@ -24,7 +24,7 @@ import { reRaiseAfterVoidsStamp } from "@/lib/xero-voided-request-note";
  *
  * #4391 (`INV-ADDPAY-041`, `INV-ADDPAY-042`): `reRaise` is a person's answer
  * that the request's voided note needs a fresh one. Its row takes the request's
- * after-void key, which names the notes Xero voided, so the voided note's own
+ * after-void key, built from the notes Xero voided, so the voided note's own
  * row never swallows it and Xero never replays it; and it carries the voided
  * note's own date (owner, 17 Oct 2026), for the note and its refund payment. It
  * always queues a new row or refuses, so nobody is told a note is on its way

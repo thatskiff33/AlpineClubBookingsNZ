@@ -129,6 +129,8 @@ describe("a refund request's hand-back undone by a void, then kept by the club (
     expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "OPEN")])]).toEqual([]);
     expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "COMPLETED")])]).toEqual([]);
     expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "DISMISSED", null)])]).toEqual([]);
+    // No writer can make two follow-ups name each other; a hand-edited pair must still not stop the nightly check.
+    expect(handBacksKeptAfterVoid([followUp("one", "two", "DISMISSED"), followUp("two", "one", "OPEN")]).size).toBe(1);
   });
 
   it("is listed only while its R14 is live", () => {

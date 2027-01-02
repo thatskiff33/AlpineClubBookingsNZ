@@ -232,6 +232,8 @@ previous release stops it too. Neither reverses what was already undone.
   the new version is back. Use **Dismiss** only if the club is keeping the money.
 - The previous release shows these requests as refunded again, even one the club
   kept, until the new version is back.
+- If a fresh credit note the treasurer asked for is sent by the previous release and
+  fails, the new version will not retry it. Raise that one in Xero by hand.
 - If a payment's Xero credit notes are synced while the previous release runs, its
   refunded total can go back up by the amount that was undone. The new version
   puts it right the next time it recounts that payment.

@@ -2512,8 +2512,8 @@ through `enqueueXeroSyncOperationRetry`) and the queued retry's worker
 a request-note create row whose request's own note Xero voided with nothing live
 replacing it (`isRetryOfVoidedRefundRequestNote`). So do the request's PARTIAL
 row, a FAILED row that names its note, and a stale FAILED row from before the note
-was raised. The one exception is the fresh note a person asked for: its key names
-every voided note of the request, so if it fails it may be retried as itself, with
+was raised. The one exception is the fresh note a person asked for: its row names
+every voided note of the request (`afterVoidCreditNoteIds`), so if it fails it may be retried as itself, with
 the same key and date. Where it failed because its date is locked, Retry all and
 the booking repair tool leave it alone, as somebody was told to raise it by hand.
 The panel may show a stale FAILED row as Repaired when a SUCCEEDED row shares its
@@ -4122,6 +4122,7 @@ nothing could be queued.
 For a refund request's follow-up (#4391) the fresh note is the request's own, not
 the payment's: key
 `payment:<id>:refund-request-credit-note:<request>:v1:after-void:<voided note ids>`,
+(stored cut to a hash, so its row also lists those ids as `afterVoidCreditNoteIds`),
 role `REFUND_REQUEST_CREDIT_NOTE`. It and its refund payment carry the **voided
 note's own date**, never today's. The date is read from Xero, because it may have
 been changed there; what the app sent is used only where Xero holds no such note

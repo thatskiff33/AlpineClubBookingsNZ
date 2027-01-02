@@ -11542,6 +11542,21 @@ describe("a refund request's own note never answers for the payment's refund not
       expect(beside.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
     });
 
+    it("MUTATION (#4391): once a Retry made the note, nobody is told to raise it by hand: the locked row is to be resolved, and one left part-way keeps its Retry", async () => {
+      const locked = freshNote({ lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
+      const made = (status: string) => freshNote({ id: "operation_made", status, xeroObjectId: "cn_fresh", xeroObjectType: "CREDIT_NOTE",
+        requestPayload: { creditNotes: [], allocation: { invoiceId: "inv_primary", amount: 30 }, refundMethod: "internet-banking", refundRequestId: "rr_1", documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_request"] } });
+      const freshLink = { ...requestLink, id: "link_fresh_note", xeroObjectId: "cn_fresh" };
+      for (const status of ["PARTIAL", "SUCCEEDED"]) {
+        const booking = await run({ operations: [raisedRow, locked, made(status)], links: [freshLink], payment: { refundedAmountCents: 3000 } });
+        const summaries = booking.findings.filter((finding) => finding.code === "BLOCKED_BY_XERO_OPERATION").map((finding) => finding.summary);
+        expect(summaries.join(" ")).not.toMatch(/by hand/);
+        expect(summaries).toContainEqual(expect.stringContaining("Mark this job resolved; do not raise another"));
+        expect(booking.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
+        if (status === "PARTIAL") expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_made", safeToAutoApply: true }));
+      }
+    });
+
     it("a live own note leaves the Retry as it was", async () => {
       const booking = await run({ operations: [failedRow, raisedRow], links: [requestLink], payment: { refundedAmountCents: 3000 } });
       expect(booking.findings).toContainEqual(

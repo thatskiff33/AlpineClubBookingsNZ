@@ -21,7 +21,3 @@
   `XERO_ENABLE_BANK_REFUND_VOID_WRITES` does not hold it back: it still governs a payment's own refund
   notes only. What to expect if you go back to the previous release is in
   [the upgrade guide](../docs/UPGRADING.md#voided-refund-request-credit-notes-are-undone-from-the-first-night-4391).
-
-  Two smaller fixes come with it. Undoing the retirement of a refund request's note now puts it back as
-  that request's own. A request's voided note whose refund the payment's records no longer hold can be answered
-  on Stuck States instead of staying there for good.
