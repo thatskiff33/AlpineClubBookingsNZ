@@ -257,15 +257,15 @@ const FAMILY_FIRST_CALL_SITES = [
   },
 ] as const;
 
-/** How many of the eight can reach the `skipAuthorization` branch. */
+/** How many of the seven can reach the `skipAuthorization` branch. */
 // #5959 removed the guest-add route, which could skip: six is five.
 const CALL_SITES_THAT_CAN_SKIP = 5;
 
-/** The eight files that call the helper. */
+/** The seven files that call the helper. */
 const CALL_SITE_FILES = CALL_SITES.map((site) => site.file);
 
 /**
- * One matrix run per (file, authorization mode) pair — twelve in all, so every
+ * One matrix run per (file, authorization mode) pair — eleven in all, so every
  * dynamic site is genuinely exercised in its skipping mode too.
  */
 const CALL_SITE_RUNS = CALL_SITES.flatMap((site) =>
