@@ -1724,6 +1724,45 @@ describe("coverage: the gap before the back-post, named and holding the gate", (
     expect(evaluateBookingLedgerIdentities(row({ lines: [], booking: { id: B, status: "PENDING", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 }, payment: payment({ status: "PENDING" }) })).coverage).toEqual([]);
   });
 
+  describe("#5950: an invoice nobody paid, cleared by its own credit note when the booking was cancelled", () => {
+    const clearedUnpaid = (): BookingLedgerCensusRow => row({
+      lines: [],
+      booking: { id: B, status: "CANCELLED", deletedAt: null, organiserSettled: false, finalPriceCents: 19_000 },
+      payment: payment({ source: "INTERNET_BANKING", status: "REFUNDED", refundedAmountCents: 19_000, xeroInvoiceId: "inv-1" }),
+      transactions: [txn("t1", 19_000, { source: "INTERNET_BANKING", status: "PENDING" })],
+      unpaidInvoiceClearedCents: 19_000,
+    });
+    const coverageOf = (subject: BookingLedgerCensusRow) => evaluateBookingLedgerIdentities(subject).coverage;
+
+    it("is no money: no gap and no line needed, whether the payment has a waiting row or none", () => {
+      expect(coverageOf(clearedUnpaid())).toEqual([]);
+      expect(coverageOf({ ...clearedUnpaid(), transactions: [] })).toEqual([]);
+    });
+
+    const paid = (overrides: Parameters<typeof payment>[0]) => (subject: BookingLedgerCensusRow) => ({ ...subject, payment: { ...subject.payment!, ...overrides } });
+    it.each<[string, (subject: BookingLedgerCensusRow) => BookingLedgerCensusRow]>([
+      ["a captured payment row", (subject) => ({ ...subject, transactions: [txn("t1", 19_000, { source: "INTERNET_BANKING" })] })],
+      ["a part payment", (subject) => ({ ...subject, transactions: [txn("t1", 5_000, { source: "INTERNET_BANKING" })] })],
+      ["a recorded refund", (subject) => ({ ...subject, refunds: [{ id: "r1", status: "succeeded", amountCents: 19_000, paymentTransactionId: null }] })],
+      ["a payment that reads as captured", paid({ status: "SUCCEEDED" })],
+      ["a payment only partly refunded", paid({ status: "PARTIALLY_REFUNDED", amountCents: 24_000 })],
+      ["a payment an officer marked paid", paid({ manuallyMarkedPaidAt: LATER })],
+      ["credit applied to the payment", paid({ creditAppliedCents: 1_000 })],
+      ["a cent more refunded than the note cleared", paid({ refundedAmountCents: 19_001 })],
+      ["a cent less refunded than the note cleared", paid({ refundedAmountCents: 18_999 })],
+      ["a note the stored records do not prove", (subject) => ({ ...subject, unpaidInvoiceClearedCents: null })],
+      ["a note nobody looked for", ({ unpaidInvoiceClearedCents: _unread, ...subject }) => subject],
+      ["a booking that is not cancelled", (subject) => ({ ...subject, booking: { ...subject.booking, status: "PENDING" } })],
+      ["a joiner's place the organiser paid for", (subject) => ({ ...subject, booking: { ...subject.booking, organiserSettled: true } })],
+    ])("still reports the gap for %s", (_label, change) => {
+      expect(coverageOf(change(clearedUnpaid()))).toEqual(["NO_LINES"]);
+    });
+
+    it("still reports the gap for a credit row, which is a gap of its own too", () => {
+      expect([...coverageOf({ ...clearedUnpaid(), credits: [credit("c1", "CANCELLATION_REFUND", 19_000)] })].sort()).toEqual(["NO_LINES", "UNPOSTED_CREDIT"]);
+    });
+  });
+
   it("NOT_CONFIRMED_ON_LEDGER: a paid booking with lines but no confirmation", () => {
     const ledger = new Ledger();
     const subject = row({ lines: [], transactions: [txn("t1", 19_000)] });

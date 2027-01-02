@@ -259,15 +259,39 @@ function coverageOnly(identity: BookingLedgerIdentity, kind: BookingLedgerCovera
   return { identity, status: "COVERAGE", columnCents: 0, ledgerCents: 0, deltaCents: 0, explainedBy: [{ name: kind, cents: 0 }] };
 }
 
+/**
+ * #5950: a payment nobody ever made, marked REFUNDED only because the credit
+ * note that cleared its unpaid invoice was copied onto it when the booking was
+ * cancelled. Its status and refunded total are then not money. The note's own
+ * records have to prove it, to the cent (`unpaidInvoiceClearedCents`): an amount
+ * that merely matches does not. A joiner's place the organiser paid for and a
+ * payment an officer marked paid were paid another way, so neither is this. The
+ * booking's other money (a captured row, a refund row, a credit row) is still
+ * judged by `hasMoneyColumns`.
+ */
+function onlyUnpaidInvoiceCleared(row: BookingLedgerCensusRow): boolean {
+  const { booking, payment } = row;
+  return (
+    booking.status === "CANCELLED" &&
+    !booking.organiserSettled &&
+    payment !== null &&
+    payment.status === "REFUNDED" &&
+    payment.manuallyMarkedPaidAt === null &&
+    payment.refundedAmountCents > 0 &&
+    row.unpaidInvoiceClearedCents === payment.refundedAmountCents
+  );
+}
+
 /** Money columns, or rows the posters would have posted from: what makes "no lines" a gap. */
 function hasMoneyColumns(row: BookingLedgerCensusRow): boolean {
   const payment = row.payment;
+  const nobodyPaid = onlyUnpaidInvoiceCleared(row);
   return (
     (isPaidLikeBookingStatus(row.booking.status) && row.booking.finalPriceCents !== 0) ||
     (payment !== null &&
-      ((isCapturedPaymentStatus(payment.status) && payment.amountCents > 0) ||
+      ((!nobodyPaid && isCapturedPaymentStatus(payment.status) && payment.amountCents > 0) ||
         payment.creditAppliedCents !== 0 ||
-        payment.refundedAmountCents !== 0 ||
+        (!nobodyPaid && payment.refundedAmountCents !== 0) ||
         payment.changeFeeCents !== 0 ||
         outstandingAdditionalAskCents(payment) > 0)) ||
     row.transactions.some((txn) => isCapturedTransactionStatus(txn.status) && txn.amountCents > 0) ||

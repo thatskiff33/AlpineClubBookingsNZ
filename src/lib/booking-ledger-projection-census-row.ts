@@ -73,6 +73,12 @@ export type BookingLedgerCensusRow = {
     xeroInvoiceId: string | null;
     manuallyMarkedPaidAt: Date | null;
   } | null;
+  /**
+   * #5950: the cents of the booking's invoice its one credit note is proved to
+   * have cleared because nobody had paid it (`readUnpaidInvoiceClearedCents`).
+   * Null where the stored records do not prove it; absent where not read.
+   */
+  unpaidInvoiceClearedCents?: number | null;
   transactions: ReadonlyArray<{
     id: string;
     kind: PaymentTransactionKind;
