@@ -211,7 +211,7 @@ describe("what has become of the latest appeal", () => {
   const handBack = (requestId: string, row: object) =>
     mocks.record.mockImplementation(async (args: { where?: { occurrenceKey?: { in?: string[] } } }) =>
       args.where?.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
-        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000, dismissalOutcome: null, ...row }]
+        ? [{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000, dismissalOutcome: null, ...row }]
         : []);
 
   it.each([

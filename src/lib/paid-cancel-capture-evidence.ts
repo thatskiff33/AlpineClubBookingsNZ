@@ -88,3 +88,19 @@ export async function queryPaymentCaptureEvidence(
   });
   return paymentShowsCaptureEvidence(payment, Boolean(capturedTransaction), booking); // #3949: an IB organiser child's mirror counts
 }
+
+/**
+ * The cancel's rule for the payment of a booking it has just claimed: one that captured
+ * nothing reads FAILED from then on, and one that captured money keeps its status, which is
+ * money truth (#1473). Shared by the ordinary cancel (`booking-cancel.ts`) and the full-lodge
+ * one (`hold-lodge-full-cancel.ts`, ALP-1442). `captured` is what the caller read with
+ * `queryPaymentCaptureEvidence` while it holds the Payment row.
+ */
+export async function failNeverCapturedPayment(
+  tx: Prisma.TransactionClient,
+  paymentId: string,
+  captured: boolean,
+): Promise<void> {
+  if (captured) return;
+  await tx.payment.update({ where: { id: paymentId }, data: { status: "FAILED" } });
+}

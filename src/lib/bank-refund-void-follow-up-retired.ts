@@ -3,7 +3,7 @@ import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
-import { isRefundNoteLinkOf } from "@/lib/xero-refund-note-status";
+import { isRefundNoteLinkOf, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 
 /**
  * #5678 (`INV-PAY-189`): which "Refund to re-confirm" items are about a note STILL retired here, by task id. An item
@@ -23,6 +23,6 @@ export async function followUpNotesStillRetired(
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: raisedRetired.map((task) => task.creditNoteId) } },
     select: { localModel: true, xeroObjectType: true, xeroObjectId: true, role: true, metadata: true },
   });
-  const retired = new Set(links.filter((link) => isRefundNoteLinkOf(link) && isStandingRetirement(link)).map((link) => link.xeroObjectId));
+  const retired = new Set(links.filter((link) => REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role)) && isStandingRetirement(link)).map((link) => link.xeroObjectId));
   return new Set(raisedRetired.filter((task) => retired.has(task.creditNoteId)).map((task) => task.id));
 }

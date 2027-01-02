@@ -6,6 +6,11 @@
 export type EditBedCheck =
   /** The party fits its nights, so no approval is needed any more. */
   | "fits"
+  /**
+   * The nights are over capacity, but the booking keeps its beds (`bookingKeepsItsBeds`) and
+   * the edit asks for no more of them (ALP-1442), so an approval it has still describes it.
+   */
+  | "over-but-no-more-beds"
   /** Over capacity, and an officer said yes to it in this edit. */
   | "overbooked"
   /** Not checked, because no guest or night moved: the approval still describes the booking. */
@@ -28,6 +33,7 @@ export function capacityOverrideAfterEdit(
 ): { capacityOverriddenAt: Date | null | undefined; capacityOverriddenByMemberId: string | null | undefined } {
   switch (bedCheck) {
     case "beds-unchanged":
+    case "over-but-no-more-beds":
       return { capacityOverriddenAt: undefined, capacityOverriddenByMemberId: undefined };
     case "overbooked":
       return { capacityOverriddenAt: new Date(), capacityOverriddenByMemberId: officerId };

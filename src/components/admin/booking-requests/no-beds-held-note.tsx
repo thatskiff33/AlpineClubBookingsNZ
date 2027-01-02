@@ -11,7 +11,16 @@ const WAITLIST_NOTES: Partial<Record<string, string>> = {
 };
 
 /** ALP-1283 (`INV-MOD-013`): what the officer needs to know before deciding a booking that holds no beds. */
-export function NoBedsHeldNote({ status, draftExpiresAt }: { status: string; draftExpiresAt: string | null }) {
+export function NoBedsHeldNote({
+  status,
+  draftExpiresAt,
+  nothingToPay = false,
+}: {
+  status: string;
+  draftExpiresAt: string | null;
+  /** ALP-1442: it owes nothing, so approving it leads to no payment (`isNoRoomReview`). */
+  nothingToPay?: boolean;
+}) {
   const clubTime = useClubTime();
   return (
     <div
@@ -19,7 +28,9 @@ export function NoBedsHeldNote({ status, draftExpiresAt }: { status: string; dra
       data-testid="review-no-beds"
     >
       <p>
-        {WAITLIST_NOTES[status] ??
+        {nothingToPay
+          ? "No beds are held for this booking, and approving it does not give it any."
+          : WAITLIST_NOTES[status] ??
           "No beds are held for this booking. Approving it does not give it any, and it can only be paid if the lodge has room then."}
       </p>
       {status === "DRAFT" && draftExpiresAt && (

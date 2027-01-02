@@ -23,10 +23,11 @@ import {
 } from "@/lib/__tests__/support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { tableContentHashes } from "@/lib/__tests__/support/table-content-hashes";
+import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import type { CardRefundObligationRef } from "@/lib/member-money/doors";
-import { isGroupOutcome } from "@/lib/member-money-back-post-group-report";
+import { isGroupOutcome, joinerIdsOf } from "@/lib/member-money-back-post-group-report";
 import type { TrialOutcome } from "@/lib/member-money-back-post-report";
 import { REFUND_UNCOLLECT_KEY_PREFIX } from "@/lib/member-money/internal/keys";
 import { formatCents } from "@/lib/utils";
@@ -39,11 +40,18 @@ const NAMES = historyNames(PREFIX);
 let prisma: PrismaClient;
 let trial: typeof import("@/lib/member-money-back-post");
 let steps: typeof import("@/lib/member-money-back-post-booking");
+let credit: typeof import("@/lib/member-money-back-post-credit");
 
 const named = (name: string) => `${PREFIX}${name}`;
 type Client = Parameters<typeof import("@/lib/member-money-back-post").runMemberMoneyTrial>[0]["client"];
 const run = (bookingIds: string[], client: Client = prisma) => trial.runMemberMoneyTrial({ client, bookingIds, pauseMs: 0 });
-const runOne = async (bookingId: string, client?: Client): Promise<TrialOutcome> => (await run([bookingId], client)).outcomes[0]!;
+const runOne = async (bookingId: string, client?: Client): Promise<TrialOutcome> => {
+  const { outcomes } = await run([bookingId], client);
+  // One with account credit on it is tried with its member's, and every other booking that credit touched.
+  return outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId)
+    ?? outcomes.find((outcome) => isGroupOutcome(outcome) && joinerIdsOf(outcome)?.includes(bookingId)) ?? never(bookingId);
+};
+const never = (bookingId: string): never => { throw new Error(`the run says nothing of ${bookingId}`); };
 
 /** What the journal says of a booking: each account, each refund debt still open, and the day and kind of each event. */
 async function projection(db: Prisma.TransactionClient, bookingId: string) {
@@ -66,7 +74,11 @@ async function look(bookingId: string) {
   const context = { journal: await resolveBookingMoneyPostingContext(), currency: "NZD", acknowledgements: [], wholeHistory: true as const, money: (cents: number) => formatCents(cents, CLUB_FORMAT_TEST) };
   const seen: { outcome?: TrialOutcome; journal?: Awaited<ReturnType<typeof projection>> } = {};
   await prisma.$transaction(async (tx) => {
-    seen.outcome = await steps.postBookingHistory(tx, bookingId, context);
+    // One with account credit on it is posted with its member's, as the run does.
+    const onCredit = (await tx.memberCredit.count({ where: bookingsCreditRowsWhere([bookingId]) })) > 0;
+    const tried = onCredit ? await credit.postCreditSubject(tx, { bookingId }, credit.noFindings(), context) : null;
+    if (tried && tried.kind !== "JUDGED") throw new Error(`the credit subject came to ${tried.kind}`);
+    seen.outcome = tried ? tried.outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) : await steps.postBookingHistory(tx, bookingId, context);
     seen.journal = await projection(tx, bookingId);
     throw new Error("rolled back by the test");
   }, { timeout: 30_000 }).catch((error: Error) => { if (error.message !== "rolled back by the test") throw error; });
@@ -160,6 +172,7 @@ async function makeQueuedRefund(id: string): Promise<void> {
     ({ prisma } = await import("@/lib/prisma"));
     trial = await import("@/lib/member-money-back-post");
     steps = await import("@/lib/member-money-back-post-booking");
+    credit = await import("@/lib/member-money-back-post-credit");
     await cleanHistories(prisma, PREFIX);
     await seedHistoryFixtures(prisma, PREFIX);
     built = await buildBookingLedgerHistories(prisma, PREFIX, { keepLines: true });
@@ -187,8 +200,7 @@ async function makeQueuedRefund(id: string): Promise<void> {
         expect(journal.accounts).toEqual(live.accounts);
         expect(journal.debts).toEqual(live.debts);
       }
-      // Account credit is part 3's: the $50.00 it paid is said, not posted.
-      if (name === "ib-credit") expect(stripped.outcome).toMatchObject({ notes: [{ kind: "CREDIT_TO_COME", cents: 5_000 }, { kind: "DAY_NOT_PROVED", cents: 15_000 }], money: { leftOwingCents: 0 } });
+      if (name === "ib-credit") expect(stripped.outcome).toMatchObject({ notes: [{ kind: "DAY_NOT_PROVED", cents: 15_000 }], money: { leftOwingCents: 0, credit: { spentCents: 5_000, givenBackCents: 0 } } });
     }, 60_000);
 
     it("a cancelled booking's card refund pays the debt its row names, and one the row does not mark posts with no debt", async () => {
@@ -613,7 +625,10 @@ async function makeQueuedRefund(id: string): Promise<void> {
     const moved = (await sequences()).filter(({ name, at }) => sequencesBefore.find((sequence) => sequence.name === name)?.at !== at).map(({ name }) => name);
     expect(moved.filter((name) => name !== "PaymentTransaction_insertionSeq_seq")).toEqual([]);
     const limited = await trial.runMemberMoneyTrial({ client: prisma, limit: 2, pauseMs: 0 });
-    expect(limited.outcomes).toEqual(first.outcomes.slice(0, 2));
+    // The first two subjects, the second a booking with account credit: with it come its member's own line and the bookings that credit touched.
+    expect(first.outcomes).toEqual(expect.arrayContaining(limited.outcomes));
+    expect(limited.outcomes.slice(0, 2)).toEqual(first.outcomes.slice(0, 2));
+    expect(limited.outcomes.length).toBeLessThan(first.outcomes.length);
   }, 180_000);
 
   describe("beside a live writer on the same booking", () => {

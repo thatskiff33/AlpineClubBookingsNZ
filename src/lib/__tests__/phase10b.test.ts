@@ -176,6 +176,7 @@ describe("F-COMP-03: Personal Data Export", () => {
       ageTier: "ADULT",
       active: true,
       joinedDate: new Date("2022-04-01"),
+      rejoinedOn: new Date("2026-07-01"),
       createdAt: new Date("2022-04-01"),
     } as any);
 
@@ -194,6 +195,10 @@ describe("F-COMP-03: Personal Data Export", () => {
     const body = await res.json();
     expect(body.profile.firstName).toBe("Alice");
     expect(body.profile.email).toBe("alice@test.com");
+    expect(body.profile).toMatchObject({ joinedDate: "2022-04-01", rejoinedOn: "2026-07-01" });
+    expect(mockedPrisma.member.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ select: expect.objectContaining({ rejoinedOn: true }) }),
+    );
     expect((body.profile as any).passwordHash).toBeUndefined();
     expect(Array.isArray(body.bookings)).toBe(true);
     expect(Array.isArray(body.subscriptions)).toBe(true);

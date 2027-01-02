@@ -1,7 +1,7 @@
 /**
  * ALP-1431: the email registry's entries for `booking-free-hold-lodge-full`, the
- * member's notice that their own free booking, left on hold with no beds, was cancelled
- * because the lodge is full. Not `booking-bumped`: that one says "non-member booking",
+ * member's notice that their own free booking, not confirmed and with no beds, was
+ * cancelled because the lodge is full. Not `booking-bumped`: that one says "non-member booking",
  * and a club may have edited it. `email-message-external-alerts.ts` combines them. A leaf.
  */
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
@@ -29,7 +29,7 @@ export const FREE_HOLD_FULL_REQUIRED_TOKENS: Partial<Record<EmailAuditTemplateNa
 export const FREE_HOLD_FULL_TRIGGERS: Partial<Record<EmailAuditTemplateName, { triggerSummary: string; frequency: string }>> = {
   "booking-free-hold-lodge-full": {
     triggerSummary:
-      "A booking on hold had nothing left to pay but was never confirmed, and the lodge is now full, so the hold job cancelled it",
+      "A booking not yet confirmed had nothing left to pay and the lodge is full, so it was cancelled: by the hold job, or as someone left it or agreed to come on it",
     frequency: "Once per cancellation. If it could not be sent, it is tried again for up to seven days",
   },
 };

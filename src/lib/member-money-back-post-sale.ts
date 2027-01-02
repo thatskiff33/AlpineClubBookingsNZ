@@ -28,6 +28,9 @@ import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash
 
 type Tx = Prisma.TransactionClient;
 
+/** Cancelled or bumped: nobody will pay for it any more. */
+export const isBookingOver = (status: string): boolean => status === CANCELLED_BOOKING_STATUS || status === "BUMPED";
+
 /** Money the booking itself took: every captured row but a card payment that landed after the booking was cancelled. */
 async function tookMoney(tx: Tx, paymentId: string): Promise<boolean> {
   const rows = await tx.paymentTransaction.findMany({ where: { paymentId, amountCents: { gt: 0 } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { status: true, stripePaymentIntentId: true } });

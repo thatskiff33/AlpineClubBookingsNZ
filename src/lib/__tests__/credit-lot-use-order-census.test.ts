@@ -87,6 +87,9 @@ const LOT_ORDER_CONSUMER_CALLS: Record<string, string> = {
     "draw (engineDrawCentsByMember), to tell whether the engine will take any of the receipt lot.",
   "planAppliedCreditAllocation @ src/lib/xero-applied-credit-allocation.ts > allocateAppliedCreditForBooking":
     "the engine's one plan, fed by gatherAppliedCreditLots (checked below), which reads through loadFreeCreditLots.",
+  "fillLotsInOrder @ src/lib/xero-applied-credit-note-share.ts > shareNoteTarget":
+    "ALP-1430: a rise Xero shows on a credit note, filled as the engine fills, over the member's lots from " +
+    "loadFreeCreditLots with those the note may not draw left out, their order kept.",
   "fillLotsInOrder @ src/lib/xero-applied-credit-plan.ts > planAppliedCreditAllocation":
     "the planner's own fill: it receives the planner's lots, in the order the planner was given them.",
   "fillLotsInOrder @ src/lib/xero-cash-credit-slices.ts > assertCashReturnsLeaveEnough":

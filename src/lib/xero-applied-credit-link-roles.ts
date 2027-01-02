@@ -16,3 +16,6 @@ export const APPLIED_CREDIT_REMAINDER_NOTE_ROLE = "APPLIED_CREDIT_REMAINDER_NOTE
 
 /** The remainder note's one allocation to the booking's invoice, on the Payment. */
 export const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE = "APPLIED_CREDIT_REMAINDER_ALLOCATION";
+
+/** Both roles an applied-credit allocation is recorded under: on its slice, or on the Payment whose remainder note it is. */
+export const APPLIED_CREDIT_ALLOCATION_ROLES = [APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE] as const;

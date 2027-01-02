@@ -115,29 +115,34 @@ const CREDIT_LINES = { where: { account: "MEMBER_CREDIT" }, select: { side: true
  * or there, save an opening reversal's row whose grant the journal reversed: it is in neither, and only the member's
  * total holds it. An event with no credit line counts as zero, not as absent.
  */
-async function readJournaledCents(db: Prisma.TransactionClient): Promise<Map<string, number>> {
+async function readJournaledCents(db: Prisma.TransactionClient, rowIds: readonly string[] | null): Promise<Map<string, number>> {
   const cents = new Map<string, number>();
   const add = (rowId: string, lines: readonly Parameters<typeof signedCredit>[0][]) =>
     cents.set(rowId, lines.reduce((sum, line) => sum + signedCredit(line), cents.get(rowId) ?? 0));
   for (const prefix of [CREDIT_EVENT_KEY_PREFIX, eventKeyPrefixOf(memberMoneyEventKeys.creditRestore)]) {
     const events = await db.memberMoneyEvent.findMany({
-      where: { eventKey: exactPrefix(prefix) }, select: { eventKey: true, journal: { select: { lines: CREDIT_LINES } } },
+      where: { eventKey: rowIds ? { in: rowIds.map((id) => `${prefix}${id}`) } : exactPrefix(prefix) }, select: { eventKey: true, journal: { select: { lines: CREDIT_LINES } } },
     });
     for (const event of events) add(event.eventKey.slice(prefix.length), event.journal?.lines ?? []);
   }
   const reversals = await db.memberMoneySourceLink.findMany({
-    where: writeDownReversalLinkWhere, select: { sourceId: true, journal: { select: { lines: CREDIT_LINES } } },
+    where: { ...writeDownReversalLinkWhere, ...(rowIds ? { sourceId: { in: [...rowIds] } } : {}) }, select: { sourceId: true, journal: { select: { lines: CREDIT_LINES } } },
   });
   for (const link of reversals) add(link.sourceId, link.journal.lines);
   return cents;
 }
 
-/** Read and compare, given the unjournaled rows of the SAME snapshot (`listUnjournaledCreditRows`). */
-export async function readCreditBalanceCensus(db: Prisma.TransactionClient, unjournaled: readonly UnjournaledCreditFinding[]): Promise<CreditBalanceCensus> {
+/**
+ * Read and compare, given the unjournaled rows of the SAME snapshot (`listUnjournaledCreditRows`). With `memberIds`, those
+ * members' rows and journal alone, and whatever the journal holds for anyone else on a lot of theirs.
+ */
+export async function readCreditBalanceCensus(db: Prisma.TransactionClient, unjournaled: readonly UnjournaledCreditFinding[], memberIds?: readonly string[]): Promise<CreditBalanceCensus> {
+  const rows = await db.memberCredit.findMany({ where: memberIds ? { memberId: { in: [...memberIds] } } : {}, select: { id: true, memberId: true, amountCents: true } });
+  const rowIds = memberIds ? rows.map((row) => row.id) : null;
   return compareCreditBalances({
-    rows: await db.memberCredit.findMany({ select: { id: true, memberId: true, amountCents: true } }),
-    lotBalances: await creditLotBalances(db, {}),
-    journaledCents: await readJournaledCents(db),
+    rows,
+    lotBalances: await creditLotBalances(db, rowIds ? { OR: [{ memberId: { in: [...memberIds!] } }, { creditLotId: { in: rowIds } }] } : {}),
+    journaledCents: await readJournaledCents(db, rowIds),
     unjournaled,
   });
 }

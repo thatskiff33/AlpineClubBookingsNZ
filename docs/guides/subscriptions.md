@@ -162,13 +162,28 @@ preview again if they joined later.
 
 A rejoining member keeps their old Joined Date. For a member who was not billed
 at the start of the season and has no Joined Date in it, the preview counts the
-day they were first assigned a membership type or given a subscription record
-for the season as the day they joined, when that is after the birthday.
-Approving their application makes that record, so they are billed from the
-approval day. A member who held either before their birthday is billed from the
-birthday. If they have neither and their Joined Date is before the season, the
-preview bills from the birthday and warns: set their Joined Date to the day
-they rejoined if that was later. Later previews recognise the invoice they were
+day they were first assigned a membership type for the season, or the day their
+application was approved if that was earlier, as the day they joined, when that
+is after the birthday. A member with either before their birthday is billed
+from the birthday. If they have neither and their Joined Date is before the
+season, the preview bills from the birthday and warns: set their Joined Date to
+the day they rejoined if that was later. Looking a member up in Xero never
+changes the day the preview counts from. One case is left: if a Xero check
+looked a returning member up before their application was approved, the
+approval treats them as already covered for the season and records no approval
+day, so they are billed from the birthday. Set their Joined Date to the day
+they rejoined. If their record predates the birthday by more than a day and
+has no Joined Date, the preview does not warn you about them.
+
+When two Joined Dates differ, the merge uses the later one as the day the member
+came back and asks you to check it, unless either record already shows a return
+that day or later. The app keeps
+an approval day or a merge's day apart from the Joined Date: changing the Joined
+Date to another season, or clearing it, leaves that day in place and the preview
+still counts from it, with no warning. Only a Joined Date in the season being
+billed is used instead. So correct a wrong Joined Date before you merge.
+
+Later previews recognise the invoice they were
 sent and ask for nothing more. If what it was worked out from is changed
 afterwards, such as the date of birth, join date, membership type or fees, the
 preview may ask you to settle the change in Xero.

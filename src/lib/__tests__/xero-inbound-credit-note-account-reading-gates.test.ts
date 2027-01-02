@@ -122,7 +122,7 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     expect(mocks.stamp).not.toHaveBeenCalled();
     expect(mocks.mirror).not.toHaveBeenCalled();
     // The allocation repair is handed the reading, to re-judge under the member's credit lock.
-    expect(mocks.allocationRepair).toHaveBeenCalledWith(NOTE, [], expect.objectContaining({ status: "AUTHORISED", providerUpdatedAt: EARLY }));
+    expect(mocks.allocationRepair).toHaveBeenCalledWith(NOTE, [], expect.objectContaining({ status: "AUTHORISED", providerUpdatedAt: EARLY }), { askedAt: expect.any(Date) });
   });
 
   // #5678 (`INV-PAY-189`): a void reaches a retired note's rows, so an undo then refuses; a live reading leaves the retirement for an officer to undo.
@@ -139,12 +139,12 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     mocks.putBack.mockResolvedValue(putBack);
     await reconcileXeroCreditNote(NOTE);
     expect(mocks.putBack).not.toHaveBeenCalled();
-    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, [], expect.anything()]]);
+    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, [], expect.anything(), { askedAt: expect.any(Date) }]]);
 
     mocks.allocationRepair.mockClear();
     mocks.paymentFindMany.mockResolvedValue([]);
     await reconcileXeroCreditNote(NOTE);
-    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, putBack, expect.anything(), { cancelledBookingsOnly: true }]]);
+    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, putBack, expect.anything(), { cancelledBookingsOnly: true, askedAt: expect.any(Date) }]]);
 
     mocks.allocationRepair.mockClear();
     mocks.putBack.mockResolvedValue([]);

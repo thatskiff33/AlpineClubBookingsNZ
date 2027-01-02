@@ -86,7 +86,7 @@ function visibleText(html: string): string {
   return html.replace(/<[^>]*>/g, " ");
 }
 
-function copyFor(kind: "APPROVED" | "DECLINED_REMOVED" | "DECLINED_STILL_ON_BOOKING") {
+function copyFor(kind: "APPROVED" | "APPROVED_BOOKING_CANCELLED" | "DECLINED_REMOVED" | "DECLINED_STILL_ON_BOOKING") {
   return composeMemberGuestConsentAnswered({
     target: TARGET,
     responderName: "Aroha Reid",
@@ -96,7 +96,7 @@ function copyFor(kind: "APPROVED" | "DECLINED_REMOVED" | "DECLINED_STILL_ON_BOOK
 }
 
 describe("composeMemberGuestConsentAnswered (#2307)", () => {
-  // Pinned VERBATIM, all three. Copy asserted only by `toContain("Tama")` would
+  // Pinned VERBATIM, every one. Copy asserted only by `toContain("Tama")` would
   // pass for every one of these sentences, which is exactly how a reader ends up
   // told that somebody accepted when they declined.
   it("says who answered, for whom, and that the member is now on the booking", () => {
@@ -105,6 +105,16 @@ describe("composeMemberGuestConsentAnswered (#2307)", () => {
       sentence:
         "Aroha Reid said yes for Tama Reid, so Tama is now on the booking at Silverpeak Lodge, 8 Aug 2026 - 10 Aug 2026.",
       note: "If that is not what you expected, ask the person who made the booking, or the club, to change it.",
+    });
+  });
+
+  // ALP-1442: their yes left the booking free in a full lodge.
+  it("never says the member is on a booking the yes cancelled", () => {
+    expect(copyFor("APPROVED_BOOKING_CANCELLED")).toEqual({
+      heading: "Aroha Reid answered for Tama Reid",
+      sentence:
+        "Aroha Reid said yes for Tama Reid on the booking at Silverpeak Lodge, 8 Aug 2026 - 10 Aug 2026, but the lodge is full, so the booking could not be confirmed and has been cancelled.",
+      note: "Tama does not have a place at the lodge. You do not need to do anything.",
     });
   });
 
@@ -129,11 +139,11 @@ describe("composeMemberGuestConsentAnswered (#2307)", () => {
     });
   });
 
-  it("carries no money in any of the three answers", () => {
+  it("carries no money in any of the answers", () => {
     // The money moved on the BOOKING OWNER's account and their own outcome email
     // reports it. A household adult reading this has no business being told what
     // somebody else's stay cost.
-    for (const kind of ["APPROVED", "DECLINED_REMOVED", "DECLINED_STILL_ON_BOOKING"] as const) {
+    for (const kind of ["APPROVED", "APPROVED_BOOKING_CANCELLED", "DECLINED_REMOVED", "DECLINED_STILL_ON_BOOKING"] as const) {
       const copy = copyFor(kind);
       expect(`${copy.heading} ${copy.sentence} ${copy.note}`).not.toMatch(MONEY_PATTERN);
     }

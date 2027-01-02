@@ -5,6 +5,7 @@ import { adminHref } from "@/lib/admin-hubs";
 import {
   BANK_REFUND_VOID_NOTES_ENDED,
   BANK_REFUND_VOIDS_TITLE,
+  bankRefundVoidAnswerCopy,
   bankRefundVoidNoteEnded,
   bankRefundVoidNoteKind,
   RETIRED_NOTE_NO_NEW_NOTE,
@@ -50,6 +51,8 @@ export const BANK_REFUND_VOIDS_ANCHOR: AdminPageAnchor<"stuck-states"> = "bank-r
 /** One voided note a person looks at, as `listBankRefundVoidsToAnswerRows` returns it (serialised). */
 export interface BankRefundVoidToAnswerRow {
   linkId: string;
+  /** False while this kind of note is report-only (`mayWriteBankRefundVoid`): the payment's own, until the club switches the follow-up on. */
+  mayAct: boolean;
   bookingId: string;
   bookingReference: string;
   creditNoteNumber: string | null;
@@ -60,7 +63,7 @@ export interface BankRefundVoidToAnswerRow {
   foundVoidedAt: string;
   /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero?: boolean;
-  /** Why it is here: unmatched (a reason), or `deferred` too long. */
+  /** Why it is here: unmatched (a reason), `deferred` too long, or `asked` about on Money to settle already. */
   reason: string;
   /** The payment's live bank refunds a person may pick as one the note recorded; `matchesNote` when it is exactly what is left. */
   pickableLines: ReadonlyArray<{ lineId: string; amountCents: number; matchesNote: boolean; recordedAt: string | null }>;
@@ -82,9 +85,21 @@ const NOTHING_TO_PICK_REASONS: Record<string, string> = {
   "partly-picked": "The rest of its amount matches no bank refund left on this payment.",
   "detail-short": "The payment's records no longer hold a refund it could have recorded, so there is nothing to take back.",
   "coverage-unknown": "A credit note resolved by hand in Xero has no amount the app can read, so the app cannot tell what Xero still records.",
+  "linked-twice":
+    "The app holds this one credit note both as the payment's own and as a refund request's, so it cannot tell which refund to take back.",
+  "resolved-by-hand": "An officer marked this refund request's credit note as fixed in Xero, so another note there may already stand for the refund.",
   "amount-unknown": "Its amount cannot be read, and no bank refund on this payment is left to pick.",
   "card-refund":
     `${CARD_REFUND_STAYS} The app never raises its credit note again, not even after a later refund of the same payment, so raise one by hand in Xero if that refund should still show there. If Stripe failed that refund later and the app sent it again, this note may also have stood for the refund sent in its place: check whether that refund has a credit note of its own in Xero for its full amount, and if not, raise one by hand for what is missing.`,
+};
+
+/**
+ * #4391: what an officer must know before they pick for these, where a refund is there to pick: picking and then asking
+ * for a fresh note would leave two notes in Xero for one refund.
+ */
+const CHECK_BEFORE_PICKING: Record<string, string> = {
+  "linked-twice": `${NOTHING_TO_PICK_REASONS["linked-twice"]} Check the payment in Xero before you pick one.`,
+  "resolved-by-hand": `${NOTHING_TO_PICK_REASONS["resolved-by-hand"]} Check the payment in Xero first. If one does, pick the refund, then on Money to settle answer "${bankRefundVoidAnswerCopy(true)["recorded-in-xero"].label}" with that note's number, and do not ask for a fresh one.`,
 };
 
 /** A retired row's card-refund line: the record stays, and no second note is raised; Finance can Undo its retirement (#5678). */
@@ -112,15 +127,14 @@ type Target = { row: BankRefundVoidToAnswerRow; mode: "pick" | "answer" };
  * for more than a week are listed too, so they cannot hide.
  *
  * `finance:view` to see, `finance:edit` to act; the banner states the
- * view-only reason once. While the follow-up is report-only every item is
- * read-only and the panel says actions turn on with the switch.
+ * view-only reason once. Each row says whether it may be acted on (#4391): a refund
+ * request's note always may, and the payment's own only once the club switches
+ * the follow-up on; until then it is shown read-only, and says so.
  */
 export function BankRefundVoidsToAnswerPanel({
   rows,
-  writesEnabled,
 }: {
   rows: readonly BankRefundVoidToAnswerRow[];
-  writesEnabled: boolean;
 }) {
   const canEdit = useAdminAreaEditAccess("finance");
   const format = useClubFormat();
@@ -204,18 +218,13 @@ export function BankRefundVoidsToAnswerPanel({
           not tell which refund it was for. Pick the refund the note recorded: the app takes it back out of the payment&apos;s records and puts
           it on Money to settle, where you answer whether the money went to the member.
         </p>
-        {writesEnabled ? null : (
-          <p className="text-sm font-medium text-warning-11" data-testid="bank-refund-voids-report-only">
-            These are shown for information only. Actions here turn on when the club switches the voided-refund
-            follow-up on; until then nothing is changed.
-          </p>
-        )}
         <p role="status" className="text-sm text-muted-foreground empty:hidden">
           {listNotice}
         </p>
         <ul className="space-y-2" aria-label={BANK_REFUND_VOIDS_TITLE}>
           {rows.map((row) => {
             const deferred = row.reason === "deferred";
+            const asked = row.reason === "asked";
             const pickable = row.pickableLines.length > 0;
             return (
               <li key={row.linkId} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2">
@@ -234,6 +243,11 @@ export function BankRefundVoidsToAnswerPanel({
                     <div className="text-xs text-muted-foreground">
                       Waiting for another credit note on this payment to finish in Xero for over a week. Check the
                       payment&apos;s Xero operations.
+                    </div>
+                  ) : asked ? (
+                    <div className="text-xs text-muted-foreground">
+                      Its refund is already on Money to settle, so answer the question there. If Xero holds this note after
+                      all, undo its retirement instead.
                     </div>
                   ) : row.reason === "paid-another-way" ? (
                     <div className="text-xs text-muted-foreground">
@@ -255,6 +269,15 @@ export function BankRefundVoidsToAnswerPanel({
                       Some of the refunds it recorded are picked; {formatCents(row.remainingCents, format)} is still to pick.
                     </div>
                   ) : null}
+                  {pickable && CHECK_BEFORE_PICKING[row.reason] ? (
+                    <div className="text-xs font-medium text-warning-11">{CHECK_BEFORE_PICKING[row.reason]}</div>
+                  ) : null}
+                  {row.mayAct ? null : (
+                    <div className="text-xs font-medium text-warning-11" data-testid="bank-refund-voids-report-only">
+                      Shown for information only. Actions on this kind of note turn on when the club switches the
+                      voided-refund follow-up on; until then nothing is changed.
+                    </div>
+                  )}
                   {row.partlyCoveredLines.map((line) => (
                     <div key={line.lineId} className="text-xs text-muted-foreground">
                       {formatCents(line.coveredCents, format)} of the {formatCents(line.amountCents, format)} refund
@@ -269,7 +292,7 @@ export function BankRefundVoidsToAnswerPanel({
                 {row.retiredNotFoundInXero === true && <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm"
                   aria-label={`Undo the retirement of the refund note on booking ${row.bookingReference}`}
                   onClick={() => setUndoing(row)}>Undo retirement</ViewOnlyActionButton>}
-                {deferred || !writesEnabled ? null : (
+                {deferred || asked || !row.mayAct ? null : (
                   <ViewOnlyActionButton
                     canEdit={canEdit}
                     describeReason={false}

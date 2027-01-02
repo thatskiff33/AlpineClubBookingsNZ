@@ -3,6 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
 // ALP-1230: no credit note stands beside these payments' rows.
+// ALP-1442: these fakes never change the row they answer with, so what the last step makes of a
+// booking left free is proved in `unpaid-free-stay.realdb.test.ts`; here, that the door asks it.
+const leftFreeAsked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/free-hold-settle", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/free-hold-settle");
+  return { ...actual, settleFreeHoldAfterEdit: (...args: Parameters<typeof actual.settleFreeHoldAfterEdit>) => {
+    leftFreeAsked(args[2].leftFree, args[2].refuseWithoutBeds);
+    return actual.settleFreeHoldAfterEdit(...args);
+  } };
+});
+
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
@@ -2819,7 +2830,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(tx.bookingModification.create).not.toHaveBeenCalled();
   });
 
-  it("marks a payment-pending booking paid when a batch edit promo reduces the total to zero", async () => {
+  it("hands a payment-pending booking to the settle step when a batch edit promo reduces the total to zero", async () => {
     // The headline agrees with the one stored $50 guest, as every writer stores
     // them (#4317 review H1 carries a gap between the two forward), so the edit
     // takes it to $150 and the code takes all of that off.
@@ -2896,29 +2907,11 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     expect(response.status).toBe(200);
     const data = await response.json();
-    expect(data.booking).toEqual({ id: "bk1", status: "PAID" });
+    expect(data.booking).toEqual({ id: "bk1", status: "PAYMENT_PENDING" });
 
-    // F20 (#1887): the $0 payment mirror now stamps creditAppliedCents (0 here,
-    // no credit) so amountCents + creditAppliedCents = finalPriceCents holds.
-    expect(tx.payment.upsert).toHaveBeenCalledWith({
-      where: { bookingId: "bk1" },
-      create: {
-        bookingId: "bk1",
-        amountCents: 0,
-        creditAppliedCents: 0,
-        status: "SUCCEEDED",
-      },
-      update: {
-        amountCents: 0,
-        creditAppliedCents: 0,
-        status: "SUCCEEDED",
-        stripePaymentIntentId: null,
-        stripePaymentMethodId: null,
-        additionalPaymentIntentId: null,
-        additionalAmountCents: 0,
-        additionalPaymentStatus: null,
-      },
-    });
+    // The edit asked for the party's beds, so the settle step does not ask again.
+    expect(leftFreeAsked).toHaveBeenCalledWith({ bedsAsked: true }, true);
+    expect(tx.payment.upsert).not.toHaveBeenCalled();
     expect(tx.paymentTransaction.findMany).toHaveBeenCalledWith({
       where: {
         paymentId: "pay_1",
@@ -2946,22 +2939,12 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(tx.booking.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          status: "PAID",
+          status: "PAYMENT_PENDING",
           finalPriceCents: 0,
         }),
       })
     );
     expect(mockCreatePaymentIntent).not.toHaveBeenCalled();
-
-    // The after-commit enqueue awaits the Xero module check first (#5288). Flushed
-    // by hand: `vi.waitFor` would advance the frozen clock under the faked Date.
-    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
-    expect(mockKickQueuedXeroOutboxOperationsIfConnected).toHaveBeenCalledWith({ limit: 1 });
-    expect(mockEnqueueXeroBookingInvoiceOperation).toHaveBeenCalledWith("bk1", {
-      createdByMemberId: "m1",
-      // #2929: an edit settlement has no creation-time email choice.
-      invoiceEmailDelivery: null,
-    });
   });
 
   it("rolls back the modification when the in-transaction recovery enqueue throws", async () => {

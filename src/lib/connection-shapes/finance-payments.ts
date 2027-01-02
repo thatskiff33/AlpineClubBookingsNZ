@@ -373,7 +373,7 @@ export const MANUAL_REFUND_TASKS_CONNECTION_SHAPE = connectionShapeFor<{
     importedRefundCredit: true,
     cardShortfallHandBack: true,
     cardShortfallCheck: true,
-    bankRefundVoidFollowUp: { voidedCreditNoteNumber: true, voidedAt: true, retiredNotFoundInXero: true },
+    bankRefundVoidFollowUp: { voidedCreditNoteNumber: true, voidedAt: true, retiredNotFoundInXero: true, ofRefundRequest: true },
     partPaymentReviewXeroPaid: { reportedAt: true, cashCents: true },
     reason: true,
     refundsOnRecord: { cents: true, at: true, how: true, creditNoteNumber: true },

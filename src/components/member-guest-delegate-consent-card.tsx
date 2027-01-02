@@ -61,14 +61,14 @@ export function MemberGuestDelegateConsentCard({
   refusalWarning: string | null;
 }) {
   const [step, setStep] = useState<
-    "idle" | "approving" | "declining" | "approved" | "declined" | "error"
+    "idle" | "approving" | "declining" | "approved" | "cancelled" | "declined" | "error"
   >("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const outcomeRef = useRef<HTMLDivElement>(null);
   const { confirm, confirmDialog } = useConfirm();
 
   useEffect(() => {
-    if (step === "approved" || step === "declined" || step === "error") {
+    if (step === "approved" || step === "cancelled" || step === "declined" || step === "error") {
       outcomeRef.current?.focus();
     }
   }, [step]);
@@ -107,7 +107,7 @@ export function MemberGuestDelegateConsentCard({
           body: JSON.stringify({ action }),
         },
       );
-      const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown; bookingCancelled?: unknown };
       if (!res.ok) {
         // The server's refusal, word for word (D-14) — same rule as the
         // member's own card and the #2250 pattern it follows.
@@ -119,7 +119,7 @@ export function MemberGuestDelegateConsentCard({
         setStep("error");
         return;
       }
-      setStep(action === "APPROVE" ? "approved" : "declined");
+      setStep(data.bookingCancelled === true ? "cancelled" : action === "APPROVE" ? "approved" : "declined");
     } catch {
       setErrorMessage("We could not record your answer. Please try again.");
       setStep("error");
@@ -145,6 +145,31 @@ export function MemberGuestDelegateConsentCard({
               Thanks — your answer counts as {guestFirstName}&apos;s answer and
               has been recorded against your name. {guestFirstName}&apos;s place
               is confirmed, and {bookerFirstName} will be emailed.
+            </p>
+          </div>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/">Back to the home page</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (step === "cancelled") {
+    return (
+      <Card className="border-warning-6 bg-warning-3">
+        <CardHeader>
+          <CardTitle headingLevel={2} className="text-warning-11">
+            This booking has been cancelled
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm text-warning-11">
+          <div ref={outcomeRef} tabIndex={-1} role="status" className="space-y-3 outline-none">
+            <p>
+              Your yes for {guestFirstName} has been recorded against your name.
+              The lodge is full for these dates, so the booking could not be
+              confirmed and has been cancelled. {guestFirstName} does not have a
+              place on it. {bookerFirstName} will be emailed.
             </p>
           </div>
           <Button asChild variant="outline" size="sm">
