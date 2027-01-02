@@ -19,6 +19,7 @@ import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
 import { planToCut } from "@/lib/card-refund-part-repaid";
 import { spareMayPay, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
+import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 
@@ -80,9 +81,30 @@ export async function readSpareOnDebt(
   const debts = spareMayPay(payment, operation.id) ? await readDebtsTakenTogether(tx, operation) : null;
   if (!debts?.payment.recoveryOperations.some((row) => row.id === operation.id)) return null;
   const falls = centsFallingOn(debts, operation.id);
-  return { cents: [...falls.values()].reduce((sum, cents) => sum + cents, 0), refundIds: [...falls.keys()], paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
+  const centsByRefund = new Map([...debts.payment.refunds].sort(compareRecordedCardRefunds).flatMap(({ stripeRefundId: id }) => (falls.has(id) ? [[id, falls.get(id)!] as const] : [])));
+  return { cents: [...falls.values()].reduce((sum, cents) => sum + cents, 0), centsByRefund, paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
 }
 
 /** How much of what a row owes that may already have paid: only what the owed figure, capped at what the payment still holds, does not leave out. */
 export const mayHavePaidCents = ({ ownCents, owedCents }: { ownCents: number; owedCents: number }, spare: SpareOnDebt | null): number =>
   spare ? Math.max(0, owedCents - Math.max(0, ownCents - spare.cents)) : 0;
+
+/** What the list says of them on a card refund. */
+export interface WarnedOfRefunds {
+  /**
+   * `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid with the money it had left, where no answer
+   * can settle that and "Paid another way" is offered; 0 for none. The officer takes it off what they pay.
+   */
+  refundsMayHavePaidCents: number;
+  /** ALP-1347: how much more the card refund is short of than `owedCents`, which stops at what the payment still holds. A warned refund pays that too (`leaveToWarnedRefunds`). */
+  owedBeyondPaymentCents: number;
+  /** How many Stripe refunds `refundsMayHavePaidCents` is from. */
+  refundsMayHavePaidCount: number;
+}
+
+/** `spare`: null where "Paid another way" is not offered, so there is nothing to warn of. */
+export const warnedOfRefunds = (owed: { ownCents: number; owedCents: number }, spare: SpareOnDebt | null): WarnedOfRefunds => ({
+  refundsMayHavePaidCents: mayHavePaidCents(owed, spare),
+  owedBeyondPaymentCents: Math.max(0, owed.ownCents - owed.owedCents),
+  refundsMayHavePaidCount: spare?.centsByRefund.size ?? 0,
+});

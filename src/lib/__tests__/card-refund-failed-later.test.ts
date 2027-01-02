@@ -561,8 +561,8 @@ describe("the officers' alert", () => {
     ["re-planned-may-be-paid", /\$40\.00 failed\. Another refund on this booking may already have paid the member what it was for, .*what this booking's other card refunds are still to send, .*settle it with "Paid another way"/],
     // ALP-1203: made by hand, and an officer had recorded what it repaid.
     ["raised-officer-answered", /Stripe reported card refund re_1 failed, so \$40\.00 of what this booking was refunded did not go back\. An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one\. It is owed again, and the app does not send it\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\./],
-    // ALP-1286: a bank payment closed a card refund without its amount.
-    ["raised-counted-at-close", /^Stripe refund re_1 failed, so \$40\.00 did not go back\. A bank payment closed a card refund on this booking without that amount, because the app had counted this refund as paying it\. The app does not send it\. 1\. Check whether the member has already had it\. 2\. If not, pay it by bank transfer\. 3\. Record it as Paid another way in Stuck States\. If a bank transfer already paid it, go to step 3\. If a card refund did, do not use Paid another way: tell whoever looks after the site\. Never make a new refund in Stripe\.$/],
+    // ALP-1286: a card refund was closed without its amount.
+    ["raised-counted-at-close", /^Stripe refund re_1 failed, so \$40\.00 did not go back\. A card refund on this booking was closed without that amount, because the app had counted this refund as paying it\. The app does not send it\. 1\. Check whether the member has already had it\. 2\. If not, pay it by bank transfer\. 3\. Record it as Paid another way in Stuck States\. If a bank transfer already paid it, go to step 3\. If a card refund did, do not use Paid another way: tell whoever looks after the site\. Never make a new refund in Stripe\.$/],
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
     // #5535: a debt it was once matched to is owed on its own, so this message never asks for it again.
@@ -593,7 +593,7 @@ describe("the officers' alert", () => {
 
   it("MUTATION (ALP-1286): the row a bank close's part is owed on says the same, and does not read as a refund Stripe may have made", () => {
     const words = failedLaterLastError("re_1", "raised-counted-at-close");
-    expect(words).toMatch(/^Stripe refund re_1 failed, so the amount owed here did not go back\. A bank payment closed a card refund .*3\. Record it as Paid another way in Stuck States\. .*Never make a new refund in Stripe\. \(ALP-1286\)\.$/);
+    expect(words).toMatch(/^Stripe refund re_1 failed, so the amount owed here did not go back\. A card refund on this booking was closed without that amount.*3\. Record it as Paid another way in Stuck States\. .*Never make a new refund in Stripe\. \(ALP-1286\)\.$/);
     expect([lastErrorSuggestsStripeMayHaveRefunded(words), refundsToCheckIn(words)]).toEqual([false, []]);
   });
 

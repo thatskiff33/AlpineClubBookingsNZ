@@ -5368,14 +5368,14 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-Officers are told of automatic answers, can undo them (#5535).
+Officers see, and can undo, automatic answers (#5535).
 
 - One live `CardRefundDashboardAnswer` (`undoneAt` null) a refund.
 - Automatic only with one candidate, no other unanswered outside-app
   refund's: an unmarked slice of its amount on this charge, its debt raised
   by the refund's whole second. Never off-charge or for an empty plan.
   Else a question; older than all debts, only a hold asks (`INV-PAY-186`).
-- A refund marked on any row gets no other debt.
+- A refund marked anywhere, or closed debts used up, gets no other.
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
@@ -5712,14 +5712,14 @@ Officers are told of automatic answers, can undo them (#5535).
   `stoppedOnlyToAsk`. **All:** closed. **Part:** the slice is cut (`cutFrom`),
   the rest sent, keyed by its cents.
 - **It waits** for other answers. No bank close while a repayment awaits marking or
-  answering pays more; else it warns once per cent, and omitted cents
-  use it.
+  answering pays more; else it warns once per cent; "kept" cents are
+  marked with it first (`leaveToWarnedRefunds`).
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`). Others fill only what its known refunds leave
   unpaid (`slicesClosedToOthers`).
 - **A debt raised after the refund** is named only while held on it, or after
   an Undo.
-- **A refund closed debts used up** can't be named for one still owing.
+- **A refund closed debts used up** can't be named for one owing.
 - **One refund of all a raised row owes** pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
@@ -5727,17 +5727,16 @@ Officers are told of automatic answers, can undo them (#5535).
 - **Stripe is read first.** Unreadable, no sending answer.
   A row past retrying stays held; none closes with its rest unsent.
 - **The rest** is in totals, history, email, Xero.
-- **Undo** puts the slice back whole unless its rest may have gone.
+- **Undo** restores the slice unless its rest may have gone. A bank-closed row
+  keeps its mark, but for the app's own match.
 - **Failing later:** a counted one is owed again once, by debt on one row, less
-  other answered refunds' spare. So is what a bank close left to it, less what
-  pays that now, by cents (`shortSinceBankClose`).
+  other answered refunds' spare. So is what closed rows then lack
+  (`shortSinceBankClose`, `shortOfClosedRows`).
 - `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
-- **Limits:**
-  - A late whole refund is told, not stopped.
-  - Not for organisers' cards.
+- **Limits:** a late whole refund is told, not stopped; not organisers' cards.
 - Pinned by `card-refund-answer-plan.test.ts`,
-  `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
+  `card-refund-part-repaid.realdb.test.ts`,
   `card-refund-failed-after-bank-close.realdb.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
 
