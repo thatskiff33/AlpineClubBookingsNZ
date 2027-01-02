@@ -63,14 +63,17 @@ describe("splitTaxInclusiveGross", () => {
   });
 
   it("computes in integers only: BigInt arithmetic, no Math, decimals or float parsing (INV-MONEY-003)", () => {
-    const source = stripComments(readFileSync("src/lib/member-money/internal/tax.ts", "utf8"));
-    expect(source).toMatch(/BigInt\(/);
+    const sources = ["src/lib/member-money/internal/tax.ts", "src/lib/money-largest-remainder.ts"].map((file) => stripComments(readFileSync(file, "utf8")));
+    for (const each of sources) expect(each).toMatch(/BigInt\(/);
+    const source = sources.join("\n");
     expect(source).not.toMatch(/\bMath\.|parseFloat|toFixed|Number\.parseFloat/);
     expect(source).not.toMatch(/\b\d+\.\d+\b/);
     // Every division is between BigInt operands: its divisor is a parenthesised product ending in a bigint literal or variable.
     for (const division of source.matchAll(/\)\s*\/\s*([^/\n;]+)/g)) expect(division[1]).toMatch(/^\(2n \* divisor\)/);
     // #5208: the allocator divides a BigInt product by the BigInt sum of its weights, and nothing else.
-    for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "sum"]);
+    const allocatorDivisions = [...source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)];
+    expect(allocatorDivisions).not.toHaveLength(0);
+    for (const division of allocatorDivisions) expect([division[1], division[2]]).toEqual(["scaled", "sum"]);
   });
 });
 

@@ -50,6 +50,30 @@ export function deserializeRefundPlan(value: unknown): Map<string, number> {
   return plan;
 }
 
+/** The key beside the joiners' shares that holds the split a division replaced. Every plan reader skips it: it is not whole cents. */
+const DIVIDED_FROM_KEY = "dividedFrom";
+
+/**
+ * #5631: the mirror plan a Stuck States bank close stores when it divides an
+ * old whole-group refund afresh. The shares are in the shape every reader of
+ * the plan already takes (`deserializeRefundPlan`), so the ledger poster, its
+ * back-post and its census read what was recorded; the split the group cancel
+ * froze is kept beside them (`refundPlanDividedFrom`).
+ */
+export function serializeDividedRefundPlan(
+  shares: ReadonlyMap<string, number>,
+  savedPlan: Readonly<Record<string, number>>,
+): Record<string, number | Record<string, number>> {
+  return { ...Object.fromEntries(shares), [DIVIDED_FROM_KEY]: { ...savedPlan } };
+}
+
+/** The split a division replaced (`serializeDividedRefundPlan`), or null where the plan is as the group cancel froze it. */
+export function refundPlanDividedFrom(value: unknown): Map<string, number> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const saved = (value as Record<string, unknown>)[DIVIDED_FROM_KEY];
+  return saved && typeof saved === "object" ? deserializeRefundPlan(saved) : null;
+}
+
 /**
  * A child's refunded total once a `{childId: cents}` mirror plan's share is
  * counted, capped at what it paid (#3854, `INV-SSOT`): the one spelling the
@@ -91,9 +115,14 @@ export function legacyGroupSettlementRefundUnsentCents(settlement: {
   refundPlan: unknown;
 }): number {
   if (settlement.status !== "SUCCEEDED" || !settlement.stripePaymentIntentId) return 0;
-  let unsentCents = 0;
-  for (const cents of deserializeRefundPlan(settlement.refundPlan).values()) unsentCents += cents;
-  return unsentCents;
+  return legacyRefundPlanTotalCents(settlement.refundPlan);
+}
+
+/** What a `{childId: cents}` plan refunds in all, sent or not: the one amount its combined Stripe refund was made for. */
+export function legacyRefundPlanTotalCents(refundPlan: unknown): number {
+  let totalCents = 0;
+  for (const cents of deserializeRefundPlan(refundPlan).values()) totalCents += cents;
+  return totalCents;
 }
 
 /**

@@ -36,6 +36,8 @@ export interface RepairStripeRefund {
   id: string;
   amount: number;
   status?: string | null;
+  /** The joiner's key, where the app made the refund for one joiner (`classifyLegacyGroupIntentRefunds`). */
+  metadata?: { organiserChildRefundKey?: string | null } | null;
 }
 
 /** One charge of the row's payment, with what the app and Stripe each hold on it. */

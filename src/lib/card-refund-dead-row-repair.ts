@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PaymentRecoveryOperationStatus, PaymentSource, Prisma } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, PaymentSource, PaymentStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -28,10 +28,14 @@ import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { classifyLegacyGroupIntentRefunds } from "@/lib/card-refund-group-intent";
+import { deserializeRefundPlan, legacyGroupSettlementRefundUnsentCents, legacyRefundPlanTotalCents } from "@/lib/group-settlement-refund-plan";
+import { planLegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
 import { planDeadCardRefundDebtLowering, resolveBookingMoneyPostingContext, type CardRefundRepairDebtLowering } from "@/lib/member-money/doors";
 import { cardRefundsAttributedByOperation } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
+import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 import {
   REPAIR_CHARGE_SELECT,
@@ -212,14 +216,14 @@ type RepairReportFacts = Pick<DeadCardRefundRepairReport, "row" | "owed" | "paym
 const EMPTY_FACTS: RepairReportFacts = { row: null, owed: null, payment: null, charges: [] };
 
 /** What the two writing procedures would say of a row, for procedure C's report. Xero is not read by a report. */
-function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportFacts>): string[] {
+function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportFacts>, legacySplit: readonly string[]): string[] {
   const lines: string[] = [];
   const { row } = report;
   if (!row.givenUp) lines.push(row.status === "SUCCEEDED" ? "This card refund is closed." : "This card refund has not been given up on: it is not waiting for anyone.");
   if (row.kind === "organiser-child") {
     lines.push("A refund out of the group organiser's card payment. Its own row's buttons settle it. A refund on the organiser's card that cannot be told apart from this one is matched by hand until issue #4361 stage 3 ships: compare the Stripe refunds below with the group's rows.");
   } else if (row.kind === "legacy-group") {
-    lines.push("An old whole-group refund. If its plan no longer matches its cancelled bookings, issue #5631 will divide it across them in proportion to each booking's current value. Until that ships nothing closes this row: keep this report for that issue.");
+    lines.push("An old whole-group refund.", ...legacySplit);
   } else if (row.kind === "not-a-card-refund") {
     lines.push("Not a card refund Stuck States lists.");
   } else if (row.givenUp) {
@@ -231,6 +235,43 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
   return lines;
 }
 
+/**
+ * What "Paid another way" would do with an old whole-group refund (#5631), asked in the close's own order: what Stripe
+ * holds on the organiser's card first (`classifyLegacyGroupIntentRefunds`), and only then the close's own planner.
+ */
+async function describeLegacySplit(operation: DeadCardRefundOperation, stripe: StripeReading): Promise<string[]> {
+  if (deadCardRefundRowKind(operation) !== "legacy-group" || operation.status === "SUCCEEDED") return [];
+  const settlement = await prisma.groupBookingSettlement.findUnique({
+    where: { id: groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey) },
+    select: { id: true, status: true, stripePaymentIntentId: true, refundPlan: true },
+  });
+  const listed = stripe.get(operation.paymentIntentId);
+  if (!listed) return ["Paid another way reads Stripe first, and Stripe's refunds on the organiser's card could not be read, so this report cannot say what it would record."];
+  const totalCents = legacyRefundPlanTotalCents(settlement?.refundPlan);
+  const held = classifyLegacyGroupIntentRefunds(listed, totalCents);
+  if (held === "other") return ["Stripe holds another refund on the organiser's card, listed below, so Paid another way refuses and writes nothing. Compare it with the group's rows: it may already have paid some of this refund."];
+  if (!settlement || totalCents === 0) return ["Its group payment has nothing left to send back."];
+  const bySavedSplit = `on each joiner the group's cancellation cancelled, by the saved split, and pays nobody again. It records nothing for a booking that is gone, not cancelled or cancelled by its own member, and only the ledger line for one whose payment already shows another refund, so check the saved split against the bookings first: ${[...deserializeRefundPlan(settlement.refundPlan)].map(([bookingId, cents]) => `booking ${bookingId} ${money(cents)}`).join("; ")}.`;
+  if (held === "match") return [`Stripe already holds this refund. Paid another way on its own row records it ${bySavedSplit}`];
+  if (settlement.status === PaymentStatus.REFUNDED || settlement.status === PaymentStatus.PARTIALLY_REFUNDED) {
+    return [`Its group payment already reads as refunded, so nothing is left to send back. Paid another way on its own row finishes any refund record still missing ${bySavedSplit}`];
+  }
+  if (legacyGroupSettlementRefundUnsentCents(settlement) === 0) return ["Its group payment has nothing left to send back."];
+  const split = await planLegacyGroupRefundSplit(prisma, settlement, { lock: false });
+  switch (split.kind) {
+    case "saved":
+      return ["Its saved split still matches its bookings, so Paid another way on its own row records a bank payment as saved."];
+    case "divided":
+      return [
+        `Its saved split no longer matches its bookings. Paid another way on its own row divides a bank payment by what each booking is worth now: ${split.division.joiners.map((joiner) => `booking ${joiner.bookingId} ${money(joiner.shareCents)} (worth ${money(joiner.valueCents)})`).join("; ")}.`,
+      ];
+    case "group-cancelling":
+      return ["The group's cancellation has not finished with one of its bookings yet. Wait until every booking shows as cancelled."];
+    case "refused":
+      return [`Its saved split no longer matches its bookings and the refund cannot be divided between them: ${split.reason}. Take this report to the club's owner.`];
+  }
+}
+
 /** PROCEDURE C: read and report. No lock, no write. */
 async function reportOnly(operation: DeadCardRefundOperation, stripe: StripeReading, base: Pick<DeadCardRefundRepairReport, "operationId" | "procedure" | "mode">): Promise<DeadCardRefundRepairReport> {
   const payment = await prisma.payment.findUnique({ where: { id: operation.paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
@@ -239,7 +280,7 @@ async function reportOnly(operation: DeadCardRefundOperation, stripe: StripeRead
   const messages: string[] = [];
   if (!payment) messages.push("This card refund's payment was not found.");
   else if (payment.bookingId !== operation.bookingId) messages.push(`This card refund is recorded against booking ${operation.bookingId} and its payment belongs to booking ${payment.bookingId}. No writer makes that: take this report to the club's owner.`);
-  if (payment) messages.push(...describeForReport({ operation, payment, charges: facts.charges }, facts));
+  if (payment) messages.push(...describeForReport({ operation, payment, charges: facts.charges }, facts, await describeLegacySplit(operation, stripe)));
   // A group refund names the organiser's card payment, which is not a charge of the row's own payment: list what Stripe holds on it.
   if (!charges.some((charge) => charge.stripePaymentIntentId === operation.paymentIntentId)) {
     const listed = stripe.get(operation.paymentIntentId);

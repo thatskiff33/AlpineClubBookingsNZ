@@ -83,6 +83,8 @@ whole-group refund does not. **Paid another way** on either records a refund
 Stripe already holds and pays nobody again, or records the bank payment and
 queues a Xero refund credit note, worded as a bank transfer, on each joiner's
 invoice; a joiner with no Xero invoice gets none, and the dialog says so first.
+An old refund whose bookings have changed since is divided for you
+([below](#an-old-whole-group-refund-whose-bookings-changed)).
 Never a new dashboard refund. A charge-backed row offers:
 
 - **Paid another way** - you paid the member back yourself, for example by
@@ -566,6 +568,32 @@ for the same refund, the row comes back with the new amount. If that happens
 while the dialog is open, the dialog says so; if it happens just as you mark it
 resolved, the app refuses and the list refreshes, so you only ever resolve the
 amount you saw.
+
+### An old whole-group refund whose bookings changed
+
+A group cancelled before refunds were made per joiner has one refund for the
+whole group, and a saved split of it between the joiners. If the bookings have
+changed since, that split may no longer fit: a booking has gone or was cancelled
+by its own member, or an edit's refund left too little on it for its share.
+
+Close it with **Paid another way** as usual, for the whole amount. The app
+divides the refund between the joiners itself, in proportion to what each
+booking is worth now (its price plus any change fee), and there is nothing for
+you to choose (owner decision, 30 Nov 2026). The shares always add up to the
+refund, to the cent. Each joiner's share goes on their booking and is credited on
+their Xero invoice. The audit log entry keeps the saved split, each joiner's
+value and share, and any booking left out.
+
+- **A booking left out** is one that is gone, is no longer cancelled, was
+  cancelled by its own member with no refund made, owed or recorded, has no
+  payment or is worth nothing now.
+- **If it says the group's cancellation has not finished**, wait until every
+  joiner's booking shows as cancelled, then close it again.
+- **If it says the refund cannot be divided**, nothing was written. One cause is
+  a joiner who cancelled their own booking and has had money back, is owed it, or
+  was told then that it was refunded: the whole refund might pay that share
+  twice. See
+  [Card refunds that ask for a developer](#card-refunds-that-ask-for-a-developer).
 
 ### Undo a refund the app matched by itself
 
@@ -1129,7 +1157,7 @@ buttons here. This is every such state (#5268):
 | "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | A group refund's button answers "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", or "Stripe holds another refund on the organiser's card" | Stripe holds a refund on the organiser's card that carries nothing to match it by: one made in the Stripe dashboard, or an older one. The app cannot tell whose refund it was | Yes, until #4361 stage 3 lets you match a dashboard refund here | **Procedure C** reports what Stripe holds on that card and writes nothing. Compare it with the group's rows. No procedure closes it until #4361 stage 3 ships |
-| An old whole-group refund's **Paid another way** answers "This old whole-group refund's plan no longer matches its cancelled bookings" | A group cancelled before refunds were made per joiner, whose bookings no longer take the whole planned refund | Only for those old refunds. New group refunds are per joiner | **Procedure C** reports it and writes nothing. No procedure closes it until #5631 ships: that will divide the refund across the bookings in proportion to what each one is now worth, with nothing for you to choose (owner decision, 30 Nov 2026) |
+| An old whole-group refund's **Paid another way** answers "This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them" | A group cancelled before refunds were made per joiner, whose bookings have changed since. **Paid another way** normally divides the refund between the joiners itself ([above](#an-old-whole-group-refund-whose-bookings-changed)). Here it could not: no joiner's booking is still worth anything, a share is more than a joiner's payment still holds, a refund is already on a joiner's booking, or a joiner who cancelled their own booking has had money back, is owed it or has a refund recorded on that cancellation | Only for those old refunds. New group refunds are per joiner | **Procedure C** names which of those it is and writes nothing; the report goes to the owner |
 | "This refund does not match the group organiser's card payment" | A group refund recorded against a card payment that is not the organiser's | Not expected | **Procedure C** reports it and writes nothing; the report goes to the owner |
 | "This card refund is recorded against a different booking from its payment, which should not happen" | Nothing in the app makes one. The check stays as a safeguard | No | **Procedure C** reports it. If you ever see it, it is a defect to report, not a refund to settle |
 
