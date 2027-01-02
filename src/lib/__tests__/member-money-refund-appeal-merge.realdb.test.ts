@@ -18,7 +18,6 @@
  *
  * Ordinary Vitest runs skip the file; CI's real-PostgreSQL job runs it against the guarded loopback race database.
  */
-import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -30,6 +29,7 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { arrivingWhilePaused, clearPauses, createRaceMember, expectFulfilled, previewMerge, writerArrivingWhileMergeIsParked } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
+import { randomTestTag } from "./support/random-test-tag";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -117,7 +117,7 @@ let prisma: PrismaClient;
  * A merge pair's member ids, fresh each run. A merge's journal event is keyed by its members, not a booking, so it
  * outlives the booking cleanup; fixed ids would meet the last run's merge on the same database and replay it.
  */
-const MERGE_MEMBERS = `${PREFIX}${randomUUID().slice(0, 8)}-`;
+const MERGE_MEMBERS = `${PREFIX}${randomTestTag()}-`;
 async function mergePairFor(tag: string) {
   const loser = `${MERGE_MEMBERS}loser-${tag}`;
   const master = `${MERGE_MEMBERS}master-${tag}`;

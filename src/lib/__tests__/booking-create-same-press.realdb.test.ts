@@ -33,6 +33,7 @@ import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy, untilBlockedChain 
 import { createRaceMember, expectFulfilled, isDeadlock, previewMerge } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
+import { randomTestTag } from "./support/random-test-tag";
 
 /** The one shared doubles: the LAST file to register a factory wins, so every realdb file registers these same ones. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -56,7 +57,7 @@ const PROMO_CODE = "RACE1093ONEUSE";
 /** The stored digest is keyed with the server's secret; this one is a throwaway for a throwaway database. */
 const TEMP_AUTH_SECRET = "made-up-secret-for-the-race-database";
 /** A merge's journal event is keyed by its members and outlives them, so every run merges a fresh pair. */
-const MERGE_MEMBERS = `${PREFIX}merge-${randomUUID().slice(0, 8)}-`;
+const MERGE_MEMBERS = `${PREFIX}merge-${randomTestTag()}-`;
 
 /** Friday 3 and Saturday 4 July 2026; today is frozen at Wednesday 1 July. */
 const SOON = { checkIn: "2026-07-03", checkOut: "2026-07-05" };

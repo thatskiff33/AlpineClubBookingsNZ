@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator } from "@/lib/member-money";
@@ -14,6 +13,7 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
+import { randomTestTag } from "./support/random-test-tag";
 
 /**
  * #5535 (INV-PAY-176) with #4516 (Ledger M4c): what the member-money journal records when a Stripe dashboard refund is
@@ -41,7 +41,7 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-5535j-";
 const names = historyNames(PREFIX);
 /** Fresh each run: a merge's journal event is keyed by its members, so fixed ids would meet the last run's merge. */
-const MERGE_MEMBERS = `${PREFIX}${randomUUID().slice(0, 8)}-`;
+const MERGE_MEMBERS = `${PREFIX}${randomTestTag()}-`;
 const context = memberMoneyTestContext();
 const OWED = 8_000;
 const RAISED_AT = new Date("2026-06-20T00:00:00.000Z");

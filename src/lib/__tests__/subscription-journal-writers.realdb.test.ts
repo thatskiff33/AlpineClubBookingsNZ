@@ -10,6 +10,7 @@ import { isTransactionContention } from "@/lib/prisma-errors";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { randomTestTag } from "./support/random-test-tag";
 
 /**
  * #4519 (Ledger M7): the app's own subscription writers on PostgreSQL, and what
@@ -30,8 +31,7 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
-const PREFIX = `race-m7w-x${randomUUID().slice(0, 8)}-`;
+const PREFIX = `race-m7w-${randomTestTag()}-`;
 const SEASON = 2026;
 const DECISION = new Date("2026-07-01T00:00:00.000Z");
 const TYPE = `${PREFIX}type`;
