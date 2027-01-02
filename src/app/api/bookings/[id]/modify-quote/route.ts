@@ -155,6 +155,7 @@ import {
   type InProgressGuestRangePlanResult,
   type BookingEditGuestRangePlan,
 } from "@/lib/booking-edit-guest-ranges";
+import { ownBedsCoverEdit } from "@/lib/booking-edit-freed-nights";
 import { addDaysDateOnly, countNightsDateOnly, formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import { getGuestBedNightKeys, sameNightKeys } from "@/lib/booking-guest-stay-ranges";
@@ -301,6 +302,7 @@ export async function POST(
         orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       payment: true,
+      originBookingRequest: { select: { id: true } },
       promoRedemptions: {
         include: {
           guestTargets: { select: { bookingGuestId: true } },
@@ -1594,23 +1596,16 @@ export async function POST(
       nightDetails: shared.nightDetails,
     };
   } else {
-    capacity =
+    const asked =
       capacityPlan && editableFrom
-        ? await checkCapacityForGuestRanges(
-            bookingLodgeId,
-            // #2029: capacityRangeStart, not editableFrom — see above.
-            capacityPlan.capacityRangeStart,
-            newCheckOut,
-            capacityPlan.capacityGuestRanges,
-            bookingId
-          )
-        : await checkCapacityForGuestRanges(
-            bookingLodgeId,
-            newCheckIn,
-            newCheckOut,
-            policyAdjustedGuestsForPricing,
-            bookingId
-          );
+        ? // #2029: capacityRangeStart, not editableFrom — see above.
+          { checkIn: capacityPlan.capacityRangeStart, checkOut: newCheckOut, guests: capacityPlan.capacityGuestRanges }
+        : { checkIn: newCheckIn, checkOut: newCheckOut, guests: policyAdjustedGuestsForPricing };
+    capacity = await checkCapacityForGuestRanges(bookingLodgeId, asked.checkIn, asked.checkOut, asked.guests, bookingId);
+    // ALP-1442: the save lets a booking that keeps its beds ask for no more of them.
+    if (!capacity.available && ownBedsCoverEdit(booking, asked, { addsGuests: Boolean(normalizedAddGuests?.length) })) {
+      capacity = { ...capacity, available: true };
+    }
   }
 
   /**

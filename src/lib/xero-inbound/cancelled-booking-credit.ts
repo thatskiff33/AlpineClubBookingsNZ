@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
-import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_ALLOCATION_ROLES } from "@/lib/xero-applied-credit-link-roles";
 import { getJsonRecord } from "./amounts";
 import type { AccountCreditAllocationTarget } from "./types";
 
@@ -33,24 +33,29 @@ export async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, 
 }
 
 /**
- * The allocations Xero shows for a note the app holds no record of now, on invoices it was allocated to before. A
- * removal ends that record, so a note whose credit came from no booking could not be found again once an officer put
- * the allocation back, nor its next removal seen (ALP-1408). For a CANCELLED booking alone, which takes no credit row:
- * the caller repairs these with `cancelledBookingsOnly`, since #1925's rule that an ended allocation reopens nothing
- * still holds for a live one.
+ * Every allocation Xero shows for a note the app holds no record of now but did before. A removal ends that record, so a
+ * note whose credit came from no booking could not be found again once an officer put the allocation back, nor its next
+ * removal seen (ALP-1408). All of them, not only those on invoices it was on before: the removal gave the member the
+ * credit, so the same note on ANOTHER booking pays twice as surely (ALP-1430). The caller repairs these with
+ * `cancelledBookingsOnly`: a cancelled booking takes no credit row, and a live one fails the sync in plain words.
  */
 export async function allocationsPutBackInXero(creditNoteId: string, targets: AccountCreditAllocationTarget[]): Promise<AccountCreditAllocationTarget[]> {
   if (targets.length === 0) return [];
   if (await prisma.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } })) return [];
-  const ended = await prisma.xeroObjectLink.findMany({
+  const invoiceIds = await endedAllocationInvoices(prisma, creditNoteId);
+  return invoiceIds.size > 0 ? targets : [];
+}
+
+/** The invoices a record of this note's allocation has ended on. */
+export async function endedAllocationInvoices(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, creditNoteId: string) {
+  const ended = await db.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
-      role: { in: [APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE] },
+      role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       active: false,
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
     },
     select: { metadata: true },
   });
-  const invoiceIds = new Set(ended.map((link) => getJsonRecord(link.metadata)?.invoiceId));
-  return targets.filter((target) => invoiceIds.has(target.invoiceId));
+  return new Set(ended.map((link) => getJsonRecord(link.metadata)?.invoiceId));
 }

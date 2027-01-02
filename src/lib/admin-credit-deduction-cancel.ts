@@ -5,7 +5,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditWriteDownReversal, resolveBookingMoneyPostingContext, type CreditWriteDowns } from "@/lib/member-money/doors";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { assertXeroCreditNoteCorrectionUntouched } from "@/lib/xero-credit-note-correction";
-import { adminCreditDeductionOperationWhere, adminCreditDeductionReference } from "@/lib/admin-credit-deduction-payload";
+import { adminCreditDeductionOperationWhere, adminCreditDeductionReference, cancelledDeductionNotelessCents, creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
 import { createAuditLog } from "@/lib/audit";
 import { splitCorrectionLines } from "@/lib/admin-credit-deduction-lines";
 import { recordDeductionCorrectionCompleted } from "@/lib/admin-credit-deduction-completion";
@@ -97,9 +97,9 @@ export async function cancelAdminCreditDeductionCorrection(input: {
       data: { ...ended, cancelledById: input.adminId, cancelledAt: at },
     });
     if (cancelled.count !== 1) throw new MemberCreditValidationError(RETRY);
-    const notelessCents = -correction.request.amountCents - correction.lines.reduce((sum, line) => sum + line.amountCents, 0);
+    const notelessCents = cancelledDeductionNotelessCents(correction.request, correction.lines);
     // A literal ADMIN_ADJUSTMENT names no booking, so it has no booking-ledger leg to sync (INV-MONEY-035).
-    const reason = `Credit deduction cancelled: ${correction.request.description}`;
+    const reason = creditDeductionCancelledDescription(correction.request.description);
     const restore = (amountCents: number, noteId?: string) => {
       const links: CreditRowLinks = noteId === undefined ? {} : { xeroCreditNoteId: noteId, outsideSpendConvergedAt: at };
       return tx.memberCredit.create({ data: {
@@ -112,8 +112,7 @@ export async function cancelAdminCreditDeductionCorrection(input: {
     // row, or the request's other rows (noteless and converted-document) for the noteless restore.
     const reverse = (restoreRowId: string, writeDowns: CreditWriteDowns) =>
       postMemberCreditWriteDownReversal(tx, journal, { restoreRowId, writeDowns, reason, actorMemberId: input.adminId, origin: "OFFICER" });
-    // The noteless cents need nothing from Xero, so they stay deducted beside a corrected line.
-    if (notelessCents > 0 && completed.length === 0) {
+    if (notelessCents > 0) {
       const row = await restore(notelessCents);
       await reverse(row.id, { memberId: input.memberId, approvalRequestId: correction.requestId,
         exceptRowIds: correction.lines.map((line) => line.memberCreditId), cents: notelessCents });

@@ -11,6 +11,7 @@ import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   MemberGuestConsentError,
+  consentCancelledBooking,
   finaliseMemberGuestConsentTransition,
   respondToMemberGuestConsent,
 } from "@/lib/member-guest-consent-service";
@@ -158,7 +159,11 @@ export async function POST(
     // delegate, the target on another device, or the sweep — got there first, and
     // the caller's intent is satisfied. Reporting an error would invite a retry
     // loop against a terminal state.
-    return NextResponse.json({ outcome: outcome.outcome });
+    return NextResponse.json({
+      outcome: outcome.outcome,
+      // ALP-1442: their yes left the booking free in a full lodge, so it was cancelled.
+      ...(consentCancelledBooking(outcome) ? { bookingCancelled: true } : {}),
+    });
   } catch (err) {
     // The answer commits before its post-commit reprice settles, so a
     // contended lock(1) transaction (INV-LOCK-006) asks for a status check.

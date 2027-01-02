@@ -32,7 +32,7 @@
  * loopback PostgreSQL the shard provisions; it owns and cleans its own
  * `race-4230-` fixtures.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -452,7 +452,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(await deployNoteListedPaymentIds()).toEqual([]);
     });
 
-    it("which void states reach the alert: none while the void waits for the follow-up or once it is undone; an answered void with its cash kept does (lens A2)", async () => {
+    it("which void states reach the alert: none while the follow-up will settle the void or once it is undone; one that waits on a person, or was answered with its cash kept, does (lens A2, #4391)", async () => {
       // $100 under the canonical note, and a later $30 hand-back under a note of its own, whose
       // reconcile recounts the payment (a voided note's own later events no longer resolve to it).
       await seedRefundedUnderCanonicalNote();
@@ -493,7 +493,19 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
           }
         });
 
-      // Waiting for the nightly follow-up: kept at the rows, logged, no alert.
+      vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      // No bank refund on the books matches the voided note, so it waits on a person: nothing the nightly job does
+      // explains the shortfall, and the alert fires.
+      expect(await reconcileOther()).toHaveLength(1);
+
+      // With the $100 hand-back's line on the books the nightly follow-up will undo it: kept at the rows, logged, no alert.
+      await prisma.bookingLedgerLine.create({
+        data: {
+          bookingId: ORGANISER_BOOKING_ID, lodgeId: LODGE_ID, side: "SETTLEMENT", kind: "BANK_REFUND", sign: -1, quantity: 1, unitCents: 10_000, amountCents: -10_000,
+          anchorKind: "REVIEW_TASK", anchorId: "race-4230-first-hand-back", settlementMethod: "INTERNET_BANKING", narration: "race 4230 first hand-back", postingKey: "handback:race-4230-first-hand-back",
+        },
+      });
       expect(await reconcileOther()).toEqual([]);
       expect(await paymentState(ORGANISER_PAYMENT_ID)).toEqual({ refundedAmountCents: 13_000, status: "PARTIALLY_REFUNDED" });
 
@@ -504,6 +516,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
           kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `bank-refund-void:${ORGANISER_PAYMENT_ID}:${CANONICAL_NOTE}`, reason: "race 4230 void follow-up",
         },
       });
+      await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: ORGANISER_BOOKING_ID } });
       await setCash(3_000);
       expect(await reconcileOther()).toEqual([]);
       expect(await paymentState(ORGANISER_PAYMENT_ID)).toEqual({ refundedAmountCents: 3_000, status: "PARTIALLY_REFUNDED" });

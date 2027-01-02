@@ -43,7 +43,7 @@ const CREDIT = "src/lib/member-credit.ts";
 const RESERVE = "src/lib/admin-credit-deduction-reserve.ts";
 const REPAIRS = "src/lib/xero-inbound/credit-note-repairs.ts";
 const APPROVAL: FunctionId[] = [`${CREDIT}#reviewAdminAdjustmentRequest`, `${CREDIT}#postApprovedAdjustment`];
-const APPROVAL_DOORS = { postMemberCreditGrant: 3, postMemberCreditDeduction: 1 };
+const APPROVAL_DOORS = { postMemberCreditGrant: 1, postMemberCreditDeduction: 1 };
 
 const POSTING: PostingSite[] = [
   { at: `${CREDIT}#createCancellationCredit`, creates: { create: 1 }, doors: { postMemberCreditGrant: 1 }, why: "R09: a cancellation refund held as credit" },

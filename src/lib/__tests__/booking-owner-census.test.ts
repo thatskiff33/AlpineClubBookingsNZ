@@ -698,6 +698,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/lib/waitlist.ts::if (bookingOwner(booking).memberId !== memberId) {#0",
   "src/lib/waitlist.ts::if (options.crossLodgeOnWebsiteOnly && bookingOwner(offerKind).memberId === memberId) {#0",
   "src/lib/xero-applied-credit-spent-outside-app.ts::if (!current?.payment || current.payment.id !== paymentId || bookingOwner(current).memberId !== lockedOwnerId) {#0",
+  "src/lib/xero-inbound/credit-note-repairs.ts::if (bookingOwner(payment.booking).memberId !== rise.memberId || (await restoredCreditAtCancel(tx, payment.bookingId)) !== null) continue;#0",
   "src/lib/xero-period-lock-guard.ts::bookingOwner(booking).memberId !== options?.actorMemberId#0",
 ];
 

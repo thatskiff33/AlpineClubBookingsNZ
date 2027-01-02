@@ -11,6 +11,14 @@
 /** The `ManualRefundTask.reviewContext` key the follow-up keeps its facts under (beside no other kind's). */
 export const BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY = "bankRefundVoidFollowUp";
 
+/**
+ * #4391: the key a follow-up of a refund request's OWN note keeps the same facts under. Its own key, never the one
+ * above: an app version from before #4391 then reads no context on it and refuses to complete it, so a rolled-back app
+ * can never raise a payment-wide note dated today for a request (`INV-PAY-118`). Read both through
+ * `readBankRefundVoidFollowUpContext`.
+ */
+export const REFUND_REQUEST_VOID_FOLLOW_UP_CONTEXT_KEY = "refundRequestVoidFollowUp";
+
 /** What the app checks of a credit note or invoice an officer made in Xero (`xero-hand-made-document.ts`), as a dialog says it. */
 export const HAND_MADE_DOCUMENT_CHECKS = "number, contact, currency and amount";
 
@@ -27,13 +35,16 @@ export interface BankRefundVoidFollowUpContext {
   reversedLineId: string;
   /** #5233 (`INV-PAY-172`): an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero: boolean;
+  /** #4391 (`INV-PAY-118`): the refund request whose own note it was; null for one of the payment's own notes. */
+  refundRequestId: string | null;
 }
 
-/** The context as the task stores it. */
-export function bankRefundVoidFollowUpReviewContext(
-  context: BankRefundVoidFollowUpContext,
-): Record<typeof BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY, Record<string, string | boolean | null>> {
-  return { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...context } };
+/** The context as the task stores it: a request's under its own key, which an older app version cannot read. */
+export function bankRefundVoidFollowUpReviewContext(context: BankRefundVoidFollowUpContext): Record<string, Record<string, string | boolean | null>> {
+  const { refundRequestId, ...facts } = context;
+  return refundRequestId
+    ? { [REFUND_REQUEST_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...facts, refundRequestId } }
+    : { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: facts };
 }
 
 /** Why an operator retired a note (`INV-PAY-172`): the one spelling `bankRefundVoidNoteEnded` and the lists share. */
@@ -75,6 +86,9 @@ export const BANK_REFUND_VOIDS_TITLE = "Voided or retired bank refund notes to a
 /** The Stuck States list of card refunds that failed for good, as its panel and the refusal that sends an officer to it name it. */
 export const DEAD_CARD_REFUNDS_TITLE = "Card refunds Stripe gave up on";
 
+/** #4391: whether a listed note waits for a person here. One shown only for its Undo does not: its question is on Money to settle. */
+export const waitsForAnAnswer = (row: { reason: string }): boolean => row.reason !== "asked";
+
 /** #6010 (`INV-ADDPAY-069`): the Stuck States list of card refunds whose note was voided or retired: its heading and accessible name. */
 export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to answer";
 
@@ -97,12 +111,19 @@ function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
-/** The context a follow-up keeps, or null when the column holds no readable one. */
+function readRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** The context a follow-up keeps, of either kind of note (#4391), or null when the column holds no readable one. */
 export function readBankRefundVoidFollowUpContext(reviewContext: unknown): BankRefundVoidFollowUpContext | null {
-  if (!reviewContext || typeof reviewContext !== "object" || Array.isArray(reviewContext)) return null;
-  const raw = (reviewContext as Record<string, unknown>)[BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY];
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const record = raw as Record<string, unknown>;
+  const stored = readRecord(reviewContext);
+  const ofRequest = readRecord(stored?.[REFUND_REQUEST_VOID_FOLLOW_UP_CONTEXT_KEY]);
+  const record = ofRequest ?? readRecord(stored?.[BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]);
+  if (!record) return null;
+  const refundRequestId = ofRequest ? readString(ofRequest.refundRequestId) : null;
+  // A request's that names no request cannot be told from a payment's own, so it is not read as one.
+  if (ofRequest && !refundRequestId) return null;
   const voidedCreditNoteId = readString(record.voidedCreditNoteId);
   const voidedAt = readString(record.voidedAt);
   const originalTaskId = readString(record.originalTaskId);
@@ -116,7 +137,14 @@ export function readBankRefundVoidFollowUpContext(reviewContext: unknown): BankR
     reversedLineId,
     // A follow-up written before #5233 holds no flag: its note was voided in Xero.
     retiredNotFoundInXero: record.retiredNotFoundInXero === true,
+    refundRequestId,
   };
+}
+
+/** #5678: the stored context with its note no longer retired, under whichever key holds it: what the queue shows once Xero really voided it. */
+export function withFollowUpNoteNotRetired(reviewContext: unknown): unknown {
+  const context = readBankRefundVoidFollowUpContext(reviewContext);
+  return context?.retiredNotFoundInXero ? { ...readRecord(reviewContext), ...bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: false }) } : reviewContext;
 }
 
 /**
@@ -177,17 +205,27 @@ export function bankRefundVoidQuestion(parts: {
   return `Booking ${parts.bookingReference}: ${parts.amount} to ${parts.memberName}. ${note} ${bankRefundVoidNoteEnded(parts.retiredNotFoundInXero, parts.voidedOn)}, so it's back on this list. Has the ${parts.amount} gone to the member?`;
 }
 
-/** Each answer as the dialog offers it. */
-export const BANK_REFUND_VOID_ANSWER_COPY: Record<BankRefundVoidAnswer, { label: string; help: string }> = {
-  "fresh-note": {
-    label: "Yes, raise a fresh credit note",
-    help: "The member was paid. The refund is recorded again and one new credit note is raised in Xero, dated today.",
-  },
-  "recorded-in-xero": {
-    label: "Yes, I already recorded it in Xero myself",
-    help: `The member was paid and you made the credit note in Xero by hand. Type its number: the app checks its ${HAND_MADE_DOCUMENT_CHECKS} in Xero, and tracks it from now on.`,
-  },
-};
+/**
+ * How a follow-up's fresh note is dated (owner, 17 Oct 2026, #4214 and #4391): the payment's own note today; a refund
+ * request's the day its voided or retired note carried, never another.
+ */
+function freshNoteDated(ofRefundRequest: boolean): string {
+  return ofRefundRequest ? "dated the same day as the note it replaces" : "dated today";
+}
+
+/** Each answer as the dialog offers it. `ofRefundRequest`: the note was a refund request's own (#4391). */
+export function bankRefundVoidAnswerCopy(ofRefundRequest: boolean): Record<BankRefundVoidAnswer, { label: string; help: string }> {
+  return {
+    "fresh-note": {
+      label: "Yes, raise a fresh credit note",
+      help: `The member was paid. The refund is recorded again and one new credit note is raised in Xero, ${freshNoteDated(ofRefundRequest)}.${ofRefundRequest ? " Look in Xero first: if someone already made a replacement, choose the next answer instead. If Xero has locked that date, the note fails and has to be raised by hand." : ""}`,
+    },
+    "recorded-in-xero": {
+      label: "Yes, I already recorded it in Xero myself",
+      help: `The member was paid and you made the credit note in Xero by hand. Type its number: the app checks its ${HAND_MADE_DOCUMENT_CHECKS} in Xero, and tracks it from now on.`,
+    },
+  };
+}
 
 /** The refusal when a follow-up is completed without one of the two answers (an older screen). */
 export function bankRefundVoidAnswerRequiredMessage(retiredNotFoundInXero: boolean): string {
@@ -199,9 +237,9 @@ export const BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE =
   "This refund was not put back on the list by a voided credit note, so that answer does not apply. Refresh the page and try again.";
 
 /** What the treasurer is told once a follow-up is completed on one of its answers. */
-export function bankRefundVoidCompletionMessage(answer: BankRefundVoidAnswer, creditNoteNumber?: string | null): string {
+export function bankRefundVoidCompletionMessage(answer: BankRefundVoidAnswer, creditNoteNumber?: string | null, ofRefundRequest = false): string {
   return answer === "fresh-note"
-    ? "Refund recorded as paid back again. One fresh credit note is queued for Xero, dated today."
+    ? `Refund recorded as paid back again. One fresh credit note is queued for Xero, ${freshNoteDated(ofRefundRequest)}.`
     : `Refund recorded as paid back again, against credit note ${creditNoteNumber ?? "the one you made"} in Xero, which the app now tracks.`;
 }
 

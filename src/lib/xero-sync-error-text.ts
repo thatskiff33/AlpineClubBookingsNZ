@@ -1,5 +1,6 @@
 import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-outside-app";
 import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
+import { RefundNoteDateLockedError } from "@/lib/xero-refund-note-date-locked";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { CardPaymentNotConfirmedError } from "@/lib/xero-card-payment-not-confirmed";
@@ -45,6 +46,8 @@ export function namedXeroErrorCode(error: unknown): string | null {
   // ALP-1312: a Retry's card payment Xero answered for that the app did not find on the invoice.
   if (error instanceof CardPaymentNotConfirmedError) return error.code;
   if (isXeroCashCreditRefusalError(error)) return error.code;
+  // #4391: a refund request's fresh note whose day Xero has locked.
+  if (error instanceof RefundNoteDateLockedError) return error.code;
   // ALP-1270: a write that went out and got no clear answer: the connection dropped, or Xero answered 5xx.
   return xeroWriteWentUnanswered(error) ? XERO_WRITE_UNANSWERED_ERROR_CODE : null;
 }

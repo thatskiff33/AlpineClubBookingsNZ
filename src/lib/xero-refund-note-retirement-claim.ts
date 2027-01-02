@@ -139,16 +139,27 @@ async function followUpsUnderOwnKey(db: Db, paymentId: string, creditNoteId: str
  */
 async function followUpsOfOtherNotes(db: Db, link: StoredRefundNoteLink, completingTaskId?: string) {
   const none = { same: [] as RetiredNoteFollowUp[], unproven: [] as UnprovenFollowUp[] };
-  if (!isRefundNoteLinkOf(link)) return none;
+  // #4391: a refund request pays one refund, so an item about ANY of that request's notes is about this one's.
+  const ofRequest = isRefundNoteLinkOf(link, REFUND_REQUEST_CREDIT_NOTE_ROLE);
+  const refundRequestId = ofRequest ? readRefundRequestIdFromPayload(link.metadata) : null;
+  if (ofRequest ? refundRequestId === null : !isRefundNoteLinkOf(link)) return none;
   const paymentId = link.localId;
   const tasks = (await db.manualRefundTask.findMany({
     where: { ...BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, paymentId, OR: [{ status: { in: ["OPEN", "DISMISSED"] } }, ...(completingTaskId ? [{ id: completingTaskId }] : [])] },
     orderBy: { id: "asc" }, select: { id: true, status: true, amountCents: true, occurrenceKey: true, reviewContext: true },
   })).filter((task) => !isBankRefundVoidKeyOfNote(task.occurrenceKey, paymentId, link.xeroObjectId));
   if (tasks.length === 0) return none;
+  if (ofRequest) {
+    for (const { id, status, amountCents, reviewContext } of tasks) {
+      if (readBankRefundVoidFollowUpContext(reviewContext)?.refundRequestId === refundRequestId) none.same.push({ id, status, amountCents });
+    }
+    return none;
+  }
   const [refundTaskId, noteCents] = [await noteHandBackTaskId(db, paymentId, link), await retiredLinkFigureCents(db, link)];
   for (const { id, status, amountCents, reviewContext } of tasks) {
     const context = readBankRefundVoidFollowUpContext(reviewContext);
+    // #4391: a refund request's item is never about one of the payment's own notes.
+    if (context?.refundRequestId) continue;
     if (refundTaskId !== null && context?.originalTaskId === refundTaskId && amountCents !== null && amountCents === noteCents) none.same.push({ id, status, amountCents });
     else none.unproven.push({ id, status, amountCents, creditNoteId: context?.voidedCreditNoteId ?? null, noteNumber: context?.voidedCreditNoteNumber ?? null });
   }
@@ -360,7 +371,9 @@ export async function refuseReplacedRetiredNote(
   const comingBackCents = followUps.reduce((sum, task) => sum + Math.max(0, task.amountCents ?? 0), 0);
   const cashCents = detailCents + comingBackCents;
   // Less the refunds no refund note answers: account credit, and a booking edit's or refund request's, which have notes of their own.
-  const noteCashCents = (await refundNoteCashCents(db, payment, detailCents)) + comingBackCents;
+  // #4391: a request's own follow-up brings its refund back as the request's, which no payment note answers either.
+  const ofRequest = link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE;
+  const noteCashCents = (await refundNoteCashCents(db, payment, detailCents)) + (ofRequest ? 0 : comingBackCents);
   const coveredElsewhereCents = await sumRefundCreditNoteCoverageCents(paymentId, resolved, db);
 
   // Asked last, of an undo that would otherwise go through. A card payment's total is what Stripe refunded, with the note
@@ -374,8 +387,9 @@ export async function refuseReplacedRetiredNote(
     if (refusal) refuse(refusal);
   };
 
-  if (link.role === REFUND_REQUEST_CREDIT_NOTE_ROLE) {
-    // Its refund is on record as the request's own, so the note adds nothing to the total.
+  if (ofRequest) {
+    // Its refund is on record as the request's own, or (#4391) waits on the open follow-up that puts it back, which
+    // `openHandBackRefusal` counts; so the note adds nothing to the total.
     await refuseBesideHandBacks(0, false);
     const refundRequestId = readRefundRequestIdFromPayload(link.metadata);
     if (refundRequestId && (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live) replaced("its refund request has another credit note");

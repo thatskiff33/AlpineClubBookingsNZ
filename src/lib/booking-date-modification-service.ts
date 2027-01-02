@@ -7,7 +7,7 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { clampAppliedCreditOutsideReview } from "@/lib/booking-modify-settlement";
 import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from "@/lib/booking-payment-state";
-import { type AgeTier, PaymentStatus, type Role } from "@prisma/client";
+import { type AgeTier, BookingStatus, PaymentStatus, type Role } from "@prisma/client";
 
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { promoArrivalDate, repriceBookingPromotions, requestedCheckInAfterEdit } from "@/lib/booking-promotions";
@@ -135,8 +135,9 @@ import {
   lockRosterDateRangesAndDates,
   rosterOperationalDayRange,
 } from "@/lib/roster-lock";
-import { readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
-import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
+import { ownBedsCoverEdit, readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { capacityOverrideAfterEdit, type EditBedCheck } from "@/lib/booking-capacity-override";
+import { finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
@@ -429,20 +430,15 @@ export async function modifyBookingDates({
     // RequiredError unless confirmOverCapacity was sent. A date change resets
     // every guest to the full new envelope, so the guest-range check (whose
     // availableBeds bakes in the proposed guests) is the correct signal.
-    let capacityOverridden = false;
+    let bedCheck: EditBedCheck = "fits";
+    const movedGuests = booking.guests.map((guest) => ({ stayStart: newCheckIn, stayEnd: newCheckOut, memberId: guest.memberId }));
+    // ALP-1442: a stay cut short asks for no more beds than a booking that keeps its own has.
+    const ownBedsCover = () => ownBedsCoverEdit(booking, { checkIn: newCheckIn, checkOut: newCheckOut, guests: movedGuests }, { addsGuests: false });
     if (adminOverride) {
-      const capacity = await checkCapacityForGuestRanges(
-        bookingLodgeId,
-        newCheckIn,
-        newCheckOut,
-        booking.guests.map((guest) => ({
-          stayStart: newCheckIn, stayEnd: newCheckOut,
-          memberId: guest.memberId,
-        })),
-        bookingId,
-        tx,
-      );
-      if (!capacity.available) {
+      const capacity = await checkCapacityForGuestRanges(bookingLodgeId, newCheckIn, newCheckOut, movedGuests, bookingId, tx);
+      if (!capacity.available && ownBedsCover()) {
+        bedCheck = "over-but-no-more-beds";
+      } else if (!capacity.available) {
         if (!confirmOverCapacity) {
           throw new OverCapacityConfirmationRequiredError(
             overCapacityNights(capacity),
@@ -454,7 +450,7 @@ export async function modifyBookingDates({
         if (blocked.length > 0) {
           throw new WholeLodgeHoldBlockedError(blocked);
         }
-        capacityOverridden = true;
+        bedCheck = "overbooked";
       }
     } else {
       const capacity = await checkCapacity(
@@ -466,7 +462,9 @@ export async function modifyBookingDates({
         booking.guests.map((guest) => guest.memberId), // so a custodian is one space (#3817)
       );
 
-      if (!capacity.available) {
+      if (!capacity.available && ownBedsCover()) {
+        bedCheck = "over-but-no-more-beds";
+      } else if (!capacity.available) {
         // #3232: the same class the batch engine's member path throws, for the
         // same reason — a caller has to be able to tell "there are no beds" apart
         // from every other 400 a date move can produce. Nothing routes a linked
@@ -479,6 +477,7 @@ export async function modifyBookingDates({
         );
       }
     }
+    const capacityOverridden = bedCheck === "overbooked";
 
     const seasons = await tx.season.findMany({
       where: { active: true, ...lodgeNullTolerantScope(bookingLodgeId) },
@@ -764,9 +763,9 @@ export async function modifyBookingDates({
     // F20 (#1887): a date change that reduces the price can drop finalPriceCents
     // below the account credit applied at booking-create. Refund the
     // over-consumed slice and take the EFFECTIVE (credit-reduced) price: a now
-    // fully-credit-covered booking auto-confirms at $0 (mirroring both the batch
-    // modify path and booking-create) instead of dead-ending at the card-intent
-    // guard, which rejects effective <= 0.
+    // fully-credit-covered booking is booked, as the batch edit and booking-create
+    // do. Only an unpaid whole-lodge approval settles here; a PAYMENT_PENDING one,
+    // free with or without credit, does at the end (ALP-1442, `INV-MOD-065`).
     // F1 (#1887): gate on the LEDGER + a pre-payment status, NOT the payment's
     // creditAppliedCents mirror. A CARD booking has no Payment row until it
     // requests a card intent, so the mirror gate missed the card booking whose
@@ -814,8 +813,7 @@ export async function modifyBookingDates({
       owedCents = effectivePriceCents;
       if (
         !clampedCredit.reviewOpen && effectivePriceCents === 0 &&
-        (newStatus === "PAYMENT_PENDING" ||
-          (newStatus === "CONFIRMED" && unpaidConfirmedWholeLodge))
+        newStatus === "CONFIRMED" && unpaidConfirmedWholeLodge
       ) {
         newStatus = "PAID";
         zeroDollarAutoPaid = true;
@@ -1020,7 +1018,7 @@ export async function modifyBookingDates({
     // Persisted capacity override (#1771): this date change checked the
     // *new* nights, so an approval of the old ones is renewed or cleared —
     // a stale one would suppress a legitimate cancel when they later fill.
-    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(capacityOverridden ? "overbooked" : "fits", actor.id);
+    const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(bedCheck, actor.id);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1230,8 +1228,14 @@ export async function modifyBookingDates({
       }),
     });
 
+    // Last: it books what this leaves owing nothing, and refuses the change when there is no room.
+    const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
+      format, journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+      leftFree: leftFreeBy({ owesNothing: owedCents === 0 && newStatus === BookingStatus.PAYMENT_PENDING }, bedCheck),
+    });
+
     return {
-      booking: updatedBooking,
+      ...settled,
       priceDiffCents,
       changeFeeCents,
       refundAmountCents,
@@ -1328,6 +1332,7 @@ async function runDateChangeAfterCommitSteps({
   // that the dates really are what the queue row says they are. Best-effort; the
   // cron sweep is the authority on completion.
   await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
+  await finishFreeHold(bookingId, result.freeHold, { format, job: "dateChange", actorMemberId });
 
   alertBlockedForReview(bookingId, result);
   await dispatchDatePostTransactionSideEffects({

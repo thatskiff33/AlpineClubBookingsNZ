@@ -33,17 +33,13 @@ import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCredit
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { editReviewRefundedMember } from "@/lib/manual-refund-hand-back-route";
-import { isAppealHandBackTask, isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
+import { paysAppeal } from "@/lib/refund-request-hand-backs";
+import { isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
 import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { cardRefundOperationUnmadeCents } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { isAppealRefundRecoveryKey, isBookingCancelCardRefundRecoveryKey, organiserChildRefundOwedBy } from "@/lib/payment-recovery-keys";
-import {
-  LEGACY_BACKFILL_REASONS,
-  isCapturedTransactionStatus,
-  isRecordedRefundStatus,
-  latestTransactionOfKind,
-} from "@/lib/payment-transaction-status";
+import { LEGACY_BACKFILL_REASONS, isCapturedTransactionStatus, isRecordedRefundStatus, latestTransactionOfKind } from "@/lib/payment-transaction-status";
 
 // ---------------------------------------------------------------------------
 // The owner's decisions on #3583 (3 Oct 2026) and #4075 (15 Oct 2026). Each is ONE line.
@@ -583,8 +579,8 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
       ? row.tasks
           // #4042: a group organiser's hand-back repays the joiners' refunds, not this booking's.
           // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it (a refund the app held is: ALP-1230), so
-          // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`.
-          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isAppealHandBackTask(task) && counted(task))
+          // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`. #4391: nor its re-confirmation after a void.
+          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !paysAppeal(task) && counted(task))
           // ALP-1136: less a receipt set to 0 because its money never arrived, which leaves nothing to explain.
           .reduce((sum, task) => sum + Math.max(0, (task.amountCents ?? 0) - (task.neverArrivedReceiptCents ?? 0)), 0)
       : 0;

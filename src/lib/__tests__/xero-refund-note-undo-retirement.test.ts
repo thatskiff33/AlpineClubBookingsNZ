@@ -143,7 +143,7 @@ function followUp(over: Partial<Task> = {}): Task {
   return {
     id: "task-1", paymentId, creditNoteId: "cn-1", status: "OPEN", amountCents: 12_000, kind: "CANCELLED_BOOKING_HAND_BACK",
     occurrenceKey: `bank-refund-void:${paymentId}:cn-1:line-1`,
-    reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0120", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "task-0", reversedLineId: "line-1", retiredNotFoundInXero: true }),
+    reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0120", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "task-0", reversedLineId: "line-1", retiredNotFoundInXero: true, refundRequestId: null }),
     ...over,
   };
 }

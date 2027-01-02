@@ -310,6 +310,20 @@ no room the edit is refused, unless the person is leaving or accepting; then it 
 ALP-1431: `PENDING -> PAID` with room, `PENDING -> CANCELLED` without. It never cancels
 one that owes money, has an open review, or checks in today or earlier.
 
+One waiting for its payment that an edit leaves with nothing to pay goes
+`PAYMENT_PENDING -> PAID` in that edit the same way (ALP-1442, `INV-MOD-065`), by any door:
+a guest removal, a declined or lapsed invitation, an acceptance that a code makes free, Edit
+Booking and the date change. With no room, an owner's or officer's edit is refused. Someone
+leaving or accepting is not, and the hold job never reads that status, so it goes
+`PAYMENT_PENDING -> CANCELLED` there and then, its owner and the officers told, and a card
+payment started and never captured goes to `FAILED`, as in any cancel. One already
+invoiced, on a bank transfer or paid before stays `PAYMENT_PENDING` with a review open for an
+officer, who declines it, or frees a bed, approves it and saves a change to it. So does one
+hosting a group with a joiner still booked, paid or not, because a cancel would take
+joiners' bookings with it; approving that one books it, unless it was invoiced or paid too. An invited adult's yes that ends a
+child's review on a booking owing nothing settles it the same way, with a code or not; the
+other half of a split booking, whose review the same yes can clear, is not settled by it.
+
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
@@ -3254,11 +3268,23 @@ as any hand-back's completion does, and writes NO `REFUNDED` event: the money
 moved once. OPEN -> DISMISSED is "the club keeps it", with a reason. The
 previous app version completes it as an ordinary hand-back.
 
+**#4391 (owner decision 17 Oct 2026): a refund request's own note follows the
+same steps.** When Xero voids it, the request's completed hand-back is undone and
+one follow-up is inserted OPEN, naming the request in its context
+(`refundRequestVoidFollowUp`). The `RefundRequest` itself stays APPROVED. Its
+outcome on the appeal list, the member's pages and the held-refund story is read
+from the follow-up instead (`readStandingRefundRequestTasks`): OPEN is still
+owed, COMPLETED is refunded, DISMISSED is not refunded. Its fresh note is the
+request's own, dated as the voided one was; its hand-made note is tracked as the
+request's. No switch holds it back. The app version before #4391 finds no context
+on it, so it refuses to complete one and can only dismiss it.
+
 **#5678: Undo retirement completes it with its original note** (`INV-PAY-189`).
 Finance confirms the organisation and a reason after a fresh sign-in; the
 original note must pass the live status, contact, currency, amount and invoice
 checks and have no replacement. A follow-up another note's void raised closes
-with it only when both notes name one hand-back for one amount; one that may be
+with it only when both notes name one hand-back for one amount, or are one refund
+request's; one that may be
 the same refund stops the undo if the records cannot hold both. So do open
 hand-backs that, with the note, would give back more than was paid, and one
 raised, or put back on the queue, since the retirement where the records do not
@@ -3945,7 +3971,7 @@ held request approved (the same refund; the held amount only) -> OPEN officer re
 held request declined (a second refund) -> the note's cents counted on the payment, in the same transaction
 officer refund task that carries the check: COMPLETED (the same refund); DISMISSED as raised in error (a second refund) -> the note's cents counted, any rest a new OPEN task; DISMISSED otherwise -> the note stays unanswered
 admin credit requested -> approved/rejected -> MemberCredit created/applied
-admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
+admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored, or ended in part: COMPLETED with the uncorrected notes' cents restored, #5551)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back net of deductions of their own credit; backed lot, no note) / rejected (#5204)
 mark that a grant's overlap with a Xero overpayment was sorted in Xero requested -> approved (Xero balance re-read; no credit written; the advice to deduct ends) / rejected; approved -> withdrawn by one officer with a reason, status stays APPROVED (#5682, INV-PAY-187)
 admin deduction naming a grant and a Xero document requested -> approved (Xero balance re-read; only that document's converted credit; applied at once, nothing sent to Xero, the advice to deduct ends) / rejected; never withdrawn (#5682, INV-PAY-187)
@@ -5969,8 +5995,8 @@ alerts the officers. The officers' own failed copy is replayed as written: their
 marker clears once the retry job holds that copy, so retiring it could leave them
 told nothing.
 
-A free booking left on hold that the hold job cancels because the lodge is full adds
-two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
+A free booking not yet confirmed that is cancelled because the lodge is full, by the hold job
+or as someone leaves or joins it (ALP-1442), adds two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
 (`booking-free-hold-lodge-full`) and `free-hold-full-officers` (`admin-booking-bumped`
 with its own reason). The cancel records both as its last write. The member's marker, here
 and for a bump, carries the account credit given back, which `booking-bumped`,
@@ -5985,8 +6011,10 @@ An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds 
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
 records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
 payment link that opened a review (`INV-HOST-060`), and since ALP-1431 a hold with
-nothing to pay that an edit or the job stopped (`free-hold`). The payload says which, for the wording. Cleared when the
-booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
+nothing to pay that an edit or the job stopped (`free-hold`), and since ALP-1442 one with
+nothing to pay, no room and an invoice or payment already (`free-no-room`) or a group others have joined (`free-hosts-group`). One whose
+approval cannot book it, because its money is not the member's own to settle, says so (`free-then-edit`). The payload says which, for the wording. Cleared when the
+booking is gone or deleted, is no longer `DRAFT`, `PENDING`, `PAYMENT_PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.
 

@@ -20,7 +20,9 @@ import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from 
 import { assertNoUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
+import { refundNoteCreateFailure } from "@/lib/xero-refund-note-date-locked";
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
+import { requestNoteStamp } from "@/lib/xero-voided-request-note";
 import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE, XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -55,10 +57,7 @@ import { getResolvedAccountMapping } from "./xero-mappings";
 import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { retryXeroWriteWithContactRepair, type FindOrCreateXeroContactOptions } from "./xero-contacts";
-import {
-  findOrCreateXeroContactForInvoicedParty,
-  invoicedPartyContactRepair,
-} from "@/lib/organisation-xero-contacts";
+import { findOrCreateXeroContactForInvoicedParty, invoicedPartyContactRepair } from "@/lib/organisation-xero-contacts";
 import { formatDateOnly } from "@/lib/date-only";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";
@@ -529,7 +528,7 @@ export async function createXeroCreditNote(
     ...(options?.documentDate ? { documentDate: options.documentDate } : {}),
     // #3827 (D-3813-8): rides at the top level of the executed payload too, so
     // a retry or a repair of this row keeps it a request's own note.
-    ...(refundRequestId !== null ? { refundRequestId } : {}),
+    ...requestNoteStamp(refundRequestId, options?.documentDate, afterVoid),
     ...(options?.reviewTaskId ? { reviewTaskId: options.reviewTaskId } : {}),
     // #3924 round 7: the close and the invoice it named ride the row, so a
     // retry credits the same document and the close's note stays findable.
@@ -809,10 +808,10 @@ export async function createXeroCreditNote(
 
     return createdNote.creditNoteID;
   } catch (error) {
-    // #4656: a note the record did not write leaves the row as the record left it.
-    if (error instanceof RefundNoteNotRecordedError) throw error;
-    await failXeroSyncOperation(operationClaim!, error);
-    throw error;
+    if (error instanceof RefundNoteNotRecordedError) throw error; // #4656: the row stays as the record left it.
+    const failure = refundNoteCreateFailure(error, refundRequestId !== null ? (options?.documentDate ?? null) : null);
+    await failXeroSyncOperation(operationClaim!, failure);
+    throw failure;
   }
 }
 

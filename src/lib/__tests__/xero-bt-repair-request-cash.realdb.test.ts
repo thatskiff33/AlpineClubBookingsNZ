@@ -398,7 +398,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(await requestNoteRows()).toEqual([]);
     });
 
-    it("a request whose own note was raised and then voided in Xero is never re-raised by the repair tool (#4195, #4214)", async () => {
+    it("a request whose own note was raised and then voided in Xero is never re-raised by the repair tool (#4195, #4391)", async () => {
       await seedInvoiced();
       await linkRequestNote("VOIDED");
       await prisma.xeroObjectLink.updateMany({ where: { localId: PAYMENT_ID, role: "REFUND_REQUEST_CREDIT_NOTE" }, data: { active: false } });

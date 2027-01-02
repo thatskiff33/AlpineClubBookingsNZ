@@ -4,7 +4,11 @@
  * nightly follow-up will act on, plus bank-transfer payments whose refunded
  * total is below their own transaction detail with no voided note.
  *
- * Run it BEFORE setting XERO_ENABLE_BANK_REFUND_VOID_WRITES=true:
+ * Run it BEFORE setting XERO_ENABLE_BANK_REFUND_VOID_WRITES=true. That switch
+ * governs the payments' own refund notes only. Refund requests' voided notes
+ * (#4391) are counted on a line of their own: the nightly job undoes those
+ * whatever it says, so running this is no step of an upgrade.
+ *
  *
  *   pnpm run xero:bank-refund-void-count            # counts and amounts
  *   pnpm run xero:bank-refund-void-count --list     # also the link/payment ids

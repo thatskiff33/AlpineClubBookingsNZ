@@ -188,6 +188,59 @@ rolled back, none does under it, and the app logs an error each time it checks.
 
 Details: [Say what a Stripe refund was for](guides/stuck-states.md#say-what-a-stripe-refund-was-for).
 
+### Voided refund-request credit notes are undone from the first night (#4391)
+
+**What changes.** When an approved refund request is paid back by bank transfer,
+Xero gets a credit note for it. If someone later voids that note in Xero, the app
+now takes the refund back out of the payment's records that night and puts it on
+**Money to settle** with one question: has the money gone to the member?
+([guide](guides/payments.md#answer-a-bank-refund-whose-xero-credit-note-was-voided)).
+
+**What happens on the first night.** At 02:25 club time after the upgrade, the app
+does this for **every** refund-request note already voided in Xero, or retired
+because Xero does not hold it, however long ago. It goes by what the app has
+recorded: a void Xero never told the app about is followed up the night after the
+app reads that note again. A note is left alone where the
+same request has another live note. Each other refund comes out of its payment's refunded total and becomes one
+question for the treasurer. One the app cannot match to a refund is listed on
+**Stuck States** instead. So a club with old voids may see several at once, and
+those members' booking pages will say the amount is still to be refunded until
+the treasurer answers.
+
+**There is no switch and no count first.** `XERO_ENABLE_BANK_REFUND_VOID_WRITES`
+does not hold this back: it governs a payment's own refund notes only, and works
+as it did. With it on, a payment's own voided note waiting on **Stuck States** no longer
+silences the alert that Xero shows fewer refunds than the club recorded. A refund
+request's voided note holds that alert back only until the nightly job settles it. Nothing is emailed, and nothing is sent to Xero, until the treasurer
+answers. The job runs on the instance that runs the scheduled jobs, and only while
+the Xero module is on, whether or not Xero is connected. No migration runs.
+
+**What you do.** The app needs nothing. Tell the treasurer to expect the questions
+the morning after, and to do this before answering each one:
+
+- **Look in Xero for a replacement credit note someone already made by hand.**
+  Earlier releases told officers to make one, and the app does not know about it.
+  If there is one, answer **Yes, I already recorded it in Xero myself** with its
+  number. Asking for a fresh note as well would leave two notes for one refund.
+- **For a retired note that has since turned up in Xero,** use **Undo retirement**
+  instead of raising another.
+
+**If you go back to the previous release.** No setting stops this alone: turning
+the Xero module off stops it along with the rest of Xero, and going back to the
+previous release stops it too. Neither reverses what was already undone.
+
+- The previous release shows an open question for a refund request as an ordinary
+  refund, without the question, and refuses to mark it paid back. Leave it open until
+  the new version is back. Use **Dismiss** only if the club is keeping the money.
+- The previous release shows these requests as refunded again, even one the club
+  kept, until the new version is back.
+- If a fresh credit note the treasurer asked for is sent by the previous release and
+  fails, the new version will not retry it. Look in Xero first. Raise it there by hand
+  only if it is missing, then mark the failed job resolved.
+- If a payment's Xero credit notes are synced while the previous release runs, its
+  refunded total can go back up by the amount that was undone. The new version
+  puts it right the next time it recounts that payment.
+
 ---
 
 ## v0.15.0 → v0.16.0
@@ -906,8 +959,8 @@ Nothing to do before or after the deploy. When someone voids a card refund's
 credit note in Xero, the app no longer makes another by itself: Stuck States
 lists the refund, and an officer with Finance edit answers it: make a new credit
 note, I've already made one, or none is needed. There is nothing to switch on.
-`XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only and does
-not hold these answers back.
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for a bank-transfer payment's own
+refund notes only and does not hold these answers back.
 
 **If you roll back,** the older release makes those notes again. It sees a
 credit note an officer made by hand only if they recorded it with **I've already
@@ -3670,10 +3723,13 @@ question ([guide](guides/payments.md#answer-a-bank-refund-whose-xero-credit-note
 The inbound Xero sync also stops lowering a bank-transfer payment's refunded
 total below its own refund history (`INV-ADDPAY-021`). No migration runs.
 
-**It ships report-only.** Until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is
+**It ships report-only for the payment's own refund notes.** An approved refund
+request's own note has no switch and is followed up from the first night
+([its entry](#voided-refund-request-credit-notes-are-undone-from-the-first-night-4391)).
+For the rest, until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is
 set, the nightly job classifies every voided note and logs what it would do,
-and writes nothing - and the Stuck States list of voids a person must pick a
-refund for is read-only, so nothing anywhere writes. The cron-health page
+and writes nothing for them, and their rows on Stuck States are
+read-only. The cron-health page
 records it as `xero-bank-refund-void-follow-up`.
 
 **Before switching it on.**

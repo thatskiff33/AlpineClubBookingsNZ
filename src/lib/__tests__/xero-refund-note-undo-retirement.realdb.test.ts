@@ -647,6 +647,32 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect((await refusal(undoLink(noteId))).message).toContain("its refund request has another credit note");
     });
 
+    it("MUTATION (#4391): a refund request's note retired and undone overnight comes back with its refund, on either button, as that request's own", async () => {
+      await paid();
+      const requestId = `${P}request`;
+      await handBack(`${P}hand-back`, REFUND);
+      await db.manualRefundTask.update({ where: { id: `${P}hand-back` }, data: { occurrenceKey: `refund-request-hand-back:${requestId}` } });
+      const noteId = await clubNote("request", REFUND);
+      await db.xeroObjectLink.create({ data: { ...linkData(noteId, REFUND, { refundRequestId: requestId }), role: "REFUND_REQUEST_CREDIT_NOTE" } });
+      const before = await books();
+      for (const [by, followUps] of [["item", ["COMPLETED"]], ["link", ["COMPLETED", "COMPLETED"]]] as const) {
+        await retireAgainstDemo(noteId, "REFUND_REQUEST_CREDIT_NOTE");
+        // The switch for the payment's own notes is off: a request's is undone all the same.
+        vi.stubEnv(WRITES, "");
+        const item = await nightly(noteId);
+        expect(item).toMatchObject({ outcome: "undone", role: "REFUND_REQUEST_CREDIT_NOTE", amountCents: REFUND });
+        expect(await books()).toMatchObject({ refunded: 0, detail: 0, bankLines: 0, liveNotes: [] });
+        await connectClub();
+        await (by === "item" ? undo({ taskId: item!.followUpTaskId! }) : undoLink(noteId));
+        expect(await books()).toEqual({ ...before, followUps: [...followUps] });
+        const [link] = await db.xeroObjectLink.findMany({ where: { xeroObjectId: noteId } });
+        expect(link).toMatchObject({ active: true, role: "REFUND_REQUEST_CREDIT_NOTE", metadata: { status: "AUTHORISED", refundRequestId: requestId } });
+        expect(link!.metadata).not.toHaveProperty("perDelta");
+        expect(await db.xeroObjectLink.count({ where: { xeroObjectId: noteId } })).toBe(1);
+        expect(await queuedCreates()).toBe(0);
+      }
+    });
+
     it("MUTATION (card): a card refund's note covers its refund again and no money moves", async () => {
       const noteId = await cardRefund();
       const before = await books();
@@ -682,7 +708,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
     it("MUTATION (voided since): Stuck States lists a retired note as retired, and as voided once Xero voids it", async () => {
       const { noteId } = await pickedInTwo();
-      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-scan");
+      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-for-a-person");
       const listed = async () => (await listBankRefundVoidsForAPerson(db)).filter((item) => item.paymentId === PAYMENT_ID).map(({ creditNoteId, retiredNotFoundInXero }) => ({ creditNoteId, retiredNotFoundInXero }));
       expect(await listed()).toEqual([{ creditNoteId: noteId, retiredNotFoundInXero: true }]);
       await connectClub();
@@ -704,10 +730,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
     /** Both refunds are recorded by the shared note, so neither is offered to pick for another note, nor paid out again. */
     async function expectBothRefundsNoted() {
-      const { readPartlyCoveredHandBackLines, readPickableHandBackLines } = await import("@/lib/bank-refund-void-scan");
+      const { readPartlyCoveredHandBackLines, readPickableHandBackLines } = await import("@/lib/bank-refund-void-for-a-person");
       const { readPaidAnotherWayCash } = await import("@/lib/card-refund-paid-another-way-cash");
-      expect(await readPickableHandBackLines(db, PAYMENT_ID, BOOKING_ID, null)).toEqual([]);
-      expect(await readPartlyCoveredHandBackLines(db, PAYMENT_ID, BOOKING_ID)).toEqual([]);
+      // Asked for any of the payment's own notes.
+      const note = { paymentId: PAYMENT_ID, link: await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, role: "REFUND_CREDIT_NOTE" } }) };
+      expect(await readPickableHandBackLines(db, note, BOOKING_ID, null)).toEqual([]);
+      expect(await readPartlyCoveredHandBackLines(db, note, BOOKING_ID)).toEqual([]);
       expect(await readPaidAnotherWayCash(db, PAYMENT_ID)).toMatchObject({ notedCents: REFUND, unnotedCents: 0 });
     }
 
