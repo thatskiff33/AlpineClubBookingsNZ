@@ -29,7 +29,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { heldSendCents, isSizedOnLedger, ownCharge, type ReArmedRow, reArmWouldSendCents, type SupersededCharge } from "@/lib/card-refund-charge-left";
-import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
+import { raisedDebtKey, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysPayByBank, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -244,7 +244,7 @@ export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSli
 }
 
 /** The refund the owed figure counts by amount on each slice no refund is marked on: a bank payment that closes the row is for less by that much. */
-function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
+export function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
   const counted = new Map<number, string>();
   attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
@@ -258,7 +258,7 @@ function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<
  * answer can still say one of these was for another debt: what it has left over is then this row's first, and holds no later one.
  */
 export const refundsBesideBankClose = (payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">, spare: SpareOnDebt | null): string[] =>
-  [...(spare?.refundIds ?? []), ...refundsCountedUnmarked(payment, operation).values()];
+  [...(spare?.centsByRefund.keys() ?? []), ...refundsCountedUnmarked(payment, operation).values()];
 
 /**
  * ALP-1203 (`INV-PAY-190`): the plan a bank payment closes the row with, naming the refund the owed figure counts on each slice that no
@@ -274,14 +274,18 @@ export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<
 
 /**
  * ALP-1286: whether a row raised for a refund that failed later may be the same money as this one. Not where every slice of it names the
- * debt it owes (`carriedDebt`) and the row that debt was first owed on, which is another card refund whose bank close left that much out
- * (`countedAtClose`). A row with a slice that does not say so was told by an amount, or may owe what this row's own refund did.
+ * debt it owes (`carriedDebt`) and the row that debt was first owed on, which is another card refund that does not owe it itself: it has closed,
+ * or that debt is marked there with the refund that failed (ALP-1347). Only what an officer's answer had marked, or what such a closed one is
+ * short of in cents, is named so (`failedAfterAnswer`, `shortSinceBankClose`, `shortOfClosedRows`). A row with a slice that does not say so was
+ * told by an amount, or may owe what this row's own refund did. `others`: every card refund of the payment but this one.
  */
-function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unknown }, rows: ReadonlyArray<{ id: string; allocationPlan?: unknown }>): boolean {
-  if (cardRefundFailedLaterRefundId(raised.idempotencyKey) === null) return false;
-  const closeCounted = (rowId: string) => rows.some((row) => row.id === rowId && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose));
+function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unknown }, others: ReadonlyArray<{ id: string; status: string; idempotencyKey: string; allocationPlan?: unknown }>): boolean {
+  const failedId = cardRefundFailedLaterRefundId(raised.idempotencyKey);
+  if (failedId === null) return false;
+  const isAnothersAlone = (makerId: string, debt: string) => others.some((row) => row.id === makerId && (!isOpenCardRefundOperationStatus(row.status) ||
+    slicesPaidBy(row.allocationPlan, failedId).some(({ slice }) => raisedDebtKey(row.idempotencyKey, slice) === debt)));
   const slices = parseRefundAllocationPlan(raised.allocationPlan) ?? [];
-  return slices.length === 0 || !slices.every(({ carriedDebt, madeByOperationId: makerId }) => carriedDebt !== undefined && !!makerId && closeCounted(makerId));
+  return slices.length === 0 || !slices.every(({ carriedDebt, madeByOperationId: makerId }) => carriedDebt !== undefined && !!makerId && isAnothersAlone(makerId, carriedDebt));
 }
 
 /**
@@ -335,7 +339,7 @@ function mayBeSameMoney(raised: { idempotencyKey: string; allocationPlan?: unkno
  * send a row raised for a failed refund, or one beside such a row. The runner had both in view and was about to send.
  */
 export function tryCardAgainRefusal(
-  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: CardRefundAttributionRow["refunds"] },
+  payment: { recoveryOperations: ReadonlyArray<{ id: string; status: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: CardRefundAttributionRow["refunds"] },
   operation: ReArmedRow & { id: string; status: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,
@@ -374,7 +378,8 @@ export function tryCardAgainRefusal(
   if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
     return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
   }
-  if (!stoppedOnlyToAsk(operation) && payment.recoveryOperations.some((other) => other.id !== operation.id && mayBeSameMoney(other, payment.recoveryOperations))) {
+  const others = payment.recoveryOperations.filter((other) => other.id !== operation.id);
+  if (!stoppedOnlyToAsk(operation) && others.some((other) => mayBeSameMoney(other, others))) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;

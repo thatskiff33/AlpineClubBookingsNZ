@@ -975,6 +975,11 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // declares `organisation`.
   "src/app/api/admin/booking-reviews/route.ts::organisation: { select: { name: true, email: true } },#0",
   "src/app/api/admin/payments/manual-refund-tasks/route.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1295: `BOOKING_OWNER_XERO_CONTACT_SELECT`, what `bookingOwnerXeroContactId`
+  // reads. Verified by hand: written `satisfies Prisma.BookingSelect`, and given
+  // to a payment's, a refund task's and the extra invoice's own booking; Booking
+  // declares `organisation`.
+  "src/lib/bank-refund-void-answer.ts::organisation: { select: { name: true, xeroContactId: true } },#0",
   "src/lib/bed-allocation-removal.ts::organisation: { select: { name: true, email: true } },#0",
   // #5407: `BUMP_NOTICE_BOOKING_SELECT`, what the bump-notice sweep reads
   // again. Verified by hand: written through

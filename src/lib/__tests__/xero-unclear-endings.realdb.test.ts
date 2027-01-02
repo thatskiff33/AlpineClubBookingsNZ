@@ -95,15 +95,24 @@ async function nightlyCheck() {
   h.later(3 * 24 * 60);
   await h.prisma.$executeRaw`UPDATE "Payment" SET "updatedAt" = '2026-06-20' WHERE id = ${h.PAYMENT}`;
   const { reconcileCreditBalances } = await import("@/lib/cron-credit-reconciliation");
-  await reconcileCreditBalances();
-  // The check starts the worker itself and does not wait for it.
-  await vi.waitFor(async () => {
-    await h.runWorkers();
-    await h.nothingWaiting();
-    // The journal's record of a note is written just after its operation is closed.
-    const notes = await h.prisma.xeroSyncOperation.count({ where: { ...h.ours(), entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED" } });
-    expect(await h.prisma.memberMoneyExportManifest.count({ where: { bookingId: h.BOOKING } })).toBeGreaterThanOrEqual(notes);
-  }, { timeout: 20_000 });
+  // The check starts a worker and does not wait for it. That run writes the
+  // journal's records after it closes the operation, so only its own end says
+  // that nothing is still writing when the next test clears up (ALP-1467).
+  const started: Promise<unknown>[] = [];
+  const { kickQueuedXeroOutboxOperationsIfConnected: startWorker } = h.outbox;
+  const kick = vi.spyOn(h.outbox, "kickQueuedXeroOutboxOperationsIfConnected").mockImplementation((options) => {
+    const run = startWorker(options);
+    started.push(run);
+    return run;
+  });
+  try {
+    await reconcileCreditBalances();
+  } finally {
+    kick.mockRestore();
+  }
+  await Promise.all(started);
+  await h.runWorkers();
+  await h.nothingWaiting();
 }
 
 (RUN ? describe : describe.skip)("a document whose send ended unclearly is not sent twice - real PostgreSQL (ALP-1270)", { timeout: 90_000 }, () => {

@@ -43,6 +43,27 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     expect(told(rows, [X, refund("re_Y", 7_000, 1, "failed")], [namedFor("re_Y")])).toEqual([[7_000, "re_X"], [2_000, null]]);
   });
 
+  // ALP-1347: the row raised for a failed refund names the debt of each slice that refund was marked on.
+  it("MUTATION: what is owed again for a mark on one piece of a slice is not told as paying the other piece", () => {
+    const whole = { cutFrom: [{ paymentTransactionId: "charge-1", amountCents: 9_000, stripeKey: "whole" }] };
+    const closed = row("closed", [onX(4_000), slice(5_000, { madeRefundId: "re_H" })].map((each) => ({ ...each, ...whole })));
+    const H = refund("re_H", 9_000, -24, "failed");
+    const firstPiece = (amountCents: number, carriedDebt: string) => told([closed, raisedFor("re_H", [slice(amountCents, { madeByOperationId: "closed", carriedDebt })])], [X, H], [])[0];
+    expect(firstPiece(5_000, "whole")).toEqual([4_000, "re_X"]);
+    // What it owes of that debt beyond its mark is the other piece's.
+    expect(firstPiece(9_000, "whole")).toEqual([4_000, "re_H"]);
+  });
+
+  it("MUTATION: nor does a mark whose debt is named take anything off what it owes of a debt it does not name", () => {
+    const closed = row("closed", [slice(4_000, { countedAtClose: "re_H" }), slice(5_000, { madeRefundId: "re_H" })]);
+    const H = refund("re_H", 9_000, -24, "failed");
+    // The $40.00 is on the row raised for H already, so the refund an officer named since pays none of it.
+    for (const named of [{ carriedDebt: debt(5_000) }, {}]) {
+      const raised = raisedFor("re_H", [slice(5_000, { madeByOperationId: "closed", ...named }), slice(4_000, { madeByOperationId: "closed" })]);
+      expect(told([closed, raised], [H, refund("re_Y", 4_000)], [namedFor("re_Y")])).toEqual([[4_000, "re_H"], [5_000, null]]);
+    }
+  });
+
   it("MUTATION: leaves the slice to the refund the close counted while that one stands", () => {
     expect(told([row("closed", [onX(7_000), slice(2_000)])], [{ ...X, status: "succeeded" }, refund("re_Y", 7_000)], [namedFor("re_Y")])).toEqual([[7_000, "re_X"], [2_000, null]]);
   });

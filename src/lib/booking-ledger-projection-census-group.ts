@@ -23,6 +23,7 @@ import {
 } from "@/lib/booking-ledger-group-child-plan";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 import { deserializeRefundPlan, mirrorPlanRefundedCents, organiserChildCommittedRefundFrom, refundPlanDividedFrom } from "@/lib/group-settlement-refund-plan";
+import { joinerShareCents, paidByEarlierGroupPayment } from "@/lib/group-joiner-payment";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 
 /** The share and refund keys' namespace, for the census's key-to-anchor table. */
@@ -40,20 +41,26 @@ function plannedMirrorRefundCents(row: BookingLedgerCensusRow): number {
  * settlement that captured — SUCCEEDED, PARTIALLY_REFUNDED or REFUNDED
  * (`isCapturedPaymentStatus`); the refund is the frozen plan's share for the
  * child. Null when it does.
+ *
+ * A group refunded in full can be paid again, and its settlement row is then the
+ * later payment's (#4521). The share of a joiner an EARLIER one paid for, always a
+ * card payment, is judged by the joiner's own payment: $45.00 by card stays right
+ * while the settlement says bank transfer, and while the later payment is unpaid.
  */
 export function groupSettlementSourceDrift(row: BookingLedgerCensusRow, line: CensusLedgerLine): string | null {
   const settlement = row.groupSettlement;
   const bookingId = row.booking.id;
   if (!settlement || settlement.id !== line.anchorId) return `no group settlement ${line.anchorId} paid this booking`;
-  const card = settlement.source === "STRIPE";
+  const earlier = paidByEarlierGroupPayment(settlement, row.recoveryOperations);
+  const paidBy = earlier ? { source: "STRIPE", status: row.payment?.status ?? "PENDING" } : settlement;
   if (line.postingKey === groupSettlementShareKey(settlement.id, bookingId)) {
-    if (line.kind !== (card ? "CARD_CAPTURE" : "BANK_RECEIPT")) return `a ${line.kind} share on a ${settlement.source} settlement`;
+    if (line.kind !== (paidBy.source === "STRIPE" ? "CARD_CAPTURE" : "BANK_RECEIPT")) return `a ${line.kind} share on a ${paidBy.source} settlement`;
     // The share's evidence is that the settlement CAPTURED, not that it still
     // holds the money: an organiser cancel at 100% leaves it REFUNDED, and the
     // share it paid stands, its refunds posted beside it (#3854 K2).
-    if (!isCapturedPaymentStatus(settlement.status)) return `settlement ${settlement.id} is ${settlement.status}, never captured`;
-    const paid = row.payment?.amountCents ?? 0;
-    return line.amountCents === paid ? null : `the child's payment holds ${paid}, the share line ${line.amountCents}`;
+    if (!isCapturedPaymentStatus(paidBy.status)) return `settlement ${settlement.id} is ${paidBy.status}, never captured`;
+    const paid = row.payment ? joinerShareCents({ amountCents: row.payment.amountCents, transactions: row.transactions }) : 0;
+    return line.amountCents === paid ? null : `the child's payment holds ${paid} of it, the share line ${line.amountCents}`;
   }
   if (line.postingKey === groupSettlementRefundKey(settlement.id, bookingId)) {
     // A card plan closed on Stuck States as paid by bank posts a bank refund (#4851).

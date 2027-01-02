@@ -272,15 +272,29 @@ pay the member another way and close:
 - a refund whose debt another refund may already have paid (#5535) - the row says
   "Another refund on this booking may already have paid the member what it was
   for". See below;
-- a refund made by hand in Stripe that a **Paid another way** close had counted on
-  (ALP-1286). See the next part.
+- a refund made by hand in Stripe that a closed card refund had counted on
+  (ALP-1286, ALP-1347). See the next part.
 
-**A bank payment closed a card refund, and the Stripe refund it counted on fails**
-(ALP-1286). For example: a member was owed $90.00, someone refunded $70.00 by hand in
+**A card refund was closed, and a Stripe refund made by hand that it counted on fails**
+(ALP-1286, ALP-1347). For example: a member was owed $90.00, someone refunded $70.00 by hand in
 the Stripe dashboard, and you paid the other $20.00 by bank and closed the card refund.
 If Stripe then fails the $70.00, the member has only had $20.00. The app lists the
 $70.00 here and emails the officers. It does not send it. This happens whether or not
 anyone has said what the hand-made refund was for.
+
+The same happens in these cases:
+
+- You were warned that a Stripe refund may have paid $50.00 of an $80.00 card refund, so
+  you paid $30.00 by bank and chose **The club keeps the rest**. The $50.00 then fails.
+- The payment had only $70.00 left to give back, so the app asked you for $70.00 of an
+  $80.00 card refund. A hand-made refund that had used up the payment then fails, and the
+  other $10.00 is listed.
+- You closed a card refund with **Nothing left owed** because a hand-made refund had paid
+  it, and that refund fails.
+
+If two Stripe refunds fail at the same time, each amount still owed is listed once.
+
+Only the part the member is still short of is listed, and only once.
 
 1. Check whether the member has already had the money.
 2. If not, pay it by bank transfer.
@@ -399,7 +413,8 @@ refund here:
      you have typed it or left the box. Then answer **What happens to the
      rest?** Nothing is chosen for you, and the close waits for an answer:
      - **The club keeps the rest**: the dialog says how much will
-       no longer be owed.
+       no longer be owed. If the row warned that a Stripe refund may have paid some
+       of it, that amount is recorded as paid by the refund, not kept.
      - **The rest is still owed to the member**: the dialog says how much
        stays on this list.
 
@@ -864,7 +879,13 @@ Sometimes no answer can settle it. **Paid another way** is then offered, and the
 warns how much may already be paid. For example: "may already have paid $60.00 of
 this". Check that refund in Stripe before you pay. If it did pay that much of an
 $80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
-rest. The app then owes that rest nowhere. If you are later told that refund failed, pay
+rest. The app records the $60.00 as paid by that Stripe refund. If it says another Stripe
+refund may have paid part too, say what that one was for first, then close this again. You can still
+undo what that Stripe refund was recorded for on another card refund. That one is then owed again,
+and this one stays closed. You can't undo it on this one: if the refund did not pay it, tell
+whoever looks after the site. If the refund later
+fails, the $60.00 is listed here again for you to pay. A card refund you closed this way
+before the app recorded that is not listed: if you are told its Stripe refund failed, pay
 the rest to the member yourself. If the refund paid all of it, don't pay the member
 again: tell whoever looks after the site.
 

@@ -2,7 +2,7 @@
 // together"): closing a card refund Stripe gave up on, because the treasurer
 // paid the member back another way. The order of the writes is the safety
 // property, so the transaction client records every call in one list.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
 
@@ -79,6 +79,9 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 }));
 
 vi.mock("server-only", () => ({}));
+const warned = vi.hoisted(() => ({ spare: vi.fn<() => Promise<unknown>>(async () => null), leave: vi.fn<(tx: unknown, journal: unknown, input: { locked: { operation: { allocationPlan: unknown } }; readLocked: () => Promise<{ payment: never; operation: { id: string } }> }) => Promise<unknown>>(async () => null) }));
+vi.mock("@/lib/card-refund-spare-on-debt", async (original) => ({ ...((await original()) as object), readSpareOnDebt: warned.spare }));
+vi.mock("@/lib/card-refund-left-to-refunds", () => ({ leaveToWarnedRefunds: warned.leave }));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/payment-recovery", () => ({
   CLAIMABLE_PAYMENT_RECOVERY_STATUSES: ["PENDING", "FAILED"],
@@ -241,6 +244,7 @@ import {
   PAID_ANOTHER_WAY_MARKER,
 } from "@/lib/card-refund-paid-another-way";
 import { AnotherRefundSizesSupersededRowError, AppRefundBeforeResendError, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { deadCardRefundStillOwed } from "@/lib/card-refund-dead-row";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL } from "@/lib/card-refund-repair-copy";
 import { getNetCollectedPaymentParts } from "@/lib/payment-net-collected";
@@ -1475,6 +1479,14 @@ describe("the list on the stuck-states page", () => {
     expect(rows).toEqual([expect.objectContaining({ operationId: "op-1", xeroRefundNote: "none" })]);
   });
 
+  it("MUTATION (ALP-1347): says what it is short of beyond what the payment still holds, and how many Stripe refunds it warns of", async () => {
+    // $150.00 owed, and the payment holds $140.00. Two refunds have $50.00 to spare.
+    const own = deadOperation();
+    warned.spare.mockResolvedValueOnce({ cents: 5_000, centsByRefund: new Map([["re_a", 3_000], ["re_b", 2_000]]), paidByAnAnswer: false });
+    mocks.listOperations.mockResolvedValue([{ ...own, payment: payment(own, { refundedAmountCents: 6_000 }) }]);
+    expect(await listDeadCardRefunds()).toEqual([expect.objectContaining({ owedCents: 14_000, owedBeyondPaymentCents: 1_000, refundsMayHavePaidCents: 4_000, refundsMayHavePaidCount: 2 })]);
+  });
+
   it("names the Stripe refunds a hold stopped the row on, and none for any other failure (#5535)", async () => {
     const listedWith = async (lastError: string | null) => {
       const own = deadOperation({ lastError });
@@ -1716,5 +1728,62 @@ describe("#3924 round 4 (M2): the close's record is told apart by kind and key, 
     expect(paidAnotherWayCloseXeroNote(unnoted)).toBe("none");
     // A child segment naming no row names no operation.
     expect(paymentRecoveryOperationIdOfPaidAnotherWay({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way::child:child-a" })).toBeNull();
+  });
+});
+
+// ALP-1347: which cents those refunds are then marked with is `card-refund-left-to-refunds.test.ts`.
+describe("a part close that leaves out what a Stripe refund may have paid", () => {
+  // $150.00 owed, $50.00 of which re_h may have paid.
+  const spare = { cents: 5_000, centsByRefund: new Map([["re_h", 5_000]]), paidByAnAnswer: false };
+  const leaves = (amountCents: number, { mayHavePaid = 5_000, rest = "club-keeps" as PaidBackRestChoice, paidByRefund = 5_000 } = {}) => {
+    warned.spare.mockResolvedValue(spare);
+    warned.leave.mockImplementationOnce(async (_tx, _journal, { locked: { operation: before }, readLocked }) => {
+      const marked = deadOperation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000 - paidByRefund }, { paymentTransactionId: "txn-1", amountCents: paidByRefund, madeRefundId: "re_h" }] });
+      mocks.findOperation.mockResolvedValue(marked);
+      const made = { stripeRefundId: "re_h", paymentTransactionId: "txn-1", amountCents: paidByRefund, status: "succeeded", createdAt: CREATED, stripeCreatedAt: CREATED };
+      mocks.findPayment.mockResolvedValue(payment(marked, { refunds: [made], refundedAmountCents: paidByRefund }));
+      const locked = await readLocked();
+      return { locked, owed: deadCardRefundStillOwed(locked.payment, locked.operation.id), markedCents: paidByRefund, planBefore: before.allocationPlan };
+    });
+    return closeCardRefundPaidAnotherWay({ operationId: "op-1", amountCents, paidBack: "partial", rest, expectedOwedCents: 15_000, expectedMayHavePaidCents: mayHavePaid, note: "Bank", actingMemberId: "treasurer-1" });
+  };
+  const recordOf = () => (mocks.createRecord.mock.calls[0]![0] as { data: { amountCents: number; raisedAmountCents: number; reason: string } }).data;
+  afterEach(() => {
+    warned.spare.mockResolvedValue(null);
+    warned.leave.mockReset();
+    warned.leave.mockResolvedValue(null);
+  });
+
+  it("MUTATION: closes in full what those refunds did not pay, and nothing is kept", async () => {
+    expect(await leaves(10_000)).toMatchObject({ paidBack: "full", rest: null, owedCents: 10_000, amountCents: 10_000 });
+    expect(warned.leave).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ spare, ownCents: 15_000, bankCents: 10_000 }));
+    expect(recordOf()).toMatchObject({ amountCents: 10_000, raisedAmountCents: 10_000, reason: expect.stringContaining("paid back in full") });
+    // The claim is on the row as it stands once marked, and its words no longer say that refund paid what was left out.
+    expect(mocks.claim).toHaveBeenLastCalledWith({ where: expect.objectContaining({ allocationPlan: { equals: expect.arrayContaining([expect.objectContaining({ madeRefundId: "re_h" })]) } }), data: expect.objectContaining({ lastError: PAID_ANOTHER_WAY_MARKER }) });
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ paidBack: "full", rest: null, paidByStripeRefundsCents: 5_000, noLongerOwedCents: 0 }) }), expect.anything());
+  });
+
+  it("MUTATION: what is left beyond that is kept by the club, as chosen", async () => {
+    expect(await leaves(8_000)).toMatchObject({ paidBack: "partial", rest: "club-keeps", owedCents: 10_000 });
+    expect(recordOf()).toMatchObject({ amountCents: 8_000, raisedAmountCents: 10_000, reason: expect.stringContaining("the club keeps the rest") });
+  });
+
+  it("MUTATION: still reverses the card note of a failed refund whose re-send the warned refund paid whole, which names it no longer once marked", async () => {
+    mocks.findOperation.mockResolvedValue(deadOperation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000 }, { paymentTransactionId: "txn-1", amountCents: 5_000, failedRefundIds: ["re_old"] }] }));
+    mocks.noteCoverageCents.mockResolvedValueOnce(9_000);
+    mocks.noteEligibleCashCents.mockResolvedValueOnce(4_000);
+    expect((await leaves(10_000)).xeroQueued).toBe("stripe-reversal-and-bank-note");
+    expect(mocks.enqueueReversal).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5_000 }));
+  });
+
+  it("MUTATION: not asked where the rest stays owed, or the app warned of nothing", async () => {
+    await leaves(10_000, { rest: "still-owed" });
+    expect(warned.leave).not.toHaveBeenCalled();
+    warned.leave.mockReset();
+    // The payment holds $90.00 of the $150.00, so what the refund may have paid is left out of that figure already.
+    warned.spare.mockResolvedValue(spare);
+    mocks.findPayment.mockResolvedValue(payment(deadOperation(), { amountCents: 9_000 }));
+    await closeCardRefundPaidAnotherWay({ operationId: "op-1", amountCents: 8_000, paidBack: "partial", rest: "club-keeps", expectedOwedCents: 9_000, note: "Bank", actingMemberId: "treasurer-1" });
+    expect(warned.leave).not.toHaveBeenCalled();
   });
 });

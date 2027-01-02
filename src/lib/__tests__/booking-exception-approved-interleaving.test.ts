@@ -184,7 +184,7 @@ function clientOver(name: "root" | "tx" | "snapshot", rows: () => Rows, statemen
         const booking = rows().booking;
         const payment = booking?.payment as PaymentRow | null | undefined;
         return read("booking.siblings", booking && matchesWhere(booking, where)
-          ? [{ id: booking.id, lodgeId: booking.lodgeId, payment: payment ? { amountCents: payment.amountCents, status: payment.status, source: payment.source } : null }]
+          ? [{ id: booking.id, lodgeId: booking.lodgeId, payment: payment ? { amountCents: payment.amountCents, status: payment.status, source: payment.source, transactions: payment.transactions } : null, paymentRecoveryOperations: [] }]
           : []);
       },
       updateMany: async (args: { where: WhereInput; data: WhereRow }) => update(rows().booking, args),

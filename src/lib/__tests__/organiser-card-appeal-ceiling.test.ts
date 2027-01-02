@@ -26,7 +26,7 @@ const PAYMENT = { id: "pay-1", amountCents: 10_000, refundedAmountCents: 0 };
 function dbWith(settlement: Record<string, unknown> | null) {
   return {
     groupBookingSettlement: { findFirst: vi.fn().mockResolvedValue(settlement) },
-    paymentRecoveryOperation: { findUnique: vi.fn().mockResolvedValue(null), findFirst: vi.fn().mockResolvedValue(null) },
+    paymentRecoveryOperation: { findUnique: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 

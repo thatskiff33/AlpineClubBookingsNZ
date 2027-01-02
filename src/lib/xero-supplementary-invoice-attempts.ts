@@ -115,18 +115,36 @@ export const supplementaryRetryFields = (retry: SupplementaryRetryRecord) => ({ 
 /** The queued row a retry's own row says it replays; null for any other row. */
 export const replayedRequestId = (requestPayload: unknown): string | null => readString(asRecord(asRecord(requestPayload)?.[SUPPLEMENTARY_RETRY_KEY])?.sourceId);
 
+function sendFigures(stamp: Record<string, unknown>) {
+  return { earlierSendUnanswered: stamp.earlierSendUnanswered === true, cents: readNumber(stamp.cents), billedChangeIds: stringsOf(stamp.billedChangeIds) ?? [] };
+}
+
+/**
+ * ALP-1295: what a booking's own invoice row remembers of sends Xero never
+ * answered, under the extra invoice's own stamp and flag. The first is on the
+ * stamp itself; any later one, for another amount, is listed beside it.
+ */
+export function earlierBookingSend(requestPayload: unknown) {
+  const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
+  if (!stamp) return null;
+  const figures = sendFigures(stamp);
+  const later = Array.isArray(stamp.laterUnansweredSends) ? stamp.laterUnansweredSends : [];
+  const laterUnansweredSends = later.map((send) => sendFigures(asRecord(send) ?? {})).map(({ cents, billedChangeIds }) => ({ cents, billedChangeIds }));
+  return figures.earlierSendUnanswered ? { ...figures, laterUnansweredSends } : null;
+}
+
 export function readCreateSendingStamp(requestPayload: unknown): CreateSendingStamp | null {
   const stamp = asRecord(asRecord(requestPayload)?.[CREATE_SENDING_KEY]);
   if (!stamp) return null;
+  const figures = sendFigures(stamp);
   return {
     claimStartedAt: readString(stamp.claimStartedAt),
     sentAt: readString(stamp.sentAt),
     firstSentAt: readString(stamp.firstSentAt),
     keyFirstUsedAt: readString(stamp.keyFirstUsedAt),
-    earlierSendUnanswered: stamp.earlierSendUnanswered === true,
+    ...figures,
     key: readString(stamp.key) ?? "",
-    cents: readNumber(stamp.cents) ?? 0,
-    billedChangeIds: stringsOf(stamp.billedChangeIds) ?? [],
+    cents: figures.cents ?? 0,
   };
 }
 

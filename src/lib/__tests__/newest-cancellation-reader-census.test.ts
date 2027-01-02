@@ -14,8 +14,8 @@ import { describe, expect, it } from "vitest";
 const SRC_DIR = path.resolve(__dirname, "../..");
 
 const CANCELLED = String.raw`type: (?:BookingEventType\.CANCELLED|"CANCELLED")`;
-/** `bookingEvent.findFirst({ where: { ..., type: CANCELLED, ... } ...` with a flat where-clause. */
-const NEWEST_BY_FIND_FIRST = new RegExp(String.raw`bookingEvent\.findFirst\(\{\s*where: \{[^{}]*${CANCELLED}[^{}]*\}`, "g");
+/** `bookingEvent.findFirst({ where: { ..., type: CANCELLED, ... } ...` with a flat where-clause, or as the first of its `OR`. */
+const NEWEST_BY_FIND_FIRST = new RegExp(String.raw`bookingEvent\.findFirst\(\{\s*where: \{[^{}]*(?:OR: \[\{[^{}]*)?${CANCELLED}[^{}]*\}`, "g");
 /** A booking's `events` relation narrowed to its cancellations and cut to one row. */
 const NEWEST_BY_RELATION = new RegExp(String.raw`events: \{\s*where: \{[^{}]*${CANCELLED}[^{}]*\},[^\n]*\n\s*orderBy: [^\n]*\n\s*take: 1`, "g");
 
