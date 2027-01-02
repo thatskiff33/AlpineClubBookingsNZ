@@ -195,7 +195,10 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
 const EXTRA_INVOICE_STEPS =
   `Retry is refused where this invoice may already be in Xero, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
 
-/** ALP-1198: Resolve on one Xero never answered for. */
+/** ALP-1295: what Resolve asks of a booking's invoice Xero cannot have. */
+const BOOKING_INVOICE_NUMBER_ASKED = "If you make this invoice in Xero by hand, “Resolve (fixed in Xero)” asks for its number, so the app can match the member's payment to it.";
+
+/** ALP-1198, ALP-1295: Resolve on a failed one. */
 const EXTRA_INVOICE_NUMBER_ASKED = "Once the change's full amount is billed, “Resolve (fixed in Xero)” asks for the invoice's number, so the app can match the member's payment to it, or whether the change was billed another way.";
 
 /** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
@@ -435,8 +438,17 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     }
     const steps = endedWithoutAnAnswer(code) && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
     if (steps) return { ...template, nextStep: steps, technicalDetail };
+    // ALP-1295: the latest try of a booking's invoice was refused or never left, but Xero may hold an earlier one.
+    const bookingInvoice = input.unansweredRow?.entityType === "INVOICE" && input.unansweredRow.localModel === "Payment" ? input.unansweredRow : null;
+    const lookFirst = bookingInvoice?.mayBeInXero && unansweredCreateSteps(bookingInvoice);
+    if (lookFirst) {
+      const thenTheCause = bookingInvoice.replayable === false ? "" : ` If it is not there, this is what to do about the latest error: ${template.nextStep}`;
+      return { ...template, nextStep: `${EARLIER_SEND_UNANSWERED} ${lookFirst}${thenTheCause}`, technicalDetail };
+    }
     // Resolve asks where the change was billed (`resolveInvoicePrompt`).
-    if (endedWithoutAnAnswer(code) && input.unansweredRow?.resolveInvoiceAsk === "extra") template = { ...template, nextStep: `${template.nextStep} ${EXTRA_INVOICE_NUMBER_ASKED}` };
+    const ask = input.unansweredRow?.resolveInvoiceAsk;
+    const asked = ask === "extra" ? EXTRA_INVOICE_NUMBER_ASKED : ask === "booking-or-none" ? BOOKING_INVOICE_NUMBER_ASKED : null;
+    if (asked) template = { ...template, nextStep: `${template.nextStep} ${asked}` };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };

@@ -1133,19 +1133,19 @@ function latch() {
         },
         Resolve: async (id: string) => {
           const { POST } = await import("@/app/api/admin/xero/operations/[id]/resolve/route");
-          return answerOf(await POST(asked(), { params: Promise.resolve({ id }) }));
+          return answerOf(await POST(asked({ billedAnotherWay: true }), { params: Promise.resolve({ id }) }));
         },
       };
       type Button = keyof typeof press;
       const buttons = Object.keys(press) as Button[];
-      const asked = () => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand" }) });
+      const asked = (answer?: { billedAnotherWay: true }) => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand", ...answer }) });
       const answerOf = async (response: Response) => ({ status: response.status, error: ((await response.json()) as { error?: string }).error ?? null });
       const MARKED = { status: 200, error: null };
 
-      /** Whether either mark, or its audit row, is on the row. */
+      /** Whether either mark, or the audit row of one that stands, is on the row. A refused Resolve is audited as refused. */
       async function markOn(id: string) {
         const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
-        const audits = await prisma.auditLog.count({ where: { targetId: id, action: { in: ["xero.operation.marked_non_replayable", "xero.operation.manually_resolved"] } } });
+        const audits = await prisma.auditLog.count({ where: { targetId: id, outcome: "success", action: { in: ["xero.operation.marked_non_replayable", "xero.operation.manually_resolved"] } } });
         return { marked: !row.replayable || row.manuallyResolvedAt !== null, audits };
       }
 

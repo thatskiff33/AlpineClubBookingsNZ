@@ -700,7 +700,7 @@ async function reviewTasks() {
     const driveAgain = () => expect(invoices.createXeroInvoiceForBooking(BOOKING_ID)).resolves.toBe(INVOICE_ID);
 
     const mark = {
-      "Mark non-replayable": async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route")).POST(asked(), { params: Promise.resolve({ id }) }),
+      "Mark non-replayable": async (id: string, _answer?: object) => (await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route")).POST(asked(), { params: Promise.resolve({ id }) }),
       Resolve: async (id: string, answer?: object) => (await import("@/app/api/admin/xero/operations/[id]/resolve/route")).POST(asked(answer), { params: Promise.resolve({ id }) }),
     };
     const asked = (answer?: object) => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand", ...answer }) });
@@ -720,7 +720,7 @@ async function reviewTasks() {
 
     it.each(buttons)("MUTATION: %s of the refused gap invoice: the treasurer is told of the $100.00, once, and nothing is queued beside it", async (button) => {
       const gapRow = await refusedGap();
-      expect((await mark[button](gapRow)).status).toBe(200);
+      expect((await mark[button](gapRow, { billedAnotherWay: true })).status).toBe(200);
 
       await driveAgain();
       await theTreasurerIsToldOnce();
@@ -736,7 +736,7 @@ async function reviewTasks() {
       expect(await officerRetry(gapRow, OFFICER_ID)).toMatchObject({ succeeded: 0 });
       const retry = (await attempts()).find((row) => row.id !== gapRow)!;
       expect(retry).toMatchObject({ status: "FAILED", queueType: null });
-      expect((await mark[button](retry.id)).status).toBe(200);
+      expect((await mark[button](retry.id, { billedAnotherWay: true })).status).toBe(200);
 
       await driveAgain();
       await theTreasurerIsToldOnce();
@@ -922,7 +922,7 @@ async function reviewTasks() {
         const { task, ordinary, changeId } = await toldWhileAnotherWaits();
         refuse.set("createInvoices", REFUSED);
         expect(await runOutboxRow(prisma, ordinary, changeId)).toMatchObject({ processed: 1, failed: 1 });
-        expect((await mark[button](ordinary)).status).toBe(200);
+        expect((await mark[button](ordinary, { billedAnotherWay: true })).status).toBe(200);
         await scheduledRun();
         await driveAgain();
         expect(await standing()).toEqual([]);
@@ -1020,7 +1020,7 @@ async function reviewTasks() {
         const { task, own } = await theAppSendsIt();
         refuse.set("createInvoices", REFUSED);
         await runOutboxRow(prisma, own.id, own.localId!);
-        expect((await mark[button](own.id)).status).toBe(200);
+        expect((await mark[button](own.id, { billedAnotherWay: true })).status).toBe(200);
 
         await scheduledRun();
         await theTreasurerIsToldOnce();
@@ -1043,7 +1043,7 @@ async function reviewTasks() {
         refuse.set("createInvoices", REFUSED);
         expect(await officerRetry(own.id, OFFICER_ID)).toMatchObject({ succeeded: 0 });
         const retry = (await attempts()).find((row) => row.status === "FAILED" && row.id !== own.id)!;
-        expect((await mark.Resolve(retry.id)).status).toBe(200);
+        expect((await mark.Resolve(retry.id, { billedAnotherWay: true })).status).toBe(200);
         await scheduledRun();
         await theTaskIsOpen(task);
         expect(billedCents()).toEqual([]);

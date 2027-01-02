@@ -53,6 +53,7 @@ import {
 } from "@/lib/booking-ledger-group-child-plan";
 import { bookingAmountOwedCents, isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { isRealStayBookingStatus } from "@/lib/booking-status";
+import { GROUP_CHILD_SIBLING_SELECT } from "@/lib/group-joiner-payment";
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { organiserPaysForNewJoiner } from "@/lib/group-late-joiner";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -302,7 +303,7 @@ function deriveGroupChildCover(snapshot: BookingCashSnapshot): BookingCashCover 
   if (plan?.kind !== "plan") return unknown("organiser-share-unproven");
   const rowProblem = rowEvidenceProblem(payment.transactions);
   if (rowProblem) return unknown(rowProblem);
-  // The share is the mirror's `amountCents`; refunds above it are not this child's money.
+  // The payment holds the share and any extras paid later (`joinerShareCents`); refunds above that total are not this child's money.
   if (refundsUnproven(payment)) return unknown("refunds-unproven");
   if (owedNetOfHeldCash(snapshot) <= 0) return { kind: "covered" };
   // A rise after the settle on a child paid by bank transfer is invoiced to
@@ -454,7 +455,7 @@ async function readGroupChildEvidence(
     ? await tx.booking.findMany({
         where: { parentBookingId: parent.id, organiserSettled: true },
         orderBy: { id: "asc" },
-        select: { id: true, lodgeId: true, payment: { select: { amountCents: true, status: true, source: true } } },
+        select: GROUP_CHILD_SIBLING_SELECT,
       })
     : [];
   const operations =
