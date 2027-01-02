@@ -1758,7 +1758,7 @@ describe("coverage: the gap before the back-post, named and holding the gate", (
       ["a cent more refunded than the note cleared", paid({ refundedAmountCents: 19_001 })],
       ["a cent less refunded than the note cleared", paid({ refundedAmountCents: 18_999 })],
       ["a note the stored records do not prove", (subject) => ({ ...subject, unpaidInvoiceClearedCents: null })],
-      ["a note nobody looked for", ({ unpaidInvoiceClearedCents: _unread, ...subject }) => subject],
+      ["a note nobody looked for", (subject) => ({ ...subject, unpaidInvoiceClearedCents: undefined })],
       ["a booking that is not cancelled", (subject) => ({ ...subject, booking: { ...subject.booking, status: "PENDING" } })],
       ["a joiner's place the organiser paid for", (subject) => ({ ...subject, booking: { ...subject.booking, organiserSettled: true } })],
     ])("still reports the gap for %s", (_label, change) => {

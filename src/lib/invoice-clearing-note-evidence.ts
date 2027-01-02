@@ -102,7 +102,7 @@ type ClearedInvoiceCandidate = { bookingId: string; paymentId: string };
  *   (`clearsUnpaidBalance`) and one scoped to a review task are not that;
  * - its allocations to invoices come to the amount it was raised for.
  *
- * A note from before #3535 (merged 27 Sep 2026) never recorded why it was raised, so
+ * A note from before #3535 (on main from 30 Sep 2026) never recorded why it was raised, so
  * it proves nothing here. Reads only, in two statements for any number of
  * bookings, and none for no candidate.
  */
