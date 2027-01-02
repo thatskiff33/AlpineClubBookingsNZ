@@ -24,6 +24,10 @@
  * - `deferred`: a refund-note create on the payment could still mint
  *   (`findBlockingRefundCreditNoteOperationId`, ignoring a row whose note Xero
  *   voided), so coverage may yet move. Listed for a person after 7 days.
+ * - `asked` (#4391): another voided note of the same refund request already put
+ *   that refund on Money to settle, and the question is open. Nothing is left to
+ *   take back or to pick, so the note is listed nowhere else; once the question
+ *   is answered it is classified afresh.
  * - `unmatched`: the note is linked under both roles on the payment (#4391), its amount cannot be read, the payment's ledger holds
  *   no single live hand-back line for it, its detail no longer holds it, or it
  *   recorded a card refund's record (a "Paid another way" close or shortfall,
@@ -200,6 +204,7 @@ export type BankRefundVoidClassification =
   | { kind: "awaiting-heal" }
   | { kind: "handled"; by: "follow-up" | BankRefundVoidMarkerOutcome; followUpTaskId: string | null }
   | { kind: "deferred"; blockingOperationId: string }
+  | { kind: "asked"; followUpTaskId: string }
   | {
       kind: "unmatched";
       reason: BankRefundVoidUnmatchedReason;
@@ -463,6 +468,10 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   const blockingOperationId = ofRequest ? await unfinishedRequestNoteCreateId(db, paymentId, refundRequestId) : await blockingPaymentNoteCreateId(db, paymentId);
   if (blockingOperationId) return result({ kind: "deferred", blockingOperationId }, base);
 
+  // #4391: one refund, one question. A note a person has begun to pick keeps its row, and so does one linked twice.
+  const askedTaskId = refundRequestId !== null && picks.count === 0 && !twin ? await openQuestionOfRequest(db, paymentId, payment.bookingId, refundRequestId) : null;
+  if (askedTaskId) return result({ kind: "asked", followUpTaskId: askedTaskId }, base);
+
   const recorded = await recordedRefundNoteAmountCents(paymentId, link, db);
   const amountCents = recorded !== null && Number.isSafeInteger(recorded) && recorded > 0 ? recorded : null;
   // An unreadable amount allows one pick only: nothing says how much is left (review, money A).
@@ -548,6 +557,21 @@ async function unfinishedRequestNoteCreateId(db: Reader, paymentId: string, refu
   // A retry raises its note on a row of its own, so once the request has a live note its failed row is history.
   const { live, cancelledIds } = await refundRequestOwnNotes(paymentId, refundRequestId, db);
   return own.find((row) => (XERO_ACTIVE_OPERATION_STATUSES as readonly string[]).includes(row.status) || (live === null && isReRaiseAfterVoids(row, cancelledIds)))?.id ?? null;
+}
+
+/**
+ * #4391: the open "Refund to re-confirm" that already asks about a request's refund, where no refund of the request is
+ * left on the books: a second voided note of that request has nothing of its own to ask. Null once it is answered, and
+ * where the request has a live note (the voided one is then a spare).
+ */
+async function openQuestionOfRequest(db: Reader, paymentId: string, bookingId: string, refundRequestId: string): Promise<string | null> {
+  const open = (await db.manualRefundTask.findMany({
+    where: { ...BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, paymentId, status: "OPEN" },
+    orderBy: { id: "asc" }, select: { id: true, kind: true, occurrenceKey: true, reviewContext: true },
+  })) ?? [];
+  const question = open.find((task) => refundRequestIdOfTask(task) === refundRequestId);
+  if (!question || (await requestHandBacks(db, paymentId, bookingId, refundRequestId)).length > 0) return null;
+  return (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live === null ? question.id : null;
 }
 
 /** #4391: what a refund request's own voided note calls for, once nothing has handled it and its amount is known (see the module comment). */
@@ -652,23 +676,24 @@ export async function isLineStillCovered(db: Reader, paymentId: string, line: Po
   return (await lineOwnLiveCoverageCents(db, paymentId, line)) > 0;
 }
 
+/** What the nightly job settles without a person: an undo, a spare's marker, or either once it need wait no longer. */
+const SETTLED_BY_THE_JOB: ReadonlySet<BankRefundVoidClassification["kind"]> = new Set(["undo", "spare", "deferred", "awaiting-heal"]);
+
 /**
  * #4162 review (security 12): whether the payment holds a voided refund note
- * the follow-up has not handled yet - the inbound floor then logs its
+ * the follow-up will settle by itself - the inbound floor then logs its
  * divergence at info instead of alerting, because the follow-up resolves it.
- * Either role's (#4391): both are undone by the same job, and one answer
- * settles a note linked in both.
+ * Either role's (#4391), by the job's own classifier. A note that waits on a
+ * person (`unmatched`, `asked`) explains nothing the job will put right, so a
+ * shortfall beside one is alerted. The report-only switch is not asked: a
+ * payment's own note stays logged, not alerted, while it is off, as #4162 shipped.
  */
 export async function hasVoidAwaitingFollowUp(db: Reader, paymentId: string): Promise<boolean> {
-  const links =
-    (await db.xeroObjectLink.findMany({
-      where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId },
-      select: { xeroObjectId: true, metadata: true },
-    })) ?? [];
-  const marked = new Set(links.filter((link) => readBankRefundVoidMarker(link.metadata)).map((link) => link.xeroObjectId));
-  for (const link of links) {
-    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || marked.has(link.xeroObjectId)) continue;
-    if (!(await findFollowUpOfNote(db, paymentId, link.xeroObjectId))) return true;
+  const where = { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: [...REFUND_NOTE_LINK_ROLES] }, localId: paymentId };
+  const links = (await db.xeroObjectLink.findMany({ where, select: { id: true, metadata: true } })) ?? [];
+  for (const link of links.filter(({ metadata }) => isRefundCreditNoteLinkCancelledInXero(metadata))) {
+    const note = await classifyVoidedBankRefundNote(db, link.id);
+    if (note && SETTLED_BY_THE_JOB.has(note.classification.kind)) return true;
   }
   return false;
 }

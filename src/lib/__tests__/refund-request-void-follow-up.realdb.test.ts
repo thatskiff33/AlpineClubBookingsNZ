@@ -398,13 +398,13 @@ interface FakeXero {
     await prisma.xeroSyncOperation.delete({ where: { id: row.id } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, stray.id))?.classification).toMatchObject({ kind: "unmatched", reason: "amount-unknown" });
     await refused();
-    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
+    // Both rows wait on a person, so the inbound recount alerts about a shortfall instead of leaving it to the nightly job.
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
 
     vi.stubEnv("XERO_ENABLE_BANK_REFUND_VOID_WRITES", "true");
     await followUp.pickRefundForUnmatchedVoid({ linkId: ownLink.id, lineId: rows.get(ownLink.id)!.pickableLines[0]!.lineId, actingMemberId: OFFICER_ID });
     expect(await money("a")).toEqual(all(0));
     expect((await followUp.listBankRefundVoidsToAnswerRows()).filter((row) => row.bookingId === bookingOf("a"))).toEqual([]);
-    // Settled for the inbound recount too, which would otherwise stay quiet about any later shortfall.
     expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
   });
 
@@ -697,6 +697,30 @@ interface FakeXero {
     expect(row).toMatchObject({ reason: "detail-short", pickableLines: [] });
     await followUp.markUnmatchedBankRefundVoidAnswered({ linkId, note: "Checked in Xero", actingMemberId: OFFICER_ID });
     expect((await forAPerson.listBankRefundVoidsForAPerson(prisma)).map((item) => item.linkId)).not.toContain(linkId);
+  });
+
+  it("MUTATION (one place): a request's second voided note is listed nowhere while its refund is being asked about, and a shortfall is alerted meanwhile; once the club keeps it, a person answers the second", async () => {
+    await paidBankTransfer("a");
+    await refundedRequest("a", 35_000);
+    const first = await voidInXero("a", 35_000);
+    const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-second`, role: REQUEST_ROLE, active: false, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(true);
+    const night = mine(await followUp.runBankRefundVoidFollowUp());
+    expect(night.map((item) => [item.linkId, item.outcome])).toEqual([[first, "undone"], [second.id, "asked"]]);
+    const [question] = await followUps("a");
+    expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "asked", followUpTaskId: question!.id });
+    // However long the question waits, the second note is not listed beside it.
+    const listed = async () => (await forAPerson.listBankRefundVoidsForAPerson(prisma, new Date("2030-01-01T00:00:00.000Z"))).filter((row) => row.paymentId === paymentOf("a")).map((row) => row.linkId);
+    expect(await listed()).toEqual([]);
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    await resolveManualRefundTask({ taskId: question!.id, resolution: "dismissed", note: "The club keeps it", actingMemberId: OFFICER_ID, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+    expect(await listed()).toEqual([second.id]);
+    expect(await scan.hasVoidAwaitingFollowUp(prisma, paymentOf("a"))).toBe(false);
+    await followUp.markUnmatchedBankRefundVoidAnswered({ linkId: second.id, note: "Checked in Xero", actingMemberId: OFFICER_ID });
+    expect(await listed()).toEqual([]);
+    expect(await money("a")).toEqual(all(0));
   });
 
   it("the previous version's reader finds no context on the follow-up, so it can only leave or dismiss it", async () => {

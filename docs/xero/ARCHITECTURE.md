@@ -4078,7 +4078,10 @@ nothing else:
 - It is spare only when the request has another live note of its own. The
   payment's notes never cover it, and it never covers them (#4265).
 - It is undone only when the request's own hand-back is live for exactly the
-  note's amount. It is unmatched, with a reason, where one note is linked in both
+  note's amount. Where another voided note of the same request already put the refund
+  on Money to settle and that question is open, it is `asked`: it has no refund left
+  and is not listed, so one refund is asked about in one place. Once the question is
+  answered it is classified afresh. It is unmatched, with a reason, where one note is linked in both
   roles (`linked-twice`) or an officer resolved the request's note by hand and no
   number was recorded (`resolved-by-hand`). Both may still be picked, and the
   panel says what to check in Xero first. An answer on one row of a note
@@ -4469,10 +4472,10 @@ coverage hides the card cash. So the alert names the payment, its booking and
 the note whose change raised it, and its advice
 (`BANK_TRANSFER_REFUND_SHORTFALL_ADVICE`, quoted by the Xero guide's
 troubleshooting row) asks for a note by hand only for a refund whose note was
-never raised. A void reaches the alert only once it has been answered: while a
-voided note waits for the nightly follow-up the floor logs at info and raises
-nothing (`hasVoidAwaitingFollowUp`), and once the follow-up has undone it the
-rows no longer hold its cash. What is left is a void answered with the cash
+never raised. A void reaches the alert only where it waits on a person or has been
+answered: while the nightly follow-up will settle a voided note by itself the floor logs at info and raises
+nothing (`hasVoidAwaitingFollowUp`, the job's own classifier), and once the follow-up has undone it the
+rows no longer hold its cash. What is left is a void listed on Stuck States, or one answered with the cash
 still recorded (a `bankRefundVoid` marker on its link), whose replacement comes
 from that answer on the refund list or Stuck States, never by hand. #4287
 gives a later cancellation hand-back its own note (`INV-ADDPAY-043`), and #4312

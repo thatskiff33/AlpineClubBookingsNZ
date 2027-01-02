@@ -91,6 +91,7 @@ export type BankRefundVoidJobOutcome =
   | "spare"
   | "handled"
   | "deferred"
+  | "asked"
   | "unmatched"
   | "awaiting-heal"
   | "not-in-scope"
@@ -128,6 +129,7 @@ const OUTCOMES: readonly BankRefundVoidJobOutcome[] = [
   "spare",
   "handled",
   "deferred",
+  "asked",
   "unmatched",
   "awaiting-heal",
   "not-in-scope",
@@ -147,6 +149,8 @@ function describe(classification: BankRefundVoidClassification, writes: boolean)
       return "Spare: live notes still cover every bank hand-back; nothing moves";
     case "deferred":
       return `Deferred: refund-note operation ${classification.blockingOperationId} could still mint`;
+    case "asked":
+      return `Already asked: follow-up ${classification.followUpTaskId} on Money to settle is about the same refund`;
     case "unmatched":
       return `Unmatched (${classification.reason}): a person answers it on Stuck States`;
     case "awaiting-heal":

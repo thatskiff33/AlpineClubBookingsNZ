@@ -32,6 +32,7 @@ export type BankRefundVoidCountBucket =
   // A card refund's own answers (#6010) are part of the marker's type, and no bank note carries one.
   | `handled-${"follow-up" | BankRefundVoidMarkerOutcome}`
   | "deferred"
+  | "asked"
   | "spare"
   | "undo-total-below-detail"
   | "undo-total-equal-detail"
@@ -131,6 +132,7 @@ const BUCKET_LABELS: Record<string, string> = {
   "handled-spare": "Already handled: recorded as a spare",
   "handled-answered": "Already handled: answered by a person on Stuck States",
   "handled-picked": "Already handled: a person picked the refunds it recorded",
+  asked: "Already asked: another voided note of the same refund request has its refund on the refund list",
   deferred: "Deferred: a refund-note create on the payment could still mint",
   spare: "Spare: live notes still cover every bank hand-back; nothing will move",
   "undo-total-below-detail": "Will be undone (one follow-up each); the payment's total is already below its detail",

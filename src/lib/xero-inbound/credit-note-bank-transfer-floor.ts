@@ -12,11 +12,11 @@ import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 /**
  * #4230 (owner decision 22 Oct 2026, `INV-ADDPAY-021`): what the floor's alert
  * tells the officer to do. Below the detail is a real shortfall in Xero. The
- * alert never fires while a voided refund note waits for the nightly follow-up
+ * alert never fires while a voided refund note waits for the nightly follow-up to settle it
  * (`hasVoidAwaitingFollowUp`, below), so the cause it usually means is a refund
  * whose note was never raised: a later refund on a bank-transfer payment can be
  * counted under the payment's first refund note instead of getting its own
- * (#4287). A void reaches it only once the follow-up or a person has answered
+ * (#4287). A void reaches it only where it waits on a person, or once the follow-up or a person has answered
  * it (a marker on the note's link) with the cash still recorded, and its
  * replacement comes from that answer, never by hand. The one wording, shown in
  * the alert and quoted by the Xero guide's troubleshooting row, which a test
@@ -118,7 +118,7 @@ export async function bankTransferFloorCents(
   if (input.beside && (input.beside.heldCents > 0 || xeroDerivedCents + input.beside.unclearCents >= floorCents)) {
     return { cents: floorCents, alert: null };
   }
-  // A voided refund note the nightly follow-up has not handled yet explains
+  // A voided refund note the nightly follow-up will settle by itself explains
   // the divergence and resolves it: logged, not alerted (review, security 12).
   if (await hasVoidAwaitingFollowUp(store, payment.id)) {
     if (!input.quiet) logger.info(

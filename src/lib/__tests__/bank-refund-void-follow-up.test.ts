@@ -143,7 +143,7 @@ describe("followUpVoidedBankRefundNote (#4162)", () => {
     expect(unwind).not.toHaveBeenCalled();
   });
 
-  it.each(["unmatched", "deferred", "awaiting-heal", "handled"])("a %s note moves nothing", async (kind) => {
+  it.each(["unmatched", "asked", "deferred", "awaiting-heal", "handled"])("a %s note moves nothing", async (kind) => {
     classify.mockResolvedValue(classified({ kind, reason: "no-line", amountCents: 1, blockingOperationId: "op", by: "follow-up", followUpTaskId: "t" }));
     await followUpVoidedBankRefundNote("link-1");
     expect(tx.manualRefundTask.createMany).not.toHaveBeenCalled();
