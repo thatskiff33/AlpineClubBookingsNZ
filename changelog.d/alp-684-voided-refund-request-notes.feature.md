@@ -17,7 +17,8 @@
   replacement credit note someone already made by hand:** earlier versions told officers to make one, and
   the app does not know about it. If there is one, give its number instead of asking for a fresh note.
 
-  There is no switch and no count beforehand.
+  There is no switch and no count beforehand. The job runs on the instance that runs the scheduled jobs,
+  and only while the Xero module is on, whether or not Xero is connected.
   `XERO_ENABLE_BANK_REFUND_VOID_WRITES` does not hold it back: it still governs a payment's own refund
   notes only. What to expect if you go back to the previous release is in
   [the upgrade guide](../docs/UPGRADING.md#voided-refund-request-credit-notes-are-undone-from-the-first-night-4391).
