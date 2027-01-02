@@ -10,10 +10,7 @@ None
 
 ## Citations Left On Moved Invariants
 
-`INV-MOD-025` keeps which nights an in-progress edit prices, sells, reserves and
-refuses, and that history is not repriced. `INV-MOD-066` takes what a night is
-worth. Each citation below relies on the part `INV-MOD-025` keeps.
-
+- `docs/invariants/WORD_BUDGETS.md` `INV-MOD-025` — history naming the entry that was split
 - `docs/END_TO_END_TEST_MATRIX.md` `INV-MOD-025` — cited for nights held over the envelope and the ignored `guestStayRanges`
 - `docs/MAINTENANCE.md` `INV-MOD-025` — cited for old bookings being left as they were
 - `docs/STATE_MACHINES.md` `INV-MOD-025` — the one citation left is for pricing the night set, not the envelope
