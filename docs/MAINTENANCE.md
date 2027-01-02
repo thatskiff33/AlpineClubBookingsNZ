@@ -3567,12 +3567,12 @@ reach the container, and the run is refused, because nothing there declares a co
 ```bash
 docker compose --profile migrate run --rm --no-deps -T \
   -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
-  migrate pnpm run --silent member-money:back-post > ~/member-money-trial.txt
+  migrate pnpm run --silent member-money:back-post | tee ~/member-money-trial.txt
 ```
 
-**Always give both `-e` settings.** There is no `.env` in the container to check
-against, so with the role alone the trial would run on the live database. Read the
-`Target:` line it prints first, and stop it (Ctrl-C) if that is not the copy.
+**Always give both `-e` settings, and read the first line it prints.** There is no `.env` in the container to check
+against, so with the role alone the trial would run on the live database. Stop it
+(Ctrl-C) if the `Target:` line is not the copy.
 
 **`--member` always means everything of that member**: their account credit with its
 bookings, then their bills and joining fee. A member with nothing in one of those
@@ -3769,7 +3769,7 @@ restore a backup taken after the live site was upgraded.
      --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger:ro" migrate \
      ./node_modules/.bin/tsx --conditions=react-server \
      scripts/member-money-back-post.ts --read-xero /ledger/old-invoices.json \
-     > ~/member-money-trial.txt
+     | tee ~/member-money-trial.txt
    ```
 
    The trial asks Xero nothing. It refuses a file read from another Xero

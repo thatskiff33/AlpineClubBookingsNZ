@@ -1,5 +1,5 @@
 /**
- * `pnpm run member-money:read-old-invoices --out <file>` — reads from Xero the
+ * `pnpm run member-money:read-old-invoices --out <file>`: reads from Xero the
  * invoices of old subscription bills and joining fees, for the member-money trial
  * run (#4521, Ledger M9 part 4; the owner's guide is `docs/MAINTENANCE.md`). What it
  * is told, checks and says is `src/lib/old-membership-invoice-command.ts`.
