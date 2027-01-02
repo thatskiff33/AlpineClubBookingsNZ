@@ -778,7 +778,13 @@ const { balance, live, collected } = fixture;
       fake.voidInvoice(billed);
       await check(sam);
       expect(await lookedAt(sam)).toEqual([0, [sam.id]]);
-      (fake as unknown as { invoices: Map<string, { lineItems: { accountCode?: string }[] }> }).invoices.get(third.id)!.lineItems[0]!.accountCode = "203";
+      // Moved in Xero: every later list shows its line on the usual account.
+      const { getInvoices } = transport.xero.accountingApi;
+      transport.xero.accountingApi.getInvoices = (async (...args: Parameters<typeof getInvoices>) => {
+        const listed = await getInvoices(...args);
+        for (const invoice of listed.body.invoices ?? []) if (invoice.invoiceID === third.id) invoice.lineItems![0]!.accountCode = "203";
+        return listed;
+      }) as typeof getInvoices;
       await clearCursor();
       await refresh();
       expect(await rowOf(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: third.id });

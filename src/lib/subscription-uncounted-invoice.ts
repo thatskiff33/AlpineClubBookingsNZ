@@ -246,3 +246,10 @@ export function uncountedInvoiceWarnings(
     },
   };
 }
+
+/** {@link uncountedInvoiceWarnings}, with who was left on a voided bill read through the preview's own client. Nobody is looked for while Xero is off. */
+export async function readUncountedInvoiceWarnings(
+  db: Parameters<typeof membersLeftOnVoid>[0], input: Omit<Parameters<typeof uncountedInvoiceWarnings>[0], "leftOnVoid">,
+): Promise<ReturnType<typeof uncountedInvoiceWarnings>> {
+  return uncountedInvoiceWarnings({ ...input, leftOnVoid: input.xeroInvoicingOff ? new Set() : await membersLeftOnVoid(db, input) });
+}

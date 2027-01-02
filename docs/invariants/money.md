@@ -1637,9 +1637,8 @@ Pins: `joining-fee-ledger.realdb.test.ts`, `joining-fee-ledger.test.ts`, `member
 
 **Related: `INV-MONEY-060`, `INV-MONEY-062`, `INV-SSOT-001`.**
 
-Before an officer confirms a billing run, the preview points out each member it
-bills who has another live Xero invoice for the season that the app did not count as
-their subscription (ALP-1462).
+The billing preview points out each member it bills who has another live Xero invoice
+for the season that the app did not count as theirs (ALP-1462).
 
 - **A warning, never a block.** The entry stays and confirming bills it. It is never
   stored as an exception or withheld, on an approval either (`exceptionWithholds`).
@@ -1650,12 +1649,12 @@ their subscription (ALP-1462).
   It is no evidence of payment. The preview makes no Xero call.
 - **It alters no bill.** Releasing a void never adds a season row: "Age today" billing
   may read its creation date as a join day.
-- **A billed member with a Xero contact reads one of three ways** (`seasonRowReading`).
-  Checked: the row holds a list, perhaps empty. Unchecked: no row, or a not-invoiced
+- **Billed members with a Xero contact read one of three ways** (`seasonRowReading`).
+  Checked: the row holds a list. Unchecked: no row, or a not-invoiced
   `NULL` one; counted, for **Repair Stale Linked Members**. Could not be checked: any
-  other `NULL` row, such as an old not-required one; named.
+  other `NULL` row, or no row where the last check's record ends on a void
+  (`membersLeftOnVoid`); named, unless they owe nothing under the club's rule.
 - **Not covered:** a payer outside the charge; a merged duplicate's contact.
-  The guide says so.
 - **Quiet only when plainly something else:** not approved or paid, $0, credited in
   full, the app's own, recorded for another purpose, excluded by an officer, naming
   a booking the app holds, or with every line on another fee's code and none on a
@@ -1663,7 +1662,7 @@ their subscription (ALP-1462).
 - **Part of the confirmation token**, so one that appears after the preview asks for a
   refresh. Who was not checked is not.
 
-One home: `src/lib/subscription-uncounted-invoice.ts`.
+Home: `src/lib/subscription-uncounted-invoice.ts`.
 
 Pins: `subscription-uncounted-invoice.test.ts`,
 `xero-membership-charge-reconciliation.test.ts`,

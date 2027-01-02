@@ -407,16 +407,23 @@ not from Xero as the preview opens. A line above the charges says how many membe
 billed here have not been checked. Press **Repair Stale Linked Members**, then
 **Refresh preview**. Do this at the start of each season, before the annual run. If the
 page then reports an error, or the preview still counts members, run it again, the next
-day if Xero's daily limit was reached. A member whose only subscription invoice was
-voided, and who has no row for the season, stays in the count however often you run it:
-look at their invoices in Xero. The app
+day if Xero's daily limit was reached. The app
 looks for new and changed invoices in the background, for the current season only. To
 see one at once, or for another season, choose the season, press **Incremental Sync**,
 then **Refresh preview**.
 
 **Members the app could not check.** A second line names members billed here whom the
-repair passes over, such as one whose row still says **Not Required** from before they
-owed a subscription. Look at their invoices in Xero before you confirm.
+repair cannot clear. Look at their invoices in Xero before you confirm. They are:
+
+- **A member whose row still says Not Required** from before they owed a subscription.
+- **A member with no row for the season whose bill was voided in Xero.** The app keeps
+  what it finds on the row, and does not add one for a voided bill. They are not in the
+  list on this page, so there is no **Mark as paid (manual)** for them. If another
+  invoice of theirs is their subscription, do not bill them again: move it to your usual
+  subscription account in Xero, press **Incremental Sync**, then **Refresh preview**.
+
+A family's bill can cover a child who owes nothing under your club's rules. They are not
+named here.
 
 **What neither line covers.** Look in Xero yourself before you confirm for:
 
