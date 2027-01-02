@@ -2026,7 +2026,10 @@ describe("#4347: the account-credit allocation repair posts nothing from a readi
     xeroObjectLink: { findMany: vi.fn() },
     memberCredit: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), aggregate: vi.fn() },
     payment: { findUnique: vi.fn(), findFirst: vi.fn(async () => ({ id: "pay-live" })), update: vi.fn() },
-    // The deallocation fence, the first read past the gate.
+    // A live booking the note already has a slice on, asked before the fence.
+    booking: { findUnique: vi.fn(async () => ({ status: "PAID" })) },
+    memberCreditNoteAllocation: { count: vi.fn(async () => 1) },
+    // The deallocation fence, past the gate and the booking's own state.
     xeroSyncOperation: { findFirst: vi.fn(async () => { throw new Error("passed the gate"); }), findMany: vi.fn(async () => { throw new Error("passed the gate"); }) },
   };
   const reading = (status: string, updatedAt: string) => ({ status, providerUpdatedAt: updatedAt });
@@ -2054,6 +2057,7 @@ describe("#4347: the account-credit allocation repair posts nothing from a readi
   });
 
   it("a current reading passes the gate and goes on toward the member's ledger", async () => {
+    tx.memberCredit.findMany.mockResolvedValue([]);
     tx.xeroObjectLink.findMany.mockResolvedValue([{ metadata: { status: "AUTHORISED", providerUpdatedAt: "2026-06-30T11:00:00.000Z" } }]);
     await expect(
       repairAccountCreditAllocationBusinessState("cn-current", [{ invoiceId: "inv-live", amountCents: 10_000 }], reading("AUTHORISED", "2026-06-30T11:00:00.000Z")),
