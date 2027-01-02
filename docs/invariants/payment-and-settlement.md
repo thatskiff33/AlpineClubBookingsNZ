@@ -4381,8 +4381,8 @@ _Split from `INV-PAY-057` (#3220)._
   (floored, `decideLinkedRefundedTotalCents`), never an increment; every
   allocation writer (#5251) locks the payment the settle's rule finds first
   and decides it, so links and total commit together (#4449,
-  #5289); the edit's payment is decided later,
-  [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Recounts are
+  #5289); inbound writers lock the edit's too
+  ([#5685](../xero/ARCHITECTURE.md#shared-credit-notes)). Recounts are
   a retried backstop (#4095).
 - **A recount of the rows keeps that correction** (ALP-1068,
   `readRecountedRefundedTotal`): a paid transfer's total is its rows'

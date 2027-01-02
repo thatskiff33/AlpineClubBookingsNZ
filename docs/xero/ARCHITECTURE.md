@@ -3170,6 +3170,15 @@ an edit of its price) leave those payments at their figure until the anchor's
 next recount, as they
 leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 
+**A changes with the note (#5685).** When the sync sees an edit's note newly
+allocated to B's invoice, taken off it, moved or cancelled, it changes the note's
+links and both payments' totals in one transaction, holding A's `Payment` row
+beside B's. A cancellation of A that arrives meanwhile waits, then reads the new
+figure: bank A paid $400 and its $50 note was just put towards B's invoice, so A
+gives back $350, not $400. The recount after the commit stays as the retried backstop. See
+[the locking guide](../CONCURRENCY_AND_LOCKING.md#an-edit-notes-own-writes-take-its-bookings-payment-row-too-5685);
+raced against the real cancellation in `xero-shared-note-cancel.realdb.test.ts`.
+
 **Stated limits.**
 
 - A cancellation's account-credit note with a stale link from before #4712 on
@@ -3177,20 +3186,6 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   as on main: it is not an edit's note. The one-off that retired such a link
   served only the upgrade to `v0.14.0` and remains in the tags the note names
   ([`MAINTENANCE.md`](../MAINTENANCE.md#retire-account-credit-note-links-written-on-bookings-a-credit-was-applied-to-4712)).
-- **The anchor is decided outside any lock.** The writers that decide a
-  bank-transfer recipient B under B's `Payment` row never lock the anchor A;
-  the sync's recount decides A just after their commit. A cancellation of A
-  that commits in between refunds from A's figure before the change: bank A
-  paid $400 and its $50 edit note is newly allocated to B's invoice, so A
-  still reads $0 and is refunded $400, not $350; a removed allocation does the
-  reverse ($350, not $400). The window is that sync's few milliseconds, or, if
-  its recount fails, until the event's retry, which decides A from the stored
-  links. Refunded cash is not taken back, and nothing alerts today: A ends at
-  $400 with only a log warning, or at $350 on a cancelled $400 booking with no
-  alert and no line in the owner report; only the bank statement against Xero
-  shows it. [#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685)
-  closes the window. See
-  [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
 - **A edited or paid extra after its note reached B.** Neither recounts B, which
   follows at the next Xero sync of a credit note that names A. A was cut to $350,
   its note paid B, and A was then raised to $400 with the extra $50 unpaid: B
