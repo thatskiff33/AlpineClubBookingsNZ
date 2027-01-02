@@ -23,7 +23,7 @@ import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { planPaidInstead } from "@/lib/card-refund-failed-after-answer";
 import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
-import { slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { centsPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recordedAfterClose } from "@/lib/open-card-refund-owed";
@@ -76,8 +76,7 @@ export async function handMarksToSpare(
     const plan = planPaidInstead(row, stripeRefundId, paying);
     if (!plan) continue;
     if (!(await writeAnsweredPlan(tx, row, plan))) return "lost";
-    const paid = (allocationPlan: unknown, id: string) => refundSliceCents(slicesPaidBy(allocationPlan, id).map(({ slice }) => slice));
-    for (const refund of paying) refund.cents -= paid(plan, refund.stripeRefundId) - paid(row.allocationPlan, refund.stripeRefundId);
+    for (const refund of paying) refund.cents -= centsPaidBy(plan, refund.stripeRefundId) - centsPaidBy(row.allocationPlan, refund.stripeRefundId);
     handed = true;
   }
   return handed ? "handed" : "none";

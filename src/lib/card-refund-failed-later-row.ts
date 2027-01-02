@@ -5,9 +5,11 @@ import { createAuditLog } from "@/lib/audit";
 import type { FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { FAILED_REFUND_XERO_NOTE_MAY_STAY, failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import logger from "@/lib/logger";
-import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
+import { isPaymentRecoveryOperationExhausted, MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
-import { refundSliceCents } from "@/lib/refund-allocation-plan";
+import { parseRefundAllocationPlan, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 
 export type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number };
 
@@ -56,6 +58,40 @@ export async function raiseFailedLaterRow(
   if (inserted.count !== 1) return null;
   const row = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
   return { outcome, operationId: row.id, bookingId, paymentIntentId: intentId, amountCents, stripeRefundId };
+}
+
+/** The plan with these added, a debt it already names on the slice that names it. */
+function withSlicesOwed(plan: readonly RefundAllocationSlice[], slices: readonly RefundAllocationSlice[]): RefundAllocationSlice[] {
+  const all = plan.map((slice) => ({ ...slice }));
+  for (const slice of slices) {
+    const same = all.find((each) => slice.carriedDebt !== undefined && each.carriedDebt === slice.carriedDebt && each.madeByOperationId === slice.madeByOperationId && each.paymentTransactionId === slice.paymentTransactionId);
+    if (same) same.amountCents += slice.amountCents;
+    else all.push({ ...slice });
+  }
+  return onOwnKeys(all);
+}
+
+/**
+ * ALP-1347: owes these too, on the failed refund's own row: the one its decision has just raised (`decided`), else a new one. The app never
+ * sends them, so a row it would have sent waits for an officer instead. `"lost"`: that row was written meanwhile, and the caller's
+ * transaction must not commit.
+ */
+export async function oweOnFailedLaterRow(
+  tx: Prisma.TransactionClient,
+  { failure, slices, decided }: { failure: Failure; slices: readonly RefundAllocationSlice[]; decided: FailedLaterCardRefundDebt | undefined },
+): Promise<FailedLaterCardRefundDebt | "lost" | null> {
+  const row = await tx.paymentRecoveryOperation.findUnique({ where: { idempotencyKey: buildCardRefundFailedLaterRecoveryKey(failure.stripeRefundId) } });
+  if (!row) return raiseFailedLaterRow(tx, { failure, slices: [...slices], outcome: "raised-counted-at-close" });
+  if (!decided || decided.operationId !== row.id) return null;
+  const plan = withSlicesOwed(parseRefundAllocationPlan(row.allocationPlan) ?? [], slices);
+  const amountCents = refundSliceCents(plan);
+  const isForAPerson = isPaymentRecoveryOperationExhausted(row);
+  const outcome = isForAPerson ? decided.outcome : "raised-counted-at-close";
+  const written = await writeAnsweredPlan(tx, row, plan, {
+    amountCents,
+    ...(isForAPerson ? {} : { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, lastError: failedLaterLastError(failure.stripeRefundId, outcome) }),
+  });
+  return written ? { ...decided, outcome, amountCents } : "lost";
 }
 
 /** The audit row of a refund that failed later and is not asked for again, on the transaction that decided it. */

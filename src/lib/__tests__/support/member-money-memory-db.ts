@@ -57,6 +57,10 @@ const COLUMNS: Record<string, readonly string[]> = {
   bookingModification: ["id", "bookingId", "createdAt"],
   memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
   xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata"],
+  // #5724: the export manifests, what each covers, and the release that ends its cover.
+  memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
+  memberMoneyExportCoverage: ["id", "manifestId", "documentRole", "account", "chargeIdentity", "sliceKey", "coveredCents", "taxCode", "coverageGeneration"],
+  memberMoneyExportCoverageRelease: ["id", "manifestId", "reason"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */
@@ -92,6 +96,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     release: { model: "memberMoneyRefundReservationRelease", many: false, local: "id", foreign: "reservationId" } },
   memberMoneyRefundReservationRelease: { reservation: one("memberMoneyRefundReservation", "reservationId"), application: one("memberMoneyApplication", "applicationId") },
   cardRefundDashboardAnswer: { operation: one("paymentRecoveryOperation", "paymentRecoveryOperationId") },
+  memberMoneyExportManifest: { coverage: many("memberMoneyExportCoverage", "manifestId"),
+    release: { model: "memberMoneyExportCoverageRelease", many: false, local: "id", foreign: "manifestId" } },
+  memberMoneyExportCoverage: { manifest: one("memberMoneyExportManifest", "manifestId") },
 };
 
 /** The unique keys a writer here relies on: a replayed event, one source link per identity, one reversal each. */
@@ -106,6 +113,9 @@ const UNIQUE: Record<string, readonly (readonly string[])[]> = {
   paymentRefund: [["stripeRefundId"]],
   paymentTransaction: [["stripePaymentIntentId"]],
   memberJoiningFeeCharge: [["id"], ["xeroInvoiceId"]],
+  memberMoneyExportManifest: [["documentRole", "legacyKey"]],
+  memberMoneyExportCoverage: [["documentRole", "account", "chargeIdentity", "sliceKey", "coverageGeneration"]],
+  memberMoneyExportCoverageRelease: [["manifestId"]],
 };
 
 export class MemberMoneyMemoryDb {

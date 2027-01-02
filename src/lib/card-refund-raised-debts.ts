@@ -90,7 +90,7 @@ export function makersOfSlice(from: RaisedRow, sliceIndex: number, links: Raised
   if (makerId === null) return [];
   if (!maker || through.includes(makerId)) return [makerId];
   const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
-  // A slice for what no mark says the refund paid names the debt itself (`failedAfterAnswer`).
+  // Where no mark says the refund paid it, the slice names the debt itself (`failedAfterAnswer`).
   const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => (slice?.carriedDebt ? raisedDebtKey(maker.idempotencyKey, each) === slice.carriedDebt : each.countedAtClose === refundId));
   return [makerId, ...makersOfSlice(maker, cameOff?.sliceIndex ?? Math.max(0, counted), links, [...through, makerId])];
 }

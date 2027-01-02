@@ -1,5 +1,6 @@
 "use client";
 
+import { keptRest, warnedRefunds } from "@/components/admin/dead-card-refund-rest-words";
 import { answerOutcomeWords, answerTitle, type AnswerWords } from "@/components/admin/dashboard-refund-answer-copy";
 import { useAnswerWords } from "@/components/admin/dashboard-refund-answer-dialog";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -53,6 +54,8 @@ export function LastFailureWarnings({ row, className }: { row: DeadCardRefundPan
   // While one is still asked about, those answered already are not ones to check before paying: that is another hold's advice.
   const toCheck = (row?.refundsToCheck ?? []).filter((id) => toExplain.length === 0 || !row?.refundsToExplain?.includes(id));
   const mayBePaidCents = row?.refundsMayHavePaidCents ?? 0;
+  const warnedCount = row?.refundsMayHavePaidCount ?? 1;
+  const they = warnedCount > 1 ? "they" : "it";
   const warning = `${className} font-medium break-words text-warning-11`;
   return (
     <>
@@ -70,12 +73,12 @@ export function LastFailureWarnings({ row, className }: { row: DeadCardRefundPan
       ) : null}
       {row && mayBePaidCents > 0 ? (
         <p className={warning}>
-          A Stripe refund matched to another card refund came to more than that one, and may already have paid{" "}
+          {warnedCount > 1 ? "Stripe refunds matched to other card refunds came to more than those needed" : "A Stripe refund matched to another card refund came to more than that one"}, and may already have paid{" "}
           {formatCents(mayBePaidCents, format)} of this.{" "}
-          {row.tryCardAgainRefusal === null && toCheck.length === 0 && toExplain.length === 0 ? "Use Try the card again if you can: the app checks that refund first. " : null}
+          {row.tryCardAgainRefusal === null && toCheck.length === 0 && toExplain.length === 0 ? `Use Try the card again if you can: the app checks ${warnedCount > 1 ? "those refunds" : "that refund"} first. ` : null}
           {mayBePaidCents < row.owedCents && !row.wholeAmountOnly
-            ? `If it did, pay the member only the other ${formatCents(row.owedCents - mayBePaidCents, format)}, and choose that the club keeps the rest.`
-            : "If it did, do not pay the member again: tell whoever looks after the site."}
+            ? `If ${they} did, pay the member only the other ${formatCents(row.owedCents - mayBePaidCents, format)}, and choose that the club keeps the rest. The app then records ${formatCents(keptRest(mayBePaidCents, { mayBePaidCents, beyondPaymentCents: row.owedBeyondPaymentCents ?? 0 }).byRefundCents, format)} as paid by ${warnedRefunds(warnedCount)}.`
+            : `If ${they} did, do not pay the member again: tell whoever looks after the site.`}
         </p>
       ) : null}
     </>

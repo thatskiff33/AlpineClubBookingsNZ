@@ -22,6 +22,7 @@ import {
   withListedDashboardRefunds,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { markSlice } from "@/lib/card-refund-plan-write";
+import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
 import { cardRefundFailuresAnsweredBy } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
@@ -185,6 +186,24 @@ describe("applyDashboardRefundAnswers", () => {
     expect(updates).toHaveLength(0);
     expect(result.adoptedByOperation.size).toBe(0);
     expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
+  });
+
+  // ALP-1347: the refund was saved while its match failed, and a bank payment then closed the card refund that counted it.
+  it("MUTATION: asks, and does not mark, where closed card refunds counted every cent of the refund; the debts are read only for a match", async () => {
+    const closed = (over: object = {}) => operation({ id: "op-closed", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-2", amountCents: 9_000, succeededAt: new Date((CREATED + 60) * 1000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, countedAtClose: "re_dash", ...over }, { paymentTransactionId: "txn-1", amountCents: 5_000 }] });
+    const beside = async (row: ReturnType<typeof operation>, listed = refund()) => {
+      const { tx, updates, created, findMany } = txFor([operation()]);
+      findMany.mockImplementation((async (args?: { where?: { status?: unknown } }) => (args?.where?.status ? [operation()] : [operation(), row])) as never);
+      tx.payment.findUnique.mockResolvedValue({ bookingId: "booking-1", recoveryOperations: [operation({ succeededAt: null }), row], refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 4_000, status: "succeeded", createdAt: new Date(CREATED * 1000), stripeCreatedAt: new Date(CREATED * 1000) }], dashboardRefundAnswers: [] });
+      tx.manualRefundTask.findMany.mockResolvedValue([{ createdAt: new Date((CREATED + 60) * 1000), amountCents: 5_000, raisedAmountCents: 5_000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-closed", { xeroRefundNote: "now" }) }] as never);
+      const result = await applyDashboardRefundAnswers(tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [listed] });
+      return { marked: updates.length, answered: (created[0] as { answered: boolean } | undefined)?.answered, holds: result.holdingByOperation.get("op-1"), read: tx.bookingEvent.findFirst.mock.calls.length };
+    };
+    expect(await beside(closed())).toEqual({ marked: 0, answered: false, holds: ["re_dash"], read: 1 });
+    // The bank paid that part after all: nothing closed is short without the refund.
+    expect(await beside(closed({ owedAgain: true }))).toEqual({ marked: 1, answered: true, holds: undefined, read: 1 });
+    // No card refund here is of this amount.
+    expect(await beside(closed(), { ...refund(), amount: 3_000 })).toMatchObject({ marked: 0, answered: false, read: 0 });
   });
 
   it("asks, and writes no plan, when two debts match the same refund", async () => {

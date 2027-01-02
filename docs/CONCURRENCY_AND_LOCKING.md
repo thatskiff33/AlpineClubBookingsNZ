@@ -10403,7 +10403,9 @@ way" also holds that claim to the `lastError` it read (`INV-PAY-186`), so a row 
 words a failed refund has since changed is refused. The same claim, held to the
 plan it read, names on each unmarked slice the refund the owed figure counted
 there (`countedAtClose`, `INV-PAY-190`), so the bank's part stays readable after
-an officer's later answer. The close's
+an officer's later answer. Where the officer left out what a Stripe refund was
+warned to have paid, those cents are marked on the row first, and it is read and
+claimed again (`leaveToWarnedRefunds`, ALP-1347). The close's
 hand-back task and ledger line are written in the same transaction. When the
 card note covers some of the close (#4369, `INV-PAY-151`), that same
 transaction also inserts two outbox rows — the Stripe reversal invoice and the
@@ -10826,7 +10828,8 @@ debts. The answer that names a debt makes the same read of the marks there, and
 is refused (409) for a refund another row is marked with, or for a debt that
 still owes where closed ones counted every cent of it (ALP-1203,
 `paidClosedDebts`, from what `planAnswer` has already read); "paid none of them"
-stays open to the officer.
+stays open to the officer. The app's own match asks the same under the Payment row, and
+leaves such a refund a question (ALP-1347). It reads the debts only where it has a match to make.
 
 The answer also settles every card refund held on that refund, in the same
 transaction (ALP-1203, `INV-PAY-190`). Stripe's refunds on the payment's charges
@@ -10887,8 +10890,23 @@ makes every check it makes for any row. No new advisory key, tier or order
   in one order whatever Stripe's: the app's own, then those made by hand, then those an
   officer named a debt for. Each reads the rows raised before it and what the closed
   row is short of (`card-refund-short-since-close.ts`), so a debt is raised once
-  (`card-refund-failed-after-bank-close.realdb.test.ts`).
-- **The Undo** puts every slice the answer cut back whole. It is refused once the rest
+  (`card-refund-failed-after-bank-close.realdb.test.ts`). Two alike in that are decided
+  by refund id. ALP-1347 adds one more step under the same Payment row
+  (`decideWithClosedRowsShort`): the payment is read before and after each hand-made refund's
+  decision, and once all are decided, what closed rows are still short of goes on each refund's
+  own row. What an open row owes again comes off once between refunds that fail together,
+  and what an answered refund has over is read by `readDebtsTakenTogether`, as for any
+  answer. Where a refund's decision has just raised its row, it is a compare-and-set on status,
+  attempts and plan; a lost one rolls the whole delivery back.
+- **What a bank payment leaves to a warned refund** (ALP-1347, `leaveToWarnedRefunds`): on
+  "The club keeps the rest" the close, under the `lock(1)` and Payment row it already holds,
+  first marks the row as paid by the refunds it warned of, by the answer's own compare-and-set,
+  and posts the journal. It then reads the row again, refuses (409) if its words have changed
+  (`INV-PAY-186`) or a refund an officer is still asked about now reads as paying what the bank pays, and claims it on
+  that plan. Either write losing commits nothing. An answer, its Undo and a send each wait on, or lose to, the same locks.
+- **The Undo** puts every slice the answer cut back whole. A row an officer has since closed by
+  bank, counting the same refund, keeps its mark (`keepsItsMark`, ALP-1347): in the same
+  transaction the refund is recorded for that row instead. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
   row written since that list was read refuses the Undo (409): a whole try may have

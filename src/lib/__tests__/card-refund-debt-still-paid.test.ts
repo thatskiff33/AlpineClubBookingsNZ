@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
-import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { centsClosedUnexplained, equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 
@@ -178,6 +178,26 @@ describe("the refund that would pay an open row's slice once the one marked on i
   it("MUTATION: had counted on another open row, which owes it instead, and not one that already owed", () => {
     const [owing, counted] = [equal("op-owing", 2), equal("op-counted", 1)];
     expect(taking(payment([owing, counted, marked], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5), owedInstead: [{ operationId: "op-counted", cents: OWED }] });
+  });
+});
+
+describe("what nothing explains of a row a bank payment closed (ALP-1347)", () => {
+  // $80.00 owed: the close counted re_h on $30.00 of it, and the bank paid $20.00, all the payment then held. The other $30.00 was left.
+  const row80 = row({ amountCents: 8_000, allocationPlan: [slice(undefined, { amountCents: 3_000, countedAtClose: "re_h" }), slice(undefined, { amountCents: 5_000 })] });
+  const closes = { carriedTo: new Map(), bankCloses: new Map([["op-edit", { closedAt: at(30), paidCents: 2_000 }]]), keptAtClose: new Map() };
+  const raisedRow = (refundId: string, amountCents: number) => raisedFor(refundId, { amountCents, allocationPlan: [slice(undefined, { amountCents, madeByOperationId: "op-edit" })] });
+  const unexplained = (rows: PaymentRecoveryOperation[], refunds: Payment["refunds"]) => centsClosedUnexplained(payment([row80, ...rows], refunds), row80, closes);
+
+  it("MUTATION: takes off all that the row raised for a failed refund owes of it, where no slice here is that refund's", () => {
+    const gone = [refund("re_h", 5, { amountCents: 3_000, status: "failed" })];
+    expect(unexplained([], gone)).toBe(6_000);
+    expect(unexplained([raisedRow("re_h", 5_000)], gone)).toBe(1_000);
+  });
+
+  it("MUTATION: and only what it owes beyond the slices here that are, which are off already", () => {
+    const marked = { ...row80, allocationPlan: [slice("re_h", { amountCents: 3_000 }), slice(undefined, { amountCents: 5_000 })] } as unknown as PaymentRecoveryOperation;
+    const of = (owes: number) => centsClosedUnexplained(payment([marked, raisedRow("re_h", owes)], [refund("re_h", 5, { amountCents: 8_000, status: "failed" })]), marked, closes);
+    expect([of(3_000), of(5_000), of(6_000)]).toEqual([3_000, 1_000, 0]);
   });
 });
 
