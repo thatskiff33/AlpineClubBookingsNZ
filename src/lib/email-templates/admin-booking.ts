@@ -23,6 +23,7 @@ import {
 import {
   adminSplitSettlementCancelledLeadParagraph,
   adminSplitSettlementUnpaidLeadParagraph,
+  type SplitSettlementLinkOutcome,
 } from "@/lib/email-message-notes";
 import { emailPalette } from "@/lib/email-theme";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
@@ -559,12 +560,9 @@ export function adminBookingRequestHoldCancelledTemplate(data: {
  * saved card. #1993 Part B caps the previously-every-run cadence to hold
  * extension windows 1, 2, 3, then every 7th; the terminal auto-cancel past
  * check-in ends the series with a separate one-off notice
- * (adminSplitSettlementCancelledTemplate). Two variants:
- * - parent settled (member paid their own place by internet banking): a
- *   payment link has been emailed to the member;
- * - parent unpaid (e.g. an abandoned card payment): NO link was sent — the
- *   guest portion must not settle ahead of the member's own place, so a human
- *   needs to chase the whole booking.
+ * (adminSplitSettlementCancelledTemplate). `linkOutcome` says what became of the
+ * member's payment link on this run, or that none was tried because the member's
+ * own booking is not settled: the guest portion must not settle ahead of it.
  */
 
 export function adminSplitSettlementUnpaidTemplate(data: {
@@ -575,13 +573,13 @@ export function adminSplitSettlementUnpaidTemplate(data: {
   totalCents: number;
   holdUntil: Date;
   reviewUrl: string;
-  parentUnpaid: boolean;
+  linkOutcome: SplitSettlementLinkOutcome;
 },
   format: ClubFormat,
 ): string {
   return layout(`
     ${heading("Split Booking Guest Portion Unpaid — No Card on File")}
-    ${paragraph(adminSplitSettlementUnpaidLeadParagraph(data.parentUnpaid))}
+    ${paragraph(adminSplitSettlementUnpaidLeadParagraph(data.linkOutcome))}
     ${infoTable([
       { label: "Member", value: escapeHtml(data.memberName) },
       { label: "Check-in", value: emailCalendarDay(data.checkIn) },

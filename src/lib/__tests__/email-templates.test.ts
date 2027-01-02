@@ -161,7 +161,7 @@ describe("email-templates", () => {
       totalCents: 12000,
       holdUntil: new Date("2026-07-11T12:00:00.000Z"),
       reviewUrl: "https://example.com/admin/bookings",
-      parentUnpaid: false,
+      linkOutcome: "sent" as const,
     };
 
     it("recurring variant reports the hold extension and the capped repeating cadence", () => {
@@ -178,14 +178,14 @@ describe("email-templates", () => {
     it("recurring variant distinguishes parent-unpaid wording", () => {
       const settled = adminSplitSettlementUnpaidTemplate({
         ...base,
-        parentUnpaid: false,
+        linkOutcome: "sent" as const,
       }, CLUB_FORMAT_TEST);
       const parentUnpaid = adminSplitSettlementUnpaidTemplate({
         ...base,
-        parentUnpaid: true,
+        linkOutcome: "parent-unpaid",
       }, CLUB_FORMAT_TEST);
       expect(settled).toContain("internet banking");
-      expect(parentUnpaid).toContain("has not been paid either");
+      expect(parentUnpaid).toContain("is not settled either");
     });
   });
 

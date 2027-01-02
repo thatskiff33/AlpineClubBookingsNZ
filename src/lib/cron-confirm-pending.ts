@@ -33,9 +33,11 @@ import {
 } from "@/lib/payment-link-split-guest";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import {
+  isBornExpired,
   paymentLinkExpiryForCheckIn,
   type ClubTimeZone,
 } from "@/lib/payment-link-expiry";
+import type { SplitSettlementLinkOutcome } from "@/lib/email-message-notes";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
 import { recordPaidConfirmationOwedUnlessUnkeyable } from "@/lib/paid-booking-confirmation-owed";
@@ -1371,7 +1373,10 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
         // active-link sentinel. Since #5433 PR 4 the email is owed from the
         // mint's commit, so a stop before it is sent is recovered by a later
         // sweep (`split-guest-payment-link-notice.ts`).
+        // What the admin alert below says became of the link (#5489).
+        let linkOutcome: SplitSettlementLinkOutcome;
         if (resolution.emailWithheld) {
+          linkOutcome = "withheld";
           // #2258: nothing minted, nothing sent. Record the withhold ONCE per
           // booking (this cron re-drives every run, and a per-run row would
           // flood the booking's withheld list), then fall through to the admin
@@ -1401,11 +1406,15 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
           // by the link; an undelivered email has its link revoked as before,
           // and a later sweep re-mints one whose first attempt never finished.
           // A link that could not key a marker is sent unkeyed, as before.
-          await deliverSplitGuestPaymentLink(
+          linkOutcome = await deliverSplitGuestPaymentLink(
             resolution.owedLink,
             { booking: resolution.booking, link: resolution.mintedLink, format },
             "confirmPendingBookings"
           );
+        } else {
+          // Nothing minted: an earlier link is active, unless the check-in day
+          // ended during this run, when no link works any more.
+          linkOutcome = isBornExpired(paymentLinkExpiryForCheckIn(resolution.booking.checkIn, clubZone), new Date()) ? "not-delivered" : "earlier-link-active";
         }
 
         // Admin alert: #1993 Part B caps the previously-every-run cadence to
@@ -1425,7 +1434,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
               guestCount: resolution.booking.guests.length,
               totalCents: resolution.booking.finalPriceCents,
               holdUntil: resolution.extendedHoldUntil,
-              parentUnpaid: false,
+              linkOutcome,
             }, format);
           } catch (alertErr) {
             logger.error(
@@ -1467,7 +1476,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
               guestCount: resolution.booking.guests.length,
               totalCents: resolution.booking.finalPriceCents,
               holdUntil: resolution.extendedHoldUntil,
-              parentUnpaid: true,
+              linkOutcome: "parent-unpaid",
             }, format);
           } catch (alertErr) {
             logger.error(

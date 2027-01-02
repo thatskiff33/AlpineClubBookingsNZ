@@ -54,10 +54,10 @@ afterEach(() => {
 });
 
 describe("sendAdminSplitSettlementUnpaidAlert (#1967/#1994)", () => {
-  it.each([false, true])(
-    "routes the alert through the adminPaymentFailure preference for parentUnpaid=%s",
-    async (parentUnpaid) => {
-      await sendAdminSplitSettlementUnpaidAlert({ ...baseData, parentUnpaid }, CLUB_FORMAT_TEST);
+  it.each(["sent", "parent-unpaid"] as const)(
+    "routes the alert through the adminPaymentFailure preference for linkOutcome=%s",
+    async (linkOutcome) => {
+      await sendAdminSplitSettlementUnpaidAlert({ ...baseData, linkOutcome }, CLUB_FORMAT_TEST);
 
       // #1422 precedent: gated by the existing payment-failure notification
       // category, not a bespoke new preference column.
@@ -70,20 +70,20 @@ describe("sendAdminSplitSettlementUnpaidAlert (#1967/#1994)", () => {
     },
   );
 
-  it("selects the wording variant from parentUnpaid without changing the audit template name", async () => {
-    await sendAdminSplitSettlementUnpaidAlert({ ...baseData, parentUnpaid: false }, CLUB_FORMAT_TEST);
-    await sendAdminSplitSettlementUnpaidAlert({ ...baseData, parentUnpaid: true }, CLUB_FORMAT_TEST);
+  it("selects the wording variant from linkOutcome without changing the audit template name", async () => {
+    await sendAdminSplitSettlementUnpaidAlert({ ...baseData, linkOutcome: "sent" }, CLUB_FORMAT_TEST);
+    await sendAdminSplitSettlementUnpaidAlert({ ...baseData, linkOutcome: "parent-unpaid" }, CLUB_FORMAT_TEST);
 
-    // A single registry entry backs both wording variants: the boolean only
+    // A single registry entry backs every wording variant: the outcome only
     // switches the rendered paragraph, so both sends share one templateName.
     expect(h.unpaidTemplate).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ parentUnpaid: false }),
+      expect.objectContaining({ linkOutcome: "sent" }),
       CLUB_FORMAT_TEST,
     );
     expect(h.unpaidTemplate).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ parentUnpaid: true }),
+      expect.objectContaining({ linkOutcome: "parent-unpaid" }),
       CLUB_FORMAT_TEST,
     );
     for (const call of h.sendToAdmins.mock.calls) {

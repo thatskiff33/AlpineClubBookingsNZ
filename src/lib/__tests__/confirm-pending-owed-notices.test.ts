@@ -137,6 +137,7 @@ import { deliverHoldEndedNotices } from "@/lib/hold-ended-cancellation-notices";
 import { deliverSavedCardUnusableNotices } from "@/lib/saved-card-unusable-notices";
 import { revokePaymentLinkById } from "@/lib/payment-link";
 import {
+  deliverSplitGuestPaymentLink,
   recordSplitGuestPaymentLinkOwed,
   SPLIT_GUEST_PAYMENT_LINK_NOTICE_DELIVERERS,
   splitGuestPaymentLinkEmailLogId,
@@ -390,6 +391,33 @@ describe("CP-6: a split guest portion's payment link", () => {
     const marker = await owe();
     expect(marker).toMatchObject({ kind: "split-guest-payment-link", subjectId: LINK, payload: { bookingId: "child_1" } });
     expect(await recordSplitGuestPaymentLinkOwed(tx(), { bookingId: "child 1", paymentLinkId: LINK })).toBeNull();
+  });
+
+  // #5489: what the officers' reminder is told. A booking's "No emails" switch is proved in the job's own suite.
+  const deliver = (marker: Parameters<typeof deliverSplitGuestPaymentLink>[0]) =>
+    deliverSplitGuestPaymentLink(
+      marker,
+      { booking: { ...childBooking(), payment: null } as never, link: { token: "tok_1", paymentLinkId: LINK, expiresAt: linkRow().expiresAt }, format: CLUB_FORMAT_TEST },
+      "test",
+    );
+
+  it.each([
+    ["sent", "sent"],
+    ["throw-before-row", "not-delivered"],
+    ["withheld", "not-delivered"],
+  ] as const)("answers the job when the send is %s: %s, with a marker or without one", async (next, outcome) => {
+    linkCore.next = next;
+    const marker = await owe();
+    expect(await deliver(marker)).toBe(outcome);
+    expect(await deliver(null)).toBe(outcome);
+  });
+
+  it("answers not-delivered, and sends nothing, when another run already holds the marker", async () => {
+    const marker = await owe();
+    await sweep(SPLIT_GUEST_PAYMENT_LINK_NOTICE_DELIVERERS, new Date(NOW.getTime() + HOUR));
+    linkCore.sends = [];
+    expect(await deliver(marker)).toBe("not-delivered");
+    expect(linkCore.sends).toEqual([]);
   });
 
   it("clears without a re-issue when the original link's email was sent or is in flight", async () => {

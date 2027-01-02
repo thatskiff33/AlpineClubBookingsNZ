@@ -478,6 +478,11 @@ same window never re-alerts. If the parent is NOT settled (e.g. an abandoned-car
 `PAYMENT_PENDING` parent), no link is minted or emailed — the guest portion must
 not settle ahead of the member's own place — and the same capped admin alert
 fires with parent-unpaid wording instead.
+The alert says what the run did about the link (#5489,
+`SplitSettlementLinkOutcome` in `src/lib/email-message-notes.ts`): emailed;
+withheld by the booking's "No emails" switch; not sent, or not confirmed as sent;
+not sent because an earlier link is still active; or not tried because the parent
+is not settled. `deliverSplitGuestPaymentLink` answers the first three.
 
 Payment-link recovery and supersession (#1967). Raw tokens are never stored, so
 a minted-but-undelivered link would otherwise stall settlement forever behind

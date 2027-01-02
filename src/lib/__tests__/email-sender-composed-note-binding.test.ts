@@ -175,7 +175,17 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     }
   });
 
-  it("admin-split-settlement-unpaid: {{settlementActionNote}} is supplied and renders its lead sentence", async () => {
+  // #5489: what each outcome tells officers, and what it must not claim.
+  it.each([
+    ["sent", ["A secure payment link has been emailed to the member so they can pay for their guests."], []],
+    // An earlier link may still work, so it does not say the member has none.
+    ["withheld", ["No payment link was emailed to the member this time, because the booking's No emails switch was on."], ["may have no link"]],
+    // A send that threw may have gone, so it does not say the member has none.
+    ["not-delivered", ["could not be sent, or could not be confirmed as sent, so the member may have no link that works."], ["No emails"]],
+    // The earlier link may never have reached the member, so officers are asked to check.
+    ["earlier-link-active", ["No new payment link was emailed to the member this time, because one made earlier is still active.", "Check that the member has it."], []],
+    ["parent-unpaid", ["The member's own linked booking is not settled either (it may be unpaid or already cancelled).", "No payment link was emailed this time"], ["own place is confirmed"]],
+  ] as const)("admin-split-settlement-unpaid: the built-in email and {{settlementActionNote}} say what is true when the link is %s", async (linkOutcome, says, neverSays) => {
     await sendAdminSplitSettlementUnpaidAlert({
       memberName: "Alice Example",
       checkIn: new Date("2026-07-10"),
@@ -183,21 +193,21 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       guestCount: 3,
       totalCents: 45000,
       holdUntil: new Date("2026-07-09T18:00:00.000Z"),
-      parentUnpaid: false,
+      linkOutcome,
     }, CLUB_FORMAT_TEST);
 
-    const data = capturedAdminTemplateData();
-    expect(typeof data.settlementActionNote).toBe("string");
-    expect(String(data.settlementActionNote).trim()).not.toBe("");
-
-    const rendered = renderDefaultBody("admin-split-settlement-unpaid", data);
-    expect(rendered).toContain(
-      "A split booking reached its hold deadline for the non-member guest portion",
-    );
-    // The truthful outcome arm for this fixture: a link WAS emailed.
-    expect(rendered).toContain(
-      "A secure payment link has been emailed to the member",
-    );
+    const rendered = renderDefaultBody("admin-split-settlement-unpaid", capturedAdminTemplateData());
+    const { html } = mocks.sendToAdmins.mock.calls[0][0] as { html: string };
+    for (const body of [rendered, html]) {
+      expect(body).toContain("A split booking reached its hold deadline for the non-member guest portion, but there is no saved card to charge.");
+      expect(body).toContain("The hold has been extended.");
+      for (const sentence of says) expect(body).toContain(sentence);
+      for (const claim of neverSays) expect(body).not.toContain(claim);
+      // Only the sent outcome says a link was emailed.
+      expect(body.includes("has been emailed to the member")).toBe(linkOutcome === "sent");
+      // The member may have paid by a one-off card (#3269).
+      expect(body).not.toContain("paid their own place by internet banking");
+    }
   });
 
   it("admin-split-settlement-cancelled: {{settlementActionNote}} is supplied and renders its lead sentence", async () => {

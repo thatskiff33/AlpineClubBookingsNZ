@@ -653,7 +653,7 @@ describe("#1967/#1994 split-settlement email templates", () => {
 
     // Ships via sendToAdmins, so it must classify as an admin alert. Unlike the
     // money-critical admin-school-manual-invoice it is NOT delivery-locked: it
-    // is an operational nudge (the member already has their payment link), so
+    // is an operational nudge about an unpaid guest portion, so
     // admins keep full delivery-mode control. That editable classification is
     // exactly what makes isAdminSystemTemplate true, so shouldSendAdminSystemEmail
     // resolves its policy from the registry instead of always-sending blindly.

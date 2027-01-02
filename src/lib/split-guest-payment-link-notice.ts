@@ -92,6 +92,7 @@ import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { isToldKeyedEmailState } from "@/lib/email/keyed-email-state";
 import { SPLIT_GUEST_PAYMENT_LINK_TEMPLATE } from "@/lib/email/owed-notice-templates";
 import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
+import type { SplitSettlementLinkOutcome } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
 import { revokePaymentLinkById } from "@/lib/payment-link";
 import {
@@ -207,8 +208,14 @@ export interface SplitGuestPaymentLinkSubject {
   format: ClubFormat;
 }
 
-/** What one send of a link's email came to. */
-type LinkSendResult = "delivered" | "revoked" | "revoke-failed" | "kept-live";
+/** What became of a link's email, as the officers' reminder says it (#5489). */
+export type SplitGuestPaymentLinkDelivery = Extract<SplitSettlementLinkOutcome, "sent" | "withheld" | "not-delivered">;
+
+/** What one send of a link's email came to, and whether its notice is done: the email went, or the link was revoked. */
+interface LinkSendResult {
+  email: SplitGuestPaymentLinkDelivery;
+  settled: boolean;
+}
 
 /**
  * The email with the raw token, keyed by the link when it is owed, then main's
@@ -220,7 +227,7 @@ type LinkSendResult = "delivered" | "revoked" | "revoke-failed" | "kept-live";
  */
 async function sendLinkEmail({ booking, link, format }: SplitGuestPaymentLinkSubject, idempotencyKey: string | undefined, job: string): Promise<LinkSendResult> {
   const owner = bookingOwner(booking);
-  let delivered = false;
+  let email: SplitGuestPaymentLinkDelivery = "not-delivered";
   let threw = false;
   try {
     const emailOutcome = await sendSplitGuestPaymentLinkEmail({
@@ -240,21 +247,19 @@ async function sendLinkEmail({ booking, link, format }: SplitGuestPaymentLinkSub
       lodgeId: booking.lodgeId ?? null,
       idempotencyKey,
     }, format);
-    delivered = emailOutcome.status === "sent";
+    if (emailOutcome.status === "sent") return { email: "sent", settled: true };
     // #2258: the switch can be flipped between the pre-mint gate and this
     // send. The token is revoked below either way, but a DELIBERATE withhold
     // must not be reported as a retryable delivery failure. The else-branch
     // names NO cause: it said "(suppressed recipient)", false for an
     // environment withhold (#3035).
-    const withheld = isWithheldByNoEmails(emailOutcome);
-    if (!delivered) {
-      logger.warn(
-        { bookingId: booking.id, emailStatus: emailOutcome.status, job },
-        withheld
-          ? "Split-booking guest payment link email withheld by the booking's email gate; revoking the link"
-          : "Split-booking guest payment link email not delivered; revoking the link so the next settlement run re-mints. emailStatus says why",
-      );
-    }
+    if (isWithheldByNoEmails(emailOutcome)) email = "withheld";
+    logger.warn(
+      { bookingId: booking.id, emailStatus: emailOutcome.status, job },
+      email === "withheld"
+        ? "Split-booking guest payment link email withheld by the booking's email gate; revoking the link"
+        : "Split-booking guest payment link email not delivered; revoking the link so the next settlement run re-mints. emailStatus says why",
+    );
   } catch (emailErr) {
     threw = true;
     logger.error(
@@ -262,24 +267,22 @@ async function sendLinkEmail({ booking, link, format }: SplitGuestPaymentLinkSub
       "Failed to send split-booking guest payment link email; revoking the link so the next settlement run re-mints",
     );
   }
-  if (delivered) return "delivered";
   // Round 2, item 1: thrown before its keyed row, the link stays live and owed;
   // the sweep's re-issue revokes it, and the job's extension mints no other.
   // Round 3, item 3: a row that cannot be read is "do not know": also kept live
   // and owed, and the sweep reads the row again before it re-issues anything,
   // so an email that did go (its row SENT, or QUEUED) is never revoked by it.
-  if (threw && idempotencyKey !== undefined && (await linkEmailRowAfterThrow(link.paymentLinkId, booking.id, job)) !== "recorded") return "kept-live";
-  let revoked = true;
+  if (threw && idempotencyKey !== undefined && (await linkEmailRowAfterThrow(link.paymentLinkId, booking.id, job)) !== "recorded") return { email, settled: false };
   try {
     await revokePaymentLinkById(link.paymentLinkId);
+    return { email, settled: true };
   } catch (revokeErr) {
-    revoked = false;
     logger.error(
       { err: revokeErr, bookingId: booking.id, paymentLinkId: link.paymentLinkId, job },
       "Failed to revoke undelivered split guest payment link; a stale active link may block re-minting until it expires",
     );
+    return { email, settled: false };
   }
-  return revoked ? "revoked" : "revoke-failed";
 }
 
 /** After a send threw: whether the link's keyed email has a row, has none, or cannot be read ("unknown"). Never throws. */
@@ -292,24 +295,13 @@ async function linkEmailRowAfterThrow(paymentLinkId: string, bookingId: string, 
   }
 }
 
-/** The send, answered for the mechanism: cleared once the email went or the link was revoked; kept otherwise. Never throws. */
-async function deliverMintedSplitGuestPaymentLink(
-  subject: SplitGuestPaymentLinkSubject,
-  _marker: OwedNoticeMarker,
-  { idempotencyKey, job }: OwedNoticeRun & { idempotencyKey: string },
-): Promise<OwedNoticeOutcome> {
-  const sent = await sendLinkEmail(subject, idempotencyKey, job);
-  return sent === "delivered" || sent === "revoked" ? "settled" : "threw";
-}
-
-const LINK_DELIVERY: OwedNoticeImmediateDeliverer<SplitGuestPaymentLinkSubject> = {
+const LINK_DELIVERY: Omit<Extract<OwedNoticeImmediateDeliverer<SplitGuestPaymentLinkSubject>, { audience: "member" }>, "deliver"> = {
   kind: SPLIT_GUEST_PAYMENT_LINK_KIND,
   job: "confirmPendingBookings",
   audience: "member",
   sweepAfterMs: OWED_MEMBER_NOTICE_SWEEP_AFTER_MS,
   unreachedRetryAfterMs: ALERT_NOBODY_ELIGIBLE_RETRY_MS,
   idempotencyKey: (marker) => marker.subjectId,
-  deliver: deliverMintedSplitGuestPaymentLink,
 };
 
 /**
@@ -319,13 +311,28 @@ const LINK_DELIVERY: OwedNoticeImmediateDeliverer<SplitGuestPaymentLinkSubject> 
  * and this sends nothing (and the token dies with this run; the sweep
  * re-mints). With no marker (an input that could not be keyed), the email is
  * sent as before #5433, unkeyed. Never throws.
+ *
+ * Answers what became of the email, for the officers' reminder. When another
+ * run holds the marker, or it cannot be claimed, this run sent nothing and
+ * cannot know: "not-delivered", whose words allow for that.
  */
-export async function deliverSplitGuestPaymentLink(marker: OwedNoticeMarker | null, subject: SplitGuestPaymentLinkSubject, job: string): Promise<void> {
-  if (marker) {
-    await deliverOwedNotice({ ...LINK_DELIVERY, job }, marker, subject);
-    return;
-  }
-  await sendLinkEmail(subject, undefined, job);
+export async function deliverSplitGuestPaymentLink(marker: OwedNoticeMarker | null, subject: SplitGuestPaymentLinkSubject, job: string): Promise<SplitGuestPaymentLinkDelivery> {
+  if (!marker) return (await sendLinkEmail(subject, undefined, job)).email;
+  let email: SplitGuestPaymentLinkDelivery = "not-delivered";
+  await deliverOwedNotice(
+    {
+      ...LINK_DELIVERY,
+      job,
+      deliver: async (owedSubject, _marker, run) => {
+        const sent = await sendLinkEmail(owedSubject, run.idempotencyKey, run.job);
+        email = sent.email;
+        return sent.settled ? "settled" : "threw";
+      },
+    },
+    marker,
+    subject,
+  );
+  return email;
 }
 
 // ---------------------------------------------------------------------------

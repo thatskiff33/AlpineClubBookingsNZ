@@ -966,6 +966,17 @@ ask for a payment that would be refused.
 > when the officer asks. During the switch to this version, a server still
 > running the version before it sends nothing for these three, as before.
 
+> **Upgrade note (#5489, split booking reminders).** The officers' **Admin Split
+> Settlement Unpaid** reminder used to say that a payment link had been emailed
+> whenever the member's own place was settled. It now says what happened this
+> time: the link was emailed; the booking's **No emails** switch held it back; it
+> could not be sent, or could not be confirmed as sent; or an earlier link is
+> still active, so no new one went. When the member's own place is not settled
+> either, it says so, and that no link was emailed. It also no longer says the
+> member paid by internet banking, because they may have paid by card. If you
+> saved your own wording, `{{settlementActionNote}}` carries these sentences: keep
+> it, and remove any line of your own that says a link was emailed.
+
 ## Settings reference
 
 Shared email variables (top card):

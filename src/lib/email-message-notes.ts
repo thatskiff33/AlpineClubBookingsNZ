@@ -385,18 +385,37 @@ export function secondInstrumentConflictOutcomeParagraph(
 }
 
 /**
- * #2268 — the outcome-dependent lead paragraph of the recurring split-settlement
- * alert, shared by the hand-built HTML below and the `{{settlementActionNote}}`
- * token the admin-editable body renders. The flat body used to assert that a
- * payment link had been emailed and park the "no link sent, chase the whole
- * booking" case in an `[only when …]` annotation.
+ * What one confirm-pending run did about a split guest portion's payment link,
+ * which is what the recurring split-settlement alert tells officers (#5489).
+ * "parent-unpaid": no link was tried, because the member's own booking is not
+ * settled. "not-delivered" also covers a send whose result is unknown.
  */
-export function adminSplitSettlementUnpaidLeadParagraph(
-  parentUnpaid: boolean,
-): string {
-  return parentUnpaid
-    ? "A split booking reached its hold deadline for the non-member guest portion, but there is no saved card to charge and the member's own linked booking has not been paid either. No payment link has been sent — the guest portion should not be paid ahead of the member's own place. The hold has been extended; follow up with the member about paying for the whole booking."
-    : "A split booking reached its hold deadline for the non-member guest portion, but there is no saved card to charge — the member paid their own place by internet banking. A secure payment link has been emailed to the member so they can pay for their guests, and the hold has been extended.";
+export type SplitSettlementLinkOutcome = "sent" | "withheld" | "not-delivered" | "earlier-link-active" | "parent-unpaid";
+
+/**
+ * The alert's words about the member's own place and the link, per outcome.
+ * Each must be true however its outcome came about: a withheld run may follow
+ * an earlier link that still works; a send that threw may have gone; an earlier
+ * link may never have reached the member; and a settled parent may have been
+ * paid by a one-off card, not only by internet banking.
+ */
+const SPLIT_SETTLEMENT_OWN_PLACE_SETTLED = "The member's own place is confirmed or is being paid by internet banking.";
+const SPLIT_SETTLEMENT_LINK_NOTE: Readonly<Record<SplitSettlementLinkOutcome, string>> = {
+  sent: `${SPLIT_SETTLEMENT_OWN_PLACE_SETTLED} A secure payment link has been emailed to the member so they can pay for their guests.`,
+  withheld: `${SPLIT_SETTLEMENT_OWN_PLACE_SETTLED} No payment link was emailed to the member this time, because the booking's No emails switch was on. Contact the member about paying for their guests.`,
+  "not-delivered": `${SPLIT_SETTLEMENT_OWN_PLACE_SETTLED} The email with a secure payment link could not be sent, or could not be confirmed as sent, so the member may have no link that works. Contact the member about paying for their guests.`,
+  "earlier-link-active": `${SPLIT_SETTLEMENT_OWN_PLACE_SETTLED} No new payment link was emailed to the member this time, because one made earlier is still active. Check that the member has it.`,
+  "parent-unpaid":
+    "The member's own linked booking is not settled either (it may be unpaid or already cancelled). No payment link was emailed this time, because the guest portion should not be paid ahead of the member's own place. Follow up with the member about the whole booking.",
+};
+
+/**
+ * #2268 — the outcome-dependent lead paragraph of the recurring split-settlement
+ * alert, shared by the built-in HTML, the `{{settlementActionNote}}` token an
+ * officer's edited body renders, and the registry's preview.
+ */
+export function adminSplitSettlementUnpaidLeadParagraph(linkOutcome: SplitSettlementLinkOutcome): string {
+  return `A split booking reached its hold deadline for the non-member guest portion, but there is no saved card to charge. ${SPLIT_SETTLEMENT_LINK_NOTE[linkOutcome]} The hold has been extended.`;
 }
 
 /**

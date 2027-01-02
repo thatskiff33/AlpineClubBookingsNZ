@@ -1012,7 +1012,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "admin-split-settlement-unpaid": {
     triggerSummary:
-      "Split booking's non-member guest portion reached its hold deadline with no card on file (member paid their own place by internet banking, or their own place is also unpaid)",
+      "Split booking's non-member guest portion reached its hold deadline with no card on file. Says what became of the member's payment link, or that the member's own place is not settled either",
     frequency:
       "On a capped cadence while the guest portion stays unpaid: the first three hold extensions, then every seventh. A terminal cancellation past the check-in day ends the series and sends the separate 'admin-split-settlement-cancelled' notice instead",
   },
@@ -1419,7 +1419,7 @@ export function sampleValue(token: string): string {
   if (token === "supersededCaptureNote") return supersededCaptureRefusedParagraph({ bookingCancelled: false });
   if (token === "supersededCaptureAction") return supersededCaptureRefusedAction({ bookingCancelled: false });
   if (token === "settlementActionNote") {
-    return adminSplitSettlementUnpaidLeadParagraph(false);
+    return adminSplitSettlementUnpaidLeadParagraph("sent");
   }
   if (token === "ownBookingNote") {
     return splitGuestPortionOwnBookingLine(true);

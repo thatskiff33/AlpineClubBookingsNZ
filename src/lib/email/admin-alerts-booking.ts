@@ -19,6 +19,7 @@ import {
 import {
   adminSplitSettlementCancelledLeadParagraph,
   adminSplitSettlementUnpaidLeadParagraph,
+  type SplitSettlementLinkOutcome,
   composeOptionalEmailLine,
 } from "../email-message-notes";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
@@ -476,10 +477,9 @@ export async function sendAdminBookingRequestHoldCancelledEmail(data: {
 // hold deadline with no saved card to charge. Fired while the child remains
 // unsettled, on the #1993 Part B capped cadence (hold extension windows 1, 2, 3,
 // then every 7th; the extension claim is the dedupe across the 15-minute cron
-// cadence). `parentUnpaid` selects the wording: false = the member paid their
-// own place by Internet Banking and a payment link has been emailed to them;
-// true = the member's own parent booking is unpaid too, so NO link was sent and
-// a human must chase the whole booking. Routed to the existing payment-failure
+// cadence). `linkOutcome` selects the wording: what became of the member's
+// payment link on this run, or that none was tried because the member's own
+// booking is not settled (#5489). Routed to the existing payment-failure
 // audience so a rare event needs no new NotificationPreference column (#1422
 // precedent). The terminal auto-cancel past check-in is a SEPARATE template —
 // see sendAdminSplitSettlementCancelledAlert.
@@ -490,7 +490,7 @@ export async function sendAdminSplitSettlementUnpaidAlert(data: {
   guestCount: number;
   totalCents: number;
   holdUntil: Date;
-  parentUnpaid: boolean;
+  linkOutcome: SplitSettlementLinkOutcome;
 },
   format: ClubFormat,
 ) {
@@ -507,7 +507,7 @@ export async function sendAdminSplitSettlementUnpaidAlert(data: {
       totalCents: data.totalCents,
       holdUntil: data.holdUntil,
       reviewUrl,
-      parentUnpaid: data.parentUnpaid,
+      linkOutcome: data.linkOutcome,
     }, format)),
     templateName: "admin-split-settlement-unpaid",
     templateData: {
@@ -518,13 +518,10 @@ export async function sendAdminSplitSettlementUnpaidAlert(data: {
       total: formatMoneyCents(data.totalCents, format),
       holdUntil: emailClubDateTime(data.holdUntil),
       // #2268: the outcome-dependent lead paragraph, built from the same
-      // helper as the hand-built HTML. The flat body used to assert that a
-      // payment link had been emailed even when none was sent.
-      settlementActionNote: adminSplitSettlementUnpaidLeadParagraph(
-        data.parentUnpaid,
-      ),
+      // helper as the hand-built HTML.
+      settlementActionNote: adminSplitSettlementUnpaidLeadParagraph(data.linkOutcome),
       reviewUrl,
-      parentUnpaid: data.parentUnpaid,
+      parentUnpaid: data.linkOutcome === "parent-unpaid",
     },
     preferenceKey: "adminPaymentFailure",
   });

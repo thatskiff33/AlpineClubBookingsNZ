@@ -1359,7 +1359,7 @@ describe("Cron: Confirm Pending Bookings", () => {
       })
     );
     expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ parentUnpaid: false, totalCents: 12000 }),
+      expect.objectContaining({ linkOutcome: "sent", totalCents: 12000 }),
       CLUB_FORMAT_TEST,
     );
   });
@@ -2777,7 +2777,7 @@ describe("Cron: Confirm Pending Bookings", () => {
         totalCents: 12000,
         guestCount: 2,
         holdUntil: expect.any(Date),
-        parentUnpaid: false,
+        linkOutcome: "sent",
       }),
       CLUB_FORMAT_TEST,
     );
@@ -2814,11 +2814,27 @@ describe("Cron: Confirm Pending Bookings", () => {
     );
     expect(mockSendSplitGuestPaymentLinkEmail).not.toHaveBeenCalled();
     expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ parentUnpaid: false }),
+      expect.objectContaining({ linkOutcome: "earlier-link-active" }),
       CLUB_FORMAT_TEST,
     );
     expect(mockChargePaymentMethod).not.toHaveBeenCalled();
     expect(result.failedBookingIds).toEqual([]);
+  });
+
+  it("does not tell officers an earlier link is active when the check-in day ended during the run, so nothing was minted (#5489)", async () => {
+    mockPendingBookings([
+      makePendingBooking("child_1", { hasPaymentMethod: false, parentBookingId: "parent_1", parentBooking: IB_SETTLED_PARENT, finalPriceCents: 12000, guestCount: 2 }),
+    ]);
+    mockCheckCapacityForGuestRanges.mockResolvedValue({ available: true, minAvailable: 5, nightDetails: [] });
+    // The real mint answers null for both: an active link, or a link that would be born expired.
+    mockMintSplitGuestPaymentLinkIfAbsent.mockImplementation(async () => {
+      vi.setSystemTime(new Date("2026-07-16T00:00:00.000Z"));
+      return null;
+    });
+
+    await confirmPendingBookings();
+
+    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(expect.objectContaining({ linkOutcome: "not-delivered" }), CLUB_FORMAT_TEST);
   });
 
   it("never mints or emails a link for a split child whose parent abandoned a card payment; alerts admins with parent-unpaid wording (#1967 FIX-1)", async () => {
@@ -2865,7 +2881,7 @@ describe("Cron: Confirm Pending Bookings", () => {
       })
     );
     expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ parentUnpaid: true, totalCents: 12000 }),
+      expect.objectContaining({ linkOutcome: "parent-unpaid", totalCents: 12000 }),
       CLUB_FORMAT_TEST,
     );
     expect(result.failedBookingIds).toEqual(["child_1"]);
@@ -2930,7 +2946,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockRevokePaymentLinkById).toHaveBeenCalledWith("pl_split_1");
     // The admin alert is independent of the member email outcome.
     expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ parentUnpaid: false }),
+      expect.objectContaining({ linkOutcome: "not-delivered" }),
       CLUB_FORMAT_TEST,
     );
     expect(result.failedBookingIds).toEqual([]);
@@ -2981,7 +2997,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     );
     // The hold is still extended and the operator is still told the guest
     // portion is unpaid — silencing the member must not silence the club.
-    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalled();
+    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(expect.objectContaining({ linkOutcome: "withheld" }), CLUB_FORMAT_TEST);
   });
 
   it("writes no second withheld row when this episode already recorded one", async () => {
@@ -3047,7 +3063,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     // The unreachable token is still cleaned up...
     expect(mockRevokePaymentLinkById).toHaveBeenCalledWith("pl_split_1");
     // ...and the operator is still told.
-    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalled();
+    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(expect.objectContaining({ linkOutcome: "withheld" }), CLUB_FORMAT_TEST);
   });
 
   // A fail-CLOSED withhold is a transient fault, not a standing decision, so it
@@ -3076,6 +3092,8 @@ describe("Cron: Confirm Pending Bookings", () => {
     await confirmPendingBookings();
 
     expect(mockRevokePaymentLinkById).toHaveBeenCalledWith("pl_split_1");
+    // Not "the switch was on": nobody knows that it was (#5489).
+    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(expect.objectContaining({ linkOutcome: "not-delivered" }), CLUB_FORMAT_TEST);
   });
 
   it("revokes the just-minted link when the member email is suppressed (#1967 FIX-3a)", async () => {
@@ -3102,7 +3120,7 @@ describe("Cron: Confirm Pending Bookings", () => {
     await confirmPendingBookings();
 
     expect(mockRevokePaymentLinkById).toHaveBeenCalledWith("pl_split_1");
-    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalled();
+    expect(mockSendAdminSplitSettlementUnpaidAlert).toHaveBeenCalledWith(expect.objectContaining({ linkOutcome: "not-delivered" }), CLUB_FORMAT_TEST);
   });
 
   it("is idempotent across consecutive cron runs: one member email, one link, an admin alert per run (#1967 cross-run)", async () => {
