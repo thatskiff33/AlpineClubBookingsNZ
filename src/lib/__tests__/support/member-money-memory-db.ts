@@ -43,12 +43,16 @@ const COLUMNS: Record<string, readonly string[]> = {
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
     "answeredByMemberId", "undoneAt", "createdAt"],
   // #4519 (M7): the subscription charge a door reads its recipient and components from.
-  membershipSubscriptionCharge: ["id", "recipientMemberId"],
-  membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
+  // #4521 (M9 part 4a): and what the trial of old bills, the cover rule and the subscription census read of a bill, its season rows and its age-group changes.
+  membershipSubscriptionCharge: ["id", "recipientMemberId", "seasonYear", "status", "appOnly", "billingBasis", "chargedAmountCents", "xeroInvoiceId", "xeroInvoiceNumber", "invoiceReference", "createdAt"],
+  membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder", "label", "chargedAmountCents"],
+  membershipSubscriptionChargeCoverage: ["chargeId", "subscriptionId", "releasedAt", "subscriptionStatusAtClose"],
+  memberSubscription: ["id", "memberId", "seasonYear", "status", "xeroInvoiceId", "manuallyMarkedPaidAt", "manuallyMarkedPaidByMemberId"],
+  memberSubscriptionAgeUpAdjustment: ["id", "chargeId", "seasonChargeId", "kind", "status", "creditInvoiceId", "creditInvoiceAmountCents", "xeroInvoiceStatus"],
   // ALP-1394: a joining fee's row, and the member and Xero operation its invoice is traced through (`joining-fee-memory-db.ts`).
   memberJoiningFeeCharge: ["id", "memberId", "chargedCents", "source", "chargedAt", "createdByMemberId", "xeroInvoiceId", "invoiceReadAt"],
-  member: ["id"],
-  xeroSyncOperation: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "responsePayload"],
+  member: ["id", "xeroContactId", "cancelledAt"],
+  xeroSyncOperation: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "responsePayload", "createdAt"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext", "dismissalOutcome", "completedByMemberId"],
@@ -56,7 +60,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   bookingEvent: ["id", "bookingId", "type", "occurredAt", "amountCents", "reason", "snapshot"],
   bookingModification: ["id", "bookingId", "createdAt"],
   memberCredit: ["id", "memberId", "type", "amountCents", "appliedToBookingId", "sourceBookingId", "description", "restoredFromBookingId"],
-  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata"],
+  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata", "createdAt"],
   // #5724: the export manifests, what each covers, and the release that ends its cover.
   memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
   memberMoneyExportCoverage: ["id", "manifestId", "documentRole", "account", "chargeIdentity", "sliceKey", "coveredCents", "taxCode", "coverageGeneration"],
@@ -76,7 +80,10 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyEvent: { journal: { model: "memberMoneyJournal", many: false, local: "id", foreign: "eventId" } },
   memberMoneyJournal: { event: one("memberMoneyEvent", "eventId"), reversedBy: { model: "memberMoneyJournal", many: false, local: "id", foreign: "reversesJournalId" },
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId"), obligations: many("memberMoneyObligation", "journalId") },
-  membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
+  membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId"), coverage: many("membershipSubscriptionChargeCoverage", "chargeId"),
+    ageUpAdjustment: { model: "memberSubscriptionAgeUpAdjustment", many: false, local: "id", foreign: "chargeId" }, ageUpSeasonAdjustments: many("memberSubscriptionAgeUpAdjustment", "seasonChargeId") },
+  membershipSubscriptionChargeCoverage: { charge: one("membershipSubscriptionCharge", "chargeId"), subscription: one("memberSubscription", "subscriptionId") },
+  memberSubscription: { member: one("member", "memberId"), chargeCoverage: many("membershipSubscriptionChargeCoverage", "subscriptionId") },
   memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
   groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
@@ -135,6 +142,7 @@ export class MemberMoneyMemoryDb {
       $executeRaw: async (sql: TemplateStringsArray) => {
         const text = sql.join("?");
         // #5438: the owner-run repair takes `lock(1)` itself; held, `assertGlobalLockHeld` reads it.
+        if (text.includes("pg_advisory_xact_lock(hashtext(")) return 1;
         if (text.includes("pg_advisory_xact_lock(1)")) { this.globalLockHeld = true; return 1; }
         // #4521: the deferred checks are PostgreSQL's; the realdb suite proves what they refuse.
         if (text === "SET CONSTRAINTS ALL IMMEDIATE") return 0;
@@ -220,10 +228,10 @@ export class MemberMoneyMemoryDb {
     /** The column an order names, through its to-one relations, and its direction. */
     const read = (from: string, row: Row | null, o: Order): [string | number, "asc" | "desc"] => {
       const [k, spec] = Object.entries(o)[0]!;
-      // `{ sort: "asc", nulls: "first" }`, the one such order a writer here uses (ALP-1394).
-      const nullsFirst = typeof spec === "object" && spec.sort === "asc" && spec.nulls === ("first" as string);
-      if (nullsFirst && row?.[k] === null) return [-Infinity, "asc"];
-      const dir = nullsFirst ? "asc" : spec;
+      // `{ sort, nulls: "first" }`, the one such order a reader here uses, either way (ALP-1394, `NEWEST_CLAIM`).
+      const sort = typeof spec === "object" && spec.nulls === ("first" as string) ? spec.sort as "asc" | "desc" : null;
+      if (sort && row?.[k] === null) return [sort === "asc" ? -Infinity : Infinity, sort];
+      const dir = sort ?? spec;
       if (typeof dir === "object") { const relation = RELATIONS[from]![k]!; return read(relation.model, row && this.related(row, relation) as Row | null, dir); }
       const v = row?.[k];
       return [(v instanceof Date ? v.getTime() : v) as string | number, dir];
@@ -237,9 +245,10 @@ export class MemberMoneyMemoryDb {
     });
   }
 
-  private find(model: string, args: { where?: WhereInput; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string } }): Row[] {
+  private find(model: string, args: { where?: WhereInput; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string }; distinct?: string[] }): Row[] {
     let rows = this.sorted(model, this.rows(model, args.where), args.orderBy);
     if (args.cursor) rows = rows.slice(rows.findIndex((r) => r.id === args.cursor!.id));
+    if (args.distinct) rows = rows.filter((row, index) => rows.findIndex((other) => args.distinct!.every((key) => other[key] === row[key])) === index);
     rows = rows.slice(args.skip ?? 0);
     return args.take === undefined ? rows : rows.slice(0, args.take);
   }
@@ -266,7 +275,7 @@ export class MemberMoneyMemoryDb {
   }
 
   private delegate(model: string) {
-    type Args = { where?: WhereInput; select?: Row; include?: Row; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string } };
+    type Args = { where?: WhereInput; select?: Row; include?: Row; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string }; distinct?: string[] };
     const first = (args: Args) => { const row = this.find(model, args)[0]; return row ? this.project(model, row, args) : null; };
     const orThrow = (args: Args) => { const row = first(args); if (!row) throw new Error(`memory db: no ${model} matches`); return row; };
     return {

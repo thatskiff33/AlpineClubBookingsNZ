@@ -73,7 +73,8 @@ export interface OldJoiningFee {
 
 /**
  * The joining fees from before the ledger, by member: a live invoice linked, and
- * neither a fee row nor R19. `memberIds`: only theirs.
+ * neither a fee row nor R19. A member has at most one such link
+ * (`XeroObjectLink_entrance_fee_active_unique`). `memberIds`: only theirs.
  */
 export async function readOldJoiningFees(db: Db, memberIds: readonly string[] | null): Promise<OldJoiningFee[]> {
   const links = (await db.xeroObjectLink.findMany({
