@@ -11,8 +11,9 @@
  * the window the offer was made with.
  *
  * - ONE RESTART PER OFFER (review C). The deadline moves only while it is still
- *   the offer's original deadline (`waitlistOfferExpiresAt(offeredAt)`), and the
- *   claim is guarded on exactly that value. A later sweep, after a send that
+ *   the offer's original deadline, as the offer's marker recorded it when the
+ *   offer was made (the window may have changed since), and the claim is
+ *   guarded on exactly that value. A later sweep, after a send that
  *   failed again, finds the restarted deadline and sends with it as it stands.
  *   So a send that keeps failing cannot keep holding the place: the restart
  *   moves the deadline once, to at most `min(that sweep's now + window, cap)`.
@@ -112,12 +113,19 @@ const RESTART_SELECT = Prisma.validator<Prisma.BookingSelect>()({
 export async function restartWaitlistOfferWindow({
   bookingId,
   offeredAt,
+  originalExpiresAt,
   zone,
   now,
 }: {
   bookingId: string;
   /** The offer the marker records (`waitlistOfferedAt`). */
   offeredAt: Date;
+  /**
+   * The deadline the offer was made with, from its marker. Null when the marker
+   * was written by a release that did not record it: then it is worked out from
+   * the window in force now, as that release did.
+   */
+  originalExpiresAt: Date | null;
   zone: ClubTimeZone;
   /** The sweep's own clock, so the restarted deadline and its stated bound use one instant. */
   now: Date;
@@ -148,7 +156,7 @@ export async function restartWaitlistOfferWindow({
     }
 
     const current = offer.waitlistOfferExpiresAt;
-    const original = waitlistOfferExpiresAt(offeredAt);
+    const original = originalExpiresAt ?? waitlistOfferExpiresAt(offeredAt);
     const emailCanGo = !offer.noEmails && canReceiveEmail(bookingOwnerEmail(offer));
     // Restart only an offer still on its original deadline, whose email can go.
     const restartable = emailCanGo && current !== null && current.getTime() === original.getTime();

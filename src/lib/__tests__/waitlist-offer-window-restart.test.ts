@@ -61,7 +61,8 @@ function reading(row: ReturnType<typeof offer> | null) {
   tx.booking.findUnique.mockResolvedValueOnce(key).mockResolvedValueOnce(row);
 }
 
-const restart = (offeredAt: Date) => restartWaitlistOfferWindow({ bookingId: "booking1", offeredAt, zone, now });
+const restart = (offeredAt: Date, originalExpiresAt: Date | null = waitlistOfferExpiresAt(offeredAt)) =>
+  restartWaitlistOfferWindow({ bookingId: "booking1", offeredAt, originalExpiresAt, zone, now });
 
 const offeredAt = at(-3 * HOUR);
 
@@ -116,6 +117,37 @@ describe("restartWaitlistOfferWindow (D2)", () => {
     reading(offer(offeredAt, { waitlistOfferExpiresAt: restartedTo }));
     await expect(restart(offeredAt)).resolves.toEqual({ kind: "in-force", expiresAt: restartedTo, restarted: false });
     expect(tx.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe("an offer made under a 24 hour window, swept once the window is 48 hours (#5467)", () => {
+    const madeWith = new Date(offeredAt.getTime() + 24 * HOUR);
+
+    it("MUTATION: restarts from the deadline it was made with, guarded on it", async () => {
+      reading(offer(offeredAt, { waitlistOfferExpiresAt: madeWith }));
+      await expect(restart(offeredAt, madeWith)).resolves.toEqual({
+        kind: "in-force",
+        expiresAt: at(48 * HOUR),
+        restarted: true,
+        previousExpiresAt: madeWith,
+      });
+      expect(tx.booking.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ waitlistOfferedAt: offeredAt, waitlistOfferExpiresAt: madeWith }),
+        data: { waitlistOfferExpiresAt: at(48 * HOUR) },
+      });
+    });
+
+    it("does not restart a second time, even from the deadline today's window would have given it", async () => {
+      const restartedTo = waitlistOfferExpiresAt(offeredAt);
+      reading(offer(offeredAt, { waitlistOfferExpiresAt: restartedTo }));
+      await expect(restart(offeredAt, madeWith)).resolves.toEqual({ kind: "in-force", expiresAt: restartedTo, restarted: false });
+      expect(tx.booking.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it("works the original deadline out from today's window for a marker that did not record it (an older release's)", async () => {
+    await expect(restart(offeredAt, null)).resolves.toMatchObject({ restarted: true, previousExpiresAt: waitlistOfferExpiresAt(offeredAt) });
+    reading(offer(offeredAt, { waitlistOfferExpiresAt: at(21 * HOUR) }));
+    await expect(restart(offeredAt, null)).resolves.toEqual({ kind: "in-force", expiresAt: at(21 * HOUR), restarted: false });
   });
 
   it("gives no window, and writes nothing, when less than the waitlist wait would remain", async () => {
