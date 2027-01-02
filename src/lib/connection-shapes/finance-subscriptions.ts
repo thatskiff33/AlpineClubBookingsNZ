@@ -100,6 +100,8 @@ const SUBSCRIPTION_BILLING_DATA_SHAPE = {
     dueDays: true,
     totalCents: true,
     confirmationToken: true,
+    uncheckedForOtherInvoices: true,
+    couldNotCheckForOtherInvoices: { memberId: true, memberName: true },
     entries: {
       key: true,
       membershipTypeName: true,
@@ -184,6 +186,8 @@ type SubscriptionBillingData = {
     dueDays: number;
     totalCents: number;
     confirmationToken: string;
+    uncheckedForOtherInvoices: number;
+    couldNotCheckForOtherInvoices: BillingPerson[];
     entries: Array<{
       key: string;
       membershipTypeName: string | null;

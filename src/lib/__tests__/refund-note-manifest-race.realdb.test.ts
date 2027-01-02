@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { releaseExportCoverage } from "@/lib/member-money/internal/store";
 import { postBookingReceipts, postRefundObligation, recordRefundNoteManifest } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
@@ -21,6 +22,11 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  * The race is forced, not hoped for: a third session holds the coverage table
  * in EXCLUSIVE mode (reads pass, inserts wait) until both recorders have read
  * no cover and are waiting to insert theirs.
+ *
+ * #5724: and a second note recorded after the first. It covers the debt at the
+ * next coverage generation once the first note's cover is released, and is
+ * `ALREADY_COVERED` while that cover stands. No app code releases refund cover
+ * yet, so the test releases it itself (`releaseExportCoverage`).
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL the race harness uses, and owns its `race-5553-` rows.
@@ -57,28 +63,28 @@ const OWED = CHARGED - KEPT;
 let db: PrismaClient;
 
 /** A paid card booking cancelled keeping a fee, and the refund request's R05 for what is owed back. */
-async function refundRequestOwed(): Promise<string> {
-  await createHistoryBooking(db, names, BOOKING_ID, { payment: { amountCents: CHARGED, source: "STRIPE" } });
-  const where = { bookingId: BOOKING_ID, lodgeId: names.lodgeId };
+async function refundRequestOwed(bookingId = BOOKING_ID, requestId = REFUND_REQUEST_ID): Promise<string> {
+  await createHistoryBooking(db, names, bookingId, { payment: { amountCents: CHARGED, source: "STRIPE" } });
+  const where = { bookingId, lodgeId: names.lodgeId };
   const debtor = { kind: "MEMBER" as const, memberId: names.memberId };
-  const chargeIdentity = `booking:${BOOKING_ID}:test`;
-  const chargeKey = memberMoneyEventKeys.bookingCharge(BOOKING_ID);
+  const chargeIdentity = `booking:${bookingId}:test`;
+  const chargeKey = memberMoneyEventKeys.bookingCharge(bookingId);
   await db.$transaction((tx) => postMemberMoneyEvent(tx, context, {
-    kind: "CHARGE", eventKey: chargeKey, origin: "APP", source: { kind: "BOOKING", id: BOOKING_ID, version: "1" }, reason: "Synthetic R01",
+    kind: "CHARGE", eventKey: chargeKey, origin: "APP", source: { kind: "BOOKING", id: bookingId, version: "1" }, reason: "Synthetic R01",
     obligations: [{ key: chargeKey, kind: "CHARGE", debtor, faceCents: CHARGED, evidence: {} }],
     legs: [
       { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: CHARGED, booking: where, debtor, obligationKey: chargeKey, evidence: {} },
       { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: CHARGED, booking: where, chargeIdentity, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
     ] }));
-  const paymentId = `${BOOKING_ID}-payment`;
+  const paymentId = `${bookingId}-payment`;
   const capture = await db.paymentTransaction.create({ data: { paymentId, source: "STRIPE", kind: "PRIMARY", status: "SUCCEEDED",
-    amountCents: CHARGED, stripePaymentIntentId: `${BOOKING_ID}-capture` } });
+    amountCents: CHARGED, stripePaymentIntentId: `${bookingId}-capture` } });
   await db.$transaction((tx) => syncBookingLedgerSettlements({ paymentId, store: tx }));
   await db.$transaction((tx) => postBookingReceipts(tx, context, { paymentId, decision: { paymentIntentId: capture.stripePaymentIntentId!, collect: true } }));
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await postMemberMoneyEvent(tx, context, { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.cancellation(BOOKING_ID, 0), origin: "APP",
-      source: { kind: "BOOKING", id: BOOKING_ID, version: "cancel" }, reason: "Synthetic R04",
+    await postMemberMoneyEvent(tx, context, { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.cancellation(bookingId, 0), origin: "APP",
+      source: { kind: "BOOKING", id: bookingId, version: "cancel" }, reason: "Synthetic R04",
       legs: [
         { type: "revenue", account: "BOOKING_REVENUE", side: "DEBIT", grossCents: CHARGED, booking: where, chargeIdentity, evidence: {} },
         { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: KEPT, booking: where, chargeIdentity, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
@@ -87,9 +93,9 @@ async function refundRequestOwed(): Promise<string> {
   });
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await postRefundObligation(tx, context, { bookingId: BOOKING_ID, scope: "refund-request", id: REFUND_REQUEST_ID, amountCents: OWED, origin: "APP", debtorRead: "booking-row" });
+    await postRefundObligation(tx, context, { bookingId, scope: "refund-request", id: requestId, amountCents: OWED, origin: "APP", debtorRead: "booking-row" });
   });
-  return memberMoneyEventKeys.refundObligation("refund-request", REFUND_REQUEST_ID);
+  return memberMoneyEventKeys.refundObligation("refund-request", requestId);
 }
 
 /**
@@ -164,5 +170,50 @@ async function untilWaitingOnCoverage(observer: Client, count: number): Promise<
     const winner = manifests.find((m) => m.outcome === "COVERED");
     expect(loser).toMatchObject({ reason: "ALREADY_COVERED", coverage: [] });
     expect(winner!.coverage).toEqual([{ account: "REFUND_PAYABLE", chargeIdentity: debt, coveredCents: OWED }]);
+  });
+
+  describe("a replacement note recorded after an earlier one (#5724)", () => {
+    /** A debt of its own, and a recorder for the notes that answer it. */
+    async function debtWithNotes(name: string) {
+      const bookingId = `${PREFIX}${name}`;
+      const requestId = `${PREFIX}${name}-request`;
+      const debt = await refundRequestOwed(bookingId, requestId);
+      const line = hutFeeRefundLine("Refund - Booking", OWED, { code: "200", itemCode: null, codeExplicitlyConfigured: false }, BASELINE_XERO_TAX_RENDERING);
+      const record = (note: string) => recordRefundNoteManifest({
+        paymentId: `${bookingId}-payment`, bookingId, creditNoteId: `${bookingId}-cn-${note}`,
+        source: { kind: "BUILT", lines: [line], legacyKey: `${bookingId}-note-${note}`, door: { refundRequestId: requestId }, taxRendering: BASELINE_XERO_TAX_RENDERING },
+      });
+      const manifest = (note: string) => db.memberMoneyExportManifest.findUniqueOrThrow({
+        where: { documentRole_legacyKey: { documentRole: "REFUND_NOTE", legacyKey: `${bookingId}-note-${note}` } },
+        select: { id: true, outcome: true, reason: true, coverage: { select: { chargeIdentity: true, coveredCents: true, coverageGeneration: true } } },
+      });
+      const liveCover = async () => (await db.memberMoneyExportCoverage.findMany({
+        where: { documentRole: "REFUND_NOTE", chargeIdentity: debt, manifest: { release: { is: null } } }, select: { manifestId: true },
+      })).map((row) => row.manifestId);
+      return { debt, record, manifest, liveCover };
+    }
+
+    it("covers the debt at the next generation once the first note's cover is released, leaving one live cover", async () => {
+      const { debt, record, manifest, liveCover } = await debtWithNotes("released");
+      await record("a");
+      const first = await manifest("a");
+      expect(first).toMatchObject({ outcome: "COVERED", coverage: [{ coverageGeneration: 0 }] });
+      await db.$transaction((tx) => releaseExportCoverage(tx, first.id, "VOIDED"));
+
+      await record("b");
+
+      const second = await manifest("b");
+      expect(second).toMatchObject({ outcome: "COVERED", reason: null, coverage: [{ chargeIdentity: debt, coveredCents: OWED, coverageGeneration: 1 }] });
+      expect(await liveCover()).toEqual([second.id]);
+    });
+
+    it("is ALREADY_COVERED, with no cover of its own, while the first note's cover stands", async () => {
+      const { record, manifest, liveCover } = await debtWithNotes("standing");
+      await record("a");
+      await record("b");
+
+      expect(await manifest("b")).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED", coverage: [] });
+      expect(await liveCover()).toEqual([(await manifest("a")).id]);
+    });
   });
 });

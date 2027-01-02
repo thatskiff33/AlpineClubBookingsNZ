@@ -14469,6 +14469,17 @@ open. Under the locks every local fact is read again and judged against those
 readings; an invoice linked since is not among them, so it reads as not known and
 nothing changes.
 
+**What the check did not count is saved with the release (ALP-1462, `INV-MONEY-064`).**
+No new lock, key or order. The contact's other invoices are judged with no transaction
+open, then written to `MemberSubscription.uncountedXeroInvoices` by the write that
+leaves the season free to bill: the not-invoiced write, or the release's own
+transaction after the charge rows and the season row. That last write matches only a
+not-invoiced row with no invoice and no mark by hand, so a mark that lands first
+stands, and it adds no row. The billing confirm reads the column inside the season key, and its warning is
+in the confirmation token, so a list saved before that read refuses a preview made
+without it. One saved after it is not seen: the member is billed, as the warning would
+have let the officer do.
+
 **The release and the link are one transaction.** The check that releases a void asks
 Xero for everything first: the member's other invoices, then the public link of the one
 it found. `linkSeasonInvoice` then takes the covering charges, as the release alone does,
