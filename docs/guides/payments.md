@@ -412,9 +412,8 @@ works. Where no change's refund task came first, a cancellation's refund task
 on such a booking is one to check before paying: the money is recorded only
 when it is marked paid back, so dismissing it records nothing. If the
 cancellation is for account credit, the app records the original payment and
-gives the credit straight away, unless another payment came first (the second
-limit below).
-Two limits remain:
+gives the credit straight away, unless one of the last two limits below applies.
+Three limits remain:
 
 - A refund task raised before this release, and a cancellation's task to
   check, has no record of the money it is for until it is closed, so the
@@ -431,6 +430,11 @@ Two limits remain:
   ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
   Check such a booking against Xero before changing its price or cancelling
   it: a card refund or account credit goes out at once.
+
+- If part of the money was already refunded and the app holds no record of the
+  original payment, cancelling gives no credit and raises no refund task.
+  Before cancelling a booking shown as part refunded with no payment listed,
+  work out what the member is owed, and give it by hand.
 
 **A task raised before this release may already have been paid.** Until now
 this guide said to pay such a task and leave it open. Check the task's note,
