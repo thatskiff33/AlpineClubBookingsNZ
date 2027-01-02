@@ -52,7 +52,7 @@ describe("which slices of the raised row owe one card refund's debt again", () =
 
 it("two equal debts raised together stay two through a cut across both and its Undo", () => {
   const paid = [paidByX(4_000)];
-  const debt = (id: string) => ({ id, status: "SUCCEEDED", attempts: 0, lastError: null, allocationPlan: paid });
+  const debt = (id: string) => ({ id, idempotencyKey: `row-key-${id}`, status: "SUCCEEDED", attempts: 0, lastError: null, allocationPlan: paid });
   const answers = [{ stripeRefundId: X, answered: true, source: "officer" as const, paymentRecoveryOperationId: "one", sliceIndex: 0 }];
   const raised = failedAfterAnswer([debt("one"), debt("two")], answers, { stripeRefundId: X, paymentTransactionId: "charge-1", amountCents: 8_000 });
   if (raised?.owes !== "own-row") throw new Error("It owes both again on a row of its own.");
