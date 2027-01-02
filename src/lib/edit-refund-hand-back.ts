@@ -388,8 +388,9 @@ export type RefundAppealCapDb = Pick<PrismaClient, "manualRefundTask" | "memberC
 
 /**
  * #3827 (`INV-PAY-118`): the sum of EVERY open hand-back on one payment - any
- * kind, the cancellation's own included. Only a refund appeal's cap reads
- * this; an edit or a cancel reads `openNonCancellationHandBackCents`, which
+ * kind, the cancellation's own included. A refund appeal's cap reads this, and
+ * so does the room an old whole-group refund's split leaves each joiner
+ * (`INV-PAY-197`); an edit or a cancel reads `openNonCancellationHandBackCents`, which
  * leaves the cancellation's task out by design.
  */
 export async function openHandBackCentsForRefundAppeal(

@@ -168,7 +168,8 @@ export function groupSettlementShareKey(groupBookingSettlementId: string, childB
 /**
  * The refund an organiser's cancellation plan hands back on one child of a
  * group settlement (#3854; the plan is #1236's `refundPlan`). A child is
- * cancelled once and the plan is frozen once, so the settlement and the child
+ * cancelled once and its share is posted once, from the frozen plan or the split
+ * that replaced it (`INV-PAY-197`), so the settlement and the child
  * are the whole identity. A per-child card refund out of the combined payment
  * (#3653) is not this line: it has a `PaymentRefund` row of its own and posts
  * under `refundKey`.

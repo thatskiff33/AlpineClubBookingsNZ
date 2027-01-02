@@ -324,7 +324,8 @@ vi.mock("@/lib/prisma", () => {
             lodgeId: "lodge-1",
             organiserSettled: true,
             parentBookingId: "org-booking",
-            payment: { id: "pay-joiner-a" },
+            finalPriceCents: 4_500,
+            payment: { id: "pay-joiner-a", changeFeeCents: 0 },
           });
         }
         return Promise.resolve({
@@ -334,7 +335,8 @@ vi.mock("@/lib/prisma", () => {
           status: "CANCELLED",
           organiserSettled: where.id === "child-1",
           parentBookingId: "org-booking",
-          payment: { id: "pay-1" },
+          finalPriceCents: 9_000,
+          payment: { id: "pay-1", changeFeeCents: 0 },
         });
       },
     },
@@ -353,6 +355,7 @@ vi.mock("@/lib/prisma", () => {
         return Promise.resolve({ id: "task-1" });
       },
       findMany: () => Promise.resolve([]),
+      aggregate: () => Promise.resolve({ _sum: { amountCents: 0 } }),
     },
     bookingEvent: {
       create: recordEvent,
@@ -360,7 +363,8 @@ vi.mock("@/lib/prisma", () => {
     },
     bookingLedgerLine: { findFirst: () => Promise.resolve(null) },
     paymentRefund: {
-      aggregate: () => Promise.resolve({ _sum: { amountCents: 4_500 } }),
+      // The combined payment's refunds so far; an old plan's joiner has none of its own.
+      aggregate: ({ where }: { where: { paymentId?: string } }) => Promise.resolve({ _sum: { amountCents: where.paymentId ? 0 : 4_500 } }),
       create: () => {
         state.paymentRefundCreates += 1;
         return Promise.resolve({ id: "pr-should-not" });
@@ -377,7 +381,11 @@ vi.mock("@/lib/prisma", () => {
         findUnique: () => Promise.resolve(state.operation),
         findMany: () => Promise.resolve(state.operations),
       },
-      payment: { findUnique: ({ where }: { where: { id: string } }) => Promise.resolve(paymentRow(where.id)) },
+      // #5631: an old whole-group row's split is read for the list with the close's own planner.
+      payment: tx.payment,
+      paymentRefund: tx.paymentRefund,
+      manualRefundTask: tx.manualRefundTask,
+      bookingLedgerLine: tx.bookingLedgerLine,
       // #4492's list reads each listed payment's charges for the charge-backed refusal; group rows use none.
       paymentTransaction: { findMany: () => Promise.resolve([]) },
       groupBookingSettlement: {
@@ -385,9 +393,10 @@ vi.mock("@/lib/prisma", () => {
         findFirst: () => Promise.resolve(state.settlement),
         findMany: () => Promise.resolve(state.settlements),
       },
-      bookingEvent: { create: recordEvent },
+      bookingEvent: tx.bookingEvent,
       // #5267: an old whole-group row's joiners, whose invoices its Xero promise reads.
       booking: {
+        findUnique: tx.booking.findUnique,
         findMany: () => Promise.resolve([{ id: "joiner-a", payment: { id: "pay-joiner-a", xeroInvoiceId: null } }]),
       },
     },
@@ -402,6 +411,7 @@ import { classifyLegacyGroupIntentRefunds, classifyOrganiserChildIntentRefunds, 
 import { closeGroupCardRefundPaidAnotherWay } from "@/lib/card-refund-group-paid-another-way";
 import { tryOrganiserChildCardRefundAgain } from "@/lib/card-refund-group-try-again";
 import { listDeadCardRefunds, PAID_ANOTHER_WAY_MARKER } from "@/lib/card-refund-paid-another-way";
+import { GROUP_CANCEL_IN_PROGRESS_MESSAGE } from "@/lib/group-settlement-mirror-hand-back";
 import { LEGACY_GROUP_REFUND_PAID_BY_BANK_NOTE } from "@/lib/group-settlement-refund-plan";
 import { processOrganiserChildRefundOperation } from "@/lib/organiser-child-refund-executor";
 import type { PaymentRecoveryOperation } from "@prisma/client";
@@ -727,13 +737,50 @@ describe("paid another way for an old whole-group refund", () => {
     expect(new Set(sharedNotes.recountAfterCardReturn.mock.calls.slice(-2).map(([paymentId]) => paymentId)).size).toBe(2);
   });
 
-  it("#4851 review: refuses a bank close whose raised mirrors fall short of the plan, writing nothing", async () => {
-    // joiner-b's booking is gone, so only joiner-a's 4500 of the 7500 plan could be mirrored and alerted.
+  it("#5631: a saved split a booking has left is divided among the rest, the stored plan and the audit keeping both", async () => {
+    state.settlement = settlement({ refundPlan: { "joiner-a": 1_000, "joiner-b": 2_500, "joiner-gone": 1_000 } });
+    state.missingBookings = ["joiner-gone"];
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).resolves.toMatchObject({ outcome: "bank", amountCents: 4_500, xeroQueued: "refund-note" });
+    // joiner-a is worth $45.00 and joiner-b $90.00 now: one third and two thirds of the $45.00.
+    expect(state.tasks.map((task) => [task.occurrenceKey, task.amountCents])).toEqual([
+      ["card-refund-paid-another-way:op-1:child:joiner-a", 1_500],
+      ["card-refund-paid-another-way:op-1:child:joiner-b", 3_000],
+    ]);
+    expect(state.xeroQueues.map((queued) => queued.close.amountCents)).toEqual([1_500, 3_000]);
+    const savedPlan = { "joiner-a": 1_000, "joiner-b": 2_500, "joiner-gone": 1_000 };
+    expect(state.settlementUpdates).toEqual([expect.objectContaining({
+      data: { status: "PARTIALLY_REFUNDED", refundPlan: { "joiner-a": 1_500, "joiner-b": 3_000, dividedFrom: savedPlan } },
+    })]);
+    const audit = state.audits.find((row) => row.action === "booking-payment.card-refund.paid-another-way") as { summary?: string; metadata?: Record<string, unknown> };
+    expect(audit.summary).toContain("divided between the joiners in proportion to their current booking value");
+    expect(audit.metadata?.division).toEqual({
+      savedPlan,
+      joiners: [{ bookingId: "joiner-a", valueCents: 4_500, shareCents: 1_500 }, { bookingId: "joiner-b", valueCents: 9_000, shareCents: 3_000 }],
+      leftOut: [{ bookingId: "joiner-gone", savedCents: 1_000, reason: "gone" }],
+    });
+  });
+
+  it("#5631: a saved split that still fits is recorded as saved, with no division written", async () => {
+    await closeGroupCardRefundPaidAnotherWay(closeInput);
+    expect(state.settlementUpdates).toEqual([expect.objectContaining({ data: { status: "PARTIALLY_REFUNDED" } })]);
+    expect(state.audits[0]?.metadata).not.toHaveProperty("division");
+  });
+
+  it("#5631: refuses while the group's cancellation is unfinished, writing nothing", async () => {
+    state.cancelInProgress = true;
+    await expect(closeGroupCardRefundPaidAnotherWay(closeInput)).rejects.toMatchObject({ status: 409, message: GROUP_CANCEL_IN_PROGRESS_MESSAGE });
+    expect([state.settlementUpdates, state.claims, state.tasks, state.audits]).toEqual([[], [], [], []]);
+  });
+
+  it("#4851 review, #5631: refuses a refund the remaining joiners cannot hold, writing nothing", async () => {
+    // joiner-b's booking is gone, and joiner-a's $45.00 payment cannot take the whole $75.00.
     state.settlement = settlement({ refundPlan: { "joiner-a": 4_500, "joiner-b": 3_000 } });
     state.missingBookings = ["joiner-b"];
     await expect(
       closeGroupCardRefundPaidAnotherWay({ ...closeInput, amountCents: 7_500, expectedOwedCents: 7_500 }),
     ).rejects.toMatchObject({ status: 409, message: GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH });
+    expect(state.settlementUpdates).toHaveLength(0);
+    expect(state.paymentUpdateMany).toHaveLength(0);
     expect(state.claims).toHaveLength(0);
     expect(state.alerts).toHaveLength(0);
     expect(state.xeroQueues).toHaveLength(0);
@@ -985,5 +1032,13 @@ describe("the list", () => {
     expect(byId.get("op-done")).toMatchObject({ settleKind: "legacy-group", owedCents: 0 });
     state.settlements = [settlement({ refundPlan: { "joiner-a": 2_000, "joiner-b": 2_500 } })];
     expect((await listDeadCardRefunds()).find((row) => row.operationId === "op-legacy")?.xeroRefundNote).toBe("some-joiners");
+  });
+
+  it("#5631: the dialog's Xero promise is read from the divided split the close will record, not the saved one", async () => {
+    state.operations = [dead({ id: "op-legacy", idempotencyKey: LEGACY_ROW, bookingId: "org-booking" })];
+    state.settlements = [settlement({ refundPlan: { "joiner-a": 2_000, "joiner-gone": 2_500 } })];
+    state.missingBookings = ["joiner-gone"];
+    // The whole $45.00 goes to the one joiner left, who has an invoice. MUTATION: over the saved split this reads "some-joiners".
+    expect((await listDeadCardRefunds())[0]).toMatchObject({ owedCents: 4_500, xeroRefundNote: "all-joiners" });
   });
 });

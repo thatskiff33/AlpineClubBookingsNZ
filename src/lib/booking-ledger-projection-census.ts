@@ -63,7 +63,6 @@ import {
   explainResidual,
   ibSettlementEvidence,
   isCoverageName,
-  isGroupSettlementOffLedger,
   liveOwedComponents,
   nonAllocatingIssuedCents,
   refundedComponents,
@@ -81,6 +80,7 @@ import {
   GROUP_SETTLEMENT_KEY_EXAMPLES,
   groupSettlementBankRefundCents,
   groupSettlementSourceDrift,
+  isGroupSettlementOffLedger,
   plannedGroupChildLines,
 } from "@/lib/booking-ledger-projection-census-group";
 import { reviewAdjustmentEvidence, type ReviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
