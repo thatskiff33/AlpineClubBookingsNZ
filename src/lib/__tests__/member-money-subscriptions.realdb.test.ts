@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -18,6 +17,7 @@ import { requireCalendarDate } from "@/lib/club-time";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { randomTestTag } from "./support/random-test-tag";
 
 /**
  * #4519 (Ledger M7): the subscription doors against the fully migrated race
@@ -38,8 +38,7 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
-const PREFIX = `race-m7-x${randomUUID().slice(0, 8)}-`;
+const PREFIX = `race-m7-${randomTestTag()}-`;
 const context = memberMoneyTestContext();
 const PAID_AT = new Date("2026-06-21T02:00:00Z");
 let db: PrismaClient;

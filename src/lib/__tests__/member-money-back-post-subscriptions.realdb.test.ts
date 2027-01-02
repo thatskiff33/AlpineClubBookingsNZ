@@ -30,6 +30,7 @@ import type { OldInvoiceFile } from "@/lib/old-membership-invoice-read";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { randomTestTag } from "./support/random-test-tag";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -47,8 +48,7 @@ vi.mock("@/lib/environment-role", async (importOriginal) => {
 });
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-// The `x`: eight random digits after a hyphen read as a phone number, and the redactor then blanks the whole message.
-const PREFIX = `race-1421-x${randomUUID().slice(0, 8)}-`;
+const PREFIX = `race-1421-${randomTestTag()}-`;
 type Tx = Prisma.TransactionClient;
 
 let db: PrismaClient;
@@ -129,7 +129,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
   async function cancellationCredit(one: Bill, recipient: Member, cents: number, on: string) {
     const note = fake.createCreditNote(randomUUID(), recipient.contact, cents);
     const allocation = fake.allocate(randomUUID(), note.creditNoteID, one.invoiceId!, cents);
-    const participantId = `${PREFIX}p-${randomUUID().slice(0, 8)}`;
+    const participantId = `${PREFIX}p-${randomTestTag()}`;
     await db.xeroObjectLink.create({ data: { localModel: "MemberSubscription", localId: one.subscriptionIds[0]!, xeroObjectType: "ALLOCATION", xeroObjectId: allocation.allocationID,
       role: "MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION", metadata: { participantId, invoiceId: one.invoiceId, amountCents: cents, creditNoteId: note.creditNoteID }, createdAt: day(on) } });
     return { participantId, cents, at: day(on) };
@@ -413,7 +413,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
         fake.allocate(randomUUID(), credit.creditNoteID, season.invoiceId!, 3_000);
         const adjustment = (one: Partial<Prisma.MemberSubscriptionAgeUpAdjustmentUncheckedCreateInput> & { id: string; memberSubscriptionId: string; memberId: string; kind: "CREDIT" | "TOP_UP" }) => db.memberSubscriptionAgeUpAdjustment.create({ data: {
           seasonYear: 2026, ageUpDate: day("2026-06-01"), fromAgeTier: "YOUTH", toAgeTier: "ADULT", coveredMonths: 6, fromAnnualCents: 11_500, toAnnualCents: 8_500, amountCents: 3_000, description: "Age-group change", seasonChargeId: season.id, ...one } });
-        const creditId = `${PREFIX}a-${randomUUID().slice(0, 8)}`;
+        const creditId = `${PREFIX}a-${randomTestTag()}`;
         await adjustment({ id: creditId, memberSubscriptionId: season.subscriptionIds[0]!, memberId: sam.id, kind: "CREDIT", status: "CREDITED_ON_INVOICE", creditInvoiceId: season.invoiceId, creditInvoiceAmountCents: 3_000, xeroCreditNoteId: credit.creditNoteID });
         await db.xeroObjectLink.create({ data: { localModel: "MemberSubscriptionAgeUpAdjustment", localId: creditId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: credit.creditNoteID, role: "AGE_UP_CREDIT_NOTE", createdAt: day("2026-06-03") } });
         // Another member's top-up, joined to this season bill by the change.
@@ -421,7 +421,7 @@ class Back extends Error { constructor(readonly value: unknown) { super("back");
         const kimRow = await db.memberSubscription.create({ data: { memberId: kim.id, seasonYear: 2026, status: "UNPAID" } });
         const topUp = await bill(kim, [2_000], "2026-06-04", { covered: [] });
         pay(topUp, 2_000, "2026-06-09");
-        await adjustment({ id: `${PREFIX}a-${randomUUID().slice(0, 8)}`, memberSubscriptionId: kimRow.id, memberId: kim.id, kind: "TOP_UP", status: "PENDING", chargeId: topUp.id });
+        await adjustment({ id: `${PREFIX}a-${randomTestTag()}`, memberSubscriptionId: kimRow.id, memberId: kim.id, kind: "TOP_UP", status: "PENDING", chargeId: topUp.id });
         return { members: [sam, kim], bills: [season, topUp], creditId };
       }, async ({ bills: [season, topUp], creditId }) => {
         await r18(season!);

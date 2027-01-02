@@ -329,6 +329,11 @@ These realdb suites need the race harness's disposable PostgreSQL
 (`RUN_CONCURRENCY_RACE_TESTS=1` and `CONCURRENCY_RACE_DATABASE_URL`) and run in
 one of the `realdb-all` CI job's shards.
 
+A realdb suite that needs random ids builds them with `randomTestTag()`
+([`random-test-tag.ts`](../src/lib/__tests__/support/random-test-tag.ts)), not
+with the start of a UUID. About one such start in 43 is all digits, which the
+redactor reads as a phone number, so the suite fails at random.
+
 The fast-check properties use fixed seeds (4460 and 4461) and the shared frozen
 clock. They compare independently imported state with outbound journal totals
 after every prefix, require no new postings on round trips, and check external

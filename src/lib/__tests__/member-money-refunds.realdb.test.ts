@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -32,6 +31,7 @@ import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-dou
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { randomTestTag } from "./support/random-test-tag";
 
 /**
  * #4516 (Ledger M4c): card refunds on PostgreSQL, through the doors' own entry and the one cash writer, against the
@@ -53,7 +53,7 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-m4c-";
-const MERGE_MEMBERS = `${PREFIX}x-${randomUUID().slice(0, 8)}-`;
+const MERGE_MEMBERS = `${PREFIX}${randomTestTag()}-`;
 const names = historyNames(PREFIX);
 const context = memberMoneyTestContext();
 let db: PrismaClient;

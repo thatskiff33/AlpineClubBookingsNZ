@@ -24,6 +24,7 @@ import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
+import { randomTestTag } from "./support/random-test-tag";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -35,7 +36,7 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
-const PREFIX = `race-1394-${randomUUID().slice(0, 8)}-`;
+const PREFIX = `race-1394-${randomTestTag()}-`;
 const TYPE = `${PREFIX}type`;
 const schedule = { seasonYear: 2026, asOf: new Date("2026-07-01T00:00:00.000Z") };
 const WEEK_AGO = new Date("2026-06-20T00:00:00.000Z");

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { postBookingReceipts, postMemberMergeTransfer } from "@/lib/member-money/doors";
@@ -11,6 +10,7 @@ import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sy
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { randomTestTag } from "./support/random-test-tag";
 
 /**
  * The static imports below load `@/lib/prisma`, whose client takes DATABASE_URL when it is built, before
@@ -44,7 +44,7 @@ vi.mock("@/lib/member-money/internal/booking-journal-read", async (importOrigina
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-m4b-";
 /** Merges need members of their own: a merge's key is its pair, and a merge moves every booking the member owns. */
-const MERGE_MEMBERS = `${PREFIX}x-${randomUUID().slice(0, 8)}-`;
+const MERGE_MEMBERS = `${PREFIX}${randomTestTag()}-`;
 const names = historyNames(PREFIX);
 const context = memberMoneyTestContext();
 let db: PrismaClient;
