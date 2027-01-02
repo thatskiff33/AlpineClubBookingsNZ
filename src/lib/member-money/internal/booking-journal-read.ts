@@ -86,6 +86,29 @@ export async function readBookingLiveChargeCents(db: Pick<Prisma.TransactionClie
 }
 
 /**
+ * The most the booking's charge stood at, from `since` on (#4521, Ledger M9's history alone): what account credit spent
+ * that day could have paid for. Today's charge is no cap for an old spend, because a later cancellation or cut took it
+ * down. $200.00 charged, $120.00 of credit spent, then cancelled keeping $100.00: $200.00.
+ */
+export async function readPeakChargeCents(db: Pick<Prisma.TransactionClient, "memberMoneyLine">, bookingId: string, since: Date): Promise<number> {
+  const legs = await db.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]),
+    select: { side: true, amountCents: true, grossCents: true, journal: { select: { event: { select: { effectiveAt: true } } } } } });
+  // One moment's legs together: an edit's take-off and put-back are one change, and neither half of it is a charge.
+  const moved = new Map<number, number>();
+  for (const leg of legs) {
+    const at = Math.max(leg.journal.event.effectiveAt.getTime(), since.getTime());
+    moved.set(at, (moved.get(at) ?? 0) + (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents));
+  }
+  let charge = 0;
+  let peak = 0;
+  for (const at of [...moved.keys()].sort((left, right) => left - right)) {
+    charge += moved.get(at)!;
+    peak = Math.max(peak, charge);
+  }
+  return peak;
+}
+
+/**
  * A booking's tax anchor (#4632, owner decision A): the club date of
  * `readBookingTaxAnchorInstant`, on which every fresh split of its charges
  * takes the treatment in force, so a booking keeps that treatment for its whole

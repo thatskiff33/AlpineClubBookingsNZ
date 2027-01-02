@@ -24,6 +24,12 @@ export {
   postUnjournaledBookingCreditApplications,
   lockUnjournaledCreditApplicationMembers,
 } from "./internal/credit-posting";
+// #4521 (M9): an old credit row's history, for the trial run that never saves. A live door passes none of it.
+export { CREDIT_ROW_SELECT, creditRowsInUseOrder, lotFacts as readCreditLots, pairReversedGrants, type CreditHistory } from "./internal/credit-posting";
+export { deductionLotWhere as creditDeductionLotWhere } from "./internal/credit-posting";
+export { creditRowClass, type CensusRow as CreditRow, type CreditRowClass } from "./internal/credit-row-class";
+export type { CreditSkipReason, LotFact as CreditLot } from "./internal/credit-skip-rules";
+export { postedCreditCents as readJournalCreditCents } from "./internal/credit-caps";
 export {
   postMemberCreditDeduction,
   postMemberCreditMergeTransfer,

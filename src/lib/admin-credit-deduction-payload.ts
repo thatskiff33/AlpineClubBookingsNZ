@@ -18,6 +18,8 @@ export function readAdminCreditDeductionPayload(value: unknown): AdminCreditDedu
 export function adminCreditDeductionOperationWhere(correctionId: string) {
   return { localModel: "AdminCreditDeductionCorrection", localId: correctionId, queueType: XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE } as const;
 }
+/** What the row that gives a cancelled deduction's credit back says. M9's history finds the deduction by it (#4521). */
+export const creditDeductionCancelledDescription = (requestDescription: string): string => `Credit deduction cancelled: ${requestDescription}`;
 /** Immutable identifiers keep a lost reply discoverable even if an officer renumbers the note. */
 export function adminCreditDeductionReference(requestId: string, noteId: string): string {
   return `Credit deduction ${requestId} / ${noteId}`;

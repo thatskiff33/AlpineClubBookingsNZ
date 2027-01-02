@@ -9,7 +9,7 @@
  * back in a transaction of its own, and nothing is sent to Stripe, Xero or
  * anyone's email.
  *
- * Exit status 2 when a booking or a group is left out, money on a booking that
+ * Exit status 2 when a booking, a group or a member's credit is left out, money on a booking that
  * is no sale does not balance, or a sign-off matches nothing any more.
  */
 import "dotenv/config";
@@ -25,38 +25,44 @@ import { prisma } from "../src/lib/prisma";
 import { formatCents } from "../src/lib/utils";
 
 const USAGE = `Usage:
-  pnpm run member-money:back-post [--booking <id> ...] [--limit <n>] [--acknowledged <file.json>] [--json]
+  pnpm run member-money:back-post [--booking <id> ...] [--member <id> ...] [--limit <n>] [--acknowledged <file.json>] [--json]
 
   A trial run: each old booking's money is posted into the member-money journal,
   checked, and rolled back. NOTHING IS SAVED, and there is no option that saves.
   A group its organiser paid for is one item: the payment and every joiner it
-  paid for, all ready or all left out.
+  paid for, all ready or all left out. A booking account credit was spent on is
+  tried with that member's whole credit and every other booking it touched.
 
   RUN IT ON A RESTORED COPY, NEVER THE LIVE SITE. It takes the club-wide booking
   lock about once a booking, so on the live site members' payments would wait.
 
   --booking <id>  This booking only; repeat for several. A joiner the organiser
-                  paid for runs the whole group.
-  --limit <n>     The first n bookings, in id order, a whole group counting as
-                  one. Not with --booking.
+                  paid for runs the whole group, and one with account credit on
+                  it runs that member's credit and every booking it touched.
+  --member <id>   This member's account credit, with every booking it touched;
+                  repeat for several.
+  --limit <n>     The first n bookings, in id order, a whole group, or a
+                  member's credit with its bookings, counting as one. Not with
+                  --booking or --member.
   --acknowledged <file>
                   The owner's acknowledgement file, the one booking-ledger:census
                   reads. It waives only the old ledger's own differences, to the
                   cent, never a journal one.
   --json          Print the whole result as JSON after the report. Its "locks"
-                  part is how long each booking or group held the lock, and is the only
+                  part is how long each transaction held the lock, and is the only
                   part that differs between two runs.
   --help, -h      Show this help.
 
-  Exit status: 0 nothing needs a person; 2 a booking or a group is left out,
+  Exit status: 0 nothing needs a person; 2 a booking, a group or a member's
+  credit is left out,
   a booking that is no sale received and gave back different amounts, or a
   sign-off in the --acknowledged file matches nothing any more; 1 the run itself
   failed.`;
 
-type Options = { json: boolean; bookingIds: string[]; limit: number | null; acknowledged: string | null };
+type Options = { json: boolean; bookingIds: string[]; memberIds: string[]; limit: number | null; acknowledged: string | null };
 
 function parseArgs(argv: readonly string[]): Options {
-  const options: Options = { json: false, bookingIds: [], limit: null, acknowledged: null };
+  const options: Options = { json: false, bookingIds: [], memberIds: [], limit: null, acknowledged: null };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]!;
     if (arg === "--help" || arg === "-h") {
@@ -65,6 +71,7 @@ function parseArgs(argv: readonly string[]): Options {
     }
     if (arg === "--json") options.json = true;
     else if (arg === "--booking" && argv[index + 1]) options.bookingIds.push(argv[(index += 1)]!);
+    else if (arg === "--member" && argv[index + 1]) options.memberIds.push(argv[(index += 1)]!);
     else if (arg === "--acknowledged" && argv[index + 1]) options.acknowledged = argv[(index += 1)]!;
     else if (arg === "--limit" && argv[index + 1]) {
       const limit = Number(argv[(index += 1)]);
@@ -72,7 +79,7 @@ function parseArgs(argv: readonly string[]): Options {
       options.limit = limit;
     } else throw new Error(`Unknown argument: ${arg}\n\n${USAGE}`);
   }
-  if (options.bookingIds.length > 0 && options.limit !== null) throw new Error(`--booking and --limit cannot be used together\n\n${USAGE}`);
+  if (options.bookingIds.length + options.memberIds.length > 0 && options.limit !== null) throw new Error(`--booking or --member cannot be used with --limit\n\n${USAGE}`);
   return options;
 }
 
@@ -85,6 +92,7 @@ async function main(): Promise<void> {
   const trial = await runMemberMoneyTrial({
     client: prisma,
     bookingIds: options.bookingIds,
+    memberIds: options.memberIds,
     limit: options.limit,
     acknowledgements: options.acknowledged ? parseBookingLedgerAcknowledgements(readFileSync(options.acknowledged, "utf8")) : [],
     onOutcome: (outcome) => {

@@ -32,7 +32,7 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adjustmentApprovalBlock, adminCreditGrantAuditClause, namedDeductionOf, overlapMarkOf, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+import { adjustmentApprovalBlock, adminCreditGrantAuditClause, approvedGrantFunding, namedDeductionOf, overlapMarkOf, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
@@ -1156,9 +1156,10 @@ async function postApprovedAdjustment(
   const common = { memberId: request.memberId, reason, actorMemberId: input.approverId };
   if (request.amountCents > 0) {
     const grant = { ...common, rule: "R11" as const, memberCreditId: input.credit.id, cents: request.amountCents, approval };
-    if (request.xeroCashCreditId) await postMemberCreditGrant(tx, journal, { ...grant, classification: "conversion" });
-    else if (request.ownMoneyReceiptAccount) await postMemberCreditGrant(tx, journal, { ...grant, classification: "own-money", receiptAccount: request.ownMoneyReceiptAccount });
-    else if (request.grantAccount) await postMemberCreditGrant(tx, journal, { ...grant, classification: "officer" });
+    const funding = approvedGrantFunding(request);
+    // The approval has refused both already (`adjustmentApprovalBlock`).
+    if (funding.classification === "no-account-chosen" || funding.classification === "own-money-account-unknown") return;
+    await postMemberCreditGrant(tx, journal, { ...grant, ...funding });
     return;
   }
   for (const row of input.reserved) {

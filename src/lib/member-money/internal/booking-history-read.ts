@@ -96,22 +96,25 @@ export const readBookingCredit = async (tx: Db, bookingId: string): Promise<Book
  * A refund is funded by taking its receipt's collection back and collecting the rest again (`refundUncollect`). That is
  * no new collection, whatever its time: it only makes the excess smaller. $200.00 collected, cut by $100.00 with $50.00
  * refunded: $150.00 is left collected on $100.00, and $50.00 is explained, before the refund goes out and after.
+ *
+ * "After" is by the day each thing happened (`effectiveAt`). Old history is recorded in one run, where the order of
+ * writing says nothing: every charge and cut of a booking is posted before the credit and the cash that paid it (#4521).
  */
 export async function readChargeCutSinceCollectedCents(tx: Db, bookingId: string): Promise<number> {
-  const at = { journal: { select: { event: { select: { recordedAt: true, eventKey: true } } } } } as const;
+  const at = { journal: { select: { event: { select: { effectiveAt: true, eventKey: true } } } } } as const;
   const applied = await tx.memberMoneyApplication.findMany({ where: { obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: { amountCents: true, reversesApplicationId: true, ...at } });
   const forRefund = ({ journal }: (typeof applied)[number]) => journal.event.eventKey.startsWith(REFUND_UNCOLLECT_KEY_PREFIX);
   const collected = applied.filter((row) => row.reversesApplicationId === null && !forRefund(row));
   if (collected.length === 0) return 0;
-  const last = Math.max(...collected.map(({ journal }) => journal.event.recordedAt.getTime()));
+  const last = Math.max(...collected.map(({ journal }) => journal.event.effectiveAt.getTime()));
   const legs = await tx.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]), select: { journalId: true, side: true, amountCents: true, grossCents: true, ...at } });
   const centsOf = (leg: (typeof legs)[number]) => (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents);
-  const movedAfter = legs.filter(({ journal }) => journal.event.recordedAt.getTime() > last).reduce((sum, leg) => sum + centsOf(leg), 0);
-  // Recorded in the same instant, which came first is not known: only a journal that cut the charge can be the later one.
+  const movedAfter = legs.filter(({ journal }) => journal.event.effectiveAt.getTime() > last).reduce((sum, leg) => sum + centsOf(leg), 0);
+  // Of the same instant, which came first is not known: only a journal that cut the charge can be the later one.
   const sameInstant = new Map<string, number>();
-  for (const leg of legs.filter(({ journal }) => journal.event.recordedAt.getTime() === last)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
+  for (const leg of legs.filter(({ journal }) => journal.event.effectiveAt.getTime() === last)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
   const cutCents = -(movedAfter + [...sameInstant.values()].reduce((sum, cents) => sum + Math.min(0, cents), 0));
-  const takenBackCents = applied.filter((row) => row.journal.event.recordedAt.getTime() > last)
+  const takenBackCents = applied.filter((row) => row.journal.event.effectiveAt.getTime() > last)
     .reduce((sum, row) => sum + (row.reversesApplicationId === null ? -row.amountCents : row.amountCents), 0);
   return Math.max(0, cutCents - takenBackCents);
 }
