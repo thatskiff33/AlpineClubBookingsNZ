@@ -6,7 +6,7 @@ import logger from "@/lib/logger";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 
 const CANCELLED_MESSAGE: Record<DeductionCorrectionCancelOutcome, string> = {
-  whole: "Xero correction cancelled and credit restored",
+  whole: "Xero correction cancelled and credit restored.",
   part: "Unfinished part cancelled and its credit restored. The rest of the deduction stays.",
 };
 
@@ -19,13 +19,13 @@ export async function POST(
     const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
     if (!guard.ok) return guard.response;
     const { id, correctionId } = await params;
-    const outcome = await cancelAdminCreditDeductionCorrection({
+    const { outcome, warning } = await cancelAdminCreditDeductionCorrection({
       memberId: id,
       correctionId,
       adminId: guard.session.user.id,
       ipAddress: getClientIp(request),
     });
-    return NextResponse.json({ success: true, message: CANCELLED_MESSAGE[outcome] });
+    return NextResponse.json({ success: true, message: [CANCELLED_MESSAGE[outcome], warning].filter(Boolean).join(" "), warning: warning !== null });
   } catch (error) {
     if (error instanceof MemberCreditValidationError) {
       return NextResponse.json({ error: error.message }, { status: 409 });

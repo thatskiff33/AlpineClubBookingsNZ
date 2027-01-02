@@ -237,6 +237,14 @@ export class XeroFake {
     note.status = "VOIDED";
   }
 
+  /** #5551: someone edits an unused note's total in Xero. Only the total changes here, never the note's lines. */
+  editCreditNoteTotal(creditNoteID: string, totalCents: number) {
+    const note = this.get(this.creditNotes, creditNoteID);
+    this.cents(totalCents);
+    if (note.status !== "AUTHORISED" || this.remaining(note) !== note.totalCents) throw new XeroValidationError("Credit note cannot be edited");
+    note.totalCents = totalCents;
+  }
+
   /** #5204: an overpayment or prepayment received from a contact, dated `date` (YYYY-MM-DD). */
   createCashCredit(key: string, kind: CashCredit["kind"], contactID: string, totalCents: number, date: string) {
     return this.write(key, ["cash-credit", kind, contactID, totalCents, date], () => {

@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  db: { adminCreditDeductionCorrection: { findUnique: vi.fn(), updateMany: vi.fn() }, adminCreditDeductionCorrectionLine: { update: vi.fn(), findMany: vi.fn() }, xeroSyncOperation: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() }, memberCredit: { create: vi.fn() }, $transaction: vi.fn() },
-  correct: vi.fn(), untouched: vi.fn(), audit: vi.fn(), complete: vi.fn(), fail: vi.fn(), link: vi.fn(), lock: vi.fn(), reverse: vi.fn(),
+  db: { adminCreditDeductionCorrection: { findUnique: vi.fn(), updateMany: vi.fn() }, adminCreditDeductionCorrectionLine: { update: vi.fn(), findMany: vi.fn() }, xeroSyncOperation: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() }, memberCredit: { create: vi.fn(), aggregate: vi.fn() }, $transaction: vi.fn() },
+  correct: vi.fn(), untouched: vi.fn(), audit: vi.fn(), complete: vi.fn(), fail: vi.fn(), link: vi.fn(), lock: vi.fn(), reverse: vi.fn(), lots: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.db }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: mocks.lock }));
 // #4517 (M5c): each restore's journal reversal; the door itself is proved in `member-money-credit-doors.test.ts`.
 vi.mock("@/lib/member-money/doors", () => ({ postMemberCreditWriteDownReversal: mocks.reverse, resolveBookingMoneyPostingContext: async () => ({ journal: "context" }) }));
 vi.mock("@/lib/xero-credit-note-correction", () => ({ correctXeroCreditNote: mocks.correct, assertXeroCreditNoteCorrectionUntouched: mocks.untouched }));
+vi.mock("@/lib/xero-applied-credit-lots", () => ({ loadFreeCreditLots: mocks.lots }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("@/lib/xero-sync", () => ({ completeXeroSyncOperation: mocks.complete, failXeroSyncOperation: mocks.fail, upsertXeroObjectLink: mocks.link }));
@@ -29,6 +30,10 @@ beforeEach(() => {
   mocks.db.xeroSyncOperation.updateMany.mockResolvedValue({ count: 1 });
   mocks.correct.mockResolvedValue({ xeroInvoiceId: "invoice", xeroAllocationId: "allocation" });
   mocks.complete.mockResolvedValue({ id: "operation" });
+  // Each note still stands in Xero for the 3.00 the app's credit from it came to, all of it free.
+  mocks.untouched.mockImplementation(async ({ noteId }) => ({ noteId, number: "CN-7", voided: false, totalCents: 300 }));
+  mocks.db.memberCredit.aggregate.mockResolvedValue({ _sum: { amountCents: 300 } });
+  mocks.lots.mockResolvedValue(new Map([["member", { lots: ["note", "note-2"].map((xeroCreditNoteId) => ({ xeroCreditNoteId, remainingCents: 300 })) }]]));
   mocks.db.memberCredit.create.mockImplementation(async ({ data }) => ({ id: `restore-${data.amountCents}`, ...data }));
 });
 describe("admin deduction completion and cancellation", () => {
@@ -47,7 +52,7 @@ describe("admin deduction completion and cancellation", () => {
   });
   it("refuses cancel after a provider mutation may have started", async () => {
     mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), providerMutationStartedAt: claim.startedAt });
-    await expect(cancelAdminCreditDeductionCorrection({ memberId: "member", correctionId: "correction", adminId: "officer" })).rejects.toThrow(/retry/i);
+    await expect(cancelAdminCreditDeductionCorrection({ memberId: "member", correctionId: "correction", adminId: "officer" })).rejects.toThrow(/nothing was restored\. Retry it once\. If it fails again .* unfinished part can then be cancelled/);
     expect(mocks.db.memberCredit.create).not.toHaveBeenCalled();
   });
   it("does not restore when the worker wins the operation claim during the Xero read", async () => {
@@ -380,7 +385,7 @@ describe("cancelling the unfinished part of a correction (#5551)", () => {
   beforeEach(() => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue(partDone()));
 
   it("reads and restores only the unfinished note, and ends COMPLETED with the cancel recorded", async () => {
-    await expect(cancel()).resolves.toBe("part");
+    await expect(cancel()).resolves.toEqual({ outcome: "part", warning: null });
     expect(mocks.untouched.mock.calls.map(([input]) => input.noteId)).toEqual(["note-2"]);
     expect(mocks.db.adminCreditDeductionCorrection.updateMany).toHaveBeenCalledWith({
       where: { id: "correction", status: "RESERVED", providerMutationStartedAt: null },
@@ -398,7 +403,7 @@ describe("cancelling the unfinished part of a correction (#5551)", () => {
       "member.credit.deduction.xero_correction.complete", "member.credit.deduction.xero_correction.partial_cancel",
     ]);
     expect(entries[0]).toMatchObject({ memberId: "officer", targetId: "member", memberDisclosure: { text: expect.stringContaining("$5.00 deducted") } });
-    expect(entries[1]).toMatchObject({ category: "payment", details: expect.stringContaining("restored $4.00; $5.00 stays deducted"), metadata: { restoredCents: 400, deductedCents: 500 } });
+    expect(entries[1]).toMatchObject({ category: "payment", details: expect.stringContaining("restored $4.00; $5.00 stays deducted"), metadata: { restoredCents: 400, deductedCents: 500, unbackedCents: 0 } });
     expect(entries[0].details).toMatch(/the rest was cancelled/);
     expect(entries[1]).not.toHaveProperty("memberDisclosure");
   });
@@ -415,5 +420,64 @@ describe("cancelling the unfinished part of a correction (#5551)", () => {
     await expect(cancel()).rejects.toThrow(/nothing to restore. Retry it to finish/);
     expect(mocks.db.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     expect(mocks.db.adminCreditDeductionCorrection.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("credit a cancel finds with nothing behind it in Xero (#5551)", () => {
+  /** Three lines, one corrected; or one line, none corrected. */
+  const arrange = (part: boolean) => mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue(part
+    ? { ...correction(), request: { ...correction().request, amountCents: -900 }, lines: [
+      { ...correction().lines[0], id: "done", xeroCreditNoteId: "note-0", completedAt: seenAt },
+      correction().lines[0], { ...correction().lines[0], id: "line-2", memberCreditId: "debit-2", xeroCreditNoteId: "note-2" },
+    ] }
+    : correction());
+  const reads = (...readings: Array<{ voided?: boolean; totalCents?: number | null; number?: string | null }>) => readings.forEach((reading, index) =>
+    mocks.untouched.mockResolvedValueOnce({ noteId: index ? "note-2" : "note", number: "CN-7", voided: false, totalCents: 300, ...reading }));
+  const cancelEntry = () => mocks.audit.mock.calls.map(([entry]) => entry).find((entry) => entry.action.endsWith("cancel"));
+
+  it.each([
+    ["whole", "voided", { voided: true }, 300, "When Xero was checked, credit note CN-7 was voided, so $3.00 of this member's credit has nothing behind it in Xero. If the member should not keep it, request a deduction of all $3.00 still left on that note, not only what was just given back."],
+    ["part", "voided", { voided: true }, 300, "credit note CN-7 was voided, so $3.00 of"],
+    ["whole", "edited down", { totalCents: 100 }, 200, "When Xero was checked, credit note CN-7 was for only $1.00, so $2.00 of this member's credit has nothing behind it in Xero. Ask for the note to be put back to $3.00 in Xero. If the member should not keep the $2.00, then request a deduction of it."],
+    ["part", "edited down", { totalCents: 100 }, 200, "credit note CN-7 was for only $1.00, so $2.00 of"],
+    ["whole", "voided, with no number sent", { voided: true, number: null }, 300, "When Xero was checked, a credit note was voided"],
+  ])("a %s cancel of a note %s names the dollars, records them and still restores", async (outcome, _name, reading, cents, words) => {
+    arrange(outcome === "part");
+    reads(reading);
+    const result = await cancel();
+    expect(result.outcome).toBe(outcome);
+    expect(result.warning).toContain(words);
+    expect(result.warning).toMatch(/Ask the treasurer before the member spends it\. The Refunds & Credits guide has the steps\.$/);
+    expect(mocks.db.memberCredit.create).toHaveBeenCalledTimes(outcome === "part" ? 2 : 1);
+    expect(mocks.untouched).toHaveBeenCalledTimes(outcome === "part" ? 2 : 1);
+    expect(cancelEntry()).toMatchObject({ details: expect.stringContaining(`$${cents / 100}.00 of the member's credit had nothing behind it there.`), metadata: { correctionId: "correction", unbackedCents: cents } });
+  });
+
+  it.each([
+    ["the total is what the app's credit came to, however much was used", { totalCents: 300 }],
+    ["the note is for more than the app's credit", { totalCents: 500 }],
+    ["Xero sent no exact total", { totalCents: null }],
+  ])("says nothing when %s", async (_name, reading) => {
+    reads(reading);
+    expect(await cancel()).toEqual({ outcome: "whole", warning: null });
+    expect(cancelEntry()).toMatchObject({ details: "Cancelled the untouched Xero correction and restored its reserved credit.", metadata: { unbackedCents: 0 } });
+  });
+
+  it("counts only credit the member can still spend, and says nothing when none is left", async () => {
+    reads({ voided: true });
+    mocks.lots.mockResolvedValue(new Map([["member", { lots: [{ xeroCreditNoteId: "note", remainingCents: 50 }, { xeroCreditNoteId: "note", remainingCents: 70 }, { xeroCreditNoteId: "other", remainingCents: 900 }] }]]));
+    expect((await cancel()).warning).toContain("so $1.20 of");
+    reads({ voided: true });
+    mocks.lots.mockResolvedValue(new Map());
+    expect((await cancel()).warning).toBeNull();
+  });
+
+  it("names each note of several and adds them up for the audit entry", async () => {
+    arrange(true);
+    reads({ voided: true }, { totalCents: 100, number: "CN-8" });
+    const { warning } = await cancel();
+    expect(warning).toMatch(/CN-7 was voided, so \$3\.00 .* When Xero was checked, credit note CN-8 was for only \$1\.00, so \$2\.00 /);
+    expect(warning!.match(/Ask the treasurer/g)).toHaveLength(1);
+    expect(cancelEntry()).toMatchObject({ metadata: { unbackedCents: 500 } });
   });
 });

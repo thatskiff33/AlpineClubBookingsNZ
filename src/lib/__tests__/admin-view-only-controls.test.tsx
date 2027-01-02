@@ -2981,7 +2981,7 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
   // #5241: cancelling a queued Xero correction restores member credit, so it is finance:edit only.
   const withCorrection = {
     ...props,
-    pendingCorrections: [{ id: "corr-1", requestId: "req-1", amountCents: -2500, description: "Granted in error", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0, unfinishedCents: 2500 }],
+    pendingCorrections: [{ id: "corr-1", requestId: "req-1", amountCents: -2500, description: "Granted in error", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0, unfinishedCents: 2500, notelessCents: 0 }],
   } as ComponentProps<typeof MemberCreditCard>;
 
   it("disables Cancel correction for a finance:view admin", () => {
@@ -2993,7 +2993,7 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
 
   it("offers exactly what a cancel gives back once a note is corrected (#5551)", () => {
     sessionMatrix = matrix("view", { finance: "edit" });
-    render(<MemberCreditCard {...withCorrection} pendingCorrections={[{ ...withCorrection.pendingCorrections[0]!, correctedCents: 1000, unfinishedCents: 1200 }]} />);
+    render(<MemberCreditCard {...withCorrection} pendingCorrections={[{ ...withCorrection.pendingCorrections[0]!, correctedCents: 1000, unfinishedCents: 1200, notelessCents: 300 }]} />);
 
     expect(screen.getByText(/\$10\.00 corrected in Xero, \$12\.00 not corrected yet\. \$3\.00 needs no correction and stays deducted\..*give back \$12\.00/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel the unfinished part" })).toBeEnabled();

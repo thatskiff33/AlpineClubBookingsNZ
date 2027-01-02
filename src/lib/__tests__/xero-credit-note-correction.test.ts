@@ -104,7 +104,7 @@ describe("#5241 Xero credit deduction correction", () => {
   });
 
   it("cancellation reads Xero and refuses an already voided note", async () => {
-    await expect(assertXeroCreditNoteCorrectionUntouched(correction(10000, "VOID"))).resolves.toBeUndefined();
+    await expect(assertXeroCreditNoteCorrectionUntouched(correction(10000, "VOID"))).resolves.toEqual({ noteId, number: null, voided: false, totalCents: 10000 });
     fake.voidCreditNote(noteId);
     await expect(assertXeroCreditNoteCorrectionUntouched(correction(10000, "VOID"))).rejects.toThrow("CORRECTION_ALREADY_STARTED");
   });
@@ -271,12 +271,22 @@ describe("#5241 Xero credit deduction correction", () => {
     const failure = await assertXeroCreditNoteCorrectionUntouched(correction(1000)).catch((error: Error) => error);
     expect(failure).toMatchObject({ name: "XeroCreditNoteCorrectionRefusal", code: "CORRECTION_ALREADY_STARTED" });
     fake.voidInvoice(invoiceId);
-    await expect(assertXeroCreditNoteCorrectionUntouched(correction(1000))).resolves.toBeUndefined();
+    await expect(assertXeroCreditNoteCorrectionUntouched(correction(1000))).resolves.toMatchObject({ voided: false });
   });
 
   it("cancellation of an invoice-mode line is not held by a note voided some other way", async () => {
     fake.voidCreditNote(noteId);
-    await expect(assertXeroCreditNoteCorrectionUntouched(correction(1000, "INVOICE"))).resolves.toBeUndefined();
+    await expect(assertXeroCreditNoteCorrectionUntouched(correction(1000, "INVOICE"))).resolves.toEqual({ noteId, number: null, voided: true, totalCents: 10000 });
     await expect(assertXeroCreditNoteCorrectionUntouched(correction(10000, "VOID"))).rejects.toThrow("CORRECTION_ALREADY_STARTED");
+  });
+
+  it("cancellation returns what it read of the note: its number, and the total it was edited to (#5551)", async () => {
+    session = xeroTransport(fake, { numberCreditNotes: true });
+    setXeroClientForTests(session);
+    fake.editCreditNoteTotal(noteId, 4000);
+    const noteReads = vi.spyOn(session.xero.accountingApi, "getCreditNote");
+    const invoiceReads = vi.spyOn(session.xero.accountingApi, "getInvoices");
+    await expect(assertXeroCreditNoteCorrectionUntouched(correction(1000))).resolves.toEqual({ noteId, number: `CN-${noteId}`, voided: false, totalCents: 4000 });
+    expect([noteReads.mock.calls.length, invoiceReads.mock.calls.length]).toEqual([1, 1]);
   });
 });

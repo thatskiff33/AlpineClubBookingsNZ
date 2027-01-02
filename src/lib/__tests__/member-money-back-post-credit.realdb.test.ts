@@ -27,7 +27,7 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
 // The cancel asks Xero first whether its correction note was touched; here it never was.
-vi.mock("@/lib/xero-credit-note-correction", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-credit-note-correction")), assertXeroCreditNoteCorrectionUntouched: async () => undefined }));
+vi.mock("@/lib/xero-credit-note-correction", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-credit-note-correction")), assertXeroCreditNoteCorrectionUntouched: async ({ noteId }: { noteId: string }) => ({ noteId, number: null, voided: false, totalCents: null }) }));
 
 let prisma: PrismaClient;
 let t: CreditHistory;

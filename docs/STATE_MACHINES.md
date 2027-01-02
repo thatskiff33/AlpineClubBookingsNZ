@@ -4021,6 +4021,13 @@ against its restore row. One that sums requests takes the restored lines off
 (`GIVEN_BACK_LINE_WHERE`), and one that asks what a line did in Xero requires
 its `completedAt`.
 
+A whole or part cancel keeps what it read of each note it gives credit back to.
+If that note was voided, or is for less than the app's credit from it, the
+message and the cancel's audit entry (`unbackedCents`) name the spendable cents
+with nothing behind them in Xero (`admin-credit-deduction-unbacked.ts`). A note
+merely used in Xero is not named: the outside-spend mirror takes that credit
+back. The warning never stops the cancel.
+
 ### A member's own money receipt (#5527)
 
 The lot has no status column: it is waiting while its approval request named a

@@ -670,7 +670,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
 
     it("gives back an unfinished line whose note is still good, and a later run of its operation asks Xero nothing", async () => {
       const { cancelIt, done, pending, current } = await interrupted("stop");
-      await expect(cancelIt()).resolves.toBe("part");
+      await expect(cancelIt()).resolves.toEqual({ outcome: "part", warning: null });
       for (const line of [done, pending]) expect(await freeOnNote(line.xeroCreditNoteId)).toBe(xeroNote(line.xeroCreditNoteId).remainingCreditCents);
       await db.xeroSyncOperation.updateMany({ where: { localId: current.id }, data: { status: "PENDING", completedAt: null } });
       let asked = false;
@@ -693,7 +693,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       expect((await correctionOf(request.id)).lines.map((line) => line.mode)).toEqual(["VOID", "VOID"]);
       beforeXeroCall({ when: async () => (await correctionOf(request.id)).lines.some((line) => line.completedAt) }, async () => { throw Object.assign(new Error("Stopped"), { statusCode: 400 }); });
       await expect(runWorker(correctionId!)).rejects.toThrow(/Stopped/);
-      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: correctionId!, adminId: APPROVER })).resolves.toBe("part");
+      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: correctionId!, adminId: APPROVER })).resolves.toEqual({ outcome: "part", warning: null });
 
       const { lines } = await correctionOf(request.id);
       const given = lines.find((line) => !line.completedAt)!;
@@ -712,6 +712,116 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       fake.voidInvoice(fake.snapshot().invoices.find(invoice => invoice.invoiceID !== done.xeroInvoiceId)!.invoiceID);
       await cancelIt();
       for (const line of [done, pending]) expect(await freeOnNote(line.xeroCreditNoteId)).toBe(xeroNote(line.xeroCreditNoteId).remainingCreditCents);
+    });
+  });
+
+  describe("credit a cancel finds with nothing behind it in Xero (#5551)", () => {
+    const NOTHING_BEHIND = "of this member's credit has nothing behind it in Xero";
+    type Change = "void" | "edit" | "use" | "none";
+
+    /**
+     * Note B, 50.00, behind one credit, and for a part cancel note A, 50.00, ahead of it. The deduction
+     * takes all of A and `takeFromB`. Someone changes B in Xero: for a part cancel once A is corrected,
+     * for a whole one before the run. Runs fail as they would for an officer, then the correction is cancelled.
+     */
+    async function cancelAfter(kind: "part" | "whole", change: Change, takeFromB: number) {
+      const first = await seedNotedGrant(5_000);
+      let noteB = first.noteId;
+      if (kind === "part") {
+        const second = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
+          type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
+          contact: { contactID: contactId }, lineAmountTypes: LineAmountTypes.Inclusive,
+          lineItems: [{ description: "Second grant", quantity: 1, unitAmount: 50, accountCode: "400", taxType: "OUTPUT2" }],
+        }] });
+        noteB = second.body.creditNotes![0]!.creditNoteID!;
+        await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "Second grant", xeroCreditNoteId: noteB } });
+      }
+      const { request, correctionId } = await approvedDeduction((kind === "part" ? 5_000 : 0) + takeFromB);
+      const ready = async () => kind === "whole" || (await correctionOf(request.id)).lines.some((line) => line.completedAt);
+      beforeXeroCall({ when: ready }, async () => {
+        if (change === "void") fake.voidCreditNote(noteB);
+        if (change === "edit") fake.editCreditNoteTotal(noteB, 1_000);
+        if (change === "use") fake.allocate("outside", noteB, fake.createInvoice("outside-invoice", contactId, 5_000).invoiceID, 5_000);
+        if (change === "none") throw Object.assign(new Error("Stopped"), { statusCode: 400 });
+      });
+      await expect(runWorker(correctionId!)).rejects.toThrow(change === "none" ? /Stopped/ : /NOTE_CHANGED_IN_XERO/);
+      const cancelIt = () => cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: correctionId!, adminId: APPROVER });
+      if (kind === "part" && change !== "none") {
+        // The run that corrected A wrote to Xero, so the officer is told to retry once, and that then works.
+        await expect(cancelIt()).rejects.toThrow(/Retry it once\. If it fails again because a credit note changed in Xero, the unfinished part can then be cancelled/);
+        await expect(runWorker(correctionId!)).rejects.toThrow(/NOTE_CHANGED_IN_XERO/);
+      }
+      const result = await cancelIt();
+      const entry = await db.auditLog.findFirstOrThrow({ where: { entityId: request.id, action: { in: ["member.credit.deduction.xero_correction.cancel", "member.credit.deduction.xero_correction.partial_cancel"] } } });
+      expect(result.outcome).toBe(kind);
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(5_000);
+      expect(await freeOnNote(noteB)).toBe(5_000);
+      return { noteB, warning: result.warning, entry };
+    }
+
+    /** One more deduction through the queue: whether it completed, or the refusal; a refused one is cancelled. */
+    async function deductAgain(cents: number) {
+      const { correctionId } = await approvedDeduction(cents);
+      const outcome = await runWorker(correctionId!).then(() => "completed", (error: Error) => error.message);
+      if (outcome !== "completed") {
+        await expect(runWorker(correctionId!)).rejects.toThrow(outcome);
+        await cancel.cancelAdminCreditDeductionCorrection({ memberId: MEMBER, correctionId: correctionId!, adminId: APPROVER });
+      }
+      return outcome;
+    }
+
+    it.each([["part", 3_000], ["whole", 3_000]] as const)("a %s cancel of %i cents of a voided note names all 50.00 left on it; deducting only what came back never works, deducting all of it does", async (kind, taken) => {
+      const { noteB, warning, entry } = await cancelAfter(kind, "void", taken);
+      expect(warning).toContain(`was voided, so $50.00 ${NOTHING_BEHIND}`);
+      expect(warning).toContain("request a deduction of all $50.00 still left on that note");
+      expect(entry).toMatchObject({ details: expect.stringContaining("$50.00 of the member's credit had nothing behind it there."), metadata: expect.objectContaining({ unbackedCents: 5_000 }) });
+      expect(xeroNote(noteB).remainingCreditCents).toBe(0);
+
+      expect(await deductAgain(taken)).toMatch(/NOTE_CHANGED_IN_XERO/);
+      expect(await deductAgain(5_000)).toBe("completed");
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(0);
+      expect(fake.snapshot().allocations).toHaveLength(0);
+    });
+
+    it.each([["part", 5_000], ["part", 3_000], ["whole", 5_000], ["whole", 3_000]] as const)("a %s cancel of %i cents of a note edited from 50.00 to 10.00 names 40.00; no deduction takes it until the note is put back", async (kind, taken) => {
+      const { noteB, warning, entry } = await cancelAfter(kind, "edit", taken);
+      expect(warning).toContain(`was for only $10.00, so $40.00 ${NOTHING_BEHIND}`);
+      expect(warning).toContain("put back to $50.00 in Xero. If the member should not keep the $40.00, then request a deduction of it.");
+      expect(entry).toMatchObject({ metadata: expect.objectContaining({ unbackedCents: 4_000 }) });
+      const settled = { creditNoteId: noteB, status: "AUTHORISED", totalCents: 1_000, remainingCents: 1_000, allocations: [], payments: [], updatedAt: new Date("2026-06-01T00:00:00Z") };
+      await expect(mirror.mirrorCreditNoteOutsideSpend(settled)).resolves.toMatchObject({ acted: false, reason: "nothing-to-do" });
+
+      for (const cents of [4_000, 5_000]) expect(await deductAgain(cents)).toMatch(/NOTE_CHANGED_IN_XERO/);
+      fake.editCreditNoteTotal(noteB, 5_000);
+      expect(await deductAgain(4_000)).toBe("completed");
+      expect(await freeOnNote(noteB)).toBe(1_000);
+      expect(xeroNote(noteB).remainingCreditCents).toBe(1_000);
+    });
+
+    it.each([["part", 5_000], ["whole", 3_000]] as const)("a %s cancel says nothing of a note merely used in Xero, and the app takes that credit back itself", async (kind, taken) => {
+      const { noteB, warning, entry } = await cancelAfter(kind, "use", taken);
+      expect(warning).toBeNull();
+      expect(entry).toMatchObject({ metadata: expect.objectContaining({ unbackedCents: 0 }) });
+      const body = (await session.xero.accountingApi.getCreditNote(session.tenantId, noteB)).body.creditNotes![0]!;
+      const evidence = { ...mirror.creditNoteMirrorEvidenceFrom(body)!, updatedAt: new Date("2026-06-01T00:00:00Z") };
+      await expect(mirror.mirrorCreditNoteOutsideSpend(evidence)).resolves.toMatchObject({ acted: true, action: "written-down", cents: 5_000 });
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(0);
+    });
+
+    it("reaches a voided note only once the credit ahead of it is taken too", async () => {
+      const { noteB: voided } = await cancelAfter("whole", "void", 3_000);
+      // Credit without a note: a deduction takes it first, whatever its age.
+      await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 500, type: "ADMIN_ADJUSTMENT", description: "No note" } });
+      expect(await deductAgain(5_000)).toMatch(/NOTE_CHANGED_IN_XERO/);
+      expect(await freeOnNote(voided)).toBe(5_000);
+      expect(await deductAgain(5_500)).toBe("completed");
+      expect(await credit.getMemberCreditBalance(MEMBER)).toBe(0);
+    });
+
+    it.each(["part", "whole"] as const)("a %s cancel says nothing of an untouched note", async (kind) => {
+      const { noteB, warning } = await cancelAfter(kind, "none", 3_000);
+      expect(warning).toBeNull();
+      expect(xeroNote(noteB).remainingCreditCents).toBe(5_000);
     });
   });
 

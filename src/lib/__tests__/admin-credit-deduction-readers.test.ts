@@ -42,8 +42,8 @@ describe("the officers' pending corrections list (#5241)", () => {
       { id: "c2", requestId: "r2", createdAt, lines: [{ amountCents: 700, completedAt: createdAt }, { amountCents: 300, completedAt: createdAt }, { amountCents: 1100, completedAt: null }], request: { amountCents: -2500, description: "Granted twice" } },
     ]);
     await expect(getPendingCreditDeductionCorrections("m1")).resolves.toEqual([
-      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error", correctedCents: 0, unfinishedCents: 2000 },
-      { id: "c2", requestId: "r2", createdAt, amountCents: -2500, description: "Granted twice", correctedCents: 1000, unfinishedCents: 1100 },
+      { id: "c1", requestId: "r1", createdAt, amountCents: -2500, description: "Granted in error", correctedCents: 0, unfinishedCents: 2000, notelessCents: 500 },
+      { id: "c2", requestId: "r2", createdAt, amountCents: -2500, description: "Granted twice", correctedCents: 1000, unfinishedCents: 1100, notelessCents: 400 },
     ]);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { memberId: "m1", status: "RESERVED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],

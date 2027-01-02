@@ -287,7 +287,7 @@ it("shows a reserved deduction and lets an officer cancel it", () => {
   const onCancelCorrection = vi.fn();
   render(<MemberCreditCard {...props({
     showAdjustmentForm: false,
-    pendingCorrections: [{ id: "correction-1", requestId: "request-1", amountCents: -2500, description: "Mistaken grant", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0, unfinishedCents: 2500 }],
+    pendingCorrections: [{ id: "correction-1", requestId: "request-1", amountCents: -2500, description: "Mistaken grant", createdAt: "2026-07-01T00:00:00.000Z", correctedCents: 0, unfinishedCents: 2500, notelessCents: 0 }],
     cancellingCorrectionId: null,
     onCancelCorrection,
   })} />);

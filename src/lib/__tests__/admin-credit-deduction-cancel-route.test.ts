@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue({ ok: true, session: { user: { id: "officer-1" } } });
   mocks.getClientIp.mockReturnValue("127.0.0.1");
-  mocks.cancel.mockResolvedValue("whole");
+  mocks.cancel.mockResolvedValue({ outcome: "whole", warning: null });
 });
 
 describe("cancel credit deduction correction route", () => {
@@ -36,8 +36,15 @@ describe("cancel credit deduction correction route", () => {
   });
 
   it.each([["whole", /cancelled and credit restored/], ["part", /The rest of the deduction stays/]])("says what a %s cancel gave back", async (outcome, message) => {
-    mocks.cancel.mockResolvedValue(outcome);
-    expect(await (await POST(request(), params)).json()).toEqual({ success: true, message: expect.stringMatching(message) });
+    mocks.cancel.mockResolvedValue({ outcome, warning: null });
+    expect(await (await POST(request(), params)).json()).toEqual({ success: true, message: expect.stringMatching(message), warning: false });
+  });
+
+  it.each([["whole", "Xero correction cancelled and credit restored."], ["part", "The rest of the deduction stays."]])("adds what a %s cancel saw missing in Xero, and still succeeds (#5551)", async (outcome, words) => {
+    mocks.cancel.mockResolvedValue({ outcome, warning: "When Xero was checked, credit note CN-1 was voided." });
+    const response = await POST(request(), params);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, message: expect.stringContaining(`${words} When Xero was checked, credit note CN-1 was voided.`), warning: true });
   });
 
   it("shows the refusal when Xero already changed", async () => {

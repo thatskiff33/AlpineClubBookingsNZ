@@ -20,13 +20,16 @@ export function adminCreditDeductionOperationWhere(correctionId: string) {
 }
 /** What the row that gives a cancelled deduction's credit back says. M9's history finds the deduction by it (#4521). */
 export const creditDeductionCancelledDescription = (requestDescription: string): string => `Credit deduction cancelled: ${requestDescription}`;
+/** A deduction's cents with no Xero note: all the request took, less each noted line. They need no correction (`INV-SSOT`). */
+export const deductionNotelessCents = (request: { amountCents: number }, lines: ReadonlyArray<{ amountCents: number }>): number =>
+  -request.amountCents - lines.reduce((sum, line) => sum + line.amountCents, 0);
 /**
- * What a cancelled deduction gives back as credit with no Xero note: all the request took, less each noted line. Nothing
+ * What a cancelled deduction gives back as credit with no Xero note. Nothing
  * once a line was corrected: noteless cents need nothing from Xero, so a part cancel leaves them deducted (#5551). One
  * rule for the cancel and M9's history (`INV-SSOT`).
  */
 export const cancelledDeductionNotelessCents = (request: { amountCents: number }, lines: ReadonlyArray<{ amountCents: number; completedAt: Date | null }>): number =>
-  lines.some((line) => line.completedAt !== null) ? 0 : -request.amountCents - lines.reduce((sum, line) => sum + line.amountCents, 0);
+  lines.some((line) => line.completedAt !== null) ? 0 : deductionNotelessCents(request, lines);
 /** Immutable identifiers keep a lost reply discoverable even if an officer renumbers the note. */
 export function adminCreditDeductionReference(requestId: string, noteId: string): string {
   return `Credit deduction ${requestId} / ${noteId}`;

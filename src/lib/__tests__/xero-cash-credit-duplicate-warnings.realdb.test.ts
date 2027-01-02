@@ -1669,7 +1669,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       const { correctionId } = await deduct(15_000);
       const [corrected, other] = await db.adminCreditDeductionCorrectionLine.findMany({ where: { correctionId: correctionId! }, orderBy: { id: "asc" } });
       await db.adminCreditDeductionCorrectionLine.update({ where: { id: corrected!.id }, data: { completedAt: new Date("2026-06-30T00:00:00.000Z") } });
-      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: KIM, correctionId: correctionId!, adminId: APPROVER })).resolves.toBe("part");
+      await expect(cancel.cancelAdminCreditDeductionCorrection({ memberId: KIM, correctionId: correctionId!, adminId: APPROVER })).resolves.toMatchObject({ outcome: "part" });
       const requestId = await askNamed(10_000);
       expect((await credit.getAdminAdjustmentRequests()).find((entry) => entry.id === requestId)!.overlapXeroFigures).toMatchObject({ unnamedDeductionsSinceGrantCents: 15_000 - other!.amountCents });
     });

@@ -418,4 +418,6 @@ export interface PendingCreditDeductionCorrectionItem {
   correctedCents: number;
   /** Cents of its credit notes not corrected: what a cancel gives back once `correctedCents` is above 0. */
   unfinishedCents: number;
+  /** Cents taken from credit with no Xero note: nothing to correct, and they stay deducted once `correctedCents` is above 0. */
+  notelessCents: number;
 }
