@@ -2,8 +2,8 @@
   The sync used to find the payment by a rule of its own. Both now use one
   rule, so they cannot pick different payments for the same invoice.
 
-  Nothing changes for a payment that records its own Xero invoice. Where a
-  card payment is only linked to the invoice, the sync no longer recalculates
-  that card payment, and no longer emails officers a refund mismatch the credit
-  note could never settle. Where a bank transfer is linked to the same invoice
-  too, the credit note now counts on the bank transfer instead of being skipped.
+  The payment matched does not change where a payment records the invoice as
+  its own. A card payment that is only linked to the invoice is no longer
+  recalculated just because of that link, so the link alone no longer causes a
+  refund mismatch email. Where a bank transfer is linked to the same invoice
+  too, the sync now also rechecks that bank transfer, as later recounts do.
