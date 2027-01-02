@@ -388,7 +388,7 @@ async function expectLinkedToBinding(bookingId: string, lineCount: number): Prom
       format: CLUB_FORMAT_TEST, todayAtClub: requireCalendarDate("2026-07-01"), journal: JOURNAL,
       effectiveMemberId: names.memberId, isOnBehalf: true, sessionUserId: names.officerId, lodgeId: names.lodgeId,
       checkIn: STAY_IN, checkOut: STAY_OUT,
-      guests: [{ firstName: "History", lastName: "Proof", ageTier: "ADULT", isMember: true, memberId: names.memberId, stayStart: STAY_IN, stayEnd: STAY_OUT }],
+      guests: [{ firstName: "History", lastName: "Proof", ageTier: "ADULT", isMember: true, memberId: names.memberId, member: { ageTier: "ADULT" }, stayStart: STAY_IN, stayEnd: STAY_OUT }],
       status: "PAYMENT_PENDING", shouldBePending: false, holdDays: 7, notifyMember: false, confirmOverCapacity: true,
       paymentMethod: "internet_banking", internetBankingSettings: { holdBedSlots: false, holdDays: 7, minimumDaysBeforeCheckIn: 0 },
       guestDietarySeeding: bookingGuestDietarySeeding(false),

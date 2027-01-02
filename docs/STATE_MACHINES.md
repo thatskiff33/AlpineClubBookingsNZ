@@ -90,6 +90,16 @@ place of `PAYMENT_PENDING` or `PENDING`. It holds its beds, has no payment link 
 no organiser bill. An officer's approval, always with a written reason while nights are
 listed, moves it to `PAYMENT_PENDING` (a free one is booked); a rejection cancels it.
 
+### Approving a request with a child's night and no adult (`INV-HOST-061`)
+
+A public request (`PRICED` or `ACCEPTED`) whose party leaves a child a night with no adult
+changes no state until the officer gives a reason for the nights shown: the approval
+answers 409 and rolls back, so the request and a held `AWAITING_REVIEW` booking stay as
+they were. With the reason it becomes `CONVERTED` and its booking `PENDING`, as any other,
+with the review already `APPROVED`. A school request is never stopped: it becomes
+`CONVERTED` and its booking `CONFIRMED`, and a gap opens a `PENDING` review that blocks
+check-in only.
+
 ### Minimum-stay exception foundation (#2363)
 
 A minimum-stay violation causes **no booking-state transition** in this release.

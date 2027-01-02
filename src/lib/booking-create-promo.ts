@@ -26,7 +26,7 @@ import {
 import { resolveWorkPartyEventPromoForBooking } from "@/lib/work-party";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { normalizePromoCodeInput, promoCodeListRefusal } from "@/lib/promo-code-list-rules";
-import { type BookingGuestInput, BookingPromoError } from "./booking-create-types";
+import { BookingPromoError, type UnjudgedGuestInput } from "./booking-create-types";
 
 /** One promo code a create request carries, in the booker's order (D-3813-2). */
 export interface PromoCodeRequest {
@@ -151,7 +151,7 @@ export async function resolvePromotionsInTransaction(
     lockRows: boolean;
     effectiveMemberId: string;
     checkIn: Date;
-    guests: BookingGuestInput[];
+    guests: UnjudgedGuestInput[];
     totalPriceCents: number;
     perNightCentsByGuest: number[][];
     /** #3276: REQUIRED, so an adjustment row can be attributed to a night by date. */
@@ -455,8 +455,8 @@ export async function resolveEffectivePromoSources(
  */
 export function remapPromoIndexesToSubset(
   indexes: number[] | undefined,
-  allGuests: BookingGuestInput[],
-  subset: BookingGuestInput[]
+  allGuests: UnjudgedGuestInput[],
+  subset: UnjudgedGuestInput[]
 ): number[] | undefined {
   if (!indexes) return undefined;
   const subsetIndexByGuest = new Map(subset.map((guest, index) => [guest, index]));

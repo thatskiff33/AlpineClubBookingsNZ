@@ -1,7 +1,7 @@
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
 import { parseNonMemberJoinGuests } from "@/lib/group-booking";
 import type { GroupJoinStanding } from "@/lib/group-join-standing";
-import { assessJoiningParty, readJoinStanding } from "@/lib/group-join-supervision";
+import { assessSignUpParty, readJoinStanding } from "@/lib/group-join-supervision";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
 
@@ -43,5 +43,5 @@ export async function resolveGroupJoinLinkState(token: string): Promise<GroupJoi
   const { organiserBooking } = join.groupBooking;
   const guests = parseNonMemberJoinGuests(join.guestsSnapshot);
   const lodgeId = organiserBooking.lodgeId ?? (await getDefaultLodgeId(prisma));
-  return { standing: null, noAdultNights: (await assessJoiningParty(lodgeId, guests, organiserBooking)).nights };
+  return { standing: null, noAdultNights: (await assessSignUpParty(lodgeId, guests, organiserBooking)).nights };
 }

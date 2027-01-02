@@ -392,7 +392,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
    * below read it rather than the requested dates.
    */
   let requestEnvelope: { checkIn: Date; checkOut: Date };
-  let stayRangedRequestRows: BookingGuestInput[];
+  let stayRangedRequestRows: Array<Omit<BookingGuestInput, "member">>;
   try {
     stayRangedRequestRows = normalizeGuestStayRanges(guests, { checkIn, checkOut });
     requestEnvelope = resolveBookingDateEnvelope(

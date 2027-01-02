@@ -133,6 +133,7 @@ const GUESTS = [
     ageTier: "ADULT" as const,
     isMember: true,
     memberId: "member-1",
+    member: { ageTier: "ADULT" as const },
   },
 ];
 
