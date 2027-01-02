@@ -37,7 +37,7 @@ export async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, 
  * removal ends that record, so a note whose credit came from no booking could not be found again once an officer put
  * the allocation back, nor its next removal seen (ALP-1408). For a CANCELLED booking alone, which takes no credit row:
  * the caller repairs these with `cancelledBookingsOnly`, since #1925's rule that an ended allocation reopens nothing
- * still holds for a live one.
+ * still holds for a live one, where the repair fails the sync in plain words instead (ALP-1430).
  */
 export async function allocationsPutBackInXero(creditNoteId: string, targets: AccountCreditAllocationTarget[]): Promise<AccountCreditAllocationTarget[]> {
   if (targets.length === 0) return [];
