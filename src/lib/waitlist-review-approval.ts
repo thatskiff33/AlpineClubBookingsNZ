@@ -13,7 +13,7 @@ import { formatDateOnly } from "@/lib/date-only";
 import logger from "@/lib/logger";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
-import { approvalRefusal as refusal, BOOKING_CHANGED_MESSAGE as CHANGED, isInvoicedOrPaid, queueBookedStayInvoice, settleReleasedStay } from "@/lib/released-stay-settle";
+import { approvalRefusal as refusal, BOOKING_CHANGED_MESSAGE as CHANGED, isInvoicedOrPaid, queueBookedStayInvoice, settledElsewhere, settleReleasedStay } from "@/lib/released-stay-settle";
 import { chargeNightsLeftAtAcceptedPrice, type WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import { FORCE_CONFIRM_INCLUDE, sendForceConfirmedEmail } from "@/lib/waitlist-force-confirm";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
@@ -150,7 +150,7 @@ async function approveFreeStay(
   ...[tx, current, releasedTo, context, officerId]: ParkedApproval
 ) {
   if (!approvalMayBook(current) || heldFromWaitlist(current)) return null;
-  if (isInvoicedOrPaid(current.payment) || current.originBookingRequest || current.heldForBookingRequest) return null;
+  if (settledElsewhere(current)) return null;
   if ((await readBookingAmountOwed(current, tx)).dueCents > 0) return null;
   if (!context) throw refusal(CHANGED);
 

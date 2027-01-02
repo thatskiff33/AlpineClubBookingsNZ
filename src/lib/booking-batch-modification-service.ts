@@ -117,7 +117,7 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { finishFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { bookedAtZero, finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
 import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
@@ -1541,7 +1541,7 @@ export async function modifyBookingBatch({
         status: editsUnpaidApprovedRequest ? booking.status : lifecycle.newStatus,
         organiserSettled: booking.organiserSettled,
         hasCapturedPayment: hasCapturedPayment(booking.payment),
-        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid,
+        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid || lifecycle.owesNothing,
       });
     } catch (err) {
       if (err instanceof CreditElectionNotAllowedError) {
@@ -1946,7 +1946,7 @@ export async function modifyBookingBatch({
     if (hostingReconcile !== "CALLER") await reconcileHosting();
 
     const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
-      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true, leftFree: leftFreeBy(lifecycle, pricingResult.bedCheck),
     });
 
     return {
@@ -2235,7 +2235,7 @@ async function dispatchBatchPostTransactionSideEffects({
     ...(result.creditElectionChanged
       ? { creditElectionCents: result.creditElectionCents }
       : {}),
-    zeroDollarAutoPaid: result.zeroDollarAutoPaid,
+    zeroDollarAutoPaid: bookedAtZero(result),
     settlementMethod: result.settlementMethod,
     policyRetainedAmountCents: result.policyRetainedAmountCents,
     // Admin override recalculate (#1668): before/after dates, capacity decision

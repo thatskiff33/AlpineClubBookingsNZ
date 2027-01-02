@@ -310,6 +310,20 @@ no room the edit is refused, unless the person is leaving or accepting; then it 
 ALP-1431: `PENDING -> PAID` with room, `PENDING -> CANCELLED` without. It never cancels
 one that owes money, has an open review, or checks in today or earlier.
 
+One waiting for its payment that an edit leaves with nothing to pay goes
+`PAYMENT_PENDING -> PAID` in that edit the same way (ALP-1442, `INV-MOD-065`), by any door:
+a guest removal, a declined or lapsed invitation, an acceptance that a code makes free, Edit
+Booking and the date change. With no room, an owner's or officer's edit is refused. Someone
+leaving or accepting is not, and the hold job never reads that status, so it goes
+`PAYMENT_PENDING -> CANCELLED` there and then, its owner and the officers told, and a card
+payment started and never captured goes to `FAILED`, as in any cancel. One already
+invoiced, on a bank transfer or paid before stays `PAYMENT_PENDING` with a review open for an
+officer, who declines it, or frees a bed, approves it and saves a change to it. So does one
+hosting a group with a joiner still booked, paid or not, because a cancel would take
+joiners' bookings with it; approving that one books it, unless it was invoiced or paid too. An invited adult's yes that ends a
+child's review on a booking owing nothing settles it the same way, with a code or not; the
+other half of a split booking, whose review the same yes can clear, is not settled by it.
+
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
@@ -5973,8 +5987,8 @@ alerts the officers. The officers' own failed copy is replayed as written: their
 marker clears once the retry job holds that copy, so retiring it could leave them
 told nothing.
 
-A free booking left on hold that the hold job cancels because the lodge is full adds
-two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
+A free booking not yet confirmed that is cancelled because the lodge is full, by the hold job
+or as someone leaves or joins it (ALP-1442), adds two (ALP-1431, `INV-MOD-065`, `free-hold-full-notices.ts`): `free-hold-full-member`
 (`booking-free-hold-lodge-full`) and `free-hold-full-officers` (`admin-booking-bumped`
 with its own reason). The cancel records both as its last write. The member's marker, here
 and for a bump, carries the account credit given back, which `booking-bumped`,
@@ -5989,8 +6003,10 @@ An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds 
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
 records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
 payment link that opened a review (`INV-HOST-060`), and since ALP-1431 a hold with
-nothing to pay that an edit or the job stopped (`free-hold`). The payload says which, for the wording. Cleared when the
-booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
+nothing to pay that an edit or the job stopped (`free-hold`), and since ALP-1442 one with
+nothing to pay, no room and an invoice or payment already (`free-no-room`) or a group others have joined (`free-hosts-group`). One whose
+approval cannot book it, because its money is not the member's own to settle, says so (`free-then-edit`). The payload says which, for the wording. Cleared when the
+booking is gone or deleted, is no longer `DRAFT`, `PENDING`, `PAYMENT_PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no
 longer `PENDING`; seven days at most.
 

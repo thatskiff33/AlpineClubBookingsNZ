@@ -4,6 +4,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
 // ALP-1230: no credit note stands beside these payments' rows.
 // ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+// ALP-1442: these fakes never change the row they answer with, so what the last step makes of a
+// booking left free is proved in `unpaid-free-stay.realdb.test.ts`; here, that the door asks it.
+const leftFreeAsked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/free-hold-settle", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/free-hold-settle");
+  return { ...actual, settleFreeHoldAfterEdit: (...args: Parameters<typeof actual.settleFreeHoldAfterEdit>) => {
+    leftFreeAsked(args[2].leftFree, args[2].refuseWithoutBeds);
+    return actual.settleFreeHoldAfterEdit(...args);
+  } };
+});
+
 vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
@@ -2941,7 +2952,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
     } as any);
   }
 
-  it("auto-pays a zero-dollar booking and cancels superseded intents on removal (Stripe, #1041)", async () => {
+  it("hands a booking left free to the settle step and cancels superseded intents on removal (Stripe, #1041)", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "m1", role: "MEMBER", accessRoles: [{ role: "USER" }] } } as any);
     const booking = makeZeroDollarBooking({});
     const tx = makeTx(booking);
@@ -2956,18 +2967,14 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
     });
     expect(res.status).toBe(200);
 
-    // Batch parity: PAYMENT_PENDING + $0 => PAID with a zero-dollar payment.
+    // Left waiting for the last step, which asks for its beds and books it.
     expect(tx.booking.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ status: "PAID", finalPriceCents: 0 }),
+        data: expect.objectContaining({ status: "PAYMENT_PENDING", finalPriceCents: 0 }),
       }),
     );
-    expect(tx.payment.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { bookingId: "bk1" },
-        update: expect.objectContaining({ amountCents: 0, status: "SUCCEEDED" }),
-      }),
-    );
+    expect(leftFreeAsked).toHaveBeenCalledWith({ bedsAsked: false }, true);
+    expect(tx.payment.upsert).not.toHaveBeenCalled();
     // The outstanding pre-removal intent is superseded and drained on Stripe.
     expect(mockEnqueuePaymentIntentCancellationRecovery).toHaveBeenCalledWith(
       expect.objectContaining({ paymentIntentId: "pi_123" }),
@@ -2975,7 +2982,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
     expect(mockProcessPaymentRecoveryOperations).toHaveBeenCalledWith({ limit: 1 });
   });
 
-  it("auto-pays a zero-dollar Internet Banking booking on removal (#1041)", async () => {
+  it("hands an Internet Banking booking left free to the settle step on removal (#1041)", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "m1", role: "MEMBER", accessRoles: [{ role: "USER" }] } } as any);
     const booking = makeZeroDollarBooking({
       payment: {
@@ -3001,10 +3008,11 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
 
     expect(tx.booking.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ status: "PAID", finalPriceCents: 0 }),
+        data: expect.objectContaining({ status: "PAYMENT_PENDING", finalPriceCents: 0 }),
       }),
     );
-    expect(tx.payment.upsert).toHaveBeenCalled();
+    expect(leftFreeAsked).toHaveBeenCalledWith({ bedsAsked: false }, true);
+    expect(tx.payment.upsert).not.toHaveBeenCalled();
     // No Stripe intents to supersede on an Internet Banking booking.
     expect(mockProcessPaymentRecoveryOperations).not.toHaveBeenCalled();
   });

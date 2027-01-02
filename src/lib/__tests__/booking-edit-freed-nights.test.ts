@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({ pass: vi.fn(), loggerError: vi.fn() }));
 vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: h.pass }));
 vi.mock("@/lib/logger", () => ({ default: { error: h.loggerError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
-import { nightsFreedByEdit, readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
+import { nightsFreedByEdit, ownBedsCoverEdit, readNightsFreedByEdit } from "@/lib/booking-edit-freed-nights";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { parseDateOnly } from "@/lib/date-only";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -121,6 +121,48 @@ describe("nightsFreedByEdit", () => {
     const after = booking({ guests: [stays(10, 13)] });
     expect(freed(booking(), after, { today: day(11) })).toEqual(span(11, 13));
     expect(freed(booking(), after, { today: day(13) })).toBeNull();
+  });
+});
+
+// ALP-1442: a full lodge is no reason to refuse an edit that asks it for nothing.
+describe("ownBedsCoverEdit", () => {
+  const kept = { ...booking(), originBookingRequest: null, capacityOverriddenAt: null };
+  const covers = (after: Partial<Booking>, { addsGuests = false, before = {} as Partial<typeof kept> } = {}) =>
+    ownBedsCoverEdit({ ...kept, ...before }, { ...booking(after) }, { addsGuests });
+
+  it("covers a guest off, a night off and a party left alone", () => {
+    expect(covers({ guests: [stays(10, 13)] })).toBe(true);
+    expect(covers({ checkOut: day(12), guests: [stays(10, 12), stays(10, 12)] })).toBe(true);
+    expect(covers({})).toBe(true);
+  });
+
+  it("does not cover a longer stay, a moved one, or one night that needs a bed more", () => {
+    expect(covers({ checkOut: day(14), guests: [stays(10, 14), stays(10, 14)] })).toBe(false);
+    expect(covers({ checkIn: day(11), checkOut: day(14), guests: [stays(11, 14)] })).toBe(false);
+    expect(covers({}, { before: { guests: [stays(10, 13), staysOn(10, 12)] } })).toBe(false);
+  });
+
+  it("does not cover somebody new, even in place of a guest who leaves", () => {
+    expect(covers({ guests: [stays(10, 13)] }, { addsGuests: true })).toBe(false);
+  });
+
+  // A couple may share one bed, so the same head count can need a bed more.
+  it("does not cover a member put on a night in another's place", () => {
+    const [ana, ben, cal] = ["ana", "ben", "cal"].map((memberId) => ({ memberId }));
+    const before = { guests: [{ ...staysOn(10), ...ana }, { ...staysOn(10), ...ben }, { ...staysOn(11), ...cal }] };
+    expect(covers({ guests: [{ ...staysOn(10), ...ana }, { ...staysOn(10, 11), ...cal }] }, { before })).toBe(false);
+    expect(covers({ guests: [{ ...staysOn(10), ...ana }, { ...staysOn(11), ...cal }] }, { before })).toBe(true);
+  });
+
+  it("covers a booking let in over capacity, and never one that keeps no beds", () => {
+    const unpaid = { status: "PAYMENT_PENDING" };
+    expect(covers({ guests: [stays(10, 13)] }, { before: unpaid })).toBe(false);
+    expect(covers({ guests: [stays(10, 13)] }, { before: { ...unpaid, capacityOverriddenAt: TODAY } as never })).toBe(true);
+    expect(covers({ guests: [stays(10, 13)] }, { before: { ...unpaid, adminCapacityHoldAt: TODAY } })).toBe(true);
+  });
+
+  it("compares a stay under way on the nights its own check looks at", () => {
+    expect(covers({ checkIn: day(12), guests: [staysOn(12)] })).toBe(true);
   });
 });
 

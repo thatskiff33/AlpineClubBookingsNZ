@@ -291,6 +291,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/two-factor-counted-try.realdb.test.ts": 23,
   "src/lib/__tests__/two-factor-totp-single-use.realdb.test.ts": 1,
   "src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts": 26,
+  "src/lib/__tests__/unpaid-free-stay.realdb.test.ts": 14,
   "src/lib/__tests__/unreceived-capture-refund-note.realdb.test.ts": 12,
   "src/lib/__tests__/unrecognised-stripe-payment.realdb.test.ts": 3,
   "src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts": 9,

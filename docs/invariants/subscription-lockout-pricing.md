@@ -1284,12 +1284,11 @@ re-check** (#1771). Every over-capacity admission — on-behalf create
 confirm-pending-guests overbook (#1366), and admin capacity-hold (#1764) —
 **persists** the decision on the booking as `Booking.capacityOverriddenAt` +
 `capacityOverriddenByMemberId`. The marker records "a deliberate overbook on the
-booking's **current** nights": one-shot admissions stamp it once, while the date
-edits, the batch edit and the guest add **reconcile** it (re-stamp if the new
-party or range is still an admin-confirmed overbook, **clear** it if it fits)
-when they re-evaluate capacity — so a stale flag never suppresses a legitimate
-cancel after an edit made it fit. An edit that moves no guest or
-night leaves it (`capacityOverrideAfterEdit`). It is not cleared on cancel (a
+booking's **current** nights": one-shot admissions stamp it once, while every
+edit **reconciles** it (`capacityOverrideAfterEdit`): re-stamp on an
+admin-confirmed overbook, **clear** if the party fits, and leave it where no guest
+or night moved, or a short lodge is asked for no more beds. Such an edit of a booking
+that keeps its beds is never refused for them (`ownBedsCoverEdit`, ALP-1442). It is not cleared on cancel (a
 cancelled booking never re-enters a re-check). Every payment-time / settlement
 capacity
 re-check — `markBookingPaymentSucceeded`, payment links, `cron-confirm-pending`,

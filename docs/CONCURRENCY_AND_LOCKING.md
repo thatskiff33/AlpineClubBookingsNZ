@@ -355,6 +355,25 @@ context are read before the transaction (`INV-LOCK-004`). The cancelled card att
 the Xero record and the emails run after the commit. No key, tier or order was added
 (`INV-LOCK-001` to `INV-LOCK-003`). Raced in `free-hold-settle.realdb.test.ts`.
 
+**An unpaid booking an edit leaves owing nothing** (ALP-1442, `INV-MOD-065`) is settled by
+the same `settleFreeHold`, as the last step of the guest removal (a decline or a lapse
+included), batch edit, guest acceptance and now the date change, under the keys they
+already hold. The claim is guarded on the status re-read under them. When there is no room
+and the person may not be refused, `cancelHoldForFullLodge` cancels it in the same
+transaction, guarded on that same status, and a lost claim throws, so nothing of the edit
+is kept. The acceptance takes the owner's credit key before the promo rows it re-prices,
+because that cancel may give credit back. The cancel then takes the Payment row, as the
+cancel door does, to mark a card payment that captured nothing FAILED. An invited adult's yes
+settles the booking too when the re-price did not (`settleFreeStayAfterAnswer`), under the
+same keys. Whether the booking hosts a group with a joiner still booked is read there as well
+(`hostsGroupWithLiveJoiner`): every join writes its booking under the lodge key, so a join
+that got in first is seen, and an officer decides. The provisional guests' half of a split booking,
+and the group the booking hosts, are cleaned up after the commit in their own
+transactions, by the step every cancel uses (`cancelDependentBookings`). The guest removal also counts beds, under its
+lodge key, for a booking an officer let in over capacity. No key, tier or order was added.
+Raced for the last bed, both orders, against another removal, a new booking and a waitlist
+offer being accepted, and against a join, in `unpaid-free-stay.realdb.test.ts`.
+
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
 under each offer's own lodge key, then, after that commit, runs the offer pass
