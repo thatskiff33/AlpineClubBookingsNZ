@@ -1,0 +1,395 @@
+import "server-only";
+
+/**
+ * OLD SUBSCRIPTION BILLS AND JOINING FEES IN THE MEMBER-MONEY TRIAL RUN (#4521,
+ * Ledger M9 part 4a). What the journal would hold of every subscription bill the
+ * app made before the ledger recorded them, and of every joining fee invoiced
+ * before it. Posted through the live doors, judged, and ALWAYS ROLLED BACK: there
+ * is no way to ask it to save.
+ *
+ * ONE TRANSACTION IS ONE FAMILY'S SEASON: every bill joined to another by a season
+ * row they both covered, or by an age-group change to its season bill. Posted in
+ * this order, each entry on the day its own record says:
+ *
+ *   1. bills      each bill's R18, oldest first, through `postSubscriptionCharge`,
+ *                 which takes out the voided bills it replaces. Where the newer
+ *                 bill is already in the journal, it could not take the old one
+ *                 out when it was posted, so that step is run for it now
+ *                 (`withdrawReplacedVoidedCharges`): otherwise the season is owed
+ *                 twice
+ *   2. payments   from the invoices read on the live site (`--read-xero`), by the
+ *                 body a live read runs (`recordInvoicePaymentsIn`, R07)
+ *   3. the rest   in the order of their own days: a close as already paid (the
+ *                 day its members were released), a payment marked by hand (R08,
+ *                 the day it was marked), and what a cancellation or an age-group
+ *                 change let off (R20, the day its credit was recorded)
+ *   4. cover      a voided bill another invoice covers is cleared, and one no
+ *                 longer covered comes back, by the live rule
+ *                 (`settleVoidedChargeFromReadIn`), for every season, past and
+ *                 current. This is today's answer from the invoices as read, so
+ *                 it is dated today, as the live daily look dates it
+ *   5. judged     the journal's deferred checks, then the subscription census of
+ *                 exactly these bills with nothing excused for its age. One fault
+ *                 leaves the whole family's season out
+ *
+ * EXAMPLE. Sam's 2025 bill of $115.00 was voided and billed again at $92.00; $50.00
+ * was paid and the rest let off when he left. The journal would hold $207.00 billed,
+ * $50.00 received, $157.00 taken off and nothing owing. It is printed, and nothing
+ * is saved.
+ *
+ * NEVER GUESSED. A bill with a Xero invoice is posted only from what the file proves
+ * of that invoice (`provenOldInvoice`); without it the bill is left out as paid in
+ * Xero, amount not held. A season row with no bill in the app, billed only in Xero
+ * or marked paid by hand, is counted and left for part 4b (ALP-1495). An old
+ * exemption carries no money and is not posted.
+ *
+ * CONCURRENCY (`INV-LOCK-001` to `003`). The billing confirm's own order:
+ * `lock(1)`, because revenue is taken back, the season's key
+ * (`lockSubscriptionBillingSeason`), then each bill's row in id order
+ * (`lockSubscriptionCharges`); then everything is read again. No new key, no new
+ * order, and no provider call: Xero was read before, on the live site, into a file.
+ * It holds the club-wide key about once a family, so it is for a restored copy,
+ * never the live site (`docs/MAINTENANCE.md`).
+ */
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { AGE_UP_ADJUSTMENT_LOCAL_MODEL } from "@/lib/age-up-credit-payload";
+import { isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
+import { getClubFormat } from "@/lib/club-format-settings";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { countChargeJournals, readChargePositions } from "@/lib/member-money";
+import {
+  closeSubscriptionCharge,
+  isBookingJournalInactive,
+  journalOnDay,
+  lockSubscriptionCharges,
+  postSubscriptionCharge,
+  resolveSubscriptionMoneyPostingContext,
+  waiveSubscriptionCharge,
+  withdrawReplacedVoidedCharges,
+} from "@/lib/member-money/doors";
+import { isJournalRefusal, plainMessage } from "@/lib/member-money-back-post-booking";
+import { judgeMembership, moneyOf, postJoiningFeeHistory, readOldJoiningFees, type MembershipTrialContext } from "@/lib/member-money-back-post-joining-fees";
+import type { TrialLock } from "@/lib/member-money-back-post-report";
+import type { MembershipOutcome, MembershipRefusal, MembershipTrial, SeasonOutcome } from "@/lib/member-money-back-post-subscriptions-report";
+import { cancellationAllocationLinkWhere, RECORDED_ALLOCATION } from "@/lib/membership-cancellation-credit-links";
+import { provenOldInvoice, readInvoicesOf, type OldInvoiceFile } from "@/lib/old-membership-invoice-read";
+import { isTransactionTimeLimit } from "@/lib/prisma-errors";
+import { AGE_UP_CREDIT_NOTE_ROLE } from "@/lib/subscription-age-up-credit";
+import { lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
+import { isChargeClosedAsAlreadyPaid } from "@/lib/subscription-charge-already-paid";
+import { readCoverCandidates, VOIDED_XERO_BILL } from "@/lib/subscription-cover-facts";
+import { postManualSubscriptionReceiptWhenSettled, SUBSCRIPTION_CHARGE_JOURNAL_SELECT } from "@/lib/subscription-journal-postings";
+import { coverReadingsOf, settleVoidedChargeFromReadIn, type CoverReadings } from "@/lib/subscription-void-cover-settle";
+import { recordInvoicePaymentsIn } from "@/lib/subscription-xero-receipts";
+import { formatCents } from "@/lib/utils";
+import { asRecord } from "@/lib/xero-json";
+import { readXeroConnection } from "@/lib/xero-connection";
+import type { Invoice } from "xero-node";
+
+type Tx = Prisma.TransactionClient;
+type Db = Tx | PrismaClient;
+
+/** Between two families or fees, so whatever waits on the club-wide key gets a turn. */
+export const MEMBERSHIP_TRIAL_PAUSE_MS = 250;
+const PAGE = 200;
+
+type SeasonContext = MembershipTrialContext & { cover: CoverReadings | null };
+
+// ---------------------------------------------------------------------------
+// What one family's season is
+// ---------------------------------------------------------------------------
+
+/** Every bill joined to this one by a season row both covered, or by an age-group change to its season bill, in id order. */
+export async function readSeasonBillIds(db: Db, chargeId: string): Promise<string[]> {
+  const ids = new Set([chargeId]);
+  for (let frontier = [chargeId]; frontier.length > 0;) {
+    const rows = await db.membershipSubscriptionChargeCoverage.findMany({ where: { chargeId: { in: frontier } }, select: { subscriptionId: true } });
+    const sharing = await db.membershipSubscriptionChargeCoverage.findMany({ where: { subscriptionId: { in: rows.map((row) => row.subscriptionId) } }, select: { chargeId: true } });
+    const ageUps = await db.memberSubscriptionAgeUpAdjustment.findMany({ where: { OR: [{ chargeId: { in: frontier } }, { seasonChargeId: { in: frontier } }] }, select: { chargeId: true, seasonChargeId: true } });
+    frontier = [...new Set([...sharing.map((row) => row.chargeId), ...ageUps.flatMap((ageUp) => [ageUp.chargeId ?? ageUp.seasonChargeId, ageUp.seasonChargeId])])].filter((id) => !ids.has(id));
+    for (const id of frontier) ids.add(id);
+  }
+  return [...ids].sort();
+}
+
+const BILL_SELECT = {
+  ...SUBSCRIPTION_CHARGE_JOURNAL_SELECT, seasonYear: true, status: true, appOnly: true, xeroInvoiceId: true,
+  coverage: { orderBy: { subscriptionId: "asc" }, select: { subscriptionId: true, releasedAt: true, subscriptionStatusAtClose: true, subscription: { select: { manuallyMarkedPaidAt: true } } } },
+  ageUpAdjustment: { select: { id: true } },
+  ageUpSeasonAdjustments: { where: { kind: "CREDIT", status: "CREDITED_ON_INVOICE" }, orderBy: { id: "asc" }, select: { id: true, creditInvoiceId: true, creditInvoiceAmountCents: true } },
+} as const satisfies Prisma.MembershipSubscriptionChargeSelect;
+type Bill = Prisma.MembershipSubscriptionChargeGetPayload<{ select: typeof BILL_SELECT }>;
+
+/** Thrown where a bill cannot be proved: its family's season is left out with this reason. */
+class LeftOut extends Error {
+  constructor(readonly reason: MembershipRefusal, readonly detail: string) {
+    super(detail);
+    this.name = "LeftOut";
+  }
+}
+
+/** The bills changed between the run's read of them and their locks: the transaction is given up, and the run tries once more. */
+class BillsMoved extends Error {}
+
+/** Something that happened to a bill after it was made, on its own day. Payments are not among them: an invoice's are recorded together. */
+type Later = { at: Date; order: number; post: (tx: Tx, context: SeasonContext) => Promise<unknown> };
+
+/** What a cancellation credited on these season rows' invoices, once for each leaver: the first record of it, as the live sender reads it. */
+async function readCancellationCredits(tx: Tx, rowIds: readonly string[]) {
+  const links = await tx.xeroObjectLink.findMany({ where: { ...cancellationAllocationLinkWhere, localId: { in: [...rowIds] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { metadata: true, createdAt: true } });
+  const credits = new Map<string, { participantId: string; invoiceId: string; cents: number; at: Date }>();
+  for (const link of links) {
+    const recorded = RECORDED_ALLOCATION.safeParse(link.metadata);
+    const participantId = asRecord(link.metadata)?.participantId;
+    if (!recorded.success || typeof participantId !== "string" || participantId === "") throw new LeftOut("LET_OFF_DAY_UNKNOWN", "a cancellation's credit on its invoice is recorded without its amount or the leaver it was for");
+    if (!credits.has(participantId)) credits.set(participantId, { participantId, invoiceId: recorded.data.invoiceId, cents: recorded.data.amountCents, at: link.createdAt });
+  }
+  return [...credits.values()];
+}
+
+/** The day an age-group credit went on the season invoice: when its credit note was recorded. */
+async function ageUpCreditDay(tx: Tx, adjustmentId: string): Promise<Date> {
+  const note = await tx.xeroObjectLink.findFirst({
+    where: { localModel: AGE_UP_ADJUSTMENT_LOCAL_MODEL, localId: adjustmentId, xeroObjectType: "CREDIT_NOTE", role: AGE_UP_CREDIT_NOTE_ROLE }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { createdAt: true },
+  });
+  if (!note) throw new LeftOut("LET_OFF_DAY_UNKNOWN", `the age-group credit ${adjustmentId} on its invoice has no record of the day it was given`);
+  return note.createdAt;
+}
+
+/** Whether two bills ever covered one season row. */
+const shareARow = (one: Bill, other: Bill) => one.coverage.some((row) => other.coverage.some((theirs) => theirs.subscriptionId === row.subscriptionId));
+const oldestFirst = (one: Bill, other: Bill) => one.createdAt.getTime() - other.createdAt.getTime() || (one.id < other.id ? -1 : 1);
+
+/**
+ * One family's season, posted and judged in the caller's transaction, which it
+ * rolls back. `expected` is the bills the run read before: if they are not the
+ * bills found under the locks, nothing is posted (`BillsMoved`).
+ */
+export async function postSeasonHistory(tx: Tx, expected: readonly string[], context: SeasonContext, onGlobalLock: () => void): Promise<SeasonOutcome> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+  onGlobalLock();
+  const seasons = await tx.membershipSubscriptionCharge.findMany({ where: { id: { in: [...expected] } }, distinct: ["seasonYear"], select: { seasonYear: true } });
+  if (seasons.length !== 1) throw new Error(`bills ${expected.join(", ")} are of ${seasons.length} seasons; a family's season is one`);
+  const seasonYear = seasons[0]!.seasonYear;
+  await lockSubscriptionBillingSeason(tx, seasonYear);
+  await lockSubscriptionCharges(tx, expected);
+  // Everything again, now nothing can move: a bill made for this family since the run read them is not held.
+  const chargeIds = await readSeasonBillIds(tx, expected[0]!);
+  if (chargeIds.join() !== [...expected].sort().join()) throw new BillsMoved();
+  const bills = (await tx.membershipSubscriptionCharge.findMany({ where: { id: { in: chargeIds } }, select: BILL_SELECT })).sort(oldestFirst);
+  const before = await readChargePositions(tx, chargeIds);
+  const inJournal = new Set(before.filter((position) => position.billedCents !== null).map((position) => position.chargeId));
+  const old = bills.filter((bill) => !inJournal.has(bill.id));
+  const journalsBefore = await countChargeJournals(tx, chargeIds);
+  try {
+    const rowIds = [...new Set(bills.flatMap((bill) => bill.coverage.map((row) => row.subscriptionId)))];
+    const credits = old.length > 0 ? await readCancellationCredits(tx, rowIds) : [];
+    const later: Later[] = [];
+    const payments: { bill: Bill; invoice: Invoice }[] = [];
+    // Every old bill is proved before anything is posted.
+    for (const bill of old) {
+      const cancelled = credits.filter((credit) => credit.invoiceId === bill.xeroInvoiceId);
+      const ageUps = bill.ageUpSeasonAdjustments.filter((ageUp) => ageUp.creditInvoiceId !== null && ageUp.creditInvoiceId === bill.xeroInvoiceId && ageUp.creditInvoiceAmountCents !== null);
+      if (bill.xeroInvoiceId !== null) {
+        const recordedCreditCents = cancelled.reduce((sum, credit) => sum + credit.cents, 0) + ageUps.reduce((sum, ageUp) => sum + ageUp.creditInvoiceAmountCents!, 0);
+        const proven = provenOldInvoice(context.invoices, bill.xeroInvoiceId, { cents: bill.chargedAmountCents, currency: context.currency, recordedCreditCents }, context.money);
+        if ("reason" in proven) throw new LeftOut(proven.reason, `bill ${bill.id}: ${proven.detail}`);
+        payments.push({ bill, invoice: proven.invoice });
+      } else if (bill.appOnly && bill.status === "VOIDED") {
+        throw new LeftOut("LET_OFF_DAY_UNKNOWN", `bill ${bill.id} was made in the app only and let off when its last member left, and no record says which cancellation let it off`);
+      }
+      if (isChargeClosedAsAlreadyPaid(bill)) {
+        const closedAt = bill.coverage.flatMap((row) => (row.releasedAt && row.subscriptionStatusAtClose ? [row.releasedAt] : [])).sort((one, other) => other.getTime() - one.getTime())[0];
+        if (!closedAt) throw new LeftOut("LET_OFF_DAY_UNKNOWN", `bill ${bill.id} was closed as already paid, and no record says on which day`);
+        later.push({ at: closedAt, order: 0, post: (db, { journal }) => closeSubscriptionCharge(db, journalOnDay(journal, closedAt), { chargeId: bill.id }) });
+      }
+      for (const credit of cancelled) {
+        later.push({ at: credit.at, order: 2, post: (db, { journal }) => waiveSubscriptionCharge(db, journalOnDay(journal, credit.at), { chargeId: bill.id, waiver: { kind: "cancellation", participantId: credit.participantId }, cents: credit.cents }) });
+      }
+      for (const ageUp of ageUps) {
+        const at = await ageUpCreditDay(tx, ageUp.id);
+        later.push({ at, order: 2, post: (db, { journal }) => waiveSubscriptionCharge(db, journalOnDay(journal, at), { chargeId: bill.id, waiver: { kind: "age-up-credit", adjustmentId: ageUp.id }, cents: ageUp.creditInvoiceAmountCents! }) });
+      }
+    }
+    // A payment marked by hand is asked about through the door a mark goes through, holding every bill that ever covered the row, as a mark does.
+    if (old.length > 0) {
+      for (const subscriptionId of rowIds) {
+        const covering = bills.filter((bill) => bill.coverage.some((row) => row.subscriptionId === subscriptionId));
+        const markedAt = covering[0]!.coverage.find((row) => row.subscriptionId === subscriptionId)!.subscription.manuallyMarkedPaidAt;
+        if (markedAt) later.push({ at: markedAt, order: 1, post: (db, { journal }) => postManualSubscriptionReceiptWhenSettled(db, journal, { subscriptionId, heldChargeIds: covering.map((bill) => bill.id), marking: true }) });
+      }
+    }
+
+    // 1. Each old bill, oldest first, taking out the voided bills it replaces.
+    const voidedBefore = (bill: Bill) => bills.filter((other) => other.status === "VOIDED" && oldestFirst(other, bill) < 0 && shareARow(other, bill));
+    for (const bill of old) {
+      const { id, createdAt, components, billingBasis, chargedAmountCents, recipientMemberId } = bill;
+      await postSubscriptionCharge(tx, journalOnDay(context.journal, createdAt), {
+        facts: { chargeId: id, components, billingBasis, chargedAmountCents, recipientMemberId, coveredSubscriptionIds: bill.ageUpAdjustment ? [] : bill.coverage.map((row) => row.subscriptionId) },
+        createdAt, voidedChargeIds: voidedBefore(bill).map((voided) => voided.id),
+      });
+    }
+    // A newer bill already in the journal replaced an old one that was not in it then: take the old one out now, on the newer bill's day.
+    for (const bill of bills.filter((one) => inJournal.has(one.id))) {
+      const replaced = voidedBefore(bill).filter((voided) => !inJournal.has(voided.id));
+      if (replaced.length > 0) await withdrawReplacedVoidedCharges(tx, journalOnDay(context.journal, bill.createdAt), { chargeId: bill.id, voidedChargeIds: replaced.map((voided) => voided.id) });
+    }
+    // 2. Payments on each old bill's invoice, from the file.
+    for (const { bill, invoice } of payments) await recordInvoicePaymentsIn(tx, context.journal, bill.id, { tenantId: context.invoices!.tenantId, invoice });
+    // 3. What happened since, in the order of its own days.
+    for (const event of later.sort((one, other) => one.at.getTime() - other.at.getTime() || one.order - other.order)) await event.post(tx, context);
+    // 4. A voided bill another invoice covers, or no longer does. With no file nothing is known, and nothing changes.
+    if (context.cover) for (const bill of bills.filter((one) => one.status === "VOIDED")) await settleVoidedChargeFromReadIn(tx, context.journal, bill.id, context.cover);
+  } catch (error) {
+    if (!(error instanceof LeftOut) && !isJournalRefusal(error)) throw error;
+    const [reason, detail] = error instanceof LeftOut ? [error.reason, error.detail] as const : ["JOURNAL_REFUSED" as const, plainMessage(error, ...chargeIds)];
+    return { kind: "SEASON_LEFT_OUT", seasonYear, chargeIds, reason, detail, billedCents: old.reduce((sum, bill) => sum + bill.chargedAmountCents, 0) };
+  }
+  // 5. Judged.
+  const judged = await judgeMembership(tx, { chargeIds, feeIds: [] }, context.money);
+  if (judged.faults) return { kind: "SEASON_LEFT_OUT", seasonYear, chargeIds, reason: "JOURNAL_WOULD_NOT_PASS", detail: judged.faults, billedCents: old.reduce((sum, bill) => sum + bill.chargedAmountCents, 0) };
+  const posted = (await countChargeJournals(tx, chargeIds)) !== journalsBefore;
+  return { kind: posted ? "SEASON_READY" : "SEASON_ALREADY_POSTED", seasonYear, chargeIds, money: moneyOf(await readChargePositions(tx, chargeIds)), notes: judged.notes };
+}
+
+// ---------------------------------------------------------------------------
+// The run
+// ---------------------------------------------------------------------------
+
+/** Ends a transaction with what it found. Thrown for every one, ready or not: this is the rollback. */
+class MembershipRollback<T> extends Error {
+  constructor(readonly value: T) {
+    super("member-money trial: rolled back");
+    this.name = "MembershipRollback";
+  }
+}
+
+/** One family's season or one fee, in a transaction that always throws its rollback. The only place this part opens one. */
+async function rolledBack<T>(client: Pick<PrismaClient, "$transaction">, of: string, work: (tx: Tx, onGlobalLock: () => void) => Promise<T>): Promise<{ result: { value: T } | { error: unknown }; lock: TrialLock | null }> {
+  let lockedAt: number | null = null;
+  const lock = (): TrialLock | null => (lockedAt === null ? null : { of, heldMs: Math.round(performance.now() - lockedAt) });
+  try {
+    await client.$transaction(async (tx) => {
+      throw new MembershipRollback(await work(tx, () => { lockedAt ??= performance.now(); }));
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+    throw new Error("a trial transaction was saved instead of rolled back");
+  } catch (error) {
+    return { result: error instanceof MembershipRollback ? { value: error.value as T } : { error }, lock: lock() };
+  }
+}
+
+/** What a transaction that failed says of its bills or its fee. */
+function failureWords(error: unknown, ...ids: string[]): { reason: MembershipRefusal; detail: string } {
+  const message = plainMessage(error, ...ids);
+  if (isJournalRefusal(error)) return { reason: "JOURNAL_REFUSED", detail: message };
+  if (isLockTimeout(error)) return { reason: "LOCK_TIMEOUT", detail: `another writer held these records too long (${message})` };
+  if (isTransactionTimeLimit(error)) return { reason: "TOOK_TOO_LONG", detail: `it did not finish within ${LOCK1_HOLDER_TRANSACTION_BUDGET.timeout / 1000} seconds` };
+  return { reason: "UNEXPECTED_ERROR", detail: message };
+}
+
+/**
+ * Every invoice the trial may ask about, from this app's own records, in id order:
+ * those of subscription bills the journal does not hold, those season rows name with
+ * no bill in the app (part 4b reads these), those of joining fees from before the
+ * ledger, and those that may cover a voided bill. What the live site's read asks
+ * Xero for (`old-membership-invoice-read.ts`).
+ */
+export async function listOldInvoiceIds(db: PrismaClient): Promise<string[]> {
+  const ids = new Set<string>();
+  for (let cursor: string | undefined; ;) {
+    const charges = await db.membershipSubscriptionCharge.findMany({
+      where: { xeroInvoiceId: { not: null } }, orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true, xeroInvoiceId: true },
+    });
+    if (charges.length === 0) break;
+    cursor = charges.at(-1)!.id;
+    const positions = await readChargePositions(db as unknown as Tx, charges.map((charge) => charge.id));
+    for (const [index, charge] of charges.entries()) if (positions[index]!.billedCents === null) ids.add(charge.xeroInvoiceId!);
+  }
+  for (const row of await db.memberSubscription.findMany({ where: { xeroInvoiceId: { not: null }, chargeCoverage: { none: {} } }, select: { xeroInvoiceId: true } })) ids.add(row.xeroInvoiceId!);
+  for (const fee of await readOldJoiningFees(db, null)) ids.add(fee.invoice.id);
+  const voided = await db.membershipSubscriptionCharge.findMany({ where: VOIDED_XERO_BILL, select: { coverage: { select: { subscriptionId: true } } } });
+  const candidates = await readCoverCandidates(db, [...new Set(voided.flatMap((charge) => charge.coverage.map((row) => row.subscriptionId)))]);
+  for (const covering of candidates.values()) for (const id of covering) ids.add(id);
+  return [...ids].sort();
+}
+
+export async function runMembershipTrial(args: {
+  client: PrismaClient;
+  /** The file `pnpm run member-money:read-old-invoices` wrote on the live site; null for none. */
+  invoices: OldInvoiceFile | null;
+  /** This season's bills and rows only. Joining fees have no season, so none is tried. */
+  seasonYear?: number | null;
+  /** These members' bills, rows and joining fees only. */
+  memberIds?: readonly string[] | null;
+  /** Called as each finishes, so a long run shows progress. */
+  onOutcome?: (outcome: MembershipOutcome) => void;
+  pauseMs?: number;
+}): Promise<MembershipTrial> {
+  const journal = await resolveSubscriptionMoneyPostingContext();
+  if (isBookingJournalInactive(journal)) throw new Error(`The trial has nothing to try: ${journal.detail}`);
+  const { invoices } = args;
+  // The organisation is this database's own record of it: no provider is asked.
+  if (invoices && invoices.tenantId !== (await readXeroConnection(args.client))?.tenantId) {
+    throw new Error("The --read-xero file was read from another Xero organisation than the one this database is connected to. Nothing was tried.");
+  }
+  const format = await getClubFormat();
+  const context: SeasonContext = { journal, currency: format.currencyCode, invoices, money: (cents) => formatCents(cents, format), cover: invoices ? await coverReadingsOf(readInvoicesOf(invoices)) : null };
+  const outcomes: MembershipOutcome[] = [];
+  const locks: TrialLock[] = [];
+  const report = (outcome: MembershipOutcome, lock: TrialLock | null) => {
+    if (lock) locks.push(lock);
+    outcomes.push(outcome);
+    args.onOutcome?.(outcome);
+  };
+  let tried = 0;
+  const next = async () => {
+    if (tried > 0) await new Promise((resolve) => setTimeout(resolve, args.pauseMs ?? MEMBERSHIP_TRIAL_PAUSE_MS));
+    tried += 1;
+  };
+  const members = args.memberIds?.length ? [...new Set(args.memberIds)] : null;
+  const season = args.seasonYear ?? null;
+
+  /** Every bill a family's season has already spoken for. */
+  const seen = new Set<string>();
+  const oneSeason = async (seed: string) => {
+    for (let again = false; ; again = true) {
+      const chargeIds = await readSeasonBillIds(args.client, seed);
+      for (const id of chargeIds) seen.add(id);
+      await next();
+      const { result, lock } = await rolledBack(args.client, chargeIds[0]!, (tx, onGlobalLock) => postSeasonHistory(tx, chargeIds, context, onGlobalLock));
+      if ("value" in result) return report(result.value, lock);
+      if (result.error instanceof BillsMoved && !again) continue;
+      const failure = result.error instanceof BillsMoved ? { reason: "CHANGED_DURING_THE_RUN" as const, detail: "its bills kept changing while the run waited for them" } : failureWords(result.error, ...chargeIds);
+      return report({ kind: "SEASON_LEFT_OUT", seasonYear: season, chargeIds, ...failure, billedCents: null }, lock);
+    }
+  };
+  const billsWhere: Prisma.MembershipSubscriptionChargeWhereInput = {
+    ...(season === null ? {} : { seasonYear: season }),
+    ...(members ? { OR: [{ recipientMemberId: { in: members } }, { coverage: { some: { subscription: { memberId: { in: members } } } } }] } : {}),
+  };
+  for (let cursor: string | undefined; ;) {
+    const page: { id: string }[] = await args.client.membershipSubscriptionCharge.findMany({ where: billsWhere, orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: { id: true } });
+    if (page.length === 0) break;
+    cursor = page.at(-1)!.id;
+    for (const { id } of page) if (!seen.has(id)) await oneSeason(id);
+  }
+
+  // Season rows with no bill in the app: counted, and left for part 4b.
+  const waiting = await args.client.memberSubscription.findMany({
+    where: { chargeCoverage: { none: {} }, OR: [{ xeroInvoiceId: { not: null } }, { manuallyMarkedPaidAt: { not: null } }], ...(season === null ? {} : { seasonYear: season }), ...(members ? { memberId: { in: members } } : {}) },
+    orderBy: { id: "asc" }, select: { id: true, seasonYear: true, xeroInvoiceId: true },
+  });
+  for (const row of waiting) report({ kind: "SEASON_ROW_WAITS", seasonYear: row.seasonYear, subscriptionId: row.id, why: row.xeroInvoiceId !== null ? "BILLED_ONLY_IN_XERO" : "MARKED_PAID_BY_HAND" }, null);
+
+  if (season === null) {
+    for (const fee of await readOldJoiningFees(args.client, members)) {
+      await next();
+      const { result, lock } = await rolledBack(args.client, fee.memberId, (tx) => postJoiningFeeHistory(tx, fee.memberId, context));
+      if ("value" in result) {
+        if (result.value) report(result.value, lock);
+      } else report({ kind: "FEE_LEFT_OUT", memberId: fee.memberId, ...failureWords(result.error, fee.memberId), feeCents: fee.feeCents }, lock);
+    }
+  }
+  return { outcomes, invoicesReadAt: invoices?.readAt ?? null, locks };
+}

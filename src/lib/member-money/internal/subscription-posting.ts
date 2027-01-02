@@ -109,20 +109,16 @@ async function withdrawCharge(tx: Db, context: MemberMoneyPostingContext, books:
 const recipientsOwn = (books: ChargeBooks) => books.owedBy.get(books.recipient.memberId);
 
 /**
- * R18 for a charge this transaction created, dated by the charge's own creation,
- * which is also the date its tax follows (`xero-tax-anchors.ts`). `voidedChargeIds`
- * are the voided charges the new one bills again (owner decision, 10 Nov 2026):
- * each still in the books is taken out, once, so the member owes the season once.
- * If any of them holds a receipt, nothing is taken out and nothing is posted:
- * the money for the season is already here, and the census reports the re-bill.
+ * Take the voided charges a bill replaces out of the books (owner decision,
+ * 10 Nov 2026): each still in them, once, so the member owes the season once. If
+ * any of them holds a receipt, nothing is taken out: the money for the season is
+ * already here. R18 does this for the bill it posts. The copy-in of old bills
+ * (#4521) calls it as well, for a bill already in the journal whose voided
+ * predecessor was not in it when that bill was posted. Caller holds `lock(1)`.
  */
-export async function postSubscriptionCharge(tx: Db, context: BookingJournalContext, input: Actor & {
-  facts: SubscriptionChargeFacts; createdAt: Date; voidedChargeIds?: readonly string[];
-}): Promise<"posted" | "already-posted" | "voided-charge-paid" | "journal-inactive"> {
+export async function withdrawReplacedVoidedCharges(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string; voidedChargeIds: readonly string[] }): Promise<"withdrawn" | "voided-charge-paid" | "journal-inactive"> {
   if (isBookingJournalInactive(context)) return "journal-inactive";
-  const { chargeId } = input.facts;
-  if (await eventPosted(tx, memberMoneyEventKeys.subscriptionCharge(chargeId))) return "already-posted";
-  const voided = [...new Set(input.voidedChargeIds ?? [])].filter((id) => id !== chargeId).sort();
+  const voided = [...new Set(input.voidedChargeIds)].filter((id) => id !== input.chargeId).sort();
   await lockSubscriptionCharges(tx, voided);
   const books: ChargeBooks[] = [];
   for (const id of voided) {
@@ -131,10 +127,28 @@ export async function postSubscriptionCharge(tx: Db, context: BookingJournalCont
   }
   const paid = books.filter((open) => open.collectedCents > 0);
   if (paid.length > 0) {
-    logger.warn({ chargeId, voidedChargeIds: paid.map((open) => open.chargeId) }, "A re-bill of a voided subscription charge that holds a payment was not posted to the journal: the subscription census lists it (#4519)");
+    logger.warn({ chargeId: input.chargeId, voidedChargeIds: paid.map((open) => open.chargeId) }, "A re-bill of a voided subscription charge that holds a payment was not posted to the journal: the subscription census lists it (#4519)");
     return "voided-charge-paid";
   }
   for (const open of books) await withdrawCharge(tx, context, open, { actorMemberId: input.actorMemberId, reason: "A new bill replaces this voided, unpaid one" });
+  return "withdrawn";
+}
+
+/**
+ * R18 for a charge this transaction created, dated by the charge's own creation,
+ * which is also the date its tax follows (`xero-tax-anchors.ts`). `voidedChargeIds`
+ * are the voided charges the new one bills again (`withdrawReplacedVoidedCharges`).
+ * If any of them holds a receipt, nothing is taken out and nothing is posted, and
+ * the census reports the re-bill.
+ */
+export async function postSubscriptionCharge(tx: Db, context: BookingJournalContext, input: Actor & {
+  facts: SubscriptionChargeFacts; createdAt: Date; voidedChargeIds?: readonly string[];
+}): Promise<"posted" | "already-posted" | "voided-charge-paid" | "journal-inactive"> {
+  if (isBookingJournalInactive(context)) return "journal-inactive";
+  const { chargeId } = input.facts;
+  if (await eventPosted(tx, memberMoneyEventKeys.subscriptionCharge(chargeId))) return "already-posted";
+  const replaced = await withdrawReplacedVoidedCharges(tx, context, { chargeId, voidedChargeIds: input.voidedChargeIds ?? [], actorMemberId: input.actorMemberId });
+  if (replaced !== "withdrawn") return replaced;
   const at = requireInstant(input.createdAt);
   await postMemberMoneyEvent(tx, receiptFactContext(context, at), planSubscriptionCharge(input.facts,
     { taxAnchorDate: clubCalendarDateOf(at, context.zone), actorMemberId: input.actorMemberId }));

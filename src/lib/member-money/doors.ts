@@ -120,6 +120,7 @@ export {
   reverseSubscriptionXeroReceiptsOfVoid,
   topUpSubscriptionManualReceipt,
   waiveSubscriptionCharge,
+  withdrawReplacedVoidedCharges,
 } from "./internal/subscription-posting";
 // ALP-1396: whether a voided charge is owed or was taken out, and whether a payment stands on it. A read.
 export { voidedChargeBooks, type VoidedChargeBooks } from "./internal/charge-standing";

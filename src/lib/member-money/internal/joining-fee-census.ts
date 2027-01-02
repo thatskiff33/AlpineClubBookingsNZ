@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { memberInvoiceLinkWhere } from "../../joining-fee-links";
 import { journalStandingOfCharges } from "./charge-standing";
 import { listJoiningFeesWithoutRow, readPostedJoiningFees } from "./joining-fee-read";
-import type { SubscriptionCensus } from "./subscription-census";
+import type { ChargePosition, SubscriptionCensus } from "./subscription-census";
 import { receiptsOfCharges, retiredPaymentIds } from "./subscription-receipt-read";
 
 /**
@@ -14,6 +14,8 @@ import { receiptsOfCharges, retiredPaymentIds } from "./subscription-receipt-rea
  * live invoice was raised for another amount, by an earlier release; `cents` is the
  * difference. `DELETED_PAYMENT_STANDS`, as for a subscription.
  *
+ * `onlyFeeIds`: these fees' members and nobody else (`readSubscriptionCensus`'s `only`).
+ *
  * INFORMATION. `JOINING_FEE_INVOICE_UNNAMED`: its row names no invoice, while its member
  * has one linked that no fee names, so a payment on it may not be counted: an operation
  * an earlier release ran twice, or an older invoice a merge brought.
@@ -21,11 +23,15 @@ import { receiptsOfCharges, retiredPaymentIds } from "./subscription-receipt-rea
  * made when the app next meets it; one that only says exempt is not listed. `TWO_JOINING_FEES`: a merge left its member with
  * more than one, each listed. `CASH_HELD`, as for a subscription.
  */
-export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promise<Pick<SubscriptionCensus, "faults" | "information">> {
+export async function readJoiningFeeCensus(tx: Prisma.TransactionClient, onlyFeeIds?: readonly string[]): Promise<Pick<SubscriptionCensus, "faults" | "information">> {
   const faults: SubscriptionCensus["faults"] = [];
   const information: SubscriptionCensus["information"] = [];
   const finding = <Kind>(kind: Kind, chargeId: string, cents: number) => ({ kind, chargeId, seasonYear: null, cents });
-  const fees = await tx.memberJoiningFeeCharge.findMany({ orderBy: { id: "asc" }, select: { id: true, memberId: true, chargedCents: true, xeroInvoiceId: true } });
+  // Every fee of the members named: a member with two is judged by both.
+  const members = onlyFeeIds && await tx.memberJoiningFeeCharge.findMany({ where: { id: { in: [...onlyFeeIds] } }, select: { memberId: true } });
+  const fees = await tx.memberJoiningFeeCharge.findMany({
+    ...(members ? { where: { memberId: { in: members.map((fee) => fee.memberId) } } } : {}), orderBy: { id: "asc" }, select: { id: true, memberId: true, chargedCents: true, xeroInvoiceId: true },
+  });
   const ids = fees.map((fee) => fee.id);
   const posted = new Map((await readPostedJoiningFees(tx, ids)).map((fee) => [fee.feeId, fee]));
   const standing = await journalStandingOfCharges(tx, ids);
@@ -52,8 +58,20 @@ export async function readJoiningFeeCensus(tx: Prisma.TransactionClient): Promis
     if (held > 0) information.push(finding("CASH_HELD", fee.id, held));
     if (charged > 0 && fees.some((other) => other.id !== fee.id && other.memberId === fee.memberId && other.chargedCents !== null)) information.push(finding("TWO_JOINING_FEES", fee.id, charged));
   }
-  for (const missing of await readPostedJoiningFees(tx, await listJoiningFeesWithoutRow(tx))) {
+  // Journal-wide, so not part of a look at a few fees.
+  for (const missing of onlyFeeIds ? [] : await readPostedJoiningFees(tx, await listJoiningFeesWithoutRow(tx))) {
     if (missing.chargedCents !== null) information.push(finding("JOINING_FEE_WITHOUT_ROW", missing.feeId, missing.chargedCents));
   }
   return { faults, information };
+}
+
+/** What the journal holds for one joining fee, as `readChargePositions` says it of a subscription charge. */
+export async function readJoiningFeePosition(tx: Prisma.TransactionClient, feeId: string): Promise<ChargePosition> {
+  const [posted] = await readPostedJoiningFees(tx, [feeId]);
+  const stands = (await journalStandingOfCharges(tx, [feeId])).get(feeId)?.stands ?? false;
+  const receipts = await receiptsOfCharges(tx, [feeId]);
+  return {
+    chargeId: feeId, billedCents: posted ? posted.chargedCents ?? 0 : null, liveCents: stands ? posted?.chargedCents ?? 0 : 0,
+    receivedCents: receipts.reduce((sum, receipt) => sum + receipt.amountCents, 0), appliedCents: receipts.reduce((sum, receipt) => sum + receipt.appliedCents, 0),
+  };
 }

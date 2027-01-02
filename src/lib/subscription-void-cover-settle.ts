@@ -41,6 +41,7 @@ import {
   resolveSubscriptionMoneyPostingContext,
   restoreClearedVoidedCharge,
   voidedChargeBooks,
+  type BookingJournalContext,
   type VoidedChargeBooks,
 } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
@@ -91,6 +92,7 @@ interface VoidedCharge {
 }
 
 /** The Xero side of the answer, read before any transaction. */
+export type CoverReadings = XeroReadings;
 interface XeroReadings {
   match: SubscriptionInvoiceMatchOptions;
   /** Null where Xero did not answer, undefined where it holds none; an id never asked about has no entry. */
@@ -216,30 +218,55 @@ function xeroReader(season: SeasonLook | null) {
 async function applyChange(charge: VoidedCharge, change: Change, readings: XeroReadings | null): Promise<boolean> {
   const journal = await resolveSubscriptionMoneyPostingContext();
   if (isBookingJournalInactive(journal)) return false;
-  const { chargeId } = charge;
-  return prisma.$transaction(async (tx) => {
-    // Revenue is taken back or put back; a task moves none.
-    if (!isTaskOnly(change)) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await lockSubscriptionCharges(tx, [chargeId]);
-    const [now] = await readVoidedCharges(tx, { id: chargeId });
-    // An invoice linked since Xero was read is not among the readings, so it is not known.
-    if (!now || changeDue(now, readings, change === "close-task") !== change) return false;
-    if (change === "tell-officer") return raisePartCoveredTask(tx, { ...now, missing: missingOf(now, readings) });
-    if (change === "close-task") {
-      await closePartCoveredTasks(tx, [chargeId], "this is no longer a bill that another invoice covers only in part, with someone still in the club left out.");
-      return true;
-    }
-    if (change === "clear") {
-      if ((await clearCoveredVoidedCharge(tx, journal, { chargeId })) === 0) return false;
-      await closePartCoveredTasks(tx, [chargeId], "another invoice now covers everyone on this bill, so it is no longer owed.");
-      return true;
-    }
-    if ((await restoreClearedVoidedCharge(tx, journal, { chargeId })) === 0) return false;
-    // Cash marked by hand while the bill was out of the books had nothing to pay until now.
-    const marked = now.members.find((member) => member.markedByHand);
-    if (marked) await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: marked.rowId, heldChargeIds: [chargeId], marking: false });
+  return prisma.$transaction((tx) => settleVoidedChargeIn(tx, journal, charge.chargeId, change, readings), LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
+/** The body of that transaction: its locks, every local fact again, then the one change if it is still the one due. */
+async function settleVoidedChargeIn(tx: Prisma.TransactionClient, journal: BookingJournalContext, chargeId: string, change: Change, readings: XeroReadings | null): Promise<boolean> {
+  // Revenue is taken back or put back; a task moves none.
+  if (!isTaskOnly(change)) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+  await lockSubscriptionCharges(tx, [chargeId]);
+  const [now] = await readVoidedCharges(tx, { id: chargeId });
+  // An invoice linked since Xero was read is not among the readings, so it is not known.
+  if (!now || changeDue(now, readings, change === "close-task") !== change) return false;
+  if (change === "tell-officer") return raisePartCoveredTask(tx, { ...now, missing: missingOf(now, readings) });
+  if (change === "close-task") {
+    await closePartCoveredTasks(tx, [chargeId], "this is no longer a bill that another invoice covers only in part, with someone still in the club left out.");
     return true;
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  }
+  if (change === "clear") {
+    if ((await clearCoveredVoidedCharge(tx, journal, { chargeId })) === 0) return false;
+    await closePartCoveredTasks(tx, [chargeId], "another invoice now covers everyone on this bill, so it is no longer owed.");
+    return true;
+  }
+  if ((await restoreClearedVoidedCharge(tx, journal, { chargeId })) === 0) return false;
+  // Cash marked by hand while the bill was out of the books had nothing to pay until now.
+  const marked = now.members.find((member) => member.markedByHand);
+  if (marked) await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: marked.rowId, heldChargeIds: [chargeId], marking: false });
+  return true;
+}
+
+/**
+ * The member-money trial run's way in (#4521): the money change due on one voided
+ * bill, judged by this rule from invoices that were read before the transaction
+ * opened, and made by the body the live check runs. It moves money only: an
+ * officer's task is never raised or closed for a bill it leaves alone. An invoice
+ * with no entry among `invoices` is not known, so the debt stays. The caller holds
+ * `lock(1)`, then the charge's row.
+ */
+export async function settleVoidedChargeFromReadIn(tx: Prisma.TransactionClient, journal: BookingJournalContext, chargeId: string, readings: CoverReadings): Promise<"clear" | "restore" | null> {
+  const [charge] = await readVoidedCharges(tx, { id: chargeId });
+  const change = charge ? changeDue(charge, readings) : null;
+  if (!change || isTaskOnly(change)) return null;
+  return (await settleVoidedChargeIn(tx, journal, chargeId, change, readings)) ? change : null;
+}
+
+/** What invoices read earlier say, ready for the rule: which the app raised itself, and the club's way of telling a subscription invoice. No provider is asked. */
+export async function coverReadingsOf(invoices: ReadonlyMap<string, Invoice | null | undefined>): Promise<CoverReadings> {
+  const match = await buildSubscriptionInvoiceMatchOptions(await refreshFinancialYearConfig());
+  const read = [...invoices.values()].flatMap((invoice) => invoice ?? []);
+  const raised = await membershipFeeInvoices(read);
+  return { match, invoices, raisedByApp: new Set(read.flatMap((invoice) => (raised.has(invoice) && invoice.invoiceID ? [invoice.invoiceID] : []))) };
 }
 
 /** The invoices Xero gave no answer for where the answer could still change what is done. */
