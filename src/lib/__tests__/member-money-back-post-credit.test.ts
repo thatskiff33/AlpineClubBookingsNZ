@@ -216,7 +216,7 @@ describe("a member's credit and the bookings it paid", () => {
     const t = oldCredit().grant("grant", 1_000, day("02-10"));
     const { client } = t.db.rollingBack();
     const { postMemberCreditGrant } = await import("@/lib/member-money/doors");
-    await postMemberCreditGrant(client, memberMoneyTestContext(), { rule: "R11", classification: "officer", memberId: M, memberCreditId: "grant", cents: 1_000, reason: "Goodwill", approval: { requestId: "r", requesterId: ASKER, approverId: OFFICER, reason: "Goodwill" } });
+    await postMemberCreditGrant(t.db.tx, memberMoneyTestContext(), { rule: "R11", classification: "officer", memberId: M, memberCreditId: "grant", cents: 1_000, reason: "Goodwill", approval: { requestId: "r", requesterId: ASKER, approverId: OFFICER, reason: "Goodwill" } });
     const trial = await runMemberMoneyTrial({ client: client as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"], pauseMs: 0 });
     expect(trial.outcomes).toMatchObject([{ kind: "CREDIT_ALREADY_POSTED", ledgerCents: 1_000, appCents: 1_000 }]);
   });
@@ -350,7 +350,7 @@ describe("never guessed", () => {
     const t = oldCredit().grant("grant", 5_000, day("02-10")).sold("b", 1_000, day("03-01")).spend("spend", "b", 1_000, day("03-01"));
     const { client } = t.db.rollingBack();
     const { postMemberCreditGrant } = await import("@/lib/member-money/doors");
-    await postMemberCreditGrant(client, memberMoneyTestContext(), { rule: "R11", classification: "officer", memberId: M, memberCreditId: "grant", cents: 4_900, reason: "Goodwill", approval: { requestId: "r", requesterId: ASKER, approverId: OFFICER, reason: "Goodwill" } });
+    await postMemberCreditGrant(t.db.tx, memberMoneyTestContext(), { rule: "R11", classification: "officer", memberId: M, memberCreditId: "grant", cents: 4_900, reason: "Goodwill", approval: { requestId: "r", requesterId: ASKER, approverId: OFFICER, reason: "Goodwill" } });
     const { outcomes } = await runMemberMoneyTrial({ client: client as unknown as Parameters<typeof runMemberMoneyTrial>[0]["client"], pauseMs: 0 });
     expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "LEFT_OUT", bookingId: "b", reason: "CREDIT_LEFT_OUT" },
       { kind: "CREDIT_LEFT_OUT", ledgerCents: 4_900, appCents: 4_000, rows: [{ creditId: "spend", reason: "booking left out", bookingId: "b" }], problems: expect.arrayContaining(["credit row grant is $50.00, and the journal holds $49.00 for it"]) }]);
