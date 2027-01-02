@@ -2,7 +2,7 @@ import type { XeroSyncOperation } from "@prisma/client";
 import logger from "@/lib/logger";
 import { ownRunningClaim } from "@/lib/xero-operation-outcome-guard";
 import { prisma } from "@/lib/prisma";
-import { XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { isDateLockedRefundNote } from "@/lib/xero-operation-error-codes";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { asRecord } from "@/lib/xero-json";
 import {
@@ -101,7 +101,7 @@ export async function enqueueXeroSyncOperationRetry(
     throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
   }
   // #4391: nor, unattended, a request's fresh note whose day was locked: a person was told to raise it by hand, and may have.
-  if (options?.unattended && operation.lastErrorCode === XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE) {
+  if (options?.unattended && isDateLockedRefundNote(operation)) {
     throw new XeroOperationRetryError("Xero would not take this credit note because its date is in a locked period, so someone may have raised it by hand. Look in Xero first, then mark it resolved or retry it on its own: Retry all does not send it again.", 409);
   }
   // #4688 (`INV-INT-035`): never queued while Xero holds an unrecorded refund note on the payment - Retry all

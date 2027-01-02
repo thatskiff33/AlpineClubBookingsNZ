@@ -1,5 +1,5 @@
 /**
- * #5185 (Ledger M4d): the six hand-back classes (`classifyHandBacks`) and comparison report v3
+ * #5185 (Ledger M4d): the hand-back classes (`classifyHandBacks`) and comparison report v3
  * (`JOURNAL_REFUND_PAYABLE`), judged from the facts the census reads. Pure. The same over real door postings on
  * PostgreSQL is in `member-money-hand-backs.realdb.test.ts` and `booking-ledger-projection-census.realdb.test.ts`.
  */
@@ -8,6 +8,8 @@ import { journalRefundPayableComparison, withJournalChargeComparison } from "@/l
 import { BOOKING_LEDGER_INTEGRITY_KINDS, type BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
+import { bankRefundVoidFollowUpReviewContext } from "@/lib/bank-refund-void-follow-up-copy";
+import { handBacksKeptAfterVoid } from "@/lib/refund-request-hand-backs";
 import { classifyHandBacks, HAND_BACK_CENSUS_CLASSES, type BookingHandBackJournal, type HandBackCensusClass, type UnbalancedRefundFinding } from "@/lib/member-money";
 
 const B = "census-5185";
@@ -28,7 +30,7 @@ const lateCapture = (id: string, intent: string, overrides: Partial<Task> = {}) 
   task(id, { kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, status: "DISMISSED", completedAt: AFTER, amountCents: 2_500, ...overrides });
 
 function facts(overrides: Partial<BookingHandBackJournal> = {}): BookingHandBackJournal {
-  return { handBackSince: ERA, m6bSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), openRefundPayableCents: 0, hasUnsettledRefundDebt: false, journalCardRefundKeys: new Set(),
+  return { handBackSince: ERA, m6bSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), keptAfterVoid: new Set(), openRefundPayableCents: 0, hasUnsettledRefundDebt: false, journalCardRefundKeys: new Set(),
     captureReturnDebts: new Set(), captureReturnsWithRow: new Set(), ...overrides };
 }
 const kinds = (input: BookingHandBackJournal) => classifyHandBacks(B, input).map((finding) => `${finding.kind} ${finding.identity}`);
@@ -114,6 +116,27 @@ describe("the hand-back classes (#5185)", () => {
   });
 });
 
+describe("a refund request's hand-back undone by a void, then kept by the club (#4391)", () => {
+  const request = paidTask("paid", { occurrenceKey: "refund-request-hand-back:rr-1" });
+  const followUp = (id: string, originalTaskId: string, status: string, refundRequestId: string | null = "rr-1") => ({
+    id, status, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `bank-refund-void:payment:${id}`,
+    reviewContext: bankRefundVoidFollowUpReviewContext({ voidedCreditNoteId: id, voidedCreditNoteNumber: null, voidedAt: "2026-06-21T00:00:00.000Z", originalTaskId, reversedLineId: "line", retiredNotFoundInXero: false, refundRequestId }),
+  });
+
+  it("names the task that first paid, back through a later void; an open or confirmed question, or a payment's own note, names none", () => {
+    expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "DISMISSED")])]).toEqual(["paid"]);
+    expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "COMPLETED"), followUp("two", "one", "DISMISSED")])]).toEqual(["paid"]);
+    expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "OPEN")])]).toEqual([]);
+    expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "COMPLETED")])]).toEqual([]);
+    expect([...handBacksKeptAfterVoid([request, followUp("one", "paid", "DISMISSED", null)])]).toEqual([]);
+  });
+
+  it("is listed only while its R14 is live", () => {
+    expect(kinds(facts({ tasks: [request], debts: new Map([["paid", 0]]), payments: new Map([["paid", { applied: true }]]), keptAfterVoid: new Set(["paid"]) }))).toEqual(["UNDONE_HAND_BACK_STILL_POSTED paid"]);
+    expect(kinds(facts({ tasks: [{ ...request, createdAt: BEFORE, completedAt: BEFORE }], keptAfterVoid: new Set(["paid"]) }))).toEqual([]);
+  });
+});
+
 /** M6b (#4518): a group organiser's own task, and one joiner's share of it as its booking's census reads it. */
 const GROUP_KEY = "group-organiser-hand-back:settlement";
 const groupTask = (id: string, overrides: Partial<Task> = {}) => task(id, { paymentId: null, occurrenceKey: GROUP_KEY, groupSharesCents: 8_000, ...overrides });
@@ -160,6 +183,7 @@ const SEEDED: Record<HandBackCensusClass, BookingHandBackJournal> = {
   HAND_BACK_OBLIGATION_DRIFT: facts({ tasks: [paidTask("bad")], debts: new Map([["bad", 8_000]]), payments: new Map([["bad", { applied: true }]]) }),
   GROUP_HAND_BACK_SHARES_DRIFT: facts({ tasks: [groupTask("bad", { groupSharesCents: 7_000 })] }),
   KEEP_WITHOUT_EVENT: facts({ tasks: [lateCapture("bad", "pi_bad")], keeps: new Map([["pi_bad", false]]) }),
+  UNDONE_HAND_BACK_STILL_POSTED: facts({ tasks: [paidTask("bad")], debts: new Map([["bad", 0]]), payments: new Map([["bad", { applied: true }]]), keptAfterVoid: new Set(["bad"]) }),
 };
 
 describe("every hand-back class is reported for a seeded bad row (#5185)", () => {

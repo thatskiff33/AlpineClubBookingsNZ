@@ -198,7 +198,9 @@ now takes the refund back out of the payment's records that night and puts it on
 
 **What happens on the first night.** At 02:25 club time after the upgrade, the app
 does this for **every** refund-request note already voided in Xero, or retired
-because Xero does not hold it, however long ago. A note is left alone where the
+because Xero does not hold it, however long ago. It goes by what the app has
+recorded: a void Xero never told the app about is followed up the night after the
+app reads that note again. A note is left alone where the
 same request has another live note. Each other refund comes out of its payment's refunded total and becomes one
 question for the treasurer. One the app cannot match to a refund is listed on
 **Stuck States** instead. So a club with old voids may see several at once, and
@@ -225,9 +227,9 @@ the morning after, and to do this before answering each one:
 the Xero module off stops it along with the rest of Xero, and going back to the
 previous release stops it too. Neither reverses what was already undone.
 
-- The previous release shows an open question for a refund request but refuses to
-  mark it paid back. It can close one as kept by the club. Leave them open until
-  the new version is back, unless the club is keeping the money.
+- The previous release shows an open question for a refund request as an ordinary
+  refund, without the question, and refuses to mark it paid back. Leave it open until
+  the new version is back. Use **Dismiss** only if the club is keeping the money.
 - The previous release shows these requests as refunded again, even one the club
   kept, until the new version is back.
 - If a payment's Xero credit notes are synced while the previous release runs, its

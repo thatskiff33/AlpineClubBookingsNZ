@@ -1228,8 +1228,8 @@ approving it later reverses the keep first. Every production
 `postHandBackObligation`), recorded by another step, or not a debt
 (`manual-refund-task-creation-census.test.ts`). `booking-ledger:census`
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
-`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT` and
-`GROUP_HAND_BACK_SHARES_DRIFT` as
+`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT`,
+`UNDONE_HAND_BACK_STILL_POSTED` (#4391) and `GROUP_HAND_BACK_SHARES_DRIFT` as
 integrity findings, excluding history before each kind's first journal event
 (never an open `GROUP_HAND_BACK_SHARES_DRIFT`), and
 `REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.

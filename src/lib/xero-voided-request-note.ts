@@ -5,18 +5,27 @@
 import type { Prisma } from "@prisma/client";
 
 import { readRefundRequestIdFromOperation, readRefundRequestIdFromPayload, REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
+import { asRecord } from "@/lib/xero-json";
 import { isRefundCreditNoteLinkCancelledInXero, readRefundRequestNoteLinks } from "@/lib/xero-refund-note-status";
 
 /**
+ * #4391: what a fresh note's create row records of the voided notes it replaces, from its key's after-void parts
+ * (`refundNoteKeyAfterVoidParts`). On the payload, because `buildXeroIdempotencyKey` shortens a key of this length to a
+ * hash, so the ids cannot be read back out of it.
+ */
+export function reRaiseAfterVoidsStamp(afterVoidParts: readonly string[]): { afterVoidCreditNoteIds?: string[] } {
+  const [, ...creditNoteIds] = afterVoidParts;
+  return creditNoteIds.length > 0 ? { afterVoidCreditNoteIds: creditNoteIds } : {};
+}
+
+/**
  * #4391 (`INV-ADDPAY-041`): whether this create row is the FRESH note a person asked for after the request's own was
- * voided: its key names every one of the request's notes Xero voided (`refundNoteKeyAfterVoidParts`), so it can only
+ * voided: it names every one of the request's notes Xero voided (`reRaiseAfterVoidsStamp`), so it can only
  * raise a note made after them. Such a row may be retried like any other; one from before the latest void may not.
  */
-export function isReRaiseAfterVoids(operation: { correlationKey?: string | null; idempotencyKey?: string | null }, voidedNoteIds: Iterable<string>): boolean {
-  const parts = (operation.correlationKey ?? operation.idempotencyKey ?? "").split(":");
-  const at = parts.indexOf("after-void");
-  const named = new Set(at < 0 ? [] : parts.slice(at + 1));
-  return named.size > 0 && [...voidedNoteIds].every((id) => named.has(id));
+export function isReRaiseAfterVoids(operation: { requestPayload: unknown }, voidedNoteIds: Iterable<string>): boolean {
+  const named = asRecord(operation.requestPayload)?.afterVoidCreditNoteIds;
+  return Array.isArray(named) && named.length > 0 && [...voidedNoteIds].every((id) => named.includes(id));
 }
 
 /**
@@ -32,7 +41,7 @@ export function refundRequestNoteVoidedWithNoLive(
   refundRequestId: string,
   operations: ReadonlyArray<{ entityType: string; operationType: string; xeroObjectId: string | null; requestPayload: unknown; correlationKey?: string | null; idempotencyKey?: string | null }>,
   activeLinks: ReadonlyArray<{ xeroObjectType: string; role: string; xeroObjectId: string; metadata: unknown }>,
-  operation?: { correlationKey?: string | null; idempotencyKey?: string | null },
+  operation?: { requestPayload: unknown },
 ): boolean {
   const noteIds = new Set(
     operations

@@ -1369,7 +1369,7 @@ _Legacy: settles tasks raised before #4317._
 - **A refund request's own note** (`INV-PAY-118`, #4195) too: its voided
   mirror goes inactive and never covers the request. Only a person's answer
   re-raises one (`INV-ADDPAY-042`), never a retry, bar that fresh note's own; its key
-  names the voided notes. The inbound void moves no refunded total.
+  and row name the voided notes. The inbound void moves no refunded total.
 - **The reissue's key** (`refundNoteKeyAfterVoidParts`, row and Xero alike).
   After a void it appends `after-void:<sorted ids>`: every
   refund note, live or voided, recorded at the key's watermark (v2) or amount

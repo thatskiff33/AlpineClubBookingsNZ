@@ -15,7 +15,7 @@ import { markedEditsAtBuild } from "@/lib/xero-primary-invoice-fee-at-link";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import { namesItsInvoice } from "@/lib/xero-booking-invoice-mark";
 import { CREATE_SENDING_KEY, earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { endedWithoutAnAnswer, ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
+import { endedWithoutAnAnswer, ENDED_WITHOUT_AN_ANSWER_CODES, isDateLockedRefundNote } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
 import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
 import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -374,7 +374,10 @@ export async function otherSendRetryRefusal(operation: HeldOperation & Parameter
   const settled = findSettledSend(operation, others, settles);
   if (!settled) {
     const inDoubt = unattended && others.find((row) => endedInDoubtBeforeCodes(row) && !others.some((send) => send.id !== row.id && settles(send, row)));
-    return inDoubt ? anotherSendInDoubt(inDoubt.id) : null;
+    if (inDoubt) return anotherSendInDoubt(inDoubt.id);
+    // #4391: its officer was told to raise this note by hand on that other row, and may have.
+    const dateLocked = unattended && others.find((row) => isDateLockedRefundNote(row) && !others.some((send) => send.id !== row.id && settles(send, row)));
+    return dateLocked ? anotherSendDateLocked(dateLocked.id) : null;
   }
   return `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by another send"}, operation ${settled.id}, so there is nothing to retry here.${sharesItsKeyWithAnyRefund(operation) ? ANOTHER_REFUND_IS_RAISED : ""}`;
 }
@@ -398,6 +401,9 @@ const anotherSendUnanswered = (id: string) =>
 
 const anotherSendInDoubt = (id: string) =>
   `This document was also sent by operation ${id}, which failed with an error of Xero's own or a dropped connection, so it may already be in Xero. Look there first. If it is there, resolve operation ${id}; if not, retry this one on its own: Retry all does not send it again.`;
+
+const anotherSendDateLocked = (id: string) =>
+  `This document was also sent by operation ${id}, which Xero refused because its date is in a locked period, so someone may have raised it by hand. Look in Xero first, then mark operation ${id} resolved or retry it on its own: Retry all does not send it again.`;
 
 const anotherSendRunning = (id: string) =>
   `Operation ${id} is sending this same document, or its worker stopped before it heard from Xero, so it may already be there. If operation ${id} is still running after ${STALE_RUNNING_XERO_OPERATION_MINUTES} minutes, mark it failed and follow the steps on that operation, not this one.`;

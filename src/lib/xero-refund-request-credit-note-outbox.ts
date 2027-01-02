@@ -6,6 +6,7 @@ import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox
 import { readResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 import { refundNoteKeyAfterVoidParts } from "@/lib/xero-refund-note-status";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
+import { reRaiseAfterVoidsStamp } from "@/lib/xero-voided-request-note";
 
 /**
  * #3827, owner decision D-3813-8 (`INV-PAY-118`): queue a refund request's
@@ -93,7 +94,7 @@ export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
       refundAmountCents: amountCents,
       refundMethod: "internet-banking",
       refundRequestId,
-      ...(params.reRaise ? { documentDate: params.reRaise.documentDate } : {}),
+      ...(params.reRaise ? { documentDate: params.reRaise.documentDate, ...reRaiseAfterVoidsStamp(afterVoid) } : {}),
     },
     createdByMemberId: params.createdByMemberId ?? null,
     store: db,

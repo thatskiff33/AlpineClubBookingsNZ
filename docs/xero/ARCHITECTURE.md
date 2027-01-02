@@ -4136,7 +4136,7 @@ no transaction, no lock, no write, no provider call; `--list` adds ids,
 classifier into: awaiting heal; handled (follow-up, spare, answered, picked);
 deferred; spare; undo with the payment's total already below its detail or
 still equal to it; unmatched by reason (amount unknown, no line, ambiguous,
-detail short, paid another way, coverage unknown, partly picked - counted at
+detail short, paid another way, coverage unknown, linked twice, resolved by hand, partly picked - counted at
 what is left to pick). It also counts bank-transfer payments whose
 total is below their detail with no void, which the job never touches, and
 says how many payments hold several voids (each note is counted against today's

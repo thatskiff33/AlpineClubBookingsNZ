@@ -11485,6 +11485,10 @@ describe("a refund request's own note never answers for the payment's refund not
     const failedRow = requestNote({ status: "FAILED", xeroObjectId: null, xeroObjectType: null });
     // An earlier inline retry raised cn_request on a row of its own.
     const raisedRow = requestNote({ id: "operation_request_note_retry" });
+    /** The fresh note a person asked for after cn_request was voided, failed. */
+    const freshNote = (overrides: Parameters<typeof requestNote>[0]) =>
+      requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null,
+        requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 3000, refundMethod: "internet-banking", refundRequestId: "rr_1", documentDate: "2026-03-14", afterVoidCreditNoteIds: ["cn_request"] }, ...overrides });
     const officerDecides = expect.objectContaining({
       code: "BLOCKED_BY_XERO_OPERATION",
       safeToAutoApply: false,
@@ -11520,21 +11524,22 @@ describe("a refund request's own note never answers for the payment's refund not
     });
 
     it("MUTATION (#4391): the fresh note a person asked for, which then failed, keeps its Retry; one from before a later void does not", async () => {
-      const key = (...voided: string[]) => `payment:payment_1:refund-request-credit-note:rr_1:v1:after-void:${voided.join(":")}`;
-      const fresh = requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null, correlationKey: key("cn_request"), idempotencyKey: key("cn_request") });
+      const fresh = freshNote({});
       const retried = await run({ operations: [raisedRow, fresh], links: [], payment: { refundedAmountCents: 3000 } });
       expect(retried.actions.map((action) => action.key)).toContain("retry:operation_fresh_note");
-      const overtaken = await run({ operations: [raisedRow, requestNote({ id: "operation_second", xeroObjectId: "cn_second", correlationKey: key("cn_request") }), fresh], links: [], payment: { refundedAmountCents: 3000 } });
+      const overtaken = await run({ operations: [raisedRow, requestNote({ id: "operation_second", xeroObjectId: "cn_second" }), fresh], links: [], payment: { refundedAmountCents: 3000 } });
       expect(overtaken.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
       expect(overtaken.findings).toContainEqual(officerDecides);
     });
 
     it("MUTATION (#4391): a fresh note whose day is locked is never retried by --apply, as a person was told to raise it by hand", async () => {
-      const key = "payment:payment_1:refund-request-credit-note:rr_1:v1:after-void:cn_request";
-      const locked = requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null, correlationKey: key, idempotencyKey: key, lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
+      const locked = freshNote({ lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
       const booking = await run({ operations: [raisedRow, locked], links: [], payment: { refundedAmountCents: 3000 } });
       expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
       expect(booking.findings).toContainEqual(expect.objectContaining({ code: "BLOCKED_BY_XERO_OPERATION", safeToAutoApply: false, summary: expect.stringContaining("Raise it by hand in Xero, then mark the job resolved") }));
+      // Nor the earlier send its Retry left failed, which is the same document.
+      const beside = await run({ operations: [raisedRow, freshNote({}), freshNote({ id: "operation_locked", lastErrorCode: "REFUND_NOTE_DATE_LOCKED" })], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(beside.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
     });
 
     it("a live own note leaves the Retry as it was", async () => {

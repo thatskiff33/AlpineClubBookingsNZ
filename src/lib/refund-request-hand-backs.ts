@@ -27,6 +27,23 @@ export function handBacksUndoneByVoid(tasks: readonly RefundRequestTaskFacts[]):
   return new Set(tasks.flatMap((task) => (isBankRefundVoidFollowUpTask(task) ? (readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []) : [])));
 }
 
+/**
+ * The refund requests' hand-backs a person has said never reached the member, or that the club keeps: a follow-up of the
+ * request's voided note was dismissed. Each is named by the task that first paid it, back through any later voids. A
+ * follow-up still open asks a question, so its hand-back is not among these.
+ */
+export function handBacksKeptAfterVoid(tasks: ReadonlyArray<RefundRequestTaskFacts & { id: string; status: string }>): Set<string> {
+  const originalOf = new Map(tasks.flatMap((task) => {
+    const context = isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
+    return context?.refundRequestId ? [[task.id, context.originalTaskId] as const] : [];
+  }));
+  const firstPaid = (id: string): string => {
+    const original = originalOf.get(id);
+    return original === undefined ? id : firstPaid(original);
+  };
+  return new Set(tasks.filter((task) => task.status === "DISMISSED" && originalOf.has(task.id)).map((task) => firstPaid(task.id)));
+}
+
 /** Whether the task pays a member's APPEAL: its own hand-back, or the re-confirmation raised when Xero voided its note. */
 export function paysAppeal(task: RefundRequestTaskFacts): boolean {
   const requestId = refundRequestIdOfTask(task);

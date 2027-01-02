@@ -514,7 +514,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         known(
           "PERIOD_LOCKED",
           "Xero refused this fresh refund credit note because its date is in a period that has been locked.",
-          "It replaces a note that was voided in Xero, so it must carry that note's date. The app never dates it another day.",
+          "It replaces an earlier note, so it must carry that note's date. The app never dates it another day.",
           "Raise the credit note by hand in Xero, then use “Resolve (fixed in Xero)” on this row. If the period is unlocked instead, press Retry in background: the date stays the same.",
         ),
       );

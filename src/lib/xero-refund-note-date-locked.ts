@@ -11,7 +11,7 @@ export class RefundNoteDateLockedError extends Error {
   readonly code = XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE;
   constructor(documentDate: string, options?: ErrorOptions) {
     super(
-      `Xero would not take this refund credit note because its date, ${documentDate}, is in a locked period. It must keep the date of the voided note it replaces, so the app will not date it any other day. Raise the credit note by hand in Xero, then mark this job resolved.`,
+      `Xero would not take this refund credit note because its date, ${documentDate}, is in a locked period. It must keep the date of the note it replaces, so the app will not date it any other day. Raise the credit note by hand in Xero, then mark this job resolved.`,
       options,
     );
   }

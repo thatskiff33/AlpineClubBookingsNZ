@@ -71,8 +71,9 @@ export async function readPickableHandBackLines(
 ): Promise<PickableHandBackLine[]> {
   const out: PickableHandBackLine[] = [];
   const candidates = await undoableHandBacksOf(db, note, bookingId);
-  // #4391: nor one the payment's detail no longer holds, which no pick could take back: the row then takes an answer.
-  const unwindableCents = candidates.length > 0 ? await unwindableHandBackCents(db, note.paymentId) : 0;
+  // #4391: nor, for a request's note, one the payment's detail no longer holds, which no pick could take back: the row
+  // then takes an answer. The payment's own notes keep #4162's list.
+  const unwindableCents = isRequestNote(note.link) && candidates.length > 0 ? await unwindableHandBackCents(db, note.paymentId) : Infinity;
   for (const { line, refundRequestId } of candidates) {
     const amountCents = lineCents(line);
     if (amountCents > unwindableCents || (remainingCents !== null && amountCents > remainingCents)) continue;

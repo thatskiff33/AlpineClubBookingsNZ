@@ -2741,7 +2741,11 @@ organiser's hand-back is read as one hand-back per joiner, on the joiner's booki
 excluding any from before the journal's first debt for a share or for raced cash,
 and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
 its amount, of any age while it is open: paying it is recorded as before, but the journal cannot say whose money
-went back. Dismissed cash that raced a later invoice's cancellation stays listed as
+went back. `UNDONE_HAND_BACK_STILL_POSTED` (#4391) names a refund request's hand-back
+whose Xero note was voided and whose question the treasurer then answered "the club
+keeps it": the payment says the money stayed, and the journal still says it left the
+bank. Nothing posts that reversal yet (ledger M10), so it stays listed; check the
+answer was right, then acknowledge it. Dismissed cash that raced a later invoice's cancellation stays listed as
 `HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
@@ -2989,7 +2993,7 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, the six hand-back classes (#5185, #4518,
+  posts nothing, the seven hand-back classes (#5185, #4518, #4391,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
   explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
   [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).

@@ -23,5 +23,5 @@
   [the upgrade guide](../docs/UPGRADING.md#voided-refund-request-credit-notes-are-undone-from-the-first-night-4391).
 
   Two smaller fixes come with it. Undoing the retirement of a refund request's note now puts it back as
-  that request's own. A voided note whose refund the payment's records no longer hold can now be answered
+  that request's own. A request's voided note whose refund the payment's records no longer hold can be answered
   on Stuck States instead of staying there for good.

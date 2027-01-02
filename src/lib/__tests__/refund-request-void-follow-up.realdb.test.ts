@@ -19,6 +19,7 @@
  * `race-4391-` fixtures on the shard's disposable loopback PostgreSQL.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
 import type { ResolvedBankRefundVoidAnswer } from "@/lib/bank-refund-void-answer";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
@@ -33,10 +34,11 @@ const PAID_CENTS = 50_000;
 const SLOTS = ["a", "b", "c"] as const;
 type Slot = (typeof SLOTS)[number];
 const bookingOf = (slot: Slot) => `${P}-booking-${slot}`;
-const paymentOf = (slot: Slot) => `${P}-payment-${slot}`;
-const requestOf = (slot: Slot) => `${P}-request-${slot}`;
+// As long as the ids they stand for (a cuid, a Xero UUID): a key naming all three is then cut to a hash, as in production.
+const paymentOf = (slot: Slot) => `${P}-payment-${slot}`.padEnd(25, "0");
+const requestOf = (slot: Slot) => `${P}-request-${slot}`.padEnd(25, "0");
 const invoiceOf = (slot: Slot) => `${P}-invoice-${slot}`;
-const noteOf = (slot: Slot) => `${P}-cn-${slot}`;
+const noteOf = (slot: Slot) => `${P}-cn-${slot}`.padEnd(36, "0");
 const BOOKINGS = SLOTS.map(bookingOf);
 const PAYMENTS = SLOTS.map(paymentOf);
 /** The day each request's note was raised and dated, long before the void. */
@@ -406,7 +408,9 @@ interface FakeXero {
     expect(await money("a")).toEqual(all(35_000));
     expect(await prisma.bookingEvent.count({ where: { bookingId: bookingOf("a") } })).toBe(eventsBefore);
     const fresh = `${P}-fresh`;
-    const key = `payment:${paymentOf("a")}:refund-request-credit-note:${requestOf("a")}:v1:after-void:${noteOf("a")}`;
+    const { refundRequestCreditNoteKey } = await import("@/lib/xero-credit-notes");
+    const key = refundRequestCreditNoteKey(paymentOf("a"), requestOf("a"), ["after-void", noteOf("a")]);
+    expect(key).toHaveLength(120);
     const { sent, operationId } = await raiseQueued("a", { noteId: fresh });
     expect(sent.notes).toEqual([{ key, date: NOTE_DATE, cents: 35_000 }]);
     expect(sent.payments).toEqual([{ date: NOTE_DATE, cents: 35_000 }]);
@@ -441,9 +445,11 @@ interface FakeXero {
     const failed = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } });
     expect(failed).toMatchObject({ status: "FAILED", lastErrorCode: "REFUND_NOTE_DATE_LOCKED", lastErrorMessage: expect.stringContaining(`its date, ${NOTE_DATE}, is in a locked period`) });
     expect(failed.lastErrorMessage).toContain("Raise the credit note by hand in Xero");
+    const payload = failed.requestPayload as Prisma.JsonObject;
+    expect(payload.afterVoidCreditNoteIds).toEqual([noteOf("a")]);
     // While it may still be retried, another voided note of the request is held back, never asked about beside it.
     const second = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-0`, role: REQUEST_ROLE, active: false, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "VOIDED" } } });
-    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { correlationKey: `${failed.correlationKey}:${P}-cn-0` } });
+    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: { ...payload, afterVoidCreditNoteIds: [noteOf("a"), `${P}-cn-0`] } } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification).toEqual({ kind: "deferred", blockingOperationId: operationId });
     // Not once it can never run again, nor once a retry raised its note on another row.
     await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { replayable: false } });
@@ -452,7 +458,7 @@ interface FakeXero {
     const retried = await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentOf("a"), xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cn-live`, role: REQUEST_ROLE, active: true, metadata: { refundRequestId: requestOf("a"), amountCents: 35_000, status: "AUTHORISED" } } });
     expect((await scan.classifyVoidedBankRefundNote(prisma, second.id))?.classification.kind).toBe("spare");
     await prisma.xeroObjectLink.delete({ where: { id: retried.id } });
-    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { correlationKey: failed.correlationKey } });
+    await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: payload } });
     await prisma.xeroObjectLink.delete({ where: { id: second.id } });
     // It is the note a person asked for, so Retry is not refused; once the period is open it goes out as it was.
     const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
@@ -551,7 +557,7 @@ interface FakeXero {
     expect(await otherRoles()).toEqual({ payments: 0, others: 35_000 });
   });
 
-  it("the ledger census explains an undone appeal at every step: waiting, answered, and kept by the club", async () => {
+  it("the ledger census explains an undone appeal while it waits and once it is answered", async () => {
     const { readBookingLedgerCensusRow } = await import("@/lib/booking-ledger-projection-census-store");
     const { evaluateWithJournal } = await import("@/lib/booking-ledger-projection-census-store");
     const census = async () => {
@@ -569,6 +575,38 @@ interface FakeXero {
     // The fixture holds no charge lines, so what it already disagrees about is the baseline: the undo adds nothing to it.
     expect(undone.disagree.filter((identity) => !paid.disagree.includes(identity))).toEqual([]);
     expect(undone.integrity).toEqual(paid.integrity);
+  });
+
+  it("MUTATION (the journal): on a booking in the journal, a question still open or answered adds nothing to the census; one the club kept is named, as the journal still holds the bank payment", async () => {
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    const { evaluateWithJournal, readBookingLedgerCensusRow } = await import("@/lib/booking-ledger-projection-census-store");
+    const { memberMoneyEventKeys, postMemberMoneyEvent } = await import("@/lib/member-money");
+    const { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } = await import("./support/member-money-fixtures");
+    const census = async () => evaluateWithJournal((await readBookingLedgerCensusRow(prisma, bookingOf("a"), { handBacks: true }))!).integrity.map((finding) => finding.kind).sort();
+    await paidBankTransfer("a");
+    const id = bookingOf("a");
+    const booking = { bookingId: id, lodgeId: LODGE_ID };
+    const debtor = { kind: "MEMBER", memberId: MEMBER_ID } as const;
+    await prisma.$transaction((tx) => postMemberMoneyEvent(tx, memberMoneyTestContext(), {
+      kind: "CHARGE", eventKey: memberMoneyEventKeys.bookingCharge(id), origin: "APP", source: { kind: "BOOKING", id, version: "1" }, reason: "Synthetic R01",
+      obligations: [{ key: memberMoneyEventKeys.bookingCharge(id), kind: "CHARGE", debtor, faceCents: PAID_CENTS, evidence: {} }],
+      legs: [
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: PAID_CENTS, booking, debtor, obligationKey: memberMoneyEventKeys.bookingCharge(id), evidence: {} },
+        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: PAID_CENTS, booking, chargeIdentity: `booking:${id}:test`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+      ] }));
+    const handBack = await refundedRequest("a", 35_000);
+    expect(await prisma.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.handBackPaid(handBack) } })).toBe(1);
+    const paid = await census();
+    await voidInXero("a", 35_000);
+    await followUp.runBankRefundVoidFollowUp();
+    expect(await census()).toEqual(paid);
+    await answer((await followUps("a"))[0]!.id, { answer: "fresh-note" });
+    expect(await census()).toEqual(paid);
+    await raiseQueued("a", { noteId: `${P}-fresh` });
+    await voidInXero("a", 35_000, `${P}-fresh`);
+    await followUp.runBankRefundVoidFollowUp();
+    await resolveManualRefundTask({ taskId: (await followUps("a"))[1]!.id, resolution: "dismissed", note: "The transfer bounced", actingMemberId: OFFICER_ID, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+    expect(await census()).toEqual([...paid, "UNDONE_HAND_BACK_STILL_POSTED"].sort());
   });
 
   it("MUTATION (what the member is told): an undone appeal reads as owed, then as its re-confirmation ended, never as refunded while it is not", async () => {
