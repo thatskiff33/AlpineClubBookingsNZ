@@ -576,13 +576,14 @@ their Xero invoice. The audit log entry keeps the saved split, each joiner's
 value and share, and any booking left out.
 
 - **A booking left out** is one that is gone, is no longer cancelled, was
-  cancelled by its own member with nothing given back, has no payment or is
-  worth nothing now.
+  cancelled by its own member with no refund made, owed or recorded, has no
+  payment or is worth nothing now.
 - **If it says the group's cancellation has not finished**, wait until every
   joiner's booking shows as cancelled, then close it again.
 - **If it says the refund cannot be divided**, nothing was written. One cause is
-  a joiner who cancelled their own booking and has had money back or is owed it:
-  the whole refund might then pay that share twice. See
+  a joiner who cancelled their own booking and has had money back, is owed it, or
+  was told then that it was refunded: the whole refund might pay that share
+  twice. See
   [Card refunds that ask for a developer](#card-refunds-that-ask-for-a-developer).
 
 ### Undo a refund the app matched by itself
@@ -1147,7 +1148,7 @@ buttons here. This is every such state (#5268):
 | "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | A group refund's button answers "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", or "Stripe holds another refund on the organiser's card" | Stripe holds a refund on the organiser's card that carries nothing to match it by: one made in the Stripe dashboard, or an older one. The app cannot tell whose refund it was | Yes, until #4361 stage 3 lets you match a dashboard refund here | **Procedure C** reports what Stripe holds on that card and writes nothing. Compare it with the group's rows. No procedure closes it until #4361 stage 3 ships |
-| An old whole-group refund's **Paid another way** answers "This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them" | A group cancelled before refunds were made per joiner, whose bookings have changed since. **Paid another way** normally divides the refund between the joiners itself ([above](#an-old-whole-group-refund-whose-bookings-changed)). Here it could not: no joiner's booking is still worth anything, a share is more than a joiner's payment still holds, a refund is already on a joiner's booking, or a joiner who cancelled their own booking has had money back or is owed it | Only for those old refunds. New group refunds are per joiner | **Procedure C** names which of those it is and writes nothing; the report goes to the owner |
+| An old whole-group refund's **Paid another way** answers "This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them" | A group cancelled before refunds were made per joiner, whose bookings have changed since. **Paid another way** normally divides the refund between the joiners itself ([above](#an-old-whole-group-refund-whose-bookings-changed)). Here it could not: no joiner's booking is still worth anything, a share is more than a joiner's payment still holds, a refund is already on a joiner's booking, or a joiner who cancelled their own booking has had money back, is owed it or has a refund recorded on that cancellation | Only for those old refunds. New group refunds are per joiner | **Procedure C** names which of those it is and writes nothing; the report goes to the owner |
 | "This refund does not match the group organiser's card payment" | A group refund recorded against a card payment that is not the organiser's | Not expected | **Procedure C** reports it and writes nothing; the report goes to the owner |
 | "This card refund is recorded against a different booking from its payment, which should not happen" | Nothing in the app makes one. The check stays as a safeguard | No | **Procedure C** reports it. If you ever see it, it is a defect to report, not a refund to settle |
 

@@ -28,7 +28,8 @@ import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
+import { classifyLegacyGroupIntentRefunds } from "@/lib/card-refund-group-intent";
+import { legacyGroupSettlementRefundUnsentCents, legacyRefundPlanTotalCents } from "@/lib/group-settlement-refund-plan";
 import { planLegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
 import { planDeadCardRefundDebtLowering, resolveBookingMoneyPostingContext, type CardRefundRepairDebtLowering } from "@/lib/member-money/doors";
 import { cardRefundsAttributedByOperation } from "@/lib/open-card-refund-owed";
@@ -234,14 +235,22 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
   return lines;
 }
 
-/** How "Paid another way" would share an old whole-group refund between its joiners, from the close's own planner (#5631). */
-async function describeLegacySplit(operation: DeadCardRefundOperation): Promise<string[]> {
+/**
+ * What "Paid another way" would do with an old whole-group refund (#5631), asked in the close's own order: what Stripe
+ * holds on the organiser's card first (`classifyLegacyGroupIntentRefunds`), and only then the close's own planner.
+ */
+async function describeLegacySplit(operation: DeadCardRefundOperation, stripe: StripeReading): Promise<string[]> {
   if (deadCardRefundRowKind(operation) !== "legacy-group" || operation.status === "SUCCEEDED") return [];
   const settlement = await prisma.groupBookingSettlement.findUnique({
     where: { id: groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey) },
     select: { id: true, status: true, stripePaymentIntentId: true, refundPlan: true },
   });
+  const listed = stripe.get(operation.paymentIntentId);
+  const held = listed ? classifyLegacyGroupIntentRefunds(listed, legacyRefundPlanTotalCents(settlement?.refundPlan)) : "unreadable";
+  if (held === "other") return ["Stripe holds another refund on the organiser's card, listed below, so Paid another way refuses and writes nothing. Compare it with the group's rows: it may already have paid some of this refund."];
   if (!settlement || legacyGroupSettlementRefundUnsentCents(settlement) === 0) return ["Its group payment has nothing left to send back."];
+  if (held === "unreadable") return ["Paid another way reads Stripe first, and Stripe's refunds on the organiser's card could not be read, so this report cannot say what it would record."];
+  if (held === "match") return ["Stripe already holds this refund. Paid another way on its own row records it by the saved split, divides nothing and pays nobody again."];
   const split = await planLegacyGroupRefundSplit(prisma, settlement, { lock: false });
   switch (split.kind) {
     case "saved":
@@ -265,7 +274,7 @@ async function reportOnly(operation: DeadCardRefundOperation, stripe: StripeRead
   const messages: string[] = [];
   if (!payment) messages.push("This card refund's payment was not found.");
   else if (payment.bookingId !== operation.bookingId) messages.push(`This card refund is recorded against booking ${operation.bookingId} and its payment belongs to booking ${payment.bookingId}. No writer makes that: take this report to the club's owner.`);
-  if (payment) messages.push(...describeForReport({ operation, payment, charges: facts.charges }, facts, await describeLegacySplit(operation)));
+  if (payment) messages.push(...describeForReport({ operation, payment, charges: facts.charges }, facts, await describeLegacySplit(operation, stripe)));
   // A group refund names the organiser's card payment, which is not a charge of the row's own payment: list what Stripe holds on it.
   if (!charges.some((charge) => charge.stripePaymentIntentId === operation.paymentIntentId)) {
     const listed = stripe.get(operation.paymentIntentId);

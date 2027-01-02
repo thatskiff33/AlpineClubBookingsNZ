@@ -215,9 +215,31 @@ describe("the census on a group-settled child (#3854)", () => {
     };
     expect(groupRefundDividedAfreshCents(row)).toBe(3_000 - 2_250);
     // An appeal paid since did not stand at the cancel, so it takes nothing off that cap.
-    const appeal = { type: "REFUND_BOOKING_MODIFICATION" as const, status: "SUCCEEDED" as const, attempts: 1, nextRetryAt: null, amountCents: 500, allocationPlan: null, idempotencyKey: buildOrganiserChildAppealRefundKey("rr-1"), paymentId: row.payment.id, paymentIntentId: PI };
-    const appealed = { ...row, payment: { ...row.payment, refundedAmountCents: row.payment.refundedAmountCents + 500 }, recoveryOperations: [appeal] };
+    const appealed = { ...row, payment: { ...row.payment, refundedAmountCents: row.payment.refundedAmountCents + 500 }, appeals: [{ id: "rr-1", refundedCents: 500 }] };
     expect(groupRefundDividedAfreshCents(appealed)).toBe(3_000 - 2_250);
+  });
+
+  it("MUTATION: #5631: an appeal paid after the cancel from the joiner's own card leaves the divided joiner explained to the cent", () => {
+    // $45.00 paid and $44.02 saved, so $0.98 was kept. The division gave $20.00, and the appeal then gave $5.00 back.
+    const base = cancelledUnderPlan("STRIPE", { refundPosted: true, refundPaidByBank: true });
+    const subject = (refundPlan: unknown, appeals: BookingLedgerCensusRow["appeals"]): BookingLedgerCensusRow => {
+      const shareLine = base.lines.find((line) => line.anchorKind === "GROUP_SETTLEMENT" && line.sign === -1)!;
+      const appealLine: CensusLedgerLine = { ...shareLine, id: "line-appeal", kind: "CARD_REFUND", settlementMethod: "CARD", anchorKind: "REFUND", anchorId: "re-1", postingKey: refundKey("re-1"), unitCents: 500, amountCents: -500 };
+      return {
+        ...base,
+        payment: { ...base.payment!, refundedAmountCents: 2_500 },
+        refunds: [{ id: "re-1", status: "succeeded", amountCents: 500, paymentTransactionId: null }],
+        appeals,
+        groupSettlement: { ...base.groupSettlement!, refundPlan },
+        lines: [...base.lines.map((line) => (line === shareLine ? { ...line, unitCents: 2_000, amountCents: -2_000 } : line.kind === "CANCELLATION_FEE" ? { ...line, unitCents: 98, amountCents: 98 } : line)), appealLine],
+      };
+    };
+    const price = (row: BookingLedgerCensusRow) => evaluateBookingLedgerIdentities(row).identities.find((result) => result.identity === "PRICE");
+    const divided = serializeDividedRefundPlan(new Map([[B, 2_000]]), { [B]: 4_402 });
+    expect(price(subject(divided, [{ id: "rr-1", refundedCents: 500 }]))).toMatchObject({
+      status: "CLASSIFIED",
+      explainedBy: [{ name: "REFUND_APPEAL_PAID", cents: -500 }, { name: "GROUP_REFUND_DIVIDED_AFRESH", cents: 2_402 }],
+    });
   });
 
   it("#5631: a joiner left out is out by its whole saved share; one its own member cancelled has none to explain", () => {

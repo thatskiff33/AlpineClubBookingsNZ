@@ -104,8 +104,12 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
  * and stays as charged (as a paid appeal leaves it, `REFUND_APPEAL_PAID`), so
  * `owed(b)` is out by exactly this. That saved share is capped as the kept
  * figure capped it (`mirrorPlanRefundedCents`), over the refunds standing at the
- * cancel: today's, less this share and any appeal paid since. A child its own member cancelled keeps what
- * its own snapshot froze, so it has none.
+ * cancel: today's, less this share and every appeal paid since, by whatever door
+ * (the figure `REFUND_APPEAL_PAID` explains). A child its own member cancelled
+ * keeps what its own snapshot froze, so it has none.
+ * STATED LIMIT: an edit's card refund still owed at the cancel and made since is
+ * read as made before it. The kept figure never netted one, divided or not, so
+ * such a child is an unexplained disagreement already, by that refund.
  * The census tries without it first: a child back-posted after the division
  * already keeps the right figure.
  */
@@ -115,9 +119,7 @@ export function groupRefundDividedAfreshCents(row: BookingLedgerCensusRow): numb
   const shareCents = plannedMirrorRefundCents(row);
   const savedCents = savedPlan.get(row.booking.id) ?? 0;
   if (!row.payment) return savedCents - shareCents;
-  const appealsCents =
-    groupChildHandBacksFromRows(row.payment.id, row.tasks).completedRefundRequestHandBackCents +
-    organiserCardAppealRefundsFromRows({ paymentId: row.payment.id, paymentIntentId: row.groupSettlement?.stripePaymentIntentId ?? null, operations: row.recoveryOperations }).recordedCents;
+  const appealsCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
   const refundedAmountCents = Math.max(0, row.payment.refundedAmountCents - shareCents - appealsCents);
   return mirrorPlanRefundedCents({ amountCents: row.payment.amountCents, refundedAmountCents }, savedCents) - refundedAmountCents - shareCents;
 }

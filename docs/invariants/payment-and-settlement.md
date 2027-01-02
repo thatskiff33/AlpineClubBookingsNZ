@@ -5929,13 +5929,13 @@ A booking cancelled before invoicing (ALP-1294):
   **Shares add up to the refund exactly** (`allocateByLargestRemainder`); a tie
   goes to the lower booking id.
 - **Left out:** a booking gone, not cancelled, with no payment, worth nothing
-  now, or cancelled by its own member with nothing given back.
+  now, or cancelled by its own member with no refund made, owed or recorded.
 - **Refused, 409, nothing written; never clamped or shared out again:** no
   joiner left; a share above what its payment holds less refunds made or owed
   and open hand-backs; this payment's refund line already on a joiner's ledger;
   a group still cancelling; or a joiner who cancelled their own booking and has
-  money already back or owed, which may be that saved share (the decision does
-  not say if it is still owed).
+  money already back, owed (an open hand-back with no key too) or recorded on
+  that cancellation (`settledAmountCents`), which may be that saved share.
 - **The divided split replaces the stored plan**, in the settlement's guarded
   flip, with the saved one kept beside it (`dividedFrom`), so every plan reader
   agrees with each joiner's record, ledger line and Xero note. The audit row

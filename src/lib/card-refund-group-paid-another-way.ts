@@ -59,6 +59,7 @@ import {
   LEGACY_GROUP_REFUND_PAID_BY_BANK_NOTE,
   serializeDividedRefundPlan,
   legacyGroupSettlementRefundUnsentCents,
+  legacyRefundPlanTotalCents,
 } from "@/lib/group-settlement-refund-plan";
 import { planLegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
 import logger from "@/lib/logger";
@@ -187,13 +188,6 @@ async function readStripe<T>(paymentIntentId: string, read: () => Promise<T>): P
     logger.warn({ err: error, paymentIntentId }, "Group card refund close refused: Stripe could not be read (#4851)");
     throw new DeadCardRefundActionError(GROUP_CARD_REFUND_STRIPE_UNREADABLE, 409);
   }
-}
-
-function planTotal(settlement: SettlementSnap | null): number {
-  if (!settlement) return 0;
-  let total = 0;
-  for (const cents of deserializeRefundPlan(settlement.refundPlan).values()) total += cents;
-  return total;
 }
 
 function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
@@ -556,7 +550,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
   const owed = current ? legacyGroupSettlementRefundUnsentCents(current) : 0;
   if (owed !== input.expectedOwedCents) throw new DeadCardRefundActionError(CHANGED, 409);
 
-  const total = planTotal(current);
+  const total = legacyRefundPlanTotalCents(current?.refundPlan);
   const live = classifyLegacyGroupIntentRefunds(snap.refunds, total);
   if (live === "other") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_LEGACY_OTHER_LIVE, 409);
 

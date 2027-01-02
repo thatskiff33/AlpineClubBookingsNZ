@@ -9,7 +9,7 @@ import { groupSettlementChildWorthCents } from "@/lib/group-settlement-invoice-b
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
 import { allocateByLargestRemainder } from "@/lib/money-largest-remainder";
-import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
+import { OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT } from "@/lib/manual-refund-task-settlement-rules";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 import { formatCentsPlain } from "@/lib/utils";
 
@@ -29,13 +29,15 @@ import { formatCentsPlain } from "@/lib/utils";
  *   the refund exactly. A tie goes to the lower booking id, so a second reading
  *   of the same rows gives the same split.
  * - **Left out**: a booking that is gone, is not cancelled, has no payment, is
- *   worth nothing now, or was cancelled by its own member with nothing given back.
+ *   worth nothing now, or was cancelled by its own member with no refund made, owed or recorded.
  * - **Refused**, never clamped or shared out again: nobody left to take it, a
  *   share above what the joiner's payment has left, a joiner whose ledger
  *   already carries this settlement's refund line, or one its own member
- *   cancelled that has money already back or owed. That refund may be the same
- *   money as its saved share, and the owner's decision does not say
- *   whether the club still owes it, so nothing is paid on a guess.
+ *   cancelled that has money already back, owed, or given back by that
+ *   cancellation's own record. That refund may be the same money as its saved
+ *   share, so nothing is paid on a guess. The record counts alone: before #3653
+ *   such a cancellation said the money was refunded and left no refund row,
+ *   debt or hand-back (`V5_PLANNED_REFUND_SHORT` in the census).
  *
  * No share is ever written yet when this is asked: the settlement is still
  * SUCCEEDED, and both the cancel and its replay flip it before the first mirror.
@@ -103,8 +105,10 @@ export async function planLegacyGroupRefundSplit(
     const mirror = await readGroupChildMirrorForPlanReplay(db, { bookingId, paymentId: child.payment.id }, options);
     const room = await readRoom(db, settlement, child.payment.id, mirror);
     if (!mirror.claimedByGroupCancel) {
-      if (room.spokenForCents > 0) {
-        return { kind: "refused", reason: `booking ${bookingId} was cancelled by its own member and ${formatCentsPlain(room.spokenForCents)} of its payment has already gone back or is owed, which may be the same money as its saved share` };
+      // The larger, not the sum: a refund made is usually the one its cancellation recorded.
+      const givenBackCents = Math.max(room.spokenForCents, mirror.ownCancellationSettledCents);
+      if (givenBackCents > 0) {
+        return { kind: "refused", reason: `booking ${bookingId} was cancelled by its own member and ${formatCentsPlain(givenBackCents)} of its payment has gone back, is owed or was recorded as refunded, which may be the same money as its saved share` };
       }
       leaveOut("own-cancellation");
       continue;
@@ -164,7 +168,9 @@ async function readRoom(
   const committedCents = settlement.stripePaymentIntentId
     ? await organiserChildCommittedRefundCents(db, { id: paymentId, refundedAmountCents: payment.refundedAmountCents }, settlement.stripePaymentIntentId)
     : payment.refundedAmountCents;
-  const promisedCents = await openNonCancellationHandBackCents(db, paymentId);
+  // Every open hand-back, a cancellation's own (which carries no key) included: each is money still to go back.
+  const open = await db.manualRefundTask.aggregate({ where: { paymentId, ...OPEN_HAND_BACKS_FOR_REFUND_APPEAL_SELECT.where }, _sum: { amountCents: true } });
+  const promisedCents = open._sum.amountCents ?? 0;
   return {
     spokenForCents: committedCents + promisedCents,
     leftCents: getRemainingRefundableCentsNetOf({ ...payment, refundedAmountCents: committedCents }, promisedCents),

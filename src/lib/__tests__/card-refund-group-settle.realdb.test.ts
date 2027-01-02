@@ -44,6 +44,7 @@
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { lookAtGroup } from "@/lib/__tests__/support/member-money-group-trial";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
@@ -709,7 +710,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
 
     /**
      * #5631: two joiners the group's cancellation cancelled, worth $45.00 and
-     * $22.50 now, and a third its own member had cancelled first. The saved
+     * $22.50 now, and a third its own member had cancelled first, which gave nothing back. The saved
      * split still names all three, so it no longer fits.
      */
     async function createOutOfDateGroup(tag: string, options: { refundPlan?: (children: string[]) => Record<string, number> } = {}) {
@@ -717,9 +718,11 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       const group: Group = { ...base, children: [...base.children, `${P}-${tag}-child-3`], payments: [...base.payments, `${P}-${tag}-pay-3`] };
       const savedPlan = options.refundPlan?.(group.children) ?? { [group.children[0]!]: 2_000, [group.children[1]!]: 1_500, [group.children[2]!]: 1_500 };
       await createGroup(group, { childStatus: "CANCELLED", refundPlan: savedPlan, invoiced: true });
+      // The organiser paid for all three.
+      await prisma.groupBookingSettlement.update({ where: { id: group.settlement }, data: { amountCents: CHILD_CENTS * 3 } });
       await prisma.booking.update({ where: { id: group.children[1]! }, data: { finalPriceCents: CHILD_CENTS / 2 } });
       await prisma.bookingEvent.create({
-        data: { bookingId: group.children[2]!, type: "CANCELLED", snapshot: { refundMethod: "card", settledAmountCents: 1_500, retainedAmountCents: 3_000 } },
+        data: { bookingId: group.children[2]!, type: "CANCELLED", snapshot: { refundMethod: "card", settledAmountCents: 0, retainedAmountCents: CHILD_CENTS } },
       });
       const total = Object.values(savedPlan).reduce((sum, cents) => sum + cents, 0);
       return { group, savedPlan, total, row: await deadLegacyRow(group, total) };
@@ -795,6 +798,10 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
           }),
         }),
       ]);
+      // #4521's trial run reads the divided plan as the one refund it was, never with the split it replaced added in.
+      expect((await lookAtGroup(prisma, group.settlement)).outcome).toMatchObject({
+        kind: "GROUP_LEFT_OUT", reason: "GROUP_REFUND_NOT_RECORDED", detail: expect.stringContaining("$50.00 went back in one old combined refund"),
+      });
       // A second close writes nothing more.
       const after = await writtenState(group, row.id);
       await expect(groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, total))).rejects.toMatchObject({ status: 409 });
@@ -819,6 +826,11 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
         prisma.booking.updateMany({ where: { id: { in: group.children } }, data: { finalPriceCents: 0 } })],
       ["a joiner's own cancellation already gave money back", "own-refund", (group) =>
         prisma.payment.update({ where: { id: group.payments[2]! }, data: { refundedAmountCents: 1_500, status: "PARTIALLY_REFUNDED" } })],
+      // Before #3653 such a cancellation told the member the money was refunded, and left nothing else behind.
+      ["a joiner's own cancellation recorded a refund and nothing else shows it", "own-recorded", (group) =>
+        prisma.bookingEvent.updateMany({ where: { bookingId: group.children[2]!, type: "CANCELLED" }, data: { snapshot: { refundMethod: "card", settledAmountCents: 1_500, retainedAmountCents: 3_000 } } })],
+      ["a joiner's own cancellation has a hand-back still open, with no key", "own-hand-back", (group) =>
+        prisma.manualRefundTask.create({ data: { bookingId: group.children[2]!, paymentId: group.payments[2]!, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 1_500, raisedAmountCents: 1_500, reason: "Cancelled by its member" } })],
       ["a joiner's ledger already holds this payment's refund line", "posted", (group) =>
         ledgerWrite.writeBookingLedgerRows(prisma, ledgerWrite.buildBookingLedgerRows([
           groupPosting.planGroupSettlementRefundLine({ settlement: { id: group.settlement, source: "STRIPE", refundPaidByBank: false }, bookingId: group.children[0]!, lodgeId: LODGE_ID, refundCents: 2_000 })!,

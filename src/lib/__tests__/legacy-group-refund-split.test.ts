@@ -26,7 +26,10 @@ type Joiner = {
   recorded?: number;
   owed?: number;
   paymentStatus?: string;
-  ownCancellation?: boolean;
+  /** Its own member cancelled it: the cancellation's snapshot, or just that it has one. */
+  ownCancellation?: boolean | { settledAmountCents: number | null };
+  /** An open hand-back of that cancellation's own, which carries no key. */
+  keylessHandBack?: number;
   noPayment?: boolean;
 };
 
@@ -54,9 +57,13 @@ function db(joiners: Record<string, Joiner>, options: { groupStatus?: string; po
     payment: { findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ status: of(where.id).paymentStatus ?? "SUCCEEDED", amountCents: of(where.id).paid ?? 1_000_000, refundedAmountCents: of(where.id).refunded ?? 0 }) },
     manualRefundTask: {
       findMany: async () => [],
-      aggregate: async ({ where }: { where: { paymentId: string } }) => ({ _sum: { amountCents: of(where.paymentId).promised ?? 0 } }),
+      // A read that asks for keys finds only the keyed ones.
+      aggregate: async ({ where }: { where: { paymentId: string; OR?: unknown } }) => ({ _sum: { amountCents: (of(where.paymentId).promised ?? 0) + (where.OR ? 0 : (of(where.paymentId).keylessHandBack ?? 0)) } }),
     },
-    bookingEvent: { findFirst: async ({ where }: { where: { bookingId: string } }) => (joiners[where.bookingId]!.ownCancellation ? { snapshot: { refundMethod: "card" } } : null) },
+    bookingEvent: { findFirst: async ({ where }: { where: { bookingId: string } }) => {
+      const own = joiners[where.bookingId]!.ownCancellation;
+      return own ? { snapshot: { refundMethod: "card", ...(own === true ? {} : own) } } : null;
+    } },
     paymentRefund: { aggregate: async ({ where }: { where: { paymentId?: string } }) => ({ _sum: { amountCents: where.paymentId ? (of(where.paymentId).recorded ?? 0) : 0 } }) },
     paymentRecoveryOperation: { findMany: async () => Object.entries(joiners).filter(([, joiner]) => joiner.owed).map(([id, joiner]) => ({ paymentId: `pay-${id}`, amountCents: joiner.owed })) },
     bookingLedgerLine: {
@@ -98,7 +105,7 @@ describe("the division", () => {
   it.each<[string, Record<string, Joiner>, Record<string, number>, [string, number][], [string, string][]]>([
     ["a booking that is gone", { a: { value: 6_000 }, b: { value: 3_000 } }, { a: 1_000, b: 1_000, gone: 1_000 }, [["a", 2_000], ["b", 1_000]], [["gone", "gone"]]],
     ["a booking back in use", { a: { value: 100 }, b: { value: 100, status: "PAID" } }, { a: 400, b: 600 }, [["a", 1_000]], [["b", "not-cancelled"]]],
-    ["a booking its own member cancelled", { a: { value: 100 }, b: { value: 100, ownCancellation: true } }, { a: 400, b: 600 }, [["a", 1_000]], [["b", "own-cancellation"]]],
+    ["a booking its own member cancelled", { a: { value: 100 }, b: { value: 100, ownCancellation: { settledAmountCents: 0 } } }, { a: 400, b: 600 }, [["a", 1_000]], [["b", "own-cancellation"]]],
     ["a booking with no payment", { a: { value: 100 }, b: { value: 100, noPayment: true } }, { a: 400, b: 600 }, [["a", 1_000]], [["b", "no-payment"]]],
     ["a booking worth nothing now", { a: { value: 100 }, b: { value: 0 } }, { a: 400, b: 600, gone: 1 }, [["a", 1_001]], [["b", "worth-nothing"], ["gone", "gone"]]],
     ["a change fee in a joiner's value", { a: { value: 1_000, fee: 1_000 }, b: { value: 1_000 } }, { a: 1, b: 1, gone: 2_998 }, [["a", 2_000], ["b", 1_000]], [["gone", "gone"]]],
@@ -166,6 +173,9 @@ describe("what is refused, never clamped or shared out again", () => {
     ["a payment that never captured", { a: { value: 100, paymentStatus: "FAILED" } }, {}, /0\.00 left/],
     ["a joiner whose own cancellation already gave money back", { a: { value: 100, ownCancellation: true, refunded: 400 } }, {}, /cancelled by its own member and 4\.00 .* may be the same money/],
     ["a joiner whose own cancellation's refund is still owed", { a: { value: 100, ownCancellation: true, owed: 400 } }, {}, /cancelled by its own member and 4\.00/],
+    ["MUTATION: a joiner whose own cancellation recorded a refund that left nothing else behind", { a: { value: 100 }, gone: { value: 100, ownCancellation: { settledAmountCents: 300 } } }, {}, /booking gone was cancelled by its own member and 3\.00 .* recorded as refunded, which may be the same money/],
+    ["that refund once it was made, counted once", { a: { value: 100 }, gone: { value: 100, refunded: 300, ownCancellation: { settledAmountCents: 300 } } }, {}, /and 3\.00 of its payment/],
+    ["MUTATION: a joiner whose own cancellation's hand-back is still open, with no key", { a: { value: 100 }, gone: { value: 100, keylessHandBack: 250, ownCancellation: true } }, {}, /booking gone was cancelled by its own member and 2\.50/],
     ["a joiner whose ledger already holds the refund line", { a: { value: 100 } }, { postedOn: "a" }, /ledger already holds/],
   ])("%s", async (_name, joiners, options, reason) => {
     expect(await plan(joiners, { a: 400, gone: 600 }, options)).toEqual({ kind: "refused", reason: expect.stringMatching(reason) });

@@ -115,9 +115,14 @@ export function legacyGroupSettlementRefundUnsentCents(settlement: {
   refundPlan: unknown;
 }): number {
   if (settlement.status !== "SUCCEEDED" || !settlement.stripePaymentIntentId) return 0;
-  let unsentCents = 0;
-  for (const cents of deserializeRefundPlan(settlement.refundPlan).values()) unsentCents += cents;
-  return unsentCents;
+  return legacyRefundPlanTotalCents(settlement.refundPlan);
+}
+
+/** What a `{childId: cents}` plan refunds in all, sent or not: the one amount its combined Stripe refund was made for. */
+export function legacyRefundPlanTotalCents(refundPlan: unknown): number {
+  let totalCents = 0;
+  for (const cents of deserializeRefundPlan(refundPlan).values()) totalCents += cents;
+  return totalCents;
 }
 
 /**

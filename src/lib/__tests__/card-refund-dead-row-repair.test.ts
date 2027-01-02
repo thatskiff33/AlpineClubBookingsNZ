@@ -796,6 +796,26 @@ describe("the run: arguments, order, claim and audit", () => {
       expect(mocks.planLegacySplit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "settle-1" }), { lock: false });
     });
 
+    it.each<[string, { amount: number; status: string; metadata?: { organiserChildRefundKey: string } }[], RegExp, boolean]>([
+      ["this refund", [{ amount: 4_000, status: "succeeded" }], /Stripe already holds this refund\. Paid another way .* records it by the saved split, divides nothing/, false],
+      ["another refund", [{ amount: 3_999, status: "pending" }], /Stripe holds another refund .* Paid another way refuses and writes nothing/, false],
+      ["a joiner's refund of the same amount", [{ amount: 4_000, status: "succeeded", metadata: { organiserChildRefundKey: "k" } }], /Stripe holds another refund/, false],
+      ["only a refund that failed", [{ amount: 4_000, status: "failed" }], /divides a bank payment/, true],
+    ])("MUTATION: #5631: an old whole-group report asks Stripe first, as the button does: %s", async (_name, listed, says, isPlanned) => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) => (intent === "pi_group" ? listed.map((refund, index) => ({ id: `re_${index}`, ...refund })) : []));
+      mocks.planLegacySplit.mockResolvedValue({ kind: "divided", shares: new Map([["b-1", 4_000]]), division: { savedPlan: {}, joiners: [{ bookingId: "b-1", valueCents: 9_000, shareCents: 4_000 }], leftOut: [] } } satisfies LegacyGroupRefundSplit);
+      expect((await run("C")).messages.join(" ")).toMatch(says);
+      expect(mocks.planLegacySplit).toHaveBeenCalledTimes(isPlanned ? 1 : 0);
+    });
+
+    it("MUTATION: #5631: an old whole-group report promises no split where Stripe could not be read, as the button then refuses", async () => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.listRefundsOnCardCharge.mockRejectedValue(new Error("Stripe is down"));
+      expect((await run("C")).messages.join(" ")).toContain("cannot say what it would record");
+      expect(mocks.planLegacySplit).not.toHaveBeenCalled();
+    });
+
     it("on an old whole-group refund with nothing left to send, says so; where Stripe cannot be read on its card, says so", async () => {
       seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
       mocks.findSettlement.mockResolvedValue({ id: "settle-1", status: "REFUNDED", stripePaymentIntentId: "pi_group", refundPlan: { "b-1": 4_000 } });
