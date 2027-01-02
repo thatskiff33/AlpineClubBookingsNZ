@@ -105,6 +105,11 @@ export const REFUND_CREDIT_NOTE_LINK_WHERE = {
 /** #4288: the two roles of a payment's refund-note links - its own notes, and a refund request's (`INV-PAY-118`). */
 export const REFUND_NOTE_LINK_ROLES = [REFUND_CREDIT_NOTE_LINK_WHERE.role, REFUND_REQUEST_CREDIT_NOTE_ROLE] as const;
 
+/** The role a payment's refund note is linked in: a refund request's own (#4391, `INV-PAY-118`), else the payment's. */
+export function refundNoteLinkRole(refundRequestId: string | null | undefined): (typeof REFUND_NOTE_LINK_ROLES)[number] {
+  return refundRequestId ? REFUND_REQUEST_CREDIT_NOTE_ROLE : REFUND_CREDIT_NOTE_LINK_WHERE.role;
+}
+
 /** #4288: `REFUND_CREDIT_NOTE_LINK_WHERE` as a predicate on a link (for `role`, either refund-note role; its own by default). */
 export function isRefundNoteLinkOf(
   link: { localModel: string; xeroObjectType: string; role: string },

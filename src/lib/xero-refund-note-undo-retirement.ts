@@ -18,7 +18,6 @@ import { formatCents } from "@/lib/utils";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { decideBankTransferRefundedTotal } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { asRecord, readString } from "@/lib/xero-json";
-import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { LIVE_XERO_DOCUMENT_STATUSES, notLiveInXero } from "@/lib/xero-hand-made-document";
 import { isStandingRetirement, readRetirementUndone } from "@/lib/xero-missing-refund-note";
 import {
@@ -46,7 +45,7 @@ import {
   type RetirementUndoneBy,
   type StoredRefundNoteLink,
 } from "@/lib/xero-refund-note-retirement-claim";
-import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, readRefundNoteRaisingRow, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, refundNoteLinkRole } from "@/lib/xero-refund-note-status";
 import { createPinnedXeroReader, XERO_CONNECTION_CHANGED_MESSAGE } from "@/lib/xero-revived-refund-note-reader";
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 
@@ -110,7 +109,7 @@ async function readTarget(target: UndoRetirementTarget): Promise<{ paymentId: st
     const task = await prisma.manualRefundTask.findUnique({ where: { id: target.taskId }, select: { kind: true, occurrenceKey: true, paymentId: true, reviewContext: true } });
     const context = task && isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
     if (!task?.paymentId || !context) throw new XeroSyncNowError("This item is not about a retired credit note.", 404);
-    return { paymentId: task.paymentId, creditNoteId: context.voidedCreditNoteId, linkId: null, role: context.refundRequestId === null ? REFUND_CREDIT_NOTE_LINK_WHERE.role : REFUND_REQUEST_CREDIT_NOTE_ROLE };
+    return { paymentId: task.paymentId, creditNoteId: context.voidedCreditNoteId, linkId: null, role: refundNoteLinkRole(context.refundRequestId) };
   }
   const link = await prisma.xeroObjectLink.findUnique({ where: { id: target.linkId }, select: { localModel: true, localId: true, xeroObjectType: true, xeroObjectId: true, role: true } });
   if (!link || !isPaymentRefundNoteLink(link)) throw new XeroSyncNowError("Refund-note link not found.", 404);

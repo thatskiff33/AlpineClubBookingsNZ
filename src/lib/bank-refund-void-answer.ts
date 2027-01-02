@@ -29,8 +29,8 @@ import { followUpNotesStillRetired } from "@/lib/bank-refund-void-follow-up-reti
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { changedWhileUndoingMessage, claimRetiredRefundNoteLink, followUpsOfRetiredNote, refuseReplacedRetiredNote, reopenRetiredNoteForPicks, recordRetirementUndoneBy, restoreRetiredRefundNoteLinks, retirementNotStandingMessage, storedRefundNoteLinks, type RetirementUndoneBy } from "@/lib/xero-refund-note-retirement-claim";
 import { checkRefundNoteAgainstPayment, refundNoteAsked, type CheckableRefundNote, type HandMadeNoteExpectation, type VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
-import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, readRefundNoteRaisingRow, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
-import { readRefundRequestIdFromPayload, REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
+import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, readRefundNoteRaisingRow, REFUND_NOTE_LINK_ROLES, refundNoteLinkRole, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { asRecord } from "@/lib/xero-json";
@@ -332,7 +332,7 @@ export async function refuseAlreadyRecordedHandMadeNote(
     select: { localModel: true, localId: true, role: true, active: true, metadata: true },
   });
   const ownMirror = (link: (typeof tracked)[number]) =>
-    link.localModel === "Payment" && link.localId === input.paymentId && link.role === handMadeNoteRole(input.refundRequestId) &&
+    link.localModel === "Payment" && link.localId === input.paymentId && link.role === refundNoteLinkRole(input.refundRequestId) &&
     // #4391: a request's spare is its own only, never another request's.
     (!input.refundRequestId || readRefundRequestIdFromPayload(link.metadata) === input.refundRequestId);
   const ownInactive = (link: (typeof tracked)[number]) =>
@@ -387,7 +387,7 @@ async function recordRetirementUndoneInTransaction(
   const links = await storedRefundNoteLinks(note.creditNoteId, tx);
   // #4391: the item says whose note it asks about: the payment's own, or a refund request's.
   const refundRequestId = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.refundRequestId ?? null;
-  const link = links.find((row) => row.localId === paymentId && isRefundNoteLinkOf(row, handMadeNoteRole(refundRequestId)));
+  const link = links.find((row) => row.localId === paymentId && isRefundNoteLinkOf(row, refundNoteLinkRole(refundRequestId)));
   if (!link || !isStandingRetirement(link)) throw new ManualBookingPaymentError(retirementNotStandingMessage(link ?? null), 409);
   await refuseReplacedRetiredNote(tx, { link, amountCents: note.amountCents, completingTaskId: taskId, format });
   const followUps = await followUpsOfRetiredNote(tx, link, taskId);
@@ -506,7 +506,7 @@ export async function writeHandMadeRefundNoteLink(
     xeroObjectType: "CREDIT_NOTE",
     xeroObjectId: input.note.creditNoteId,
     xeroObjectNumber: input.note.creditNoteNumber,
-    role: handMadeNoteRole(input.refundRequestId),
+    role: refundNoteLinkRole(input.refundRequestId),
     active: true,
     metadata: {
       // #4288: the reading checked, stamped with its UpdatedDateUTC.
@@ -529,11 +529,6 @@ export async function writeHandMadeRefundNoteLink(
   if (judgedRefundNoteReading(link.metadata, written).stale || !written.active) {
     throw new ManualBookingPaymentError(input.refusals.changed, 409);
   }
-}
-
-/** The role a hand-made note is linked in: a refund request's own (#4391), else the payment's. */
-function handMadeNoteRole(refundRequestId: string | null | undefined): (typeof REFUND_NOTE_LINK_ROLES)[number] {
-  return refundRequestId ? REFUND_REQUEST_CREDIT_NOTE_ROLE : REFUND_CREDIT_NOTE_LINK_WHERE.role;
 }
 
 /** #4421: the link metadata key naming the refund-note create row a "Resolve by hand" recorded the note for. */

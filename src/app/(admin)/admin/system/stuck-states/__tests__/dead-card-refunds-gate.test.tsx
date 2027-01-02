@@ -198,17 +198,12 @@ describe("who sees the card refunds Stripe gave up on", () => {
         foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "amount-unknown", partlyCoveredLines: [], pickableLines: [{ lineId: "line-3", amountCents: 4_000, matchesNote: false, recordedAt: null }],
       },
     ]);
-    process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES = "true";
-    try {
-      render(await AdminStuckStatesPage());
-      expect(screen.getByText(/\$50\.00 is still to pick/)).toBeInTheDocument();
-      expect(screen.getByText(/no longer hold a refund it could have recorded/)).toBeInTheDocument();
-      expect(screen.getByText(/\$20\.00 of the \$50\.00 refund still has a live note in Xero/)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Answer the voided refund note on booking B-456" })).toBeInTheDocument();
-      expect(screen.getByText("Its amount cannot be read, so you can pick one refund for it.")).toBeInTheDocument();
-    } finally {
-      delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
-    }
+    render(await AdminStuckStatesPage());
+    expect(screen.getByText(/\$50\.00 is still to pick/)).toBeInTheDocument();
+    expect(screen.getByText(/no longer hold a refund it could have recorded/)).toBeInTheDocument();
+    expect(screen.getByText(/\$20\.00 of the \$50\.00 refund still has a live note in Xero/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Answer the voided refund note on booking B-456" })).toBeInTheDocument();
+    expect(screen.getByText("Its amount cannot be read, so you can pick one refund for it.")).toBeInTheDocument();
   });
 
   it("MUTATION: #5535: only a Finance viewer gets the refunds matched automatically, or the read behind them", async () => {
