@@ -26,11 +26,13 @@ sign-in, so none relied on the old answer.
 - `members` list and create:
   - the members list (`members/page.tsx`): any refusal shows "Failed to load members". The code it gives the help assistant moves from `unauthorized` to `forbidden`, which is now right.
   - the member editor and the dependant dialog: the shared save reader words a 403.
-  - every control that finds a member, through `member-search-refusal.ts`: `useDebouncedMemberSearch`, the induction register, member applications (two searches), public booking requests, the Xero contact sync panel and the duplicate suggestions on the merge page.
+  - `useDebouncedMemberSearch`: the member and notice audience pickers, audit log, promo codes, and the member page's partner, dependant, parent and inherited email searches. The hook passes failures to `member-search-refusal.ts`, which now asks the officer to sign in again only for a 401.
+  - the induction register, member applications (two searches), public booking requests, the Xero contact sync panel and duplicate suggestions on the merge page also use `member-search-refusal.ts`.
   - the audit log's look-up of one name: any 4xx falls back to a neutral label.
 - `members/[id]`: the member page shows "Failed to load member", the edit groups and the member editor use the shared save reader, and the merge page leaves the person blank on any refusal.
 - `roster/[date]`: the roster page words a bare 403 itself, and the print page shows "Failed to load roster". Nothing read the old `ROSTER_UNAUTHORIZED` code, whose sentence told a signed-in officer to sign in. The save already answered 403 with its own sentence and is unchanged.
 - `roster/status`: the roster calendar's colours, which any refusal leaves off.
+- Both roster reads keep the existing signed-out 404 when the proxy supplies the module-gated path (#2404). Without the path the guard returns 401. Neither response tells an anonymous caller whether the club has enabled the roster.
 - `family-groups/requests`: the family groups page, the group editor and the request review section. Reads keep what they had; the decision uses the shared save reader.
 - `family-groups/partner-invites`: the family groups page. The revoke uses the shared save reader.
 - `family-groups/member-search`: the group editor and the request review section, both through `member-search-refusal.ts`.
