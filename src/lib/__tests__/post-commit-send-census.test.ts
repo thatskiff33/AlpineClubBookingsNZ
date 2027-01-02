@@ -269,17 +269,17 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). #5714 (INV-ADDPAY-021): the floor alerts of a whole recount (its retry, and the #5466 D2 spill passes, the sixth review's anchor spills included), each payment's last decision's, sent once after its claims commit, each payment reported first (onRecount) so the sync alerts it once. A lost one waits for that payment's next recount, which decides and alerts again.",
   },
-  "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts#writeCurrentCreditNoteAllocations#sendFloorAlerts": {
+  "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts#writeCurrentCreditNoteAllocations#holdOrSendFloorAlerts": {
     calls: 1,
-    after: ["writeCurrentCreditNoteAllocation"],
+    after: ["writeNoteAllocations"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the bank-transfer floor alerts after each allocation write commits (#4449).",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the bank-transfer floor alerts after the reading's allocation write commits (#4449, #5685).",
   },
-  "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts#retireUnlistedCreditNoteAllocations#sendFloorAlerts": {
+  "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts#retireUnlistedCreditNoteAllocations#holdOrSendFloorAlerts": {
     calls: 1,
-    after: ["writeCurrentCreditNoteAllocation"],
+    after: ["writeNoteAllocations"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the bank-transfer floor alerts after each allocation removal commits (#4449).",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the bank-transfer floor alerts after the allocation removal commits (#4449, #5685).",
   },
   "src/lib/xero-inbound/settle-from-cash-notice.ts#raiseCashSettlementAlert#sendAdminBankTransferSettlementFigureAlert": {
     calls: 1,

@@ -1,7 +1,7 @@
 import type { CreditNote as XeroCreditNote } from "xero-node";
 import { type XeroObjectLinkInput } from "@/lib/xero-sync";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
-import { directRecountPaymentIds, retireUnlistedCreditNoteAllocations, withHeldFloorAlerts, writeCurrentCreditNoteAllocations } from "./retire-unlisted-credit-note-allocations";
+import { directRecountPaymentIds, type NoteReading, retireUnlistedCreditNoteAllocations, withHeldFloorAlerts, writeCurrentCreditNoteAllocations } from "./retire-unlisted-credit-note-allocations";
 import { findPaymentIdsWithCancelledRefundNoteMirror } from "./object-links";
 import { repairRefundedPaymentBusinessState } from "./credit-note-repairs";
 import { resolveModificationRefundAmountsByPaymentId } from "./modification-note-refunds";
@@ -14,8 +14,8 @@ import type { AccountCreditAllocationTarget, RefundedPaymentBusinessStateRepairR
  * which records a DELETED reading through this same path so its recount is a void's.
  *
  * Under held floor alerts (#4449, seeded with the status writes' own, #5251): the reading's allocation writes, the
- * removal of the invoices it no longer lists (#4447; #5289 A: every one for a cancelled modification note, each
- * payment decided under its row), then the recount (`repairRefundedPaymentBusinessState`) of the linked payments,
+ * removal of the invoices it no longer lists (#4447; #5289 A: every one for a cancelled modification note), each
+ * payment decided under its row, the booking the note was raised for among them (#5685), then the recount (`repairRefundedPaymentBusinessState`) of the linked payments,
  * those whose mirror a void turned off (#4291), and those the removal decided, and
  * the card payments its allocations reached (#5562); and (#3911) every payment a status
  * write, an allocation write or a removal left with no proof of capture, live reading or not.
@@ -39,17 +39,16 @@ export async function recountAfterCreditNoteReading(input: {
   const { creditNoteId, creditNote, isModificationNote, allocationTargets } = input;
   return withHeldFloorAlerts(async (held) => {
     const unprovenPaymentIds = [...(input.statusUnprovenPaymentIds ?? [])];
-    await writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts });
-    // A refusing snapshot turns nothing off.
-    const removal = await retireUnlistedCreditNoteAllocations({
-      creditNoteId,
-      isModificationNote,
-      heldFloorAlerts: held.alerts,
+    const reading: NoteReading = {
       status: creditNote.status,
       readingMetadata: input.readingMetadata,
       priorSnapshots: input.priorSnapshots,
       listedInvoiceIds: new Set(allocationTargets.map((target) => target.invoiceId)),
-    });
+    };
+    // #5685: an edit note moved from one invoice to another is turned on and off in this one write.
+    await writeCurrentCreditNoteAllocations(input.allocationLinks, { creditNoteId, isModificationNote, reading, unprovenPaymentIds, heldFloorAlerts: held.alerts });
+    // A refusing snapshot turns nothing off.
+    const removal = await retireUnlistedCreditNoteAllocations({ ...reading, creditNoteId, isModificationNote, heldFloorAlerts: held.alerts });
 
     const resolveCurrentModificationRefunds = () => resolveModificationRefundAmountsByPaymentId({ creditNoteId, isModificationNote, allocationTargets });
     const modificationRefundAmountsByPaymentId = await resolveCurrentModificationRefunds();

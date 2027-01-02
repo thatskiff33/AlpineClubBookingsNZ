@@ -2,9 +2,10 @@
  * A $300 bank transfer the settle KEPT at the stored figure, with an invoice
  * correction the REAL inbound credit-note sync counted on it, and the REAL
  * cancel after it: the rows, writers and waits that
- * `kept-settle-queued-cancel.realdb.test.ts` (#4449, #5251, #5561) and
- * `recounted-refunded-total.realdb.test.ts` (ALP-1068) both drive against
- * PostgreSQL. Every id starts with the caller's `prefix`, so the two never
+ * `kept-settle-queued-cancel.realdb.test.ts` (#4449, #5251, #5561),
+ * `recounted-refunded-total.realdb.test.ts` (ALP-1068) and
+ * `xero-shared-note-cancel.realdb.test.ts` (#5685) all drive against
+ * PostgreSQL. Every id starts with the caller's `prefix`, so they never
  * touch each other's rows. Nothing is mocked but what `parkLaterRepairs` parks
  * and the 50% policy.
  */
@@ -43,8 +44,12 @@ export function assertSafeKeptSettleRaceDbUrl(url: string): void {
   }
 }
 
-/** The rows, writers and waits, every id under `prefix`. */
-export function keptBankSettleFixture(prefix: string) {
+/**
+ * The rows, writers and waits, every id under `prefix`. #5685: the other
+ * booking's payment id sorts before this one's, or after it when
+ * `otherPaymentSorts` says so, for the writers that take both rows ids sorted.
+ */
+export function keptBankSettleFixture(prefix: string, { otherPaymentSorts = "before" }: { otherPaymentSorts?: "before" | "after" } = {}) {
   const MEMBER_ID = `${prefix}-member`;
   const LODGE_ID = `${prefix}-lodge`;
   const BOOKING_ID = `${prefix}-booking`;
@@ -66,7 +71,7 @@ export function keptBankSettleFixture(prefix: string) {
   const RISE_MODIFICATION_ID = `${prefix}-modification-rise`;
   // #5561: another booking, on whose invoice part of a split correction sits.
   const OTHER_BOOKING_ID = `${prefix}-other-booking`;
-  const OTHER_PAYMENT_ID = `${prefix}-other-payment`;
+  const OTHER_PAYMENT_ID = otherPaymentSorts === "before" ? `${prefix}-other-payment` : `${prefix}-payment-other`;
   const OTHER_INVOICE_ID = `${prefix}-other-invoice`;
   const CHECK_IN = new Date("2027-09-01T00:00:00.000Z");
   const CHECK_OUT = new Date("2027-09-02T00:00:00.000Z");

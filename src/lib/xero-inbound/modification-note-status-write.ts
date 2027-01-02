@@ -11,18 +11,22 @@
  *
  * Now the sync takes, before the status write, the Payment row of every
  * bank-transfer payment the note's active allocations name
- * (`bankTransferPaymentsOfNoteAllocations`, the removal's own read), ids
- * sorted (`INV-LOCK-002`: Payment rows, then link rows), writes the links, and
- * decides each of those totals again under the rows
- * (`decideBankTransferRefundedTotal`, as an allocation write does). A settle
+ * (`bankTransferPaymentsOfNoteAllocations`, the removal's own read) and, since
+ * #5685, of the booking the note was raised for, which is the payment that
+ * counts it wherever it is allocated: ids sorted (`INV-LOCK-002`: Payment rows,
+ * then link rows). It writes the links, and decides each of those totals again
+ * under the rows (`writeUnderNotePaymentRows`, the one transaction of every
+ * write that changes what an edit's note counts). A settle or a cancellation
  * holding a row has either committed before the status changes, and its total
- * is decided again here, or waits and reads the status this write left.
+ * is decided again here, or waits and reads the figure this write left.
  *
- * The payments are read before the lock and again under it, after the write:
- * an allocation committed in between that names a payment not held rolls the
- * write back and it runs again with that row too. An allocation whose own
- * write is still open then is decided by this sync's removal pass (#5289 A),
- * under its Payment row, once it commits.
+ * Both the booking the stored links name and the one these links will name are
+ * taken (`readNoteAnchorPaymentIds`), so a note whose edit link is new, or has
+ * moved to another booking, is decided on both sides. An allocation committed
+ * in between that names a payment not held rolls the write back and it runs
+ * again with that row too. An allocation whose own write is still open then is
+ * decided by this sync's removal pass (#5289 A), under its Payment rows, once
+ * it commits.
  *
  * Only a write that changes whether the note counts takes the rows: a
  * cancelled reading, or a live one over a link that is missing, off or
@@ -46,11 +50,9 @@ import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status"
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
-import { type DecidedPayment, decideBankTransferRefundedTotal, type UnprovenPaymentIds } from "./retire-unlisted-credit-note-allocations";
+import { type NotePaymentStore, type NotePaymentTarget, unprovenPaymentsOf, type UnprovenPaymentIds, writeUnderNotePaymentRows } from "./retire-unlisted-credit-note-allocations";
+import { readNoteAnchorPaymentIds } from "./shared-note-owner";
 import { compareOrdinal } from "@/lib/ordinal-order";
-
-/** How often the write runs again when a newly committed allocation names a payment it did not hold. */
-const STATUS_WRITE_ATTEMPTS = 3;
 
 /**
  * #5678: what a caller asks before each link is written, in that write's transaction and under `paymentId`'s row. It
@@ -72,19 +74,18 @@ async function writeOneLink(link: XeroObjectLinkInput, guard: NoteLinkWriteGuard
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
-/** Thrown inside the transaction so the status write rolls back; never leaves this module. */
-class PaymentNotHeldError extends Error {}
-
-/** The bank-transfer payments a note's active allocations name, each with the invoice that names it. */
-async function paymentsCountingNote(creditNoteId: string, db?: Parameters<typeof bankTransferPaymentsOfNoteAllocations>[1]): Promise<DecidedPayment[]> {
+/**
+ * The payments the note's status decides: the one of the booking it was raised
+ * for, before and after these links are written (#5685), and the bank-transfer
+ * payment each of its active allocations names, with the invoice that names it.
+ */
+async function paymentsCountingNote(creditNoteId: string, noteLinks: readonly XeroObjectLinkInput[], db: NotePaymentStore): Promise<NotePaymentTarget[]> {
+  const anchors = await readNoteAnchorPaymentIds(creditNoteId, noteLinks, db);
   const allocations = await bankTransferPaymentsOfNoteAllocations(creditNoteId, db);
-  const seen = new Set<string>();
-  return allocations.flatMap(({ invoiceId, paymentId }) => {
-    const key = `${paymentId}|${invoiceId}`;
-    if (!paymentId || seen.has(key)) return [];
-    seen.add(key);
-    return [{ id: paymentId, invoiceId, creditNoteId }];
-  });
+  return [
+    ...anchors.map((id) => ({ id, invoiceId: null, creditNoteId })),
+    ...allocations.flatMap(({ invoiceId, paymentId }) => (paymentId ? [{ id: paymentId, invoiceId, creditNoteId }] : [])),
+  ];
 }
 
 /**
@@ -141,31 +142,16 @@ export async function writeCreditNoteLinks(
     return;
   }
 
-  for (let attempt = 1; ; attempt += 1) {
-    // Read before the lock; checked again under it, and each decision re-checks its own payment.
-    const payments = await paymentsCountingNote(creditNoteId);
-    const paymentIds = [...new Set([...payments.map((payment) => payment.id), ...(guard ? [guard.paymentId] : [])])].sort();
-    try {
-      const decisions = await prisma.$transaction(async (tx) => {
-        for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
-        for (const link of noteLinks) await guard?.check(tx, link);
-        for (const link of noteLinks) await upsertXeroObjectLink(link, { store: tx });
-        const namedNow = await paymentsCountingNote(creditNoteId, tx);
-        if (namedNow.some((payment) => !paymentIds.includes(payment.id))) throw new PaymentNotHeldError();
-        const decided: Array<{ paymentId: string; floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> = [];
-        for (const payment of payments) decided.push({ paymentId: payment.id, ...(await decideBankTransferRefundedTotal(tx, payment, true)) });
-        return decided;
-      }, paymentIds.length > 0 ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
-      for (const { paymentId, floorAlert, leftUnproven } of decisions) {
-        if (floorAlert) heldFloorAlerts.push(floorAlert);
-        if (leftUnproven) unprovenPaymentIds?.push(paymentId);
-      }
-      return;
-    } catch (err) {
-      if (!(err instanceof PaymentNotHeldError)) throw err;
-      if (attempt >= STATUS_WRITE_ATTEMPTS) {
-        throw new Error(`Credit note ${creditNoteId}'s allocations kept changing while its status was written (#5251); the event is retried.`, { cause: err });
-      }
-    }
-  }
+  const { decisions } = await writeUnderNotePaymentRows({
+    creditNoteId,
+    alsoHold: guard ? [guard.paymentId] : [],
+    readTargets: (db) => paymentsCountingNote(creditNoteId, noteLinks, db),
+    write: async (tx) => {
+      for (const link of noteLinks) await guard?.check(tx, link);
+      for (const link of noteLinks) await upsertXeroObjectLink(link, { store: tx });
+      return noteLinks.length;
+    },
+  });
+  heldFloorAlerts.push(...decisions.flatMap(({ floorAlert }) => floorAlert ?? []));
+  unprovenPaymentIds?.push(...unprovenPaymentsOf(decisions));
 }

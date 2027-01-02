@@ -130,7 +130,7 @@ describe("the allocation write and its removal through the real floor and status
     const { updateMany } = arrange({ refundedAmountCents: 0, status: "PENDING", detailCents: 0 });
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 3_000, correctionCents: 0 }]]));
 
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true });
 
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { refundedAmountCents: 3_000, status: "PARTIALLY_REFUNDED", updatedAt: expect.any(Date) } }),
@@ -143,7 +143,7 @@ describe("the allocation write and its removal through the real floor and status
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
 
     const held: unknown[] = [];
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true, heldFloorAlerts: held as never });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held as never });
 
     // The link was written, so only updatedAt moves; the total stays at the floor.
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
@@ -155,7 +155,7 @@ describe("the allocation write and its removal through the real floor and status
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
 
     const held: unknown[] = [];
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true, heldFloorAlerts: held as never });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held as never });
 
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
     expect(held).toEqual([]);
@@ -165,14 +165,14 @@ describe("the allocation write and its removal through the real floor and status
     // Stored $300: a $100 correction counted and a $200 bank refund on the detail. The links count only the correction.
     const { updateMany } = arrange({ refundedAmountCents: 30_000, status: "PARTIALLY_REFUNDED", detailCents: 20_000, queuedRefundNote: true });
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 10_000, correctionCents: 10_000 }]]));
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true });
     // Kept at $300 (before #5289 the floor was the $200 detail): the total is not written.
     expect(updateMany.mock.calls[0]?.[0].data).not.toHaveProperty("refundedAmountCents");
 
     // A larger correction than the stored total leaves room for: the floor stops at the stored total.
     const second = arrange({ refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED", detailCents: 5_000, queuedRefundNote: true });
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 8_000, correctionCents: 8_000 }]]));
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true });
     expect(second.updateMany.mock.calls[0]?.[0].data).not.toHaveProperty("refundedAmountCents");
   });
 });
@@ -228,7 +228,7 @@ describe("the allocation write with a note the payment also links as its refund 
     );
     mocks.transaction.mockImplementation(async (fn: (client: unknown) => Promise<unknown>) => fn(tx));
 
-    await writeCurrentCreditNoteAllocations([allocation], { isModificationNote: true });
+    await writeCurrentCreditNoteAllocations([allocation], { creditNoteId: NOTE, isModificationNote: true });
 
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundedAmountCents: 3_000 }) }));
   });

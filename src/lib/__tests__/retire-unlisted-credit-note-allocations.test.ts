@@ -4,6 +4,8 @@
  * The refunded-total recount sums active links, so a removed allocation that
  * stays active is still counted. #4449: a modification note's allocation write
  * decides its bank-transfer payment's refunded total under the Payment row.
+ * #5685: and that of the booking the note was raised for, in the same
+ * transaction, both rows taken first in id order.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
@@ -21,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   recordExcess: vi.fn(),
   refundedTotalStatus: vi.fn(),
   paymentsOfInvoices: vi.fn(),
+  namedPayments: vi.fn(),
+  anchors: vi.fn(),
   cardPayments: vi.fn(),
 }));
 
@@ -47,6 +51,7 @@ vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({
 // the note's links come through it as the store holds them, each with the payment its invoice names.
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({
   bankTransferPaymentIdsOfInvoices: mocks.paymentsOfInvoices,
+  paymentsOfInvoices: mocks.namedPayments,
   bankTransferPaymentsOfNoteAllocations: async (creditNoteId: string) => {
     const links: Array<{ metadata: { creditNoteId?: string; invoiceId?: string } }> = await mocks.findMany({ where: { xeroObjectType: "ALLOCATION", creditNoteId } });
     const withInvoice = links.flatMap((link) =>
@@ -57,7 +62,8 @@ vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({
   },
 }));
 // #5562: the payments a note's allocations reach, on or off, pinned against PostgreSQL in voided-modification-note-card-recount.
-vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readCardPaymentsCountingNoteAllocations: mocks.cardPayments }));
+// #5685: whose refund a note is (its edit's payment) is pinned in shared-note-decision.test.ts.
+vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readCardPaymentsCountingNoteAllocations: mocks.cardPayments, readNoteAnchorPaymentIds: mocks.anchors }));
 // The one status rule (`refundedTotalStatus`) is pinned in xero-refunded-columns.test.ts and the recount's suite.
 vi.mock("@/lib/xero-inbound/modification-note-refunds", () => ({ refundedTotalStatus: mocks.refundedTotalStatus }));
 // #5561: what a lowered total leaves above the booking is pinned in uncounted-note-excess.test.ts.
@@ -74,6 +80,7 @@ import {
 } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { getNextRefundedPaymentStatus } from "@/lib/xero-inbound/amounts";
+import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank-transfer-floor";
 
 const NOTE = "cn-removed-allocation";
 const EARLY = "2026-06-30T11:00:00.000Z";
@@ -231,7 +238,7 @@ describe("writeCurrentCreditNoteAllocation (#4447)", () => {
         ...removed,
         metadata: { ...removed.metadata, providerUpdatedAt: EARLY },
       }),
-    ).resolves.toEqual({ written: false, floorAlert: null, leftUnproven: false });
+    ).resolves.toBe(false);
     expect(mocks.createMany).toHaveBeenCalledTimes(1);
     expect(mocks.lock).toHaveBeenCalledTimes(1);
     expect(mocks.upsert).not.toHaveBeenCalled();
@@ -243,7 +250,7 @@ describe("writeCurrentCreditNoteAllocation (#4447)", () => {
       metadata: { ...removed.metadata, providerUpdatedAt: EARLY },
     });
     const link = { ...removed, metadata: { ...removed.metadata, providerUpdatedAt: LATE } };
-    await expect(writeCurrentCreditNoteAllocation(link)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: false });
+    await expect(writeCurrentCreditNoteAllocation(link)).resolves.toBe(true);
     expect(mocks.upsert).toHaveBeenCalledWith(link, { store: expect.anything() });
   });
 });
@@ -266,7 +273,13 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     updatedAt: STORED_AT,
     booking: { organiserSettled: false },
   };
-  const target = { payment: { id: "pay-1", invoiceId: "inv-1", creditNoteId: NOTE } };
+  /** One reading's write of the edit note's allocation: what it wrote, and what it handed the sync. */
+  async function writeNoteAllocation(written: typeof link = link) {
+    const heldFloorAlerts: BankTransferFloorAlert[] = [];
+    const unprovenPaymentIds: string[] = [];
+    await writeCurrentCreditNoteAllocations([written], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts, unprovenPaymentIds });
+    return { written: mocks.upsert.mock.calls.length > 0, floorAlert: heldFloorAlerts[0] ?? null, leftUnproven: unprovenPaymentIds.includes("pay-1") };
+  }
   const asRead = { id: "pay-1", status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000, updatedAt: STORED_AT };
   const movedOn = () => (paymentUpdate.mock.calls[0]?.[0] as { data: { updatedAt: Date } }).data.updatedAt;
 
@@ -288,6 +301,9 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     });
     paymentFindUnique.mockResolvedValue(payment);
     mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-1", "pay-1"]]));
+    // The note was raised for pay-1's booking, and its invoice names pay-1: no other payment is moved.
+    mocks.anchors.mockResolvedValue(["pay-1"]);
+    mocks.namedPayments.mockResolvedValue(new Map([["inv-1", "pay-1"]]));
     paymentUpdate.mockResolvedValue({ count: 1 });
     mocks.decideLinked.mockImplementation(async () => {
       steps.push("decide");
@@ -308,20 +324,20 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
   });
 
   it("MUTATION (INV-LOCK-002): locks the Payment row before the allocation row, and decides the total after the write", async () => {
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: false });
+    await expect(writeNoteAllocation()).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: false });
     expect(steps).toEqual(["lock Payment", "reserve allocation", "lock allocation", "write allocation", "decide"]);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ maxWait: expect.any(Number) }));
   });
 
   it("MUTATION: sets the whole total its links decide, never an increment on the stored one", async () => {
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(mocks.decideLinked).toHaveBeenCalledWith(expect.anything(), [payment]);
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 15_000, updatedAt: expect.any(Date) } });
   });
 
   it("MUTATION (#4449 item 5): a written link with the total unchanged still moves updatedAt, so a recount that read the links before it loses its claim", async () => {
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 5_000, correctionCents: 0 }]]));
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { updatedAt: expect.any(Date) } });
     // Forward, even on the frozen test clock that stamped the row.
     expect(movedOn().getTime()).toBeGreaterThan(STORED_AT.getTime());
@@ -331,14 +347,14 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 5_000, correctionCents: 0 }]]));
     // A newer stamp already on the row: this reading writes no link.
     mocks.findUnique.mockResolvedValue({ active: true, metadata: snapshot("AUTHORISED", "2099-01-01T00:00:00.000Z") });
-    await expect(writeCurrentCreditNoteAllocation({ ...link, metadata: { ...link.metadata, ...snapshot("AUTHORISED", EARLY) } }, target)).resolves.toEqual({ written: false, floorAlert: null, leftUnproven: false });
+    await expect(writeNoteAllocation({ ...link, metadata: { ...link.metadata, ...snapshot("AUTHORISED", EARLY) } })).resolves.toEqual({ written: false, floorAlert: null, leftUnproven: false });
     expect(paymentUpdate).not.toHaveBeenCalled();
   });
 
   it("returns the floor's alert for the caller to send after the commit (INV-ADDPAY-021)", async () => {
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 15_000, floorCents: 20_000 };
     mocks.floor.mockResolvedValue({ cents: 20_000, alert });
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
+    await expect(writeNoteAllocation()).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
     expect(mocks.floor).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ creditNoteId: NOTE, xeroDerivedCents: 15_000 }));
     expect(mocks.sendFloorAlert).not.toHaveBeenCalled();
   });
@@ -348,7 +364,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 5_000 };
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     mocks.floor.mockResolvedValue({ cents: 5_000, alert });
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
+    await expect(writeNoteAllocation()).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
   });
 
   it("the sync's writes hold their alerts for after its recount, which sends only those for payments it did not decide", async () => {
@@ -357,14 +373,14 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.floor.mockResolvedValue({ cents: 5_000, alert });
     // The recount decided pay-1 and alerted it: nothing more.
     await withHeldFloorAlerts(async (held) => {
-      await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, heldFloorAlerts: held.alerts });
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held.alerts });
       expect(held.alerts).toEqual([alert]);
       held.recountedPaymentIds = new Set(["pay-1"]);
     });
     expect(mocks.sendFloorAlert).not.toHaveBeenCalled();
     // A payment the recount did not decide: the write's alert, once.
     await withHeldFloorAlerts(async (held) => {
-      await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, heldFloorAlerts: held.alerts });
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held.alerts });
       held.recountedPaymentIds = new Set(["pay-other"]);
     });
     expect(mocks.sendFloorAlert).toHaveBeenCalledTimes(1);
@@ -375,11 +391,11 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     mocks.refundedTotalStatus.mockResolvedValueOnce({ status: null, unprovenUnrefund: "no-payment-records" });
     const unproven: string[] = [];
-    await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, unprovenPaymentIds: unproven });
+    await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, unprovenPaymentIds: unproven });
     expect(unproven).toEqual(["pay-1"]);
 
     const proven: string[] = [];
-    await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, unprovenPaymentIds: proven });
+    await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, unprovenPaymentIds: proven });
     expect(proven).toEqual([]);
   });
 
@@ -390,7 +406,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     const failure = new Error("the recount failed");
     await expect(
       withHeldFloorAlerts(async (held) => {
-        await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, heldFloorAlerts: held.alerts });
+        await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held.alerts });
         throw failure;
       }),
     ).rejects.toBe(failure);
@@ -399,7 +415,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.sendFloorAlert.mockRejectedValueOnce(new Error("mail down"));
     await expect(
       withHeldFloorAlerts(async (held) => {
-        await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, heldFloorAlerts: held.alerts });
+        await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held.alerts });
         throw failure;
       }),
     ).rejects.toBe(failure);
@@ -413,7 +429,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.floor.mockResolvedValue({ cents: 5_000, alert });
     // The note's status writes held `early` and `other` before the allocation writes ran.
     await withHeldFloorAlerts(async (held) => {
-      await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, heldFloorAlerts: held.alerts });
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts: held.alerts });
     }, [early, other]);
     expect(mocks.sendFloorAlert.mock.calls.map(([sent]) => sent)).toEqual([alert, other]);
   });
@@ -438,7 +454,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 2_000 };
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     mocks.floor.mockResolvedValue({ cents: 2_000, alert });
-    await writeCurrentCreditNoteAllocations([link], { isModificationNote: true });
+    await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true });
     expect(mocks.sendFloorAlert).toHaveBeenCalledTimes(1);
     expect(mocks.sendFloorAlert).toHaveBeenCalledWith(alert, expect.anything());
   });
@@ -446,7 +462,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
   it("a total falling to nothing on a payment never captured returns it to its uncaptured state", async () => {
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     mocks.refundedTotalStatus.mockResolvedValue({ status: "PENDING", unprovenUnrefund: null });
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(mocks.refundedTotalStatus).toHaveBeenCalledWith(payment, 0, expect.anything());
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, status: "PENDING", updatedAt: expect.any(Date) } });
   });
@@ -457,20 +473,20 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     async (unprovenUnrefund) => {
       mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
       mocks.refundedTotalStatus.mockResolvedValue({ status: null, unprovenUnrefund });
-      await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: true });
+      await expect(writeNoteAllocation()).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: true });
       expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, updatedAt: expect.any(Date) } });
     },
   );
 
   it("MUTATION (guarded claim): a claim lost under the Payment row lock throws, rolling the allocation write back with it", async () => {
     paymentUpdate.mockResolvedValue({ count: 0 });
-    await expect(writeCurrentCreditNoteAllocation(link, target)).rejects.toThrow(/claim lost/);
+    await expect(writeNoteAllocation()).rejects.toThrow(/claim lost/);
     expect(mocks.recordExcess).not.toHaveBeenCalled();
   });
 
   it("MUTATION (#5561, INV-PAY-180): a won claim hands the payment as read, the total decided and the note to the excess marker, in the same transaction", async () => {
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(mocks.recordExcess).toHaveBeenCalledTimes(1);
     expect(mocks.recordExcess).toHaveBeenCalledWith(expect.objectContaining({ $executeRaw: mocks.lock }), {
       payment,
@@ -481,25 +497,24 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
 
   it("decides nothing for a payment that is not a bank transfer", async () => {
     paymentFindUnique.mockResolvedValue({ ...payment, source: "STRIPE" });
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(mocks.decideLinked).not.toHaveBeenCalled();
     expect(paymentUpdate).not.toHaveBeenCalled();
   });
 
   it("MUTATION (#4449 item 6, #5289 C): decides nothing once the invoice no longer names this one payment by the settle's rule, re-read under the lock", async () => {
-    // A second payment now matches the invoice, or the payment's invoice moved: the rule names none, or another.
-    mocks.paymentsOfInvoices.mockResolvedValue(new Map());
-    await writeCurrentCreditNoteAllocation(link, target);
+    // A second payment now matches the invoice: the rule names none.
+    mocks.paymentsOfInvoices.mockResolvedValueOnce(new Map([["inv-1", "pay-1"]])).mockResolvedValue(new Map());
+    await writeNoteAllocation();
     expect(mocks.paymentsOfInvoices).toHaveBeenCalledWith(["inv-1"], expect.objectContaining({ payment: expect.anything() }));
-    mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-1", "pay-other"]]));
-    await writeCurrentCreditNoteAllocation(link, target);
+    expect(steps).toEqual(["lock Payment", "reserve allocation", "lock allocation", "write allocation"]);
     expect(mocks.decideLinked).not.toHaveBeenCalled();
     expect(paymentUpdate).not.toHaveBeenCalled();
   });
 
   it("MUTATION (#5289 C): decides a payment named only by its invoice link, with no invoice id of its own stamped", async () => {
     paymentFindUnique.mockResolvedValue({ ...payment, xeroInvoiceId: null });
-    await writeCurrentCreditNoteAllocation(link, target);
+    await writeNoteAllocation();
     expect(mocks.decideLinked).toHaveBeenCalledWith(expect.anything(), [{ ...payment, xeroInvoiceId: null }]);
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 15_000, updatedAt: expect.any(Date) } });
   });
@@ -525,7 +540,9 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
   });
 
   it("with no payment named, locks no Payment row and decides nothing", async () => {
-    await writeCurrentCreditNoteAllocation(link);
+    mocks.paymentsOfInvoices.mockResolvedValue(new Map());
+    mocks.namedPayments.mockResolvedValue(new Map());
+    await writeNoteAllocation();
     expect(steps).toEqual(["reserve allocation", "lock allocation", "write allocation"]);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), undefined);
   });
@@ -534,20 +551,20 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     it("MUTATION: names the one bank-transfer payment of a modification note's invoice, and sends the floor alerts after the writes", async () => {
       const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 15_000, floorCents: 20_000 };
       mocks.floor.mockResolvedValue({ cents: 20_000, alert });
-        await writeCurrentCreditNoteAllocations([link], { isModificationNote: true });
-      expect(mocks.paymentsOfInvoices).toHaveBeenCalledWith(["inv-1"]);
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true });
+      expect(mocks.paymentsOfInvoices).toHaveBeenCalledWith(["inv-1"], expect.anything());
       expect(steps[0]).toBe("lock Payment");
       expect(mocks.sendFloorAlert).toHaveBeenCalledWith(alert, expect.anything());
     });
 
     it("names none on an invoice the settle's rule names no single bank-transfer payment for", async () => {
       mocks.paymentsOfInvoices.mockResolvedValue(new Map());
-      await writeCurrentCreditNoteAllocations([link], { isModificationNote: true });
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: true });
       expect(steps).not.toContain("lock Payment");
     });
 
     it("names none for a note that is not a modification note, and does not ask", async () => {
-      await writeCurrentCreditNoteAllocations([link], { isModificationNote: false });
+      await writeCurrentCreditNoteAllocations([link], { creditNoteId: NOTE, isModificationNote: false });
       expect(mocks.paymentsOfInvoices).not.toHaveBeenCalled();
       expect(steps).not.toContain("lock Payment");
       expect(mocks.sendFloorAlert).not.toHaveBeenCalled();
@@ -630,5 +647,234 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
       expect(mocks.upsert).not.toHaveBeenCalled();
       expect(paymentUpdate).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * #5685 (`INV-PAY-126`, `INV-LOCK-002`): an edit note's allocations also move
+ * the payment of the booking the note was raised for (A), so each write takes
+ * A's row beside the recipients' (B, C) and decides all of them before it
+ * commits. The links' own figures are faked from what is on; the races are
+ * proved on PostgreSQL in `xero-shared-note-cancel.realdb.test.ts`.
+ */
+describe("an edit note's allocation write decides the booking it was raised for too (#5685)", () => {
+  const ANCHOR = "pay-a";
+  const steps: string[] = [];
+  const payments = new Map<string, { id: string; source: string; refundedAmountCents: number }>();
+  let invoices: Map<string, string>;
+  let allocations: Array<ReturnType<typeof allocation> & { active: boolean }>;
+
+  /** What the links leave on: every active allocation's cents count on A (D1), and none on the others. */
+  const activeCents = () => allocations.filter((entry) => entry.active).reduce((sum, entry) => sum + entry.metadata.amountCents, 0);
+  const onInvoice = (invoiceId: string, cents = 5_000, active = true) => ({ ...allocation(invoiceId, cents, NOTE_ALLOCATION_ROLE, "BookingModification"), active });
+  const LIVE = { status: "AUTHORISED", readingMetadata: snapshot("AUTHORISED", LATE), priorSnapshots: [] };
+  const stamped = (link: ReturnType<typeof onInvoice>) => ({ ...link, active: undefined, metadata: { ...link.metadata, providerUpdatedAt: LATE } });
+  const stored = (id: string) => payments.get(id)?.refundedAmountCents;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    steps.length = 0;
+    payments.clear();
+    for (const id of [ANCHOR, "pay-b", "pay-c"]) payments.set(id, { id, source: "INTERNET_BANKING", refundedAmountCents: 0 });
+    invoices = new Map([["inv-a", ANCHOR], ["inv-b", "pay-b"], ["inv-c", "pay-c"]]);
+    allocations = [];
+    const named = async (ids: string[]) => new Map(ids.flatMap((id) => (invoices.has(id) ? [[id, invoices.get(id)!] as const] : [])));
+    mocks.namedPayments.mockImplementation(named);
+    mocks.paymentsOfInvoices.mockImplementation(async (ids: string[]) => new Map([...(await named(ids))].filter(([, id]) => payments.get(id)?.source === "INTERNET_BANKING")));
+    mocks.anchors.mockResolvedValue([ANCHOR]);
+    mocks.cardPayments.mockResolvedValue([]);
+    mocks.findMany.mockImplementation(async ({ where }: { where: { xeroObjectType?: string } }) => (where.xeroObjectType === "CREDIT_NOTE" ? [] : allocations.filter((entry) => entry.active)));
+    mocks.lock.mockImplementation(async (sql: TemplateStringsArray, id: string) => {
+      steps.push(sql.join("?").includes('FROM "Payment"') ? `lock ${id}` : "lock link");
+      return 1;
+    });
+    mocks.createMany.mockResolvedValue({ count: 0 });
+    mocks.findUnique.mockImplementation(async ({ where }: { where: { localModel_localId_xeroObjectType_xeroObjectId_role: { xeroObjectId: string } } }) => {
+      const row = allocations.find((entry) => entry.xeroObjectId === where.localModel_localId_xeroObjectType_xeroObjectId_role.xeroObjectId);
+      return row ? { active: row.active, metadata: row.metadata } : null;
+    });
+    mocks.upsert.mockImplementation(async (link: ReturnType<typeof onInvoice>) => {
+      steps.push(`${link.active === false ? "off" : "on"} ${link.xeroObjectId.split("-").slice(-3, -1).join("-")}`);
+      const row = allocations.find((entry) => entry.xeroObjectId === link.xeroObjectId);
+      if (row) row.active = link.active !== false;
+      else allocations.push({ ...link, active: true });
+      return {};
+    });
+    mocks.decideLinked.mockImplementation(async (_tx: unknown, [payment]: Array<{ id: string }>) => {
+      steps.push(`decide ${payment!.id}`);
+      return new Map([[payment!.id, { cents: payment!.id === ANCHOR ? activeCents() : 0, correctionCents: 0 }]]);
+    });
+    mocks.floor.mockImplementation(async (_tx: unknown, input: { xeroDerivedCents: number }) => ({ cents: input.xeroDerivedCents, alert: null }));
+    mocks.refundedTotalStatus.mockResolvedValue({ status: null, unprovenUnrefund: null });
+    // A rolled-back attempt leaves no link and no total behind, as PostgreSQL would.
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const before = { links: allocations.map((entry) => ({ ...entry })), totals: [...payments].map(([id, payment]) => [id, { ...payment }] as const) };
+      steps.push("begin");
+      try {
+        const result = await fn({
+          $executeRaw: mocks.lock,
+          xeroObjectLink: { findUnique: mocks.findUnique, createMany: mocks.createMany },
+          payment: {
+            findUnique: async ({ where }: { where: { id: string } }) => {
+              const payment = payments.get(where.id);
+              return payment ? { ...payment, bookingId: `booking-${payment.id}`, amountCents: 40_000, status: "SUCCEEDED", xeroInvoiceId: null, updatedAt: new Date(0), booking: { organiserSettled: false } } : null;
+            },
+            updateMany: async ({ where, data }: { where: { id: string }; data: { refundedAmountCents?: number } }) => {
+              if (data.refundedAmountCents !== undefined) payments.get(where.id)!.refundedAmountCents = data.refundedAmountCents;
+              return { count: 1 };
+            },
+          },
+        });
+        steps.push("commit");
+        return result;
+      } catch (err) {
+        steps.push("rollback");
+        allocations = before.links;
+        for (const [id, payment] of before.totals) payments.set(id, payment);
+        throw err;
+      }
+    });
+  });
+
+  const write = (links: Array<ReturnType<typeof onInvoice>>, listed = links.map((link) => link.metadata.invoiceId)) =>
+    writeCurrentCreditNoteAllocations(links.map(stamped), { creditNoteId: NOTE, isModificationNote: true, reading: { ...LIVE, listedInvoiceIds: new Set(listed) } });
+  const remove = (status = "AUTHORISED") => retireUnlistedCreditNoteAllocations({ ...LIVE, status, creditNoteId: NOTE, isModificationNote: true, listedInvoiceIds: new Set() });
+
+  it("MUTATION (A's row beside B's, ids sorted, both decided before the commit): an allocation to B's invoice", async () => {
+    await write([onInvoice("inv-b")]);
+    expect(steps).toEqual(["begin", "lock pay-a", "lock pay-b", "lock link", "on inv-b", `decide ${ANCHOR}`, "decide pay-b", "commit"]);
+    expect(stored(ANCHOR)).toBe(5_000);
+  });
+
+  it("MUTATION (sorted by id, never the edit's payment first): an A whose id sorts after B's is locked after it, and still decided first", async () => {
+    payments.set("pay-z", { id: "pay-z", source: "INTERNET_BANKING", refundedAmountCents: 0 });
+    mocks.anchors.mockResolvedValue(["pay-z"]);
+    await write([onInvoice("inv-b")]);
+    expect(steps.slice(0, 3)).toEqual(["begin", "lock pay-b", "lock pay-z"]);
+    expect(steps.slice(-3)).toEqual(["decide pay-z", "decide pay-b", "commit"]);
+  });
+
+  it("MUTATION (a removal takes A too): unallocated from B's invoice, A's total falls in the same transaction", async () => {
+    allocations = [onInvoice("inv-b")];
+    payments.get(ANCHOR)!.refundedAmountCents = 5_000;
+    await expect(remove()).resolves.toEqual({ retired: 1, decidedPaymentIds: [ANCHOR, "pay-b"], cardPaymentIds: [], unprovenPaymentIds: [] });
+    expect(steps).toEqual(["begin", "lock pay-a", "lock pay-b", "lock link", "off inv-b", `decide ${ANCHOR}`, "decide pay-b", "commit"]);
+    expect(stored(ANCHOR)).toBe(0);
+  });
+
+  it("MUTATION (no bank recipient): an allocation to a card payment's invoice still takes and decides A; the card row is not taken", async () => {
+    payments.set("pay-b", { id: "pay-b", source: "STRIPE", refundedAmountCents: 0 });
+    await write([onInvoice("inv-b")]);
+    expect(steps).toEqual(["begin", "lock pay-a", "lock link", "on inv-b", `decide ${ANCHOR}`, "commit"]);
+    expect(stored(ANCHOR)).toBe(5_000);
+  });
+
+  it("a card A is locked beside B, whose figure is read from it, and its Stripe-led total is left to the recount", async () => {
+    payments.set(ANCHOR, { id: ANCHOR, source: "STRIPE", refundedAmountCents: 0 });
+    await write([onInvoice("inv-b")]);
+    expect(steps).toEqual(["begin", "lock pay-a", "lock pay-b", "lock link", "on inv-b", "decide pay-b", "commit"]);
+  });
+
+  it("MUTATION (each payment once): A's own invoice beside B's, and two links of one invoice, lock and decide each payment once", async () => {
+    await write([onInvoice("inv-a", 3_000), onInvoice("inv-b", 2_000), onInvoice("inv-b", 1_000)]);
+    expect(steps.filter((step) => step.startsWith("lock pay"))).toEqual(["lock pay-a", "lock pay-b"]);
+    expect(steps.filter((step) => step.startsWith("decide"))).toEqual([`decide ${ANCHOR}`, "decide pay-b"]);
+  });
+
+  it("an allocation to A's own invoice alone decides A by that invoice, and one naming no payment decides nobody (#3979)", async () => {
+    await write([onInvoice("inv-a")]);
+    expect(steps).toEqual(["begin", "lock pay-a", "lock link", "on inv-a", `decide ${ANCHOR}`, "commit"]);
+    steps.length = 0;
+    allocations = [];
+    await write([onInvoice("inv-none")]);
+    expect(steps).toEqual(["begin", "lock link", "on inv-none", "commit"]);
+  });
+
+  it("MUTATION (a moved note is never counted twice): moved from B's invoice to C's, the link goes on and off in one transaction and A reads 5,000c throughout", async () => {
+    allocations = [onInvoice("inv-b")];
+    payments.get(ANCHOR)!.refundedAmountCents = 5_000;
+    await write([onInvoice("inv-c")]);
+    expect(steps).toEqual([
+      "begin", "lock pay-a", "lock pay-b", "lock pay-c", "lock link", "off inv-b", "lock link", "on inv-c",
+      `decide ${ANCHOR}`, "decide pay-c", "decide pay-b", "commit",
+    ]);
+    expect(stored(ANCHOR)).toBe(5_000);
+    // Nothing is left for the removal pass.
+    steps.length = 0;
+    await expect(retireUnlistedCreditNoteAllocations({ ...LIVE, creditNoteId: NOTE, isModificationNote: true, listedInvoiceIds: new Set(["inv-c"]) })).resolves.toMatchObject({ retired: 0, decidedPaymentIds: [] });
+    expect(steps).toEqual([]);
+  });
+
+  it("MUTATION (a refused reading moves nothing off): one older than the stored note leaves B's link on beside its own", async () => {
+    allocations = [onInvoice("inv-b")];
+    await writeCurrentCreditNoteAllocations([stamped(onInvoice("inv-c"))], {
+      creditNoteId: NOTE, isModificationNote: true, reading: { ...LIVE, readingMetadata: snapshot("AUTHORISED", EARLY), priorSnapshots: [snapshot("AUTHORISED", LATE)], listedInvoiceIds: new Set(["inv-c"]) },
+    });
+    expect(steps).not.toContain("off inv-b");
+  });
+
+  it("a cancelled reading that still lists an invoice never turns that link on and off in one write", async () => {
+    allocations = [onInvoice("inv-b")];
+    await writeCurrentCreditNoteAllocations([stamped(onInvoice("inv-b"))], {
+      creditNoteId: NOTE, isModificationNote: true, reading: { ...LIVE, status: "VOIDED", readingMetadata: snapshot("VOIDED", LATE), listedInvoiceIds: new Set(["inv-b"]) },
+    });
+    expect(steps).not.toContain("off inv-b");
+    steps.length = 0;
+    await expect(remove("VOIDED")).resolves.toMatchObject({ retired: 1, decidedPaymentIds: [ANCHOR, "pay-b"] });
+  });
+
+  it("MUTATION (re-read under the rows): an invoice that names another payment by then rolls back and runs again holding that one, in order", async () => {
+    let reads = 0;
+    // Outside the transaction inv-b names pay-c; by the time the rows are held it names pay-b.
+    mocks.paymentsOfInvoices.mockImplementation(async () => new Map([["inv-b", (reads += 1) === 1 ? "pay-c" : "pay-b"]]));
+    await writeCurrentCreditNoteAllocations([stamped(onInvoice("inv-b"))], { creditNoteId: NOTE, isModificationNote: true });
+    expect(steps).toEqual([
+      "begin", "lock pay-a", "lock pay-c", "rollback",
+      "begin", "lock pay-a", "lock pay-b", "lock link", "on inv-b", `decide ${ANCHOR}`, "decide pay-b", "commit",
+    ]);
+  });
+
+  it("MUTATION (re-read after the links change): a payment first named only then rolls the link back with everything else", async () => {
+    let reads = 0;
+    mocks.anchors.mockImplementation(async () => ((reads += 1) === 3 ? ["pay-c"] : [ANCHOR]));
+    await write([onInvoice("inv-b")]);
+    expect(steps.slice(0, 6)).toEqual(["begin", "lock pay-a", "lock pay-b", "lock link", "on inv-b", "rollback"]);
+    expect(steps.at(-1)).toBe("commit");
+    expect(activeCents()).toBe(5_000);
+  });
+
+  it("MUTATION (a payment that stopped being named is decided too): A, named before the links changed and not after, is still decided", async () => {
+    let reads = 0;
+    mocks.anchors.mockImplementation(async () => ((reads += 1) === 3 ? [] : [ANCHOR]));
+    await write([onInvoice("inv-b")]);
+    expect(steps.filter((step) => step.startsWith("decide"))).toEqual(["decide pay-b", `decide ${ANCHOR}`]);
+  });
+
+  it("payments that keep changing fail the event for its retry after three attempts, with nothing written or handed on", async () => {
+    let reads = 0;
+    mocks.paymentsOfInvoices.mockImplementation(async () => new Map([["inv-b", `pay-${(reads += 1)}`]]));
+    const unprovenPaymentIds: string[] = [];
+    const heldFloorAlerts: BankTransferFloorAlert[] = [];
+    await expect(
+      writeCurrentCreditNoteAllocations([stamped(onInvoice("inv-b"))], { creditNoteId: NOTE, isModificationNote: true, unprovenPaymentIds, heldFloorAlerts }),
+    ).rejects.toThrow(/allocations kept changing/);
+    expect(steps.filter((step) => step === "rollback")).toHaveLength(3);
+    expect(steps).not.toContain("commit");
+    expect({ allocations, unprovenPaymentIds, heldFloorAlerts }).toEqual({ allocations: [], unprovenPaymentIds: [], heldFloorAlerts: [] });
+  });
+
+  it("MUTATION (each payment's own result): A's floor alert and B's unproven status are both handed on, from an addition and from a removal", async () => {
+    const alert = { paymentId: ANCHOR, bookingId: "booking-pay-a", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 2_000 };
+    mocks.floor.mockImplementation(async (_tx: unknown, input: { payment: { id: string }; xeroDerivedCents: number }) => ({ cents: input.xeroDerivedCents, alert: input.payment.id === ANCHOR ? alert : null }));
+    mocks.refundedTotalStatus.mockImplementation(async (payment: { id: string }) => ({ status: null, unprovenUnrefund: payment.id === "pay-b" ? "no-payment-records" : null }));
+    const added = { heldFloorAlerts: [] as BankTransferFloorAlert[], unprovenPaymentIds: [] as string[] };
+    await writeCurrentCreditNoteAllocations([stamped(onInvoice("inv-b"))], { creditNoteId: NOTE, isModificationNote: true, ...added });
+    expect(added).toEqual({ heldFloorAlerts: [alert], unprovenPaymentIds: ["pay-b"] });
+
+    const heldFloorAlerts: BankTransferFloorAlert[] = [];
+    await expect(retireUnlistedCreditNoteAllocations({ ...LIVE, creditNoteId: NOTE, isModificationNote: true, heldFloorAlerts, listedInvoiceIds: new Set() })).resolves.toEqual({
+      retired: 1, decidedPaymentIds: [ANCHOR, "pay-b"], cardPaymentIds: [], unprovenPaymentIds: ["pay-b"],
+    });
+    expect(heldFloorAlerts).toEqual([alert]);
   });
 });
