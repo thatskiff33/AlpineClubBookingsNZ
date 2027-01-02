@@ -16,8 +16,9 @@
  */
 import type { Prisma } from "@prisma/client";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations } from "@/lib/xero-clearing-allocations";
+import { distinctClearingAllocations } from "@/lib/xero-clearing-allocation-links";
 import { asRecord, readNumber } from "@/lib/xero-json";
+import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-note-allocation-link-roles";
 import { XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
 import { isRefundCreditNoteLinkCancelledInXero } from "@/lib/xero-refund-note-status";
@@ -101,7 +102,7 @@ type ClearedInvoiceCandidate = { bookingId: string; paymentId: string };
  *   (`clearsUnpaidBalance`) and one scoped to a review task are not that;
  * - its allocations to invoices come to the amount it was raised for.
  *
- * A note from before #3535 (26 Sep 2026) never recorded why it was raised, so
+ * A note from before #3535 (merged 27 Sep 2026) never recorded why it was raised, so
  * it proves nothing here. Reads only, in two statements for any number of
  * bookings, and none for no candidate.
  */

@@ -8,8 +8,9 @@
   The check now leaves such a booking out, but only when the credit note's own
   record shows it cleared an unpaid invoice for exactly that amount. A booking
   with any payment, refund or account credit, or a figure one cent out, is still
-  listed. So is one whose credit note was raised before 26 September 2026,
-  because those notes did not record why they were raised.
+  listed. So is one whose credit note was raised before your site ran the
+  release with #3535 (late September 2026), because those notes did not record
+  why they were raised.
 
   The back-post's dry run follows the same rule and says there is nothing to
   post. No stored record changes, and there is nothing to run after you upgrade.
