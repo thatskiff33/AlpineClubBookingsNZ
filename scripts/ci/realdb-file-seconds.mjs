@@ -333,6 +333,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/xero-late-failure-after-retry.realdb.test.ts": 5,
   "src/lib/__tests__/xero-late-refund-note-after-resolve.realdb.test.ts": 5,
   "src/lib/__tests__/xero-membership-sync-age-out.realdb.test.ts": 3,
+  "src/lib/__tests__/xero-minted-credit-note-sync.realdb.test.ts": 32,
   "src/lib/__tests__/xero-modification-note-repair-claim.realdb.test.ts": 3,
   "src/lib/__tests__/xero-object-link-create-only.realdb.test.ts": 1,
   "src/lib/__tests__/xero-object-link-metadata-merge.realdb.test.ts": 1,
