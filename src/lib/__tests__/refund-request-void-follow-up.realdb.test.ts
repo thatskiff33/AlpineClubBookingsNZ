@@ -411,6 +411,8 @@ interface FakeXero {
     const { refundRequestCreditNoteKey } = await import("@/lib/xero-credit-notes");
     const key = refundRequestCreditNoteKey(paymentOf("a"), requestOf("a"), ["after-void", noteOf("a")]);
     expect(key).toHaveLength(120);
+    // The queued row names the note it replaces: an outage before the send leaves it as it is, and its Retry reads this.
+    expect((await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: paymentOf("a"), status: "PENDING" }, select: { requestPayload: true } })).requestPayload).toMatchObject({ documentDate: NOTE_DATE, afterVoidCreditNoteIds: [noteOf("a")] });
     const { sent, operationId } = await raiseQueued("a", { noteId: fresh });
     expect(sent.notes).toEqual([{ key, date: NOTE_DATE, cents: 35_000 }]);
     expect(sent.payments).toEqual([{ date: NOTE_DATE, cents: 35_000 }]);
