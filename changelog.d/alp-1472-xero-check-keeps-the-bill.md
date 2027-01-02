@@ -8,12 +8,12 @@
   approved, which the app now keeps, or from the later Joined Date when two records are
   merged. A bill already sent is not changed: the preview names a member it now counts
   from another day, so you can settle any difference in Xero. Two bills can go down. One
-  is when two records with different Joined Dates are merged: the later date counts as the
-  day the member came back, so the merge preview now tells you to check it first. The
+  is when a merge takes the later of two Joined Dates as the day the member came back.
+  The merge preview now tells you to check that date first. The
   other is a member first given a membership type part way through the season: they are
   billed from that day even if a check looked them up before it. If they joined earlier,
   fill in their **Joined Date**. One case is left for a later change: a returning member a
   Xero check looked up before their application was approved gets no approval day, and is
   billed from their birthday until you set their **Joined Date**. The preview does not
-  name one who has no Joined Date at all. See
+  may not name a returning member with no Joined Date. See
   [Subscriptions](../docs/guides/subscriptions.md).

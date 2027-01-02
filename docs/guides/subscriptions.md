@@ -172,11 +172,12 @@ changes the day the preview counts from. One case is left: if a Xero check
 looked a returning member up before their application was approved, the
 approval treats them as already covered for the season and records no approval
 day, so they are billed from the birthday. Set their Joined Date to the day
-they rejoined. If they have no Joined Date at all, the preview does not warn
-you about them.
+they rejoined. If their record predates the birthday by more than a day and
+has no Joined Date, the preview does not warn you about them.
 
-Merging two records with different Joined Dates keeps the later one as the day
-the member came back, and the merge preview tells you to check it. The app keeps
+When two Joined Dates differ, the merge uses the later one as the day the member
+came back and asks you to check it, unless either record already shows a return
+that day or later. The app keeps
 an approval day or a merge's day apart from the Joined Date: changing the Joined
 Date to another season, or clearing it, leaves that day in place and the preview
 still counts from it, with no warning. Only a Joined Date in the season being
