@@ -42,6 +42,7 @@ const REVIEWED_ELSEWHERE: Record<string, string> = {
   "src/lib/payment-net-collected.ts": "Reports: the Net Collected warning about an additional payment with no captured record. No card refund.",
   "src/lib/contextual-help/admin/finance.ts": "The help text describing that same Net Collected warning.",
   "src/lib/xero-failure-explanation.ts": "Xero Operations: what to do with a failed Xero request. No card refund.",
+  "src/lib/xero-inbound/credit-note-repairs.ts": "Xero inbound: a failed credit note event whose allocation was put back in Xero after the member got the credit back. No card refund.",
   "src/lib/recovery-unretryable-cause.ts":
     "The officers' email about a card REQUEST Stripe filed under another payment: money owed to the club, not a refund, and never shown on a Stuck States row.",
 };

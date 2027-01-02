@@ -32,6 +32,10 @@
  *    their corrected birthday no longer explains still warns.
  * 10. A VOIDED INVOICE RELEASED FOR A MEMBER WITH NO SEASON ROW adds them none, so
  *    the day they are billed from, and their bill, stay as they were (ALP-1462).
+ * 11. LOOKING A MEMBER UP IN XERO NEVER CHANGES THEIR BILL (ALP-1472): the real
+ *    check, over the stateful Xero fake, adds season rows, and every amount, day
+ *    and warning stays. Nor does deleting a row, for a member an approval brought
+ *    back.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
@@ -44,10 +48,19 @@
  *   pnpm exec vitest run src/lib/__tests__/subscription-age-up.realdb.test.ts
  */
 import type { AgeTier, MembershipLockoutSettings } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice } from "xero-node";
 
+import { XeroFake } from "@/test/providers/xero-fake";
+
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { billingExceptionsFor } from "./support/whole-club-billing-exceptions";
+
+// The usage meter writes shared daily counters; this suite leaves none behind.
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
+}));
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -80,6 +93,9 @@ const BIRTHDAY_DATE = new Date(`${BIRTHDAY}T00:00:00.000Z`);
 const ROLLED_FORWARD = new Date("2026-03-01T00:00:00.000Z");
 /** A Child fee on the built-in Full type, for a member with no assignment. */
 const FULL_CHILD_FEE_ID = `${PREFIX}full-child-fee`;
+/** An Adult fee on it, for a member who owes from the season's start. */
+const FULL_ADULT_FEE_ID = `${PREFIX}full-adult-fee`;
+const FULL_FEE_IDS = [FULL_CHILD_FEE_ID, FULL_ADULT_FEE_ID];
 const MAPPING_KEY = "subscriptionIncome";
 
 const ELLA = `${PREFIX}ella`;
@@ -185,10 +201,10 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
       await prisma.seasonalMembershipAssignment.deleteMany({ where: { OR: ownedOrLeftover } });
       await prisma.membershipAnnualFeeComponent.deleteMany({
-        where: { OR: [{ membershipAnnualFee: { membershipTypeId: { in: TYPE_IDS } } }, { membershipAnnualFeeId: FULL_CHILD_FEE_ID }] },
+        where: { OR: [{ membershipAnnualFee: { membershipTypeId: { in: TYPE_IDS } } }, { membershipAnnualFeeId: { in: FULL_FEE_IDS } }] },
       });
       await prisma.membershipAnnualFee.deleteMany({
-        where: { OR: [{ membershipTypeId: { in: TYPE_IDS } }, { id: FULL_CHILD_FEE_ID }] },
+        where: { OR: [{ membershipTypeId: { in: TYPE_IDS } }, { id: { in: FULL_FEE_IDS } }] },
       });
       await prisma.membershipType.deleteMany({ where: { id: { in: TYPE_IDS } } });
       await prisma.familyGroup.deleteMany({ where: { id: owned } });
@@ -227,6 +243,17 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
           },
         });
       }
+    }
+
+    /** A 12000c fee on the built-in Full type, which a member with no assignment is on, priced by the stored tier. */
+    async function createFullFee(id: string, ageTier: AgeTier) {
+      const full = await prisma.membershipType.findUniqueOrThrow({ where: { key: "FULL" }, select: { id: true } });
+      await prisma.membershipAnnualFee.create({
+        data: {
+          id, membershipTypeId: full.id, ageTier, amountCents: 12_000, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), components: { create: [{ label: "Subscription", amountCents: 12_000, prorate: true }] },
+        },
+      });
     }
 
     /** Born so that they turn `age` on the birthday. */
@@ -278,10 +305,10 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
      * exceptions name those leftovers too, so they are read through
      * `ownExceptions`, never whole.
      */
-    async function wholeClubPreview() {
+    async function wholeClubPreview(decisionDate = RUN_DATE) {
       const preview = await billing.buildSubscriptionBillingPreview({
         seasonYear: SEASON_YEAR,
-        decisionDate: RUN_DATE,
+        decisionDate,
         yearEndMonth: YEAR_END_MONTH,
       });
       const touched = [
@@ -979,13 +1006,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       const memberId = `${PREFIX}no-row`;
       await createMember(memberId, "CHILD", new Date(`${2026 - youthFrom}-05-10T00:00:00.000Z`));
       await prisma.member.update({ where: { id: memberId }, data: { xeroContactId: `${PREFIX}contact`, createdAt: new Date("2015-05-01T00:00:00.000Z") } });
-      const full = await prisma.membershipType.findUniqueOrThrow({ where: { key: "FULL" }, select: { id: true } });
-      await prisma.membershipAnnualFee.create({
-        data: {
-          id: FULL_CHILD_FEE_ID, membershipTypeId: full.id, ageTier: "CHILD", amountCents: 12_000, billingBasis: "PER_MEMBER", prorationRule: "NONE",
-          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), components: { create: [{ label: "Subscription", amountCents: 12_000, prorate: true }] },
-        },
-      });
+      await createFullFee(FULL_CHILD_FEE_ID, "CHILD");
       const billed = async () => {
         const { entries, totalCents, uncheckedForOtherInvoices } = await wholeClubPreview();
         return { cents: entries.map((entry) => entry.chargedAmountCents), totalCents, uncheckedForOtherInvoices };
@@ -1002,6 +1023,214 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
 
       expect(await billed()).toEqual(before);
       expect(await prisma.memberSubscription.count({ where: { memberId } })).toBe(0);
+    });
+
+    describe("looking a member up in Xero never changes what they are billed (ALP-1472)", () => {
+      const LONG_AGO = new Date("2015-05-01T00:00:00.000Z");
+      const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+      let fake: XeroFake;
+      let sync: typeof import("@/lib/xero-membership-sync");
+      let xeroOverride: typeof import("@/lib/xero-test-client-override");
+      let xeroTransport: (typeof import("@/test/providers/xero-transport"))["xeroTransport"];
+      let role: SuiteEnvironmentRoleDeclaration | undefined;
+
+      beforeAll(async () => {
+        sync = await import("@/lib/xero-membership-sync");
+        xeroOverride = await import("@/lib/xero-test-client-override");
+        ({ xeroTransport } = await import("@/test/providers/xero-transport"));
+        role = (await import("./helpers/environment-role")).declareEnvironmentRoleForSuite("non-production");
+      });
+
+      beforeEach(async () => {
+        fake = new XeroFake(PREFIX);
+        xeroOverride.setXeroClientForTests(xeroTransport(fake));
+        await seedLeftoverMember();
+        await createFullFee(FULL_CHILD_FEE_ID, "CHILD");
+      });
+
+      afterAll(() => {
+        xeroOverride?.resetXeroClientForTests();
+        role?.restore();
+      });
+
+      /** A member since 2015 on a Xero contact with no invoice, who starts to owe on 10 May. */
+      async function seedMember(name: string, data: { joinedDate?: Date; rejoinedOn?: Date } = {}) {
+        const id = `${PREFIX}${name}`;
+        await createMember(id, "CHILD", new Date(`${2026 - youthFrom}-05-10T00:00:00.000Z`));
+        const xeroContactId = fake.createContact(name, id).contactID;
+        await prisma.member.update({ where: { id }, data: { createdAt: LONG_AGO, xeroContactId, ...data } });
+        return id;
+      }
+
+      /** The app's own check, whose row the database dates from the real clock: dated as if made on `madeOn`. */
+      async function check(ids: readonly string[], madeOn: string, expected: "NOT_INVOICED" | "NOT_REQUIRED" = "NOT_INVOICED") {
+        for (const memberId of ids) {
+          expect(await prisma.memberSubscription.count({ where: { memberId } }), `${memberId} has no season row yet`).toBe(0);
+          await sync.checkMembershipStatus(memberId, SEASON_YEAR, { yearEndMonth: YEAR_END_MONTH });
+          const row = await prisma.memberSubscription.findFirstOrThrow({ where: { memberId }, select: { id: true, status: true, xeroInvoiceId: true } });
+          expect(row, "the check added a season row").toMatchObject({ status: expected, xeroInvoiceId: null });
+          await prisma.memberSubscription.update({ where: { id: row.id }, data: { createdAt: day(madeOn) } });
+        }
+      }
+
+      /** Each member's bill and the day it counts from, and every warning to check a Joined Date or settle in Xero. */
+      async function billed(decisionDate = RUN_DATE) {
+        const preview = await wholeClubPreview(decisionDate);
+        return {
+          bills: Object.fromEntries(preview.entries.map((entry) => [
+            entry.coveredMembers[0]!.id.replace(PREFIX, ""),
+            `${entry.chargedAmountCents}c, ${entry.coveredMonths} months from ${entry.decisionDate}`,
+          ])),
+          warnings: ownExceptions(preview).map((item) => `${item.code} ${item.memberId!.replace(PREFIX, "")}`).sort(),
+        };
+      }
+
+      const seedFour = async () => [
+        await seedMember("no-date"),
+        await seedMember("joined-2015", { joinedDate: LONG_AGO }),
+        await seedMember("joined-first-day", { joinedDate: day("2026-04-01") }),
+        await seedMember("joined-june", { joinedDate: day("2026-06-03") }),
+      ];
+      const FOUR_BILLS = {
+        bills: {
+          "no-date": "11000c, 11 months from 2026-05-10",
+          "joined-2015": "11000c, 11 months from 2026-05-10",
+          "joined-first-day": "11000c, 11 months from 2026-05-10",
+          "joined-june": "10000c, 10 months from 2026-06-03",
+        },
+        warnings: ["AGE_UP_CHECK_JOINED_DATE joined-2015"],
+      };
+
+      it("bills each member the same cents, from the same day, before and after the check adds their season row", async () => {
+        const members = await seedFour();
+        expect(await billed()).toEqual(FOUR_BILLS);
+        await check(members, "2026-07-01");
+        expect(await billed()).toEqual(FOUR_BILLS);
+      });
+
+      it("bills each member the same again once their first bill is voided", async () => {
+        await createMember(OFFICER_ID, "CHILD");
+        const members = await seedFour();
+        await confirm(await wholeClubPreview());
+        expect((await billed()).bills).toEqual({});
+        for (const row of await prisma.memberSubscription.findMany({ where: { memberId: { in: members } }, select: { id: true, memberId: true } })) {
+          // What the worker writes once the invoice is in Xero, and then the release its void brings.
+          const invoiceId = `${row.memberId}-invoice`;
+          await prisma.membershipSubscriptionCharge.updateMany({ where: { recipientMemberId: row.memberId }, data: { status: "EMAILED", xeroInvoiceId: invoiceId } });
+          await prisma.memberSubscription.update({ where: { id: row.id }, data: { status: "UNPAID", xeroInvoiceId: invoiceId, createdAt: RUN_DATE } });
+          expect(await sync.releaseVoidedSubscriptionInvoice({ subscriptionId: row.id, memberId: row.memberId, seasonYear: SEASON_YEAR, voidedInvoiceId: invoiceId }))
+            .toMatchObject({ coverageReleased: true });
+        }
+        expect(await billed()).toEqual(FOUR_BILLS);
+      });
+
+      it("names, and bills nothing more, a member an earlier release billed from the check's day", async () => {
+        await createMember(OFFICER_ID, "CHILD");
+        const memberId = await seedMember("no-date");
+        await confirm(await wholeClubPreview());
+        // The charge as it was raised before: nine months from 1 July.
+        await prisma.membershipSubscriptionCharge.updateMany({
+          where: { recipientMemberId: memberId }, data: { decisionDate: RUN_DATE, coveredMonths: 9, chargedAmountCents: 9_000 },
+        });
+        expect(await billed()).toEqual({ bills: {}, warnings: ["AGE_UP_SETTLE_IN_XERO no-date"] });
+      });
+
+      it("bills a member first given a type in August from that day, whether or not a check looked them up in April", async () => {
+        const unchecked = await seedMember("unchecked");
+        const checked = await seedMember("checked");
+        // On 1 April they are still exempt, and their row is made that day.
+        await check([checked], "2026-04-01");
+        await createType(DEARER_TYPE_ID, "Race 5190 Dearer", { YOUTH: 12_000, ADULT: 12_000 });
+        for (const memberId of [unchecked, checked]) {
+          await prisma.seasonalMembershipAssignment.create({
+            data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId: DEARER_TYPE_ID, createdAt: day("2026-08-10") },
+          });
+        }
+        expect(await billed(day("2026-09-01"))).toEqual({
+          bills: { unchecked: "8000c, 8 months from 2026-08-10", checked: "8000c, 8 months from 2026-08-10" },
+          warnings: [],
+        });
+      });
+
+      it("bills a returning member from the approval that brought them back, through a check and a contact unlink", async () => {
+        const memberId = await seedMember("returned", { joinedDate: LONG_AGO });
+        const { stampJoinedDateOnApproval } = await import("@/lib/member-joined-date");
+        await prisma.$transaction((tx) => stampJoinedDateOnApproval(tx, {
+          createdMemberIds: [], mappedMemberIds: [memberId], skipBillingIds: new Set(), joinedOn: RUN_DATE,
+        }));
+        expect(await prisma.member.findUniqueOrThrow({ where: { id: memberId }, select: { joinedDate: true, rejoinedOn: true } }))
+          .toEqual({ joinedDate: LONG_AGO, rejoinedOn: RUN_DATE });
+
+        const fromTheReturn = { bills: { returned: "9000c, 9 months from 2026-07-01" }, warnings: [] };
+        const runOn = day("2026-09-01");
+        expect(await billed(runOn)).toEqual(fromTheReturn);
+        await check([memberId], "2026-08-15");
+        expect(await billed(runOn)).toEqual(fromTheReturn);
+        // What linking, pushing or unlinking their Xero contact does.
+        expect(await sync.flushMemberSubscriptionHistory(memberId)).toMatchObject({ deletedCount: 1 });
+        expect(await billed(runOn)).toEqual(fromTheReturn);
+      });
+
+      it("records no return for a new member, or one whose season is already covered", async () => {
+        const created = await seedMember("created");
+        const covered = await seedMember("covered", { joinedDate: LONG_AGO });
+        const { stampJoinedDateOnApproval } = await import("@/lib/member-joined-date");
+        await prisma.$transaction((tx) => stampJoinedDateOnApproval(tx, {
+          createdMemberIds: [created], mappedMemberIds: [covered], skipBillingIds: new Set([covered]), joinedOn: RUN_DATE,
+        }));
+        expect(await prisma.member.findMany({ where: { id: { in: [created, covered] } }, orderBy: { id: "asc" }, select: { joinedDate: true, rejoinedOn: true } }))
+          .toEqual([{ joinedDate: LONG_AGO, rejoinedOn: null }, { joinedDate: RUN_DATE, rejoinedOn: null }]);
+      });
+
+      it("keeps this season's return when the Joined Date moves to next season", async () => {
+        const memberId = await seedMember("returned", { joinedDate: LONG_AGO, rejoinedOn: day("2026-09-03") });
+        const expected = { bills: { returned: "7000c, 7 months from 2026-09-03" }, warnings: [] };
+        expect(await billed(day("2026-10-01"))).toEqual(expected);
+        await prisma.member.update({ where: { id: memberId }, data: { joinedDate: day("2027-04-01") } });
+        expect(await billed(day("2026-10-01"))).toEqual(expected);
+      });
+
+      it.each(["the master", "the duplicate"])("tells the officer a merge will bill from a later Joined Date on %s, and bills from the birthday once it is corrected", async (laterOn) => {
+        await createMember(OFFICER_ID, "CHILD");
+        await prisma.member.update({ where: { id: OFFICER_ID }, data: { role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+        const { buildMemberMergePreview, executeMemberMerge } = await import("@/lib/member-merge");
+        const merge = async (wrongDay: boolean) => {
+          // A member since 2015 who never left, and a duplicate record of them dated by an import.
+          const suffix = wrongDay ? "wrong" : "corrected";
+          const real = await seedMember(`real-${suffix}`, { joinedDate: LONG_AGO });
+          const copy = await seedMember(`copy-${suffix}`, { joinedDate: wrongDay ? day("2026-09-03") : LONG_AGO });
+          const [masterId, loserId] = laterOn === "the master" ? [copy, real] : [real, copy];
+          const ids = { masterId, loserId, actorMemberId: OFFICER_ID };
+          const preview = await buildMemberMergePreview(ids);
+          await executeMemberMerge({ ...ids, previewToken: preview.previewToken, confirmationText: preview.confirmationPhrase });
+          return { name: masterId.replace(PREFIX, ""), told: preview.warnings.filter((warning) => warning.includes("Joined Dates differ")) };
+        };
+        const wrong = await merge(true);
+        const corrected = await merge(false);
+        expect(wrong.told).toEqual([expect.stringContaining(`2026-09-03 on ${laterOn}`)]);
+        expect(corrected.told).toEqual([]);
+        expect(await billed(day("2026-10-01"))).toEqual({
+          bills: {
+            [wrong.name]: "7000c, 7 months from 2026-09-03",
+            [corrected.name]: "11000c, 11 months from 2026-05-10",
+          },
+          warnings: [`AGE_UP_CHECK_JOINED_DATE ${corrected.name}`],
+        });
+      });
+
+      it("bills the same before and after the check in a club that sets age groups by the season start", async () => {
+        await prisma.membershipLockoutSettings.update({ where: { id: "default" }, data: { liabilityAgeSource: "SEASON_START" } });
+        await createFullFee(FULL_ADULT_FEE_ID, "ADULT");
+        const child = await seedMember("child");
+        const adult = await seedMember("adult");
+        await prisma.member.update({ where: { id: adult }, data: { ageTier: "ADULT", dateOfBirth: day("1980-05-10") } });
+        // The adult owes the whole year from the run's day; the child was exempt on 1 April.
+        const expected = { bills: { adult: "12000c, 12 months from 2026-07-01" }, warnings: [] };
+        expect(await billed()).toEqual(expected);
+        await check([adult], "2026-07-01");
+        await check([child], "2026-07-01", "NOT_REQUIRED");
+        expect(await billed()).toEqual(expected);
+      });
     });
 
     it("a member approved after their in-season birthday is billed from joining, not from the birthday", async () => {
@@ -1022,7 +1251,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       const late = `${PREFIX}late-joiner`;
       // Added that day with no Joined Date, and assigned their type then.
       const unstamped = `${PREFIX}late-unstamped`;
-      // Rejoined that day: approval kept their 2015 Joined Date and wrote their season row.
+      // Rejoined that day: approval kept their 2015 Joined Date and recorded the return.
       const rejoined = `${PREFIX}rejoined`;
       // A member since 2015 whose assignment was rolled forward before the season.
       const continuous = `${PREFIX}continuous`;
@@ -1037,7 +1266,8 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         where: { id: { in: [rejoined, continuous, unrecorded] } },
         data: { joinedDate: longAgo, createdAt: longAgo },
       });
-      for (const [memberId, createdAt] of [[late, approved], [unstamped, approved], [rejoined, approved], [continuous, ROLLED_FORWARD]] as const) {
+      await prisma.member.update({ where: { id: rejoined }, data: { rejoinedOn: approved } });
+      for (const [memberId, createdAt] of [[late, approved], [unstamped, approved], [continuous, ROLLED_FORWARD]] as const) {
         await prisma.seasonalMembershipAssignment.create({
           data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId: DEARER_TYPE_ID, createdAt },
         });
@@ -1046,19 +1276,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         data: { memberId: rejoined, seasonYear: SEASON_YEAR, status: "NOT_REQUIRED", createdAt: approved },
       });
       // With no assignment the built-in Full type applies, priced by the stored tier.
-      const full = await prisma.membershipType.findUniqueOrThrow({ where: { key: "FULL" }, select: { id: true } });
-      await prisma.membershipAnnualFee.create({
-        data: {
-          id: FULL_CHILD_FEE_ID,
-          membershipTypeId: full.id,
-          ageTier: "CHILD",
-          amountCents: 12_000,
-          billingBasis: "PER_MEMBER",
-          prorationRule: "NONE",
-          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
-          components: { create: [{ label: "Subscription", amountCents: 12_000, prorate: true }] },
-        },
-      });
+      await createFullFee(FULL_CHILD_FEE_ID, "CHILD");
 
       const preview = await billing.buildSubscriptionBillingPreview({
         seasonYear: SEASON_YEAR,

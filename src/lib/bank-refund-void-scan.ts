@@ -3,17 +3,21 @@
  * BANK-TRANSFER REFUND NOTE CALLS FOR. A read-only classifier, shared by the
  * nightly writer (`bank-refund-void-follow-up.ts`, under its locks, on its
  * transaction), the report-only run, the Stuck States list of notes a person
- * must answer, and the owner's count script (`scripts/bank-refund-void-count.ts`).
- * One answer for all four, so the count the owner reads is the work the job
+ * must answer, the owner's count script (`scripts/bank-refund-void-count.ts`), the
+ * inbound floor (`bank-refund-void-awaiting.ts`) and the member-money back-post.
+ * One answer for all, so the count the owner reads is the work the job
  * then does.
  *
- * THE POPULATION: refund-note links (`REFUND_CREDIT_NOTE`, never an edit's,
- * an account-credit's or a refund request's note) on `INTERNET_BANKING`
- * payments whose recorded Xero status is VOIDED or DELETED.
+ * THE POPULATION: refund-note links (`REFUND_NOTE_LINK_ROLES`: the payment's
+ * own notes and, #4391, a refund request's; never an edit's or an
+ * account-credit's) on `INTERNET_BANKING` payments whose recorded Xero status
+ * is VOIDED or DELETED. Which notes may then WRITE is not this module's
+ * question (`mayWriteBankRefundVoid`).
  *
  * THE ANSWERS, in the order they are asked:
- * - `awaiting-heal`: the mirror is still ACTIVE. #4161's nightly heal turns it
- *   off first; the job runs after it.
+ * - `awaiting-heal`: the payment's own mirror is still ACTIVE. #4161's nightly
+ *   heal turns it off first; the job runs after it. Never a request's note: that
+ *   heal does not touch one, so its recorded status alone is the evidence.
  * - `handled`: its nightly follow-up exists (the occurrence key is the
  *   claim); a marker on the link records it was a spare, answered by a person,
  *   or picked in full; or a person's picks already add up to its amount (one
@@ -21,7 +25,11 @@
  * - `deferred`: a refund-note create on the payment could still mint
  *   (`findBlockingRefundCreditNoteOperationId`, ignoring a row whose note Xero
  *   voided), so coverage may yet move. Listed for a person after 7 days.
- * - `unmatched`: the note's amount cannot be read, the payment's ledger holds
+ * - `asked` (#4391): another voided note of the same refund request already put
+ *   that refund on Money to settle, and the question is open. Nothing is left to
+ *   take back or to pick, so the note is listed nowhere else; once the question
+ *   is answered it is classified afresh.
+ * - `unmatched`: the note is linked under both roles on the payment (#4391), its amount cannot be read, the payment's ledger holds
  *   no single live hand-back line for it, its detail no longer holds it, or it
  *   recorded a card refund's record (a "Paid another way" close or shortfall,
  *   whose note the card refund pipeline re-raises), or it recorded a card
@@ -47,6 +55,13 @@
  * payment, and only when no other live `BANK_REFUND` line on the booking has
  * that amount; otherwise it is ambiguous.
  *
+ * A REFUND REQUEST'S OWN NOTE (#4391, `INV-PAY-118`, `classifyVoidedRequestNote`)
+ * answers its request and nothing else, so nothing payment-wide is read for it
+ * (#4265): only the request's own unfinished create defers it, only the
+ * request's own other live note makes it a spare, and it is matched to the live
+ * line of the hand-back that paid that request, never to a re-confirmation
+ * raised after the note (`mayHaveRecorded`): it cannot have recorded that one.
+ *
  * No lock, no write, no provider call.
  */
 import type { PaymentSource, Prisma } from "@prisma/client";
@@ -56,16 +71,16 @@ import { z } from "zod";
 import { liveLines } from "@/lib/booking-ledger-modification-posting";
 import { findPostedSettlementLines } from "@/lib/booking-ledger-read";
 import type { PostedSettlementLine } from "@/lib/booking-ledger-settlement-posting";
-import {
-  isEditRefundHandBackTask,
-  isRefundRequestHandBackTask,
-} from "@/lib/manual-refund-task-settlement-rules";
+import { isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { handBacksUndoneByVoid, refundRequestIdOfTask } from "@/lib/refund-request-hand-backs";
+import { readRefundRequestIdFromOperation, readRefundRequestIdFromPayload, REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { isCardRefundBankRecordTask } from "@/lib/card-refund-bank-record";
 import {
   BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX,
   BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE,
   bankRefundVoidFollowUpOccurrenceKey,
   bankRefundVoidPickKeyPrefix,
+  isBankRefundVoidFollowUpTask,
   undoneFollowUpCreditNoteId,
 } from "@/lib/bank-refund-void-follow-up-key";
 import {
@@ -84,16 +99,12 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asRecord, readString } from "@/lib/xero-json";
-import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
+import { rerunnableOperationWhere, XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
+import { CANCELLED_CREDIT_NOTE_STATUSES, isRefundCreditNoteLinkCancelledInXero, readRefundNoteRaisingRow, isRefundNoteLinkOf, recordedRefundNoteAmountCents, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, refundNoteIdSets, refundRequestOwnNotes } from "@/lib/xero-refund-note-status";
+import { isReRaiseAfterVoids } from "@/lib/xero-voided-request-note";
 import {
-  CANCELLED_CREDIT_NOTE_STATUSES,
-  isRefundCreditNoteLinkCancelledInXero,
-  readRefundNoteRaisingRow,
-  recordedRefundNoteAmountCents,
-  refundNoteIdSets,
-} from "@/lib/xero-refund-note-status";
-import {
+  paymentRefundNoteCreateRowsWhere,
   readResolvedRefundCreditNoteCoverage,
   sumRefundCreditNoteCoverageCents,
   sumRefundCreditNoteCoverageOfRowsCents,
@@ -109,7 +120,9 @@ const CANDIDATE_ROW = z.object({ id: z.string() });
  * unless `source` says card) whose recorded status is VOIDED or DELETED, read the way `readRefundCreditNoteLinkStatus`
  * reads it (trimmed, any case), oldest write first. One statement, so neither
  * a status stored in another case nor the card payments' many retired notes
- * are read row by row; each row is re-checked in code (`classify…`).
+ * are read row by row; each row is re-checked in code (`classify…`). On a bank
+ * transfer both refund-note roles are read (#4391); a card payment's request
+ * notes are no part of this rule, so there only the payment's own are.
  *
  * Handled notes - a follow-up raised under the note's key, or a marker on the
  * link - are left out in SQL unless `includeHandled` (the count reports them),
@@ -123,15 +136,17 @@ export async function readVoidedBankRefundNoteLinkIds(
 ): Promise<string[]> {
   const includeHandled = options?.includeHandled === true;
   const includeNoneNeeded = options?.includeNoneNeeded === true;
+  const source: PaymentSource = options?.source ?? "INTERNET_BANKING";
+  const roles = source === "INTERNET_BANKING" ? [...REFUND_NOTE_LINK_ROLES] : [REFUND_CREDIT_NOTE_LINK_WHERE.role];
   const rows = await db.$queryRaw`
     SELECT l."id"
     FROM "XeroObjectLink" l
     JOIN "Payment" p ON p."id" = l."localId"
     WHERE l."localModel" = 'Payment'
       AND l."xeroObjectType" = 'CREDIT_NOTE'
-      AND l."role" = 'REFUND_CREDIT_NOTE'
+      AND l."role" IN (${PrismaRuntime.join(roles)})
       AND upper(btrim(l."metadata"->>'status')) IN (${PrismaRuntime.join([...CANCELLED_CREDIT_NOTE_STATUSES])})
-      AND p."source"::text = ${options?.source ?? "INTERNET_BANKING"}
+      AND p."source"::text = ${source}
       AND (${includeHandled}::boolean OR (
         ((l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) IS NULL
           OR (${includeNoneNeeded}::boolean AND l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'))
@@ -153,7 +168,10 @@ export async function readVoidedBankRefundNoteLinkIds(
  * through Stripe, keyed on its refund - no bank refund to take back.
  * `coverage-unknown`: a note resolved by hand in Xero has no readable amount.
  * `partly-picked`: a person has picked some of the refunds it recorded, and
- * the rest of its amount is still to pick.
+ * the rest of its amount is still to pick. `linked-twice` (#4391): the payment
+ * records the one note both as its own and as a refund request's, so neither may
+ * undo it by itself. `resolved-by-hand`: an officer resolved the request's note
+ * by hand in Xero, so another note may already stand for the refund.
  */
 export type BankRefundVoidUnmatchedReason =
   | "amount-unknown"
@@ -163,7 +181,9 @@ export type BankRefundVoidUnmatchedReason =
   | "paid-another-way"
   | "card-refund"
   | "coverage-unknown"
-  | "partly-picked";
+  | "partly-picked"
+  | "linked-twice"
+  | "resolved-by-hand";
 
 /** What the payment looks like beside the void, for the count and the job's log. */
 export interface BankRefundVoidPaymentFigures {
@@ -178,6 +198,8 @@ export interface BankRefundVoidUndo {
   amountCents: number;
   taskId: string;
   line: PostedSettlementLine;
+  /** #4391: the refund request it paid, when the note was that request's own; null for the payment's own note. */
+  refundRequestId: string | null;
 }
 
 export type BankRefundVoidClassification =
@@ -185,6 +207,7 @@ export type BankRefundVoidClassification =
   | { kind: "awaiting-heal" }
   | { kind: "handled"; by: "follow-up" | BankRefundVoidMarkerOutcome; followUpTaskId: string | null }
   | { kind: "deferred"; blockingOperationId: string }
+  | { kind: "asked"; followUpTaskId: string; amountCents: number | null }
   | {
       kind: "unmatched";
       reason: BankRefundVoidUnmatchedReason;
@@ -212,6 +235,12 @@ interface CompletedRefundTask {
   /** A review keeps no refund amount of its own: only its bank line says what it handed back. */
   review: boolean;
   cardRecord: boolean;
+  /** #4391: the refund request it paid; its refund is then noted in another role. */
+  refundRequestId: string | null;
+  /** #4391: of a "Refund to re-confirm", when it was raised, and the note whose retirement an Undo lifted on it; null for any other. */
+  reconfirmed: { raisedAt: Date; restoredNoteId: string | null } | null;
+  /** #4391: a void took its refund back out of the records, so its line is reversed and its amount no longer stands. */
+  undone: boolean;
 }
 
 /**
@@ -223,14 +252,17 @@ interface CompletedRefundTask {
  * trusts their cash (#4488, `INV-PAY-141`).
  */
 async function completedRefundTasks(db: Reader, paymentId: string): Promise<CompletedRefundTask[]> {
-  const tasks =
+  const read =
     (await db.manualRefundTask.findMany({
       // Every completed task on the payment, sorted by kind below: a hand-back's
       // that is no edit's or refund request's (their notes are another role),
-      // and a review's whose refund a refund note recorded.
-      where: { paymentId, status: "COMPLETED" },
-      select: { id: true, kind: true, status: true, occurrenceKey: true, amountCents: true },
+      // and a review's whose refund a refund note recorded. Beside them the void
+      // follow-ups in any status, which say whose refund was taken back (#4391).
+      where: { paymentId, OR: [{ status: "COMPLETED" }, BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE] },
+      select: { id: true, kind: true, status: true, occurrenceKey: true, amountCents: true, reviewContext: true, createdAt: true },
     })) ?? [];
+  const undone = handBacksUndoneByVoid(read);
+  const tasks = read.filter((task) => task.status === "COMPLETED");
   const reviewIds = tasks.filter((task) => task.kind === "EDIT_FINANCIAL_REVIEW").map((task) => task.id);
   // A review's hand-back is recorded by a refund note only on a cancelled
   // booking (#3880); its note row names the review, which is the evidence.
@@ -255,8 +287,10 @@ async function completedRefundTasks(db: Reader, paymentId: string): Promise<Comp
   return tasks.flatMap((task): CompletedRefundTask[] => {
     const review = task.kind === "EDIT_FINANCIAL_REVIEW";
     if (!review && task.kind !== "CANCELLED_BOOKING_HAND_BACK") return [];
-    const refundNote = review ? notedReviewIds.has(task.id) : !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
-    return [{ id: task.id, amountCents: task.amountCents, notedAs: refundNote ? "refund-note" : "another-role", review, cardRecord: isCardRefundBankRecordTask(task) }];
+    const refundRequestId = review ? null : refundRequestIdOfTask(task);
+    const refundNote = review ? notedReviewIds.has(task.id) : !isEditRefundHandBackTask(task) && refundRequestId === null;
+    return [{ id: task.id, amountCents: task.amountCents, notedAs: refundNote ? "refund-note" : "another-role", review, cardRecord: isCardRefundBankRecordTask(task), refundRequestId,
+      reconfirmed: isBankRefundVoidFollowUpTask(task) ? { raisedAt: task.createdAt, restoredNoteId: undoneFollowUpCreditNoteId(task.occurrenceKey, paymentId) } : null, undone: undone.has(task.id) }];
   });
 }
 
@@ -273,7 +307,7 @@ export async function refundNoteHandBackTasks(db: Reader, paymentId: string): Pr
  */
 export async function bankRefundsOfOtherNotesCents(db: Reader, payment: { id: string; bookingId: string; refundedAmountCents: number }, detailCents: number): Promise<number> {
   const bankLines = liveLines(await findPostedSettlementLines(db, payment.bookingId, { kind: "BANK_REFUND" }));
-  const others = (await completedRefundTasks(db, payment.id)).filter((task) => task.notedAs === "another-role");
+  const others = (await completedRefundTasks(db, payment.id)).filter((task) => task.notedAs === "another-role" && !task.undone);
   const reviews = new Set(others.filter((task) => task.review).map((task) => task.id));
   const reviewLines = bankLines.filter((line) => line.anchorKind === "REVIEW_TASK" && reviews.has(line.anchorId));
   const card = await resolveRefundNoteEligibleCash(payment, db);
@@ -324,15 +358,6 @@ async function cardRefundCashCents(db: Reader, payment: { id: string; bookingId:
   return Math.max(0, eligible.eligibleCashCents - paidAnotherWay.notedCents);
 }
 
-/** A live hand-back line a person may pick as the one a voided note recorded, with what the treasurer sees of it. */
-export interface PickableHandBackLine {
-  lineId: string;
-  taskId: string;
-  amountCents: number;
-  /** Its refund is exactly what is left of the note's amount to pick: the likeliest one. */
-  matchesNote: boolean;
-}
-
 interface PaymentHandBacks {
   /** Every live `BANK_REFUND` line on the booking. */
   bankRefundLines: PostedSettlementLine[];
@@ -342,12 +367,64 @@ interface PaymentHandBacks {
   undoableLines: PostedSettlementLine[];
 }
 
-async function readPaymentHandBacks(db: Reader, paymentId: string, bookingId: string): Promise<PaymentHandBacks> {
+export async function readPaymentHandBacks(db: Reader, paymentId: string, bookingId: string): Promise<PaymentHandBacks> {
   const tasks = await refundNoteHandBackTasks(db, paymentId);
   const bankRefundLines = liveLines(await findPostedSettlementLines(db, bookingId, { kind: "BANK_REFUND" }));
   const handBackLines = bankRefundLines.filter((line) => line.anchorKind === "REVIEW_TASK" && tasks.has(line.anchorId));
   const undoableLines = handBackLines.filter((line) => tasks.get(line.anchorId)?.cardRecord === false);
   return { bankRefundLines, handBackLines, undoableLines };
+}
+
+/** A live hand-back line an undo may take back, and the refund request it paid: null where the payment's own note records it. */
+interface UndoableHandBack {
+  line: PostedSettlementLine;
+  refundRequestId: string | null;
+}
+
+/**
+ * #4391: whether a request's note can have recorded this task's refund. A re-confirmation is raised once an earlier note
+ * was voided, so only a note the app has recorded since can be its own, or the one an Undo of its retirement put back.
+ */
+function mayHaveRecorded(link: VoidedLink, task: CompletedRefundTask): boolean {
+  return task.reconfirmed === null || link.createdAt >= task.reconfirmed.raisedAt || task.reconfirmed.restoredNoteId === link.xeroObjectId
+    || readString(asRecord(link.metadata)?.handBackTaskId) === task.id;
+}
+
+/** #4391: the live lines of the hand-backs that paid the payment's refund requests and the note may record: one request's, or any's where the note names none. */
+async function requestHandBacks(db: Reader, link: VoidedLink, bookingId: string, refundRequestId: string | null): Promise<UndoableHandBack[]> {
+  const requestOf = new Map((await completedRefundTasks(db, link.localId)).flatMap((task) => (task.refundRequestId === null || !mayHaveRecorded(link, task) ? [] : [[task.id, task.refundRequestId] as const])));
+  const lines = liveLines(await findPostedSettlementLines(db, bookingId, { kind: "BANK_REFUND" }));
+  return lines.flatMap((line) => {
+    const paid = line.anchorKind === "REVIEW_TASK" ? requestOf.get(line.anchorId) : undefined;
+    return paid === undefined || (refundRequestId !== null && paid !== refundRequestId) ? [] : [{ line, refundRequestId: paid }];
+  });
+}
+
+/** The live hand-backs a person may pick for a note, by the note's role. */
+export async function undoableHandBacksOf(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<UndoableHandBack[]> {
+  if (isRequestNote(note.link)) return requestHandBacks(db, note.link, bookingId, await requestOfNote(db, note.paymentId, note.link));
+  return (await readPaymentHandBacks(db, note.paymentId, bookingId)).undoableLines.map((line) => ({ line, refundRequestId: null }));
+}
+
+/** #4391: whether the link is a refund request's own note. */
+export function isRequestNote(link: Pick<VoidedLink, "localModel" | "xeroObjectType" | "role">): boolean {
+  return isRefundNoteLinkOf(link, REFUND_REQUEST_CREDIT_NOTE_ROLE);
+}
+
+/** #4391: the same note's link in the other refund-note role on the same payment, where the app holds it in both (`linked-twice`). */
+export async function otherRoleLinkOf(db: Reader, link: VoidedLink): Promise<VoidedLink | null> {
+  return db.xeroObjectLink.findFirst({
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: { in: REFUND_NOTE_LINK_ROLES.filter((role) => role !== link.role) }, localId: link.localId, xeroObjectId: link.xeroObjectId },
+    select: VOIDED_LINK_SELECT,
+  });
+}
+
+/** #4391: the refund request a request's own note answers: its link's, else its raising row's; null where neither names one. */
+async function requestOfNote(db: Reader, paymentId: string, link: VoidedLink): Promise<string | null> {
+  const onLink = readRefundRequestIdFromPayload(link.metadata);
+  if (onLink !== null) return onLink;
+  const row = await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db);
+  return row === null ? null : readRefundRequestIdFromOperation(row);
 }
 
 /** A line's refund, positive cents (a hand-back line is a credit to the member). */
@@ -357,8 +434,8 @@ export function lineCents(line: PostedSettlementLine): number {
 
 /**
  * Classify one voided note link. Reads with `db`: the writer passes its
- * transaction after `lock(1)` and the Payment row; every other caller the
- * pooled client, as advice.
+ * transaction after `lock(1)` and the Payment row; every other caller its own
+ * client or transaction, as advice.
  */
 export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): Promise<ClassifiedVoidedNote | null> {
   const link = await db.xeroObjectLink.findUnique({ where: { id: linkId }, select: VOIDED_LINK_SELECT });
@@ -380,8 +457,7 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   if (
     !payment ||
     payment.source !== ("INTERNET_BANKING" satisfies PaymentSource) ||
-    link.xeroObjectType !== "CREDIT_NOTE" ||
-    link.role !== "REFUND_CREDIT_NOTE" ||
+    !REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role)) ||
     !isRefundCreditNoteLinkCancelledInXero(link.metadata)
   ) {
     return result({ kind: "not-in-scope" });
@@ -392,22 +468,26 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
     lodgeId: payment.booking.lodgeId,
     figures: { refundedCents: payment.refundedAmountCents, detailCents: Math.max(0, detail._sum.refundedAmountCents ?? 0) },
   };
-  if (link.active) return result({ kind: "awaiting-heal" }, base);
+  const ofRequest = isRequestNote(link);
+  if (link.active && !ofRequest) return result({ kind: "awaiting-heal" }, base);
 
   const followUp = await findFollowUpOfNote(db, paymentId, link.xeroObjectId);
   if (followUp) return result({ kind: "handled", by: "follow-up", followUpTaskId: followUp.id }, base);
-  const marker = readBankRefundVoidMarker(link.metadata);
+  // #4391: one note linked under both roles on the payment is one question, whichever link an answer marked.
+  const twin = await otherRoleLinkOf(db, link);
+  const marker = readBankRefundVoidMarker(link.metadata) ?? readBankRefundVoidMarker(twin?.metadata);
   if (marker) return result({ kind: "handled", by: marker.outcome, followUpTaskId: null }, base);
   const picks = await readPicksOfNote(db, paymentId, link.xeroObjectId);
 
-  // A create row whose note Xero voided can never mint again (#4091's asserts
-  // refuse it), so it never holds a void back (#4162 review, money 4).
-  const cancelledNoteIds = [...(await refundNoteIdSets(paymentId, db)).cancelled];
-  const blockingOperationId = await findBlockingRefundCreditNoteOperationId(paymentId, db, { ignoreXeroObjectIds: cancelledNoteIds });
+  const refundRequestId = ofRequest ? await requestOfNote(db, paymentId, link) : null;
+  const blockingOperationId = ofRequest ? await unfinishedRequestNoteCreateId(db, paymentId, refundRequestId) : await blockingPaymentNoteCreateId(db, paymentId);
   if (blockingOperationId) return result({ kind: "deferred", blockingOperationId }, base);
 
   const recorded = await recordedRefundNoteAmountCents(paymentId, link, db);
   const amountCents = recorded !== null && Number.isSafeInteger(recorded) && recorded > 0 ? recorded : null;
+  // #4391: one refund, one question. A note a person has begun to pick keeps its row, and so does one linked twice.
+  const askedTaskId = refundRequestId !== null && picks.count === 0 && !twin ? await openQuestionOfRequest(db, link, payment.bookingId, refundRequestId) : null;
+  if (askedTaskId) return result({ kind: "asked", followUpTaskId: askedTaskId, amountCents }, base);
   // An unreadable amount allows one pick only: nothing says how much is left (review, money A).
   if (amountCents === null) {
     if (picks.count > 0) return result({ kind: "handled", by: "picked", followUpTaskId: null }, base);
@@ -416,6 +496,12 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   if (picks.cents >= amountCents) return result({ kind: "handled", by: "picked", followUpTaskId: null }, base);
   const remainingCents = amountCents - picks.cents;
   const unmatched = (reason: BankRefundVoidUnmatchedReason) => result({ kind: "unmatched", reason, amountCents, remainingCents }, base);
+
+  if (twin) return unmatched("linked-twice");
+  if (ofRequest) {
+    const classified = await classifyVoidedRequestNote(db, { link, bookingId: payment.bookingId, refundRequestId, amountCents, picked: picks.count > 0 });
+    return "unmatched" in classified ? unmatched(classified.unmatched) : result(classified, base);
+  }
 
   const { bankRefundLines, handBackLines, undoableLines } = await readPaymentHandBacks(db, paymentId, payment.bookingId);
   const handBackCents = handBackLines.reduce((sum, line) => sum + lineCents(line), 0);
@@ -457,7 +543,74 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   if ((await unwindableHandBackCents(db, paymentId)) < amountCents) {
     return unmatched("detail-short");
   }
-  return result({ kind: "undo", amountCents, taskId: line.anchorId, line }, base);
+  return result({ kind: "undo", amountCents, taskId: line.anchorId, line, refundRequestId: null }, base);
+}
+
+/**
+ * A create that could still raise one of the payment's refund notes. One whose note Xero voided can never mint again
+ * (#4091's asserts refuse it), so it never holds a void back (#4162 review, money 4).
+ */
+async function blockingPaymentNoteCreateId(db: Reader, paymentId: string): Promise<string | null> {
+  const cancelledNoteIds = [...(await refundNoteIdSets(paymentId, db)).cancelled];
+  return findBlockingRefundCreditNoteOperationId(paymentId, db, { ignoreXeroObjectIds: cancelledNoteIds });
+}
+
+/**
+ * #4391: this request's own note create that could yet raise a live note for it: one queued or running, or a FRESH note a
+ * person asked for after a void that failed and may be retried (`isReRaiseAfterVoids`). Any other failed one holds nothing
+ * back: no retry raises a note for a request whose own was voided (`isRetryOfVoidedRefundRequestNote`).
+ */
+async function unfinishedRequestNoteCreateId(db: Reader, paymentId: string, refundRequestId: string | null): Promise<string | null> {
+  if (refundRequestId === null) return null;
+  const rows = (await db.xeroSyncOperation.findMany({
+    where: { AND: [paymentRefundNoteCreateRowsWhere(paymentId), rerunnableOperationWhere()] },
+    orderBy: { createdAt: "asc" }, select: { id: true, status: true, requestPayload: true, correlationKey: true, idempotencyKey: true },
+  })) ?? [];
+  const own = rows.filter((row) => readRefundRequestIdFromOperation(row) === refundRequestId);
+  if (own.length === 0) return null;
+  // A retry raises its note on a row of its own, so once the request has a live note its failed row is history.
+  const { live, cancelledIds } = await refundRequestOwnNotes(paymentId, refundRequestId, db);
+  return own.find((row) => (XERO_ACTIVE_OPERATION_STATUSES as readonly string[]).includes(row.status) || (live === null && isReRaiseAfterVoids(row, cancelledIds)))?.id ?? null;
+}
+
+/**
+ * #4391: the open "Refund to re-confirm" that already asks about a request's refund, where no refund of the request is
+ * left on the books: a second voided note of that request has nothing of its own to ask. Null once it is answered, and
+ * where the request has a live note (the voided one is then a spare).
+ */
+async function openQuestionOfRequest(db: Reader, link: VoidedLink, bookingId: string, refundRequestId: string): Promise<string | null> {
+  const open = (await db.manualRefundTask.findMany({
+    where: { ...BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, paymentId: link.localId, status: "OPEN" },
+    orderBy: { id: "asc" }, select: { id: true, kind: true, occurrenceKey: true, reviewContext: true },
+  })) ?? [];
+  const question = open.find((task) => refundRequestIdOfTask(task) === refundRequestId);
+  if (!question || (await requestHandBacks(db, link, bookingId, refundRequestId)).length > 0) return null;
+  return (await refundRequestOwnNotes(link.localId, refundRequestId, db)).live === null ? question.id : null;
+}
+
+/** #4391: what a refund request's own voided note calls for, once nothing has handled it and its amount is known (see the module comment). */
+async function classifyVoidedRequestNote(
+  db: Reader,
+  note: { link: VoidedLink; bookingId: string; refundRequestId: string | null; amountCents: number; picked: boolean },
+): Promise<Extract<BankRefundVoidClassification, { kind: "spare" | "undo" }> | { unmatched: BankRefundVoidUnmatchedReason }> {
+  const { refundRequestId, amountCents, link: { localId: paymentId } } = note;
+  // A note that names no request is a person's to match.
+  if (refundRequestId === null) return { unmatched: note.picked ? "partly-picked" : "no-line" };
+  const own = await refundRequestOwnNotes(paymentId, refundRequestId, db);
+  if (own.live) return { kind: "spare", amountCents, coverageCents: amountCents, requiredCents: amountCents };
+  const resolved = (await db.xeroSyncOperation.findMany({
+    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { not: null } },
+    select: { requestPayload: true, correlationKey: true, idempotencyKey: true, xeroObjectId: true },
+  })) ?? [];
+  if (resolved.some((row) => readRefundRequestIdFromOperation(row) === refundRequestId && !(row.xeroObjectId && own.cancelledIds.includes(row.xeroObjectId)))) {
+    return { unmatched: "resolved-by-hand" };
+  }
+  if (note.picked) return { unmatched: "partly-picked" };
+  const candidates = (await requestHandBacks(db, note.link, note.bookingId, refundRequestId)).filter(({ line }) => lineCents(line) === amountCents);
+  if (candidates.length !== 1) return { unmatched: candidates.length === 0 ? "no-line" : "ambiguous" };
+  const { line } = candidates[0]!;
+  if ((await unwindableHandBackCents(db, paymentId)) < amountCents) return { unmatched: "detail-short" };
+  return { kind: "undo", amountCents, taskId: line.anchorId, line, refundRequestId };
 }
 
 /**
@@ -520,7 +673,7 @@ async function taskNoteCoverageCents(db: Reader, paymentId: string, taskId: stri
 }
 
 /** How much of this hand-back line's refund its own task's live notes still record, at most the line's refund (money B). */
-async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: PostedSettlementLine): Promise<number> {
+export async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: PostedSettlementLine): Promise<number> {
   return Math.min(lineCents(line), await taskNoteCoverageCents(db, paymentId, line.anchorId));
 }
 
@@ -531,162 +684,8 @@ async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: Pos
  * and leave too little of the voided note to pick the refunds it did record.
  * Such a line goes to the answer path, its live share shown to the person.
  */
-async function isLineStillCovered(db: Reader, paymentId: string, line: PostedSettlementLine): Promise<boolean> {
+export async function isLineStillCovered(db: Reader, paymentId: string, line: PostedSettlementLine, refundRequestId: string | null = null): Promise<boolean> {
+  // #4391: a request's refund is covered by that request's own live note, and by nothing payment-wide.
+  if (refundRequestId !== null) return (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live !== null;
   return (await lineOwnLiveCoverageCents(db, paymentId, line)) > 0;
-}
-
-/** A live bank hand-back line its own live notes record in part: not offered, shown with its live share. */
-export interface PartlyCoveredHandBackLine {
-  lineId: string;
-  taskId: string;
-  amountCents: number;
-  /** What its own live notes in Xero still record of it: more than 0, less than `amountCents`. */
-  coveredCents: number;
-}
-
-/** The payment's live bank hand-backs (never a card refund's record) whose own live notes record part of them. */
-export async function readPartlyCoveredHandBackLines(db: Reader, paymentId: string, bookingId: string): Promise<PartlyCoveredHandBackLine[]> {
-  const { undoableLines } = await readPaymentHandBacks(db, paymentId, bookingId);
-  const out: PartlyCoveredHandBackLine[] = [];
-  for (const line of undoableLines) {
-    const amountCents = lineCents(line);
-    const coveredCents = await lineOwnLiveCoverageCents(db, paymentId, line);
-    if (coveredCents > 0 && coveredCents < amountCents) out.push({ lineId: line.id, taskId: line.anchorId, amountCents, coveredCents });
-  }
-  return out;
-}
-
-/**
- * The live bank hand-backs a person may pick for an unmatched note on this
- * payment: never a card refund's record, never one live notes still record
- * even in part (money B), and none larger than what is left of the note's amount to pick
- * (`remainingCents`; any size when the amount cannot be read). Each says
- * whether its refund is exactly what is left.
- */
-export async function readPickableHandBackLines(
-  db: Reader,
-  paymentId: string,
-  bookingId: string,
-  remainingCents: number | null,
-): Promise<PickableHandBackLine[]> {
-  const { undoableLines } = await readPaymentHandBacks(db, paymentId, bookingId);
-  const out: PickableHandBackLine[] = [];
-  for (const line of undoableLines) {
-    const amountCents = lineCents(line);
-    if (remainingCents !== null && amountCents > remainingCents) continue;
-    if (await isLineStillCovered(db, paymentId, line)) continue;
-    out.push({ lineId: line.id, taskId: line.anchorId, amountCents, matchesNote: amountCents === remainingCents });
-  }
-  return out;
-}
-
-/** Why a person's pick is refused, in the words the panel shows. */
-export type PickRefusal = "not-unmatched" | "line-not-pickable" | "still-covered" | "too-large" | "detail-short";
-
-/**
- * #4162 (owner decision 18 Oct 2026, comment 6247741127): the undo a person's
- * pick asks for, re-read under the caller's locks - the note still unmatched,
- * the line a live hand-back line of THIS payment that an undo may take back,
- * that no live note of its own still records even in part (money B), no larger than what is left of the
- * note's amount to pick (money A), and the payment's detail still holding its
- * refund. The undo takes back the picked line's refund.
- */
-export async function resolvePickedUndo(
-  db: Reader,
-  note: ClassifiedVoidedNote,
-  lineId: string,
-): Promise<{ undo: BankRefundVoidUndo; remainingCents: number | null } | { refusal: PickRefusal }> {
-  const c = note.classification;
-  if (c.kind !== "unmatched" || isCardMoneyVoidReason(c.reason) || !note.bookingId) {
-    return { refusal: "not-unmatched" };
-  }
-  const { undoableLines } = await readPaymentHandBacks(db, note.paymentId, note.bookingId);
-  const line = undoableLines.find((candidate) => candidate.id === lineId);
-  if (!line) return { refusal: "line-not-pickable" };
-  const amountCents = lineCents(line);
-  if (await isLineStillCovered(db, note.paymentId, line)) return { refusal: "still-covered" };
-  if (c.remainingCents !== null && amountCents > c.remainingCents) return { refusal: "too-large" };
-  if ((await unwindableHandBackCents(db, note.paymentId)) < amountCents) return { refusal: "detail-short" };
-  return { undo: { amountCents, taskId: line.anchorId, line }, remainingCents: c.remainingCents };
-}
-
-/**
- * #4162 review (security 12): whether the payment holds a voided refund note
- * the follow-up has not handled yet - the inbound floor then logs its
- * divergence at info instead of alerting, because the follow-up resolves it.
- */
-export async function hasVoidAwaitingFollowUp(db: Reader, paymentId: string): Promise<boolean> {
-  const links =
-    (await db.xeroObjectLink.findMany({
-      where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE" },
-      select: { xeroObjectId: true, metadata: true },
-    })) ?? [];
-  for (const link of links) {
-    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || readBankRefundVoidMarker(link.metadata)) continue;
-    if (!(await findFollowUpOfNote(db, paymentId, link.xeroObjectId))) return true;
-  }
-  return false;
-}
-
-/** A void deferred this long is listed for a person, so a stuck create never hides it (review, money 4). */
-export const BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS = 7;
-
-/** One voided note a person answers on Stuck States. */
-export interface BankRefundVoidForAPerson {
-  linkId: string;
-  paymentId: string;
-  bookingId: string;
-  creditNoteNumber: string | null;
-  creditNoteId: string;
-  /** The voided note's recorded amount, or null when it cannot be read. */
-  amountCents: number | null;
-  /** What is left of it to pick (money A): null when the amount cannot be read, or the note is deferred. */
-  remainingCents: number | null;
-  /** When the app found the note voided (the link's last write), as an ISO instant - not Xero's own void time. */
-  foundVoidedAt: string;
-  /** #5233: an operator retired the note because Xero does not hold it (`INV-PAY-172`); Xero never voided it. */
-  retiredNotFoundInXero: boolean;
-  /** Why it is here: unmatched (a person picks), or deferred too long (shown, nothing to pick yet). */
-  reason: BankRefundVoidUnmatchedReason | "deferred";
-  /** For an unmatched note, the payment's live bank refunds it may have recorded. Empty otherwise. */
-  pickableLines: PickableHandBackLine[];
-  /** For an unmatched note, the bank refunds not offered because their own live notes still record part of them. */
-  partlyCoveredLines: PartlyCoveredHandBackLine[];
-}
-
-/**
- * Every voided bank-transfer refund note a person must look at, oldest first:
- * the `unmatched` ones (with the refunds a person may pick), and those
- * deferred for more than `BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS`. Read with the
- * pooled client, as advice: a pick re-classifies under the writer's locks.
- */
-export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new Date()): Promise<BankRefundVoidForAPerson[]> {
-  const items: BankRefundVoidForAPerson[] = [];
-  const deferredBefore = now.getTime() - BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS * 24 * 60 * 60 * 1000;
-  for (const linkId of await readVoidedBankRefundNoteLinkIds(db)) {
-    const note = await classifyVoidedBankRefundNote(db, linkId);
-    if (!note?.bookingId) continue;
-    const c = note.classification;
-    const unmatched = c.kind === "unmatched";
-    if (!unmatched && !(c.kind === "deferred" && note.link.updatedAt.getTime() < deferredBefore)) continue;
-    items.push({
-      linkId,
-      paymentId: note.paymentId,
-      bookingId: note.bookingId,
-      creditNoteNumber: note.link.xeroObjectNumber ?? null,
-      creditNoteId: note.link.xeroObjectId,
-      amountCents: c.kind === "unmatched" ? c.amountCents : null,
-      remainingCents: c.kind === "unmatched" ? c.remainingCents : null,
-      foundVoidedAt: note.link.updatedAt.toISOString(),
-      retiredNotFoundInXero: isStandingRetirement(note.link),
-      reason: c.kind === "unmatched" ? c.reason : "deferred",
-      pickableLines:
-        c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason)
-          ? await readPickableHandBackLines(db, note.paymentId, note.bookingId, c.remainingCents)
-          : [],
-      partlyCoveredLines:
-        c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason) ? await readPartlyCoveredHandBackLines(db, note.paymentId, note.bookingId) : [],
-    });
-  }
-  return items;
 }

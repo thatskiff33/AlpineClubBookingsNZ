@@ -56,6 +56,25 @@ export async function existingRemainderNoteId(paymentId: string): Promise<string
   return link?.xeroObjectId ?? null;
 }
 
+/**
+ * The booking the app made this note for, where that booking is the member's,
+ * or null: the question the other way round. Such a note's credit is the
+ * member's own lots, which carry no note id, so nothing else says whose it is.
+ */
+export async function bookingOfMembersRemainderNote(
+  db: Pick<Prisma.TransactionClient, "xeroObjectLink" | "payment">,
+  xeroCreditNoteId: string,
+  memberId: string,
+): Promise<string | null> {
+  const link = await db.xeroObjectLink.findFirst({
+    where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: xeroCreditNoteId, role: APPLIED_CREDIT_REMAINDER_NOTE_ROLE, active: true },
+    select: { localId: true },
+  });
+  if (!link) return null;
+  const payment = await db.payment.findFirst({ where: { id: link.localId, booking: { memberId } }, select: { bookingId: true } });
+  return payment?.bookingId ?? null;
+}
+
 /** Whether that note's one allocation is recorded. */
 export async function remainderNoteAllocated(paymentId: string): Promise<boolean> {
   const link = await prisma.xeroObjectLink.findFirst({

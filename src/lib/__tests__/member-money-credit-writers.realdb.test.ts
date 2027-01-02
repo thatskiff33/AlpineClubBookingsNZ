@@ -112,6 +112,8 @@ async function clean(): Promise<void> {
   await prisma.adminCreditDeductionCorrectionLine.deleteMany({ where: { correctionId: { in: corrections } } });
   await prisma.adminCreditDeductionCorrection.deleteMany({ where: { id: { in: corrections } } });
   await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: [BOOKING_ID, ...m5cBookings] } } });
+  // ALP-1430: an allocation record a case ended would make a later case's allocation of the same note a put-back.
+  await prisma.xeroObjectLink.deleteMany({ where: { xeroObjectType: "ALLOCATION", metadata: { path: ["creditNoteId"], equals: "m5c-note" } } });
   await prisma.memberCredit.deleteMany({ where: credits });
   await prisma.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: [MEMBER_ID, WINNER_ID] } } });
   await prisma.xeroSyncCursor.deleteMany({ where: { resourceType: "CREDIT_NOTE_OUTSIDE_SPEND_MIRROR", scope: { contains: "m5c-note" } } });

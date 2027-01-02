@@ -22,7 +22,7 @@ const bodySchema = z.object({ lineId: z.string().min(1).max(64), confirmed: z.li
  * `lineId` the refund's live `BANK_REFUND` line), and the nightly follow-up's
  * own undo runs (`pickRefundForUnmatchedVoid`). Gated `finance:edit`, the
  * permission that completes a refund paid back by hand. Refused (409) while
- * the follow-up is report-only, and when the note or line moved.
+ * that kind of note is report-only (`mayWriteBankRefundVoid`), and when the note or line moved.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });

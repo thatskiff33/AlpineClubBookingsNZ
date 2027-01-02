@@ -3,7 +3,7 @@
 import { useId, type ComponentProps } from "react";
 
 import {
-  BANK_REFUND_VOID_ANSWER_COPY,
+  bankRefundVoidAnswerCopy,
   BANK_REFUND_VOID_ANSWERS,
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
@@ -84,14 +84,18 @@ export function BankRefundVoidAnswerChoice<Answer extends string>({
 }
 
 /** The same question about a bank refund back on the refund list, with its own answers (#4162). */
-export function BankRefundFollowUpAnswerChoice(
-  props: Omit<ComponentProps<typeof BankRefundVoidAnswerChoice<BankRefundVoidAnswer>>, "name" | "answers" | "copy">,
-) {
+export function BankRefundFollowUpAnswerChoice({
+  ofRefundRequest,
+  ...props
+}: Omit<ComponentProps<typeof BankRefundVoidAnswerChoice<BankRefundVoidAnswer>>, "name" | "answers" | "copy"> & {
+  /** #4391: the voided note was a refund request's own, whose fresh one keeps its date. */
+  ofRefundRequest: boolean;
+}) {
   return (
     <BankRefundVoidAnswerChoice
       name="bank-refund-void-answer"
       answers={BANK_REFUND_VOID_ANSWERS}
-      copy={BANK_REFUND_VOID_ANSWER_COPY}
+      copy={bankRefundVoidAnswerCopy(ofRefundRequest)}
       {...props}
     />
   );

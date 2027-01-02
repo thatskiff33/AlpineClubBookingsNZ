@@ -253,10 +253,12 @@ member is told the club will arrange their refund.
      back** records it, with the same Xero note where Mark paid back queues
      one, so use it for a payment the treasurer already made. When you say a
      cancellation's refund went back in cash, its Xero note reads *Refunded in
-     cash* (#5739). Only the words change: the note is still paid from the
-     account set as **Bank Transfer Refunds Account**, or left unpaid in Xero
-     when none is set. A note already queued or sent keeps its words, and an
-     approved appeal's refund note always reads as a bank transfer.
+     cash* (#5739). **Mark paid back** does not ask how you paid, so its note
+     reads as a bank transfer: answer here instead when it was cash. Only the
+     words change: the note is still paid from the account set as **Bank
+     Transfer Refunds Account**, or left unpaid in Xero when none is set. A note
+     already queued or sent keeps its words, and an approved appeal's refund
+     note always reads as a bank transfer.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
@@ -827,8 +829,27 @@ Nothing is sent to the member and nothing is raised in Xero until you answer:
 - **No, the club keeps it.** The refund stays out of the payment's records and
   no note is raised. A reason is required.
 
+**If the refund was an approved refund request's**, the same happens, with these
+differences (#4391):
+
+- The fresh credit note, and its refund payment in Xero, are dated **the same day
+  as the voided note**, not today. If that day is in a period Xero has locked, the
+  job fails on **Xero Operations** and says so. Look in Xero first: if the note is
+  not there, raise it by hand, then mark the job resolved. The app does not track a note raised this way, so if
+  it is voided later, nothing comes back to this list.
+- Until you answer, the request and the member's own booking page show the amount
+  as still to be refunded. If the club keeps it, they show it was not refunded.
+- Before you ask for a fresh credit note, look in Xero for a replacement someone
+  already made by hand. Earlier versions of the app told officers to make one, and
+  the app does not know about it. If there is one, answer **Yes, I already
+  recorded it in Xero myself** with its number.
+
+A payment's own refund notes come back to this list only once your administrator
+has switched that on. A refund request's always do, while the Xero module is on.
+
 If the voided note was only a **duplicate** - Xero still has live notes for
-every bank refund on that payment - nothing changes and nothing is asked.
+every bank refund on that payment - nothing changes and nothing is asked. For
+a refund request's note, only another live note for that same request counts.
 
 **A card refund's voided note is different** (#6010). Stripe shows the money
 went out, so the refund stays recorded and nobody asks whether the member was
@@ -851,9 +872,10 @@ does for a matched note - it then appears here with the same question. A note
 that recorded several refunds takes one pick per refund, each with its own
 question here, until the picks add up to its amount.
 
-This only happens once your administrator has switched it on (see
+For a payment's own refund notes this only happens once your administrator has switched it on (see
 [`UPGRADING.md`](../UPGRADING.md)); until then the app only reports what it
-would do, and the Stuck States list is read-only.
+would do, and their rows on Stuck States are read-only. A refund request's are
+always followed up (#4391).
 
 If **Refund to re-confirm** arose because a note was retired by mistake and
 the connected Xero organisation now holds it, use **Undo retirement** on that

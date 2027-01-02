@@ -1084,7 +1084,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(paid.http, JSON.stringify(paid.body)).toBe(200);
     });
 
-    it.each([["today", TODAY], ["yesterday", BEGUN]])("checked in %s, lodge full: the override asks first, and goes through once confirmed", async (_name, stay) => {
+    it.each([["today", TODAY], ["yesterday", BEGUN]])("checked in %s, lodge full: the override asks before a longer stay, and not before a shorter one", async (_name, stay) => {
       const booking = await stuck(stay);
       await seed([stay[0], stay[1]], { status: "PAID", party: ["ADULT", "ADULT", "ADULT", "ADULT"] });
       const input: BatchModifyInput = { adminOverride: true, pricingMode: "recalculate", checkOut: longer(stay) };
@@ -1093,8 +1093,9 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await officerEdit(booking, { ...input, confirmOverCapacity: true });
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
       const back: BatchModifyInput = { adminOverride: true, pricingMode: "recalculate", checkOut: stay[1] };
-      await expect(officerEdit(booking, back)).rejects.toMatchObject({ name: "OverCapacityConfirmationRequiredError" });
-      await officerEdit(booking, { ...back, confirmOverCapacity: true });
+      // Already let in over the lodge's beds, and asking for no more of them, so nobody is asked again (ALP-1442).
+      await officerEdit(booking, back);
+      expect((await read(booking)).capacityOverriddenAt).not.toBeNull();
       const intent = await mintAndCapture(booking);
       stripe.capture(intent);
       await deliverSucceeded(intent);

@@ -258,7 +258,7 @@ describe("POST /api/cron/xero", () => {
       scannedActiveLinks: 5,
       deactivatedLinks: 1,
     });
-    mocks.runBankRefundVoidFollowUp.mockResolvedValue({ mode: "report-only", scanned: 0, counts: { failed: 0 }, items: [] });
+    mocks.runBankRefundVoidFollowUp.mockResolvedValue({ modes: { paymentNotes: "report-only", refundRequestNotes: "writes" }, scanned: 0, counts: { failed: 0 }, items: [] });
     mocks.sendXeroReconciliationReport.mockResolvedValue({
       sent: true,
       report: {

@@ -13,6 +13,7 @@ import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
 import { asksMembersAtAnotherLodge, guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 import type { GuestWithConsent } from "@/lib/member-guest-consent";
 import type { ClubDateFormat } from "@/lib/club-time";
+import { isNoRoomReview, NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 
 /** The rule's sentence where no nights are at hand. A review records `adultSupervisionReviewReason`. */
 export const ADULT_SUPERVISION_REVIEW_REASON =
@@ -33,7 +34,9 @@ export function reviewReasonFor(
   { adminReviewReason }: { adminReviewReason: string | null },
   { readsNights }: { readsNights: boolean },
 ): string | null {
-  return readsNights || !adminReviewReason ? adminReviewReason : ADULT_SUPERVISION_REVIEW_REASON;
+  if (readsNights || !adminReviewReason) return adminReviewReason;
+  // What the booking paid is the owner's business too, and no child is why (ALP-1442).
+  return isNoRoomReview({ adminReviewReason }) ? null : ADULT_SUPERVISION_REVIEW_REASON;
 }
 
 /**
@@ -55,11 +58,16 @@ export const ADULT_MEMBER_HOSTING_REVIEW_REASON =
  * more thing that can disagree with the columns it summarises, and every writer
  * of either hazard would have to remember to maintain it.
  *
- * Order is fixed (supervision first) so responses and snapshots are stable.
+ * `FREE_STAY_NO_ROOM` (ALP-1442) shares the supervision review's columns and is told
+ * apart by its stored sentence. A reader that may not load that sentence (the AI
+ * diagnostics) cannot tell, and still gets `ADULT_SUPERVISION` for it.
+ *
+ * Order is fixed (the shared columns first) so responses and snapshots are stable.
  */
 export const BOOKING_REVIEW_REASON_CODES = [
   "ADULT_SUPERVISION",
   "ADULT_MEMBER_HOSTING_REQUIRED",
+  "FREE_STAY_NO_ROOM",
 ] as const;
 
 export type BookingReviewReasonCode =
@@ -69,24 +77,27 @@ export function bookingReviewReasonCodes(booking: {
   requiresAdminReview: boolean;
   adminReviewStatus: AdminReviewStatus | string | null;
   adultMemberHostingReviewStatus: AdminReviewStatus | string | null;
+  adminReviewReason?: string | null;
 }): BookingReviewReasonCode[] {
   const codes: BookingReviewReasonCode[] = [];
-  if (booking.requiresAdminReview === true) codes.push("ADULT_SUPERVISION");
+  if (booking.requiresAdminReview === true) codes.push(isNoRoomReview(booking) ? "FREE_STAY_NO_ROOM" : "ADULT_SUPERVISION");
   if (booking.adultMemberHostingReviewStatus !== null) {
     codes.push("ADULT_MEMBER_HOSTING_REQUIRED");
   }
   return codes;
 }
 
+const REVIEW_REASON_SENTENCES: Record<BookingReviewReasonCode, string> = {
+  ADULT_SUPERVISION: ADULT_SUPERVISION_REVIEW_REASON,
+  ADULT_MEMBER_HOSTING_REQUIRED: ADULT_MEMBER_HOSTING_REVIEW_REASON,
+  FREE_STAY_NO_ROOM: NO_ROOM_REVIEW_REASON,
+};
+
 /** The human sentence for each code, in the same fixed order. */
 export function bookingReviewReasonSentences(
   codes: readonly BookingReviewReasonCode[],
 ): string[] {
-  return codes.map((code) =>
-    code === "ADULT_SUPERVISION"
-      ? ADULT_SUPERVISION_REVIEW_REASON
-      : ADULT_MEMBER_HOSTING_REVIEW_REASON,
-  );
+  return codes.map((code) => REVIEW_REASON_SENTENCES[code]);
 }
 
 /** What a waitlist entry holds for the adult-supervision rule (`INV-HOST-054`). */

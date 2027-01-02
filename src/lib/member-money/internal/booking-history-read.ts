@@ -4,8 +4,8 @@ import { bookingsCreditRowsWhere } from "../../member-credit-booking-rows";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyConservationProblems } from "./application-state";
 import { chargeLegsOf, eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
-import { rowsJournaledByReversal } from "./credit-posting";
-import { memberMoneyEventKeys, REFUND_UNCOLLECT_KEY_PREFIX, type MemberMoneyEventKey } from "./keys";
+import { keptApplicationId, rowsJournaledByReversal } from "./credit-posting";
+import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys, REFUND_UNCOLLECT_KEY_PREFIX, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip } from "./refund-family";
 
 /**
@@ -93,25 +93,37 @@ export const readBookingCredit = async (tx: Db, bookingId: string): Promise<Book
  * then cancelled keeping $100.00: $100.00. The live journal holds such a booking until its refund goes out
  * (`docs/MAINTENANCE.md`, `OVER_COLLECTED`).
  *
- * A refund is funded by taking its receipt's collection back and collecting the rest again (`refundUncollect`). That is
- * no new collection, whatever its time: it only makes the excess smaller. $200.00 collected, cut by $100.00 with $50.00
- * refunded: $150.00 is left collected on $100.00, and $50.00 is explained, before the refund goes out and after.
+ * A refund is funded by taking its receipt's collection back and collecting the rest again (`refundUncollect`), and
+ * account credit given back in part is released whole with the rest kept (`creditKeep`). Neither is a new collection,
+ * whatever its time: it only makes the excess smaller. $200.00 collected, cut by $100.00 with $50.00 refunded: $150.00 is
+ * left collected on $100.00, and $50.00 is explained, before the refund goes out and after.
+ *
+ * "After" is by when the journal took each, since the live journal takes each as it happens. Old history is taken in one
+ * run, every charge and cut of a booking before the account credit that paid it, so a cut is after a credit's collection
+ * by the day it happened too (#4521). A payment collects no more than the charge still owes, so it never needs the day,
+ * and one taken after the cut that holds too much is a fault, whatever day it is dated.
  */
 export async function readChargeCutSinceCollectedCents(tx: Db, bookingId: string): Promise<number> {
-  const at = { journal: { select: { event: { select: { recordedAt: true, eventKey: true } } } } } as const;
-  const applied = await tx.memberMoneyApplication.findMany({ where: { obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: { amountCents: true, reversesApplicationId: true, ...at } });
-  const forRefund = ({ journal }: (typeof applied)[number]) => journal.event.eventKey.startsWith(REFUND_UNCOLLECT_KEY_PREFIX);
-  const collected = applied.filter((row) => row.reversesApplicationId === null && !forRefund(row));
+  const at = { journal: { select: { event: { select: { effectiveAt: true, recordedAt: true, eventKey: true } } } } } as const;
+  const applied = await tx.memberMoneyApplication.findMany({ where: { obligation: { is: { kind: "CHARGE" } }, sourceLine: { is: { bookingId } } }, select: { applicationKey: true, amountCents: true, reversesApplicationId: true, ...at } });
+  const collectsTheRest = ({ journal, applicationKey }: (typeof applied)[number]) => journal.event.eventKey.startsWith(REFUND_UNCOLLECT_KEY_PREFIX) || keptApplicationId(applicationKey) !== null;
+  const collected = applied.filter((row) => row.reversesApplicationId === null && !collectsTheRest(row));
   if (collected.length === 0) return 0;
-  const last = Math.max(...collected.map(({ journal }) => journal.event.recordedAt.getTime()));
+  /** 1 when it came after every collection, 0 when it may have, -1 when one came after it. */
+  const against = ({ journal: { event } }: Pick<(typeof applied)[number], "journal">) => Math.min(...collected.map(({ journal: { event: collection } }) => {
+    const taken = Math.sign(event.recordedAt.getTime() - collection.recordedAt.getTime());
+    if (taken > 0 || !collection.eventKey.startsWith(CREDIT_EVENT_KEY_PREFIX)) return taken;
+    const happened = Math.sign(event.effectiveAt.getTime() - collection.effectiveAt.getTime());
+    return happened > 0 || (happened === 0 && taken === 0) ? happened : -1;
+  }));
   const legs = await tx.memberMoneyLine.findMany({ where: chargeLegsOf([bookingId]), select: { journalId: true, side: true, amountCents: true, grossCents: true, ...at } });
   const centsOf = (leg: (typeof legs)[number]) => (leg.side === "CREDIT" ? 1 : -1) * (leg.grossCents ?? leg.amountCents);
-  const movedAfter = legs.filter(({ journal }) => journal.event.recordedAt.getTime() > last).reduce((sum, leg) => sum + centsOf(leg), 0);
-  // Recorded in the same instant, which came first is not known: only a journal that cut the charge can be the later one.
+  const movedAfter = legs.filter((leg) => against(leg) > 0).reduce((sum, leg) => sum + centsOf(leg), 0);
+  // Of the same instant, which came first is not known: only a journal that cut the charge can be the later one.
   const sameInstant = new Map<string, number>();
-  for (const leg of legs.filter(({ journal }) => journal.event.recordedAt.getTime() === last)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
+  for (const leg of legs.filter((leg) => against(leg) === 0)) sameInstant.set(leg.journalId, (sameInstant.get(leg.journalId) ?? 0) + centsOf(leg));
   const cutCents = -(movedAfter + [...sameInstant.values()].reduce((sum, cents) => sum + Math.min(0, cents), 0));
-  const takenBackCents = applied.filter((row) => row.journal.event.recordedAt.getTime() > last)
+  const takenBackCents = applied.filter((row) => against(row) > 0)
     .reduce((sum, row) => sum + (row.reversesApplicationId === null ? -row.amountCents : row.amountCents), 0);
   return Math.max(0, cutCents - takenBackCents);
 }

@@ -55,6 +55,15 @@ async function declineAndConfirm() {
 }
 
 describe("MemberGuestDelegateConsentCard", () => {
+  // ALP-1442: their yes left the booking free in a full lodge, so there is no place to confirm.
+  it("says the booking was cancelled when the yes cancelled it", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ outcome: "APPROVED", bookingCancelled: true }));
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, add Tama" }));
+    expect(await screen.findByText("This booking has been cancelled")).toBeInTheDocument();
+    expect(screen.queryByText(/place is confirmed/)).not.toBeInTheDocument();
+  });
+
   it("addresses the delegate, names the child, and asks in the third person", () => {
     renderCard();
 

@@ -910,6 +910,31 @@ describe("collision + billing policy at approval", () => {
       where: { id: { in: [] }, joinedDate: null },
       data: { joinedDate: expect.any(Date) },
     });
+    expect(tx.member.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [] }, joinedDate: { lt: expect.any(Date) } },
+      data: { rejoinedOn: expect.any(Date) },
+    });
+  });
+
+  it("records the approval's day as the return of a member with an earlier Joined Date, and fills an empty one (ALP-1472)", async () => {
+    const targets = [targetRow()];
+    const token = await tokenFor(APPLICANT_MAP, targets, null);
+
+    prismaMock.memberApplication.findUnique.mockResolvedValue(applicationRow() as never);
+    const { tx } = makeTx({ targets, loginHolder: null });
+    prismaMock.$transaction.mockImplementation(async (cb: any) => cb(tx));
+
+    await approveMemberApplication("app-1", "admin-1", null, null, undefined, APPLICANT_MAP, token);
+
+    const stamps = tx.member.updateMany.mock.calls
+      .map(([call]: any) => call)
+      .filter(({ data }: any) => "rejoinedOn" in data || "joinedDate" in data);
+    const approvedOn = stamps[0].data.rejoinedOn;
+    expect(approvedOn).toBeInstanceOf(Date);
+    expect(stamps).toEqual([
+      { where: { id: { in: [targets[0]!.id] }, joinedDate: { lt: approvedOn } }, data: { rejoinedOn: approvedOn } },
+      { where: { id: { in: [targets[0]!.id] }, joinedDate: null }, data: { joinedDate: approvedOn } },
+    ]);
   });
 });
 

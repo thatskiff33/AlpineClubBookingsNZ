@@ -585,7 +585,7 @@ export async function register() {
         );
         // #4162: the voided bank-transfer refund notes' follow-up runs right
         // after the cleanup, whose #4161 heal turns voided mirrors off
-        // (report-only unless XERO_ENABLE_BANK_REFUND_VOID_WRITES=true).
+        // (a payment's own are report-only unless XERO_ENABLE_BANK_REFUND_VOID_WRITES=true; a refund request's never, #4391).
         const result = await runXeroCronTaskList(["link-cleanup", "bank-refund-voids"], { taskLabel: "link-cleanup" });
         logger.info(
           { job: XERO_CRON_JOB_NAMES["link-cleanup"], result: result.linkCleanup, bankRefundVoidFollowUp: result.bankRefundVoidFollowUp },

@@ -380,7 +380,7 @@ describe("list_my_refund_reviews", () => {
       const row = { ...REVIEW, booking: { payment: null } };
       return [select ? Object.fromEntries(Object.entries(row).filter(([column]) => column in select)) : row];
     });
-    h.prisma.manualRefundTask.findMany.mockResolvedValue([{ occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 2000, ...task }]);
+    h.prisma.manualRefundTask.findMany.mockResolvedValue([{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 2000, ...task }]);
     const { connection, browser } = await expectActionContract({
       actionId: "list_my_refund_reviews",
       handler: listRefundReviews,

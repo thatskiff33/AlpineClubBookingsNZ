@@ -41,7 +41,7 @@ const tx = {
     findMany: async ({ where }: { where: { manuallyResolvedAt?: unknown; xeroObjectId?: { in: string[] } } }) => rows.filter((one) => (where.manuallyResolvedAt ? one.manuallyResolvedAt !== null : true) && (where.xeroObjectId?.in ? where.xeroObjectId.in.includes(one.xeroObjectId ?? "") : true)),
     findFirst: async ({ where }: { where: { xeroObjectId: string } }) => rows.find((one) => one.xeroObjectId === where.xeroObjectId) ?? null,
   },
-  manualRefundTask: { findMany: async ({ where }: { where: { paymentId?: string; status?: string } }) => (where.paymentId ? tasks.filter((task) => task.status === where.status) : []) },
+  manualRefundTask: { findMany: async ({ where }: { where: { paymentId?: string; status?: string } }) => (where.paymentId ? tasks.filter((task) => !where.status || task.status === where.status) : []) },
   bookingModification: { findMany: async () => [{ id: "edit-1" }] },
   paymentTransaction: { count: async () => cardRefunds },
 } as never;
@@ -229,7 +229,7 @@ describe("the refunds nobody can prove", () => {
     rows = [row("row-1", "note-1", {}, { manuallyResolvedAt: new Date("2026-06-01T00:00:00.000Z") })];
     const before = links;
     let reads = 0;
-    const torn = { ...(tx as object), xeroObjectLink: { findMany: async ({ where }: { where: { role: string } }) => (where.role !== REFUND_CREDIT_NOTE_LINK_WHERE.role ? [] : (reads += 1) === 1 ? before : [link("note-1", {}, false)]) } } as never;
+    const torn = { ...(tx as object), xeroObjectLink: { findMany: async ({ where }: { where: { role: string | { in: string[] } } }) => (!(typeof where.role === "string" ? [where.role] : where.role.in).includes(REFUND_CREDIT_NOTE_LINK_WHERE.role) ? [] : (reads += 1) === 1 ? before : [link("note-1", {}, false)]) } } as never;
     await expect(readNoteOnlyRefunds(torn, "payment-1")).resolves.toEqual({ cents: 12_000, doubt: null });
     expect(reads).toBeGreaterThan(1);
   });

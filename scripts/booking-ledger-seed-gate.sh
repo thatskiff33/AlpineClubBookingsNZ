@@ -6,8 +6,10 @@
 #
 #   seed (real writers, lines stripped; #3854's group-settled children among
 #   them) -> census (must be SHUT, not crash) -> the member-money trial run
-#   (#4521: every booking of money and 6 paid groups ready, the group refunded
-#   in one old combined refund left out, every table as it was) -> back-post dry run -> --apply
+#   (#4521: every booking of money and 6 paid groups ready, the one member whose
+#   account credit paid part of a booking ready with it to the cent, the group
+#   refunded in one old combined refund left out, every table as it was) ->
+#   back-post dry run -> --apply
 #   (must post every seeded booking, none CANNOT POST; #3854's group children
 #   among them) -> --apply again
 #   (must post nothing) -> the member-money trial run again (the same list) ->
@@ -95,14 +97,15 @@ member_money_trial() {
     const of = (kind) => outcomes.filter((outcome) => outcome.kind === kind);
     const groupsOut = of("GROUP_LEFT_OUT").map((outcome) => outcome.reason).join(",");
     const found = { ready: of("READY").length, groupsReady: of("GROUP_READY").length, groupsOut, leftOut: of("LEFT_OUT").length,
-      already: of("ALREADY_POSTED").length + of("GROUP_ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
-    if (found.ready !== 9 || found.groupsReady !== 6 || found.groupsOut !== "GROUP_REFUND_NOT_RECORDED" || found.leftOut + found.already + found.notASaleWithMoney !== 0) {
-      console.error(`The trial run is not the history the seed builds (9 bookings and 6 groups ready, 1 group left out): ${JSON.stringify(found)}`);
-      for (const outcome of [...of("LEFT_OUT"), ...of("GROUP_LEFT_OUT")]) console.error(`  ${outcome.bookingId ?? outcome.settlementId} ${outcome.reason}: ${outcome.detail}`);
+      credit: of("CREDIT_READY").map(({ ledgerCents, appCents, money }) => [money.givenCents, money.spentCents, ledgerCents, appCents].join("/")).join(","), creditOut: of("CREDIT_LEFT_OUT").length + of("CREDIT_NOT_TRIED").length,
+      already: of("ALREADY_POSTED").length + of("GROUP_ALREADY_POSTED").length + of("CREDIT_ALREADY_POSTED").length, notASaleWithMoney: of("NOT_A_SALE").filter((outcome) => outcome.receivedCents || outcome.givenBackCents || outcome.awaitingCents).length };
+    if (found.ready !== 9 || found.groupsReady !== 6 || found.groupsOut !== "GROUP_REFUND_NOT_RECORDED" || found.credit !== "5000/5000/0/0" || found.leftOut + found.creditOut + found.already + found.notASaleWithMoney !== 0) {
+      console.error(`The trial run is not the history the seed builds (9 bookings and 6 groups ready, $50.00 of one member\u0027s credit given and spent, 1 group left out): ${JSON.stringify(found)}`);
+      for (const outcome of [...of("LEFT_OUT"), ...of("GROUP_LEFT_OUT"), ...of("CREDIT_LEFT_OUT"), ...of("CREDIT_NOT_TRIED")]) console.error(`  ${outcome.bookingId ?? outcome.settlementId ?? outcome.memberId} ${outcome.reason ?? "CREDIT_LEFT_OUT"}: ${outcome.detail ?? JSON.stringify(outcome.rows)}`);
       process.exit(1);
     }
     fs.writeFileSync(process.argv[2], JSON.stringify(outcomes));
-    console.log(`Trial run: ${found.ready} bookings and ${found.groupsReady} paid groups ready, 1 group left out, every table as it was.`);
+    console.log(`Trial run: ${found.ready} bookings and ${found.groupsReady} paid groups ready, 1 member with account credit ready, 1 group left out, every table as it was.`);
   ' "$work/$1.txt" "$work/$1.json"
 }
 
