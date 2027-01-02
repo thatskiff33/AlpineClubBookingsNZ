@@ -19,7 +19,7 @@ import type { LedgerLineKind, ManualRefundTaskStatus } from "@prisma/client";
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
-import { inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
+import { approvedAppealsPaidCents, groupRefundDividedAfreshCents, inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
 import { captureKey, creditKey, groupSettlementShareKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { reviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { settlementChainWalker } from "@/lib/booking-ledger-settlement-posting";
@@ -95,6 +95,7 @@ export const BOOKING_LEDGER_CENSUS_CLASSES = [
   "AMBIGUOUS_REVIEW_GIVE_BACK",
   "KNOWN_DEFECT_HISTORY",
   "GROUP_SETTLEMENT_OFF_LEDGER",
+  "GROUP_REFUND_DIVIDED_AFRESH",
 ] as const;
 export type BookingLedgerCensusClass = (typeof BOOKING_LEDGER_CENSUS_CLASSES)[number];
 
@@ -612,16 +613,16 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   const v5 = Math.max(0, policyRefundCents - plannedCents - shortfallPaidCents);
   // #4120: an approved refund appeal gives back more than the cancel kept, and no charge line says so: what each
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
-  const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  return dismissedCents.map((dismissed) => [
+  return [...new Set([0, groupRefundDividedAfreshCents(row)])].flatMap((divided) => dismissedCents.map((dismissed) => [
     { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") + (row.heldRefundCents ?? 0) },
     { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
     { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
     { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },
-    { name: "REFUND_APPEAL_PAID", cents: -appealPaidCents },
+    { name: "REFUND_APPEAL_PAID", cents: -approvedAppealsPaidCents(row) },
+    { name: "GROUP_REFUND_DIVIDED_AFRESH", cents: divided },
     { name: "UNPOSTED_CREDIT", cents: unpostedCredits(row).reduce((sum, credit) => sum + credit.amountCents, 0) },
     ...knownDefectHistory(row),
-  ]);
+  ] satisfies ResidualComponent[]));
 }
 
 /**
@@ -672,25 +673,4 @@ function knownDefectHistory(row: BookingLedgerCensusRow): ResidualComponent[] {
     found.push({ name: "KNOWN_DEFECT_HISTORY", cents: applied, detail: "#3792" });
   }
   return found;
-}
-
-/**
- * The SHAPE of `GROUP_SETTLEMENT_OFF_LEDGER`: money that moved ONLY through the
- * organiser's settlement (owner decision 2 on #3583; its poster is #3854). Any
- * money of the child's own — a transaction, a refund, a credit row, or a
- * credit, refund or change-fee column — is money a poster here should have
- * recorded, so the child is coverage instead. The shape is necessary, not
- * sufficient: the census names the class only where the group child planner's
- * lines would agree (`booking-ledger-projection-census.ts`, #3854 F1).
- */
-export function isGroupSettlementOffLedger(row: BookingLedgerCensusRow): boolean {
-  const payment = row.payment;
-  return (
-    row.booking.organiserSettled &&
-    row.lines.length === 0 &&
-    row.transactions.length === 0 &&
-    row.refunds.length === 0 &&
-    row.credits.length === 0 &&
-    (payment === null || (payment.creditAppliedCents === 0 && payment.refundedAmountCents === 0 && payment.changeFeeCents === 0))
-  );
 }

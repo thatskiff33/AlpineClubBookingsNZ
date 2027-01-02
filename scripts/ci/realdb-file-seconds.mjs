@@ -65,6 +65,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/cancellation-credit-event.realdb.test.ts": 4,
   "src/lib/__tests__/cancelled-booking-invoice.realdb.test.ts": 50,
   "src/lib/__tests__/cancelled-booking-promo-release.realdb.test.ts": 4,
+  "src/lib/__tests__/cancelled-unpaid-clearing-note-census.realdb.test.ts": 20,
   "src/lib/__tests__/capacity-race-refund-event.realdb.test.ts": 3,
   "src/lib/__tests__/capacity-race-refund-shortfall-task.realdb.test.ts": 17,
   "src/lib/__tests__/capture-receipt-manifest.realdb.test.ts": 4,

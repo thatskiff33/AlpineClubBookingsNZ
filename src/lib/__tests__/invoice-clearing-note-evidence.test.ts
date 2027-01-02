@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { hasInvoiceClearingNote } from "@/lib/invoice-clearing-note-evidence";
+import { hasInvoiceClearingNote, readUnpaidInvoiceClearedCents } from "@/lib/invoice-clearing-note-evidence";
 
 function db(link: unknown, operation: unknown) {
   const linkFindFirst = vi.fn().mockResolvedValue(link);
@@ -99,5 +99,52 @@ describe("hasInvoiceClearingNote (#3535)", () => {
       answer({ status: "FAILED", manuallyResolvedAt: new Date("2026-06-20T00:00:00.000Z") }),
     ).resolves.toBe(true);
     await expect(answer({ status: "FAILED", manuallyResolvedAt: null })).resolves.toBe(false);
+  });
+});
+
+describe("readUnpaidInvoiceClearedCents (#5950): what the stored records prove of a clearing note", () => {
+  type Row = Record<string, unknown>;
+  const AT = new Date("2026-07-01T00:00:00.000Z");
+  const note = (over: Row = {}): Row => ({ localModel: "Booking", localId: "b1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn1", role: "MODIFICATION_CREDIT_NOTE", metadata: { status: "PAID" }, updatedAt: AT, ...over });
+  const allocation = (amountCents: number, invoiceId = "inv1"): Row => ({
+    localModel: "Booking", localId: "b1", xeroObjectType: "ALLOCATION", xeroObjectId: `${invoiceId}:${amountCents}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
+    metadata: { creditNoteId: "cn1", invoiceId, amountCents }, updatedAt: AT,
+  });
+  const raised = (payload: Row = {}, over: Row = {}): Row => ({ localId: "b1", xeroObjectId: "cn1", requestPayload: { refundAmountCents: 30_000, clearsUnpaidInvoice: true, ...payload }, ...over });
+  async function proved(links: Row[], operations: Row[]) {
+    const client = { xeroObjectLink: { findMany: vi.fn().mockResolvedValue(links) }, xeroSyncOperation: { findMany: vi.fn().mockResolvedValue(operations) } };
+    const cents = await readUnpaidInvoiceClearedCents(client as unknown as Prisma.TransactionClient, [{ bookingId: "b1", paymentId: "p1" }, { bookingId: "b2", paymentId: "p2" }]);
+    return Object.fromEntries(cents);
+  }
+
+  it("proves the note's amount for its own booking alone, over one invoice or several", async () => {
+    expect(await proved([note(), allocation(30_000)], [raised()])).toEqual({ b1: 30_000 });
+    expect(await proved([note(), allocation(20_000), allocation(10_000, "inv2")], [raised()])).toEqual({ b1: 30_000 });
+    // Before Xero's own reading of the note arrives, its link holds no status.
+    expect(await proved([note({ metadata: null }), allocation(30_000)], [raised()])).toEqual({ b1: 30_000 });
+  });
+
+  it.each<[string, Row[], Row[]]>([
+    ["no note", [], []],
+    ["a note whose own row is missing", [note(), allocation(30_000)], []],
+    ["a note whose row names another note", [note(), allocation(30_000)], [raised({}, { xeroObjectId: "cn9" })]],
+    ["a note that never recorded why it was raised", [note(), allocation(30_000)], [raised({ clearsUnpaidInvoice: undefined, refundMethod: "card" })]],
+    ["a note for the unpaid rest of a part-paid booking", [note(), allocation(30_000)], [raised({ clearsUnpaidBalance: true })]],
+    ["a note scoped to a review task", [note(), allocation(30_000)], [raised({ reviewTaskId: "t1" })]],
+    ["two rows that disagree about the note", [note(), allocation(30_000)], [raised(), raised({ clearsUnpaidInvoice: false })]],
+    ["a voided note", [note({ metadata: { status: "VOIDED" } }), allocation(30_000)], [raised()]],
+    ["a note no longer on any invoice", [note()], [raised()]],
+    ["a note on the invoice for a cent less", [note(), allocation(29_999)], [raised()]],
+    ["a second live note on the booking", [note(), note({ xeroObjectId: "cn2" }), allocation(30_000)], [raised()]],
+    ["a live refund note on the payment", [note(), note({ localModel: "Payment", localId: "p1", xeroObjectId: "cn2", role: "REFUND_CREDIT_NOTE" }), allocation(30_000)], [raised()]],
+    ["only a note on the payment", [note({ localModel: "Payment", localId: "p1", role: "REFUND_CREDIT_NOTE" }), allocation(30_000)], [raised()]],
+  ])("proves nothing from %s", async (_label, links, operations) => {
+    expect(await proved(links, operations)).toEqual({});
+  });
+
+  it("reads nothing when no booking is asked about", async () => {
+    const findMany = vi.fn();
+    expect(await readUnpaidInvoiceClearedCents({ xeroObjectLink: { findMany }, xeroSyncOperation: { findMany } } as unknown as Prisma.TransactionClient, [])).toEqual(new Map());
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

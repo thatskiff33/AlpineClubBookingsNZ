@@ -114,7 +114,7 @@ import {
   enqueueGroupSettlementRefundRecovery,
   markGroupSettlementRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
-import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, isMirrorRefundPlan, legacyRefundPlanTotalCents, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
 import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
 import { reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -929,9 +929,9 @@ export type GroupSettlementRefundReplayResult = {
 /**
  * One child's mirror of a frozen pre-#3653 plan, inside the caller's
  * transaction. The replay and the Stuck States bank close share this body.
- * `paidBackBy` says where the money went. Only `card` enqueues a card credit
- * note: a bank close's joiner notes are its records' (#5267). A `bank` close
- * posts the child's plan refund as the bank refund it was (`INV-PAY-153`).
+ * `paidBackBy`: only `card` enqueues a card credit note (a bank close's are its
+ * records', #5267); `bank` posts the plan refund as a bank refund (`INV-PAY-153`)
+ * and its planner has found the share unwritten (`INV-PAY-197`), so is not asked.
  */
 export async function applyLegacyGroupChildRefundMirror(
   tx: Prisma.TransactionClient,
@@ -950,7 +950,7 @@ export async function applyLegacyGroupChildRefundMirror(
   if (!payment.claimedByGroupCancel) {
     return { applied: false, raised: false, refundedCents: 0, queuedOperationId: null };
   }
-  if (payment.planShareWritten) {
+  if (payment.planShareWritten && paidBackBy === "card") {
     await postGroupSettlementRefundLedgerLine({
       store: tx,
       settlement,
@@ -1058,10 +1058,7 @@ export async function executeGroupSettlementRefundPlan(
   }
 
   const plan = deserializeRefundPlan(settlement.refundPlan);
-  let totalRefundCents = 0;
-  for (const cents of plan.values()) {
-    totalRefundCents += cents;
-  }
+  const totalRefundCents = legacyRefundPlanTotalCents(settlement.refundPlan);
   if (totalRefundCents <= 0) {
     return { outcome: "nothing_to_do", mirroredChildren: 0 };
   }

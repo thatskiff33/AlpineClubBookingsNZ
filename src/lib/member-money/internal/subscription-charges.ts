@@ -2,7 +2,8 @@ import type { MemberMoneyOrigin } from "@prisma/client";
 import type { CalendarDate } from "../../club-time";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyLegPlan, type MemberMoneyPlan, type MemberMoneySource } from "./plan";
-import { allocateByLargestRemainder, splitUnderPostedCode } from "./tax";
+import { allocateByLargestRemainder } from "../../money-largest-remainder";
+import { splitUnderPostedCode } from "./tax";
 
 /**
  * SUBSCRIPTION CHARGES, JOINING FEES AND THEIR RECEIPTS AS PLANS (#4519, Ledger

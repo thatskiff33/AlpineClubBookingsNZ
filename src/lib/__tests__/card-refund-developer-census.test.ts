@@ -58,7 +58,7 @@ const CENSUS: Record<string, { quoted: string; procedure: copy.DeadCardRefundRep
   EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT: { quoted: "Nothing is left owed on it, so no button closes it", procedure: "B" },
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL: { quoted: "This card refund is recorded against a different booking from its payment, which should not happen", procedure: "C" },
   GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL: { quoted: "This refund does not match the group organiser's card payment", procedure: "C" },
-  GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH: { quoted: "This old whole-group refund's plan no longer matches its cancelled bookings", procedure: "C" },
+  GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH: { quoted: "This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them", procedure: "C" },
   GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT: { quoted: "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", procedure: "C" },
   GROUP_CARD_REFUND_LEGACY_OTHER_LIVE: { quoted: "Stripe holds another refund on the organiser's card", procedure: "C" },
   DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL: { quoted: "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row", procedure: null },
@@ -159,12 +159,19 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
     }
   });
 
-  it("the state no writer makes says it cannot happen, and the two that wait for other work name it: #4361 stage 3 and #5631", () => {
+  it("the state no writer makes says it cannot happen, and the one that waits for other work names it: #4361 stage 3", () => {
     const cellsOf = (name: string) => (rows.find((line) => line.includes(CENSUS[name].quoted)) ?? "").split("|").slice(1, -1).map((cell) => cell.trim());
     expect(cellsOf("DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL")[2]).toBe("No");
     expect(cellsOf("GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT").join(" ")).toContain("#4361 stage 3");
-    // Owner decision, 30 Nov 2026 (#5268): the out-of-date whole-group split is #5631's, divided automatically.
-    expect(cellsOf("GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH")[3]).toContain("#5631");
+  });
+
+  it("#5631: an out-of-date whole-group split waits for no other work; only one that cannot be divided goes to procedure C and the owner", () => {
+    const row = rows.find((line) => line.includes(CENSUS.GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH.quoted)) ?? "";
+    expect(row).toMatch(/divides the refund/);
+    expect(row).toMatch(/\*\*Procedure C\*\*.*owner/);
+    for (const doc of [guide, read("docs/MAINTENANCE.md"), read("docs/invariants/payment-and-settlement.md")]) {
+      expect(doc.replace(/\s+/g, " ")).not.toMatch(/until #5631|#5631 (?:will|ships)|until that ships nothing closes/i);
+    }
   });
 
   it("MUTATION: never says to ask a developer without linking the written repair, and never 'reconcile it'", () => {

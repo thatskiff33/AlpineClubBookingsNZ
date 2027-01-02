@@ -670,6 +670,15 @@ refund is in flight while the recovery runner will still make it: pending,
 processing, or failed with a retry scheduled and attempts left
 (`isPaymentRecoveryOperationInFlight`, #3854 K1); an exhausted one is not, and
 the money it owes back is a disagreement.
+`GROUP_REFUND_DIVIDED_AFRESH` (#5631) is a joiner whose share of an old
+whole-group refund changed when Stuck States divided it by current booking
+value: the kept figure was posted less the share first saved, and stays as
+charged. It is the saved share less the recorded one, both read from the
+settlement's `refundPlan`, the saved one capped at what the payment could still
+return when the group was cancelled, so an appeal paid since is left out of that
+cap. An edit's card refund still owed at the cancel and made since is not. The
+kept figure never netted one, so that child disagrees, by the refund or, if less,
+by what its payment had left after its saved share.
 `V5_PLANNED_REFUND_SHORT` is a card cancel's refund plan short of the refund
 due. The plan is the cancel's own card refund rows: a member's cancel's one
 row, or a capacity race's, one per intent (`isBookingCancelCardRefundRecoveryKey`,
