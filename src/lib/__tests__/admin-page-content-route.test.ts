@@ -501,9 +501,6 @@ describe("DELETE /api/admin/page-content", () => {
 
     const response = await DELETE(jsonRequest("DELETE", { id: "page-1" }));
 
-    // 403 from the shared guard mock; production answers 401 through this
-    // route's deliberate `forbiddenResponse`, which the admin panel treats as
-    // forbidden too. Either way it is a refusal, and nothing is written.
     expect(response.status).toBe(403);
     expect(mocks.pageContentDelete).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();

@@ -237,14 +237,14 @@ describe("Phase 3b: Member Detail Edit — PUT /api/admin/members/[id]", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns 401 for non-admin users", async () => {
+  it("returns 403 for non-admin users", async () => {
     mockedAuth.mockResolvedValue(memberSession);
     mockRequireAdmin.mockResolvedValueOnce({
       ok: false,
-      response: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }),
+      response: new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
     });
     const res = await updateMember(makePutRequest("m1", { firstName: "Bob" }), { params: Promise.resolve({ id: "m1" }) });
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(403);
   });
 
   it("returns 404 for non-existent member", async () => {

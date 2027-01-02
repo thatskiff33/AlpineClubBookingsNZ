@@ -318,7 +318,7 @@ function resolveOptions(
   if (text.startsWith("{")) {
     const expression = permissionExpression(text);
     // An options object that sets other fields but no `permission` is still
-    // path-inferred; `page-content`'s `forbiddenResponse`-only sibling is one.
+    // path-inferred; the Xero callback's pair of login redirects is one.
     if (expression === null) return { kind: "inferred" };
     return resolvePermission(expression, scope, bindings);
   }

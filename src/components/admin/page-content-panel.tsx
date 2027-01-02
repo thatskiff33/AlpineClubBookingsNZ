@@ -87,8 +87,8 @@ import {
 } from "@/components/admin/view-only-action";
 import { useClubTime } from "@/components/club-time-provider";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
-import { refusedWriteFromBody } from "@/hooks/refused-write";
-import { PAGES_VIEW_FORBIDDEN_REASON, pageWriteError } from "@/components/admin/page-content-refusals";
+import { refusalError, refusedWriteFromBody } from "@/hooks/refused-write";
+import { PAGES_VIEW_FORBIDDEN_REASON } from "@/components/admin/page-content-refusals";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 
@@ -1629,7 +1629,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw pageWriteError(response, body, "Failed to update page visibility", setForbidden);
+        throw refusalError(refusedWriteFromBody(response.status, body, "Failed to update page visibility"), setForbidden);
       }
       setPages((current) =>
         current.map((item) =>
@@ -1814,7 +1814,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw pageWriteError(response, body, "Failed to delete page", setForbidden);
+        throw refusalError(refusedWriteFromBody(response.status, body, "Failed to delete page"), setForbidden);
       }
 
       setPages((current) => current.filter((item) => item.id !== page.id));
@@ -1930,7 +1930,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw pageWriteError(response, body, "Failed to save page content", setForbidden);
+        throw refusalError(refusedWriteFromBody(response.status, body, "Failed to save page content"), setForbidden);
       }
 
       setPages((current) =>
@@ -1998,7 +1998,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw pageWriteError(response, body, "Failed to create page", setForbidden);
+        throw refusalError(refusedWriteFromBody(response.status, body, "Failed to create page"), setForbidden);
       }
 
       const createdPage = body.page as EditablePageRecord;

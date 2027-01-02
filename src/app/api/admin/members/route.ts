@@ -15,14 +15,6 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { MEMBER_LIST_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-members";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-const adminGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
-};
-
 /**
  * GET /api/admin/members
  * List members with search, filtering, sorting, and pagination. An AI app
@@ -31,7 +23,6 @@ const adminGuardOptions = {
  */
 export async function GET(req: NextRequest) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "view" },
   });
   if (!guard.ok) return guard.response;
@@ -59,7 +50,6 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   const guard = await requireAdmin({
-    ...adminGuardOptions,
     permission: { area: "membership", level: "edit" },
   });
   if (!guard.ok) return guard.response;

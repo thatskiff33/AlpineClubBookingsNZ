@@ -2,9 +2,9 @@
 
 /**
  * A refused member search says so (#5347). `GET /api/admin/members` and
- * `GET /api/admin/family-groups/member-search` need Membership view, and both
- * answer an admin without it with a 401 "Unauthorized", not a 403 (their own
- * `forbiddenResponse`). The picker and the family group editor used to drop the
+ * `GET /api/admin/family-groups/member-search` need Membership view and
+ * answer an admin without it with a 403 (#6011: it was a 401 "Unauthorized");
+ * their 401 is a lapsed sign-in. The picker and the family group editor used to drop the
  * search's `error` on the floor, so a refused search read as "No members
  * found". Each now shows the refusal, never the raw word, and a stale list from
  * an earlier good search never sits beside it.
@@ -154,9 +154,9 @@ describe("Member picker: a refusal after a good search", () => {
 });
 
 describe("the sentence for the member search's 401", () => {
-  it("claims neither cause as fact, and says what to do", () => {
+  it("blames the sign-in, not the role, and says what to do", () => {
     expect(MEMBER_SEARCH_UNAUTHORISED_REASON).toBe(
-      "The member search was refused. Either your sign-in has expired or your admin role does not have Membership view access. Refresh the page, and sign in again if you are asked to.",
+      "Your sign-in has expired, so members could not be searched. Sign in again, then try the search again.",
     );
   });
 });

@@ -312,10 +312,13 @@ describe("requireAdmin during a preview", () => {
     setRequest("/api/admin/members", "GET");
     const result = await requireAdmin({
       permission: { area: "membership", level: "view" },
-      forbiddenResponse: () => Response.json({ error: "Unauthorised" }, { status: 401 }) as never,
+      forbiddenResponse: () => Response.json({ error: "Ask a full admin for access." }, { status: 403 }) as never,
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.response.status).toBe(401);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({ error: "Ask a full admin for access." });
+    }
   });
 
   it("narrows a safe read to the previewed role", async () => {

@@ -5,10 +5,6 @@ import { requireAdmin } from "@/lib/session-guards";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { FAMILY_GROUP_MEMBER_SEARCH_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-family-groups";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
 /**
  * GET /api/admin/family-groups/member-search
  *
@@ -19,14 +15,13 @@ function unauthorizedResponse() {
  *
  * The membership-view permission is re-checked here on every request, server
  * side, against the roles read from the database — an administrator whose role
- * covers an unrelated area gets a 401 and no identity information at all.
+ * covers an unrelated area gets a 403 and no identity information at all.
  *
  * An AI app connection is sent no age and no sign-in field, and each parent
  * link as an id, a name and the link type only (ALP-720).
  */
 export async function GET(req: NextRequest) {
   const guard = await requireAdmin({
-    forbiddenResponse: unauthorizedResponse,
     permission: { area: "membership", level: "view" },
   });
   if (!guard.ok) return guard.response;
