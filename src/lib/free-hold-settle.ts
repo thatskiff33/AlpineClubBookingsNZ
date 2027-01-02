@@ -25,6 +25,7 @@ import { cancelDependentBookings } from "@/lib/booking-cancel";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { drainSupersededPrimaryIntents } from "@/lib/booking-modification-settlement";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
+import { bookingOwner } from "@/lib/booking-owner";
 import { isHoldPaidNow } from "@/lib/booking-payment-flow";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
@@ -211,8 +212,9 @@ export async function settleFreeHoldAfterEdit(
 async function finishCancelled(bookingId: string, owed: OwedNoticeMarker[], actorMemberId: string | null, format: ClubFormat): Promise<void> {
   try {
     const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: BUMP_NOTICE_BOOKING_SELECT });
-    if (booking) await deliverFreeHoldFullNotices(booking, owed);
-    const actor = actorMemberId ?? booking?.memberId;
+    if (!booking) return;
+    await deliverFreeHoldFullNotices(booking, owed);
+    const actor = actorMemberId ?? bookingOwner(booking).memberId;
     if (actor) await cancelDependentBookings(bookingId, actor, { ipAddress: "", format, notifyMember: true });
   } catch (err) {
     logger.error({ err, bookingId }, "Failed to finish cancelling a booking with nothing to pay in a full lodge; its emails stay owed");

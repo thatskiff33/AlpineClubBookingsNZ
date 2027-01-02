@@ -10,7 +10,7 @@ reason: a cancelled booking gets no "booking modified" email; the choice sits wi
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
 lines: 453
-reason: the same choice.
+reason: the same choice of email, made where the handler makes the other two.
 
 file: src/lib/booking-date-modification-service.ts
 lines: 2100
@@ -28,7 +28,7 @@ reason: a booking an officer let in over capacity is counted again before the re
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
 lines: 818
-reason: the same.
+reason: the same bed count, inside the one transaction whose write it decides.
 
 function: src/lib/booking-guest-acceptance-reprice.ts#repriceBookingAfterGuestAcceptance
 lines: 364
