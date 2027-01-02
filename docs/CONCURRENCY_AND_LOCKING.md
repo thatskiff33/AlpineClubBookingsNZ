@@ -6336,7 +6336,19 @@ ledger line, settles the payment's "none needed" credit note answers
 ([#6010](#an-officers-answer-about-a-voided-card-refund-note-6010)) and moves the
 debt, so the webhook and the cron racing on one
 failure take it back out once (proven by
-`organiser-child-refund.realdb.test.ts`). The debt moves by a status-guarded
+`organiser-child-refund.realdb.test.ts`).
+
+Under `lock(1)` then the joiner's `Payment` row, recording a card refund,
+taking it back out and closing it by bank all call `settleGroupCardPaymentStatus`
+(`INV-PAY-195`). It counts both channels under those locks and updates only the
+same settlement on the same intent from SUCCEEDED or PARTIALLY_REFUNDED. Only
+failure may also move REFUNDED. Losing that update leaves the replacement alone;
+the earlier payment's own cash record stands. A per-joiner bank close re-reads
+the settlement under the locks and refuses a changed id or intent, but takes
+SUCCEEDED, PARTIALLY_REFUNDED and REFUNDED as one state, so two joiners' closes
+at once both commit (`INV-PAY-153`).
+
+The debt moves by a status-guarded
 write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its
 allocation already carries the reopen's marker, marked dead in the same
 transaction through `markPaymentRecoveryOperationFailed` (`INV-PAY-056`, its
@@ -10510,7 +10522,10 @@ rows under the same Payment row, sees that this debt used that refund. #4851: `c
 and `tryOrganiserChildCardRefundAgain` take this same helper and this same
 claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
-as `lockDeadCardRefundRow#1`.
+as `lockDeadCardRefundRow#1`. #5631: an old whole-group bank close first takes
+every joiner's Payment row in booking-id order, then decides the split from what
+it re-reads there (`planLegacyGroupRefundSplit`), and stores a divided one in
+the settlement's own status-guarded flip.
 
 #5268 (`INV-PAY-169`): the developer repair `repairDeadCardRefund`
 (`src/lib/card-refund-dead-row-repair.ts`, run by
