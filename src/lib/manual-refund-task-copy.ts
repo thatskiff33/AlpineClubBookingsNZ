@@ -314,10 +314,11 @@ export function editRefundHandBackReason({ bookingId, editLabel, payee }: { book
     : `Booking ${bookingId} lowered by a ${editLabel}; paid by internet banking or by hand, or by a card payment with no Stripe record, so the club refunds the difference by bank transfer (#3827).`;
 }
 
-export function refundRequestHandBackReason({ bookingId, payee }: { bookingId: string; payee: BankTransferRefundPayee }): string {
+export function refundRequestHandBackReason({ bookingId, payee, held = false }: { bookingId: string; payee: BankTransferRefundPayee; /** ALP-1230: a refund the app held, which nobody appealed. */ held?: boolean }): string {
+  const approved = held ? "Refund on hold approved" : "Refund appeal approved";
   return payee === "organiser"
-    ? `Refund appeal approved on booking ${bookingId}; the group organiser paid for it by internet banking, so the club refunds this to the group organiser by bank transfer.`
-    : `Refund appeal approved on booking ${bookingId}; not paid by card, so the club refunds this by bank transfer (#3827).`;
+    ? `${approved} on booking ${bookingId}; the group organiser paid for it by internet banking, so the club refunds this to the group organiser by bank transfer.`
+    : `${approved} on booking ${bookingId}; not paid by card, so the club refunds this by bank transfer (#3827).`;
 }
 
 /**

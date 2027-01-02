@@ -1034,7 +1034,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoice-mark` | An officer's mark (non-replayable, or resolved) on a failed extra invoice, written under the keys a Retry claims its row under and rolled back where one started beside it, or ran since the route read the row (ALP-1179). |
 | `xero-supplementary-invoice-officer-marks` | What an officer's mark leaves the app free to bill on a change: the marked attempt, and what was marked and billed together where that is certain. The enqueue asks it, and an officer's Retry of a change's own invoice, as it is planned and just before it sends (ALP-1258). Also the keys a mark or a Retry takes, a share's own change included (ALP-1225, `INV-PAY-183`). |
 | `xero-supplementary-invoice-restate` | Raising a queued extra invoice in place to a change's larger settled total, never beside a mark. Moved out of the enqueue, which holds the key (ALP-1225). |
-| `xero-resolve-mark` | The resolve route's mark on any row that asks for no credit note number: an extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
+| `xero-resolve-mark` | The resolve route's mark on any row that asks for no number, and a booking's that needs no invoice: a part-finished extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
 | `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125), and does no officer's mark stand on it (ALP-1179) or, for a Retry, on another amount for the same change (ALP-1258). It also puts every try of the call through two checks: Xero still remembers the key (ALP-1154), and the run still owns its row (ALP-1179). It includes the organiser-extra waiver check (#4299). |
 | `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`, and so does one whose connection dropped or that Xero answered with a 5xx on any try: the error is marked here, or carried across tries by `withXeroRetry` (ALP-1270). A refusal, a connection that never opened (refused, timed out as it opened, or its name not found) and a read are not marked. A write left so with no status starts the same two-minute pause as a 5xx, so one run holds one document, not the whole queue. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
 | `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count (either of `ENDED_WITHOUT_AN_ANSWER_CODES`, so a dead worker's too, ALP-1270), which send of a document is the last, so the only one an officer may retry (`otherSendRetryRefusal`: a credit note's Retry has a row of its own), when one send of a note settles another (`readNoteSettlement`, the one rule, which the failed-operation overview asks too), whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
@@ -1048,8 +1048,8 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-unrecorded-allocation` | The one look for an allocation Xero holds that the app never recorded, before it is sent again: a credit note's (ALP-1198) and cash credit's (#5204). |
 | `xero-remainder-note` | The credit note an applied-credit allocation makes for credit no Xero note backs: its key, its rows, and the wait while Xero may already hold it (ALP-1198). |
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
-| `xero-resolve-invoice` | "Resolve by hand" on an invoice Xero never answered for (ALP-1198, `INV-INT-058`): which rows ask for a number and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
-| `xero-resolve-booking-invoice` | A booking's own invoice: the number is checked in Xero, named on the unanswered row under `lock(1)` and the Payment row, and that row's own Retry queued. |
+| `xero-resolve-invoice` | "Resolve by hand" on a failed booking or extra invoice, whether or not Xero answered (ALP-1198, ALP-1295, `INV-INT-058`): which rows ask for a number, which may say instead that none is needed, and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
+| `xero-resolve-booking-invoice` | Checks the number in Xero, then under `lock(1)` and the Payment row refuses a number if another row names an invoice. Otherwise it records the number and queues Retry. An unanswered send needs the amount sent. After a failed Retry that remembers it, the amount of any other unanswered send and the booking's current worth are also accepted. A refusal alone needs the current worth. That check counts the recorded fee as billed. "None is needed" uses `xero-resolve-mark`. |
 | `xero-named-invoice` | What the booking invoice worker does with an invoice its operation names, by an officer (ALP-1198) or by the app itself (ALP-1294): reads it instead of creating another, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`, `INV-PAY-194`), and one where a named invoice already held money that is not the booking's card payment. |
 | `xero-booking-invoice-mark` | An operation row that names its booking invoice before the booking is linked to it: the officer's mark, the app's own, written as soon as Xero answers (ALP-1294), and its clearing at the link. |
 | `xero-booking-invoice-fences` | The bookings a create raises no invoice for, asked before Xero is asked for anything: settled another way, on the organiser's combined invoice, or cancelled owing nothing. |
@@ -2281,6 +2281,34 @@ Otherwise the alert is a real shortfall in Xero: usually a refund whose note
 was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
+**A refund only its note records, beside one on the rows (ALP-1230,
+`INV-PAY-196`).** Every writer of a bank transfer's refunded total adds the two
+(`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
+and an edit's $40 paid back are $400, whether or not the edit's own note is in
+Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
+recorded after a refund on the rows, or one still on the refund list, may be that refund's paperwork, so its cents
+come off what the links count until an officer answers the held refund request.
+A card refund Stripe failed later leaves its note in Xero, and one that names no
+refund reads as a bank refund. It is matched to a note the app raised for exactly
+its cents since it was made, and that note is neither counted nor asked about
+(`readFailedCardRefundNotes`). A note typed into Xero never matches: it may be the
+same cents sent by bank instead. Where more notes of those cents stand, each
+failure still takes one, and every other it could have had is held, whenever it was
+recorded, because nothing says what it is. Where no note matches, or a voided one
+may have been its own, that much of a later note is held like any other doubt. The
+total is counted again once the failure itself is on record, or a cancel straight
+after would still take the refund's own note for money that went back.
+The officer answering a held refund compares the bank and the cash records with every
+refund the app has on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
+not at the bank, and a note may be the paperwork for either of two that are. The
+note asked about is in the list in no form, even once another question's answer
+has counted it as a second refund.
+The payment's own live refund note now opens the recount and the audit
+(`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
+while a held refund waits, while an edit's own note can still be raised
+(`editNoteMayStillBeRaised`), or where the note left out is itself that refund's
+paperwork.
+
 **A refund request's own note, voided (#4195).** The same void rule holds for
 a refund request's own note (`REFUND_REQUEST_CREDIT_NOTE`, `INV-PAY-118`). The
 inbound sync writes its voided mirror inactive; it never names the pointer, so
@@ -3201,11 +3229,10 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 - **A paid partly with credit, its card lost, and cancelled at less than 100%.** A
   paid $300 by card and $100 credit, a second $50 cut was paid by hand, all $300 is
   lost, and A is cancelled at 50%. The $25 of credit that cancellation keeps covers
-  $25 of the loss, so B may give back $375. But A's cancellation recounts nothing,
-  so B gives back $350 until A's refund by hand is closed, or if B went first: $725
-  out of $750, $25 short for B's member. Cancelled before the loss is recorded, or
-  closed first, B gives back the $375. It never pays out more than came in.
-  Before cancelling B, close A's refund by hand.
+  $25 of the loss, so B gives back $375 once A is cancelled, as B's own
+  cancellation recounts first (ALP-1230). If B went first it gives back $350: $725
+  out of $750, $25 short for B's member. It never pays out more than came in.
+  Cancel A before B.
 - **Part of a card dispute lost, and A never cancelled.** $20 lost leaves B its
   full $400. A's member has had the $20 from the bank and still has the booking,
   so the $20 is between the club and A's member. The app does not ask for it.

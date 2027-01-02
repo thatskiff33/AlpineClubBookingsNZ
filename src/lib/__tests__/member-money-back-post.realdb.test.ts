@@ -26,6 +26,7 @@ import { tableContentHashes } from "@/lib/__tests__/support/table-content-hashes
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import type { CardRefundObligationRef } from "@/lib/member-money/doors";
+import { isGroupOutcome } from "@/lib/member-money-back-post-group-report";
 import type { TrialOutcome } from "@/lib/member-money-back-post-report";
 import { REFUND_UNCOLLECT_KEY_PREFIX } from "@/lib/member-money/internal/keys";
 import { formatCents } from "@/lib/utils";
@@ -37,6 +38,7 @@ const NAMES = historyNames(PREFIX);
 
 let prisma: PrismaClient;
 let trial: typeof import("@/lib/member-money-back-post");
+let steps: typeof import("@/lib/member-money-back-post-booking");
 
 const named = (name: string) => `${PREFIX}${name}`;
 type Client = Parameters<typeof import("@/lib/member-money-back-post").runMemberMoneyTrial>[0]["client"];
@@ -64,7 +66,7 @@ async function look(bookingId: string) {
   const context = { journal: await resolveBookingMoneyPostingContext(), currency: "NZD", acknowledgements: [], wholeHistory: true as const, money: (cents: number) => formatCents(cents, CLUB_FORMAT_TEST) };
   const seen: { outcome?: TrialOutcome; journal?: Awaited<ReturnType<typeof projection>> } = {};
   await prisma.$transaction(async (tx) => {
-    seen.outcome = await trial.postBookingHistory(tx, bookingId, context);
+    seen.outcome = await steps.postBookingHistory(tx, bookingId, context);
     seen.journal = await projection(tx, bookingId);
     throw new Error("rolled back by the test");
   }, { timeout: 30_000 }).catch((error: Error) => { if (error.message !== "rolled back by the test") throw error; });
@@ -157,6 +159,7 @@ async function makeQueuedRefund(id: string): Promise<void> {
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
     trial = await import("@/lib/member-money-back-post");
+    steps = await import("@/lib/member-money-back-post-booking");
     await cleanHistories(prisma, PREFIX);
     await seedHistoryFixtures(prisma, PREFIX);
     built = await buildBookingLedgerHistories(prisma, PREFIX, { keepLines: true });
@@ -593,9 +596,9 @@ async function makeQueuedRefund(id: string): Promise<void> {
     expect(await runOne(id, breaking("run"))).toMatchObject({ kind: "LEFT_OUT", reason: "JOURNAL_REFUSED", figures: { priceCents: 20_000 } });
   }, 60_000);
 
-  it("two runs over every booking give one report, list a paid group once without its places, and leave every table as it was", async () => {
+  it("two runs over every booking give one report, try a paid group once and whole, and leave every table as it was", async () => {
     for (const id of Object.values(built)) await stripAllLines(prisma, id);
-    const group = groupHistory(PREFIX, "waits", "STRIPE", 2);
+    const group = groupHistory(PREFIX, "paid", "STRIPE", 2);
     await createGroupHistory(prisma, NAMES, group);
     await settleGroupHistory(group);
     const sequences = () => prisma.$queryRaw<Array<{ name: string; at: bigint | null }>>`SELECT sequencename AS name, last_value AS at FROM pg_sequences ORDER BY 1`;
@@ -603,14 +606,14 @@ async function makeQueuedRefund(id: string): Promise<void> {
     const whole = () => trial.runMemberMoneyTrial({ client: prisma, pauseMs: 0 });
     const [first, second] = [await whole(), await whole()];
     expect({ ...second, locks: [] }).toEqual({ ...first, locks: [] });
-    expect(first.outcomes.filter((outcome) => outcome.kind === "GROUP_WAITS")).toEqual([{ kind: "GROUP_WAITS", settlementId: group.settlement, organiserBookingId: group.organiser, paidCents: 9_000, places: 2 }]);
+    expect(first.outcomes.filter(isGroupOutcome)).toMatchObject([{ kind: "GROUP_ALREADY_POSTED", settlementId: group.settlement, organiserBookingId: group.organiser, payments: [{ cents: 9_000, by: "card", which: "current" }], joiners: group.children.map((bookingId) => ({ bookingId })) }]);
     expect(first.outcomes.some((outcome) => "bookingId" in outcome && group.children.includes(outcome.bookingId))).toBe(false);
     expect(first.outcomes.filter((outcome) => outcome.kind === "READY").length).toBeGreaterThanOrEqual(HISTORIES.length);
     expect(await tableContentHashes(prisma)).toEqual(before);
     const moved = (await sequences()).filter(({ name, at }) => sequencesBefore.find((sequence) => sequence.name === name)?.at !== at).map(({ name }) => name);
     expect(moved.filter((name) => name !== "PaymentTransaction_insertionSeq_seq")).toEqual([]);
     const limited = await trial.runMemberMoneyTrial({ client: prisma, limit: 2, pauseMs: 0 });
-    expect(limited.outcomes.filter((outcome) => outcome.kind !== "GROUP_WAITS")).toEqual(first.outcomes.filter((outcome) => outcome.kind !== "GROUP_WAITS").slice(0, 2));
+    expect(limited.outcomes).toEqual(first.outcomes.slice(0, 2));
   }, 180_000);
 
   describe("beside a live writer on the same booking", () => {

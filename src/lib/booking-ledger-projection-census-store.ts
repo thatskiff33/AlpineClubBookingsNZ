@@ -28,8 +28,10 @@ import { isGroupSettlementOffLedger } from "@/lib/booking-ledger-projection-cens
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import type { CancellationEventSnapshot } from "@/lib/booking-events";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
+import { HELD_REFUND_REQUEST_ID_PREFIX, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { INTERNET_BANKING_SETTLEMENT_EVIDENCE_SELECT } from "@/lib/internet-banking-settlement-evidence";
 import { bookingIdOfCreditRow, bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
+import { GROUP_CHILD_SIBLING_SELECT, JOINER_REFUND_DEBT_SELECT } from "@/lib/group-joiner-payment";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { readBookingHandBackJournal, readBookingJournalCharges, readUnbalancedRefundFindings, type BookingHandBackJournal, type BookingJournalCharges, type UnbalancedRefundFinding } from "@/lib/member-money";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -107,7 +109,7 @@ const CENSUS_SELECT = {
   },
   paymentRecoveryOperations: {
     orderBy: ASC,
-    select: { type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, idempotencyKey: true, paymentId: true, paymentIntentId: true },
+    select: { ...JOINER_REFUND_DEBT_SELECT, type: true, status: true, attempts: true, nextRetryAt: true, amountCents: true, allocationPlan: true, paymentId: true },
   },
   // #3854: a group child's settlement, through its organiser's booking.
   parentBooking: {
@@ -117,11 +119,11 @@ const CENSUS_SELECT = {
       },
     },
   },
-  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains.
+  // #4120: its approved refund appeals, whose refunds `REFUND_APPEAL_PAID` explains; ALP-1230: a refund still on hold.
   refundRequests: {
-    where: { status: "APPROVED" },
+    where: { OR: [{ status: "APPROVED" }, { status: "PENDING", id: { startsWith: HELD_REFUND_REQUEST_ID_PREFIX } }] },
     orderBy: ASC,
-    select: { id: true, status: true, approvedAmountCents: true },
+    select: { id: true, status: true, approvedAmountCents: true, requestedAmountCents: true },
   },
   // #5289 review: the cancellation itself, never a settlement marker written after it.
   events: {
@@ -265,6 +267,7 @@ export function toCensusRow(
     recoveryOperations: booking.paymentRecoveryOperations,
     cancellation: cancellationOf(booking),
     appeals: appeals.get(booking.id) ?? [],
+    heldRefundCents: booking.refundRequests.reduce((sum, request) => (request.status === "PENDING" && isHeldRefundRequestId(request.id) ? sum + (request.requestedAmountCents ?? 0) : sum), 0),
     groupSettlement: settlement
       ? {
           ...settlement,
@@ -349,7 +352,7 @@ async function approvedAppeals(
   page: readonly StoredCensusBooking[],
 ): Promise<Map<string, BookingLedgerCensusRow["appeals"]>> {
   const requests = page.flatMap((booking) =>
-    booking.refundRequests.map((request) => ({
+    booking.refundRequests.filter((request) => !isHeldRefundRequestId(request.id)).map((request) => ({
       ...request,
       bookingId: booking.id,
       booking: { payment: booking.payment ? { id: booking.payment.id } : null },
@@ -461,7 +464,7 @@ async function groupChildEvidence(
   const siblings = await tx.booking.findMany({
     where: { parentBookingId: { in: organiserIds }, organiserSettled: true },
     orderBy: ASC,
-    select: { id: true, lodgeId: true, parentBookingId: true, payment: { select: { amountCents: true, status: true, source: true } } },
+    select: { ...GROUP_CHILD_SIBLING_SELECT, parentBookingId: true },
   });
   const pricingById = new Map(pricing.map((booking) => [booking.id, booking]));
   const evidence = new Map<string, NonNullable<BookingLedgerCensusRow["groupChild"]>>();
@@ -474,7 +477,7 @@ async function groupChildEvidence(
       pricing: prices,
       siblings: siblings
         .filter((sibling) => sibling.parentBookingId === booking.parentBookingId)
-        .map(({ id, lodgeId, payment }) => ({ id, lodgeId, payment })),
+        .map(({ id, lodgeId, payment, paymentRecoveryOperations }) => ({ id, lodgeId, payment, paymentRecoveryOperations })),
       cancelledWithoutSnapshot: booking.status === "CANCELLED" && raw === null,
       // `cancellationKeptCents` of the retained figure with no credit applied or restored.
       snapshotKept: kept === null ? null : "retainedAmountCents" in kept ? { keptCents: kept.retainedAmountCents } : kept,

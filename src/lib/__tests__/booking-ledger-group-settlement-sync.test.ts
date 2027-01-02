@@ -24,7 +24,7 @@ vi.mock("@/lib/member-money/doors", () => ({
   postUnjournaledBookingCreditApplications: mocks.postUnjournaledBookingCreditApplications,
   lockUnjournaledCreditApplicationMembers: mocks.lockUnjournaledCreditApplicationMembers,
 }));
-vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.openNonCancellationHandBackCents }));
+vi.mock("@/lib/open-non-cancellation-hand-backs", () => ({ openNonCancellationHandBackCents: mocks.openNonCancellationHandBackCents }));
 vi.mock("@/lib/booking-ledger-cancellation-sync", () => ({ postCancellationLedgerLines: mocks.postCancellationLedgerLines }));
 vi.mock("@/lib/organiser-child-refund", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/organiser-child-refund")),

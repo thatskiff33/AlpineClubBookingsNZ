@@ -3035,8 +3035,8 @@ _Legacy: settles tasks raised before #4317._
   task** (#3827; owner decision D-3813-6, #3492). When a batch modify, date
   change, guest removal or acceptance re-price lowers a booking paid outside
   Stripe (internet banking, cash, `INV-PAY-160`'s card) and the reduction goes
-  back as money, the edit raises a `ManualRefundTask` in its transaction,
-  under its locks, no provider call. `raiseEditRefundHandBackIfOwed` is the
+  back as money, the edit raises a `ManualRefundTask` under its locks,
+  no provider call. `raiseEditRefundHandBackIfOwed` is the
   one writer and
   `editRefundGoesBackByHand` the one test. A guest add raises none.
   - **One task per edit**: occurrence key
@@ -3048,13 +3048,13 @@ _Legacy: settles tasks raised before #4317._
     `isEditRefundHandBackTask` and `NOT_NON_CANCELLATION_HAND_BACK_WHERE`
     (`manual-refund-task-settlement-rules.ts`) are the one spelling; kind-based
     cancellation hand-back readers spread the exclusion (`edit-refund-hand-back-readers-census.test.ts`).
-  - **The amount is the edit's refund, fixed at raise.** Completing it writes
+  - **The amount is the edit's refund, fixed at raise.** Completing writes
     the refund allocation, bank-refund ledger line and `REFUNDED` event
     marked `edit_refund_hand_back_completed`, never read as a cancellation's.
     It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
-    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`); edits
+    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-196`'s hold; edits
     (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
@@ -3075,7 +3075,7 @@ _Legacy: settles tasks raised before #4317._
   in one `lock(1)` transaction; on internet banking, its shortfall
   raises a `ManualRefundTask`
   (`raiseRefundRequestHandBack`), netted under that lock. A short card plan
-  is logged drift, never a task. An unraisable task refuses approval.
+  is logged drift, never a task. Unraisable tasks refuse approval.
   - Unique `refund-request-hand-back:<RefundRequest id>`, `ON CONFLICT DO NOTHING`.
   - As for edits: `isNonCancellationHandBackTask`, `NOT_NON_CANCELLATION_HAND_BACK_WHERE`.
     Completion records the refund (`INV-ADDPAY-021`), bank-refund ledger line
@@ -3096,14 +3096,14 @@ _Legacy: settles tasks raised before #4317._
     (ALP-1004; edit sizing nets the hold-back, `INV-PAY-150`). Edits and
     cancels exclude the cancellation's task, whose reopen, and a cancelled
     edit's (ALP-1062), it caps (less `#4872`'s hold-back).
-  - **Dismissal asks why** (`INV-PAY-175`); declining withdraws the
+  - **Dismissal asks why** (`INV-PAY-175`); declining withdraws its
     concession (#5740).
   - **Refunded** (`readApprovedAppealOutcomes`): members, too
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
     Follow failures and carries. Exclude parts no record shows refunded,
     closed rows' too (limits: `backingOfCardRefundRows`).
-  - **A cash-settled payment is refused**: a dismissed cancellation
-    hand-back reads refundable, so an appeal could re-promise it.
+  - **A cash-settled payment is refused** (not `INV-PAY-196`'s): a dismissed
+    hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
   - **The member is told the club WILL refund by bank transfer**
@@ -4363,7 +4363,7 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-126
 
-**Related: `INV-PAY-116`**, **`INV-PAY-125`**.
+**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-196`**.
 
 - **An invoice correction is not a refund** (#3979, owner decision 13 Oct
   2026). A modification note worded *Invoice correction* ([INV-PAY-116]) moved
@@ -5222,7 +5222,7 @@ edit's by-hand refund).
 
 **Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
-call in a transaction).
+call in a transaction), **`INV-PAY-196`**.
 
 - **Only an operator retires a refund-note link whose note Xero cannot find**
   (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
@@ -5663,10 +5663,10 @@ Officers are told of automatic answers, can undo them (#5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-196`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
-  2026, option C), without a second officer: Finance edit, fresh sign-in, a
+  2026), without a second officer: Finance edit, fresh sign-in, a
   reason, the organisation confirmed.
 - **Read Xero first, outside transactions**, pinned to that organisation: a
   live AUTHORISED or PAID sales credit note matching the recorded contact,
@@ -5742,7 +5742,7 @@ Officers are told of automatic answers, can undo them (#5535).
 
 ## INV-PAY-192
 
-**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**.
+**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-196`**.
 
 - **Count refunds recorded only by Xero notes once** when sizing late transfers
   on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
@@ -5844,8 +5844,7 @@ A booking cancelled before invoicing (ALP-1294):
 
 ## INV-PAY-195
 
-**Related: `INV-PAY-114`** (the refund), **`INV-PAY-153`** (its bank close) and
-**`INV-MONEY-058`** (the journal's receipts).
+**Related: `INV-PAY-114`**, **`INV-PAY-153`**, **`INV-MONEY-058`**.
 
 - **A joiner's refund uses the payment its debt names**, even if Stripe fails
   it after another payment replaces that one (ALP-1424).
@@ -5867,8 +5866,49 @@ A booking cancelled before invoicing (ALP-1294):
   Count card refunds plus each joiner's bank closes up to their share still
   held after card refunds, never below zero. Only a full return lets the
   organiser pay again. A late double return stays recorded (ALP-1454).
+- **One rule for which payment paid for a joiner** (`paidByEarlierGroupPayment`,
+  #4521): an earlier one if their oldest refund debt names a card payment the
+  settlement has left. Extras paid later are no part of their share.
 - **An earlier joiner's appeal, cancel and edit refunds come out of it too**
-  (`findEarlierCardPaymentOfChild`): their oldest refund debt names it. Unproven
-  by 1 or 2, nothing is refunded; Stripe is not asked.
+  (`findEarlierCardPaymentOfChild`). Unproven by 1 or 2, nothing is refunded;
+  Stripe is not asked.
 - Proven by `organiser-child-refund-source.test.ts`, `organiser-card-appeal-ceiling.test.ts`,
   `card-refund-group-settle.test.ts`, `member-money-group-refunds.realdb.test.ts`.
+
+## INV-PAY-196
+
+**Related: `INV-PAY-117`**, **`INV-PAY-118`**, **`INV-PAY-126`**, **`INV-PAY-172`**, **`INV-PAY-189`**, **`INV-PAY-192`**.
+
+- **A live bank transfer's refunded total adds the refunds only its notes
+  record to those on its rows** (ALP-1230), never the larger
+  (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`).
+- **Proved:** a live note naming no hand-back, recorded before any refund on
+  the rows or still on the refund list was raised, or its cents above those.
+- **Unclear:** one recorded since, up to those refunds; every note, where rows
+  are unexplained or [INV-PAY-192] doubts all. Added only once answered second.
+- **A failed card refund's note** is neither if app-raised; any other of its
+  cents is held.
+- **Held, not paid**
+  ([owner, 31 Dec 2026](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8243774427)):
+  a cancel or edit files one PENDING `RefundRequest` for exactly what the policy
+  would have paid; later ones add. Owed: no fee, no goodwill.
+- **Answered per note**, for the amount shown or 409. Approve: the same refund,
+  paid as `INV-PAY-118`, by bank. Decline: a second refund, counted once
+  (`countSecondRefund`).
+- **An officer's own task** (organisation, organiser; a cash-settled or disputed
+  cancel) carries the check. Paid is the same refund; only "Raised in error" says
+  a second, any rest a new task; reopening uncounts notes.
+- **Every other refund leaves alone** unanswered notes and uncounted cents
+  (`readUncountedNoteRefundCents`).
+- **Officers get one unmuteable email**; **members hear it is on hold**
+  (`heldRefundSentence`), never kept or an appeal.
+- The cancel and its preview recount first, up or down, where a live note counts
+  (`countNotesBeforeCancel`).
+- Approve what's left, even $0 (`heldRefundPayableCents`).
+- `lock(1)`, booking, Payment (`INV-LOCK-001` to `INV-LOCK-003`).
+- **Limits.** No answer is undone; old cancellations are not re-sized. A
+  cancel holding nothing, and a group cancel, ask nothing. A note set aside,
+  or hand-resolved unlinked, counts nowhere.
+- Pinned by `bank-refund-beside-its-note.realdb.test.ts`,
+  `note-only-beside-rows.test.ts`, `unproved-note-refund.test.ts`,
+  `refunded-total-beside-its-note.test.ts`, `held-refund-money.test.ts`.

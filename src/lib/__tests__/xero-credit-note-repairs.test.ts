@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
+import { CreditNote } from "xero-node";
 
 // -----------------------------------------------------------------------------
 // F5 (#1353): repairRefundedPaymentBusinessState must treat the local ledger as
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: mocks.transaction,
@@ -415,6 +417,55 @@ describe("#4215: a refund request's paid-back cash survives a canonical-note rec
     // Before #4215 this wrote 10000: the request's cash dropped out.
     expect(mocks.paymentUpdate).not.toHaveBeenCalled();
     expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0 });
+  });
+
+  it("#5711: retrying B alone keeps its hand-back but not the note already counted on A", async () => {
+    const direct = payment({ source: PaymentSource.INTERNET_BANKING });
+    const recipient = payment({ id: "pay-2", bookingId: "booking-2", source: PaymentSource.INTERNET_BANKING });
+    mocks.paymentFindMany.mockResolvedValueOnce([direct, recipient]).mockResolvedValueOnce([recipient]);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
+    mocks.manualRefundTaskFindMany.mockResolvedValue([
+      { paymentId: recipient.id, amountCents: 1000, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "refund-request-hand-back:rr_2" },
+    ]);
+    mocks.paymentUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: CreditNote.StatusEnum.AUTHORISED, total: 50 },
+      directPaymentIds: [direct.id],
+      modificationRefundAmountsByPaymentId: new Map([[recipient.id, 5000]]),
+    });
+
+    expect(result).toEqual({ matchedPayments: 2, updatedPayments: 2 });
+    expect(mocks.paymentUpdateMany.mock.calls.map(([{ where, data }]) => [where.id, data.refundedAmountCents])).toEqual([
+      [direct.id, 5000], [recipient.id, 1000], [recipient.id, 1000],
+    ]);
+  });
+
+  it("MUTATION (#5711, direct payment's row read on a retry): a note switched off on A still counts by its allocation on B", async () => {
+    const direct = payment({ source: PaymentSource.INTERNET_BANKING });
+    const recipient = payment({ id: "pay-2", bookingId: "booking-2", source: PaymentSource.INTERNET_BANKING });
+    mocks.paymentFindMany.mockResolvedValueOnce([direct, recipient]).mockResolvedValueOnce([recipient]);
+    // A's own refund row for the note is off, so A counts $0.00. Left unread on B's retry, the live reading would count on A instead.
+    mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { xeroObjectId?: string; role?: string; localId?: { in: string[] } } }) =>
+      where.xeroObjectId === "cn-current" && where.role === "REFUND_CREDIT_NOTE" && where.localId?.in.includes(direct.id)
+        ? [{ localId: direct.id, xeroObjectId: "cn-current", active: false, metadata: { status: "AUTHORISED", total: 50 } }]
+        : []);
+    const stillAsRead = vi.fn(async () => ({ id: direct.id }));
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({ ...paymentRowTx, xeroObjectLink: prisma.xeroObjectLink, payment: { ...paymentRowTx.payment, findFirst: stillAsRead } }));
+    mocks.paymentUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: CreditNote.StatusEnum.AUTHORISED, total: 50 },
+      directPaymentIds: [direct.id],
+      modificationRefundAmountsByPaymentId: new Map([[recipient.id, 5000]]),
+    });
+
+    expect(result).toEqual({ matchedPayments: 2, updatedPayments: 1 });
+    // A is decided once and left at $0.00; B's lost claim and its retry both write the note's $50.00.
+    expect(stillAsRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({ id: direct.id, refundedAmountCents: 0 }) }));
+    expect(mocks.paymentUpdateMany.mock.calls.map(([{ where, data }]) => [where.id, data.refundedAmountCents])).toEqual([[recipient.id, 5000], [recipient.id, 5000]]);
   });
 
   it("reads the completed refund-request hand-backs of the repaired payments, and no other task", async () => {

@@ -1,12 +1,14 @@
 import type { Booking, BookingGuest } from "@prisma/client";
+import { getAgeTierSettingsStrict } from "@/lib/age-tier";
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
-import { losesAgreementAtAnotherLodge, needsFreshAgreement } from "@/lib/member-guest-consent-replace";
-import { peekSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
+import { losesAgreementAtAnotherLodge, needsFreshAgreement, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import { peekSubscriptionLockoutMode, peekSubscriptionLockoutModeStrict } from "@/lib/member-subscription-eligibility";
 import { prisma } from "@/lib/prisma";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
+import { waitlistPaidUpAdultReason, type WaitlistRefusedRule } from "@/lib/waitlist-refusal-wording";
 import { waitlistRuleReads, waitlistStayRefusal } from "@/lib/waitlist-stay-refusal";
 
 export type WaitlistOfferBlockEntry = Pick<
@@ -26,24 +28,57 @@ export type WaitlistOfferBlock = {
   otherLodgeOpen: boolean;
 };
 
-const REASONS = {
-  MINIMUM_STAY: "this stay is shorter than the lodge’s minimum stay.",
-  PAID_UP_ADULT: "this booking needs a paid-up adult member staying with the party.",
-} as const;
-/** The accept asks an invited member again for another lodge (`INV-GUEST-021`). */
-const NOT_YET_AGREED = "An invited member does not count until they agree to stay at this lodge.";
+/** One open lodge the offer pass would skip for a waiting entry, and the rule's own facts. */
+export interface WaitlistBlockedLodge {
+  lodgeId: string;
+  lodgeName: string;
+  rule: WaitlistRefusedRule;
+  /** The nights left. The minimum stay may have been judged on the nights asked for (`INV-CAP-044`). */
+  checkIn: Date;
+  checkOut: Date;
+}
 
 /**
- * The waiting entries the offer pass would skip today at an open lodge they
- * named, by the pass's own rule (`waitlistStayRefusal`, `INV-CAP-046`). An entry
- * with nothing in its way has no row. Display only: it takes no lock, writes
- * nothing and sends nothing, and it says nothing about beds, rates or access.
+ * Whether a party could be offered any lodge but its own, whatever that lodge's
+ * rules say. The pass records no refusal where it could not (`INV-CAP-047`).
  */
+export function canMoveToAnotherLodge(
+  entry: Parameters<typeof canOfferAtAnotherLodge>[0],
+  guests: Parameters<typeof losesAgreementAtAnotherLodge>[0],
+  policy: MemberGuestReplacementPolicy,
+): boolean {
+  return canOfferAtAnotherLodge(entry) && !losesAgreementAtAnotherLodge(guests, policy);
+}
+
+/** As the screens show it: one sentence for each blocked lodge. */
 export async function waitlistOfferBlocked(
   entries: readonly WaitlistOfferBlockEntry[],
   today: Date,
 ): Promise<Map<string, WaitlistOfferBlock>> {
-  const blocks = new Map<string, WaitlistOfferBlock>();
+  const blocks = await waitlistBlockedLodges(entries, today);
+  return new Map([...blocks].map(([id, { lodges, otherLodgeOpen }]) => [id, {
+    reasons: lodges.map(({ lodgeName, rule }) =>
+      `${lodgeName}: ${rule.code === "MINIMUM_STAY" ? "this stay is shorter than the lodge’s minimum stay." : waitlistPaidUpAdultReason(rule)}`),
+    otherLodgeOpen,
+  }]));
+}
+
+/**
+ * The waiting entries the offer pass would skip today at an open lodge they
+ * named, by the pass's own rule (`waitlistStayRefusal`, `INV-CAP-046`). An entry
+ * with nothing in its way has no row. It takes no lock, writes nothing and sends
+ * nothing, and it says nothing about beds, rates or access.
+ *
+ * `strict` is for a caller that acts on "nothing in its way" (the owed email,
+ * `INV-CAP-047`): if the unpaid-subscription setting or the age tiers cannot be
+ * read it throws, where a screen falls back to a default.
+ */
+export async function waitlistBlockedLodges(
+  entries: readonly WaitlistOfferBlockEntry[],
+  today: Date,
+  { strict = false }: { strict?: boolean } = {},
+): Promise<Map<string, { lodges: WaitlistBlockedLodge[]; otherLodgeOpen: boolean }>> {
+  const blocks = new Map<string, { lodges: WaitlistBlockedLodge[]; otherLodgeOpen: boolean }>();
   const waiting = new Map(entries.filter((entry) => entry.status === "WAITLISTED").map((entry) => [entry.id, entry]));
   if (waiting.size === 0) return blocks;
 
@@ -58,7 +93,7 @@ export async function waitlistOfferBlocked(
         promoRedemptions: { select: { id: true } },
       },
     }),
-    peekSubscriptionLockoutMode(),
+    strict ? peekSubscriptionLockoutModeStrict() : peekSubscriptionLockoutMode(),
     clubFinancialYearEndMonth(),
     loadMemberGuestReplacementPolicy(),
   ]);
@@ -66,15 +101,15 @@ export async function waitlistOfferBlocked(
   const reads = waitlistRuleReads(
     prisma,
     [...waiting.values()].map((entry) => ({ ownerMemberId: bookingOwner(entry).memberId, guests: entry.guests })),
-    { yearEndMonth },
+    { yearEndMonth, ...(strict ? { readAgeTierSettings: () => getAgeTierSettingsStrict() } : {}) },
   );
   for (const target of targets) {
     const entry = waiting.get(target.id);
     const stay = entry && waitlistStayLeft(entry, today);
     if (!entry || !stay) continue;
-    const staysHome = !canOfferAtAnotherLodge(target) || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy);
-    const alternates = staysHome ? [] : target.waitlistAlternateLodges.map((row) => row.lodge);
-    const reasons: string[] = [];
+    const alternates = canMoveToAnotherLodge(target, stay.guests, memberGuestPolicy)
+      ? target.waitlistAlternateLodges.map((row) => row.lodge) : [];
+    const lodges: WaitlistBlockedLodge[] = [];
     let otherLodgeOpen = false;
     for (const choice of [target.lodge, ...alternates]) {
       if (!choice.active) continue;
@@ -95,10 +130,17 @@ export async function waitlistOfferBlocked(
         otherLodgeOpen = true;
         continue;
       }
-      const askedAgain = cross && decision.kind === "PAID_UP_ADULT" && needsFreshAgreement(stay.guests, memberGuestPolicy);
-      reasons.push(`${choice.name}: ${REASONS[decision.kind]}${askedAgain ? ` ${NOT_YET_AGREED}` : ""}`);
+      lodges.push({
+        lodgeId: choice.id,
+        lodgeName: choice.name,
+        rule: decision.kind === "MINIMUM_STAY"
+          ? { code: decision.kind, minimumNights: Math.max(...decision.violations.map((violation) => violation.minimumNights)) }
+          : { code: decision.kind, askedAgain: cross && needsFreshAgreement(stay.guests, memberGuestPolicy) },
+        checkIn: stay.checkIn,
+        checkOut: stay.checkOut,
+      });
     }
-    if (reasons.length > 0) blocks.set(entry.id, { reasons, otherLodgeOpen });
+    if (lodges.length > 0) blocks.set(entry.id, { lodges, otherLodgeOpen });
   }
   return blocks;
 }

@@ -78,6 +78,8 @@ export type ResolvedImportGuest = {
   ageTier: AgeTier;
   isMember: boolean;
   memberId: string | null;
+  /** The linked member's recorded age, for the children's rule (`INV-HOST-062`). */
+  member: { ageTier: AgeTier } | null;
   stayStart: Date;
   stayEnd: Date;
   priceCents: number;

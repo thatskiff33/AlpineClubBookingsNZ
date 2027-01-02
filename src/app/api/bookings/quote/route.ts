@@ -35,6 +35,7 @@ import {
   normalizeBookingGuestPricingInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import type { LinkedMemberAge } from "@/lib/linked-member-age";
 import {
   loadMemberGuestAddPolicy,
   markCrossFamilyMemberGuests,
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
   let guests: Array<
     BookingGuestPricingInput &
       NormalizedBookingGuestStayRange &
-      MemberGuestConsentGuestFields
+      MemberGuestConsentGuestFields & LinkedMemberAge
   >;
 
   if (checkOut <= checkIn) {
@@ -422,10 +423,9 @@ export async function POST(request: NextRequest) {
       prisma,
       quoteLodgeId,
       guests.map((guest) => ({
-        ageTier: guest.ageTier,
+        ageTier: guest.ageTier, member: guest.member,
         consentStatus: awaitsAgreement(guest) ? ("PENDING" as const) : null,
-        stayStart: guest.stayStart,
-        stayEnd: guest.stayEnd,
+        stayStart: guest.stayStart, stayEnd: guest.stayEnd,
         nights: guest.nights,
       })),
       { checkIn, checkOut },

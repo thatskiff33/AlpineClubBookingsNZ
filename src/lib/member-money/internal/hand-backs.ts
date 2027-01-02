@@ -173,6 +173,19 @@ export async function lowerReopenedHandBackObligation(tx: Db, context: BookingJo
   return true;
 }
 
+/**
+ * ALP-1230 (`INV-PAY-196`): which of these hand-backs an officer recorded as paid in cash, from the live R14 of each
+ * (`postHandBackPayment`). BANK is no such record: it is also what a plain "Mark paid back" posts, which asks nothing.
+ */
+export async function readHandBacksPaidInCash(db: Db, taskIds: readonly string[]): Promise<Set<string>> {
+  const inCash = new Set<string>();
+  for (const taskId of taskIds) {
+    const eventKey = await memberMoneyChainTip(db, memberMoneyEventKeys.handBackPaid(taskId));
+    if (await db.memberMoneyLine.findFirst({ where: { side: "CREDIT", account: "CASH", journal: { event: { eventKey } } }, select: { id: true } })) inCash.add(taskId);
+  }
+  return inCash;
+}
+
 /** The live hand-back debt for this task, or the review debt a by-hand review posted in the same completion. */
 async function liveHandBackDebt(tx: Db, taskId: string): Promise<MemberMoneyEventKey | null> {
   return (await refundObligationChain(tx, "hand-back", taskId)).live

@@ -150,6 +150,9 @@ export type BookingLedgerCensusRow = {
     idempotencyKey: string;
     paymentId: string;
     paymentIntentId: string;
+    /** With `createdAt`, which of a group joiner's debts is their oldest (`cardPaymentNamedByDebts`). */
+    id: string;
+    createdAt: Date;
   }>;
   /**
    * The paid path's CANCELLED event snapshot (`writePaidCancellationEvent`):
@@ -178,6 +181,11 @@ export type BookingLedgerCensusRow = {
    * read as the cancellation's.
    */
   appeals: ReadonlyArray<{ id: string; refundedCents: number; recoveryKeys?: readonly string[] }>;
+  /**
+   * ALP-1230 (`INV-PAY-196`): the cents of a refund the app holds until an officer answers: owed, and on no task yet.
+   * Never an appeal: once approved, its task is read as the cancellation's own. Absent where none waits.
+   */
+  heldRefundCents?: number;
   /**
    * #3854: for a child its group organiser settled, the group's settlement —
    * what its `GROUP_SETTLEMENT` lines were posted from — and whether the

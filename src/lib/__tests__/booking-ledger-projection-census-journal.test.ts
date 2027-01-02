@@ -99,6 +99,9 @@ describe("the JOURNAL comparison (#4627)", () => {
     const appeal = { ...kept, occurrenceKey: refundRequestHandBackOccurrenceKey("rr-1") };
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(0)), tasks: [appeal] }).identity).toMatchObject({ status: "AGREE", columnCents: 12000 });
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [appeal] }).identity).toMatchObject({ status: "DISAGREE", deltaCents: 9000 });
+    // ALP-1230 MUTATION: a declined refund the app had held is booking income, like any the club owed.
+    const held = { ...kept, occurrenceKey: refundRequestHandBackOccurrenceKey(`held_${B}_1`) };
+    expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [held] }).identity).toMatchObject({ status: "AGREE", columnCents: 21000 });
   });
 
   it("counts a kept late capture on the ledger side as the gross the journal still carries (#4516 M4d)", () => {

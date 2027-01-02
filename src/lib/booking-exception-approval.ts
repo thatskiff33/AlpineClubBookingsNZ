@@ -1045,7 +1045,7 @@ async function executeApprovedNewBooking(args: {
       firstName: normalized.firstName,
       lastName: normalized.lastName,
       ageTier: normalized.ageTier,
-      isMember: normalized.isMember,
+      isMember: normalized.isMember, member: normalized.member,
       ...(normalized.memberId ? { memberId: normalized.memberId } : {}),
       ...(planned?.memberGuestConsent
         ? { memberGuestConsent: planned.memberGuestConsent }

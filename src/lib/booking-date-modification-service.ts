@@ -75,6 +75,7 @@ import {
   editRefundBankTransferPayee,
   raiseEditRefundHandBackIfOwed,
 } from "@/lib/edit-refund-hand-back";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import {
   applyPaymentAdjustments,
   assertBookingNotQuotePriced,
@@ -161,6 +162,7 @@ import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-c
 import { changeFeeAddedToAmountOwedHistory } from "@/lib/change-fee-owed";
 import type { BookingModifiedRefundDestination } from "@/lib/booking-modified-email-copy";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { dateModificationResponse } from "@/lib/booking-date-modification-response";
 import type { DateModificationResponse, DateModificationTransactionResult } from "@/lib/booking-date-modification-transaction-result";
 
 export type ModifyBookingDatesInput = {
@@ -1259,6 +1261,7 @@ export async function modifyBookingDates({
       paymentReference: booking.payment?.reference ?? null,
       xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
+      heldForCheckCents: payments.heldForCheckCents, refundCheckRaised: payments.refundCheck !== null,
       xeroAdditionalAmountCents,
       ownCardRefund,
       organiserChildRefund: payments.organiserChildRefund,
@@ -1338,25 +1341,7 @@ async function runDateChangeAfterCommitSteps({
     format,
   });
 
-  return {
-    booking: result.booking,
-    priceDiffCents: result.priceDiffCents,
-    changeFeeCents: result.changeFeeCents,
-    refundAmountCents: result.refundAmountCents,
-    accountCreditAmountCents: result.accountCreditAmountCents,
-    appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
-    settlementMethod: result.settlementMethod,
-    policyRetainedAmountCents: result.policyRetainedAmountCents,
-    additionalAmountCents: result.additionalAmountCents,
-    billedToOrganiserCents: result.billedToOrganiserCents,
-    additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret ?? null,
-    stripeRefundId: refund.stripeRefundId ?? null,
-    promoRemoved: result.promoRemoved,
-    promoCoverage: result.promoCoverage,
-    choreWarnings: result.choreWarnings,
-    capacityOverridden: result.capacityOverridden,
-    otherHalfNotice: result.otherHalfNotice,
-  };
+  return dateModificationResponse(result, { additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret, stripeRefundId: refund.stripeRefundId });
 }
 
 async function dispatchDatePostTransactionSideEffects({
@@ -1493,6 +1478,7 @@ async function dispatchDatePostTransactionSideEffects({
   // booking has no member row to re-read, and these three fields are the
   // person-shaped projection the invented school member used to supply, so the
   // school receives the same message at the same address.
+  await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
   if (result.notifyMember) {
     sendBookingModifiedEmail({
       addedGuests: [], // #4030: a date change adds nobody
@@ -1513,6 +1499,7 @@ async function dispatchDatePostTransactionSideEffects({
       refundAmountCents: result.refundAmountCents,
       accountCreditAmountCents: result.accountCreditAmountCents,
       appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
+      heldForCheckCents: result.heldForCheckCents,
       // #4052: the figure and its method, decided together; never a retired ask (#3954 round 9).
       ...additionalAskEmailTerms(result, additionalMint),
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299
@@ -1618,7 +1605,7 @@ export async function adminShiftBookingDates({
       include: {
         guests: {
           include: {
-            nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+            nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
           },
         },
         payment: true,
@@ -2090,7 +2077,7 @@ export async function adminShiftBookingDates({
     changeFeeCents: 0,
     refundAmountCents: 0,
     accountCreditAmountCents: 0,
-    appliedCreditGivenBackCents: 0,
+    appliedCreditGivenBackCents: 0, heldForCheckCents: 0,
     settlementMethod: null,
     policyRetainedAmountCents: 0,
     additionalAmountCents: 0,

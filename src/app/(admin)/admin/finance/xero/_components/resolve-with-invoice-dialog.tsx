@@ -34,8 +34,8 @@ interface ResolveWithInvoiceRequest {
 
 /**
  * The one dialog in which "Resolve by hand" asks for an invoice's number: a
- * failed card refund's reversal (`resolve-with-reversal-dialog.tsx`), and an
- * invoice Xero never answered for (ALP-1198, `INV-INT-058`). It stays open while
+ * failed card refund's reversal (`resolve-with-reversal-dialog.tsx`), and a
+ * failed booking or extra invoice (ALP-1198, ALP-1295, `INV-INT-058`). It stays open while
  * the route checks, and shows a refusal in place, as the refund note's does.
  */
 export function useResolveWithInvoiceDialog(): {

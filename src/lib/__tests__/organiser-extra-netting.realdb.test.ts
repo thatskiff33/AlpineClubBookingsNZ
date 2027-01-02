@@ -8,7 +8,8 @@ import { effectiveOrganiserPaidChangeFeeCents, readOrganiserExtraReduction, read
 import { reserveOrganiserExtraCancellation, bindOrganiserExtraRefundToHandBack, releaseOrganiserExtraRefundNotes, settleOrganiserExtraReduction } from "@/lib/organiser-extra-netting";
 import { readOrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
 import { cancelRefundableBaseCents } from "@/lib/booking-payment-state";
-import { openNonCancellationHandBackCents, refundableCashNetOfOpenHandBacks } from "@/lib/edit-refund-hand-back";
+import { refundableCashNetOfOpenHandBacks } from "@/lib/edit-refund-hand-back";
+import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { calculateRefundAmount } from "@/lib/policies/cancellation";
 
 // F3: this file's connections carry their own name, so a lock barrier counts only this file's own

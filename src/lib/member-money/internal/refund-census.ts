@@ -172,14 +172,16 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
  * an exact refund is answered or released through the one cash writer, as if the sender had recorded it. Nothing
  * is matched by amount or time; a reservation no mark names stays open for the OPERATOR release. That one writer also
  * posts any R12 missed, and applies or reverses a dashboard refund's answer to match its record (#5535). `history` is
- * M9's alone (#4521): the day each refund was answered.
+ * M9's alone (#4521): the day each refund was answered, and, by refund id, the key that made one no row marks (a group
+ * joiner's).
  */
-export async function reconcileMadeRefundReservations(tx: Db, context: BookingJournalContext, paymentId: string, history: Pick<Parameters<typeof postCardRefundCash>[2], "answeredOn"> = {}): Promise<number> {
+export async function reconcileMadeRefundReservations(tx: Db, context: BookingJournalContext, paymentId: string,
+  history: Pick<Parameters<typeof postCardRefundCash>[2], "answeredOn"> & { attemptKeys?: ReadonlyMap<string, string> } = {}): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { bookingId: true } });
   await lockMemberMoneyPayment(tx, payment.bookingId);
   const made = await madeRefundKeys(tx, paymentId);
-  return postCardRefundCash(tx, context, { paymentId, attemptKeys: new Map([...made].map(([key, refundId]) => [refundId, key])), ...history });
+  return postCardRefundCash(tx, context, { paymentId, answeredOn: history.answeredOn, attemptKeys: new Map([...[...made].map(([key, refundId]) => [refundId, key] as const), ...(history.attemptKeys ?? [])]) });
 }
 
 /** OPERATOR: release one open reservation with its funding, by an owner's explicit command. The caller audits it. */

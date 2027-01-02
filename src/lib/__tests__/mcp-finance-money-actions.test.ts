@@ -74,6 +74,8 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+// ALP-1230: the stored total holds everything the notes show; `uncounted-note-refunds.test.ts` proves the reading.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/admin-credit-deduction-queries", () => ({ getPendingCreditDeductionCorrections: h.getPendingCreditDeductionCorrections }));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/admin-page-revalidation", () => ({ revalidateAdminPage: vi.fn() }));
@@ -86,7 +88,7 @@ vi.mock("@/lib/manual-refund-task-queue-reads", () => ({
   NOT_RETIRED_REVIEW_WHERE: {},
   readOrDegrade: async (query: Promise<unknown[]>) => ({ rows: await query, unavailable: false }),
   readDismissedManualRefundTasks: async () => [{ id: "dismissed-row" }],
-  readOpenTasksAsTheyStand: async (_db: unknown, tasks: unknown[]) => ({ shown: tasks, disputes: new Map() }),
+  readOpenTasksAsTheyStand: async (_db: unknown, tasks: unknown[]) => ({ shown: tasks, onRecord: new Map(), disputes: new Map() }),
 }));
 vi.mock("@/lib/manual-refund-task-queue-payload", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/manual-refund-task-queue-payload")),
@@ -670,6 +672,7 @@ describe("list_manual_refund_tasks", () => {
     partPaymentReview: true,
     editRefundHandBack: false,
     refundRequestHandBack: false,
+    heldRefundHandBack: false,
     paidToGroupOrganiser: false,
     groupOrganiserHandBack: false,
     journalHandBackDismissRefusal: "Wait for the dispute to close.",
@@ -679,6 +682,7 @@ describe("list_manual_refund_tasks", () => {
     dismissReasons: ["paid-another-way", "not-now"],
     setAside: { at: "2026-06-27T00:00:00.000Z", byName: "Tess Treasurer", note: "Waiting on bank details" },
     importedRefundCredit: false,
+    refundsOnRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }],
     cardShortfallHandBack: false,
     cardShortfallCheck: false,
     bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0007", voidedAt: "2026-06-29T00:00:00.000Z", retiredNotFoundInXero: false },
@@ -729,6 +733,9 @@ describe("list_manual_refund_tasks", () => {
       handler: listManualRefundTasks,
     });
     expect(JSON.stringify(connection)).not.toMatch(/viewerCanViewBookings|viewerOwnsBooking/);
+    // ALP-1230: a task to check first carries the list, and the app is told what it is for.
+    expect(connection).toMatchObject({ tasks: [{ refundsOnRecord: TASK.refundsOnRecord }] });
+    expect(findMcpAction("list_manual_refund_tasks")!.summary).toMatch(/`refundsOnRecord` is set.*`how` is `cash`.*for this booking, by bank transfer or in cash, that is not in this list\?/);
     expect(browser).toEqual({
       viewerCanViewBookings: true,
       tasks: [TASK],
@@ -738,7 +745,7 @@ describe("list_manual_refund_tasks", () => {
       dismissed: [DISMISSED],
     });
     // Each open task is shaped for the signed-in officer (its ownership flag reads their id).
-    expect(h.toOpenManualRefundTaskPayloads).toHaveBeenCalledWith([{ id: "raw-row" }], "treasurer-1", expect.any(Map));
+    expect(h.toOpenManualRefundTaskPayloads).toHaveBeenCalledWith([{ id: "raw-row" }], "treasurer-1", expect.any(Map), expect.any(Map));
   });
 });
 
@@ -793,6 +800,12 @@ describe("list_refund_requests", () => {
     handBackDeclinedCents: 0,
     cardRefundClosedUnpaidCents: 0,
     unverifiedAmountCents: 0,
+    heldRefund: {
+      refundRaisedAt: "2026-06-10T00:00:00.000Z",
+      notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-1", cents: 20_000, recordedAt: null, stillInXero: true }],
+      onRecord: [{ cents: 20_000, at: "2026-06-10T00:00:00.000Z", how: "by-hand", creditNoteNumber: null }],
+    },
+    stripeRefundToAnswer: false,
   };
 
   it("answers with the appeals, their payment and ceilings, never the requester's email or the Stripe id", async () => {
@@ -807,6 +820,10 @@ describe("list_refund_requests", () => {
       args: { status: "PENDING", page: 2, pageSize: 10 },
     });
     expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|pi_secret_ref|noEmails/);
+    // MUTATION: leave `onRecord` out of the connection's shape and the app has nothing to compare with the bank.
+    expect(connection).toMatchObject({ data: [{ heldRefund: OUTCOME.heldRefund }] });
+    // ALP-1230: a refund on hold is not the member's appeal, and the list says what to compare with the bank.
+    expect(findMcpAction("list_refund_requests")!.summary).toContain("A request with `heldRefund` set is not a member's appeal");
     expect(findMcpAction("list_refund_requests")!.summary).toContain("`unverifiedAmountCents` has no refund recorded against the appeal");
     expect(browser).toMatchObject({
       data: [

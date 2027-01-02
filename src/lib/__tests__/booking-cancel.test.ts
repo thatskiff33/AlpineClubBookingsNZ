@@ -110,7 +110,8 @@ const mocks = vi.hoisted(() => {
   sendAdminManualRefundTaskAlert: vi.fn(),
   // #3653: a joiner's own cancel of a booking the organiser paid for by card.
   txSettlementFindFirst: vi.fn(),
-  txRecoveryOperationFindFirst: vi.fn(),
+  /** The joiner's own refund debts, which name the payment that paid for them (ALP-1433). */
+  txJoinerDebtsFindMany: vi.fn(),
   txMemberMoneyEventFindMany: vi.fn(),
   txPaymentRefundAggregate: vi.fn(),
   txRecoveryOperationFindUnique: vi.fn(),
@@ -130,6 +131,9 @@ const cancellationLedger = vi.hoisted(() => ({ postCancellationLedgerLines: vi.f
 // #4911: no capture here is disputed, unless a case sets `disputeHold`; the hold's own read is proved in
 // `stripe-dispute-hold.test.ts` and `stripe-dispute-cancel.realdb.test.ts`.
 const disputeHold = vi.hoisted(() => ({ now: { cents: 0, disputes: [] as { stripeDisputeId: string; status: string }[] } }));
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
+vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("./support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
   paymentDisputedCaptureCents: async () => disputeHold.now,
@@ -351,6 +355,7 @@ import {
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CANCEL_PAYMENT_JUST_RECORDED_MESSAGE, cancelBooking } from "@/lib/booking-cancel";
 import { addDaysDateOnly, getTodayDateOnly } from "@/lib/date-only";
+import { buildOrganiserChildModificationRefundKey } from "@/lib/payment-recovery-keys";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { lockedPaymentReReadDouble } from "./support/locked-payment-reread-double";
 import { OWN_CARD_REFUND_STATES, primeOwnCardRefund } from "./support/own-card-refund-outcome";
@@ -450,6 +455,7 @@ describe("cancelBooking credit refunds", () => {
               update: mocks.paymentUpdate,
               findUnique: mocks.txPaymentFindUnique,
             },
+            refundRequest: { findFirst: vi.fn(async () => null), aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold
             paymentTransaction: {
               findFirst: mocks.txPaymentTransactionFindFirst,
               findMany: mocks.txPaymentTransactionFindMany,
@@ -480,8 +486,8 @@ describe("cancelBooking credit refunds", () => {
             paymentRefund: { aggregate: mocks.txPaymentRefundAggregate },
             paymentRecoveryOperation: {
               findUnique: mocks.txRecoveryOperationFindUnique,
-              findMany: mocks.txRecoveryOperationFindMany,
-              findFirst: mocks.txRecoveryOperationFindFirst,
+              // Read by the joiner's payment, or for what is owed out of a card payment.
+              findMany: (args: { where: { paymentId?: string } }) => (args.where.paymentId ? mocks.txJoinerDebtsFindMany(args) : mocks.txRecoveryOperationFindMany(args)),
               create: mocks.txRecoveryOperationCreate,
             },
           };
@@ -1276,6 +1282,7 @@ describe("cancelBooking credit refunds", () => {
         firstName: "Alice",
       },
       payment: {
+        booking: { memberId: "m1", organiserSettled: false }, // ALP-1230: whose refund it is, read with the payment
         id: "payment_ibpr",
         bookingId: "booking_ibpr",
         amountCents: 10000,
@@ -2412,7 +2419,7 @@ describe("cancelBooking credit refunds", () => {
       mocks.txPaymentRefundAggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
       mocks.txRecoveryOperationFindUnique.mockResolvedValue(null);
       // No debt names an earlier payment (ALP-1433)...
-      mocks.txRecoveryOperationFindFirst.mockResolvedValue(null);
+      mocks.txJoinerDebtsFindMany.mockResolvedValue([]);
       // ...and 1000 more still owed by an edit's debt.
       mocks.txRecoveryOperationFindMany.mockResolvedValue([{ paymentId: "payment_1", amountCents: 1000 }]);
       mocks.txRecoveryOperationCreate.mockImplementation(async ({ data }: { data: { amountCents: number } }) => ({
@@ -2557,7 +2564,7 @@ describe("cancelBooking credit refunds", () => {
     });
 
     it("MUTATION: ALP-1433: once the group has been paid again, tiers off and refunds from the earlier payment that paid for the joiner", async () => {
-      mocks.txRecoveryOperationFindFirst.mockResolvedValue({ paymentIntentId: "pi_earlier" });
+      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: buildOrganiserChildModificationRefundKey("earlier"), createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
       mocks.txMemberMoneyEventFindMany.mockResolvedValue([
         { eventKey: "group-receipt:settlement_1", journal: { lines: [{ account: "STRIPE_CLEARING", amountCents: 9000, evidence: { stripePaymentIntentId: "pi_earlier" } }] } },
       ]);
@@ -2576,7 +2583,7 @@ describe("cancelBooking credit refunds", () => {
     });
 
     it("MUTATION: ALP-1433: refunds nothing, and never out of the later payment, when the app's rows do not prove the earlier one", async () => {
-      mocks.txRecoveryOperationFindFirst.mockResolvedValue({ paymentIntentId: "pi_earlier" });
+      mocks.txJoinerDebtsFindMany.mockResolvedValue([{ id: "debt_1", paymentIntentId: "pi_earlier", idempotencyKey: buildOrganiserChildModificationRefundKey("earlier"), createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
       mocks.txMemberMoneyEventFindMany.mockResolvedValue([]);
 
       const result = await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");

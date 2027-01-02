@@ -196,6 +196,8 @@ files=(
   src/lib/__tests__/late-cash-never-arrived.realdb.test.ts
   # ALP-1245: a late transfer beside a refund only its Xero note records: each owes its own money once, or the officers are told, raced both ways.
   src/lib/__tests__/later-cash-note-only-refund.realdb.test.ts
+  # ALP-1230: a refund only its note records beside an edit's, and an unclear one held as a request: every edit door, the two answers, and the cancel raced against the sync, a hand-back's close and the answer.
+  src/lib/__tests__/bank-refund-beside-its-note.realdb.test.ts
   # ALP-1253: a family join against a removal, and a billing confirm against the Xero-link flush, each forced in both orders. ALP-1263: a season row a Xero check adds under that confirm. ALP-1303: a relative invoiced, or the family marked, under it.
   src/lib/__tests__/family-membership-removal-races.realdb.test.ts
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
@@ -219,6 +221,8 @@ files=(
   src/lib/__tests__/waitlist-nights-left.realdb.test.ts
   # ALP-1327: a waiting member whose stay a lodge would refuse is passed over, and a rule that changes before either accept.
   src/lib/__tests__/waitlist-stay-refusal.realdb.test.ts
+  # ALP-1447: a waiting member emailed once for each lodge and rule that stops an offer: repeated and raced searches, refused accepts, a stop before the send, and a retry that is no longer true.
+  src/lib/__tests__/waitlist-refusal-notices.realdb.test.ts
   # ALP-1288: a booking that holds its beds pays by every door though others were overbooked onto its nights, and an officer's release raced against each payment.
   src/lib/__tests__/held-booking-pays-when-overbooked.realdb.test.ts
   # ALP-1374: a request approved on the beds it holds though others were overbooked: the same, a smaller and a larger party.
@@ -231,6 +235,10 @@ files=(
   src/lib/__tests__/children-need-an-adult-confirm.realdb.test.ts
   # ALP-1405: a member and someone with no login join a group with a child's night and no adult: beds held, nothing paid before an officer approves, an old payment link stopped, and each raced.
   src/lib/__tests__/children-need-an-adult-joins.realdb.test.ts
+  # ALP-1295: an invoice Xero refused and an officer made by hand is linked by Resolve, so its payment is matched and the hold's expiry cancels nothing.
+  src/lib/__tests__/xero-resolve-refused-invoice.realdb.test.ts
+  # ALP-1436: an officer approves a public or school request with a child's night and no adult: a question that keeps nothing, the reason kept with the booking, and each raced.
+  src/lib/__tests__/children-need-an-adult-requests.realdb.test.ts
   # ALP-1431: a hold or an approved booking with nothing to pay, booked or cancelled, and the writers that meet on it.
   src/lib/__tests__/free-hold-settle.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.

@@ -144,7 +144,11 @@ const read = (id: string) => prisma.booking.findUniqueOrThrow({ where: { id }, i
 /** The approved, unpaid booking under test, and the deadline approval gave it. */
 async function approvedBooking(stay: Stay, ageTier?: string) {
   const requestId = await pricedRequest(stay, ageTier);
+  // A party with no adult is approved while the lodge allows it: the question an
+  // approval asks since ALP-1436 (`INV-HOST-061`) has its own suite.
+  await prisma.adultMemberHostingPolicy.create({ data: { scopeKey: LODGE, lodgeId: LODGE, mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode: "DISABLED" } });
   await approve(requestId);
+  await prisma.adultMemberHostingPolicy.deleteMany({ where: { lodgeId: LODGE } });
   const { convertedBookingId } = await prisma.bookingRequest.findUniqueOrThrow({ where: { id: requestId } });
   const booking = await read(convertedBookingId!);
   expect(booking).toMatchObject({ status: "PENDING", nonMemberHoldUntil: expect.any(Date) });

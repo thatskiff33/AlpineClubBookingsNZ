@@ -33,7 +33,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #4518 (M6a): the group settlement a combined receipt is read from, and the places its census walks.
   groupBooking: ["id", "organiserBookingId"],
   groupBookingJoin: ["id", "groupBookingId", "bookingId"],
-  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId"],
+  groupBookingSettlement: ["id", "groupBookingId", "source", "status", "amountCents", "paidAt", "stripePaymentIntentId", "xeroInvoiceId", "refundPlan"],
   // #4516 (M4c): reservations and their releases, the card refund rows R12 reads, and the rows a refund's debt is read from.
   memberMoneyRefundReservation: ["id", "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId", "createdAt"],
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
@@ -85,7 +85,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
   booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" },
-    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId") },
+    modifications: many("bookingModification", "bookingId"), manualRefundTasks: many("manualRefundTask", "bookingId"), paymentRecoveryOperations: many("paymentRecoveryOperation", "bookingId") },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
@@ -266,10 +266,14 @@ export class MemberMoneyMemoryDb {
       findFirstOrThrow: async (args: Args) => orThrow(args),
       findMany: async (args: Args = {}) => this.find(model, args).map((row) => this.project(model, row, args)),
       count: async (args: Args = {}) => this.rows(model, args.where).length,
-      aggregate: async (args: { where?: WhereInput; _min: Record<string, true> }) => {
+      aggregate: async (args: { where?: WhereInput; _min?: Record<string, true>; _sum?: Record<string, true> }) => {
         const rows = this.rows(model, args.where);
-        return { _min: Object.fromEntries(Object.keys(args._min).map((key) =>
-          [key, this.sorted(model, rows.filter((r) => r[key] !== null), { [key]: "asc" })[0]?.[key] ?? null])) };
+        const each = (keys: Record<string, true> | undefined, of: (present: Row[], key: string) => unknown) =>
+          Object.fromEntries(Object.keys(keys ?? {}).map((key) => [key, of(rows.filter((r) => r[key] !== null), key) ?? null]));
+        return {
+          _min: each(args._min, (present, key) => this.sorted(model, present, { [key]: "asc" })[0]?.[key]),
+          _sum: each(args._sum, (present, key) => (present.length === 0 ? null : present.reduce((sum, r) => sum + Number(r[key]), 0))),
+        };
       },
       createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => ({ count: this.insert(model, args.data, args.skipDuplicates === true) }),
     };

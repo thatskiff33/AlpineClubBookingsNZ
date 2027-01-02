@@ -222,6 +222,7 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-044` | A late waitlist offer covers only the nights left |
 | `INV-CAP-045` | A passed night starts one offer pass per lodge a day |
 | `INV-CAP-046` | No waitlist offer the lodge's own rules would refuse |
+| `INV-CAP-047` | A rule blocking a waitlist offer is emailed once |
 | `INV-CAP-011` | Waitlisted and offered bookings hold no capacity until confirmed |
 | `INV-CAP-012` | A waitlist offer reprices at current rates and states what is payable |
 | `INV-CAP-013` | A member is present on only one live booking per lodge night |
@@ -436,6 +437,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-192` | A refund only its Xero note records counts once |
 | `INV-PAY-193` | A payment that finds the lodge full tells member and officers once |
 | `INV-PAY-194` | A cancelled booking is invoiced only for money or credit it settled |
+| `INV-PAY-196` | A refund a credit note may repeat is held until answered |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -633,6 +635,8 @@ Prefix `INV-HOST`.
 | `INV-HOST-058` | Children's rule asked again before a booking is confirmed or charged |
 | `INV-HOST-059` | An invited adult's yes clears or shrinks a waiting review |
 | `INV-HOST-060` | Joining a group with a child's night and no adult |
+| `INV-HOST-061` | Approving a request with a child's night and no adult |
+| `INV-HOST-062` | Whose age the children's rule goes by for a linked guest |
 
 ### Booking requests
 

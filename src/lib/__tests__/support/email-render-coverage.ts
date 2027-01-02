@@ -120,6 +120,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "superseded-payment-refunded": "supersededPaymentRefundedTemplate",
   "imported-refund-credited": "importedRefundCreditedTemplate",
   "refund-request-declined": "refundRequestDeclinedTemplate",
+  "held-refund-answered": "heldRefundAnsweredTemplate",
   "website-contact": "websiteContactTemplate",
   // account
   "account-deletion-approved": "accountDeletionApprovedTemplate",
@@ -173,6 +174,8 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "admin-bank-transfer-settlement-figure": "adminBankTransferSettlementFigureTemplate",
   // admin-alerts-settlement (ALP-1131), template in ./admin-late-cash-after-cancel
   "admin-late-cash-after-cancel": "adminLateCashAfterCancelTemplate",
+  // admin-alerts-settlement (ALP-1230), template in ./admin-bank-refund-held
+  "admin-bank-refund-held": "adminBankRefundHeldTemplate",
   // admin-alerts-settlement (#4211), template in ./admin-duplicate-capture-kept
   "admin-duplicate-capture-kept": "adminDuplicateCaptureKeptTemplate",
   // admin-alerts-settlement (#4300), template in ./admin-superseded-capture-refused
@@ -295,5 +298,6 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "waitlist-confirmation": "waitlistConfirmationTemplate",
   "waitlist-offer": "waitlistOfferTemplate",
   "waitlist-offer-expired": "waitlistOfferExpiredTemplate",
+  "waitlist-offer-blocked": "waitlistOfferBlockedTemplate",
   "waitlist-place-restored": "waitlistPlaceRestoredTemplate",
 };

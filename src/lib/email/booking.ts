@@ -1,7 +1,7 @@
 import { bookingPolicyExceptionApprovedPaymentNote } from "@/lib/booking-exception-approved-email-copy";
 import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 import { loadBookingAppliedCredit } from "@/lib/booking-confirmation-credit";
-import {
+import { heldRefundSentence,
   bookingCancelledRefundSentence,
   type BookingCancelledRefundMethod,
   type BookingModifiedRefundDestination,
@@ -875,6 +875,8 @@ export async function sendBookingCancelledEmail(
   refundSentenceCents: number = refundCents,
   // #4097: the parts of an own-card refund its card refund could not carry; the refund line names each.
   shortfall: { bankCents: number; checkCents: number } = { bankCents: 0, checkCents: 0 },
+  // ALP-1230 (`INV-PAY-196`): the part on hold while an officer checks a credit note; 0 with none.
+  heldForCheckCents: number = 0,
 ) {
   // #5249: a member offered a calendar entry gets its cancellation and a note.
   const calendar = await resolveBookingCalendarRemoval({
@@ -898,6 +900,7 @@ export async function sendBookingCancelledEmail(
       refundSentenceCents,
       shortfall,
       calendar.note,
+      heldForCheckCents,
     )),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
     templateName: "booking-cancelled",
@@ -909,7 +912,7 @@ export async function sendBookingCancelledEmail(
       refundMessage: bookingCancelledRefundSentence(refundSentenceCents, formatMoneyCents(refundSentenceCents, format), refundMethod, {
         ...shortfall,
         formatAmount: (cents) => formatMoneyCents(cents, format),
-      }),
+      }, heldForCheckCents > 0 ? formatMoneyCents(heldForCheckCents, format) : null),
       // #1164 / D7: applied account credit is restored subject to the same
       // cancellation policy as the card slice. Empty when nothing was restored
       // so the override body renders no line (mirrors the refundMessage token).
@@ -1468,6 +1471,8 @@ export async function sendBookingModifiedEmail(params: {
    * every caller that has a figure. 0 where none was.
    */
   appliedCreditGivenBackCents: number;
+  /** ALP-1230 (`INV-PAY-196`): what is on hold while an officer checks a credit note, where this change added to it (`heldForCheckCents`). */
+  heldForCheckCents?: number;
   additionalAmountCents: number;
   /** #4299 (`INV-PAY-148`): the increase invoiced to the group organiser instead (`billedToOrganiserCents`); 0 or absent where none was. */
   billedToOrganiserCents?: number;
@@ -1558,7 +1563,8 @@ export async function sendBookingModifiedEmail(params: {
   // composed with the settlement note rather than one of its arms.
   const giveBackNote = appliedCreditGiveBackNote(params.appliedCreditGivenBackCents, format);
   const askCancelledNote = unpaidAskCancelledNote(params.unpaidAskCancelled);
-  const paymentNote = [settlementNote, giveBackNote, askCancelledNote].filter(Boolean).join(" ");
+  const heldNote = params.heldForCheckCents ? heldRefundSentence(formatMoneyCents(params.heldForCheckCents, format)) : "";
+  const paymentNote = [settlementNote, heldNote, giveBackNote, askCancelledNote].filter(Boolean).join(" ");
   // #5249: moved dates leave a saved calendar entry stale; a sentence, no file.
   const calendarNote = await resolveCalendarUpdateNote({
     ...params,

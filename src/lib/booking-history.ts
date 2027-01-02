@@ -1,3 +1,4 @@
+import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_CLOSED_TITLE, HELD_REFUND_TITLE, heldRefundApproved, isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { timelineCapturedDetail, timelineFailedDetail, timelinePaidDetail, timelinePendingDetail, type AdditionalAskCause } from "@/lib/additional-ask-cause";
 import { additionalPaymentEpisodeStartedAt } from "@/lib/additional-payment-chase";
 import {
@@ -528,11 +529,13 @@ export function buildBookingHistoryItems({
   }
 
   for (const refundRequest of audience === "linked_guest" ? linkedGuestRefundRequests(refundRequests) : refundRequests) {
+    // ALP-1230 (`INV-PAY-196`): the app held it; the member appealed nothing.
+    const held = isHeldRefundRequestId(refundRequest.id);
     items.push({
       id: `refund-request-created-${refundRequest.id}`,
       occurredAt: refundRequest.createdAt,
       category: "Refund",
-      title: "Refund appeal submitted",
+      title: held ? HELD_REFUND_TITLE : "Refund appeal submitted",
       detail: refundRequest.reason,
       amountDisplay:
         refundRequest.requestedAmountCents != null
@@ -548,19 +551,19 @@ export function buildBookingHistoryItems({
         category: "Refund",
         title:
           refundRequest.status === "APPROVED"
-            ? "Refund appeal approved"
-            : "Refund appeal rejected",
+            ? held ? heldRefundApproved(refundRequest.approvedAmountCents).title : "Refund appeal approved"
+            : held ? HELD_REFUND_CLOSED_TITLE : "Refund appeal rejected",
         detail:
           refundRequest.adminNotes ??
           (refundRequest.status === "APPROVED"
-            ? "An admin approved this refund appeal."
-            : "An admin rejected this refund appeal."),
+            ? held ? heldRefundApproved(refundRequest.approvedAmountCents).detail : "An admin approved this refund appeal."
+            : held ? HELD_REFUND_CLOSED_DETAIL : "An admin rejected this refund appeal."),
         amountDisplay:
           refundRequest.status === "APPROVED" &&
           refundRequest.approvedAmountCents != null
             ? formatCents(refundRequest.approvedAmountCents, format)
             : null,
-        tone: refundRequest.status === "APPROVED" ? "success" : "danger",
+        tone: refundRequest.status === "APPROVED" ? "success" : held ? "default" : "danger",
       });
     }
   }

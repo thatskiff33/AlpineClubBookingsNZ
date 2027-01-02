@@ -17,10 +17,10 @@ import {
 import { draftConfirmationRefusal, NightsNowCoveredError, pricedDraftRefusal } from "@/lib/draft-confirmation-refusal";
 import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
 import {
   judgeAtConfirm,
   settleDraftGap,
-  supervisionAnswerShape,
   SupervisionReasonRequiredError,
 } from "@/lib/adult-supervision-confirm";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
@@ -352,7 +352,7 @@ export async function POST(
     const freshBooking = await tx.booking.findUnique({
       where: { id },
       // Per-night sets (issue #713).
-      include: { guests: { include: { nights: true } }, originBookingRequest: { select: { id: true } } },
+      include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } }, originBookingRequest: { select: { id: true } } },
     });
 
     // Asked again under the lock (#2266, #4738): an edit since the outer check

@@ -201,7 +201,23 @@ which needs 3 nights. A bed comes free at Lodge B. Pat, next in line, wants
   goes when the rule, the dates or the party no longer block the stay.
 - **The member keeps their place.** They cannot change a waiting booking
   themselves, so the note tells them to ask you. You can change its dates or party
-  from the booking. Nothing is emailed to them about it.
+  from the booking.
+- **The member is emailed once** for each lodge and each reason
+  (**Waitlist Offer Blocked**): at the first search that reaches their entry and
+  passes them over for it, or
+  when they accept an offer and are put back on the waitlist for it. The email
+  names the lodge, the dates and the rule, and says they keep their place. It never
+  says whose subscription is unpaid. They are not emailed again about that lodge
+  and reason, even if the rule is lifted and comes back. Nothing is sent while
+  **No emails** is on, and nothing is sent just because someone opened a page.
+  Officers get no email. After a busy search some of these arrive over the next
+  few hours. One that is no longer true when its turn comes is not sent. If
+  that reason applies again, or **No emails** held the email back and is now off, the
+  next search that passes them over sends it.
+- **It does not mean a bed was free.** The rules are checked before the beds, and a
+  bed freed at one lodge starts a search that looks at other lodges too. So the
+  email can come while that lodge is full. It is still true, and it gives the
+  member time to ask for other dates.
 - **If you add or tighten a minimum stay**, members already waiting are passed
   over from the next search. If one has an open offer, accepting it returns them
   to their place on the waitlist.

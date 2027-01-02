@@ -435,6 +435,23 @@ visitor their own lodge instead: that lodge's key is already held, and only the
 searched lodge's claim is spent. No key, tier,
 order or budget changed. Raced in `waitlist-day-pass.realdb.test.ts`.
 
+**A skipped or returned entry records a receipt, not a lock** (ALP-1447,
+`INV-CAP-047`). As its last write, `processWaitlistForDates` inserts a
+`WaitlistRefusalReceipt` for each entry it skipped for a rule and did not offer
+elsewhere, then an `OwedNotice` for each receipt that was new.
+`revertSameLodgeOfferToWaitlisted` and `returnCrossLodgeOffer` do the same after
+their guarded `WAITLIST_OFFERED -> WAITLISTED` update, and only when it changed the
+row. Both inserts are `ON CONFLICT DO NOTHING`, under the `lock(1)` and lodge keys
+already held, so neither can abort the transaction on a unique key. The receipt's
+foreign keys take a key-share row lock on `Booking` and `Lodge`, which an ordinary
+update does not wait for. Before them, at most two indexed reads for the whole pass
+find a receipt whose email "No emails" withheld, and one delete by primary key
+replaces it. No key, tier, order or provider call is added, and
+which entry is offered does not change. Sending, and the re-check before it, run
+after the commit with no advisory key. A notice or a failed copy that is out of date
+is ended together with its receipt in a short transaction of its own, by primary
+key; the copy's retirement keeps its guard, and a lost one leaves the receipt. Raced in `waitlist-refusal-notices.realdb.test.ts`.
+
 #### The waitlist offer window's restart (#5433)
 
 `restartWaitlistOfferWindow` (`waitlist-offer-window-restart.ts`,
@@ -480,7 +497,8 @@ Retiring a replayable `FAILED` offer email once the offer is over
 bodies), and the retry cron claims a row the same way, from `FAILED` to
 `QUEUED`, so of the two only one can win and a lost retirement changes nothing.
 Three writers use it: the retry job itself, after its "still wanted?" check
-(`email/retry-still-wanted.ts`) finds the offer over, the block a complaint
+(`email/retry-still-wanted.ts`) finds the offer over, a waitlist refusal no
+longer true as written (ALP-1447), the block a complaint
 alert reports lifted (#5568), or a silent edit's payment request whose first send failed and that is no longer
 owed as asked (its check reads the booking and, outside any transaction and
 within 30 seconds, Xero; it writes nothing), with no advisory key; a
@@ -1759,8 +1777,8 @@ same changes, and a WAITING_PAYMENT one refuses it too. A key not free in time
 answers 503. No new key and no new raw site.
 
 **A mark that names an invoice takes `lock(1)` first** (ALP-1198, `INV-INT-058`,
-site `markSupplementaryInvoiceAttempt#1`). Resolve on an extra invoice Xero never
-answered for records the invoice the officer found, and one invoice is recorded
+site `markSupplementaryInvoiceAttempt#1`). Resolve on a failed extra
+invoice records the invoice the officer found, and one invoice is recorded
 once, whatever it bills. The other answers that name one, a booking's
 (`nameInvoiceOnRow`) and a failed refund's reversal
 (`claimResolveSayingReversal`), hold `lock(1)`, so this mark takes it before step
@@ -3633,7 +3651,8 @@ mispricing a booking.
 #### Booking-ledger back-post (#3583)
 
 - **Booking-ledger back-post** — `src/lib/booking-ledger-back-post.ts`
-  (`lockBookingForBackPost`, #3583): the operator back-post posts a historical
+  (`lockBookingsForBackPost`, #3583; `lockBookingForBackPost` is it for one
+  booking): the operator back-post posts a historical
   booking's ledger lines on a live database, one booking per transaction. It
   takes `pg_advisory_xact_lock(1)` (the key every settle, cancel, edit and
   closure posts under), then `SET LOCAL lock_timeout = '5s'` so no later wait
@@ -3661,19 +3680,29 @@ mispricing a booking.
 #### Member-money trial run (#4521)
 
 - **Member-money trial run** — `src/lib/member-money-back-post.ts`
-  (`postBookingHistory`, #4521, Ledger M9 part 2a): an operator command that
-  posts one old booking's whole money history into the journal, judges it and
-  always throws its rollback, one booking per transaction. It adds no key and no
+  (`postBookingHistory`, and `postGroupHistory` in `-group.ts`; #4521, Ledger
+  M9 part 2): an operator command that posts one old booking's, or one paid
+  group's, whole money history into the journal, judges it and always throws
+  its rollback, one booking or group per transaction. It adds no key and no
   order (`INV-LOCK-001` to `INV-LOCK-003`): every lock is taken by
-  `lockBookingForBackPost`, above, so global, lodge, sorted members, Payment
+  `lockBookingsForBackPost`, above, so global, lodge, sorted members, Payment
   row, booking row, with the same five-second limit on each wait after the
-  first. The doors it then calls re-take the Payment and booking rows it
+  first. A group takes them for the organiser's booking and every joiner paid
+  for together: every lodge key sorted, then every member key sorted, then every
+  Payment row and then every booking row, each in id order in one statement.
+  Which joiners those are is read only once the global key is held, as the settle
+  and the cancel change it under that key. A joiner whose organiser pays between
+  the run's list and its locks is found under them and tried with the whole
+  group; one paid for after the group was tried is listed to run again
+  (`PAID_DURING_THE_RUN`). The doors it then calls re-take the Payment and booking rows it
   already holds. Its budget is `LOCK1_HOLDER_TRANSACTION_BUDGET`, and it pauses
-  250 ms between bookings. It saves nothing, but it holds the global key for as
+  250 ms between them. It saves nothing, but it holds the global key for as
   long as a real post would, so it is for a restored copy only. It runs
   `SET CONSTRAINTS ALL IMMEDIATE` after its last posting, because the journal's
   deferred checks wait for a commit that never comes. Raced against a live card
-  refund and a live cancel in `member-money-back-post.realdb.test.ts`.
+  refund and a live cancel in `member-money-back-post.realdb.test.ts`, and a
+  group against a live settle, a joiner's refund and an organiser cancel in
+  `member-money-back-post-group.realdb.test.ts`.
 
 #### Kept late-capture task row (#3635)
 
@@ -6000,6 +6029,15 @@ claims `AWAITING_REVIEW` joiners under global then lodge. The claim and the job
 resuming it share `ORGANISER_CANCEL_ACTIVE_CHILD_STATUSES`. A cancelled booking
 fails the officer's locked re-read (`INV-MOD-057`).
 
+Approving a public or school request asks it too (`INV-HOST-061`). `approveBookingRequest`
+and `approveSchoolBookingRequest` judge the booking inside their own transaction, under
+global then lodge, after its guests are written and before its payment. The saved rows and
+the club's choice are read there on the transaction's client. A question throws, so the
+request's claim, the booking and its contact all roll back. `BookingRequest.version`, read
+again under the locks, already refuses an approval given for a party a correction has since
+changed, and a correction is refused once an approval has won. A replay returns before it is
+judged. No key or order is new.
+
 The admin exclusive whole-lodge hold route follows the same rule even though
 the hold flag itself is row-scoped: it reads only immutable `lodgeId`, takes the
 per-lodge lock, then re-reads status, hold state and dates. Both set-time
@@ -7307,7 +7345,9 @@ orders them. **The bounded-exception rule that keeps the closure path key-free
 has nothing to apply to here**: the reopen calls no provider, sends no email,
 writes no allocation and re-prices nothing — the transaction reads, takes the
 row locks above, runs one status-fenced `updateMany`, restores or lowers the
-debt and writes one audit row, all local. One advisory key (`lock(1)`),
+debt, decides a live bank transfer's refunded total again (ALP-1230,
+`INV-PAY-196`: the `Payment` row, before the audit row) and writes one audit
+row, all local. One advisory key (`lock(1)`),
 composing with no narrower tier, so `INV-LOCK-002`'s global -> lodge -> member
 order is satisfied trivially and no cycle is reachable. Registered as
 `reopenInTransaction#1` in `advisory-lock-guard.test.ts`.
@@ -11638,6 +11678,64 @@ against the matrix. No advisory key is added, and no order changes
   above the receipts. Its readers of a booking's CANCELLED events do not leave
   the new reason out until the new version answers. An old server's own later
   task, sized without the refund, stands and is not re-sized.
+- **A bank transfer refund held for an officer's check** (ALP-1230,
+  `INV-PAY-196`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Four
+  places take locks they did not, all below: the decline of a held request, an
+  acceptance's booking row, and the `Payment` row where a dismissal or a reopen
+  had not taken it. The paid cancel files or raises the held `RefundRequest` and its
+  marker in its claim, under `lock(1)`, the lodge and member credit keys and the
+  `Payment` row it holds; an edit does in `applyPaymentAdjustments`, under the
+  door's `lock(1)`. So one request waits at a time, and its number is the count
+  of those before it. An edit reads what is held once (`heldBankRefundOfEdit`,
+  kept by the edit's one `reduction` read), because it does not hold the
+  `Payment` row and a live note's first link takes neither lock: one arriving
+  later is the next refund's. The recount of a note that read found uncounted
+  can also land before the edit reads the stored total again: its cents then
+  come off the total and no longer off the hold (`heldAfterRecount`), so once.
+  An acceptance whose cash covers it takes the booking row before it files, as a
+  member merge orders them. The approval is any request's, and re-reads the held
+  amount and what is left to refund under its locks: one a cancel raised, or
+  another refund lowered, meanwhile answers 409 (`refuseHeldApproval`). The decline
+  of a held request, unlike an appeal's, takes `lock(1)`, the booking row and
+  the `Payment` row, in the approval's order, re-reads the held amount and
+  answers 409 where it is not the one the officer was shown, claims the request,
+  then counts the notes still live: on a live booking the total is decided again, on a
+  cancelled one it is folded onto the rows. A lost claim writes neither. That
+  decline is a new `lock(1)` site (`declineHeldRefund`). A task that carried the
+  check, dismissed as raised in error, counts the note and raises any rest in
+  that dismissal's own transaction, under the same three locks it already holds.
+  Another open task or waiting request about the note is read there too, so the
+  order they are answered in changes nothing (`notOwedIfSecondCents`).
+  A note's link commits before the recount that adds it, so a cancel, a group
+  cancel, an edit and both ceilings leave alone what a recount would add to the
+  stored total (`readUncountedNoteRefundCents`). The paid cancel then recounts the
+  payment under the `Payment` row it already holds, before its fold
+  (`countNotesBeforeCancel`), which can also lower it where a refund listed since
+  has put a counted note in doubt, so those cents end on the rows and no appeal can be
+  approved for them. A group cancel does not. The Stripe refund webhook records a
+  refund made by hand in one transaction and asks what it was for in the next.
+  Where the second fails, the delivery fails once the refund's note and alerts
+  are done, so Stripe sends the event again and the question is asked
+  (`handleChargeRefunded`). Limit: a cancel that lands between the two sets the
+  whole card debt aside, as nothing yet says the refund may have paid part of it.
+  A dismissal decides a live
+  booking's total again in its own transaction, under its `lock(1)` and the
+  `Payment` row (`countNotesOfDismissedHandBack`), and a reopen does after its
+  claim and before its audit row, under its `lock(1)`, booking row where it takes
+  one, and the `Payment` row (`setNotesAgainstReopenedHandBack`), so the note is
+  set against the refund again; a completion never does, as its refund is not on
+  the rows yet. A hand-back's close takes `lock(1)`, so it
+  is seen whole. The email goes after the commit by the marker's own claim
+  (`owed-marker-alerts.ts`), and is closed unsent once the question is answered;
+  a request raised meanwhile rewrites the marker only as it read it, and the
+  sender records what it sent on its own claim. While a deploy runs both
+  versions, an old server's cancel can still give an unclear refund, its decline
+  of a held request counts nothing on the payment, and its appeal page calls the
+  request an appeal. Nor does an old server know the hold's marker, which is a
+  `CANCELLED` event like ALP-1131's: until the new version answers, its readers of
+  those events do not leave it out, so a booking's page, payment link or history
+  can take the marker for the cancellation and tell the wrong story. That is
+  display only, and right again once the new version serves the page.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as
@@ -12104,8 +12202,9 @@ Who recounts what, after its own commit:
   These move money too, but not what A holds for its note, so they recount
   nothing: a cancellation settled as credit or by hand (what it returns was owed,
   not held; a lost card dispute had come off A's price already, except that credit
-  a part-refund cancellation keeps can cover some of it, which leaves B up to that
-  much short until A's refund by hand is closed: the stated limit in
+  a part-refund cancellation keeps can cover some of it, which leaves B's stored
+  total up to that much high until B's own cancellation recounts (ALP-1230), and B
+  short only if it was cancelled first: the stated limit in
   `docs/xero/ARCHITECTURE.md`), an edit's refund
   raised, or taken as account credit (the price falls at least as far, and what the
   policy kept comes off before a lost dispute does), an imported booking's refund given as credit (its
@@ -12875,19 +12974,28 @@ lock, and there is no new advisory key. Registered site
 `lockMemberCreditNoteRecord#1`, the one helper both take their locks through.
 Proven against real PostgreSQL by `xero-unanswered-answers.realdb.test.ts`.
 
-**The booking invoice an officer names (ALP-1198, `INV-INT-058`).** Resolve on a
-booking invoice Xero never answered for checks the invoice in Xero first, outside
-any transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
+**The booking invoice an officer names (ALP-1198, ALP-1295, `INV-INT-058`).**
+Resolve on a failed booking invoice checks the invoice in Xero first, outside any
+transaction. `nameInvoiceOnRow` (`src/lib/xero-resolve-booking-invoice.ts`)
 then takes `lock(1)`, then the Payment row, and re-reads the row, a retry running
-or since the read, the payment's invoice and whether anything else here records
-that invoice. Each refuses with a 409 that writes nothing. The guarded claim
-(id, status, `updatedAt`, not resolved) writes the invoice on the row and nothing
-else: the row's own Retry is queued after the commit, and its worker writes the
-link as it does for any booking invoice. Its counterpart is the mark-paid door
+or since the read, a copy of the invoice queued or running on a row of its own, the
+payment's invoice, any number named on another row for this booking and whether
+anything else here records that invoice. A copy
+queued after that look reads the named invoice before it sends, several Xero and
+database reads after its claim. Each refuses with a 409 that writes nothing. The guarded claim
+(id, status, `updatedAt`, not resolved) writes the invoice on the row, lifts a
+non-replayable mark, whose run now only reads, and nothing else: the row's own Retry is queued after the commit, and its worker writes the
+link as it does for any booking invoice. Retry checks `updatedAt` when claiming
+the row and keeps every unanswered send before looking up the contact.
+During deployment an old worker can forget a voided or deleted invoice without
+restoring the non-replayable mark. Check Xero and restore that mark before any
+Retry, including Retry Active Failed. Its counterpart is the mark-paid door
 (`settleBookingPaymentInTransaction`), which holds the same `lock(1)`: whichever commits
 first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another way,
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
-that, while an invoice is named and not linked. No new advisory key. Registered
+that, while an invoice is named and not linked. "No invoice is needed" takes no
+lock: its mark is guarded on the row's `updatedAt` too, so an invoice another
+officer has just named wins. No new advisory key. Registered
 site `nameInvoiceOnRow#1`. The worker's save of that link
 (`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for
 every booking invoice since ALP-1294, as a create can still be running when its

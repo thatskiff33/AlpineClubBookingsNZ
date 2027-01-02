@@ -38,6 +38,11 @@ export interface BookingGuestInput extends MemberGuestConsentGuestFields {
   ageTier: AgeTier;
   isMember: boolean;
   memberId?: string;
+  /**
+   * The linked member's recorded age, null when linked to nobody, for the children's rule
+   * (`INV-HOST-062`). Required: `ageTier` is not always the member's, as on a rebuilt stay.
+   */
+  member: { ageTier: AgeTier } | null;
   stayStart?: Date | null;
   stayEnd?: Date | null;
   // Explicit included nights (issue #713). When present, the guest stays
@@ -59,6 +64,9 @@ export interface BookingGuestInput extends MemberGuestConsentGuestFields {
   // any other flow is byte-identical to what it was before MG2. The import is
   // type-only: nothing at runtime is pulled into this types module.
 }
+
+/** A guest as pricing, capacity and the row itself read one: only the children's rule reads `member`. */
+export type UnjudgedGuestInput = Omit<BookingGuestInput, "member">;
 
 interface BaseInput {
   effectiveMemberId: string;
