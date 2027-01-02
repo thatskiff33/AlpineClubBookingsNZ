@@ -107,6 +107,7 @@ vi.mock("@/lib/prisma", () => ({
     // #3451: the own-dependant guard reads the booking owner's parent links (a
     // READ, so the zero-write suite is unaffected). Nobody here has a dependant.
     member: { findMany: vi.fn().mockResolvedValue([]) },
+    familyGroupMember: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: h.transaction,
   },
 }));
@@ -672,6 +673,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// `INV-HOST-062`: the preview judges a linked guest by the member's recorded age, never the row's.
+describe("children's nights in the preview, where a linked guest's row and their member record disagree", () => {
+  it.each([
+    ["a row typed YOUTH, an adult member since: nobody is asked", "YOUTH", "ADULT", []],
+    ["a row typed ADULT, a youth member: the added nights are shown", "ADULT", "YOUTH", ["2026-09-04", "2026-09-05"]],
+  ] as const)("%s", async (_, rowTier, memberTier, nights) => {
+    const linked = { ...liveGuest("g1", "Ann", "2026-09-01", "2026-09-04"), isMember: true, memberId: "m1", ageTier: rowTier, member: { ageTier: memberTier } };
+    const child = { ...liveGuest("g2", "Bob", "2026-09-01", "2026-09-04"), ageTier: "CHILD" };
+
+    const { status, body } = await runRoute({ checkOut: "2026-09-06" }, [linked, child] as never);
+
+    expect(status).toBe(200);
+    expect(body.adultSupervision).toMatchObject({ nights });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The matrix
 // ---------------------------------------------------------------------------
@@ -1151,6 +1168,7 @@ describe("#2563 the preview, the save and the freeze resolve one party", () => {
         assessAdultSupervision(
           rows.map((row): SupervisionGuest => ({
             ageTier: row.ageTier,
+            member: null,
             consentStatus: null,
             stayStart: parseDateOnly(row.stayStart),
             stayEnd: parseDateOnly(row.stayEnd),

@@ -673,6 +673,7 @@ describe("POST /api/bookings/[id]/guests clears a flagged review in place (#3500
       adminReviewStatus: "PENDING",
     });
     booking.guests[0].ageTier = "YOUTH";
+    Object.assign(booking.guests[0], { member: { ...hostingMemberRow("owner-1"), ageTier: "YOUTH" } });
     const tx = makeTx(booking);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
     const { POST } = await import("@/app/api/bookings/[id]/guests/route");
@@ -702,6 +703,7 @@ describe("POST /api/bookings/[id]/guests: a pending outsider adult is not the re
   function bookingWithOutsiderAdult(consentStatus: "PENDING" | "CONFIRMED") {
     const booking = makeBooking();
     booking.guests[0].ageTier = "YOUTH";
+    Object.assign(booking.guests[0], { member: { ...hostingMemberRow("owner-1"), ageTier: "YOUTH" } });
     booking.guests.push({
       ...booking.guests[0],
       id: "g2",

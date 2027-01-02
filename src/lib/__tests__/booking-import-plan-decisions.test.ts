@@ -437,7 +437,7 @@ describe("checkImportBooking: the writer's locked mode", () => {
     totalCents: 10_000,
     notes: "",
     guests: [
-      { lineNumber: 2, firstName: "Ann", lastName: "Owner", ageTier: AgeTier.ADULT, isMember: true, memberId: PEOPLE.ann.id, stayStart: parseDateOnly("2026-08-10"), stayEnd: parseDateOnly("2026-08-12"), priceCents: 10_000 },
+      { lineNumber: 2, firstName: "Ann", lastName: "Owner", ageTier: AgeTier.ADULT, isMember: true, memberId: PEOPLE.ann.id, member: { ageTier: AgeTier.ADULT }, stayStart: parseDateOnly("2026-08-10"), stayEnd: parseDateOnly("2026-08-12"), priceCents: 10_000 },
     ],
   };
 

@@ -7,26 +7,24 @@
  * booking statuses, invoice differently, and diverge on capacity re-checks — but
  * several regions of their approval transactions are byte-for-byte identical
  * (jscpd, min-tokens 70). Those exact clones live here so a fix to the idempotency
- * guard, the guest-row build + double-book checks, or the owner-substitution admin
- * alert cannot silently land in one pipeline and miss the other (#1529). Regions
- * that only look similar (the substitute/fresh Member creates, whose role and name
- * fields differ; the surrounding logger.warn/logAudit copy) are left in place.
+ * guard or the guest-row build + double-book checks
+ * cannot silently land in one pipeline and miss the other (#1529). Regions that
+ * only look similar (the substitute/fresh Member creates, whose role and name
+ * fields differ) are left in place.
  *
  * Behaviour-preserving: money stays integer cents, booking dates stay NZ
  * date-only, and every extracted region reproduces its original call sequence
- * and arguments exactly. Two more shared steps (the held-lodge read, the
- * post-commit member-guest notices) are in `booking-request-approval-shared.ts`.
+ * and arguments exactly. The other shared steps (the held-lodge read, the
+ * post-commit member-guest notices, the owner-substitution report) are in `booking-request-approval-shared.ts`.
  */
 import {
   AgeTier,
   BookingRequestStatus,
   Prisma,
-  type BookingRequest,
 } from "@prisma/client";
 import { assertNoBookingMemberNightConflicts } from "@/lib/booking-member-night-conflicts";
 import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { computeMemberGuestBoundary } from "@/lib/booking-guests";
-import { sendAdminOwnerSubstitutionAlert } from "@/lib/email";
 import {
   planMemberGuestConsentWrites,
   type MemberGuestAddPolicy,
@@ -34,7 +32,6 @@ import {
   type MemberGuestConsentWritePlan,
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
-import logger from "@/lib/logger";
 import {
   bookingGuestDietaryCreateData,
   type BookingGuestDietaryWrite,
@@ -44,7 +41,6 @@ import {
   resolveGuestRateMembershipTypes,
 } from "@/lib/membership-type-policy";
 import { getStayNights } from "@/lib/policies/pricing";
-import { prisma } from "@/lib/prisma";
 import { requiredGuestPriceCents } from "@/lib/required-price-cents";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import type { ClubDateFormat } from "@/lib/club-time";
@@ -600,81 +596,4 @@ export async function notifyMemberGuestsHoldReleased(params: {
       "Failed to dispatch member-guest withdrawal notifications for a released hold",
     logContext: params.logContext,
   });
-}
-
-/**
- * Fire-and-forget admin email alert that a held booking's owner was invalid at
- * conversion and a fresh non-login contact was substituted (F20 residual #2 /
- * #1377). Best-effort name lookups run outside the caller's transaction; ids are
- * the source of truth if a name is missing. A failed alert must NOT fail the
- * conversion (the booking is already committed), so it is caught and logged with
- * the caller-supplied message (each pipeline keeps its own log text).
- */
-export async function sendOwnerSubstitutionAdminAlert(params: {
-  request: Pick<
-    BookingRequest,
-    | "id"
-    | "contactFirstName"
-    | "contactLastName"
-    | "contactEmail"
-    | "checkIn"
-    | "checkOut"
-  >;
-  bookingId: string;
-  ownerSubstitution: OwnerSubstitution;
-  failureLogMessage: string;
-}): Promise<void> {
-  const { request, bookingId, ownerSubstitution, failureLogMessage } = params;
-  try {
-    const [intendedMember, substituteMember] = await Promise.all([
-      ownerSubstitution.invalidMemberId
-        ? prisma.member
-            .findUnique({
-              where: { id: ownerSubstitution.invalidMemberId },
-              select: { firstName: true, lastName: true },
-            })
-            .catch(() => null)
-        : // #3369: no intended member to name.
-          Promise.resolve(null),
-      prisma.member
-        .findUnique({
-          where: { id: ownerSubstitution.substituteMemberId },
-          select: { firstName: true, lastName: true },
-        })
-        .catch(() => null),
-    ]);
-    const fullName = (
-      member: { firstName?: string | null; lastName?: string | null } | null
-    ): string | null => {
-      const name = [member?.firstName, member?.lastName]
-        .filter((part): part is string => Boolean(part && part.trim()))
-        .join(" ")
-        .trim();
-      return name.length > 0 ? name : null;
-    };
-    await sendAdminOwnerSubstitutionAlert({
-      requestId: request.id,
-      bookingId,
-      // #3369: no intended member when the held booking named an organisation.
-      intendedMemberId: ownerSubstitution.invalidMemberId ?? "",
-      intendedMemberName: fullName(intendedMember),
-      substituteMemberId: ownerSubstitution.substituteMemberId,
-      substituteMemberName: fullName(substituteMember),
-      reason: ownerSubstitution.reason,
-      requesterName:
-        `${request.contactFirstName} ${request.contactLastName}`.trim(),
-      requesterEmail: request.contactEmail,
-      checkIn: request.checkIn,
-      checkOut: request.checkOut,
-    });
-  } catch (err) {
-    logger.error(
-      {
-        err,
-        bookingRequestId: request.id,
-        bookingId,
-      },
-      failureLogMessage
-    );
-  }
 }

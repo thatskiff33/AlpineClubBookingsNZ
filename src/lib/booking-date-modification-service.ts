@@ -1605,7 +1605,7 @@ export async function adminShiftBookingDates({
       include: {
         guests: {
           include: {
-            nights: { select: { stayDate: true, priceCents: true, priceSource: true } },
+            nights: { select: { stayDate: true, priceCents: true, priceSource: true } }, member: { select: { ageTier: true } },
           },
         },
         payment: true,

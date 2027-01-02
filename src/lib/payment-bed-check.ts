@@ -50,7 +50,7 @@ export async function checkBedsForPayment(
 /** A booking as a card payment door re-reads it under its lodge's lock. */
 const CARD_OFFER_INCLUDE = {
   // Per-night sets (#713): a stay with a gap is counted on the nights it has.
-  guests: { include: { nights: true } },
+  guests: { include: { nights: true, member: { select: { ageTier: true } } } },
   originBookingRequest: { select: { id: true } },
 } as const satisfies Prisma.BookingInclude;
 type BookingForCardOffer = Prisma.BookingGetPayload<{ include: typeof CARD_OFFER_INCLUDE }>;

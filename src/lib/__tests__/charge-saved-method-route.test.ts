@@ -820,7 +820,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       // The locked read carries the card columns.
       expect(mockBookingFindUnique).toHaveBeenCalledWith({
         where: { id: "booking-1" },
-        include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
+        include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } }, payment: true, originBookingRequest: { select: { id: true } } },
       });
       expect(mockPaymentTransactionCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({ paymentMethodId: "pm_replaced" }),

@@ -103,12 +103,20 @@ async function clean(): Promise<void> {
   await prisma.payment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.bookingRequest.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.groupBookingJoin.deleteMany({ where: { bookingId } });
   await prisma.groupBooking.deleteMany({ where: { organiserBookingId: bookingId } });
   await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
   await prisma.adultMemberHostingPolicy.deleteMany({ where: { OR: [{ lodgeId: LODGE }, { lodgeId: null }] } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
+}
+
+async function youngMember(): Promise<string> {
+  const { id } = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
+  } });
+  return id;
 }
 
 async function newMember(): Promise<string> {
@@ -460,6 +468,14 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
   });
 
   describe("changing a booking", () => {
+    /** As a member's approved whole-lodge request leaves it, the only kind whose placeholders can be linked. */
+    const asWholeLodge = async (row: Row) => {
+      await prisma.booking.update({ where: { id: row.id }, data: { wholeLodgeHold: true } });
+      await prisma.bookingRequest.create({ data: {
+        status: "CONVERTED", contactFirstName: "Pat", contactLastName: "Owner", contactEmail: `${PREFIX}request@example.invalid`, requestedByMemberId: row.ownerId,
+        exclusivityRequested: true, checkIn: day(FRI), checkOut: day(MON), guests: [], lodgeId: LODGE, convertedBookingId: row.id,
+      } });
+    };
     const covered = () => seed([["ADULT", [FRI, SAT, SUN]], ["CHILD", [FRI, SAT, SUN]]]);
 
     it("previews the new gap, refuses the member without a reason, and records an officer's save as approved", async () => {
@@ -472,6 +488,36 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
 
       await edit(row, change, "OFFICER");
       expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: row.people[1]!.id, nights: [SAT, SUN] }] } });
+    });
+
+    // `INV-HOST-062`: linking changes who the guest is, so it can open a child's nights or cover them.
+    it("linking a whole-lodge placeholder to a young member shows the nights, and the save records the officer's approval of them", async () => {
+      const row = await covered();
+      await asWholeLodge(row);
+      const before = await prisma.booking.findUniqueOrThrow({ where: { id: row.id }, select: { finalPriceCents: true } });
+      const change = { linkGuestToMember: [{ guestId: row.people[0]!.id, memberId: await youngMember() }] };
+      const nights = [FRI, SAT, SUN];
+      // Both are young once linked, so both need an adult. In no fixed order.
+      const shown = expect.arrayContaining(row.people.map(({ name }) => ({ name, nights })));
+      expect((await preview(row, change, "OFFICER")).adultSupervision).toMatchObject({ nights, children: shown, savingApproves: true });
+
+      const saved = await save(row, change, "OFFICER");
+      expect(saved.http, JSON.stringify(saved.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adminReviewedById: OFFICER, adultSupervisionEvidence: { decided: expect.arrayContaining(row.people.map(({ id }) => ({ guestId: id, nights }))) } });
+      // The row keeps the age it was priced on.
+      expect(await prisma.bookingGuest.findUniqueOrThrow({ where: { id: row.people[0]!.id } })).toMatchObject({ ageTier: "ADULT", isMember: true });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: row.id }, select: { finalPriceCents: true } })).toEqual(before);
+    });
+
+    it("linking a placeholder typed as a youth to an adult member asks nothing and clears the open review", async () => {
+      const row = await seed([["YOUTH", [FRI, SAT]], ["CHILD", [FRI, SAT]]], { review: { status: "PENDING", reason: "Old." } });
+      await asWholeLodge(row);
+      const change = { linkGuestToMember: [{ guestId: row.people[0]!.id, memberId: await newMember() }] };
+      expect((await preview(row, change, "OFFICER")).adultSupervision).toMatchObject({ needsReason: false, nights: [] });
+
+      const saved = await save(row, change, "OFFICER");
+      expect(saved.http, JSON.stringify(saved.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAID", requiresAdminReview: false, adminReviewStatus: null });
     });
 
     it("clears an open review once an adult covers every night", async () => {
@@ -723,10 +769,7 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         const teen = await seed([["YOUTH", [FRI, SAT]]], { ownerId: a.ownerId, order: first === "teenager" ? "1" : "2", ...teenSeed });
         const visitor = await seed([["ADULT", visits], ...alsoVisiting], { ownerId: a.ownerId, parentId: teen.id, order: first === "teenager" ? "2" : "1" });
         if (teenagerIsMember) {
-          const { id } = await prisma.member.create({ data: {
-            email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
-          } });
-          await isMember(teen.people[0]!, id);
+          await isMember(teen.people[0]!, await youngMember());
         }
         return { a, teen, visitor };
       }
@@ -828,28 +871,16 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       expect(await review(b)).toMatchObject({ adminReviewStatus: "APPROVED" });
     });
 
-    it("the booking asked to move still needs its own typed reason, and keeps it through the offer and the move", async () => {
-      // Booked as a youth and an adult member since: they host for the teenager, and their own nights are a child's.
+    it.each(DOORS)("%s: a host booked as a youth and an adult member since is the adult on their own nights, so nobody is asked for a reason", async (door) => {
       const a = await seed([["YOUTH", [FRI, SAT]]], { review: { status: "APPROVED", reason: "Old." } });
       await isMember(a.people[0]!, a.ownerId);
       const b = await teenager(a.ownerId);
 
-      expect(await save(a, MOVED)).toMatchObject({ http: 400, body: { code: "REVIEW_JUSTIFICATION_REQUIRED" } });
-      const typed = { ...MOVED, memberReviewJustification: "Their uncle has the next room." };
-      const offer = await save(a, typed);
+      const offer = await save(a, MOVED, "MEMBER", door);
       expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id, reviewNights: [later(FRI), later(SAT)] }] } });
-
-      // The older date change has nowhere to type it: refused at both steps, pointed at Edit Booking.
-      for (const extra of [{}, accepting(offer.body)]) {
-        const refused = await save(a, { ...MOVED, ...extra }, "MEMBER", "modify-dates");
-        expect(refused).toMatchObject({ http: 400, body: { error: expect.stringMatching(/Open Edit Booking/) } });
-      }
-      expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 400, body: { code: "REVIEW_JUSTIFICATION_REQUIRED" } });
-      expect(await checkIns(a, b)).toEqual([FRI, FRI]);
-
-      const moved = await save(a, { ...typed, ...accepting(offer.body) });
+      const moved = await save(a, { ...MOVED, ...accepting(offer.body) }, "MEMBER", door);
       expect(moved, JSON.stringify(moved.body)).toMatchObject({ http: 200 });
-      expect(await review(a)).toMatchObject({ adminReviewStatus: "PENDING", memberReviewJustification: "Their uncle has the next room.", adultSupervisionEvidence: { uncovered: [{ guestId: a.people[0]!.id, nights: [later(FRI), later(SAT)] }] } });
+      expect(await review(a)).toMatchObject({ requiresAdminReview: false, adminReviewStatus: null });
       expect(await review(b)).toMatchObject({ adminReviewStatus: "PENDING", memberReviewJustification: expect.stringMatching(/^Automatic: /) });
     });
 

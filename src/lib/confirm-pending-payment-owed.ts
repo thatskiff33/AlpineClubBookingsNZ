@@ -10,7 +10,8 @@
  */
 import { BookingStatus } from "@prisma/client";
 
-import { approveConfirmGap, reviewAtHeldConfirm, type SupervisionAnswer } from "@/lib/adult-supervision-confirm";
+import type { SupervisionAnswer } from "@/lib/adult-supervision-answer";
+import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubDateFormat } from "@/lib/club-time";
@@ -40,7 +41,7 @@ export async function moveHoldToPaymentOwed({
     await acquireLodgeCapacityLock(tx, lodgeId);
     const locked = await tx.booking.findUnique({
       where: { id: bookingId },
-      include: { guests: { include: { nights: true } } },
+      include: { guests: { include: { nights: true, member: { select: { ageTier: true } } } } },
     });
     if (!locked || locked.status !== BookingStatus.PENDING) return NO_LONGER_PENDING;
     const review = await reviewAtHeldConfirm(tx, locked, { officer: true, answer, format });
