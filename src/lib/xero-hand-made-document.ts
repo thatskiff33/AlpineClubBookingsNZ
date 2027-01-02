@@ -144,11 +144,19 @@ async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Pr
   return null;
 }
 
+/**
+ * ALP-1295: the app may itself have made this invoice, for an amount a Retry of an
+ * older version then wrote over, and nothing on the row says so. So only one the
+ * officer knows is their own, with nothing paid on it, is ever to be voided.
+ */
+const ownBookingInvoiceAdvice = (after: string) =>
+  ` If you made or changed it in Xero yourself and nothing is paid on it, void it there. ${after} Otherwise leave it as it is: do not void it, remove a payment or press Retry. Ask the treasurer to check it, and any payment on it, before a bank transfer hold runs out.`;
+
 /** ALP-1102: a reversal invoice made for two failed refunds at once is the likely one, and "none was made" would be untrue. ALP-1198: an invoice for another amount is not what the app asked for. */
 const WRONG_AMOUNT_ADVICE: Partial<Record<HandMadeDocumentAsked["purpose"], string>> = {
   "reverse this refund": ` If you made one invoice for two failed refunds, ${VOID_IT_IN_XERO} and make one for each.`,
-  "match this request": ` If it is this booking's invoice and was changed in Xero, ${VOID_IT_IN_XERO}. ${VOIDED_INVOICE_RETRY_STEP}`,
-  "bill this booking": ` If it is this booking's invoice, ${VOID_IT_IN_XERO} and make one for the right amount.`,
+  "match this request": ownBookingInvoiceAdvice(VOIDED_INVOICE_RETRY_STEP),
+  "bill this booking": ownBookingInvoiceAdvice("Then make one for the right amount, and give its number."),
   "bill this change": " If the change is billed on more than one invoice, say instead that it was billed another way.",
 };
 

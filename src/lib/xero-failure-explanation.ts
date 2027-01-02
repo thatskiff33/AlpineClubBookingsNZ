@@ -438,6 +438,13 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     }
     const steps = endedWithoutAnAnswer(code) && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
     if (steps) return { ...template, nextStep: steps, technicalDetail };
+    // ALP-1295: the latest try of a booking's invoice was refused or never left, but Xero may hold an earlier one.
+    const bookingInvoice = input.unansweredRow?.entityType === "INVOICE" && input.unansweredRow.localModel === "Payment" ? input.unansweredRow : null;
+    const lookFirst = bookingInvoice?.mayBeInXero && unansweredCreateSteps(bookingInvoice);
+    if (lookFirst) {
+      const thenTheCause = bookingInvoice.replayable === false ? "" : ` If it is not there, this is what to do about the latest error: ${template.nextStep}`;
+      return { ...template, nextStep: `${EARLIER_SEND_UNANSWERED} ${lookFirst}${thenTheCause}`, technicalDetail };
+    }
     // Resolve asks where the change was billed (`resolveInvoicePrompt`).
     const ask = input.unansweredRow?.resolveInvoiceAsk;
     const asked = ask === "extra" ? EXTRA_INVOICE_NUMBER_ASKED : ask === "booking-or-none" ? BOOKING_INVOICE_NUMBER_ASKED : null;

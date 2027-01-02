@@ -65,7 +65,7 @@ import { MARKED_EDITS_AT_BUILD_KEY } from "@/lib/xero-primary-invoice-fee-at-lin
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { markResolvedInXero } from "@/lib/xero-resolve-mark";
 import type { readAttemptsBeside } from "@/lib/xero-supplementary-invoice-mark";
-import { createMayBeInXero, unansweredBookingSends } from "@/lib/xero-unanswered-write";
+import { bookingInvoiceRetryClaim, createMayBeInXero, unansweredBookingSends } from "@/lib/xero-unanswered-write";
 import { earlierBookingSend } from "@/lib/xero-supplementary-invoice-attempts";
 import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
 
@@ -249,7 +249,9 @@ async function nameInvoiceOnRow({ operation, paymentId, invoice, readAt, built, 
     const named = await readNamedBookingInvoice(payment.bookingId, tx);
     if (named && named.operationId !== row.id) throw new ManualBookingPaymentError(bookingInvoiceAlreadyNamedMessage(named.invoiceNumber), 409);
     if (await handMadeInvoiceUsedElsewhere(tx, operation.id, invoice.invoiceId)) throw new ManualBookingPaymentError(invoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
-    const requestPayload = requestWithOfficerCheck(built ? { ...asRecord(row.requestPayload), [MARKED_EDITS_AT_BUILD_KEY]: built[MARKED_EDITS_AT_BUILD_KEY] } : row.requestPayload, { checkedCents: built?.checkedCents ?? null, checkedFeeCents: built?.checkedFeeCents, nonReplayable: !row.replayable });
+    // The link's run replaces the row's error code, which is all that says its latest send went unanswered (ALP-1295).
+    const keptRequest = bookingInvoiceRetryClaim(row).requestPayload ?? row.requestPayload;
+    const requestPayload = requestWithOfficerCheck(built ? { ...asRecord(keptRequest), [MARKED_EDITS_AT_BUILD_KEY]: built[MARKED_EDITS_AT_BUILD_KEY] } : keptRequest, { checkedCents: built?.checkedCents ?? null, checkedFeeCents: built?.checkedFeeCents, nonReplayable: !row.replayable });
     const claim = { id: row.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: null };
     if (!(await nameInvoiceOnRowWhere(tx, claim, { requestPayload, invoice, by: "officer" }))) throw changed();
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);

@@ -324,6 +324,21 @@ describe("ALP-1270: a send that ended unclearly", () => {
     expect(extra(XERO_ORPHANED_STALE_RUNNING_ERROR_CODE)).toBe(extra("XERO_WRITE_UNANSWERED"));
   });
 
+  it.each([["a 429", "429", raw(429, "Too many requests")], ["a refusal", "400", raw(400, "Refused")], ["a connection that never opened", "0", JSON.stringify({ response: { statusCode: 0, body: "connect ECONNREFUSED 127.0.0.1:443" } })]])(
+    "MUTATION: %s after a send Xero never answered sends the officer to Xero before any Retry (ALP-1295)", (_which, code, message) => {
+      const step = (row: object) => explainXeroFailure({ code, message, entityType: "INVOICE", unansweredRow: { ...booking, ...row } }).nextStep;
+      const plain = step({ mayBeInXero: false });
+      const warned = step({ mayBeInXero: true });
+      expect(warned).toMatch(/^Before you retry or raise anything: Xero never answered an earlier try.*Check Xero for the invoice first\..*give its number.*If it is not there, this is what to do about the latest error: /);
+      expect(warned.endsWith(plain)).toBe(true);
+      expect(plain).not.toContain("earlier try");
+      // Nothing sends this one again, so it is never told to Retry.
+      expect(step({ mayBeInXero: true, replayable: false, resolveInvoiceAsk: "booking-or-none" })).toMatch(/earlier try.*non-replayable.*Check Xero/);
+      expect(step({ mayBeInXero: true, replayable: false, resolveInvoiceAsk: "booking-or-none" })).not.toMatch(/press Retry|make this invoice in Xero by hand/i);
+      // The record's own activity panel, which is not told what Resolve asks.
+      expect(step({ mayBeInXero: true, resolveInvoiceAsk: undefined })).toMatch(/earlier try.*on the Xero operations screen/);
+    });
+
   it("MUTATION: an invoice Xero refused says that Resolve asks for the number of one made by hand (ALP-1295)", () => {
     const step = (ask: "booking-or-none" | "extra") => explainXeroFailure({ code: "400", message: raw(400, "Refused"), entityType: "INVOICE", extraInvoice: ask === "extra", unansweredRow: { ...booking, resolveInvoiceAsk: ask } }).nextStep;
     expect(step("booking-or-none")).toMatch(/Retrying will fail again.*If you make this invoice in Xero by hand, .*asks for its number/);

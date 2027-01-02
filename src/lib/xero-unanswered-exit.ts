@@ -21,6 +21,8 @@ export interface UnansweredCreateRow {
   resolveAsksCreditNoteNumber?: boolean;
   /** Which invoice Resolve asks about (`resolveInvoicePrompt`). */
   resolveInvoiceAsk?: ResolveInvoiceAsk | null;
+  /** Xero may have what an earlier send of this row made, whatever its latest error says (`createMayBeInXero`, asked by the server). */
+  mayBeInXero?: boolean;
   /** Why Resolve would be refused, which says what to do instead. */
   resolveRefusal?: string | null;
 }

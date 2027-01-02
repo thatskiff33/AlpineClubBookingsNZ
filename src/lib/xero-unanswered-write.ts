@@ -122,7 +122,7 @@ export function unansweredBookingSends(row: Parameters<typeof createMayBeInXero>
   return sends.some((send) => send.cents === cents) ? sends : [...sends, { cents, billedChangeIds: [...(markedEditsAtBuild(row.requestPayload) ?? [])] }];
 }
 
-/** What a Retry of a booking's invoice claims its row with: the row as read, and its unanswered sends, which the run's own outcome would otherwise replace (ALP-1295). */
+/** What a Retry of a booking's invoice, or the naming of one, claims its row with: the row as read, and its unanswered sends, which the run's own outcome would otherwise replace (ALP-1295). */
 export function bookingInvoiceRetryClaim(operation: XeroSyncOperation) {
   const [first, ...laterUnansweredSends] = unansweredBookingSends(operation);
   const createSending = first && { earlierSendUnanswered: true, ...first, laterUnansweredSends };

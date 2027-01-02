@@ -11,7 +11,7 @@ import "server-only";
 
 import type { XeroSyncOperation } from "@prisma/client";
 
-import { bookingOwnerXeroContactId } from "@/lib/bank-refund-void-answer";
+import { BOOKING_OWNER_XERO_CONTACT_SELECT, bookingOwnerXeroContactId } from "@/lib/bank-refund-void-answer";
 import { offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -121,7 +121,7 @@ async function recordAnswer(
 /** The booking the extra invoice bills, its queued amount, whose Xero contact it bills now, and what the worker stores on the link of one billed to a group's organiser, whose payment is read by it; undefined for any other. */
 async function billedBooking(operation: XeroSyncOperation): Promise<{ bookingId: string; linkMetadata: Record<string, unknown> | undefined; billsCents: number; contactId: string | null }> {
   const payload = (await findSupplementaryRetrySource(operation))?.payload;
-  const booking = payload && (await prisma.booking.findUnique({ where: { id: payload.bookingId }, include: { payment: true, member: { select: { xeroContactId: true } }, organisation: { select: { name: true, xeroContactId: true } } } }));
+  const booking = payload && (await prisma.booking.findUnique({ where: { id: payload.bookingId }, include: { payment: true, ...BOOKING_OWNER_XERO_CONTACT_SELECT } }));
   if (!payload || !booking) throw new ManualBookingPaymentError(RESOLVE_INVOICE_NO_REQUEST_MESSAGE, 409);
   const billing = await resolveOrganiserBilling(prisma, booking);
   const linkMetadata = billing ? { organiserBilling: true, priceDiffCents: payload.priceDiffCents, changeFeeCents: payload.changeFeeCents, combinedInvoiceId: billing.combinedInvoiceId, bookingId: booking.id } : undefined;

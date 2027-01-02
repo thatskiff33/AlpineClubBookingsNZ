@@ -125,6 +125,28 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: null });
   }
 
+  it("MUTATION: two sends unanswered and both in Xero: once the one named is voided before its link, the other is still accepted", async () => {
+    await h.internetBankingBooking(20_000);
+    await h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
+    h.xero.loseNext("createInvoices", "made");
+    await h.runInto("time-out");
+    const { id } = await h.unansweredRow();
+    const first = { id: h.fake.snapshot().invoices[0]!.invoiceID, number: await h.invoiceNumber() };
+    await h.priceChanges(24_000);
+    h.xero.loseNext("createInvoices", "made");
+    await h.retry(id);
+    const second = { id: h.fake.snapshot().invoices[1]!.invoiceID, number: await h.invoiceNumber() };
+    await h.priceChanges(26_000);
+    await failLink(id, first.number);
+    h.fake.voidInvoice(first.id);
+    await h.retry(id);
+    expect(h.invoiceCents()).toEqual([24_000]);
+    expect(await h.resolve(id, second.number)).toMatchObject({ status: 200 });
+    await h.runWorkers();
+    expect(await bookingPayment()).toMatchObject({ xeroInvoiceId: second.id });
+    expect(h.invoiceCents()).toEqual([24_000, 2_000]);
+  });
+
   it("two refused rows cannot name two invoices while the first link waits", async () => {
     const first = await refusedInvoice();
     await h.reprice(24_000);

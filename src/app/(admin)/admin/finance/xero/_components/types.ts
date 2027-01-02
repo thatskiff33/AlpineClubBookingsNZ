@@ -439,6 +439,8 @@ export interface XeroOperation {
   resolveInvoiceAsk: ResolveInvoiceAsk | null
   /** ALP-1198: what that invoice must be for; null where that is what the booking is worth now. */
   resolveInvoiceAmountCents: number | null
+  /** ALP-1295: Xero may have what an earlier send of this row made, whatever its latest error says. */
+  mayBeInXero?: boolean
 }
 
 export interface XeroInboundEvent {

@@ -48,7 +48,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   getAuthenticatedXeroClient: async () => ({ xero: { accountingApi: { getInvoices: m.getInvoices, getInvoice: m.getInvoice } }, tenantId: "tenant" }),
   callXeroApi: async (call: () => Promise<unknown>) => call(),
 }));
-vi.mock("@/lib/bank-refund-void-answer", () => ({ readPaymentHandMadeNoteExpectation: m.owner, bookingOwnerXeroContactId: (booking: { member?: { xeroContactId: string | null } }) => booking.member?.xeroContactId ?? null }));
+vi.mock("@/lib/bank-refund-void-answer", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-answer")), readPaymentHandMadeNoteExpectation: m.owner }));
 vi.mock("@/lib/xero-primary-invoice-read", () => ({ readBookingForPrimaryInvoice: m.worth }));
 vi.mock("@/lib/payment-transactions", () => ({ lockPaymentForRefundedTotal: async () => void m.order.push("payment row") }));
 vi.mock("@/lib/schedule-after-response", () => ({ scheduleAfterResponse: (run: () => Promise<void>) => void m.after.push(run) }));
@@ -312,6 +312,20 @@ describe("a booking's own invoice Xero cannot have (ALP-1295)", () => {
       m.worth.mockResolvedValue({ booking: null, markedModificationIdsAtBuild: [] });
       expect(await answer(refusedRow(), { invoiceNumber: "INV-0042" })).toEqual(refused(409, RESOLVE_INVOICE_CHANGED_MESSAGE));
     });
+  });
+
+  it("MUTATION: every send Xero never answered is kept on the row as its invoice is named, since the link's run replaces the error code that says so", async () => {
+    const first = { earlierSendUnanswered: true, cents: 20_000, billedChangeIds: ["first"], laterUnansweredSends: [] };
+    m.worth.mockResolvedValue({ booking: { finalPriceCents: 26_000, payment: { changeFeeCents: 0 } }, markedModificationIdsAtBuild: ["first", "second", "third"] });
+    const operation = stored(row({ requestPayload: { invoices: [{ lineItems: [{ quantity: 1, unitAmount: 240 }] }], markedModificationIdsAtBuild: ["second"], createSending: first } }));
+    expect(await answer(operation, { invoiceNumber: "INV-0042" })).toMatchObject({ metadata: { amountCents: 20_000 } });
+    expect(claimOf().data.requestPayload).toMatchObject({ markedModificationIdsAtBuild: ["first"], createSending: { ...first, laterUnansweredSends: [{ cents: 24_000, billedChangeIds: ["second"] }] } });
+  });
+
+  it.each([["one the app may have made", row()], ["one it says it never made", refusedRow()]])("MUTATION: another amount on %s never tells an officer to void an invoice that may be right", async (_name, operation) => {
+    inXero(found({ total: 150 }));
+    const said = (await answer(operation, { invoiceNumber: "INV-0042" })) as { refused: { message: string } };
+    expect(said.refused.message).toMatch(/If you made or changed it in Xero yourself and nothing is paid on it, void it there\..*Otherwise leave it as it is: do not void it, remove a payment or press Retry\. Ask the treasurer/);
   });
 
   it("MUTATION: a copy queued while Xero was read refuses the number under the lock", async () => {
