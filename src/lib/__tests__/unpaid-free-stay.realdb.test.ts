@@ -15,7 +15,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
-import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";

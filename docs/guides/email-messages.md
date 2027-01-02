@@ -882,6 +882,15 @@ ask for a payment that would be refused.
 > before it sends these emails as it always did, with nothing kept for a
 > later run.
 
+> **Upgrade note (ALP-1442).** Three emails now go out in more cases; none is new.
+> **Booking Free Hold Lodge Full**, and the officers' **Admin Booking Bumped**, are also
+> sent when someone leaves an unpaid booking, or agrees to come on it, that leaves it with
+> nothing to pay, and the lodge is full, so it is cancelled at once. Its built-in text is the same. If that
+> booking already had an invoice, a bank transfer or an earlier payment, officers get
+> **Admin Booking Review Waiting** instead, and `{{waitingBedsNote}}` says what each
+> choice does. **Booking Confirmed** now also goes out for an unpaid booking that a
+> change leaves with nothing to pay; before, nothing said it was confirmed.
+
 > **Upgrade note (ALP-1431).** A member gets one new email, **Booking Free Hold Lodge
 > Full**, when their own free booking was left on hold and the lodge is now full, so the
 > hold job cancels it. It says the lodge is full, that nothing was charged, and that they

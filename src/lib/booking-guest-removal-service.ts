@@ -83,6 +83,7 @@ import {
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
 import { capacityOverrideAfterEdit } from "@/lib/booking-capacity-override";
+import { bookingHasCapacityOverride } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { formatDateOnly } from "@/lib/date-only";
@@ -788,7 +789,7 @@ export async function removeBookingGuestInTransaction({
 
   // An officer's approval of an overbooking ends once those left fit, as it does in Edit
   // Booking (ALP-1442, `INV-LOCKOUT-042`). Still over, it stands: a removal asks for no more beds.
-  const partyFits = booking.capacityOverriddenAt !== null &&
+  const partyFits = bookingHasCapacityOverride(booking) &&
     (await checkCapacityForGuestRanges(bookingLodgeId, booking.checkIn, booking.checkOut, remainingGuests, bookingId, tx)).available;
   const { capacityOverriddenAt, capacityOverriddenByMemberId } = capacityOverrideAfterEdit(partyFits ? "fits" : "over-but-no-more-beds", actorMemberId);
   const updatedBooking = await tx.booking.update({

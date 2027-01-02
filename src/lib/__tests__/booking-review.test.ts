@@ -3,15 +3,19 @@ import { AdminReviewStatus, BookingStatus } from "@prisma/client";
 import {
   ADULT_SUPERVISION_REVIEW_REASON,
   adultSupervisionReviewReason,
+  bookingReviewReasonCodes,
+  bookingReviewReasonSentences,
   checkinNotBlockedByPendingReviewFilter,
   isCheckinBlockedByPendingReview,
   minorsReviewAlertShouldFire,
   openReviewBlocksNewPayment,
   openReviewDoesNotBlockNewPaymentFilter,
+  reviewReasonFor,
   waitlistConfirmReviewPark,
   waitlistOfferAsksMembersAgain,
   waitlistOfferWaitsForReview,
 } from "@/lib/booking-review";
+import { NO_ROOM_REVIEW_REASON } from "@/lib/review-reason-label";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
 import type { BookingGuestInput } from "@/lib/booking-create-types";
@@ -31,6 +35,21 @@ describe("the review sentence (INV-HOST-054)", () => {
     const long = adultSupervisionReviewReason(everyOther, CLUB_FORMAT_TEST);
     expect(long).toMatch(/40 nights between/);
     expect(long.length).toBeLessThanOrEqual(300);
+  });
+});
+
+// ALP-1442: the one review on these columns that is not about a child.
+describe("a review of a free booking there is no room for", () => {
+  const review = { requiresAdminReview: true, adminReviewStatus: AdminReviewStatus.PENDING, adultMemberHostingReviewStatus: null, adminReviewReason: NO_ROOM_REVIEW_REASON };
+
+  it("is listed under its own reason, not the children's rule", () => {
+    expect(bookingReviewReasonSentences(bookingReviewReasonCodes(review))).toEqual([NO_ROOM_REVIEW_REASON]);
+    expect(bookingReviewReasonSentences(bookingReviewReasonCodes({ ...review, adminReviewReason: "A child." }))).toEqual([ADULT_SUPERVISION_REVIEW_REASON]);
+  });
+
+  it("is told in full to the owner and officers, and to nobody else", () => {
+    expect(reviewReasonFor(review, { readsNights: true })).toBe(NO_ROOM_REVIEW_REASON);
+    expect(reviewReasonFor(review, { readsNights: false })).toBeNull();
   });
 });
 

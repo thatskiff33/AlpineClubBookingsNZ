@@ -292,6 +292,7 @@ export const REALDB_FILE_SECONDS = {
   "src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts": 9,
   "src/lib/__tests__/voided-modification-note-recount.realdb.test.ts": 4,
   "src/lib/__tests__/voided-note-unproven-unrefund.realdb.test.ts": 14,
+  "src/lib/__tests__/unpaid-free-stay.realdb.test.ts": 14,
   "src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts": 24,
   "src/lib/__tests__/waitlist-day-pass.realdb.test.ts": 9,
   "src/lib/__tests__/waitlist-nights-left.realdb.test.ts": 26,

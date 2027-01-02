@@ -951,7 +951,7 @@ force-confirm (#1668/waitlist), confirm-pending-guests ($0 and priced gates,
 booking's nights are fixed at the moment they run, so the stamp is set once and
 never needs clearing.
 
-The date edits, the batch edit and the guest add instead **reconcile** the
+The date edits, the batch edit, the guest add and the guest removal instead **reconcile** the
 marker. Each says what it did about the beds (`EditBedCheck`), and
 `capacityOverrideAfterEdit` in `src/lib/booking-capacity-override.ts` turns that
 one answer into what is written (ALP-1384):
@@ -960,6 +960,7 @@ one answer into what is written (ALP-1384):
 | --- | --- | --- |
 | Checked them, and the party fits | Cleared | An ordinary date or guest change, including a guest add |
 | Checked them, and an officer confirmed the overbook | Written afresh | A date or batch edit under the admin override |
+| Checked them, still over, and no more are asked for | Left alone | A single-guest removal; in the other edits, one that only takes people or nights off a booking that keeps its beds (ALP-1442) |
 | Did not check: no guest or night moved | Left alone | A price-preserving edit (a corrected name, a saved credit choice, ALP-1282); a work-party correction of a booking whose status holds its beds |
 | Did not check: the status holds no beds | Cleared | An officer's edit of a draft, waitlisted, offered or bumped booking |
 
@@ -974,8 +975,14 @@ club something:
 - **Kept wrongly.** An unpaid booking that holds no beds still pays after others
   have taken them, overbooking the lodge with no officer having agreed to it.
 
-A guest removal checks no beds and leaves the stamp alone. An edit refused for
-beds writes nothing. The marker is **not** cleared on cancel — a cancelled
+**An edit that only takes away is not refused for beds** (ALP-1442), by the batch
+edit, its preview or the date change, when the booking keeps its beds
+(`bookingKeepsItsBeds`), nobody is added and no night needs more beds than before
+(`ownBedsCoverEdit`). Refusing it would leave more people in the lodge, not fewer. A
+booking that keeps no beds is still refused, since paying for it would claim some.
+A single-guest removal never asks whether the edit may go ahead. It counts beds only
+for a stamped booking, and for one it leaves with nothing to pay, which is booked there
+(`INV-MOD-065`). An edit refused for beds writes nothing. The marker is **not** cleared on cancel — a cancelled
 booking never re-enters a re-check, so the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
 the provisional non-member child booking (#738) inherits the same override as
 its member parent — otherwise the parent would survive payment while the

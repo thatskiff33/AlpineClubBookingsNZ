@@ -241,6 +241,8 @@ files=(
   src/lib/__tests__/children-need-an-adult-requests.realdb.test.ts
   # ALP-1431: a hold or an approved booking with nothing to pay, booked or cancelled, and the writers that meet on it.
   src/lib/__tests__/free-hold-settle.realdb.test.ts
+  # ALP-1442: an unpaid booking an edit leaves free, through every edit door: booked with its beds and its charge, refused, or cancelled; and the last bed raced for.
+  src/lib/__tests__/unpaid-free-stay.realdb.test.ts
   # ALP-1376: a paid booking the full lodge cancelled emails its owner once and tells officers once, by every door, with the figures that went back.
   src/lib/__tests__/lodge-full-cancellation-notices.realdb.test.ts
 )
