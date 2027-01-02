@@ -500,6 +500,21 @@ async function expectFreshPaymentSettles(fresh: { status: number; body: Record<s
     return minted.body.paymentIntentId as string;
   }
 
+  // #5959: the separate guest-add route left this open card payment standing.
+  it("adding a guest cancels the open $200 card payment, and the pay step then asks for the new price", async () => {
+    const superseded = await mintOnPayStep();
+    await edit({ addGuests: [ADDED_GUEST] });
+
+    expect(stripe.intents.get(superseded)).toMatchObject({ amount: 20_000, status: "canceled" });
+    expect(await supersededOperations(superseded)).toEqual([
+      { type: PaymentRecoveryOperationType.CANCEL_PAYMENT_INTENT, status: PaymentRecoveryOperationStatus.SUCCEEDED },
+    ]);
+    const fresh = await payStep();
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(200);
+    expect(fresh.body.chargedAmountCents).toBe(PRICE_CENTS + GUEST_CENTS);
+    expect(fresh.body.paymentIntentId).not.toBe(superseded);
+  });
+
   it("the confirm door: Stripe was down for the edit's cancel, and the old tab's capture is confirmed after the price came back", async () => {
     const superseded = await mintOnPayStep();
     stripe.failCancel = true;

@@ -53,6 +53,7 @@ import {
   type InProgressGuestRangePlanResult,
 } from "@/lib/booking-edit-guest-ranges";
 import type { EditBedCheck, SkippedBedCheck } from "@/lib/booking-capacity-override";
+import { ownBedsCoverEdit } from "@/lib/booking-edit-freed-nights";
 import {
   cleanupChoreAssignmentsForDateChange,
   cleanupChoreAssignmentsForGuestStayRanges,
@@ -1695,27 +1696,16 @@ export async function calculateModifiedPricing(
       nightDetails: shared.nightDetails,
     };
   } else {
-    capacity =
+    const asked =
       capacityPlan && editableFrom
-        ? await checkCapacityForGuestRanges(
-            pricingLodgeId,
-            // #2029: capacityRangeStart, not editableFrom — see the
-            // partner-shared branch above; unchanged for mid-stay edits.
-            capacityPlan.capacityRangeStart,
-            newCheckOut,
-            capacityPlan.capacityGuestRanges,
-            bookingId,
-            tx,
-          )
-        : await checkCapacityForGuestRanges(
-            pricingLodgeId,
-            newCheckIn,
-            newCheckOut,
-            policyAdjustedGuestsForPricing,
-            bookingId,
-            tx,
-          );
-    if (!capacity.available) {
+        ? // #2029: capacityRangeStart, not editableFrom — see the
+          // partner-shared branch above; unchanged for mid-stay edits.
+          { checkIn: capacityPlan.capacityRangeStart, checkOut: newCheckOut, guests: capacityPlan.capacityGuestRanges }
+        : { checkIn: newCheckIn, checkOut: newCheckOut, guests: policyAdjustedGuestsForPricing };
+    capacity = await checkCapacityForGuestRanges(pricingLodgeId, asked.checkIn, asked.checkOut, asked.guests, bookingId, tx);
+    if (!capacity.available && ownBedsCoverEdit(booking, asked, { addsGuests: Boolean(normalizedAddGuests?.length) })) {
+      bedCheck = "over-but-no-more-beds";
+    } else if (!capacity.available) {
       if (!adminOverride) {
         // Member / non-override path: a held night is unavailable exactly like a
         // full lodge (ADR-001 decision 6, issue #118) — no exclusive signal.

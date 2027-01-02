@@ -130,9 +130,8 @@ export async function findUncountedInvoices(listed: readonly Invoice[]): Promise
  * releases the void. Only on a row with no invoice and no mark by hand: any other
  * state stands. Null, where nothing was looked at, clears an old list.
  *
- * It NEVER adds a row. "Age today" billing may read a season row's `createdAt` as the
- * day the member joined (`partSeasonJoin`), so a new one could change their bill. The
- * preview names a member with no row as one it could not check ({@link membersLeftOnVoid}).
+ * It NEVER adds a row: releasing a void leaves the member's records as it found them.
+ * The preview names a member with no row as one it could not check ({@link membersLeftOnVoid}).
  */
 export async function saveUncountedBesideVoid(
   tx: Pick<Prisma.TransactionClient, "memberSubscription">,

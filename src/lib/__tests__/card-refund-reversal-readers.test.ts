@@ -48,7 +48,7 @@ const READERS: Array<{ file: string; token: string; count: number }> = [
   { file: "src/app/api/admin/bookings/search/route.ts", token: "...NOT_CARD_REFUND_REVERSAL_INVOICE,", count: 1 },
   { file: "src/lib/xero-resolved-in-xero-fences.ts", token: "...NOT_CARD_REFUND_REVERSAL_INVOICE,", count: 1 },
   { file: "src/lib/xero-credit-note-outside-spend.ts", token: "...NOT_CARD_REFUND_REVERSAL_INVOICE_LINK,", count: 1 },
-  { file: "src/lib/xero-inbound/modification-note-refunds.ts", token: "...NOT_CARD_REFUND_REVERSAL_INVOICE_LINK,", count: 1 },
+  { file: "src/lib/xero-inbound/bank-transfer-payment-of-invoice.ts", token: "...NOT_CARD_REFUND_REVERSAL_INVOICE_LINK,", count: 1 },
   { file: "src/lib/xero-sync-now.ts", token: "link.role !== CARD_REFUND_REVERSAL_INVOICE_ROLE", count: 1 },
   { file: "src/lib/xero-booking-repair-analysis.ts", token: "isAdmissibleRepairOperation(operation, XERO_OUTBOX_BOOKING_INVOICE_TYPE)", count: 1 },
   { file: "src/lib/xero-inbound/invoice.ts", token: "...(retired ?? {}),", count: 1 },

@@ -113,8 +113,12 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     reason: "#4519: the close reverses the charge in the journal exactly and lets go of the cash applied to it, excluding a cancellation credit or an age-up credit letting off part of the same charge. Taken first, then the charge row by its guarded claim. No provider call inside.",
   },
   {
-    site: "applyChange#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
-    reason: "ALP-1396: takes a voided charge out of the journal because another invoice covers everyone on it, or puts it back once that cover goes, excluding a re-bill, a cancellation credit or an age-up credit of the same charge. A short transaction after the Xero reads: this key, then the charge row, then every local fact again. Not taken for the officer's task, which moves no money.",
+    site: "settleVoidedChargeIn#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "ALP-1396: takes a voided charge out of the journal because another invoice covers everyone on it, or puts it back once that cover goes, excluding a re-bill, a cancellation credit or an age-up credit of the same charge. A short transaction after the Xero reads: this key, then the charge row, then every local fact again. Not taken for the officer's task, which moves no money. The member-money trial run (#4521) runs this same body inside its season transaction, which already holds this key and the charge row, and rolls it back.",
+  },
+  {
+    site: "postSeasonHistory#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "#4521 (M9 part 4a): the trial run posts one family's season of old subscription bills through the live doors and always rolls back. It takes back revenue where a voided bill was replaced or is covered, as a re-billing confirm and the cover check do, so it takes this key first, then the season's key (`lockSubscriptionBillingSeason`), then each bill's row in id order: the billing confirm's own order. No new key, no new order, no provider call: Xero was read before, on the live site, into a file. For a restored copy only.",
   },
   {
     site: "reviewMembershipCancellationParticipant#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
@@ -277,13 +281,8 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
       "Confirming a draft moves money and claims capacity in one transaction, so the global tier excludes cancel and settlement while the lodge tier serialises the bed claim.",
     invariant: "INV-LOCK-002",
   },
-  {
-    site: "POST /api/bookings/[id]/guests#1",
-    tier: "GLOBAL",
-    reason:
-      "Adding guests reprices the booking and claims further beds, so it belongs in both cohorts; the subscription-lockout read is deliberately hoisted out so no provider call runs under the locks.",
-    invariant: "INV-LOCK-002",
-  },
+  // #5959 removed the guest-add route, so its one global site is gone; guests
+  // are added by `modifyBookingBatch`, registered below.
   {
     site: "POST /api/bookings/[id]/waitlist-confirm#1",
     tier: "GLOBAL",

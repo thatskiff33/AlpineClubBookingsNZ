@@ -19,12 +19,13 @@ import {
   XeroAppliedCreditDeallocationEventualConsistencyError,
   XeroAppliedCreditOperationBusyError,
 } from "./xero-applied-credit-operation-serialization";
+import { recordedAllocationCents } from "./xero-applied-credit-allocation-provenance";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "./xero-applied-credit-allocation-repair";
 import { exactProviderAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { compareOrdinal } from "@/lib/ordinal-order";
+import { releaseNewestSlicesFirst } from "./xero-applied-credit-plan";
 
 // Bounded backstop for the eventual-consistency requeue path (#1924). Xero's
 // read-after-write is not guaranteed, so a stale re-GET immediately after a
@@ -110,21 +111,13 @@ export interface PlannedAppliedCreditDeallocationGroup {
   rowTargets: Array<{ id: string; currentCents: number; targetCents: number }>;
 }
 
-/** Reduce newest slices first; lot order is conservation-neutral. */
+/** Reduce newest slices first (`releaseNewestSlicesFirst`); lot order is conservation-neutral. */
 export function planAppliedCreditDeallocation(
   rows: DeallocationRow[],
   desiredAppliedCents: number
 ): PlannedAppliedCreditDeallocationGroup[] {
   const total = rows.reduce((sum, row) => sum + row.amountCents, 0);
-  let toRelease = Math.max(0, total - Math.max(0, desiredAppliedCents));
-  const targets = new Map<string, number>();
-  for (const row of [...rows].sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || compareOrdinal(b.id, a.id)
-  )) {
-    const released = Math.min(row.amountCents, toRelease);
-    targets.set(row.id, row.amountCents - released);
-    toRelease -= released;
-  }
+  const targets = releaseNewestSlicesFirst(rows, total - Math.max(0, desiredAppliedCents));
 
   const groups = new Map<string, PlannedAppliedCreditDeallocationGroup>();
   for (const row of rows) {
@@ -176,12 +169,7 @@ function linkedCurrentCents(links: AllocationLinkSnapshot[]): number | null {
   const byAnchor = new Map<string, number>();
   for (const link of links) {
     const metadata = metadataRecord(link.metadata);
-    const value =
-      typeof metadata?.rowTargetCents === "number"
-        ? metadata.rowTargetCents
-        : typeof metadata?.amountCents === "number"
-          ? metadata.amountCents
-          : null;
+    const value = recordedAllocationCents(metadata);
     if (value === null || !Number.isInteger(value) || value < 0) return null;
     const anchor = `${link.localModel}:${link.localId}:${link.role}`;
     const existing = byAnchor.get(anchor);

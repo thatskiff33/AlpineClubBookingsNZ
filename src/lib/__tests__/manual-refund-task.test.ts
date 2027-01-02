@@ -345,6 +345,7 @@ vi.mock("@/lib/member-credit", () => {
   };
 });
 
+import { dismissHandBackWithReason } from "@/lib/manual-refund-task-dismiss-reason";
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
@@ -3139,6 +3140,58 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       3000,
       { createdByMemberId: "admin-1", refundMethod: "internet-banking", handBackTaskId: "task-1", paidAnotherWayTaskId: "task-1", store: tx }
     );
+  });
+
+  // #5739 (`INV-PAY-116`): the officer's answer words a cancellation's note. Both doors, both kinds of task, and
+  // words only: the amount, method and task key are the same whatever they answer.
+  describe("a cancellation hand-back's note says how the officer paid it (#5739)", () => {
+    const TASKS = {
+      "own hand-back": { occurrenceKey: null, source: "INTERNET_BANKING", ownRecord: false, keys: { handBackTaskId: "task-1" } },
+      "later hand-back on its own record": { occurrenceKey: null, source: "INTERNET_BANKING", ownRecord: true, keys: { handBackTaskId: "task-1", paidAnotherWayTaskId: "task-1" } },
+      "card-shortfall bank part": { occurrenceKey: "cancel-card-shortfall:booking-1", source: "STRIPE", ownRecord: false, keys: { paidAnotherWayTaskId: "task-1" } },
+    } as const;
+    const DOORS = {
+      "Mark paid back": (handedBackInCash: boolean | null) =>
+        resolveManualRefundTask({
+          taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null,
+          direction: null, recordedNightPrices: null, handedBackInCash,
+        }, CLUB_FORMAT_TEST),
+      "Already paid another way": (handedBackInCash: boolean | null) =>
+        dismissHandBackWithReason({ taskId: "task-1", reason: "paid-another-way", note: "Paid at the lodge.", handedBackInCash, actingMemberId: "admin-1" }, CLUB_FORMAT_TEST),
+    } as const;
+    const ANSWERS = [["cash", true], ["bank transfer", false], ["no answer", null]] as const;
+    const cases = (Object.keys(TASKS) as (keyof typeof TASKS)[]).flatMap((task) =>
+      (Object.keys(DOORS) as (keyof typeof DOORS)[]).flatMap((door) =>
+        ANSWERS
+          // "Already paid another way" refuses without an answer, so it has no such note.
+          .filter(([, inCash]) => door === "Mark paid back" || inCash !== null)
+          .map(([label, inCash]) => ({ task, door, label, inCash }))));
+
+    it.each(cases)("MUTATION: $task, $door, $label", async ({ task, door, inCash }) => {
+      const { occurrenceKey, source, ownRecord, keys } = TASKS[task];
+      if (ownRecord) mocks.cancellationHandBackNotedOnItsOwnRecord.mockResolvedValueOnce(true);
+      mocks.manualRefundTaskFindUnique.mockResolvedValue({
+        id: "task-1", bookingId: "booking-1", paymentId: "payment-1", amountCents: 2000, raisedAmountCents: 2000,
+        kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK, occurrenceKey, status: ManualRefundTaskStatus.OPEN, payment: { source },
+        booking: { memberId: "member-1", lodgeId: "lodge-1", status: "CANCELLED", payment: { id: "payment-1", status: "PARTIALLY_REFUNDED", xeroInvoiceId: "inv-1" } },
+      });
+      mocks.paymentTransactionFindMany.mockResolvedValue([
+        { id: "txn-bank", source: "INTERNET_BANKING", stripePaymentIntentId: null, amountCents: 2000, refundedAmountCents: 0 },
+      ]);
+
+      await DOORS[door](inCash);
+
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledTimes(1);
+      expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment-1", 2000, {
+        createdByMemberId: "admin-1",
+        refundMethod: "internet-banking",
+        ...(inCash ? { noteWording: "cash" } : {}),
+        ...keys,
+        store: tx,
+      });
+      // The booking ledger's line keeps the internet-banking method either way.
+      expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 2000, refundMethod: "internet-banking" }));
+    });
   });
 
   it("completes an EDIT refund hand-back like any hand-back but sends Xero nothing: the edit's credit note already stands (D-3813-6, INV-PAY-117)", async () => {

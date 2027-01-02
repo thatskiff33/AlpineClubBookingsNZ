@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
-import { finishFreeHold } from "@/lib/free-hold-settle";
+import { finishFreeHold, settleFreeStayAfterAnswer, type FreeHoldOutcome } from "@/lib/free-hold-settle";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -125,6 +125,8 @@ export type MemberGuestConsentOutcome =
       outcome: "APPROVED";
       /** #3827: what the acceptance did to the booking's promo codes, if anything. */
       reprice?: GuestAcceptanceReprice;
+      /** ALP-1442: what became of a booking the yes left owing nothing. */
+      freeHold?: FreeHoldOutcome;
     }
   /**
    * `creditCents` is what the reduction actually settled as account credit, read
@@ -143,6 +145,15 @@ export type MemberGuestConsentOutcome =
     }
   /** Somebody (or the sweep) got there first. No side effects, ever. */
   | { outcome: "ALREADY_RESOLVED" };
+
+/** Whether the re-price wrote a change, and so ran the settle step and owes its after-commit half (ALP-1442). */
+const repriceSettledStay = (reprice: GuestAcceptanceReprice): reprice is Extract<GuestAcceptanceReprice, { repriced: true }> =>
+  reprice.repriced && reprice.bookingModificationId !== null;
+
+/** ALP-1442 (`INV-MOD-065`): an agreement left the booking with nothing to pay and the lodge had no room, so it was cancelled. */
+export function consentCancelledBooking(outcome: MemberGuestConsentOutcome): boolean {
+  return outcome.outcome === "APPROVED" && outcome.freeHold?.outcome === "cancelled";
+}
 
 export class MemberGuestConsentError extends Error {
   constructor(
@@ -664,9 +675,12 @@ export async function respondToMemberGuestConsent(params: {
             "A guest's acceptance left the booking's promo codes as they were (#3827)",
           );
         }
-        return reprice.repriced
-          ? ({ outcome: "APPROVED", reprice } as const)
-          : ({ outcome: "APPROVED" } as const);
+        // ALP-1442: their yes can clear a child's review on a booking that owes nothing, with a
+        // code or not, and nothing else would then book it. A re-price that settled has done it.
+        const freeHold = repriceSettledStay(reprice)
+          ? reprice.freeHold
+          : await settleFreeStayAfterAnswer(tx, bookingId, { format, journal, today: clubTodayDateOnly, actorMemberId, notifyMember: true });
+        return { outcome: "APPROVED", freeHold, ...(reprice.repriced ? { reprice } : {}) } as const;
       }
 
       const claimed = await claimConsentTransition(
@@ -965,6 +979,11 @@ async function runConsentAfterCommitSteps(
       reprice: outcome.reprice,
       format,
     });
+  }
+
+  // The re-price's own steps finish a stay it settled; one settled with no re-price is finished here.
+  if (outcome.outcome === "APPROVED" && outcome.freeHold && !(outcome.reprice && repriceSettledStay(outcome.reprice))) {
+    await finishFreeHold(bookingId, outcome.freeHold, { format, job: "guestConsentApproval", actorMemberId });
   }
 
   if (outcome.outcome === "APPROVED") {
@@ -1344,7 +1363,9 @@ async function notifyMemberGuestConsentOutcome(params: {
     // #3369: ONE home for "is there an address to send to?" — see
     // `bookingOwnerEmail()`.
     const ownerEmail = bookingOwnerEmail(booking);
-    if (ownerEmail) {
+    // ALP-1442: "is confirmed on your booking" is false of one their yes cancelled, and its owner has the email about that.
+    const bookingCancelled = consentCancelledBooking(outcome);
+    if (ownerEmail && !bookingCancelled) {
       try {
         await sendMemberGuestConsentOutcomeEmail({
           // #3369: a school has no member to name, and the recipient kind that
@@ -1395,7 +1416,7 @@ async function notifyMemberGuestConsentOutcome(params: {
         target: guest,
         answer:
           outcome.outcome === "APPROVED"
-            ? { kind: "APPROVED" }
+            ? { kind: bookingCancelled ? "APPROVED_BOOKING_CANCELLED" : "APPROVED" }
             : outcome.outcome === "DECLINED"
               ? { kind: "DECLINED_REMOVED" }
               : { kind: "DECLINED_STILL_ON_BOOKING" },

@@ -602,7 +602,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       const { retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
       const { runBankRefundVoidFollowUp } = await import("@/lib/bank-refund-void-follow-up");
       for (let night = 0; night < 2; night += 1) {
-        await runBankRefundVoidFollowUp({ writes: true });
+        await runBankRefundVoidFollowUp({ paymentNoteWrites: true });
         await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
         await arrive(PAID, 5_000);
       }

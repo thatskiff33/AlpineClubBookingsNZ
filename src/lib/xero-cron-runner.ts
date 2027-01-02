@@ -403,7 +403,8 @@ async function runXeroCronTaskListUnderClaim(
         }
       } else if (task === "bank-refund-voids") {
         // #4162: local rows only, so it runs whether or not Xero is connected.
-        // Report-only unless XERO_ENABLE_BANK_REFUND_VOID_WRITES is true. A
+        // The payments' own notes are report-only unless XERO_ENABLE_BANK_REFUND_VOID_WRITES
+        // is true; refund requests' (#4391) always write. A
         // note that failed is recorded FAILURE with the summary, like the heal.
         const followUp = await runRecordedXeroTask({
           task,

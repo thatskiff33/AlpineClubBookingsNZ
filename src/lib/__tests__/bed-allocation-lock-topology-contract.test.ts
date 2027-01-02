@@ -441,6 +441,23 @@ describe("bed allocation lock topology", () => {
     ]);
   });
 
+  // #5959: Edit Booking is now the one way to add a guest. Nothing pinned that it
+  // reads the booking it prices and checks beds for AFTER the lodge key: with the
+  // key moved below that read, every suite still passed.
+  it("locks global then lodge before Edit Booking re-reads the booking it changes", () => {
+    const file = "src/lib/booking-batch-modification-service.ts";
+    const door = functionBody(source(file), "export async function modifyBookingBatch(");
+    const transaction = door.slice(door.indexOf("pg_advisory_xact_lock(1)"));
+    expectInOrder(transaction, [
+      "pg_advisory_xact_lock(1)",
+      "select: { lodgeId: true }",
+      "await acquireLodgeCapacityLock(tx, bookingLodgeId)",
+      "const booking = await tx.booking.findUnique({",
+      "assertBookingModifiable(booking,",
+    ]);
+    expect(transaction.split("acquireLodgeCapacityLock(").length - 1, "one lodge key").toBe(1);
+  });
+
   // #4517 M5b review M1: an edit door's credit writers (the reduction mint, the paid-reduction give-back, the
   // clamp) re-enter the owner's credit key taken before any Payment write, as credit-note repairs order them.
   it.each([
@@ -467,6 +484,12 @@ describe("bed allocation lock topology", () => {
   it("locks the member's credit before releasing a full hold's promo rows", () => {
     const cancel = functionBody(stripComments(source("src/lib/hold-lodge-full-cancel.ts")), "async function cancelHoldForFullLodge(");
     expectInOrder(blankLiterals(cancel), ["await lockMemberCreditLedger(", "await releaseBookingPromoRedemptions("]);
+  });
+
+  // ALP-1442: an acceptance can end in that cancel, so it takes the key before it locks a promo row.
+  it("locks the member's credit before a guest acceptance re-prices the promo rows", () => {
+    const reprice = functionBody(stripComments(source("src/lib/booking-guest-acceptance-reprice.ts")), "async function repriceBookingAfterGuestAcceptance(");
+    expectInOrder(blankLiterals(reprice), ["await lockBookingOwnerCreditLedger(", "await priceStoredBookingPromotions("]);
   });
 
   it("calls restoreCreditFromBooking only after the global (or member) key, and takes no wider key after it", () => {

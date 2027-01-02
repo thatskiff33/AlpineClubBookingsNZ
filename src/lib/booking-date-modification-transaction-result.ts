@@ -9,6 +9,7 @@ import type { PaymentSource, PaymentStatus } from "@prisma/client";
 
 import type { NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
+import type { FreeHoldOutcome } from "@/lib/free-hold-settle";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
 import type { BookingModificationSettlementMethod } from "@/lib/booking-modify";
@@ -33,6 +34,8 @@ export type DateModificationTransactionResult =
     additionalAmountCents: number;
     billedToOrganiserCents: number; // #4299: invoiced to the group organiser, not asked of this member
     booking: ModifiedBooking;
+    /** ALP-1442: what became of a booking this change left free; `finishFreeHold` runs its after-commit half. */
+    freeHold: FreeHoldOutcome;
     priceDiffCents: number;
     changeFeeCents: number;
     refundAmountCents: number;

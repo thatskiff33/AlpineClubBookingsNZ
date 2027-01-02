@@ -260,7 +260,8 @@ describe("#3123 reshaped seams keep their required club day", { timeout: CENSUS_
     // same club's day, and the count is seven again. #5005 (child B) made it
     // eight: a paid-booking import's reversal keeps a booking whose stay has
     // started (`booking-import/reverse.ts`), on the club's day the route
-    // resolves before any transaction opens.
+    // resolves before any transaction opens. #5959 removed the guest-add route
+    // and with it one `getBookingEditPolicy`, so thirteen is twelve.
     const sources = productionSources();
     let policyCalls = 0;
     let startedCalls = 0;
@@ -270,7 +271,7 @@ describe("#3123 reshaped seams keep their required club day", { timeout: CENSUS_
       policyCalls += callArguments(code, "getBookingEditPolicy").length;
       startedCalls += callArguments(code, "bookingStayHasStarted").length;
     }
-    expect(policyCalls).toBe(13);
+    expect(policyCalls).toBe(12);
     expect(startedCalls).toBe(8);
   });
 });

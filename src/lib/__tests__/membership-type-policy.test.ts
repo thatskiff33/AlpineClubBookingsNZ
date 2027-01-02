@@ -649,7 +649,6 @@ describe("membership type booking policy route integration", () => {
     const sources = [
       "src/lib/booking-modify-plan.ts",
       "src/lib/booking-date-modification-service.ts",
-      "src/app/api/bookings/[id]/guests/route.ts",
     ];
 
     for (const path of sources) {

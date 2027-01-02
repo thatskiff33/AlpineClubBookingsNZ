@@ -46,8 +46,8 @@ declare const SEEDING_BRAND: unique symbol;
  * Whether new linked-member guest rows are seeded from the profile: the field
  * toggle, read BEFORE the booking transaction opens and passed in as a value
  * (`INV-LOCK-004`) — a settings read under the capacity lock would take a second
- * pooled connection. REQUIRED by every booking create, request, modify and
- * add-guest pipeline, so a pipeline that forgot it does not compile.
+ * pooled connection. REQUIRED by every booking create, request and
+ * modify pipeline, so a pipeline that forgot it does not compile.
  */
 export interface BookingGuestDietarySeeding {
   readonly [SEEDING_BRAND]: true;

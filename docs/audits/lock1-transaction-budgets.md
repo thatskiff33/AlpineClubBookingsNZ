@@ -187,7 +187,6 @@ the opener's callback.
 | `app/api/admin/refund-requests/[id]/route.ts` | \$transaction | `PUT#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/confirm-draft/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/guests/[guestId]/route.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` | defaults | budget |
-| `app/api/bookings/[id]/guests/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/waitlist-confirm/route.ts` | \$transaction | `POST#1` | direct | defaults | budget |
 | `app/api/bookings/[id]/waitlist-confirm/route.ts` | \$transaction | `POST#2` | direct | 5 s / 10 s, named | exception |
 | `app/api/lodge/guests/[date]/depart/route.ts` | \$transaction | `PUT#1` | direct | defaults | budget |
@@ -293,7 +292,8 @@ the opener's callback.
 | `lib/member-guest-consent-service.ts` | \$transaction | `expireMemberGuestConsent#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
-| `lib/member-money-back-post.ts` | \$transaction | `lockBookingsForBackPost#1` | `lockBookingForBackPost` → `postBookingHistory`, or `lockBookingsForBackPost` → `postGroupHistory` | shared budget (new in #4521; always rolls back) | budget |
+| `lib/member-money-back-post.ts` | \$transaction | `lockBookingsForBackPost#1` | `lockBookingForBackPost` → `postBookingHistory`, or `lockBookingsForBackPost` → `postGroupHistory`, or `lockBookingsForBackPost` → `postCreditSubject` | shared budget (new in #4521; always rolls back) | budget |
+| `lib/member-money-back-post-subscriptions.ts` | \$transaction | `postSeasonHistory#1` | `postSeasonHistory` | shared budget (new in #4521; always rolls back) | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/membership-cancellation-admin.ts` | \$transaction | `reviewMembershipCancellationParticipant#1` | direct | defaults (#4519) | budget |

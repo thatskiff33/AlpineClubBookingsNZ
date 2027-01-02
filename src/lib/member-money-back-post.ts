@@ -23,9 +23,12 @@ import "server-only";
  *
  * NEVER GUESSED. A booking that cannot be proved is left out whole and listed
  * with its reason and both figures. Every event takes the day its own record
- * says (`-dates.ts`), never the day of the run. Where account credit is not in
- * the journal yet, the cash is posted and not collected, so the credit can go
- * first when part 3 posts it.
+ * says (`-dates.ts`), never the day of the run.
+ *
+ * ACCOUNT CREDIT (`-credit.ts`, part 3). A booking any credit was spent on, or
+ * came from, is posted and judged with that member's whole credit and every
+ * other booking it touched, in one transaction. A member whose credit touched
+ * no booking is tried after the bookings.
  *
  * GROUPS (`-group.ts`). A joiner whose organiser paid for them is posted and
  * judged with the whole group, in one transaction, where the first of its
@@ -44,11 +47,14 @@ import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projecti
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementPopulationIds } from "@/lib/member-money";
+import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { isBookingJournalInactive, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { formatCents } from "@/lib/utils";
 import { isTransactionTimeLimit } from "@/lib/prisma-errors";
 import { leftOut, plainMessage, postBookingHistory, type TrialContext } from "@/lib/member-money-back-post-booking";
-import { currentPaymentOf, postGroupHistory, readJoinerOf } from "@/lib/member-money-back-post-group";
+import { noFindings, notTried, postCreditSubject, readCreditSubject, type CreditFindings, type CreditSeed, type CreditSubject, type CreditTry } from "@/lib/member-money-back-post-credit";
+import { isCreditOutcome, type TrialCreditOutcome } from "@/lib/member-money-back-post-credit-report";
+import { currentPaymentOf, lockGroupForHistory, postGroupHistory, readJoinerOf } from "@/lib/member-money-back-post-group";
 import { isGroupOutcome, joinerIdsOf, type TrialGroupOutcome, type TrialGroupPayment } from "@/lib/member-money-back-post-group-report";
 import type { MemberMoneyTrial, TrialLock, TrialOutcome, TrialRefusal } from "@/lib/member-money-back-post-report";
 
@@ -57,18 +63,28 @@ type Tx = Prisma.TransactionClient;
 /** Between two bookings or groups, so whatever waits on the club-wide key gets a turn. */
 export const TRIAL_PAUSE_MS = 250;
 
-/** What one transaction posts: a booking, with the joiner's organiser where one has still to pay for it, or a paid group. */
-type Subject = { kind: "booking"; bookingId: string; awaitingOrganiser: string | null } | { kind: "group"; settlementId: string };
-/** What it came to. An organiser can pay for a joiner between the run's read of it and these locks: then the whole group is what to try. */
-type Posted = TrialOutcome | { kind: "PAID_FOR_SINCE"; organiserBookingId: string };
+/** What one transaction posts: a booking, with the joiner's organiser where one has still to pay for it; a paid group; or a member's credit with every booking it touched. */
+type Subject = { kind: "booking"; bookingId: string; awaitingOrganiser: string | null } | { kind: "group"; settlementId: string } | { kind: "credit"; seed: CreditSeed; findings: CreditFindings };
+/** What it came to. An organiser can pay for a joiner, or credit be spent, between the run's read of it and these locks: then the whole group, or the credit's whole subject, is what to try. */
+type Posted = Exclude<TrialOutcome, TrialCreditOutcome> | CreditTry | { kind: "PAID_FOR_SINCE"; organiserBookingId: string } | { kind: "CREDIT_SINCE"; bookingId: string };
+
+/** One of these bookings with account credit on it: read under the locks, because the run chose how to try them before. */
+const bookingWithCredit = async (tx: Tx, bookingIds: readonly string[]): Promise<string | null> => {
+  const row = await tx.memberCredit.findFirst({ where: bookingsCreditRowsWhere(bookingIds), select: { appliedToBookingId: true, sourceBookingId: true } });
+  return bookingIds.find((id) => id === row?.appliedToBookingId || id === row?.sourceBookingId) ?? null;
+};
 
 async function postSubject(tx: Tx, subject: Subject, context: TrialContext, onGlobalLock: () => void): Promise<Posted> {
-  if (subject.kind === "group") return postGroupHistory(tx, subject.settlementId, context, onGlobalLock);
-  const { bookingId, awaitingOrganiser } = subject;
-  if (awaitingOrganiser !== null && await lockBookingForBackPost(tx, bookingId, onGlobalLock) && (await readJoinerOf(tx, bookingId))?.isPaid) {
-    return { kind: "PAID_FOR_SINCE", organiserBookingId: awaitingOrganiser };
+  if (subject.kind === "credit") return postCreditSubject(tx, subject.seed, subject.findings, context, onGlobalLock);
+  if (subject.kind === "group") {
+    const onCredit = await bookingWithCredit(tx, await lockGroupForHistory(tx, subject.settlementId, onGlobalLock));
+    return onCredit ? { kind: "CREDIT_SINCE", bookingId: onCredit } : postGroupHistory(tx, subject.settlementId, context);
   }
-  return postBookingHistory(tx, bookingId, context, onGlobalLock);
+  const { bookingId, awaitingOrganiser } = subject;
+  const isThere = await lockBookingForBackPost(tx, bookingId, onGlobalLock);
+  if (isThere && await bookingWithCredit(tx, [bookingId])) return { kind: "CREDIT_SINCE", bookingId };
+  if (isThere && awaitingOrganiser !== null && (await readJoinerOf(tx, bookingId))?.isPaid) return { kind: "PAID_FOR_SINCE", organiserBookingId: awaitingOrganiser };
+  return postBookingHistory(tx, bookingId, context);
 }
 
 /** Ends a booking's or group's transaction with its outcome. Thrown for every one, ready or not: this is the rollback. */
@@ -80,8 +96,8 @@ class TrialRollback extends Error {
 }
 
 /** What a transaction that failed says of its booking or group; a refusal of the journal's own is caught where the dollars are known. */
-function failureWords(error: unknown, id: string): { reason: TrialRefusal; detail: string } {
-  const message = plainMessage(error, id);
+function failureWords(error: unknown, ...ids: string[]): { reason: TrialRefusal; detail: string } {
+  const message = plainMessage(error, ...ids);
   if (isLockTimeout(error)) return { reason: "LOCK_TIMEOUT", detail: `another writer held these records too long (${message})` };
   if (isTransactionTimeLimit(error)) return { reason: "TOOK_TOO_LONG", detail: `it did not finish within ${LOCK1_HOLDER_TRANSACTION_BUDGET.timeout / 1000} seconds` };
   return { reason: "UNEXPECTED_ERROR", detail: message };
@@ -90,7 +106,7 @@ function failureWords(error: unknown, id: string): { reason: TrialRefusal; detai
 /** One booking or group, in a transaction that always throws its rollback. The only place this command opens one. */
 async function tryOne(client: Pick<PrismaClient, "$transaction">, subject: Subject, context: TrialContext): Promise<{ outcome: Posted | { kind: "FAILED"; error: unknown }; lock: TrialLock | null }> {
   let lockedAt: number | null = null;
-  const of = subject.kind === "group" ? subject.settlementId : subject.bookingId;
+  const of = subject.kind === "group" ? subject.settlementId : subject.kind === "booking" ? subject.bookingId : "memberId" in subject.seed ? subject.seed.memberId : subject.seed.bookingId;
   const lock = (): TrialLock | null => (lockedAt === null ? null : { of, heldMs: Math.round(performance.now() - lockedAt) });
   try {
     await client.$transaction(async (tx) => {
@@ -106,7 +122,7 @@ async function tryOne(client: Pick<PrismaClient, "$transaction">, subject: Subje
 // The run
 // ---------------------------------------------------------------------------
 
-type RunClient = Pick<PrismaClient, "$transaction" | "booking" | "groupBookingSettlement">;
+type RunClient = Pick<PrismaClient, "$transaction" | "booking" | "groupBookingSettlement" | "memberCredit">;
 /** A paid group, and every joiner the organiser has paid for. */
 type PaidGroup = { settlementId: string; organiserBookingId: string; payment: TrialGroupPayment };
 
@@ -120,11 +136,18 @@ async function readPaidGroups(client: Pick<PrismaClient, "groupBookingSettlement
     { settlementId: settlement.id, organiserBookingId: settlement.groupBooking.organiserBookingId, payment: currentPaymentOf(settlement) }]));
 }
 
+/** The members with any account credit, or those of `among` who have some, by id. */
+export async function readMembersWithCredit(client: Pick<PrismaClient, "memberCredit">, among: readonly string[] | null): Promise<string[]> {
+  return (await client.memberCredit.findMany({ where: among ? { memberId: { in: [...among] } } : {}, distinct: ["memberId"], orderBy: { memberId: "asc" }, select: { memberId: true } })).map((row) => row.memberId);
+}
+
 export async function runMemberMoneyTrial(args: {
   client: RunClient;
-  /** These bookings only, in this order; otherwise every booking by id. */
+  /** These bookings only, in this order, each with whatever its account credit or group ties it to; otherwise every booking by id. */
   bookingIds?: readonly string[] | null;
-  /** The first so many bookings, a whole group counting as one. */
+  /** These members' account credit, with every booking it touched, after any bookings named. */
+  memberIds?: readonly string[] | null;
+  /** The first so many bookings, a whole group, or a member's credit with its bookings, counting as one. */
   limit?: number | null;
   /** The owner's acknowledgement file, as the booking-ledger census reads it. */
   acknowledgements?: readonly BookingLedgerAcknowledgement[];
@@ -140,23 +163,60 @@ export async function runMemberMoneyTrial(args: {
   const groups = await readPaidGroups(args.client);
   const outcomes: TrialOutcome[] = [];
   const locks: TrialLock[] = [];
+  /** Every booking, group and member an outcome has spoken for, by its own id. */
+  const told = new Set<string>();
   const report = (outcome: TrialOutcome, lock: TrialLock | null) => {
     if (lock) locks.push(lock);
+    for (const id of isCreditOutcome(outcome) ? [outcome.memberId] : isGroupOutcome(outcome) ? [outcome.settlementId, ...joinerIdsOf(outcome) ?? []] : [outcome.bookingId]) told.add(id);
     outcomes.push(outcome);
     args.onOutcome?.(outcome);
   };
-  const named = args.bookingIds && args.bookingIds.length > 0 ? [...new Set(args.bookingIds)] : null;
+  const named = args.bookingIds?.length || args.memberIds?.length ? { bookingIds: [...new Set(args.bookingIds ?? [])], memberIds: [...new Set(args.memberIds ?? [])] } : null;
   const limit = named ? null : args.limit ?? null;
   const seen = new Set<string>();
   /** Each group tried, with the joiners its outcome speaks for; null where its transaction failed before they were read. */
   const groupsDone = new Map<string, readonly string[] | null>();
   let tried = 0;
+  const pause = () => new Promise((resolve) => setTimeout(resolve, args.pauseMs ?? TRIAL_PAUSE_MS));
   const next = async () => {
-    if (tried > 0) await new Promise((resolve) => setTimeout(resolve, args.pauseMs ?? TRIAL_PAUSE_MS));
+    if (tried > 0) await pause();
     tried += 1;
+  };
+  /** A member's credit with every booking it touched: tried until nothing more of it fails, then every one of them said once. */
+  const oneCredit = async (seed: CreditSeed, before: CreditSubject) => {
+    const everyId = (subject: CreditSubject) => [...subject.memberIds, ...subject.bookingIds, ...subject.groups.keys()];
+    await next();
+    const findings = noFindings();
+    let said: readonly TrialOutcome[] | null = everyId(before).some((id) => told.has(id)) ? [] : null;
+    for (let moved = false; said === null;) {
+      const known = findings.bookings.size + findings.groups.size;
+      const { outcome, lock } = await tryOne(args.client, { kind: "credit", seed, findings }, context);
+      if (lock) locks.push(lock);
+      const subject = findings.subject ?? before;
+      if (outcome.kind === "JUDGED") said = outcome.outcomes;
+      else if (outcome.kind === "FAILED") said = notTried(subject, findings, failureWords(outcome.error, ...everyId(subject)));
+      else if (outcome.kind === "MOVED" && moved) said = notTried(subject, findings, { reason: "LOCK_TIMEOUT", detail: "its account credit kept changing while the run waited for its locks" });
+      else if (outcome.kind === "MOVED") moved = true;
+      else if (outcome.kind !== "AGAIN" || findings.bookings.size + findings.groups.size === known) throw new Error(`a member's credit was tried and nothing was learned (${outcome.kind})`);
+      if (said === null) await pause();
+    }
+    const subject = findings.subject ?? before;
+    // Credit tied to what the run has already said of another booking or member: never said twice, nor dropped.
+    // A group tried before this joiner's place was paid for does not speak for them.
+    const since = [...subject.groups].flatMap(([id, { joinerIds }]) => (told.has(id) ? joinerIds.filter((joinerId) => !told.has(joinerId)) : []));
+    if (everyId(subject).some((id) => told.has(id))) said = notTried(subject, noFindings(), { reason: "CREDIT_DURING_THE_RUN", detail: "account credit tied it to a booking or member the run had already tried" });
+    for (const outcome of said.filter((each) => !told.has(isCreditOutcome(each) ? each.memberId : isGroupOutcome(each) ? each.settlementId : each.bookingId))) report(outcome, null);
+    for (const joinerId of since) paidDuringTheRun(joinerId);
+    for (const [settlementId, { joinerIds }] of subject.groups) groupsDone.set(settlementId, joinerIds);
+    for (const id of everyId(subject)) told.add(id);
   };
   /** The organiser paid for this joiner after the run had tried their group: never dropped, and never posted without the rest. */
   const paidDuringTheRun = (bookingId: string) => report(leftOut(bookingId, "PAID_DURING_THE_RUN", "the organiser paid for this booking after the run had tried the rest of the group", null), null);
+  /** Account credit reached a booking after the run chose to try it without any. */
+  const creditSince = async (bookingId: string, lock: TrialLock | null) => {
+    if (lock) locks.push(lock);
+    return oneCredit({ bookingId }, await readCreditSubject(args.client, { bookingId }));
+  };
   const oneGroup = async ({ settlementId, organiserBookingId, payment }: PaidGroup, joinerId: string | null) => {
     const spokenFor = groupsDone.get(settlementId);
     if (spokenFor !== undefined) {
@@ -165,13 +225,17 @@ export async function runMemberMoneyTrial(args: {
     }
     await next();
     const { outcome, lock } = await tryOne(args.client, { kind: "group", settlementId }, context);
-    if (outcome.kind === "PAID_FOR_SINCE") throw new Error("a group is never another group's joiner");
-    const said: TrialGroupOutcome | Exclude<typeof outcome, { kind: "FAILED" }> = outcome.kind === "FAILED" ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.error, settlementId), joiner: null, gaps: [], figures: null } : outcome;
-    groupsDone.set(settlementId, isGroupOutcome(said) ? joinerIdsOf(said) : null);
+    if (outcome.kind === "CREDIT_SINCE") return creditSince(outcome.bookingId, lock);
+    if (outcome.kind !== "FAILED" && !isGroupOutcome(outcome)) throw new Error(`a group came to ${outcome.kind}`);
+    const said: TrialGroupOutcome = outcome.kind === "FAILED" ? { kind: "GROUP_LEFT_OUT", settlementId, organiserBookingId, payments: [payment], ...failureWords(outcome.error, settlementId), joiner: null, gaps: [], figures: null } : outcome;
+    groupsDone.set(settlementId, joinerIdsOf(said));
     report(said, lock);
   };
   const one = async (bookingId: string) => {
     seen.add(bookingId);
+    if (told.has(bookingId)) return;
+    const subject = await readCreditSubject(args.client, { bookingId });
+    if (subject.memberIds.length > 0) return oneCredit({ bookingId }, subject);
     const joiner = await readJoinerOf(args.client, bookingId);
     // A group first paid since the run began is not in the list it began with.
     const group = joiner?.isPaid ? groups.get(joiner.organiserBookingId) ?? (await readPaidGroups(args.client)).get(joiner.organiserBookingId) : undefined;
@@ -183,16 +247,25 @@ export async function runMemberMoneyTrial(args: {
       const since = (await readPaidGroups(args.client)).get(outcome.organiserBookingId);
       return since ? oneGroup(since, bookingId) : paidDuringTheRun(bookingId);
     }
+    if (outcome.kind === "CREDIT_SINCE") return creditSince(bookingId, lock);
+    if (outcome.kind === "AGAIN" || outcome.kind === "MOVED" || outcome.kind === "JUDGED") throw new Error(`a booking came to ${outcome.kind}`);
     if (outcome.kind !== "FAILED") return report(outcome, lock);
     const { reason, detail } = failureWords(outcome.error, bookingId);
     report(leftOut(bookingId, reason, detail, null), lock);
   };
+  const oneMember = async (memberId: string) => {
+    if (!told.has(memberId)) await oneCredit({ memberId }, await readCreditSubject(args.client, { memberId }));
+  };
 
   if (named) {
-    const found = await args.client.booking.findMany({ where: { id: { in: named } }, orderBy: { id: "asc" }, select: { id: true } });
-    const missing = named.filter((id) => !found.some((booking) => booking.id === id));
+    const found = await args.client.booking.findMany({ where: { id: { in: named.bookingIds } }, orderBy: { id: "asc" }, select: { id: true } });
+    const missing = named.bookingIds.filter((id) => !found.some((booking) => booking.id === id));
     if (missing.length > 0) throw new Error(`No booking ${missing.join(", ")} in this database.`);
-    for (const id of named) await one(id);
+    const withCredit = await readMembersWithCredit(args.client, named.memberIds);
+    const without = named.memberIds.filter((id) => !withCredit.includes(id));
+    if (without.length > 0) throw new Error(`No account credit for member ${without.join(", ")} in this database.`);
+    for (const id of named.bookingIds) await one(id);
+    for (const id of named.memberIds) await oneMember(id);
   } else {
     let after: string | null = null;
     while (limit === null || tried < limit) {
@@ -203,6 +276,11 @@ export async function runMemberMoneyTrial(args: {
         await one(booking.id);
       }
       after = page[page.length - 1]!.id;
+    }
+    // Credit that was never spent on a booking, nor came from one, is reached from no booking.
+    for (const id of await readMembersWithCredit(args.client, null)) {
+      if (limit !== null && tried >= limit) break;
+      await oneMember(id);
     }
   }
   const whole = named === null && limit === null;

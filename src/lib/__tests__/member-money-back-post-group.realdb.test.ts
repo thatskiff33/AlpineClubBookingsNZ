@@ -5,7 +5,8 @@
  * Every group is made by the real writers (`support/booking-ledger-group-history.ts`) and left as the live app holds it. The
  * trial must call it posted already, and once its lines and journal are stripped must rebuild the same balances by account,
  * joiner and debt. One joiner who cannot be proved leaves the whole group out. A group paid twice needs the app's own join
- * and pay steps, so those cases are in `member-money-group-refunds.realdb.test.ts`.
+ * and pay steps, so those cases are in `member-money-group-refunds.realdb.test.ts`, and a joiner's account credit is in
+ * `member-money-back-post-credit.realdb.test.ts`.
  *
  * Skipped unless `RUN_CONCURRENCY_RACE_TESTS=1`; it reuses the guarded, disposable loopback PostgreSQL the shard provisions
  * (#1881), and cleans its own fixtures.
@@ -169,23 +170,6 @@ async function sameBothWays(g: GroupHistory) {
       await cancelGroupHistory(NAMES, g);
       const { outcome } = await sameBothWays(g);
       expect(notesOf(outcome, g.children[0]!)).toContainEqual({ kind: "REFUND_STILL_OWED", cents: 2_750 });
-    }, 60_000);
-
-    it("a joiner with account credit: it is said to be coming, and the organiser's money is not collected ahead of it", async () => {
-      const g = await settled("credit", "INTERNET_BANKING");
-      const [onCredit, other] = g.children as [string, string];
-      await postHistoryEdit(prisma, NAMES, onCredit, `${onCredit}-rise`, { reprice: { guestId: `${onCredit}-g1`, stayDate: SECOND_NIGHT, priceCents: GROUP_NIGHT_CENTS + 1_000 }, changeFeeCents: 0 });
-      await stripGroupLines(prisma, g);
-      await prisma.memberCredit.create({ data: { memberId: NAMES.memberId, amountCents: 1_000, type: "ADMIN_ADJUSTMENT", description: `${PREFIX} opening balance` } });
-      const { applyCreditToBooking } = await import("@/lib/member-credit");
-      await prisma.$transaction((tx) => applyCreditToBooking(NAMES.memberId, 1_000, onCredit, tx, CLUB_FORMAT_TEST));
-      await prisma.payment.update({ where: { bookingId: onCredit }, data: { creditAppliedCents: 1_000 } });
-      const { outcome, journal } = await look(g);
-      expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "GROUP_READY" });
-      expect(notesOf(outcome, onCredit)).toEqual([{ kind: "CREDIT_TO_COME", cents: 1_000 }]);
-      expect(moneyOf(outcome, onCredit)).toMatchObject({ chargeCents: 5_500, receiptCents: 4_500, leftOwingCents: 0 });
-      expect(journal.days).not.toHaveProperty([`group-collect:${g.settlement}:${onCredit}`]);
-      expect(moneyOf(outcome, other)).toMatchObject({ leftOwingCents: 0 });
     }, 60_000);
   });
 

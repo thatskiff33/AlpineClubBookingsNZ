@@ -117,8 +117,8 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { finishFreeHold, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
-import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
+import { bookedAtZero, finishFreeHold, leftFreeBy, settleFreeHoldAfterEdit } from "@/lib/free-hold-settle";
+import { memberGuestsTakenOff, noticeEditWithdrawnMemberGuests, noticeFamilyMembersAdded, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -1541,7 +1541,7 @@ export async function modifyBookingBatch({
         status: editsUnpaidApprovedRequest ? booking.status : lifecycle.newStatus,
         organiserSettled: booking.organiserSettled,
         hasCapturedPayment: hasCapturedPayment(booking.payment),
-        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid,
+        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid || lifecycle.owesNothing,
       });
     } catch (err) {
       if (err instanceof CreditElectionNotAllowedError) {
@@ -1946,8 +1946,12 @@ export async function modifyBookingBatch({
     if (hostingReconcile !== "CALLER") await reconcileHosting();
 
     const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
-      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+      format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true, leftFree: leftFreeBy(lifecycle, pricingResult.bedCheck),
     });
+
+    // Everybody this edit newly names on the booking: a created row, or a placeholder
+    // linked to a member, who was not on the booking before (#2337 refuses one who was).
+    const guestsPutOnBooking = [...createdGuests, ...guestMemberLinks.map((link) => ({ id: link.guestId, memberId: link.memberId }))];
 
     return {
       ...settled,
@@ -2049,15 +2053,10 @@ export async function modifyBookingBatch({
       // cross-family member guest does. They are matched by memberId alongside the
       // created rows.
       memberGuestNotificationRows: matchMemberGuestNotificationRows({
-        createdGuests: [
-          ...createdGuests,
-          ...guestMemberLinks.map((link) => ({
-            id: link.guestId,
-            memberId: link.memberId,
-          })),
-        ],
+        createdGuests: guestsPutOnBooking,
         entriesByMemberId: guestPlan.memberGuestEntries,
       }),
+      guestsPutOnBooking,
       withdrawnMemberGuests: memberGuestsTakenOff(guestPlan.removedGuests, actor.id),
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies BatchModificationTransactionResult;
@@ -2083,11 +2082,9 @@ export async function modifyBookingBatch({
     // guest is asked as promptly as the booking-modified email is sent. The edit is
     // saved, so no notice may fail the reply or stop the settlement, and
     // `booking-guest-notices.ts` sees to that.
-    await noticeMemberGuestRowsAdded({
-      bookingId,
-      rows: result.memberGuestNotificationRows,
-      actor: memberGuestActor,
-    });
+    await noticeMemberGuestRowsAdded({ bookingId, rows: result.memberGuestNotificationRows, actor: memberGuestActor });
+    // `INV-LIFE-074`: a family member an edit puts on the booking is told too.
+    await noticeFamilyMembersAdded({ bookingId, bookerMemberId: bookingOwner(result.booking).memberId, actorMemberId: actor.id, addedGuests: result.guestsPutOnBooking });
 
     // MG4 (#2309): and the other direction, on the same rules.
     await noticeEditWithdrawnMemberGuests({ bookingId, withdrawn: result.withdrawnMemberGuests });
@@ -2235,7 +2232,7 @@ async function dispatchBatchPostTransactionSideEffects({
     ...(result.creditElectionChanged
       ? { creditElectionCents: result.creditElectionCents }
       : {}),
-    zeroDollarAutoPaid: result.zeroDollarAutoPaid,
+    zeroDollarAutoPaid: bookedAtZero(result),
     settlementMethod: result.settlementMethod,
     policyRetainedAmountCents: result.policyRetainedAmountCents,
     // Admin override recalculate (#1668): before/after dates, capacity decision

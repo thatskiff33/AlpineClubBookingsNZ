@@ -2741,7 +2741,13 @@ organiser's hand-back is read as one hand-back per joiner, on the joiner's booki
 excluding any from before the journal's first debt for a share or for raced cash,
 and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
 its amount, of any age while it is open: paying it is recorded as before, but the journal cannot say whose money
-went back. Dismissed cash that raced a later invoice's cancellation stays listed as
+went back. `UNDONE_HAND_BACK_STILL_POSTED` (#4391) names a refund request's hand-back
+whose Xero note was voided and whose question the treasurer then answered "the club
+keeps it": the payment says the money stayed, and the journal still says it left the
+bank. Nothing posts that reversal yet (ledger M10), and it cannot be acknowledged: it
+stays listed and holds the gate, and `member-money:back-post` leaves out such a booking
+it has not yet posted. Check the answer was right. If it was not, put the item back on the
+queue (the screen offers this for 30 days after it was closed) and answer it again; if it was, there is nothing to report. Dismissed cash that raced a later invoice's cancellation stays listed as
 `HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
@@ -2993,7 +2999,7 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, the six hand-back classes (#5185, #4518,
+  posts nothing, the seven hand-back classes (#5185, #4518, #4391,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
   explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
   [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).
@@ -3519,7 +3525,8 @@ trial run. It works out what the member-money journal would hold of every old
 booking, prints it, and saves nothing. It posts each booking's whole history
 through the live posting code, checks it, and rolls it back. Where a group's
 organiser paid, the payment and every joiner it paid for are one item, all ready
-or all left out.
+or all left out. A member's account credit is tried with every booking it was
+spent on or came back from.
 
 Example: a booking made in March was paid $300.00 by card, then cut by $60.00,
 and $60.00 was refunded. The run prints charge $240.00, received $300.00,
@@ -3527,6 +3534,9 @@ refunded to card $60.00, left owing $0.00. Another: an organiser paid $90.00 by
 card for two joiners at $45.00 each, and one was cancelled with $22.50 sent back.
 The run prints one group, each joiner with their own figures, both owing $0.00.
 If one joiner cannot be proved, all $90.00 is left out and the line names them.
+A third: $100.00 of credit given in February, $60.00 of it spent on a $200.00
+booking in March with $140.00 by card. The run prints the booking with its
+$60.00 of credit, then the member: credit left $40.00, and the app says $40.00.
 
 > **Run it on a restored copy, never on the live site.** It takes the club-wide
 > booking lock about once a booking, so on the live site members' payments,
@@ -3534,17 +3544,48 @@ If one joiner cannot be proved, all $90.00 is left out and the line names them.
 > for up to 30 seconds, and payments and cancellations may fail in that time.
 > Restore a backup to a throwaway database first, as the cut-over gate above does for its rehearsal.
 
+It prints the database it is pointed at, without the password, and refuses to run
+unless the installation is declared a copy (`APP_ENVIRONMENT_ROLE=non-production`).
+It also refuses where the `.env` in the folder it is started from declares the live
+site and names the same database. Where no `.env` there names a database, or it names this
+one and declares no role, add the copy's own address,
+`--copy-database <host>:<port>/<database>`: the run is refused unless that is the
+database it would use. Give the role on the command line, as below, and never
+`export` it: a deploy from the same shell would take it.
+
 ```bash
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group counting as one
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --member <id>    # one member's account credit, with every booking it touched, then their subscription bills and joining fee
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group, or a member's credit with its bookings, counting as one
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
+APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
 ```
 
-`--booking` and `--limit` cannot be used together. There is no option that
+On a Docker-only server, run it inside the migration image, as
+[Upgrading](UPGRADING.md#how-to-run-the-commands-on-a-docker-only-server) says.
+Both settings go in with `-e`. Written in front of `docker compose` they never
+reach the container, and the run is refused, because nothing there declares a copy.
+There is no `.env` in the container, so the copy's database is named as well:
+
+```bash
+docker compose --profile migrate run --rm --no-deps -T \
+  -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
+  migrate pnpm run --silent member-money:back-post \
+  --copy-database <host>:<port>/<database> > ~/member-money-trial.txt
+echo "Exit status: $?"
+```
+
+The result goes to a file, not through `| tee`, which would hide the exit status.
+
+**`--member` always means everything of that member**: their account credit with its
+bookings, then their bills and joining fee. A member with nothing in one of those
+has nothing to do there, and the run goes on. Beside it, `--booking` adds bookings,
+which run first, `--acknowledged` is read for the bookings, and `--season` leaves
+only that member's bills of one season. `--booking` alone and `--limit` try no
+bills or fees. `--limit` cannot be used with `--booking` or `--member`. There is no option that
 saves, no money moves, and nothing is sent to Stripe,
-Xero or anyone's email. Bookings are named by id, never by a person's name.
+Xero or anyone's email. Bookings and members are named by id, never by a person's name.
 
 **What each line means**
 
@@ -3555,6 +3596,9 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
 | `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
+| `CREDIT READY` | Every credit row of this member can be posted, and the credit left is the app's own balance to the cent. The one exception is credit on a booking not paid yet: a note under the line gives its dollars, and the credit left is higher than the app's balance by that much until the booking is paid |
+| `CREDIT ALREADY POSTED` | The journal already holds all of this member's credit, apart from any on a booking not paid yet, which a note gives |
+| `CREDIT LEFT OUT` | Something in this member's credit cannot be proved. The line gives what the trial holds, what the app says and the gap. Under it is each row left out, its reason, and what to put right first |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
 the trial found.
@@ -3566,7 +3610,7 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | Reason | Example | What to do |
 | --- | --- | --- |
 | `DATE_UNKNOWN` | A $200.00 booking paid, then cancelled before the app kept events (14 June 2026), so nothing says when | Nothing on the live site. It stays on the list, because nothing is dated by guess. Give the list to the club's owner, who will be asked for the day in a later part (Sekreton ALP-1446) |
-| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`. Where the line says the nightly check has not finished, wait for it |
+| `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks about a payment's own note only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`, and about a refund request's always (#4391). Where the line says the nightly check has not finished, wait for it |
 | `LEGACY_REFUND_UNPROVEN` | The payment says $100.00 went back, and no stored Stripe record shows it | On the live site, fetch Stripe's records: `pnpm run member-money:stripe-evidence --since` |
 | `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
 | `GROUP_JOINER_LEFT_OUT` | $90.00 paid for two joiners, and one has a night with no price | Put that joiner right on the live site. The line gives their own reason and what it asks |
@@ -3576,7 +3620,33 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | `PAID_DURING_THE_RUN` | The organiser paid $45.00 for a new joiner after the run had tried the group | Run it again |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
-| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking or group, or it did not finish in 30 seconds | Run it again. A large refunded group can need more than 30 seconds (below) |
+| `CREDIT_LEFT_OUT` | $80.00 of account credit was spent on the booking, and the credit it came from cannot be proved | See the member's own line, below the bookings. The booking clears when that credit does |
+| `CREDIT_DURING_THE_RUN` | Account credit was spent on the booking after the run had started on it | Run it again |
+| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, group or member's credit, or it did not finish in 30 seconds | Run it again. A large refunded group, or a member whose credit paid for very many bookings, can need more than 30 seconds (below) |
+
+**What a credit row's reason asks of you.** A credit row that cannot be proved is
+left out with its booking and with every later row that needs it. An old spend is
+taken only from credit the member had on that day. Two notes under a member are
+not faults: credit spent on a booking with no sale in the journal, all of which
+came back, posts nothing, and credit on a booking not paid yet joins the journal
+with it.
+
+Two faults are not narrowed to one booking. Where the database's own money checks
+refuse the final save (`JOURNAL_REFUSED`), or a credit row or a group's payment
+fails in a way no rule names (`UNEXPECTED_ERROR`), every booking the member's
+credit touched is listed with that reason, and the member's credit is not tried.
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `booking left out` | $80.00 came back from a cancelled booking the run could not date | Settle the booking or group the line names first |
+| `older unposted lot` | $50.00 was spent from that $80.00 | Nothing of its own. It clears when the older credit does |
+| `unposted grant`, `unjournaled give-back` | An opening credit was reversed, and that credit is itself left out | The same |
+| `incomplete approval` | $100.00 recorded as the member's own money, with no account it was paid into. Or a grant with no approval on record | Give the list to the club's owner. Credit from before officers chose an account is not listed: it is shown as goodwill, and a note says so |
+| `over remaining`, `partial un-spend` | $50.00 taken off when the member had $30.00 left that day. Or $20.00 taken off when either of two credits could have paid it | Give the list to the club's owner. Nothing is picked for you |
+| `unposted write-down` | $20.00 given back for a cancelled deduction, and two cancelled deductions match it | Give the list to the club's owner |
+| `over the live charge` | $180.00 of credit spent on a $200.00 booking, cut to $100.00 with $50.00 back before the old ledger began (September 2026), so nothing kept shows the $200.00 | Give the list to the club's owner |
+| `merged member` | Credit on a booking whose charge is in the journal under the other member of a merge | Give it to a developer |
+| `no charge obligation`, `over give-back`, `unrestorable link`, `journal refused` | $40.00 came back from a booking that only ever took $30.00 | Give it to a developer |
 
 **Days.** Each amount takes the day its own record says. A card payment takes
 Stripe's stored record. With none stored, the payment that settled the booking
@@ -3597,18 +3667,202 @@ grows: one of 20 joiners, all refunded, took 7 seconds on a nearly empty journal
 18 to 22 seconds on one holding about 5,000 bookings, and did not finish in 60
 seconds on one holding about 20,000 (measured on a small test computer, 1 January
 2027). Past 30 seconds it is listed as `TOOK_TOO_LONG`. Making that read faster is
-Sekreton ALP-1357. The last line gives the lock times. Apart from
-those, two runs over the same copy give the same list.
+Sekreton ALP-1357. A member's credit is one item with all its bookings: 20
+bookings took 7 seconds and 60 took 23 to 26 seconds on a nearly empty journal
+(the same computer, 2 January 2027). A member with more than about 60 can be
+listed as `TOOK_TOO_LONG`, with all of those bookings. The last line gives the
+lock times. Apart from those, two runs over the same copy give the same list.
 
-**Exit status.** 0 means nothing needs a person. 2 means a booking or a
-group is left out, a booking that is no sale received and gave back
+**Exit status.** 0 means nothing needs a person. 2 means a booking, a
+group or a member's credit is left out, a booking that is no sale received and gave back
 different amounts, or an acknowledgement matches nothing any more. 1 means the
 run itself failed.
 
 **The summary.** It totals the ready bookings, and the ones already posted,
-apart: what members still owe, refunds the club still owes, and account credit
-still to come. A ready group's joiners are in those totals. What the left-out bookings took and gave back, in money and in
+apart: what members still owe, refunds the club still owes, and the account
+credit spent and given back. A ready group's joiners are in those totals. Members'
+credit has lines of its own, for the members whose credit is proved. What the left-out bookings took and gave back, in money and in
 account credit, is said on a line of its own, from their own records, and is in no other figure.
+
+### Old subscription bills and joining fees in the trial run (#4521, part 4)
+
+After the bookings, the same command tries every subscription bill the app made
+before the ledger recorded bills, and every joining fee it invoiced before then.
+Like the rest of the trial, it posts each through the live posting code, checks
+it, rolls it back and saves nothing.
+
+Example: Sam's 2025 bill of $115.00 was voided and billed again at $92.00. He
+paid $50.00 and the rest was let off when he left. The run prints one line for
+Sam's 2025 season: billed $207.00, received $50.00, taken off $157.00, left
+owing $0.00.
+
+**What was paid on an old bill is held only in Xero, so there are two steps.**
+
+Both the live site and the copy must be on this release before you start. The
+live site needs the new command, and the copy needs the tables this release adds:
+restore a backup taken after the live site was upgraded.
+
+1. **On the live site**, read the old invoices into a file. On a Docker-only
+   server, which is how a live site normally runs, first set and pull
+   `MIGRATE_IMAGE` as
+   [Upgrading](UPGRADING.md#how-to-run-the-commands-on-a-docker-only-server) says.
+   Then, from the folder that holds `docker-compose.yml`:
+
+   ```bash
+   mkdir -m 700 ~/ledger-invoices
+   APP_IMAGE="$MIGRATE_IMAGE" docker compose run --rm --no-deps -T \
+     --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger" app \
+     ./node_modules/.bin/tsx --conditions=react-server \
+     scripts/member-money-read-old-invoices.ts \
+     --out /ledger/old-invoices.json --site-database postgres:5432/tacbookings
+   ```
+
+   - The service is `app`, not `migrate`. Only `app` is given what this read needs:
+     the live site's role (`APP_ENVIRONMENT_ROLE=production`) and the keys that open
+     its Xero sign-in. The migration image is used because the app's own image has
+     no scripts in it. `APP_IMAGE=` in front changes the image for this one command
+     and touches no running container.
+   - `-v` and `--user` put the file in a folder on the server that only you can
+     open. Everything else in the container is thrown away when it ends.
+   - Do not add `-e DATABASE_URL`: this command must use the live site's own.
+   - `--site-database` is the database `docker-compose.yml` gives the app. Change it
+     only if you changed it there.
+
+   On a server with the code checked out and a `.env`, this is enough:
+
+   ```bash
+   pnpm run member-money:read-old-invoices --out ~/ledger-invoices/old-invoices.json
+   ```
+
+   It only reads. It is refused anywhere but the live site, because a copy holds
+   the live site's Xero sign-in, and renewing that sign-in on a copy stops the
+   live site's working. For the same reason it prints the database it is pointed
+   at, without the password, and is refused unless that is the one the site's own
+   settings name: the `.env` in the folder it is started from, or `--site-database`
+   where there is none, as in a container. It is refused too where `--out` is
+   inside the repository, so the file cannot be committed or built into an image.
+
+   It asks for forty invoices at a time with a 1.5 second
+   wait between requests, so 2,400 invoices are about 60 requests and two
+   minutes. It uses only the share of the day's Xero calls kept for work that
+   can wait. If that share is spent, or Xero says to wait, it stops and keeps
+   the file: run the same command again and it carries on, reading again
+   anything it read more than three days ago. Its last lines say whether every
+   invoice has an answer, how many have none and why, and whether a file was
+   saved. Exit status 0 means
+   every invoice has an answer; 2 means run it again. A damaged file is refused
+   without showing any of what is in it. The file also keeps the
+   month the club's financial year ends, which only Xero may know; if Xero does
+   not say, nothing is read. The file holds members'
+   invoices and is written for its owner alone: keep it private, and delete it
+   after the trial.
+
+2. **On the restored copy**, give the trial the file:
+
+   ```bash
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json>
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --season 2025     # that season's bills only
+   APP_ENVIRONMENT_ROLE=non-production DATABASE_URL=<the restored copy> pnpm run member-money:back-post --read-xero <file.json> --member <id>     # one member's account credit, bills and joining fee
+   ```
+
+   On a Docker-only server, where the trial is run against the restored database:
+
+   ```bash
+   docker compose --profile migrate run --rm --no-deps -T \
+     -e DATABASE_URL="$RESTORED_DATABASE_URL" -e APP_ENVIRONMENT_ROLE=non-production \
+     --user "$(id -u):$(id -g)" -v "$HOME/ledger-invoices:/ledger:ro" migrate \
+     ./node_modules/.bin/tsx --conditions=react-server \
+     scripts/member-money-back-post.ts --read-xero /ledger/old-invoices.json \
+     --copy-database <host>:<port>/<database> > ~/member-money-trial.txt
+   echo "Exit status: $?"
+   ```
+
+   The trial asks Xero nothing. It refuses a file read from another Xero
+   organisation than the copy's own. Take the backup as close to the read as
+   you can. If the backup came later and holds a payment or a void the file
+   does not, that bill is listed: read again. A payment the app had not yet
+   recorded by then cannot be noticed, so its bill prints without it. If the
+   read came later, a payment made after the backup is counted. The summary
+   says when the oldest and the newest invoice were read.
+
+   `--season` tries that season's bills and nothing else: no bookings, account
+   credit or joining fees. Add `--member` for one member's bills of that season.
+   It cannot be used with `--booking`, `--limit` or `--acknowledged`.
+   `--read-xero` cannot be used with `--limit`, nor with `--booking` unless a
+   `--member` is named too, because those try no bills. A member with no account
+   credit is said to have none, and their bills and fee are still tried.
+
+   **No dollar is in both parts.** When a member changed age group and $42.00 was
+   given back, $30.00 on their season's invoice and $12.00 as account credit, the
+   bill's line takes off $30.00 and the member's credit line gives $12.00.
+
+**One line is one family's season**: every bill joined to another by a season
+row both covered, or by an age-group change. They are all ready or all left out.
+
+| Line | Meaning |
+| --- | --- |
+| `SUBSCRIPTION READY` | Every check passes. Billed, received, taken off (let off, closed as already paid, replaced by a newer bill, or covered by another invoice), left owing, and anything held |
+| `SUBSCRIPTION ALREADY POSTED` | The live site has already put all of it in the journal |
+| `SUBSCRIPTION LEFT OUT` | It cannot be proved, so none of that family's season counts. The line gives the reason and what to do |
+| `SUBSCRIPTION WAITS` | A member's season on a Xero invoice that no bill in the app names, or marked paid by hand with no bill. The line names each such invoice. A season whose own bill was closed or voided because it was paid on another invoice has this line as well, and so has one that was on a Xero-only invoice before the app made its own bill, or before its member became exempt or had their Xero contact changed: Sam's $300.00 paid on the old invoice is not in his line for the new $115.00 bill. An invoice an officer said is not the member's subscription is not listed. Where the season's own record is gone, only a whole run shows the line. Counted, and read in a later part (Sekreton ALP-1495) |
+| `JOINING FEE READY`, `JOINING FEE LEFT OUT` | A joining fee invoiced before the ledger, at the amount its invoice was raised for |
+
+| Reason | Example | What to do |
+| --- | --- | --- |
+| `AMOUNT_NOT_HELD` | "Paid in Xero, amount not held": Sam's $115.00 bill has a Xero invoice and no file was given, the file does not hold it, Xero could not be read, or the app has recorded a payment or a void the file does not show | Read the invoices on the live site (step 1), then run again with `--read-xero` |
+| `CREDITED_IN_XERO` | Xero shows $15.00 credited on a $115.00 invoice, by a credit note, an overpayment or a prepayment, and the app recorded no let-off. A joining fee with any credit on its invoice is listed too | It stays on the list. Give the list to the club's owner: an officer has to say what the credit was for |
+| `INVOICE_AMOUNT_DIFFERS` | The bill is $115.00 here and its invoice is $90.00 in Xero | It stays on the list with both amounts. Give the list to the club's owner |
+| `PAYMENT_DAY_UNKNOWN` | A $50.00 payment in Xero has no date | Give it to a developer |
+| `LET_OFF_DAY_UNKNOWN` | A bill was closed or let off and no record says on which day, or for whom | It stays on the list, because nothing is dated by guess. Give the list to the club's owner |
+| `SETTLED_DAY_UNKNOWN` | On a $300.00 family bill Sam was marked paid by hand, Kim became exempt on a day no record gives, and $50.00 was paid in Xero after the mark | It stays on the list. Give the list to the club's owner |
+| `NO_STORED_AMOUNT` | A joining fee's invoice link does not say what the fee was | It stays on the list, because no fee is priced again. Give the list to the club's owner |
+| `INVOICE_LINKED_TWICE` | One $75.00 joining fee invoice is linked to both Ann and Ben, and it was one person's fee | It stays on the list for both, and the total counts it once. Give the list to the club's owner |
+| `LINK_TURNED_OFF` | Sam had two records and paid a $75.00 joining fee on each. Merging them kept one invoice's link and turned the other's off, so $75.00 is ready and this line has the other $75.00. Deleting a member turns theirs off too | It stays on the list, under the id of the record that is gone. Give the list to the club's owner. Only a whole run shows it: `--member` with the kept record does not |
+| `NO_FEE_NAMES_IT` | Ann's $75.00 joining fee was charged by the app and its invoice was voided. Sam, merged into Ann, had paid an old $75.00 fee, and that invoice is now linked to Ann. Her fee on record does not name it | It stays on the list. Give the list to the club's owner: an officer has to say whether the invoice is the fee on record or an older one |
+| `WAITS_FOR_4B` | A season billed only in Xero | Nothing yet |
+| `CHANGED_DURING_THE_RUN` | A bill was made for the family while the run waited | Run it again |
+| `JOURNAL_WOULD_NOT_PASS` | A voided bill holds a hand mark's $115.00 and was then billed again, so the newer bill cannot be posted | Give it to a developer |
+
+**What each Xero state becomes.** Unpaid: billed and owed. Part paid: each
+payment on the day Xero gives it. Voided or deleted with nobody billed again:
+the debt stands (owner decision, 10 November 2026), with a note. Voided and
+billed again: the old bill is taken out, so the season is owed once. Voided and
+covered by another invoice, such as the family's: cleared, exactly as the live
+check clears one (owner decision, 31 December 2026), for past seasons too; that
+needs the file, and without it the debt stays. Credited, paid by a credit note,
+or paid by an overpayment: listed, unless the app itself recorded the credit
+(a cancellation or an age-group change), which is posted on the day it was
+recorded. A deleted payment is not money received. A payment dated after the
+bill was marked paid by hand is held, because the mark had already paid it. A
+paid joining fee refunded by a credit note posts nothing for the refund, as on
+the live site.
+
+Two notes under a ready or already posted line ask you to look in Xero, and the
+run ends with status 2 for them: that Xero shows an invoice "as voided, and this
+database has no record of that", so the bill or joining fee is shown as owed and may
+never be asked for; and that a bill was meant for Xero and names no invoice, so
+anything paid on it is not counted. The summary says how many lines have one.
+
+**Nothing is left out in silence.** Every Xero invoice a member's season or joining
+fee was ever linked to is on a bill or fee the run printed, already recorded as
+voided or as something else, or on a line of its own.
+
+**What is left out is totalled apart**, from the app's own records, even for a
+season another writer held or the final check refused. Where no record says what a
+joining fee was, the summary says how many are missing from that total.
+
+A note under a ready line that a bill "names no Xero invoice" means the app
+never recorded one for it. Look in Xero: if there is one, what was paid on it is
+not counted.
+
+**Do not add the ready figures to the journal's own.** A family's season counts
+all of its bills, even where the journal already holds one of them.
+
+**Exit status.** 2 also when a subscription bill or joining fee is left out, waits
+for a later part, or has a note to look in Xero.
+
+**How long it takes.** In trials a family's season held the club-wide lock for
+0.1 to 0.5 seconds, with a 250 ms pause between them.
 
 ### Census the booking ledger identity (#3340)
 
@@ -4224,8 +4478,11 @@ sync.
 credit note with the nightly follow-up's own classifier, so the count is what
 the first writing run will do, and counts bank-transfer payments whose refunded
 total is below their own transaction detail with no void. It is READ-ONLY - no
-transaction, no lock, no write, no provider call - and is meant to be run on the
-live database before `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is set.
+transaction, no lock, no write, no provider call - and is meant to be run on the live
+database before `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` is set. That switch
+governs the payment's own notes only. Refund requests' notes are on a line of
+their own: the nightly job undoes those whatever the switch says (#4391), and no
+count is needed first.
 
 ```bash
 pnpm run xero:bank-refund-void-count          # counts and amounts per bucket
@@ -4484,8 +4741,9 @@ VOIDED or DELETED reading always applies (#4288). Then:
   notes no longer cover it, the refund-ledger-divergence alert fires, and the
   nightly credit reconciliation can then raise a fresh refund note for the
   uncovered amount, subject to its usual checks;
-- **a refund request's own note:** no total is recounted and nothing re-raises
-  it. An officer decides whether to raise a fresh note (#4214).
+- **a refund request's own note:** no total is recounted by the sync. That
+  night's follow-up undoes the refund and puts it on the treasurer's list, with no
+  switch needed (#4391).
 
 The sync may answer **Already in step** even when it changed a link, because it
 compares money records, not links. If it says instead that Xero did not give an

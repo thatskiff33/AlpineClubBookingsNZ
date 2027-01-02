@@ -405,6 +405,18 @@ jobs:
             -f docker-compose.yml -f docker-compose.staging.yml \
             pull postgres mailpit
 
+      # Read-only (#5351 part A). Says which service keeps the runner's time
+      # before the two stop commands below, so a run's log names it. Every read
+      # ends in `|| true`, so this step can never fail the job, and it changes
+      # nothing: the stop commands below are as they were.
+      - name: Name the time-sync service before the park
+        run: |
+          echo "timedatectl status:"
+          timedatectl status || true
+          for unit in systemd-timesyncd chrony chronyd ntpsec; do
+            echo "$unit: $(systemctl is-active "$unit" 2>&1 || true)"
+          done
+
       # ---------------------------------------------------------------------
       # The clock moves here, and nothing between this line and "Restore the
       # runner's clock" reaches the network — that is what the pre-pull above
@@ -450,6 +462,11 @@ jobs:
           echo "Parking the runner at $TARGET (was $(date -u --iso-8601=seconds))"
           sudo timedatectl set-ntp false || true
           sudo systemctl stop systemd-timesyncd || true
+          # Read-only (#5351 part A): what each time-sync service reports after
+          # the two stop commands, for the log. Never fails the step.
+          for unit in systemd-timesyncd chrony chronyd ntpsec; do
+            echo "After the stop commands, $unit: $(systemctl is-active "$unit" 2>&1 || true)"
+          done
           sudo date -u -s "$TARGET"
           # Where the clock was parked, on the wall clock and on uptime (which
           # no wall-clock change moves), read together straight after the

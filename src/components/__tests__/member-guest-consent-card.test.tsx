@@ -86,6 +86,15 @@ describe("MemberGuestConsentCard", () => {
     expect(screen.getByRole("button", { name: "No thanks" })).toBeInTheDocument();
   });
 
+  // ALP-1442: their yes left the booking free in a full lodge, so there is no place to confirm.
+  it("says the booking was cancelled when the yes cancelled it", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ outcome: "APPROVED", bookingCancelled: true }));
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, add me" }));
+    expect(await screen.findByText("This booking has been cancelled")).toBeInTheDocument();
+    expect(screen.queryByText(/your place is confirmed/)).not.toBeInTheDocument();
+  });
+
   it("names the booking request in the heading for a quote-priced booking", () => {
     renderCard({ quotePriced: true });
     expect(

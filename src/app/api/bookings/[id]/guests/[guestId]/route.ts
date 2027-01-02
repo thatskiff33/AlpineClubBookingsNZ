@@ -336,7 +336,9 @@ export async function DELETE(
     // projection the invented school member used to supply.
     await tellOfficersOfHeldEditRefund(result, format); // ALP-1230
     const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);
-    if (notifyMember) {
+    if (result.freeHold.outcome === "cancelled") {
+      // ALP-1442: the owner is told of the cancellation, by `finishFreeHold` above; there is no booking left to describe.
+    } else if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
       const additionalTerms = additionalAskEmailTerms(paymentRequestEdit, additionalMint);
       sendBookingModifiedEmail({

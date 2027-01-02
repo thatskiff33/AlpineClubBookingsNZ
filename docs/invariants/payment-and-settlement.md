@@ -1275,7 +1275,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 ## INV-PAY-127
 
-**Related: `INV-PAY-023`** (the engine that uses the lots).
+**Related: `INV-PAY-023`** (the engine), **`INV-PAY-198`** (inbound sync).
 
 - **A member's credit lots are used in one order: oldest first, and between two
   lots stamped with the same instant, the lower `id` first** (#4013, owner
@@ -1865,7 +1865,7 @@ refunded total it corrects).
   `Payment` write (`writeEditOnPayment`, `updateMany where
   {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the date,
   batch, guest-removal and acceptance doors (`applyPaymentAdjustments`), the
-  guests route, the review re-base (against the closure's own read) and school
+  review re-base (against the closure's own read) and school
   naming. Doors mark their history row.
 - **Measured.** The create reads booking and marked edits in one
   REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one
@@ -2607,7 +2607,7 @@ total at apply).
   owner wording, 20 September 2026). Three refund wordings head the line
   description and reference: *Refund against original credit card*, *Refund
   requested via internet banking*, *Account Credit*; a fourth, [INV-PAY-017]'s
-  unpaid-invoice clearing, names no refund. Their one home is
+  unpaid-invoice clearing, names no refund. Home:
   `src/lib/xero-refund-method.ts`, censused over `src/lib`.
 - **The method travels with the decision.** The cancel path's `refundMethod`,
   the edit-review route (`refundMethodForEditReviewRoute`: card → card,
@@ -2633,7 +2633,7 @@ total at apply).
   a refund note** (`INV-ADDPAY-043`) against the invoice's id,
   never `hasIssuedPrimaryXeroInvoice` (false here); a cash settlement
   (#2262) has none. Cancellation policy is untouched (D2,
-  #3527). Pinned by
+  #3527). Cash words: [INV-PAY-116]. Pinned by
   `xero-refund-method-documents.test.ts`, `manual-refund-task.test.ts`,
   `xero-operation-retry.test.ts`,
   `edit-financial-review-cancelled-refund-xero.realdb.test.ts`.
@@ -2649,16 +2649,16 @@ total at apply).
   *Invoice correction — nothing refunded*. An edit-review refund paid back by
   hand (the `local-allocation` route) is worded *Refunded in cash* only when
   the officer resolving it says so: its modification note, or on a
-  since-cancelled booking its refund note (#3935). The app never infers cash
+  since-cancelled booking its refund note (#3935). So are a cancellation's own
+  hand-back and a card shortfall's bank part (#5739). The app never infers cash
   from "marked paid by hand", which covers bank transfers recorded outside
   Xero; unanswered, the note keeps the bank-transfer wording. The settle
   screen asks only where that route applies; the completion re-chooses it under
   its lock. The applied-credit remainder and membership
   cancellation notes keep their own wordings.
 - **Neither is a refund method, and neither moves a settlement.** A
-  modification note is allocated against the original invoice; a refund note's
-  settling payment keeps the bank-transfer account and reference. A cash
-  hand-back keeps the internet-banking method.
+  modification note is allocated against the original invoice; a refund note
+  keeps the internet-banking method, settling account and reference.
 - **The wording travels with the decision.** It rides as `noteWording` beside
   the method in the outbox payload, read by `readModificationNoteWording` (a
   refund note: `readRefundNoteWording`, cash only beside internet banking, so a
@@ -2667,8 +2667,8 @@ total at apply).
   wording. A row without the field keeps its old wording. A caller's own
   method, a Stripe refund, or a paid or unstated payment status is never an
   invoice correction.
-- Home: `src/lib/xero-refund-method.ts`, censused over `src/lib` with the other
-  wordings. Pinned by `xero-booking-edit-settlement.test.ts`,
+- Home: `src/lib/xero-refund-method.ts`, censused over `src/lib`. Pinned by
+  `xero-booking-edit-settlement.test.ts`,
   `xero-refund-method-documents.test.ts`, `manual-refund-task.test.ts`,
   `xero-operation-retry.test.ts`, `xero-booking-repair.test.ts`,
   `xero-operation-outbox.test.ts`, `xero-operation-outbox-payload.test.ts`,
@@ -3082,7 +3082,7 @@ _Legacy: settles tasks raised before #4317._
     Completion records the refund (`INV-ADDPAY-021`), bank-refund ledger line
     and `REFUNDED` event `refund_request_hand_back_completed`, outside the narrative's settlement.
   - **Its Xero note is queued on payout, one live note per request**
-    (D-3813-8; a voided one, `INV-ADDPAY-041`): the approval notes the
+    (D-3813-8; voided, `INV-ADDPAY-042`): the approval notes the
     card part; completion atomically queues the request's note for the amount
     paid (`enqueueXeroRefundRequestCreditNoteOperation`), keyed by request,
     linked as `REFUND_REQUEST_CREDIT_NOTE`, outside
@@ -3101,8 +3101,8 @@ _Legacy: settles tasks raised before #4317._
     concession (#5740).
   - **Refunded** (`readApprovedAppealOutcomes`): members, too
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
-    Follow failures and carries. Exclude parts no record shows refunded,
-    closed rows' too (limits: `backingOfCardRefundRows`).
+    Follow failures, carries. Exclude parts no record shows refunded,
+    closed rows' too (limits: `backingOfCardRefundRows`), and a void's.
   - **A cash-settled payment is refused** (not `INV-PAY-196`'s): a dismissed
     hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
@@ -5669,7 +5669,7 @@ Officers see, and can undo, automatic answers (#5535).
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026), without a second officer: Finance edit, fresh sign-in, a
-  reason, the organisation confirmed.
+  reason, organisation confirmed.
 - **Read Xero first, outside transactions**, pinned to that organisation: a
   live AUTHORISED or PAID sales credit note matching the recorded contact,
   currency, amount and invoices.
@@ -5678,7 +5678,7 @@ Officers see, and can undo, automatic answers (#5535).
   could still mint, a dismissed follow-up, or another note's follow-up that may
   be the same refund when the records cannot hold both, or passing what was
   paid. A note naming its paid hand-back stands beside an older unnamed note
-  unless that may be a copy.
+  unless possibly its copy.
 - **Open bank hand-backs** refuse when refunds and promises pass what was
   paid, naming the last queued (raised, put back), or when one, not an edit's,
   was queued since and the records cannot hold the refund (always for a refund
@@ -5686,7 +5686,7 @@ Officers see, and can undo, automatic answers (#5535).
 - **Restore through existing writers** (`undoRefundNoteRetirement`), never
   move money or create a note. `resolveManualRefundTask` completes the open
   follow-ups in id order (`retirement-undone`), another note's included when
-  both name one hand-back for one amount, each whole. The last pick restores a shared note
+  both name one hand-back for one amount, or one refund request, each whole. The last pick restores a shared note
   (`reopenRetiredNoteForPicks`). An own key becomes `#undone:<taskId>`.
 - **Claim under `lock(1)`, sorted Payment rows, then links** (`INV-LOCK-001`
   to `INV-LOCK-003`), checks repeated. A lost claim writes nothing. A bank
@@ -5944,3 +5944,36 @@ A booking cancelled before invoicing (ALP-1294):
   `GROUP_REFUND_DIVIDED_AFRESH`, to the cent, for acknowledgement.
 - Proven by `legacy-group-refund-split.test.ts`, `card-refund-group-settle.test.ts`,
   its `.realdb` suite and `booking-ledger-projection-census-group.test.ts`.
+
+## INV-PAY-198
+
+**Related: `INV-PAY-127`** (lot order), **`INV-MOD-017`** (the slice record),
+**`INV-PAY-194`** (cancelled bookings).
+
+How the inbound Xero sync shares a credit note's allocation over a member's
+credits (ALP-1430, `shareNoteTarget`):
+
+- **The note's own slices on the booking say which credits it came from.** Credits
+  the app makes a note from never carry its id.
+- **The same total moves nothing. A cut comes off the newest slice first**, as
+  the app's own give-back does (`releaseNewestSlicesFirst`). **A rise fills the
+  oldest credit first**, up to its free cents.
+- **A rise of a note the app made** draws only credit with no note and no
+  overpayment: never a `BOOKING_APPLIED` row, the row that gave this booking's
+  credit back, or a credit another note already draws here. Any other note draws
+  its own.
+- **A rise is refused whole**, naming the amount, where free cents fall short or
+  the balance would end below zero, counting the reading's later live bookings.
+- **One record per note and invoice**: an anchor on the Payment where the app
+  made the note, equal to its slices' sum; otherwise a link on each slice. A
+  change ends it and writes its successor.
+- **One note on two invoices of one payment is one total**, on the payment's own
+  invoice. The app's own give-back is refused until only one is left.
+- **The sync fails busy** while the app's own allocation is unfinished, or where a
+  removal's record is newer than the question to Xero or changed under the key.
+- **A note the app made, put on a live booking after a synced removal, stays
+  failed**, and no credit moves (ALP-1409).
+- **Limits:** a cut leaves the note's unused part open in Xero. A move between two
+  bookings commits twice: a cancel between can leave the balance below zero.
+- Tests: `xero-applied-credit-note-share.test.ts`,
+  `xero-minted-credit-note-sync.realdb.test.ts`.

@@ -74,6 +74,8 @@ export const ORDINARY_ASK_RECOVERY_REASON = "modification_additional_recovery";
  * replays under the same parameters.
  */
 const ORDINARY_ASK_DOORS = {
+  // No door sends this since #5959 removed the guest-add route. Kept: a card
+  // request that route queued still replays under this key and reason.
   guestAdd: { keyPrefix: "mod_guest", reason: "guest_add_price_increase" },
   guestRemoval: { keyPrefix: "mod_guest_remove", reason: "guest_removal_price_increase" },
   dateChange: { keyPrefix: "mod_dates", reason: "date_change_price_increase" },

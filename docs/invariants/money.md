@@ -198,12 +198,11 @@ records). Three facets, not three statements of one rule (#2707, owner decision
 
 - **Reading `currentRedemptions` for a cap check requires the row lock, and a
   read under it.** Every path that may write the counter for an existing
-  booking — `booking-modify-plan.ts`, the add-guests route,
-  `booking-date-modification-service.ts`,
+  booking — `booking-modify-plan.ts`, `booking-date-modification-service.ts`,
   `booking-guest-removal-service.ts` — takes the `FOR UPDATE` promo row lock
   before its first cap read, and re-reads the counter under that lock, because
   the `PromoCode` snapshot it carries was loaded with the booking, before the
-  locks. All four reprice call sites do that re-read through
+  locks. Every reprice call site does that re-read through
   `lockAndRefreshPromoCodeUsage` (including `booking-modify-plan.ts` on its
   no-swap reprice branch; its swap branch re-reads the whole promo row under
   the same lock instead), and each must then validate against the object the
@@ -213,7 +212,7 @@ records). Three facets, not three statements of one rule (#2707, owner decision
 ## INV-MONEY-024
 
 - **A reprice narrows a promotion's coverage; it never refuses the edit
-  (#2390).** On the four reprice paths (and the edit preview, which must match
+  (#2390).** On the reprice paths (and the edit preview, which must match
   them) the cap question is "who does this code still cover?", not "may this
   booking use it?". Members already holding a **beneficial** allocation on the
   booking being repriced are counted first and kept unconditionally — even
@@ -1228,15 +1227,15 @@ approving it later reverses the keep first. Every production
 `postHandBackObligation`), recorded by another step, or not a debt
 (`manual-refund-task-creation-census.test.ts`). `booking-ledger:census`
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
-`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT` and
-`GROUP_HAND_BACK_SHARES_DRIFT` as
+`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT`,
+`UNDONE_HAND_BACK_STILL_POSTED` and `GROUP_HAND_BACK_SHARES_DRIFT` as
 integrity findings, excluding history before each kind's first journal event
 (never an open `GROUP_HAND_BACK_SHARES_DRIFT`), and
 `REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.
 Report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
 payable equal to what its legacy records still owe on the debts the journal
 holds: hand-backs at their owed cents, open card refund rows whose debt is
-still live at their unmade slices, and a late capture held open with its
+live at their unmade slices, and a late capture held open with its
 capture-return R05 and no such row at its task's amount. Pins:
 `member-money-hand-backs.realdb.test.ts`, `member-money-hand-back-census.test.ts`,
 `dispute-loss-hand-backs.realdb.test.ts`.
@@ -1271,18 +1270,25 @@ a birthday makes a member liable, the next confirmed annual run invoices the
 whole months left, including the birthday month (or joining month if later).
 The annual difference times months divided by twelve rounds half-up in cents.
 No DOB means the stored tier and no birthday adjustment. Approval sets an empty
-Joined Date to the approval day. A part-season charge's member with no Joined
-Date in the season joined on the club day of their first season record
-(assignment or subscription row). The preview warns
-(`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted from the
-birthday, when a member added on or after their age-up day has no Joined Date,
-or a part-season charge's member has one before the season and no season
-record.
+Joined Date to the approval day.
+
+The join day (`partSeasonJoin`) is a Joined Date in the season; else the earlier
+of the club day of the season's membership type assignment and
+`Member.rejoinedOn` when in the season; else none. Approval writes `rejoinedOn`
+for a returning member, whose old Joined Date it keeps. A season row
+(`MemberSubscription`) never says when a member joined (ALP-1472): a Xero check
+adds one and a contact change deletes it, and neither may move that day. The
+preview warns (`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted
+from the birthday, when a member added on or after their age-up day has no
+Joined Date, or a part-season charge's member has one before the season and no
+join day in it.
 
 Whether an invoice covers the family (`INV-MONEY-011`) is judged at the tier it
 was raised on: a part-season charge's own invoice at that charge's tier, by the
 rule that priced it, while that tier's fee is `PER_MEMBER`. Any other invoice
 keeps the season-start tier, and an unknown basis still holds the family back.
+
+Pins: `subscription-age-up-billing.test.ts`, `subscription-age-up.realdb.test.ts`.
 
 ## INV-MONEY-052
 
@@ -1522,8 +1528,8 @@ moment the app records it, whether or not Xero is on (#4519, Ledger M7).
 - **A voided bill is not paid by an invoice credited in full**, listed or
   not. Beside one, an invoice known only by fee code replaces it only if the
   bill was known no better (`findSeasonInvoice`).
-- **Older charges post nothing.** A charge from before M7 is back-posted by M9
-  (#4521); no later event invents or catches it up.
+- **Older charges post nothing.** M9 (#4521) copies a charge from before M7 in,
+  oldest first (`postSeasonHistory`); no later event invents it.
 
 A club whose journal is paused for its currency posts none of this, and billing
 goes on.
@@ -1647,8 +1653,8 @@ for the season that the app did not count as theirs (ALP-1462).
   is what `findSeasonInvoice` or `findBesideVoid` left over, saved in the
   transaction that leaves the season free to bill, and replaced whole by each check.
   It is no evidence of payment. The preview makes no Xero call.
-- **It alters no bill.** Releasing a void never adds a season row: "Age today" billing
-  may read its creation date as a join day.
+- **It alters no bill.** Releasing a void never adds a season row: it leaves the
+  member's records as it found them.
 - **Billed members with a Xero contact read one of three ways** (`seasonRowReading`).
   Checked: the row holds a list. Unchecked: no row, or a not-invoiced
   `NULL` one; counted, for **Repair Stale Linked Members**. Could not be checked: any

@@ -43,7 +43,7 @@ export const guestStayFieldsSchema = z.object({
 /**
  * The bound on a list of CHANGES (#4199): the guests one request adds, removes
  * or renames (`addGuests`, `removeGuestIds`, `guestUpdates`, the officer's and
- * the change request's added guests, the add-guests route), and a new
+ * the change request's added guests), and a new
  * booking's party (create and the new-booking exception door), which has always
  * been 200. Far above any real change, so a hostile payload cannot turn a
  * per-guest loop into an unbounded one. Never put it on a list that carries a
@@ -62,7 +62,7 @@ export const GUEST_CHANGE_LIST_BOUND = [BOOKING_REQUEST_GUESTS_MAX, GUEST_CHANGE
  * guest's stay on a grid or range-mode edit (`guestStayRanges` on modify, the
  * modify quote, the exception and change-request doors), the promo preview's
  * and the quote's `guests`, and the guest ids and indexes chosen from that
- * party. A booking can outgrow 200 guests through add-guest calls at a lodge
+ * party. A booking can outgrow 200 guests through repeated edits at a lodge
  * that holds more, so these are bounded by the most a lodge can be configured
  * to hold — never below what a booking can legitimately carry.
  */

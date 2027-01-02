@@ -3,6 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
 // ALP-1230: no credit note stands beside these payments' rows.
+// ALP-1442: these fakes never change the row they answer with, so what the last step makes of a
+// booking left free is proved in `unpaid-free-stay.realdb.test.ts`; here, that the door asks it.
+const leftFreeAsked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/free-hold-settle", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/free-hold-settle");
+  return { ...actual, settleFreeHoldAfterEdit: (...args: Parameters<typeof actual.settleFreeHoldAfterEdit>) => {
+    leftFreeAsked(args[2].leftFree, args[2].refuseWithoutBeds);
+    return actual.settleFreeHoldAfterEdit(...args);
+  } };
+});
+
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
@@ -42,9 +53,19 @@ vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
   };
 });
 
+// ALP-1492 (`INV-LIFE-074`): the family notice's real dispatcher runs; only the
+// send and the "who do we write to" lookup are doubles.
+const familyNotice = vi.hoisted(() => ({ send: vi.fn(), recipients: vi.fn() }));
+vi.mock("@/lib/email/family-booking", () => ({ sendFamilyMemberBookingAddedEmail: familyNotice.send }));
+vi.mock("@/lib/member-guest-delegate", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-guest-delegate")),
+  familyAdultDelegateResolver: { resolveNotificationRecipients: familyNotice.recipients },
+}));
+
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 import type { OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { NextRequest } from "next/server";
+import { addGuestsInEditBooking } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { z } from "zod";
 import { requireCalendarDate } from "@/lib/club-time";
 import {
@@ -208,7 +229,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     member: {
       findUnique: mockMemberFindUnique,
+      findMany: vi.fn(async () => []),
     },
+    notificationPreference: { findMany: vi.fn(async () => []) },
+    memberFieldsSettings: { findUnique: vi.fn(async () => null) },
   },
 }));
 
@@ -2819,7 +2843,7 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(tx.bookingModification.create).not.toHaveBeenCalled();
   });
 
-  it("marks a payment-pending booking paid when a batch edit promo reduces the total to zero", async () => {
+  it("hands a payment-pending booking to the settle step when a batch edit promo reduces the total to zero", async () => {
     // The headline agrees with the one stored $50 guest, as every writer stores
     // them (#4317 review H1 carries a gap between the two forward), so the edit
     // takes it to $150 and the code takes all of that off.
@@ -2896,29 +2920,11 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     expect(response.status).toBe(200);
     const data = await response.json();
-    expect(data.booking).toEqual({ id: "bk1", status: "PAID" });
+    expect(data.booking).toEqual({ id: "bk1", status: "PAYMENT_PENDING" });
 
-    // F20 (#1887): the $0 payment mirror now stamps creditAppliedCents (0 here,
-    // no credit) so amountCents + creditAppliedCents = finalPriceCents holds.
-    expect(tx.payment.upsert).toHaveBeenCalledWith({
-      where: { bookingId: "bk1" },
-      create: {
-        bookingId: "bk1",
-        amountCents: 0,
-        creditAppliedCents: 0,
-        status: "SUCCEEDED",
-      },
-      update: {
-        amountCents: 0,
-        creditAppliedCents: 0,
-        status: "SUCCEEDED",
-        stripePaymentIntentId: null,
-        stripePaymentMethodId: null,
-        additionalPaymentIntentId: null,
-        additionalAmountCents: 0,
-        additionalPaymentStatus: null,
-      },
-    });
+    // The edit asked for the party's beds, so the settle step does not ask again.
+    expect(leftFreeAsked).toHaveBeenCalledWith({ bedsAsked: true }, true);
+    expect(tx.payment.upsert).not.toHaveBeenCalled();
     expect(tx.paymentTransaction.findMany).toHaveBeenCalledWith({
       where: {
         paymentId: "pay_1",
@@ -2946,22 +2952,12 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(tx.booking.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          status: "PAID",
+          status: "PAYMENT_PENDING",
           finalPriceCents: 0,
         }),
       })
     );
     expect(mockCreatePaymentIntent).not.toHaveBeenCalled();
-
-    // The after-commit enqueue awaits the Xero module check first (#5288). Flushed
-    // by hand: `vi.waitFor` would advance the frozen clock under the faked Date.
-    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
-    expect(mockKickQueuedXeroOutboxOperationsIfConnected).toHaveBeenCalledWith({ limit: 1 });
-    expect(mockEnqueueXeroBookingInvoiceOperation).toHaveBeenCalledWith("bk1", {
-      createdByMemberId: "m1",
-      // #2929: an edit settlement has no creation-time email choice.
-      invoiceEmailDelivery: null,
-    });
   });
 
   it("rolls back the modification when the in-transaction recovery enqueue throws", async () => {
@@ -3887,6 +3883,89 @@ describe("PUT /api/bookings/[id]/modify", () => {
     const line = { err: expect.any(Error), bookingId: "bk1" };
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest add notifications");
     expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest withdrawal notifications");
+  });
+
+  describe("a family member added in Edit Booking is told so (ALP-1492, INV-LIFE-074)", () => {
+    /** The owner adds member `m5`, who stands in this relation to them. */
+    async function addMember(scope: "FAMILY" | "BEYOND_FAMILY", input: Record<string, unknown> = {}) {
+      const tx = makeTx(makeBooking());
+      mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) => fn(tx));
+      const { computeMemberGuestBoundary } = await import("@/lib/booking-guests");
+      const { prisma } = await import("@/lib/prisma");
+      const nightDates = [new Date("2026-08-20T00:00:00.000Z"), new Date("2026-08-21T00:00:00.000Z")];
+      mockCalculateBookingPrice.mockImplementation(((_checkIn: unknown, _checkOut: unknown, guests: unknown[]) => ({
+        totalPriceCents: 5000 * guests.length,
+        guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates })),
+      })) as never);
+      vi.mocked(computeMemberGuestBoundary).mockResolvedValue({
+        scopeByMemberId: new Map([["m5", scope]]),
+        beyondFamilyMemberIds: scope === "BEYOND_FAMILY" ? ["m5"] : [],
+      } as never);
+      vi.mocked(prisma.booking.findUnique).mockImplementation((async ({ select }: { select?: Record<string, unknown> }) =>
+        select && "member" in select
+          ? { id: "bk1", checkIn: new Date("2026-08-20T00:00:00.000Z"), checkOut: new Date("2026-08-22T00:00:00.000Z"), lodgeId: "lodge-1", member: { firstName: "Alice", lastName: "Member" } }
+          : null) as never);
+      try {
+        return await addGuestsInEditBooking([
+          { firstName: "Cara", lastName: "Member", ageTier: "ADULT", isMember: true, memberId: "m5" },
+        ], input);
+      } finally {
+        vi.mocked(computeMemberGuestBoundary).mockResolvedValue({ scopeByMemberId: new Map(), beyondFamilyMemberIds: [] } as never);
+        vi.mocked(prisma.booking.findUnique).mockReset();
+        vi.mocked(prisma.booking.findUnique).mockResolvedValue(null);
+      }
+    }
+
+    beforeEach(() => {
+      familyNotice.send.mockReset().mockResolvedValue({ status: "sent" });
+      familyNotice.recipients.mockReset().mockResolvedValue([
+        { memberId: "m5", email: "cara@example.test", firstName: "Cara", isTarget: true },
+      ]);
+    });
+
+    it("tells them once, naming who booked", async () => {
+      const response = await addMember("FAMILY");
+
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
+      expect(familyNotice.send).toHaveBeenCalledWith(
+        expect.objectContaining({ bookingId: "bk1", email: "cara@example.test", bookerName: "Alice Member", audience: { kind: "TARGET" } }),
+      );
+    });
+
+    it("tells them when an officer adds them and chooses not to email the owner", async () => {
+      mockAuth.mockResolvedValue({ user: { id: "admin-1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } });
+      const response = await addMember("FAMILY", { notifyMember: false });
+
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      const { sendBookingModifiedEmail } = await import("@/lib/email");
+      expect(sendBookingModifiedEmail).not.toHaveBeenCalled();
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends a member from outside the family none of these: the member-guest notice is theirs", async () => {
+      expect((await addMember("BEYOND_FAMILY")).status).toBe(200);
+      expect(familyNotice.send).not.toHaveBeenCalled();
+    });
+
+    it("keeps the save, its money and its audit entry when the notice fails", async () => {
+      const { computeMemberGuestBoundary } = await import("@/lib/booking-guests");
+      const { prisma } = await import("@/lib/prisma");
+      vi.mocked(prisma.member.findMany).mockRejectedValueOnce(new Error("the read failed"));
+      const response = await addMember("FAMILY");
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).additionalAmountCents).toBeGreaterThan(0);
+      expect(familyNotice.send).not.toHaveBeenCalled();
+      expect(vi.mocked(computeMemberGuestBoundary)).toHaveBeenCalled();
+      const { default: logger } = await import("@/lib/logger");
+      expect(logger.error).toHaveBeenCalledWith(
+        { err: expect.any(Error), bookingId: "bk1" },
+        "Failed to dispatch family booking-add notifications",
+      );
+      const { logAudit } = await import("@/lib/audit");
+      expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "booking.modify.batch" }));
+    });
   });
 
   it("leaves the refund recovery it wrote before commit owed when the Stripe refund call fails (#818, #4992)", async () => {
@@ -4856,6 +4935,33 @@ describe("PUT /api/bookings/[id]/modify", () => {
 
     const { sendBookingModifiedEmail } = await import("@/lib/email");
     expect(vi.mocked(sendBookingModifiedEmail)).toHaveBeenCalledTimes(1);
+  });
+
+  it("emails the member and records no choice when an admin sends notifyMember: true (#1769b)", async () => {
+    mockAuth.mockResolvedValue(FULL_ADMIN_SESSION);
+
+    const response = await runZeroNetDateChange({ notifyMember: true });
+    expect(response.status).toBe(200);
+
+    const { sendBookingModifiedEmail } = await import("@/lib/email");
+    expect(vi.mocked(sendBookingModifiedEmail)).toHaveBeenCalledTimes(1);
+    const { logAudit } = await import("@/lib/audit");
+    const audited = vi.mocked(logAudit).mock.calls.find(([entry]) => entry.action === "booking.modify.batch");
+    expect(audited?.[0].metadata).not.toHaveProperty("notifyMember");
+  });
+
+  it("rejects a notifyMember that is not a boolean with 400 before any work (#1769b)", async () => {
+    mockAuth.mockResolvedValue(FULL_ADMIN_SESSION);
+    mockTransaction.mockClear();
+
+    const response = await runZeroNetDateChange({ notifyMember: "false" });
+    expect(response.status).toBe(400);
+    expect(mockTransaction).not.toHaveBeenCalled();
+
+    const { sendBookingModifiedEmail } = await import("@/lib/email");
+    expect(vi.mocked(sendBookingModifiedEmail)).not.toHaveBeenCalled();
+    const { logAudit } = await import("@/lib/audit");
+    expect(vi.mocked(logAudit)).not.toHaveBeenCalled();
   });
 
   it("always emails a member self-edit by default (#1696)", async () => {

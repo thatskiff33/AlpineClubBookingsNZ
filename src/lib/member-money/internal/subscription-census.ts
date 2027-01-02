@@ -122,10 +122,42 @@ async function voidedBefore(tx: Prisma.TransactionClient, charges: readonly Char
   return { rows, books: await booksOf(tx, [...new Set(rows.map((row) => row.chargeId))]) };
 }
 
-export async function readSubscriptionCensus(tx: Prisma.TransactionClient, input: { since: Date }): Promise<SubscriptionCensus> {
+/** One charge or joining fee as the journal holds it now: what a list of one subject's money says (`readChargePositions`). */
+export interface ChargePosition {
+  chargeId: string;
+  /** What R18, or R19, charged; null where the journal holds none. */
+  billedCents: number | null;
+  /** What it still asks for, paid or not: less than `billedCents` once part is let off or it is taken out. */
+  liveCents: number;
+  receivedCents: number;
+  /** The part of what was received that pays it; the rest is held. */
+  appliedCents: number;
+}
+
+/** What the journal holds for these subscription charges, in their order: the figures this census judges by. */
+export async function readChargePositions(tx: Prisma.TransactionClient, chargeIds: readonly string[]): Promise<ChargePosition[]> {
+  const books = await booksOf(tx, chargeIds);
+  return chargeIds.map((chargeId) => {
+    const book = books.get(chargeId)!;
+    return { chargeId, billedCents: book.postedCents, liveCents: book.liveCents, receivedCents: book.receipts.reduce((sum, receipt) => sum + receipt.amountCents, 0), appliedCents: collectedOf(book) };
+  });
+}
+
+/** How many journal entries name these charges or joining fees as their source: a copy-in that adds none posted nothing. */
+export const countChargeJournals = (tx: Prisma.TransactionClient, chargeIds: readonly string[]): Promise<number> =>
+  tx.memberMoneySourceLink.count({ where: { sourceId: { in: [...chargeIds] } } });
+
+/**
+ * `only`: judge these charges and these joining fees and nothing else, so one subject of
+ * the member-money trial run (#4521) is judged without reading the whole club. The
+ * journal-wide look for an entry with no charge is then left out: it is not about them.
+ */
+export async function readSubscriptionCensus(tx: Prisma.TransactionClient, input: { since: Date; only?: { chargeIds: readonly string[]; feeIds: readonly string[] } }): Promise<SubscriptionCensus> {
   const census: SubscriptionCensus = { charges: 0, faults: [], information: [] };
+  const { only } = input;
   for (let cursor: string | undefined; ;) {
     const page = await tx.membershipSubscriptionCharge.findMany({
+      ...(only ? { where: { id: { in: [...only.chargeIds] } } } : {}),
       orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), select: CHARGE_SELECT,
     });
     if (page.length === 0) break;
@@ -145,8 +177,8 @@ export async function readSubscriptionCensus(tx: Prisma.TransactionClient, input
       compareCharge(charge, books.get(charge.id)!, { voided, deletedPayments: deleted, since: input.since }, fault, note);
     }
   }
-  const joiningFees = await readJoiningFeeCensus(tx);
-  census.faults.push(...joiningFees.faults, ...await eventsWithoutCharge(tx));
+  const joiningFees = await readJoiningFeeCensus(tx, only?.feeIds);
+  census.faults.push(...joiningFees.faults, ...(only ? [] : await eventsWithoutCharge(tx)));
   census.information.push(...joiningFees.information);
   return census;
 }

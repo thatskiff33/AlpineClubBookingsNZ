@@ -28,6 +28,7 @@ import { reviewCardKey } from "./support/review-card-key";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { previewAndAddGuests } from "@/lib/__tests__/support/edit-booking-add-guests";
 import { raceSession } from "./support/race-session-double";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -41,6 +42,9 @@ vi.mock("@/lib/email", async (importOriginal) => {
     ]),
   );
 });
+// The family notice (`INV-LIFE-074`) imports its sender from its own module.
+const familyNotice = vi.hoisted(() => ({ send: vi.fn() }));
+vi.mock("@/lib/email/family-booking", () => ({ sendFamilyMemberBookingAddedEmail: familyNotice.send }));
 // No Stripe call leaves a test; an intent made here is the one read back.
 vi.mock("@/lib/stripe", async (importOriginal) => {
   const made = new Map<string, unknown>();
@@ -84,7 +88,6 @@ let tokens: typeof import("@/lib/action-tokens");
 let clubTime: typeof import("@/lib/club-time");
 let reviewRoute: (typeof import("@/app/api/admin/bookings/[id]/review/route"))["PATCH"];
 let confirmRoute: (typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"))["POST"];
-let guestAddRoute: (typeof import("@/app/api/bookings/[id]/guests/route"))["POST"];
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 async function clean(): Promise<void> {
@@ -209,7 +212,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     clubTime = await import("@/lib/club-time");
     ({ PATCH: reviewRoute } = await import("@/app/api/admin/bookings/[id]/review/route"));
     ({ POST: confirmRoute } = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route"));
-    ({ POST: guestAddRoute } = await import("@/app/api/bookings/[id]/guests/route"));
+    await import("@/app/api/bookings/[id]/modify/route");
     await clean();
     await prisma.member.upsert({ where: { id: OFFICER }, create: {
       id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Request", lastName: "Officer",
@@ -299,9 +302,17 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       await prisma.bookingGuest.update({ where: { id: guest.id }, data: { firstName: "Guest", lastName: `${index + 1}` } });
       links.push({ guestId: guest.id, memberId: (await person(`Guest ${index + 1}`)).id });
     }
-    await edit(booking, { linkGuestToMember: links });
-    expect((await read(booking.id)).guests.every((guest) => guest.isMember)).toBe(true);
-    await expectBedsKept(booking);
+    // One of them is in the owner's family, so naming them owes the family notice.
+    const family = await prisma.familyGroup.create({ data: { memberships: { create: [{ memberId: owner.id }, { memberId: links[0]!.memberId }] } } });
+    try {
+      await edit(booking, { linkGuestToMember: links });
+      expect((await read(booking.id)).guests.every((guest) => guest.isMember)).toBe(true);
+      expect(familyNotice.send).toHaveBeenCalledTimes(1);
+      expect(familyNotice.send).toHaveBeenCalledWith(expect.objectContaining({ bookingId: booking.id, bookerName: "Linked Owner", audience: { kind: "TARGET" } }));
+      await expectBedsKept(booking);
+    } finally {
+      await prisma.familyGroup.delete({ where: { id: family.id } });
+    }
   });
 
   it("an officer's confirmed overbooking stays confirmed when a name is corrected", async () => {
@@ -342,10 +353,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       return booking;
     }
     const addGuest = (booking: Editable) =>
-      guestAddRoute(
-        post("POST", { guests: [{ firstName: "Ann", lastName: "Two", ageTier: "ADULT", isMember: false }], notifyMember: false }),
-        { params: Promise.resolve({ id: booking.id }) },
-      );
+      previewAndAddGuests(booking.id, [{ firstName: "Ann", lastName: "Two", ageTier: "ADULT", isMember: false }], { notifyMember: false });
     const officerMove = ([checkIn, checkOut]: Stay): BatchModifyInput => ({ checkIn, checkOut, adminOverride: true, pricingMode: "recalculate" });
 
     it.each([
@@ -375,7 +383,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
       expect(letIn.capacityOverriddenAt).not.toEqual(marker.capacityOverriddenAt);
     });
 
-    // ALP-1384: the guest-add door checks the beds as the batch edit does.
+    // ALP-1384: a guest added in Edit Booking, through the route itself.
     it("loses the approval when a guest is added and the party fits, so it cannot pay once its beds have gone", async () => {
       const booking = await stamped();
       const added = await addGuest(booking);

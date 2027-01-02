@@ -120,6 +120,7 @@ describe("applyLifecycleTransitions — F20 applied-credit clamp (#1887)", () =>
       format: CLUB_FORMAT_TEST,
       guestsForPricing: [{ isMember: true }],
       skipBookingLifecycleRules: false,
+      booksUnpaidStay: true,
     });
 
     expect(mockClamp).toHaveBeenCalledWith(
@@ -168,6 +169,7 @@ describe("applyLifecycleTransitions — F20 applied-credit clamp (#1887)", () =>
       format: CLUB_FORMAT_TEST,
       guestsForPricing: [{ isMember: true }],
       skipBookingLifecycleRules: false,
+      booksUnpaidStay: true,
     });
 
     expect(mockDerive).toHaveBeenCalledWith("bk-1", expect.anything());
@@ -413,6 +415,7 @@ describe("applyLifecycleTransitions — F20 applied-credit clamp (#1887)", () =>
       format: CLUB_FORMAT_TEST,
       guestsForPricing: [{ isMember: true }],
       skipBookingLifecycleRules: false,
+      booksUnpaidStay: true,
     });
 
     expect(mockClamp).not.toHaveBeenCalled();
@@ -461,6 +464,7 @@ describe("applyLifecycleTransitions — stale credit election on a $0 settle (#2
       format: CLUB_FORMAT_TEST,
       guestsForPricing: [{ isMember: true }],
       skipBookingLifecycleRules: false,
+      booksUnpaidStay: true,
     });
 
     expect(result.newStatus).toBe("PAID");
@@ -470,6 +474,26 @@ describe("applyLifecycleTransitions — stale credit election on a $0 settle (#2
       where: { id: "bk-1", creditElectionCents: 7500 },
       data: { creditElectionCents: null },
     });
+  });
+
+  // ALP-1442 (`INV-MOD-065`): an edit door books nothing here, so its last step can ask for the beds first.
+  it("only tells an edit door that the booking owes nothing: no PAID, no $0 payment, the election left for the settle", async () => {
+    const result = await applyLifecycleTransitions(makeTx(), {
+      booking: { ...baseBooking({ creditAppliedCents: 0 }), creditElectionCents: 7500 },
+      bookingId: "bk-1",
+      newCheckIn: new Date("2026-08-01"),
+      newFinalPriceCents: 0,
+      feeRecordedByThisEditCents: 0,
+      format: CLUB_FORMAT_TEST,
+      guestsForPricing: [{ isMember: true }],
+      skipBookingLifecycleRules: false,
+    });
+
+    expect(result).toMatchObject({ newStatus: "PAYMENT_PENDING", zeroDollarAutoPaid: false, owesNothing: true });
+    expect(mockPaymentUpsert).not.toHaveBeenCalled();
+    expect(mockBookingUpdateMany).not.toHaveBeenCalled();
+    // The card attempts at the old price are ended all the same.
+    expect(mockQueueSuperseded).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ newFinalPriceCents: 0 }));
   });
 
   it("leaves the election alone when the reprice does NOT settle the booking", async () => {

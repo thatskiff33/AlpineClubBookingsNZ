@@ -4,6 +4,7 @@ import { createAuditLog } from "@/lib/audit";
 import {
   bankRefundVoidFollowUpReviewContext,
   bankRefundVoidNoteEnded,
+  waitsForAnAnswer,
 } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
@@ -11,19 +12,8 @@ import {
   type BankRefundVoidMarker,
   type BankRefundVoidMarkerOutcome,
 } from "@/lib/bank-refund-void-marker";
-import {
-  BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS,
-  classifyVoidedBankRefundNote,
-  listBankRefundVoidsForAPerson,
-  readPickableHandBackLines,
-  readVoidedBankRefundNoteLinkIds,
-  isCardMoneyVoidReason,
-  resolvePickedUndo,
-  type BankRefundVoidClassification,
-  type BankRefundVoidUndo,
-  type PickRefusal,
-  type ClassifiedVoidedNote,
-} from "@/lib/bank-refund-void-scan";
+import { classifyVoidedBankRefundNote, otherRoleLinkOf, readVoidedBankRefundNoteLinkIds, isCardMoneyVoidReason, type BankRefundVoidClassification, type BankRefundVoidUndo, type ClassifiedVoidedNote } from "@/lib/bank-refund-void-scan";
+import { BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS, listBankRefundVoidsForAPerson, readPickableHandBackLines, resolvePickedUndo, type PickRefusal } from "@/lib/bank-refund-void-for-a-person";
 import { settlementLineReversal } from "@/lib/booking-ledger-settlement-posting";
 import { buildBookingLedgerRows, writeBookingLedgerRows } from "@/lib/booking-ledger-write";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -39,8 +29,10 @@ import { unwindLocalRefundAllocation } from "@/lib/refund-allocation-unwind";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
+import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
+import { REFUND_CREDIT_NOTE_LINK_WHERE, type REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
-import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
+import { mayWriteBankRefundVoid } from "@/lib/xero-feature-flags";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
 /**
@@ -74,10 +66,13 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  *   cannot be read); the last pick marks the note "picked". A note with
  *   nothing to pick (a card refund's record) takes a recorded answer instead.
  *
- * REPORT-ONLY BY DEFAULT: until the operator sets
- * `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true` the job classifies every note,
- * logs what it would do, and writes nothing - and a person's pick or answer
- * is refused, so nothing anywhere writes.
+ * WHICH NOTES WRITE (`mayWriteBankRefundVoid`, asked per note of its link's
+ * role, outside `undoUnderLocks`): the payment's own are REPORT-ONLY BY
+ * DEFAULT - until the operator sets `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`
+ * the job classifies each and logs what it would do, and a person's pick or
+ * answer is refused. A refund request's own (#4391, owner decision 11 Nov 2026,
+ * option C) always write: every one already voided is undone on the first run
+ * after upgrade, each in its own transaction, with no switch and no cap.
  *
  * LOCKS (`INV-LOCK-001`, `INV-LOCK-002`): the undo moves settlement money that
  * every edit, acceptance, paid cancel and refund appeal reads to size a
@@ -97,6 +92,7 @@ export type BankRefundVoidJobOutcome =
   | "spare"
   | "handled"
   | "deferred"
+  | "asked"
   | "unmatched"
   | "awaiting-heal"
   | "not-in-scope"
@@ -107,6 +103,8 @@ export interface BankRefundVoidJobItem {
   paymentId: string;
   creditNoteId: string;
   creditNoteNumber: string | null;
+  /** The link's role: the payment's own note, or a refund request's (#4391). Null when the note could not be read. */
+  role: string | null;
   outcome: BankRefundVoidJobOutcome;
   /** What the job would do (report-only) or did, in a line. */
   detail: string;
@@ -114,8 +112,11 @@ export interface BankRefundVoidJobItem {
   followUpTaskId?: string | null;
 }
 
+type BankRefundVoidJobMode = "report-only" | "writes";
+
 export interface BankRefundVoidJobResult {
-  mode: "report-only" | "writes";
+  /** By kind of note: the payment's own follow the operator switch; a refund request's always write (#4391). */
+  modes: { paymentNotes: BankRefundVoidJobMode; refundRequestNotes: BankRefundVoidJobMode };
   scanned: number;
   counts: Record<BankRefundVoidJobOutcome, number>;
   /** Notes deferred for more than `BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS`, also listed on Stuck States. */
@@ -129,6 +130,7 @@ const OUTCOMES: readonly BankRefundVoidJobOutcome[] = [
   "spare",
   "handled",
   "deferred",
+  "asked",
   "unmatched",
   "awaiting-heal",
   "not-in-scope",
@@ -148,6 +150,8 @@ function describe(classification: BankRefundVoidClassification, writes: boolean)
       return "Spare: live notes still cover every bank hand-back; nothing moves";
     case "deferred":
       return `Deferred: refund-note operation ${classification.blockingOperationId} could still mint`;
+    case "asked":
+      return `Already asked: follow-up ${classification.followUpTaskId} on Money to settle is about the same refund`;
     case "unmatched":
       return `Unmatched (${classification.reason}): a person answers it on Stuck States`;
     case "awaiting-heal":
@@ -166,6 +170,7 @@ function itemOf(note: ClassifiedVoidedNote, outcome: BankRefundVoidJobOutcome, d
     paymentId: note.paymentId,
     creditNoteId: note.link.xeroObjectId,
     creditNoteNumber: note.link.xeroObjectNumber ?? null,
+    role: note.link.role,
     outcome,
     detail,
     amountCents: c.kind === "undo" || c.kind === "spare" ? c.amountCents : c.kind === "unmatched" ? c.amountCents : null,
@@ -229,7 +234,16 @@ export class BankRefundVoidAnswerRefusal extends Error {
 
 /** The refusal of every person's action while the follow-up is report-only (review, security 5). */
 export const BANK_REFUND_VOID_REPORT_ONLY_MESSAGE =
-  "This list is report-only until the club switches the voided-refund follow-up on (XERO_ENABLE_BANK_REFUND_VOID_WRITES). Nothing was changed.";
+  "This is the payment's own refund note, which is shown for information only until the club switches the voided-refund follow-up on (XERO_ENABLE_BANK_REFUND_VOID_WRITES). Nothing was changed.";
+
+/**
+ * #4391: a person's action on a note is refused while that kind is report-only, before its transaction opens. The
+ * role never changes on a link, so it is read unlocked; a link that is gone is the locked read's to refuse.
+ */
+async function refuseWhileReportOnly(linkId: string): Promise<void> {
+  const link = await prisma.xeroObjectLink.findUnique({ where: { id: linkId }, select: { role: true } });
+  if (link && !mayWriteBankRefundVoid(link.role)) throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_REPORT_ONLY_MESSAGE, 409);
+}
 
 /**
  * THE UNDO, under the caller's `lock(1)` and Payment row, of one voided note's
@@ -266,6 +280,7 @@ async function undoUnderLocks(
           originalTaskId: undo.taskId,
           reversedLineId: undo.line.id,
           retiredNotFoundInXero: isStandingRetirement(note.link),
+          refundRequestId: undo.refundRequestId,
         }),
       },
     ],
@@ -301,6 +316,7 @@ async function undoUnderLocks(
         amountCents: undo.amountCents,
         originalTaskId: undo.taskId,
         reversedLineId: undo.line.id,
+        ...(undo.refundRequestId !== null ? { refundRequestId: undo.refundRequestId } : {}),
         pickedByPerson: actingMemberId !== null,
       },
     },
@@ -322,7 +338,7 @@ async function lockAndClassify(tx: Prisma.TransactionClient, linkId: string): Pr
 /** What a busy link row (`NOWAIT`) turns into: the note waits for the next run. */
 function deferredBusy(linkId: string): BankRefundVoidJobItem {
   logger.warn({ linkId }, "Deferred a voided bank-transfer refund note to the next run: its link row was busy (#4162)");
-  return { linkId, paymentId: "", creditNoteId: "", creditNoteNumber: null, outcome: "deferred", detail: "Deferred: the link row was busy", amountCents: null };
+  return { linkId, paymentId: "", creditNoteId: "", creditNoteNumber: null, role: null, outcome: "deferred", detail: "Deferred: the link row was busy", amountCents: null };
 }
 
 /**
@@ -376,11 +392,11 @@ const PICK_REFUSALS: Record<PickRefusal, string> = {
  * note that recorded several refunds takes one pick per refund (review, money
  * A); the pick that leaves nothing to pick - or the one pick a note of
  * unreadable amount allows - writes the "picked" marker on its link (`NOWAIT`,
- * last), which takes the note out of the nightly scan. Behind the writes
- * switch: report-only refuses it and writes nothing.
+ * last), which takes the note out of the nightly scan. Refused while that kind
+ * of note is report-only (`refuseWhileReportOnly`).
  */
 export async function pickRefundForUnmatchedVoid(input: { linkId: string; lineId: string; actingMemberId: string }): Promise<{ followUpTaskId: string; paymentId: string; bookingId: string }> {
-  if (!isXeroBankRefundVoidWritesEnabled()) throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_REPORT_ONLY_MESSAGE, 409);
+  await refuseWhileReportOnly(input.linkId);
   return prisma.$transaction(
     async (tx) => {
       const note = await lockAndClassify(tx, input.linkId);
@@ -401,13 +417,17 @@ export async function pickRefundForUnmatchedVoid(input: { linkId: string; lineId
 
 /**
  * THE NIGHTLY JOB. Runs from the Xero cron runner after #4161's link cleanup.
- * `writes` defaults to the operator switch; report-only classifies with the
- * pooled client and writes nothing at all. Each note is classified unlocked
+ * `mayWriteBankRefundVoid` says per note whether it writes; `paymentNoteWrites`
+ * stands in for the operator switch, which governs the payment's own notes
+ * only. A report-only note is classified with the pooled client and nothing is
+ * written for it. One note per transaction, and one that fails is counted and
+ * tried again the next night, so it never stops the rest. Each note is classified unlocked
  * first (review, money 9): only a spare or an undo opens the locked
  * transaction, which classifies it again under the locks before writing.
  */
-export async function runBankRefundVoidFollowUp(options?: { writes?: boolean; now?: Date }): Promise<BankRefundVoidJobResult> {
-  const writes = options?.writes ?? isXeroBankRefundVoidWritesEnabled();
+export async function runBankRefundVoidFollowUp(options?: { paymentNoteWrites?: boolean; now?: Date }): Promise<BankRefundVoidJobResult> {
+  const mayWrite = (role: string) => mayWriteBankRefundVoid(role, options?.paymentNoteWrites);
+  const modeOf = (role: (typeof REFUND_NOTE_LINK_ROLES)[number]): BankRefundVoidJobMode => (mayWrite(role) ? "writes" : "report-only");
   const now = options?.now ?? new Date();
   const counts = Object.fromEntries(OUTCOMES.map((outcome) => [outcome, 0])) as Record<BankRefundVoidJobOutcome, number>;
   const items: BankRefundVoidJobItem[] = [];
@@ -420,6 +440,7 @@ export async function runBankRefundVoidFollowUp(options?: { writes?: boolean; no
     try {
       const note = await classifyVoidedBankRefundNote(reader, linkId);
       const kind = note?.classification.kind;
+      const writes = note !== null && mayWrite(note.link.role);
       if (writes && (kind === "spare" || kind === "undo")) {
         item = await followUpVoidedBankRefundNote(linkId, now);
       } else {
@@ -428,14 +449,17 @@ export async function runBankRefundVoidFollowUp(options?: { writes?: boolean; no
       }
     } catch (error) {
       logger.error({ err: error, linkId }, "Failed to follow up a voided bank-transfer refund note (#4162)");
-      item = { linkId, paymentId: "", creditNoteId: "", creditNoteNumber: null, outcome: "failed", detail: error instanceof Error ? error.message : String(error), amountCents: null };
+      item = { linkId, paymentId: "", creditNoteId: "", creditNoteNumber: null, role: null, outcome: "failed", detail: error instanceof Error ? error.message : String(error), amountCents: null };
     }
     if (!item) continue;
     counts[item.outcome] += 1;
     if (item.outcome !== "handled" && item.outcome !== "not-in-scope") items.push(item);
   }
-  const result: BankRefundVoidJobResult = { mode: writes ? "writes" : "report-only", scanned: linkIds.length, counts, deferredOverdue, items };
-  logger.info({ mode: result.mode, scanned: result.scanned, counts, deferredOverdue }, "Voided bank-transfer refund notes followed up (#4162)");
+  const result: BankRefundVoidJobResult = {
+    modes: { paymentNotes: modeOf(REFUND_CREDIT_NOTE_LINK_WHERE.role), refundRequestNotes: modeOf(REFUND_REQUEST_CREDIT_NOTE_ROLE) },
+    scanned: linkIds.length, counts, deferredOverdue, items,
+  };
+  logger.info({ modes: result.modes, scanned: result.scanned, counts, deferredOverdue }, "Voided bank-transfer refund notes followed up (#4162)");
   return result;
 }
 
@@ -446,6 +470,10 @@ export function bankRefundVoidFollowUpFailureMessage(result: BankRefundVoidJobRe
     : null;
 }
 
+/** #4391: why one row of a note linked in both roles takes no answer yet. */
+export const BANK_REFUND_VOID_OTHER_ROW_MESSAGE =
+  "This credit note has a second row on this list, and that row still has a refund to pick. An answer here would close both, so pick the refund on the other row. If that row is for information only, it can be picked once the club switches the follow-up on.";
+
 /**
  * #4162: a person's answer to a voided note that has no bank refund to pick -
  * one that recorded card money (a card refund's record, whose note is re-raised
@@ -454,7 +482,7 @@ export function bankRefundVoidFollowUpFailureMessage(result: BankRefundVoidJobRe
  * payment. It moves no money: under the same locks as the job, it
  * re-classifies the note, refuses unless that is still so, and writes the
  * "answered" marker - with who answered and their note - on its link (taken
- * `NOWAIT`). Behind the writes switch, as every writer here is.
+ * `NOWAIT`). Refused while that kind of note is report-only, as a pick is.
  */
 export async function markUnmatchedBankRefundVoidAnswered(input: {
   linkId: string;
@@ -462,7 +490,7 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
   actingMemberId: string;
   now?: Date;
 }): Promise<{ paymentId: string; bookingId: string }> {
-  if (!isXeroBankRefundVoidWritesEnabled()) throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_REPORT_ONLY_MESSAGE, 409);
+  await refuseWhileReportOnly(input.linkId);
   const now = input.now ?? new Date();
   return prisma.$transaction(async (tx) => {
     const note = await lockAndClassify(tx, input.linkId);
@@ -471,9 +499,17 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
     const nothingToPick =
       c.kind === "unmatched" &&
       note.bookingId !== null &&
-      (isCardMoneyVoidReason(c.reason) || (await readPickableHandBackLines(tx, note.paymentId, note.bookingId, c.remainingCents)).length === 0);
+      (isCardMoneyVoidReason(c.reason) || (await readPickableHandBackLines(tx, note, note.bookingId, c.remainingCents)).length === 0);
     if (!nothingToPick || !note.bookingId || c.kind !== "unmatched") {
       throw new BankRefundVoidAnswerRefusal("This refund note no longer takes an answer here: pick the refund it recorded instead. The list has been refreshed.", 409);
+    }
+    // #4391: one answer settles both rows of a note linked in both roles, so it waits for a refund the other may still pick.
+    // Judged on the other link's own amount: this one's may be missing or smaller. A link not recorded voided has no row to send anyone to.
+    const otherLink = await otherRoleLinkOf(tx, note.link);
+    const other = otherLink && (await classifyVoidedBankRefundNote(tx, otherLink.id));
+    const otherCents = other?.classification.kind === "unmatched" ? other.classification.remainingCents : null;
+    if (other && other.classification.kind !== "not-in-scope" && (await readPickableHandBackLines(tx, other, note.bookingId, otherCents)).length > 0) {
+      throw new BankRefundVoidAnswerRefusal(BANK_REFUND_VOID_OTHER_ROW_MESSAGE, 409);
     }
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: "answered",
@@ -514,6 +550,8 @@ export async function listBankRefundVoidsToAnswerRows() {
   const completedAt = new Map(tasks.map((task) => [task.id, task.completedAt?.toISOString() ?? null]));
   return items.map((item) => ({
     linkId: item.linkId,
+    /** #4391: false while this kind of note is report-only, so the row is shown with no action. */
+    mayAct: mayWriteBankRefundVoid(item.role),
     bookingId: item.bookingId,
     bookingReference: formatBookingReference(item.bookingId),
     creditNoteNumber: item.creditNoteNumber,
@@ -539,5 +577,5 @@ export async function listBankRefundVoidsToAnswerRows() {
 
 /** How many voided notes wait for a person: the Stuck States dashboard's count for a viewer without the list. */
 export async function countBankRefundVoidsToAnswer(): Promise<number> {
-  return (await listBankRefundVoidsForAPerson(prisma as unknown as Prisma.TransactionClient)).length;
+  return (await listBankRefundVoidsForAPerson(prisma as unknown as Prisma.TransactionClient)).filter(waitsForAnAnswer).length;
 }

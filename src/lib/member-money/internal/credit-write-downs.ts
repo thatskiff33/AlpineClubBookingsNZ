@@ -12,6 +12,7 @@ import {
   rowsJournaledByReversal,
   skipped,
   writeDownReversalSource,
+  type CreditHistory,
   type CreditOrigin,
 } from "./credit-posting";
 import { slicesFromLots, slicesFromReserved, type CreditSkipReason } from "./credit-skip-rules";
@@ -43,13 +44,13 @@ export async function postMemberCreditOutsideSpend(
   context: BookingJournalContext,
   input: {
     memberId: string; memberCreditId: string; creditLotId: string; cents: number; reason: string; actorMemberId?: string | null;
-    afterGiveBack?: CreditSkipReason | null;
+    afterGiveBack?: CreditSkipReason | null; history?: CreditHistory;
   } & CreditOrigin,
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
   if (input.afterGiveBack) return skipped("unjournaled give-back", input.memberCreditId);
-  const drawn = await sliceOfLot(db, input.memberId, input.creditLotId, input.cents);
+  const drawn = await sliceOfLot(db, input.memberId, input.creditLotId, input.cents, input.history);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditOutsideSpend({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: input.origin ?? "XERO", reason: input.reason,
@@ -91,7 +92,7 @@ async function withGrantDebits(db: Db, slices: readonly CreditLotSlice[]): Promi
 export async function postMemberCreditDeduction(
   db: Db,
   context: BookingJournalContext,
-  input: { memberId: string; memberCreditId: string; cents: number; lots: CreditDeductionLots; approval: CreditOfficerApproval; reason: string },
+  input: { memberId: string; memberCreditId: string; cents: number; lots: CreditDeductionLots; approval: CreditOfficerApproval; reason: string; history?: CreditHistory },
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
@@ -99,7 +100,7 @@ export async function postMemberCreditDeduction(
   const { lots } = input;
   const reserved = lots.kind === "reserved" ? new Map(lots.slices.map((slice) => [slice.creditLotId, slice.cents])) : null;
   const where = reserved ? { id: { in: [...reserved.keys()] } } : deductionLotWhere(null, lots.kind === "cash" ? lots.xeroCashCreditId : null);
-  const facts = await lotFacts(db, input.memberId, where);
+  const facts = await lotFacts(db, input.memberId, where, input.history);
   const drawn = reserved ? slicesFromReserved(facts, reserved, input.cents) : slicesFromLots(facts, input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
@@ -201,7 +202,7 @@ export async function postMemberCreditWriteDownReversal(
 export async function postMemberCreditOutsideSpendUndo(
   db: Db,
   context: BookingJournalContext,
-  input: { memberId: string; restoreRowId: string; creditLotId: string; cents: number; reason: string } & CreditOrigin,
+  input: { memberId: string; restoreRowId: string; creditLotId: string; cents: number; reason: string; history?: CreditHistory } & CreditOrigin,
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
@@ -209,15 +210,19 @@ export async function postMemberCreditOutsideSpendUndo(
   const lines = await db.memberMoneyLine.findMany({
     where: {
       account: "MEMBER_CREDIT", side: "DEBIT", memberId: input.memberId, creditLotId: input.creditLotId,
-      evidence: { path: ["rule"], equals: "R22" }, journal: { reversedBy: null, event: { kind: "ADJUSTMENT" } },
+      evidence: { path: ["rule"], equals: "R22" },
+      // An old undo looks only at what had been written down by then.
+      journal: { reversedBy: null, event: { kind: "ADJUSTMENT", ...(input.history ? { effectiveAt: { lte: input.history.asOf } } : {}) } },
     },
-    select: { amountCents: true, journal: { select: { id: true, event: { select: { eventKey: true, recordedAt: true } },
+    select: { amountCents: true, journal: { select: { id: true, event: { select: { eventKey: true, effectiveAt: true, recordedAt: true } },
       lines: { where: { account: "MEMBER_CREDIT" }, select: { id: true } } } } },
   });
-  // Newest first; a batch that touches another lot is never part of an exact match on this one.
+  // Newest first, and by their own days where one run recorded several at once; a batch that touches another lot is
+  // never part of an exact match on this one.
   const batches = lines
     .filter((line) => line.journal.lines.length === 1)
-    .sort((a, b) => b.journal.event.recordedAt.getTime() - a.journal.event.recordedAt.getTime() || compareOrdinal(b.journal.id, a.journal.id));
+    .sort((a, b) => b.journal.event.recordedAt.getTime() - a.journal.event.recordedAt.getTime()
+      || b.journal.event.effectiveAt.getTime() - a.journal.event.effectiveAt.getTime() || compareOrdinal(b.journal.id, a.journal.id));
   const chosen: { journalId: string; rowId: string }[] = [];
   let total = 0;
   for (const batch of batches) {

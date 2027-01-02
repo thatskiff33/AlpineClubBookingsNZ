@@ -2371,6 +2371,17 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
       );
     });
 
+    it("#5739: a note already queued with the bank wording is returned as it is when the same hand-back is asked for in cash", async () => {
+      bankTransferPayment(3500);
+      const queued = { id: "op_bank_worded", status: "PENDING", requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", paidAnotherWayTaskId: "task_1" } };
+      mocks.findFirstOperation.mockResolvedValue(queued);
+
+      await expect(
+        enqueueXeroRefundCreditNoteOperation("payment_1", 2500, { refundMethod: "internet-banking", noteWording: "cash", paidAnotherWayTaskId: "task_1" })
+      ).resolves.toMatchObject({ queueOperationId: "op_bank_worded" });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
     it("MUTATION (#3935): a card method never stores the cash wording - not representable, and dropped if a cast caller passes it", async () => {
       bankTransferPayment(3500);
       mocks.findCanonicalPaymentRefundCreditNote.mockResolvedValue({ xeroObjectId: "cn_existing", xeroObjectNumber: "CN-1", source: "payment" });

@@ -1079,8 +1079,9 @@ The four powers over a non-login member, and how #2284 settled each
 ## INV-LIFE-074
 
 - **Adding them to a booking (S2, owner decision: notify, module-independent).**
-  A family-scope add now tells the added member — directly if they hold a login,
-  otherwise the group's login-holding adults — reusing
+  A family-scope add, when the booking is made or in Edit Booking (a placeholder
+  named as a member too), tells the added member — directly if they hold a login, otherwise the group's
+  login-holding adults — reusing
   `familyAdultDelegateResolver.resolveNotificationRecipients`
   (`src/lib/member-guest-delegate.ts`), the same rule MG2 already ships. It is
   the missing half of #2250 self-removal: you can only take yourself off a
@@ -1687,10 +1688,11 @@ and is hard-deleted at the end. The merge is **additive and master-wins**:
 
 - **Field merge.** The master's populated scalar fields always win; a blank
   master field is filled from the loser (contact/identity/address groups —
-  phone and each address block fill as a whole, never field-by-field, so a merged
-  record never mixes one member's street number with another's city).
-  `requiresInduction` and `hutLeaderEligible` are OR-ed (and
-  `hutLeaderEligibleAt` becomes the earliest); `joinedDate` becomes the earliest.
+  phone and each address block fill whole, so one member's street number never
+  gets another's city).
+  `requiresInduction` and `hutLeaderEligible` are OR-ed;
+  `hutLeaderEligibleAt` and `joinedDate` become the earliest, `rejoinedOn` the
+  latest (or, with a preview warning, the later `joinedDate`).
   **Login and identity are never merged** — `email`, `passwordHash`,
   `emailVerified`, `canLogin`, `role`, `financeAccessLevel`, every 2FA field, and
   `xeroContactId` always stay the master's. (Login-email uniqueness is a partial
@@ -1699,7 +1701,7 @@ and is hard-deleted at the end. The merge is **additive and master-wins**:
   **The FIELD PATCH only** is derived from a read of both members taken
   immediately before the write, never from the snapshot the transaction opened
   with (#2243). Everything else in the merge — the guard matrix, the confirmation
-  phrase, the preview-token check, and the self-relation cycle nulling — still
+  phrase, preview-token check, and self-relation cycle nulling — still
   runs on that opening snapshot. Both member rows are row-locked
   (`SELECT … FOR UPDATE`, id-ordered) immediately before that read, so neither
   can move again before the write. If the fresh derivation disagrees with the

@@ -154,8 +154,11 @@ export type BackPostRunContext = {
  * `readIds` is asked only once the global key is held, because which joiners a
  * group's organiser paid for can change until then (#4521). `onGlobalLock` is
  * told the moment that key is held, for a caller that reports how long it was.
+ * `readMemberIds` names members whose credit-ledger keys are taken with the rest
+ * though no booking of these names them: one whose credit was only ever granted,
+ * say. It is asked after `readIds`, under the same key.
  */
-export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<readonly string[]>, onGlobalLock?: () => void): Promise<string[]> {
+export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<readonly string[]>, onGlobalLock?: () => void, readMemberIds?: () => Promise<readonly string[]>): Promise<string[]> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
   onGlobalLock?.();
   // Every later wait in this transaction happens while the global key is held,
@@ -165,7 +168,8 @@ export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<rea
   await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
   // The lodge never changes for a booking; read once, under lock(1).
   const found = await tx.booking.findMany({ where: { id: { in: [...(await readIds())] } }, orderBy: { id: "asc" }, select: { id: true, lodgeId: true } });
-  if (found.length === 0) return [];
+  const namedMemberIds = (await readMemberIds?.()) ?? [];
+  if (found.length === 0 && namedMemberIds.length === 0) return [];
   const ids = found.map((booking) => booking.id);
   for (const lodgeId of [...new Set(found.map((booking) => booking.lodgeId))].sort()) await acquireLodgeCapacityLock(tx, lodgeId);
   // The owners are read only under the lodge keys, which member merge holds when
@@ -176,7 +180,7 @@ export async function lockBookingsForBackPost(tx: Tx, readIds: () => Promise<rea
     select: { memberId: true },
     distinct: ["memberId"],
   });
-  await lockMemberCreditLedgers([...bookings.flatMap((booking) => bookingOwner(booking).memberId ?? []), ...creditMembers.map((row) => row.memberId)], tx);
+  await lockMemberCreditLedgers([...bookings.flatMap((booking) => bookingOwner(booking).memberId ?? []), ...creditMembers.map((row) => row.memberId), ...namedMemberIds], tx);
   // The payment rows before the booking rows, as the card-refund writer takes them
   // (`lockPaymentForRefundedTotal`) — the one settlement writer that reaches the
   // ledger without lock(1) — and NO KEY UPDATE on both, so a ledger line's

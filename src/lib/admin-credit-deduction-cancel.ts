@@ -5,7 +5,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditWriteDownReversal, resolveBookingMoneyPostingContext, type CreditWriteDowns } from "@/lib/member-money/doors";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { assertXeroCreditNoteCorrectionUntouched } from "@/lib/xero-credit-note-correction";
-import { adminCreditDeductionOperationWhere, adminCreditDeductionReference } from "@/lib/admin-credit-deduction-payload";
+import { adminCreditDeductionOperationWhere, adminCreditDeductionReference, cancelledDeductionNotelessCents, creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
 import { createAuditLog } from "@/lib/audit";
 import logger from "@/lib/logger";
 
@@ -69,9 +69,9 @@ export async function cancelAdminCreditDeductionCorrection(input: {
     });
     if (cancelled.count !== 1) throw new MemberCreditValidationError(RETRY);
     const at = new Date();
-    const notelessCents = -correction.request.amountCents - correction.lines.reduce((sum, line) => sum + line.amountCents, 0);
+    const notelessCents = cancelledDeductionNotelessCents(correction.request, correction.lines);
     // A literal ADMIN_ADJUSTMENT names no booking, so it has no booking-ledger leg to sync (INV-MONEY-035).
-    const reason = `Credit deduction cancelled: ${correction.request.description}`;
+    const reason = creditDeductionCancelledDescription(correction.request.description);
     const restore = (amountCents: number, noteId?: string) => {
       const links: CreditRowLinks = noteId === undefined ? {} : { xeroCreditNoteId: noteId, outsideSpendConvergedAt: at };
       return tx.memberCredit.create({ data: {

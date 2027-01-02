@@ -928,8 +928,8 @@ function d3SelectionProvesCanonicalFinalPrice(
  * evaluates to the computed total on that branch, or the computed expression
  * the ternary chooses — and the tree contains both. Comparing only the whole
  * ternary reported `booking-batch-modification-service.ts` as an escape, and
- * comparing only the branch reported `api/bookings/[id]/guests/route.ts`; each
- * is a correct caller. Accept the branch AS WELL, and only when the payload
+ * comparing only the branch reported the guest-add route #5959 removed; each was
+ * a correct caller. Accept the branch AS WELL, and only when the payload
  * value is parked on the same condition, so a writer that feeds the relation
  * the stored figure, or mixes two conditions, is still refused.
  */
