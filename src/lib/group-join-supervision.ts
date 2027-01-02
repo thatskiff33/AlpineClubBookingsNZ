@@ -32,10 +32,21 @@ const NO_LOGIN_REASON = automaticReviewReason(
   "this person joined a group without signing in, so they were not asked for a reason.",
 );
 
+type JoiningGuests = Parameters<typeof plannedSupervisionGuests>[0];
+
+/** Somebody signing up with no login links nobody, so the age they typed is the only one. */
+export function assessSignUpParty(
+  lodgeId: string,
+  guests: ReadonlyArray<Omit<JoiningGuests[number], "member">>,
+  range: BookingStayRange,
+) {
+  return assessJoiningParty(lodgeId, guests.map((guest) => ({ ...guest, member: null })), range);
+}
+
 /** A party joining a group and not saved yet, judged at the group's lodge. */
 export function assessJoiningParty(
   lodgeId: string,
-  guests: Parameters<typeof plannedSupervisionGuests>[0],
+  guests: JoiningGuests,
   { checkIn, checkOut }: BookingStayRange,
 ) {
   return assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(guests), { checkIn, checkOut });
@@ -47,10 +58,10 @@ export function assessJoiningParty(
  */
 export async function nightsToShowSignUp(
   lodgeId: string,
-  { guests, adultSupervisionNights }: { guests: Parameters<typeof assessJoiningParty>[1]; adultSupervisionNights?: readonly string[] },
+  { guests, adultSupervisionNights }: { guests: Parameters<typeof assessSignUpParty>[1]; adultSupervisionNights?: readonly string[] },
   range: BookingStayRange,
 ): Promise<string[] | null> {
-  const { nights } = await assessJoiningParty(lodgeId, guests, range);
+  const { nights } = await assessSignUpParty(lodgeId, guests, range);
   const shown = new Set(adultSupervisionNights);
   const sentBack = nights.length === shown.size && nights.every((night) => shown.has(night));
   return nights.length === 0 || sentBack ? null : nights;
@@ -65,7 +76,7 @@ export function memberJoinQuestion(
 }
 
 const JUDGED_BOOKING_INCLUDE = {
-  guests: { include: { nights: true } },
+  guests: { include: { nights: true, member: { select: { ageTier: true } } } },
   groupBookingJoin: { select: { id: true } },
 } as const satisfies Prisma.BookingInclude;
 

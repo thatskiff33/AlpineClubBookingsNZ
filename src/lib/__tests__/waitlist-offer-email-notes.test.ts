@@ -18,7 +18,7 @@ async function offer({ priceCents, otherLodge, requestedCheckIn = null, removedG
 }) {
   const reviewBeforePayment = waitlistOfferWaitsForReview({
     checkIn: parseDateOnly("2026-09-02"), checkOut: parseDateOnly("2026-09-05"),
-    guests: [{ ageTier: adult ? "ADULT" : "CHILD", consentStatus: null, stayStart: null, stayEnd: null, nights: null }], adminReviewStatus: null, adultSupervisionEvidence: null,
+    guests: [{ ageTier: adult ? "ADULT" : "CHILD", member: null, consentStatus: null, stayStart: null, stayEnd: null, nights: null }], adminReviewStatus: null, adultSupervisionEvidence: null,
     waitlistOfferedLodgeId: otherLodge ? "other" : null,
   }, priceCents, { approvalRequired: true, pendingHoldExpiryDays: 7, membersCanAnswer: true }, "ADMIN_REVIEW_REQUIRED");
   await sendWaitlistOfferEmail(

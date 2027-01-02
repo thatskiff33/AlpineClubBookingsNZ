@@ -1,3 +1,4 @@
+import { describeSupervisionNights } from "@/lib/adult-supervision";
 import type { ApprovalEmailAnswer } from "@/lib/booking-review-approved-answer";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
@@ -200,10 +201,16 @@ function schoolNotice(answer: ApprovalAnswer<"SCHOOL">, format: ClubDateFormat):
       ? "Check invoice progress and email delivery."
       : schoolManualInvoiceSentence(answer.manualInvoiceReason ?? REASON_NOT_GIVEN);
   const overlap = overlappingBookingsSentence(answer.exclusiveHoldConflicts, format);
-  return overlap
-    ? {
-        tone: "warning",
-        message: `School booking confirmed and the lodge is now held for this group. ${overlap} ${teachers} ${money}`,
-      }
-    : { tone: "success", message: `School booking confirmed. ${teachers} ${money}` };
+  // Absent from a server that predates the field (`INV-HOST-061`).
+  const nights = answer.adultSupervisionReviewNights ?? [];
+  const review = nights.length > 0
+    ? `A child has no adult on ${describeSupervisionNights(nights, format)}. An officer must decide this in Approvals before check-in.`
+    : "";
+  const confirmed = overlap
+    ? "School booking confirmed and the lodge is now held for this group."
+    : "School booking confirmed.";
+  return {
+    tone: overlap || review ? "warning" : "success",
+    message: [confirmed, review, overlap, teachers, money].filter(Boolean).join(" "),
+  };
 }

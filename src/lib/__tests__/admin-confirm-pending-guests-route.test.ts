@@ -1160,7 +1160,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
       expect(mocks.bookingFindUnique).toHaveBeenCalledWith({
         where: { id: "b1" },
         include: {
-          guests: { include: { nights: true } },
+          guests: { include: { nights: true, member: { select: { ageTier: true } } } },
           payment: true,
           parentBooking: { include: { payment: true } },
           originBookingRequest: { select: { id: true } },

@@ -250,7 +250,7 @@ export async function POST(request: NextRequest) {
             const freshBooking = await tx.booking.findUnique({
               where: { id: bookingId },
               include: {
-                guests: { include: { nights: true } }, // per-night sets (issue #713)
+                guests: { include: { nights: true, member: { select: { ageTier: true } } } }, // per-night sets (issue #713)
                 // #3750: a change fee recorded on the payment is owed too.
                 payment: { select: { changeFeeCents: true } },
                 originBookingRequest: { select: { id: true } },

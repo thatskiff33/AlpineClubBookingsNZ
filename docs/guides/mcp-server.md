@@ -523,6 +523,14 @@ item 1).
 | `name_school_pending_adults` | Name a school request's pending adults | destructive | edit | `POST /api/admin/booking-requests/[id]/resolve-pending-adults` |
 | `resend_school_attendee_confirmation` | Resend a school's attendee confirmation email | destructive | edit | `POST /api/admin/booking-requests/[id]/resend-attendee-confirmation` |
 
+`approve_booking_request` refuses a public request when a child has a night with no adult,
+and saves nothing. The refusal names the children and nights. The app asks the officer why
+it is alright, then calls again with their reason (`adultSupervisionReason`) and those same
+children (`adultSupervisionShown`). A reason given for other nights is asked again. A school
+request is not refused for this: its answer lists any such nights in
+`adultSupervisionReviewNights`, and an officer decides them in **Approvals** before check-in
+(`INV-HOST-061`).
+
 #### Review queues, waitlist, occupancy and promo codes
 
 | Action | What it does | Kind | Needs | Route |
