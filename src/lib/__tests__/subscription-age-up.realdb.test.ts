@@ -1182,6 +1182,14 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
           .toEqual([{ joinedDate: LONG_AGO, rejoinedOn: null }, { joinedDate: RUN_DATE, rejoinedOn: null }]);
       });
 
+      it("keeps this season's return when the Joined Date moves to next season", async () => {
+        const memberId = await seedMember("returned", { joinedDate: LONG_AGO, rejoinedOn: day("2026-09-03") });
+        const expected = { bills: { returned: "7000c, 7 months from 2026-09-03" }, warnings: [] };
+        expect(await billed(day("2026-10-01"))).toEqual(expected);
+        await prisma.member.update({ where: { id: memberId }, data: { joinedDate: day("2027-04-01") } });
+        expect(await billed(day("2026-10-01"))).toEqual(expected);
+      });
+
       it.each(["the master", "the duplicate"])("tells the officer a merge will bill from a later Joined Date on %s, and bills from the birthday once it is corrected", async (laterOn) => {
         await createMember(OFFICER_ID, "CHILD");
         await prisma.member.update({ where: { id: OFFICER_ID }, data: { role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });

@@ -235,8 +235,7 @@ async function partSeasonJoin(
   yearEndMonth: number,
   clubZone: ReturnType<typeof lazyClubZone>,
 ): Promise<{ joinedDate: Date | null; inSeason: boolean }> {
-  const stored = member.joinedDate ? calendarDateOfDateOnlyInstant(member.joinedDate) : null;
-  if (stored && compareCalendarDates(stored, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0) {
+  if (member.joinedDate && calendarDateInSeason(member.joinedDate, seasonYear, yearEndMonth)) {
     return { joinedDate: member.joinedDate, inSeason: true };
   }
   const assignedAt = member.seasonalMembershipAssignments[0]?.createdAt;

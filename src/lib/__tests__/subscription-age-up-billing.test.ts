@@ -743,6 +743,7 @@ describe("a later run recognises the part-season charge an earlier one raised (I
     ["no Joined Date and an assignment first made after their birthday", assignedAfterBirthday(), "2026-09-03"],
     ["a Joined Date before the season and an assignment first made after their birthday", assignedAfterBirthday({ joinedDate: day("2015-05-01") }), "2026-09-03"],
     ["a return by approval after their birthday, and no assignment", turnsTen({ joinedDate: day("2015-05-01"), rejoinedOn: day("2026-09-03"), seasonalMembershipAssignments: [] }), "2026-09-03"],
+    ["a return this season and a Joined Date next season", turnsTen({ joinedDate: day("2027-04-01"), rejoinedOn: day("2026-09-03"), seasonalMembershipAssignments: [] }), "2026-09-03"],
     ["an assignment made before their birthday", turnsTen(), "2026-06-15"],
     ["a Joined Date in the season after their birthday", assignedAfterBirthday({ joinedDate: day("2026-08-20") }), "2026-08-20"],
     ["a Joined Date in the season before their birthday", assignedAfterBirthday({ joinedDate: day("2026-05-01") }), "2026-06-15"],
