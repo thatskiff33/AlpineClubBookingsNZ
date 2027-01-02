@@ -143,6 +143,14 @@ describe("subscriptions: Xero membership sync refused", () => {
   itShowsEveryRefusal({ submit: sync, fallback: "Sync failed" });
   itWordsA403Save({ submit: sync });
 
+  it("a run Xero's daily limit stopped answers as a success, and its error count is shown, not in green (ALP-1462)", async () => {
+    await sync(() => Response.json({ checked: 4, updated: 1, errors: 1 }));
+
+    const shown = await screen.findByText("Incremental sync checked 4 members (1 updated), with 1 error. Some members may not have been checked. Run it again, or the next day if Xero's daily limit was reached.");
+    expect(shown.closest('[role="alert"]')).not.toBeNull();
+    await waitFor(() => expect(listCalls().length).toBeGreaterThanOrEqual(2));
+  });
+
   it("reports the counts and reloads the list on success", async () => {
     await sync(() => Response.json({ checked: 4, updated: 1 }));
 
