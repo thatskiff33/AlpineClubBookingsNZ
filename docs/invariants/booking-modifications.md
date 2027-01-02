@@ -261,7 +261,7 @@ bought, and the discount applies only to newly priced nights — a guest added
 to a qualifying party, or nights a date change adds. Eligibility is per night
 and per party size on that night: a partial-stay guest's absent nights do not
 count toward the minimum. The modify-quote preview prices with the same
-config so previews match what the mutating paths charge. An edit that adds a guest
+config so previews match what the mutating paths charge. Adding a guest
 therefore prices the whole post-add party in one pass — the added guest's stored
 price and night rows are their slice of the combined breakdown.
 **Every edit path means the in-progress planner too** (#2756): it priced each
@@ -281,8 +281,8 @@ path had been failing that half in silence** (#2756). `summerOnly` is `true` by
 admin section's own default, so `isGroupDiscountApplicable` tests
 `findSeasonForDate(night, seasons)?.type === "SUMMER"` for the configuration a
 real club is most likely in. `SeasonRateData.type` is optional, and every edit
-path — the modify quote, the modify apply's `loadActiveSeasonRates`, the guest-add
-route #5959 removed, the date-modification service and the guest-removal service —
+path — the modify quote, the modify apply's `loadActiveSeasonRates`, the since-removed
+guest-add route, the date-modification service and the guest-removal service —
 hand-rolled a four-key season literal that omitted it, while every creation path
 mapped through
 `toSeasonRateData` and carried it. So a default-configured club had its booking

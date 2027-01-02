@@ -103,7 +103,7 @@ them (#5604).
 
 | ID | Words |
 | --- | ---: |
-| `INV-MOD-025` | 1716 |
+| `INV-MOD-025` | 1711 |
 | `INV-SSOT-004` | 471 |
 | `INV-HOST-050` | 532 |
 | `INV-PRIV-012` | 857 |
@@ -120,7 +120,7 @@ them (#5604).
 | `INV-SSOT-003` | 918 |
 | `INV-CONFIG-002` | 874 |
 | `INV-MONEY-003` | 867 |
-| `INV-MOD-026` | 828 |
+| `INV-MOD-026` | 825 |
 | `INV-PRIV-011` | 809 |
 | `INV-DATE-013` | 780 |
 | `INV-GUEST-016` | 781 |
@@ -148,14 +148,14 @@ them (#5604).
 | `INV-MOD-017` | 412 |
 | `INV-OPS-001` | 406 |
 | `INV-REQ-007` | 391 |
-| `INV-MOD-005` | 330 |
+| `INV-MOD-005` | 328 |
 | `INV-CAP-023` | 360 |
 | `INV-PAY-058` | 363 |
 | `INV-LIFE-050` | 359 |
 | `INV-LIFE-085` | 352 |
 | `INV-CAP-031` | 351 |
 | `INV-DATE-024` | 350 |
-| `INV-MONEY-024` | 348 |
+| `INV-MONEY-024` | 347 |
 | `INV-PAY-025` | 345 |
 | `INV-PAY-023` | 332 |
 | `INV-LIFE-018` | 338 |

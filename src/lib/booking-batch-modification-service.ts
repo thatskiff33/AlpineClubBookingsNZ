@@ -2083,18 +2083,9 @@ export async function modifyBookingBatch({
     // guest is asked as promptly as the booking-modified email is sent. The edit is
     // saved, so no notice may fail the reply or stop the settlement, and
     // `booking-guest-notices.ts` sees to that.
-    await noticeMemberGuestRowsAdded({
-      bookingId,
-      rows: result.memberGuestNotificationRows,
-      actor: memberGuestActor,
-    });
+    await noticeMemberGuestRowsAdded({ bookingId, rows: result.memberGuestNotificationRows, actor: memberGuestActor });
     // `INV-LIFE-074`: a family member an edit puts on the booking is told too.
-    await noticeFamilyMembersAdded({
-      bookingId,
-      bookerMemberId: bookingOwner(result.booking).memberId,
-      actorMemberId: actor.id,
-      addedGuests: result.addedGuests,
-    });
+    await noticeFamilyMembersAdded({ bookingId, bookerMemberId: bookingOwner(result.booking).memberId, actorMemberId: actor.id, addedGuests: result.addedGuests });
 
     // MG4 (#2309): and the other direction, on the same rules.
     await noticeEditWithdrawnMemberGuests({ bookingId, withdrawn: result.withdrawnMemberGuests });

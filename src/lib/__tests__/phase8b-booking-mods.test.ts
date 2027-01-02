@@ -1520,9 +1520,9 @@ describe("PUT /api/bookings/[id]/modify-dates", () => {
 describe("PUT /api/bookings/[id]/modify adding guests (#5959)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { modifyBookingBatch: realModifyBookingBatch } = await vi.importActual<
-      typeof import("@/lib/booking-batch-modification-service")
-    >("@/lib/booking-batch-modification-service");
+    const { modifyBookingBatch: realModifyBookingBatch } = (await vi.importActual(
+      "@/lib/booking-batch-modification-service",
+    )) as typeof import("@/lib/booking-batch-modification-service");
     mockedModifyBatch.mockImplementation(realModifyBookingBatch);
     mockMemberCount.mockResolvedValue(1);
     mockFindUnique.mockResolvedValue({
