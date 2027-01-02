@@ -181,6 +181,7 @@ import { POST as markNonReplayableOperation } from "@/app/api/admin/xero/operati
 import { POST as resolveOperation } from "@/app/api/admin/xero/operations/[id]/resolve/route";
 import { POST as resetStaleRunning } from "@/app/api/admin/xero/operations/reset-stale-running/route";
 import { POST as markFailedOperation } from "@/app/api/admin/xero/operations/[id]/mark-failed/route";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { GET as listOperations } from "@/app/api/admin/xero/operations/route";
 import { XeroOperationRetryError } from "@/lib/xero-operation-retry";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -1576,7 +1577,7 @@ describe("Xero operation admin retry routes", () => {
 
     it("MUTATION: tells the panel that Xero may hold an earlier send of a booking's invoice, whatever its latest error (ALP-1295)", async () => {
       const at = new Date("2026-06-30T00:00:00.000Z");
-      const refused = { ...stuckRow, status: "FAILED", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", queueType: "BOOKING_INVOICE", lastErrorCode: "429", manuallyResolvedAt: null, xeroObjectId: null, replayable: true, requestPayload: {}, responsePayload: null, createdAt: at, updatedAt: at };
+      const refused = { ...stuckRow, status: "FAILED", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", queueType: "BOOKING_INVOICE", correlationKey: buildXeroBookingInvoiceCorrelationKey("booking_1"), lastErrorCode: "429", manuallyResolvedAt: null, xeroObjectId: null, replayable: true, requestPayload: {}, responsePayload: null, createdAt: at, updatedAt: at };
       mocks.xeroOperationFindMany.mockResolvedValue([{ ...refused, id: "op_sent", requestPayload: { createSending: { earlierSendUnanswered: true, cents: 20_000 } } }, { ...refused, id: "op_never" }]);
       mocks.resolveFailedXeroOperationStates.mockResolvedValue(new Map());
       mocks.xeroOperationCount.mockResolvedValue(2);
