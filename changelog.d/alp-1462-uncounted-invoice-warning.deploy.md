@@ -27,8 +27,9 @@ Then, before you confirm:
 
 - Look at the invoices of any member the preview names as one who **could not be
   checked**. The repair cannot clear them. One with no row for the season is not in the
-  list on the page, so there is no **Mark as paid (manual)** for them: the
-  [Subscriptions](../docs/guides/subscriptions.md) guide says what to do instead.
+  list on the page, so there is no **Mark as paid (manual)** for them. If one
+  of their invoices is their subscription, do not bill them again: see "Members the app
+  could not check" in `docs/guides/subscriptions.md`.
 - Any member named under **Check before confirming** has another invoice in Xero. Look
   at it, and use **Mark as paid (manual)** if it was their subscription.
 - Where a family's bill goes to a payer it does not cover, look at the payer's own
