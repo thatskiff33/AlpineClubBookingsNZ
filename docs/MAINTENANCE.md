@@ -3962,9 +3962,11 @@ never writes:
   another way** divides it automatically, in proportion to each booking's
   current value (#5631; owner decision, 30 Nov 2026). The report prints the
   split it would record, or why there is none: no booking left that is worth
-  anything, a share above what a joiner's payment still holds, or a refund line
-  already on a joiner's ledger. Take a report that gives a reason to the
-  club's owner; no procedure writes it.
+  anything, a share above what a joiner's payment still holds, a refund line
+  already on a joiner's ledger, or a joiner who cancelled their own booking and
+  has money already back or owed, which may be the same money. Take a report
+  that gives one of those to the club's owner; no procedure writes it. Where it
+  says the group's cancellation has not finished, wait for it, then close the row.
 - **A replaced payment's refund whose payment as a whole reads as holding
   less than both the row and its charge.** **Paid another way** says "reads as
   holding less than both this refund and its charge" and the row's note names

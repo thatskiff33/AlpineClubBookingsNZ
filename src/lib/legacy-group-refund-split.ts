@@ -1,12 +1,13 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
+import type { PaymentStatus, Prisma } from "@prisma/client";
 
 import { groupSettlementRefundKey } from "@/lib/booking-ledger-posting-keys";
+import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { groupSettlementChildWorthCents } from "@/lib/group-settlement-invoice-binding";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
-import { deserializeRefundPlan, mirrorPlanRefundedCents } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
 import { allocateByLargestRemainder } from "@/lib/member-money/doors";
 import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
@@ -17,10 +18,10 @@ import { formatCentsPlain } from "@/lib/utils";
  * WHOLE-GROUP CARD REFUND EACH JOINER TAKES WHEN IT WAS PAID BACK BY BANK.
  *
  * The group cancel froze a `{joinerBookingId: cents}` split (pre-#3653). Where
- * every joiner in it can still take exactly its saved share, the saved split
- * stands. Where one cannot, the whole refund is divided between the joiners
- * that can still take one, in proportion to each joiner's CURRENT booking
- * value, with no officer choice:
+ * every joiner's payment still has room for its saved share, the saved split
+ * stands. Otherwise the whole refund is divided between the joiners that can
+ * still take one, in proportion to each joiner's CURRENT booking value, with no
+ * officer choice:
  *
  * - **Value** is `groupSettlementChildWorthCents`, the figure the group
  *   settlement charges a joiner (its price plus a recorded change fee).
@@ -28,11 +29,17 @@ import { formatCentsPlain } from "@/lib/utils";
  *   the refund exactly. A tie goes to the lower booking id, so a second reading
  *   of the same rows gives the same split.
  * - **Left out**: a booking that is gone, is not cancelled, has no payment, is
- *   worth nothing now, or was cancelled by its own member (that cancellation
- *   settled its refund; the group's plan never covered it).
+ *   worth nothing now, or was cancelled by its own member with nothing given back.
  * - **Refused**, never clamped or shared out again: nobody left to take it, a
- *   share above what the joiner's payment still holds unpromised, or a joiner
- *   whose ledger already carries this settlement's refund line.
+ *   share above what the joiner's payment has left, a joiner whose ledger
+ *   already carries this settlement's refund line, or one whose own
+ *   cancellation or edit already gave money back. That last refund may be the
+ *   same money as its saved share, and the owner's decision does not say
+ *   whether the club still owes it, so nothing is paid on a guess.
+ *
+ * No share is ever written yet when this is asked: the settlement is still
+ * SUCCEEDED, and both the cancel and its replay flip it before the first mirror.
+ * So an earlier refund on a joiner is some other refund, and takes up room.
  *
  * The close, the Stuck States list and the developer's report all read this one
  * planner (`INV-SSOT`). `lock` is for the close alone: it holds `lock(1)`, and
@@ -94,20 +101,29 @@ export async function planLegacyGroupRefundSplit(
       continue;
     }
     const mirror = await readGroupChildMirrorForPlanReplay(db, { bookingId, paymentId: child.payment.id }, options);
+    const room = await readRoom(db, settlement, child.payment.id, mirror);
     if (!mirror.claimedByGroupCancel) {
+      if (room.spokenForCents > 0) {
+        return { kind: "refused", reason: `booking ${bookingId} was cancelled by its own member and ${formatCentsPlain(room.spokenForCents)} of its payment has already gone back or is owed, which may be the same money as its saved share` };
+      }
       leaveOut("own-cancellation");
       continue;
     }
-    if (mirror.planShareWritten || mirrorPlanRefundedCents(mirror, savedCents) - mirror.refundedAmountCents !== savedCents) {
-      savedSplitStands = false;
-    }
+    if (savedCents > room.leftCents) savedSplitStands = false;
     const valueCents = groupSettlementChildWorthCents(child);
     if (valueCents <= 0) {
       leaveOut("worth-nothing");
       // Worth nothing now, but it can still take its saved share: only a division leaves it out.
       continue;
     }
-    sharers.push({ bookingId, valueCents, roomCents: await roomCents(db, settlement, child.payment.id, mirror) });
+    sharers.push({ bookingId, valueCents, roomCents: room.leftCents });
+  }
+  const posted = await db.bookingLedgerLine.findFirst({
+    where: { postingKey: { in: saved.map(([bookingId]) => groupSettlementRefundKey(settlement.id, bookingId)) } },
+    select: { bookingId: true },
+  });
+  if (posted) {
+    return { kind: "refused", reason: `booking ${posted.bookingId}'s ledger already holds a refund line for this group payment` };
   }
   if (savedSplitStands && leftOut.every(({ reason }) => reason === "worth-nothing")) {
     return { kind: "saved", shares: new Map(saved) };
@@ -127,13 +143,6 @@ export async function planLegacyGroupRefundSplit(
       };
     }
   }
-  const posted = await db.bookingLedgerLine.findFirst({
-    where: { postingKey: { in: saved.map(([bookingId]) => groupSettlementRefundKey(settlement.id, bookingId)) } },
-    select: { bookingId: true },
-  });
-  if (posted) {
-    return { kind: "refused", reason: `booking ${posted.bookingId}'s ledger already holds a refund line for this group payment` };
-  }
   return {
     kind: "divided",
     shares: new Map(joiners.filter((joiner) => joiner.shareCents > 0).map((joiner) => [joiner.bookingId, joiner.shareCents])),
@@ -145,15 +154,19 @@ export async function planLegacyGroupRefundSplit(
   };
 }
 
-/** What the joiner's payment still holds: less every refund made or owed on it and every hand-back still open. */
-async function roomCents(
+/** What of the joiner's payment has gone back, is owed back or is promised by hand, and what that leaves to refund. */
+async function readRoom(
   db: Prisma.TransactionClient,
   settlement: { stripePaymentIntentId: string | null },
   paymentId: string,
-  payment: { amountCents: number; refundedAmountCents: number },
-): Promise<number> {
+  payment: { status: PaymentStatus; amountCents: number; refundedAmountCents: number },
+): Promise<{ spokenForCents: number; leftCents: number }> {
   const committedCents = settlement.stripePaymentIntentId
     ? await organiserChildCommittedRefundCents(db, { id: paymentId, refundedAmountCents: payment.refundedAmountCents }, settlement.stripePaymentIntentId)
     : payment.refundedAmountCents;
-  return payment.amountCents - committedCents - (await openNonCancellationHandBackCents(db, paymentId));
+  const promisedCents = await openNonCancellationHandBackCents(db, paymentId);
+  return {
+    spokenForCents: committedCents + promisedCents,
+    leftCents: getRemainingRefundableCentsNetOf({ ...payment, refundedAmountCents: committedCents }, promisedCents),
+  };
 }

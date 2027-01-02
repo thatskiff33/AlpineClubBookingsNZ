@@ -2276,7 +2276,8 @@ and **`INV-PAY-147`** (slice evidence).
   **reconstructs it verbatim and never recomputes** — a >24h re-drive can land
   in a different cancellation tier, so recomputing the mirror amount would be
   unsafe. The plan is written before the Stripe refund and before the
-  settlement flips, so the refund fires at most once across re-drives.
+  settlement flips, so the refund fires at most once across re-drives. Only a
+  bank close of a dead old refund may replace it (`INV-PAY-197`).
 
 ## INV-PAY-035
 
@@ -4604,12 +4605,12 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
     same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
     hand-back, its `BANK_REFUND` line, `REFUNDED` (not on an appeal), no
     `PaymentRefund`; refused while the group cancels.
-  - Whole-group: the plan's one unkeyed refund: flip, mirrors with card
+  - Whole-group: its one unkeyed refund: flip, mirrors with card
     notes. Already refunded: finish mirrors. No refund: flip, mirrors
     without card notes under `legacyGroupRefundPaidByBank`'s note (plan
     lines `BANK_REFUND`), and a lineless record per joiner
     (`:child:<booking>`). Another live refund: 409.
-    A split that no longer fits: `INV-PAY-197`.
+    Stale split: `INV-PAY-197`.
   - **Xero** (#5267, 20 Nov): each record takes `INV-PAY-122`'s bank note on
     its joiner's invoice, in-transaction; notes total the bank refund; no
     email. All outcomes audited.
@@ -5923,16 +5924,18 @@ A booking cancelled before invoicing (ALP-1294):
   each joiner's current booking value, with no officer choice** (#5631; owner
   decision, 30 Nov 2026). One planner, `planLegacyGroupRefundSplit`, for the
   close, the Stuck States list and procedure C's report.
-- **The saved split stands** while every joiner can take exactly its share.
+- **The saved split stands** while every joiner's payment has room for its share.
 - **Value** is `groupSettlementChildWorthCents` (price plus change fee).
   **Shares add up to the refund exactly** (`allocateByLargestRemainder`); a tie
   goes to the lower booking id.
-- **Left out:** a booking gone, not cancelled, cancelled by its own member, with
-  no payment, or worth nothing now.
+- **Left out:** a booking gone, not cancelled, with no payment, worth nothing
+  now, or cancelled by its own member with nothing given back.
 - **Refused, 409, nothing written; never clamped or shared out again:** no
-  joiner left, a share above what its payment holds less refunds made or owed
-  and open hand-backs, this payment's refund line already on a joiner's ledger,
-  or a group still cancelling.
+  joiner left; a share above what its payment holds less refunds made or owed
+  and open hand-backs; this payment's refund line already on a joiner's ledger;
+  a group still cancelling; or a joiner who cancelled their own booking and has
+  money already back or owed, which may be that saved share (the decision does
+  not say if it is still owed).
 - **The divided split replaces the stored plan**, in the settlement's guarded
   flip, with the saved one kept beside it (`dividedFrom`), so every plan reader
   agrees with each joiner's record, ledger line and Xero note. The audit row

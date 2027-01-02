@@ -27,7 +27,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import { evaluateBookingLedgerIdentities } from "@/lib/booking-ledger-projection-census";
-import { plannedGroupChildLines } from "@/lib/booking-ledger-projection-census-group";
+import { groupRefundDividedAfreshCents, plannedGroupChildLines } from "@/lib/booking-ledger-projection-census-group";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 
@@ -201,6 +201,24 @@ describe("the census on a group-settled child (#3854)", () => {
     expect(integrity(subject)).toEqual([]);
     // MUTATION: without the record of what it was divided from, the same figures are an unexplained disagreement.
     expect(statuses({ ...subject, groupSettlement: { ...subject.groupSettlement!, refundPlan: { [B]: 2_250 } } })).toMatchObject({ PRICE: "DISAGREE" });
+  });
+
+  it("#5631: the saved share is capped as the kept figure capped it, over the refund standing at the cancel", () => {
+    // Paid $45.00, $15.00 back by an edit, $40.00 saved: the cancel could keep nothing. The division then gave $22.50.
+    const agreed = cancelledUnderPlan("STRIPE", { refundPosted: true, refundPaidByBank: true });
+    const row = {
+      ...agreed,
+      payment: { ...agreed.payment!, refundedAmountCents: 2_250 + 1_500 },
+      groupSettlement: { ...agreed.groupSettlement!, refundPlan: serializeDividedRefundPlan(new Map([[B, 2_250]]), { [B]: 4_000 }) },
+    };
+    expect(groupRefundDividedAfreshCents(row)).toBe(3_000 - 2_250);
+  });
+
+  it("#5631: a joiner left out is out by its whole saved share; one its own member cancelled has none to explain", () => {
+    const agreed = cancelledUnderPlan("STRIPE", { refundPosted: false });
+    const row = { ...agreed, groupSettlement: { ...agreed.groupSettlement!, refundPlan: serializeDividedRefundPlan(new Map([["other", 2_250]]), { [B]: 2_250 }) } };
+    expect(groupRefundDividedAfreshCents(row)).toBe(2_250);
+    expect(groupRefundDividedAfreshCents({ ...row, cancellation: { refundMethod: "card", settledAmountCents: 0, keptCents: 4_500 } })).toBe(0);
   });
 
   it("#5631: a divided child whose kept figure was worked out afterwards simply agrees", () => {

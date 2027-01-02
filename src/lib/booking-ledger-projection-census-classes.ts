@@ -616,9 +616,7 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   // #4120: an approved refund appeal gives back more than the cancel kept, and no charge line says so: what each
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
   const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  // #5631: tried without the divided refund first, since a child back-posted after the division already keeps the right figure.
-  const dividedAfreshCents = [...new Set([0, groupRefundDividedAfreshCents(row)])];
-  return dividedAfreshCents.flatMap((divided) => dismissedCents.map((dismissed) => [
+  return [...new Set([0, groupRefundDividedAfreshCents(row)])].flatMap((divided) => dismissedCents.map((dismissed) => [
     { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") + (row.heldRefundCents ?? 0) },
     { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
     { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },

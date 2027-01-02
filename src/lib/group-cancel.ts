@@ -929,9 +929,9 @@ export type GroupSettlementRefundReplayResult = {
 /**
  * One child's mirror of a frozen pre-#3653 plan, inside the caller's
  * transaction. The replay and the Stuck States bank close share this body.
- * `paidBackBy` says where the money went. Only `card` enqueues a card credit
- * note: a bank close's joiner notes are its records' (#5267). A `bank` close
- * posts the child's plan refund as the bank refund it was (`INV-PAY-153`).
+ * `paidBackBy`: only `card` enqueues a card credit note (a bank close's are its
+ * records', #5267); `bank` posts the plan refund as a bank refund (`INV-PAY-153`)
+ * and its planner has found the share unwritten (`INV-PAY-197`), so is not asked.
  */
 export async function applyLegacyGroupChildRefundMirror(
   tx: Prisma.TransactionClient,
@@ -942,12 +942,6 @@ export async function applyLegacyGroupChildRefundMirror(
     refundForChild: number;
     settlement: { id: string; source: PaymentSource };
     paidBackBy: "card" | "bank";
-    /**
-     * #5631: a share of a divided refund, which `planLegacyGroupRefundSplit`
-     * has found unwritten under these same locks. An earlier refund on the
-     * joiner then raises `refundedAmountCents` without being this share.
-     */
-    divided?: boolean;
   },
 ): Promise<{ applied: boolean; raised: boolean; refundedCents: number; queuedOperationId: string | null }> {
   const { bookingId, paymentId, lodgeId, refundForChild, paidBackBy } = input;
@@ -956,7 +950,7 @@ export async function applyLegacyGroupChildRefundMirror(
   if (!payment.claimedByGroupCancel) {
     return { applied: false, raised: false, refundedCents: 0, queuedOperationId: null };
   }
-  if (payment.planShareWritten && !input.divided) {
+  if (payment.planShareWritten && paidBackBy === "card") {
     await postGroupSettlementRefundLedgerLine({
       store: tx,
       settlement,

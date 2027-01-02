@@ -22,7 +22,7 @@ import {
   planGroupChildLines,
 } from "@/lib/booking-ledger-group-child-plan";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
-import { deserializeRefundPlan, organiserChildCommittedRefundFrom, refundPlanDividedFrom } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, mirrorPlanRefundedCents, organiserChildCommittedRefundFrom, refundPlanDividedFrom } from "@/lib/group-settlement-refund-plan";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 
 /** The share and refund keys' namespace, for the census's key-to-anchor table. */
@@ -95,13 +95,24 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
  * child when it divided an old whole-group refund afresh. The child's kept
  * figure was posted when the group was cancelled, less the share saved then,
  * and stays as charged (as a paid appeal leaves it, `REFUND_APPEAL_PAID`), so
- * `owed(b)` is out by exactly this. A child its own member cancelled keeps what
+ * `owed(b)` is out by exactly this. That saved share is capped as the kept
+ * figure capped it (`mirrorPlanRefundedCents`), over the refunds standing at the
+ * cancel: today's, less this share and any appeal paid since. A child its own member cancelled keeps what
  * its own snapshot froze, so it has none.
+ * The census tries without it first: a child back-posted after the division
+ * already keeps the right figure.
  */
 export function groupRefundDividedAfreshCents(row: BookingLedgerCensusRow): number {
   const savedPlan = refundPlanDividedFrom(row.groupSettlement?.refundPlan);
   if (!savedPlan || row.cancellation !== null) return 0;
-  return (savedPlan.get(row.booking.id) ?? 0) - plannedMirrorRefundCents(row);
+  const shareCents = plannedMirrorRefundCents(row);
+  const savedCents = savedPlan.get(row.booking.id) ?? 0;
+  if (!row.payment) return savedCents - shareCents;
+  const appealsCents =
+    groupChildHandBacksFromRows(row.payment.id, row.tasks).completedRefundRequestHandBackCents +
+    organiserCardAppealRefundsFromRows({ paymentId: row.payment.id, paymentIntentId: row.groupSettlement?.stripePaymentIntentId ?? null, operations: row.recoveryOperations }).recordedCents;
+  const refundedAmountCents = Math.max(0, row.payment.refundedAmountCents - shareCents - appealsCents);
+  return mirrorPlanRefundedCents({ amountCents: row.payment.amountCents, refundedAmountCents }, savedCents) - refundedAmountCents - shareCents;
 }
 
 /** Planned postings as the census reads lines: ids and a posting instant of the plan's own. */

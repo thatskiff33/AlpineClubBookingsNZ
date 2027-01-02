@@ -817,6 +817,8 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
         prisma.payment.update({ where: { id: group.payments[0]! }, data: { refundedAmountCents: CHILD_CENTS - 3_332 } })],
       ["the joiners left are worth nothing now", "worthless", (group) =>
         prisma.booking.updateMany({ where: { id: { in: group.children } }, data: { finalPriceCents: 0 } })],
+      ["a joiner's own cancellation already gave money back", "own-refund", (group) =>
+        prisma.payment.update({ where: { id: group.payments[2]! }, data: { refundedAmountCents: 1_500, status: "PARTIALLY_REFUNDED" } })],
       ["a joiner's ledger already holds this payment's refund line", "posted", (group) =>
         ledgerWrite.writeBookingLedgerRows(prisma, ledgerWrite.buildBookingLedgerRows([
           groupPosting.planGroupSettlementRefundLine({ settlement: { id: group.settlement, source: "STRIPE", refundPaidByBank: false }, bookingId: group.children[0]!, lodgeId: LODGE_ID, refundCents: 2_000 })!,

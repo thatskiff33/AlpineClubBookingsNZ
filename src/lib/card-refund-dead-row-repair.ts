@@ -222,7 +222,7 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
   if (row.kind === "organiser-child") {
     lines.push("A refund out of the group organiser's card payment. Its own row's buttons settle it. A refund on the organiser's card that cannot be told apart from this one is matched by hand until issue #4361 stage 3 ships: compare the Stripe refunds below with the group's rows.");
   } else if (row.kind === "legacy-group") {
-    lines.push("An old whole-group refund. Paid another way on its own row settles it.", ...legacySplit);
+    lines.push("An old whole-group refund.", ...legacySplit);
   } else if (row.kind === "not-a-card-refund") {
     lines.push("Not a card refund Stuck States lists.");
   } else if (row.givenUp) {
@@ -245,10 +245,10 @@ async function describeLegacySplit(operation: DeadCardRefundOperation): Promise<
   const split = await planLegacyGroupRefundSplit(prisma, settlement, { lock: false });
   switch (split.kind) {
     case "saved":
-      return ["Its saved split still matches its bookings, so a bank payment would be recorded as saved."];
+      return ["Its saved split still matches its bookings, so Paid another way on its own row records a bank payment as saved."];
     case "divided":
       return [
-        `Its saved split no longer matches its bookings. A bank payment would be divided by what each booking is worth now: ${split.division.joiners.map((joiner) => `booking ${joiner.bookingId} ${money(joiner.shareCents)} (worth ${money(joiner.valueCents)})`).join("; ")}.`,
+        `Its saved split no longer matches its bookings. Paid another way on its own row divides a bank payment by what each booking is worth now: ${split.division.joiners.map((joiner) => `booking ${joiner.bookingId} ${money(joiner.shareCents)} (worth ${money(joiner.valueCents)})`).join("; ")}.`,
       ];
     case "group-cancelling":
       return ["The group's cancellation has not finished with one of its bookings yet. Wait until every booking shows as cancelled."];

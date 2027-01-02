@@ -22,6 +22,10 @@ type Joiner = {
   refunded?: number;
   /** Open hand-backs promised on the payment. */
   promised?: number;
+  /** Refunds recorded at Stripe on the payment, and a refund debt on the group's card still to be made. */
+  recorded?: number;
+  owed?: number;
+  paymentStatus?: string;
   ownCancellation?: boolean;
   noPayment?: boolean;
 };
@@ -47,14 +51,14 @@ function db(joiners: Record<string, Joiner>, options: { groupStatus?: string; po
       },
     },
     groupBooking: { findUnique: async () => ({ status: options.groupStatus ?? "OPEN" }) },
-    payment: { findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ amountCents: of(where.id).paid ?? 1_000_000, refundedAmountCents: of(where.id).refunded ?? 0 }) },
+    payment: { findUniqueOrThrow: async ({ where }: { where: { id: string } }) => ({ status: of(where.id).paymentStatus ?? "SUCCEEDED", amountCents: of(where.id).paid ?? 1_000_000, refundedAmountCents: of(where.id).refunded ?? 0 }) },
     manualRefundTask: {
       findMany: async () => [],
       aggregate: async ({ where }: { where: { paymentId: string } }) => ({ _sum: { amountCents: of(where.paymentId).promised ?? 0 } }),
     },
     bookingEvent: { findFirst: async ({ where }: { where: { bookingId: string } }) => (joiners[where.bookingId]!.ownCancellation ? { snapshot: { refundMethod: "card" } } : null) },
-    paymentRefund: { aggregate: async () => ({ _sum: { amountCents: 0 } }) },
-    paymentRecoveryOperation: { findMany: async () => [] },
+    paymentRefund: { aggregate: async ({ where }: { where: { paymentId?: string } }) => ({ _sum: { amountCents: where.paymentId ? (of(where.paymentId).recorded ?? 0) : 0 } }) },
+    paymentRecoveryOperation: { findMany: async () => Object.entries(joiners).filter(([, joiner]) => joiner.owed).map(([id, joiner]) => ({ paymentId: `pay-${id}`, amountCents: joiner.owed })) },
     bookingLedgerLine: {
       findFirst: async ({ where }: { where: { postingKey: { in: string[] } } }) =>
         options.postedOn && where.postingKey.in.some((key) => key.includes(options.postedOn!)) ? { bookingId: options.postedOn } : null,
@@ -73,6 +77,21 @@ describe("the saved split", () => {
     const split = await plan({ a: { value: 9_000 }, b: { value: 1 }, c: { value: 0 } }, { a: 100, b: 700, c: 50 });
     expect(split).toEqual({ kind: "saved", shares: new Map([["a", 100], ["b", 700], ["c", 50]]) });
   });
+
+  it("stands beside an earlier refund that leaves room for it", async () => {
+    const split = await plan({ a: { value: 400, paid: 450, refunded: 50 }, b: { value: 450 } }, { a: 200, b: 200 });
+    expect(split).toEqual({ kind: "saved", shares: new Map([["a", 200], ["b", 200]]) });
+  });
+
+  it.each<[string, Partial<Joiner>]>([
+    ["a refund made", { refunded: 51 }],
+    ["a refund recorded at Stripe", { recorded: 51 }],
+    ["a refund still owed on the group's card", { owed: 51 }],
+    ["a hand-back still open", { promised: 51 }],
+  ])("MUTATION: gives way to a division where %s leaves one cent too little for it", async (_name, taken) => {
+    const split = await plan({ a: { value: 100, paid: 450, ...taken }, b: { value: 300 } }, { a: 400, b: 200 });
+    expect("shares" in split && [split.kind, ...split.shares]).toEqual(["divided", ["a", 150], ["b", 450]]);
+  });
 });
 
 describe("the division", () => {
@@ -83,7 +102,7 @@ describe("the division", () => {
     ["a booking with no payment", { a: { value: 100 }, b: { value: 100, noPayment: true } }, { a: 400, b: 600 }, [["a", 1_000]], [["b", "no-payment"]]],
     ["a booking worth nothing now", { a: { value: 100 }, b: { value: 0 } }, { a: 400, b: 600, gone: 1 }, [["a", 1_001]], [["b", "worth-nothing"], ["gone", "gone"]]],
     ["a change fee in a joiner's value", { a: { value: 1_000, fee: 1_000 }, b: { value: 1_000 } }, { a: 1, b: 1, gone: 2_998 }, [["a", 2_000], ["b", 1_000]], [["gone", "gone"]]],
-    ["a joiner an edit already refunded", { a: { value: 500, paid: 1_000, refunded: 500 }, b: { value: 1_000, paid: 1_000 } }, { a: 250, b: 500 }, [["a", 250], ["b", 500]], []],
+    ["a joiner an edit's refund left too little on", { a: { value: 500, paid: 1_000, refunded: 700 }, b: { value: 1_000, paid: 1_000 } }, { a: 301, b: 449 }, [["a", 250], ["b", 500]], []],
   ])("covers %s", async (_name, joiners, saved, shares, leftOut) => {
     const split = await plan(joiners, saved);
     if (split.kind !== "divided") throw new Error(`expected a division, got ${split.kind}`);
@@ -142,6 +161,11 @@ describe("what is refused, never clamped or shared out again", () => {
     ["a share above what the payment took", { a: { value: 100, paid: 999 } }, {}, /booking a's share would be 10\.00 and its payment has 9\.99/],
     ["a share above what an earlier refund left", { a: { value: 100, paid: 1_500, refunded: 600 } }, {}, /9\.00 left/],
     ["a share above what an open hand-back leaves", { a: { value: 100, paid: 1_500, promised: 501 } }, {}, /9\.99 left/],
+    ["a share above what a refund still owed leaves", { a: { value: 100, paid: 1_500, owed: 501 } }, {}, /9\.99 left/],
+    ["a share above what Stripe's recorded refunds leave", { a: { value: 100, paid: 1_500, recorded: 501 } }, {}, /9\.99 left/],
+    ["a payment that never captured", { a: { value: 100, paymentStatus: "FAILED" } }, {}, /0\.00 left/],
+    ["a joiner whose own cancellation already gave money back", { a: { value: 100, ownCancellation: true, refunded: 400 } }, {}, /cancelled by its own member and 4\.00 .* may be the same money/],
+    ["a joiner whose own cancellation's refund is still owed", { a: { value: 100, ownCancellation: true, owed: 400 } }, {}, /cancelled by its own member and 4\.00/],
     ["a joiner whose ledger already holds the refund line", { a: { value: 100 } }, { postedOn: "a" }, /ledger already holds/],
   ])("%s", async (_name, joiners, options, reason) => {
     expect(await plan(joiners, { a: 400, gone: 600 }, options)).toEqual({ kind: "refused", reason: expect.stringMatching(reason) });

@@ -119,11 +119,9 @@ import { describeRefundMethod } from "@/lib/xero-refund-method";
  * (`card-refund-group-paid-another-way-xero.ts`); officers are no longer
  * emailed to credit the group's invoice by hand.
  *
- * #5631 (owner decision, 30 Nov 2026; `INV-PAY-197`): an old whole-group bank close whose saved
- * split no longer fits its bookings divides the refund between the joiners in
- * proportion to their current booking value (`planLegacyGroupRefundSplit`). The
- * divided split replaces the saved one on the settlement, which keeps both, so
- * every later reader of the plan agrees with what was recorded.
+ * #5631 (`INV-PAY-197`): an old whole-group bank close whose saved split no
+ * longer fits its bookings is divided by current booking value, and the divided
+ * split replaces the saved one on the settlement, which keeps both.
  *
  * STATED LIMIT: a refund Stripe creates after this read can still sit beside
  * the bank payment. These rows are not on the paid-back-twice list.
@@ -609,7 +607,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
     }
     const divided = split.kind === "divided";
     await flipSettlement(tx, current, total, divided ? serializeDividedRefundPlan(split.shares, split.division.savedPlan) : undefined);
-    const raised = await mirrorChildren(tx, current, split.shares, "bank", divided);
+    const raised = await mirrorChildren(tx, current, split.shares, "bank");
     // #4851 review, #5267: the bank paid the whole plan, and the Xero notes are
     // one per raised mirror. The split above adds up to it; a mirror that still
     // fell short would credit less than the bank paid, so roll it all back.
@@ -673,7 +671,6 @@ async function mirrorChildren(
   settlement: { id: string; source: PaymentSource },
   shares: ReadonlyMap<string, number>,
   paidBackBy: "card" | "bank",
-  divided = false,
 ): Promise<{ child: { id: string; memberId: string | null }; paymentId: string; refundedCents: number; queuedOperationId: string | null }[]> {
   const raised = [];
   for (const [childId, refundForChild] of shares) {
@@ -690,7 +687,6 @@ async function mirrorChildren(
       refundForChild,
       settlement,
       paidBackBy,
-      divided,
     });
     if (!mirror.raised) continue;
     raised.push({

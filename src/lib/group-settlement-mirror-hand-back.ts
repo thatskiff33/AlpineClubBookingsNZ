@@ -254,12 +254,12 @@ export async function readGroupChildMirrorForPlanReplay(
   child: { bookingId: string; paymentId: string },
   /** False only for a screen or report that writes nothing from the answer. */
   options: { lock: boolean } = { lock: true },
-): Promise<{ amountCents: number; refundedAmountCents: number; planShareWritten: boolean; claimedByGroupCancel: boolean }> {
+): Promise<{ status: PaymentStatus; amountCents: number; refundedAmountCents: number; planShareWritten: boolean; claimedByGroupCancel: boolean }> {
   const { bookingId, paymentId } = child;
   if (options.lock) await lockPaymentForRefundedTotal(tx, paymentId);
   const payment = await tx.payment.findUniqueOrThrow({
     where: { id: paymentId },
-    select: { amountCents: true, refundedAmountCents: true },
+    select: { status: true, amountCents: true, refundedAmountCents: true },
   });
   // Review round 3: EVERY completion that may have written the mirror, sorted by the planner's own rule
   // (`groupChildHandBacksFromRows`): an edit's, an appeal's and a joiner cancel's hand-back, and a review's refund.

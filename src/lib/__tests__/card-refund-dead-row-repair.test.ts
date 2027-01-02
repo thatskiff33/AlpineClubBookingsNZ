@@ -782,7 +782,7 @@ describe("the run: arguments, order, claim and audit", () => {
 
     it.each<[string, LegacyGroupRefundSplit, RegExp]>([
       ["as saved", { kind: "saved", shares: new Map([["b-1", 4_000]]) }, /saved split still matches its bookings/],
-      ["divided", { kind: "divided", shares: new Map([["b-1", 4_000]]), division: { savedPlan: { "b-1": 1, "b-2": 3_999 }, joiners: [{ bookingId: "b-1", valueCents: 9_000, shareCents: 4_000 }], leftOut: [] } }, /divided by what each booking is worth now: booking b-1 40\.00 \(worth 90\.00\)/],
+      ["divided", { kind: "divided", shares: new Map([["b-1", 4_000]]), division: { savedPlan: { "b-1": 1, "b-2": 3_999 }, joiners: [{ bookingId: "b-1", valueCents: 9_000, shareCents: 4_000 }], leftOut: [] } }, /divides a bank payment by what each booking is worth now: booking b-1 40\.00 \(worth 90\.00\)/],
       ["refused", { kind: "refused", reason: "booking b-1 has too little" }, /cannot be divided between them: booking b-1 has too little\. Take this report to the club's owner/],
       ["still cancelling", { kind: "group-cancelling" }, /Wait until every booking shows as cancelled/],
     ])("#5631: on an old whole-group refund, says how Paid another way would share it: %s", async (_name, split, says) => {
@@ -790,7 +790,8 @@ describe("the run: arguments, order, claim and audit", () => {
       mocks.planLegacySplit.mockResolvedValue(split);
       const text = (await run("C")).messages.join(" ");
       expect(text).toMatch(says);
-      expect(text).toContain("Paid another way on its own row settles it");
+      // Only where that button would record it: a refused or unfinished one is never sent back to it.
+      expect(text.includes("Paid another way on its own row")).toBe("shares" in split);
       // A report takes no lock.
       expect(mocks.planLegacySplit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "settle-1" }), { lock: false });
     });

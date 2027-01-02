@@ -100,9 +100,7 @@ export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not m
  * #5631: an old whole-group bank close whose saved split no longer fits its
  * bookings is divided between the joiners by their current booking value
  * (owner decision, 30 Nov 2026; `INV-PAY-197`). This is what the
- * close says where that cannot be done: no joiner left to take it, a share
- * above what a joiner's payment still holds, or a refund already on a joiner's
- * ledger. Procedure C's report names which.
+ * close says where the planner refuses. Procedure C's report names which.
  */
 export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's saved split no longer matches its cancelled bookings, and it cannot be divided between them by what each is worth now, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
 
