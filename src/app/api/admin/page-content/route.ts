@@ -52,19 +52,12 @@ const PAGE_CONTENT_DELETED_ACTION = "PAGE_CONTENT_DELETED";
 
 const PAGE_NOT_FOUND = "Page not found";
 
-function unauthorizedResponse() {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-}
-
-// Preserve this route's custom 401-shaped forbidden response while making the
-// content-area permission explicit (GET reads with view, mutations with edit).
+// GET reads with content view, mutations with content edit.
 const viewGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
   permission: { area: "content", level: "view" },
 } as const;
 
 const editGuardOptions = {
-  forbiddenResponse: unauthorizedResponse,
   permission: { area: "content", level: "edit" },
 } as const;
 
@@ -536,11 +529,10 @@ function isArchivedSnapshotComplete(
  *
  * **Route shape (D-B7(a)).** `DELETE` on the collection with the id in the body,
  * not a new `[id]/route.ts`. Both mutating methods here already address a page
- * that way; it keeps this route's deliberate 401-shaped forbidden response,
- * which the admin panel already handles. It also once let the MC-03D
- * measurement harness watch THIS file alone for a DELETE export; that harness
- * is gone (#3382) but the shape was never only about it. The REST-shaped
- * alternative reads better and is still a legitimate future preference.
+ * that way. It also once let the MC-03D measurement harness watch THIS file
+ * alone for a DELETE export; that harness is gone (#3382) but the shape was
+ * never only about it. The REST-shaped alternative reads better and is still a
+ * legitimate future preference.
  *
  * **References are reported, not blocking (D-B4(a)).** In-content links are free
  * text an officer can spell any number of ways, so a substring check that refused

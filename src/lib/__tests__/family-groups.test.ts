@@ -1343,15 +1343,15 @@ describe("Admin Family Group Join Requests", () => {
   });
 
   describe("GET /api/admin/family-groups/requests", () => {
-    it("returns 401 for non-admin", async () => {
+    it("returns 403 for non-admin", async () => {
       mockedAuth.mockResolvedValue(memberSession);
       mockRequireAdmin.mockResolvedValueOnce({
         ok: false,
-        response: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }),
+        response: new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
       });
       const { GET } = await import("@/app/api/admin/family-groups/requests/route");
       const res = await GET(makeReq("/api/admin/family-groups/requests", "GET"));
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
     });
 
     it("returns pending requests", async () => {
