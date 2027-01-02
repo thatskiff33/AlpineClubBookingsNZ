@@ -1739,13 +1739,18 @@ describe("coverage: the gap before the back-post, named and holding the gate", (
       expect(coverageOf({ ...clearedUnpaid(), transactions: [] })).toEqual([]);
     });
 
+    it("is no money where an edit had lowered the price first, so the payment asked for more than the note cleared", () => {
+      const reduced = { ...clearedUnpaid(), payment: payment({ source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 24_000, refundedAmountCents: 19_000 }) };
+      expect(coverageOf(reduced)).toEqual([]);
+      expect(coverageOf({ ...reduced, transactions: [txn("t1", 5_000, { source: "INTERNET_BANKING" })] })).toEqual(["NO_LINES"]);
+    });
+
     const paid = (overrides: Parameters<typeof payment>[0]) => (subject: BookingLedgerCensusRow) => ({ ...subject, payment: { ...subject.payment!, ...overrides } });
     it.each<[string, (subject: BookingLedgerCensusRow) => BookingLedgerCensusRow]>([
       ["a captured payment row", (subject) => ({ ...subject, transactions: [txn("t1", 19_000, { source: "INTERNET_BANKING" })] })],
       ["a part payment", (subject) => ({ ...subject, transactions: [txn("t1", 5_000, { source: "INTERNET_BANKING" })] })],
       ["a recorded refund", (subject) => ({ ...subject, refunds: [{ id: "r1", status: "succeeded", amountCents: 19_000, paymentTransactionId: null }] })],
       ["a payment that reads as captured", paid({ status: "SUCCEEDED" })],
-      ["a payment only partly refunded", paid({ status: "PARTIALLY_REFUNDED", amountCents: 24_000 })],
       ["a payment an officer marked paid", paid({ manuallyMarkedPaidAt: LATER })],
       ["credit applied to the payment", paid({ creditAppliedCents: 1_000 })],
       ["a cent more refunded than the note cleared", paid({ refundedAmountCents: 19_001 })],

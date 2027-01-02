@@ -12,5 +12,8 @@
   release with #3535 (late September 2026), because those notes did not record
   why they were raised.
 
+  A booking whose price was raised before it was cancelled unpaid also stays
+  listed, because the app's refunded figure is then lower than the credit note.
+
   The back-post's dry run follows the same rule and says there is nothing to
   post. No stored record changes, and there is nothing to run after you upgrade.

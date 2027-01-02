@@ -7,7 +7,9 @@
  *     dry run has nothing to post. No stored row changes.
  *  2. The same booking with any sign of money, a figure a cent out, or a note
  *     the records do not prove, is still a `NO_LINES` gap.
- *  3. A booking part paid before the cancel is never read as unpaid.
+ *  3. An edit that lowered the price first changes nothing. One that raised it
+ *     leaves the refunded figure short of the note, so the booking stays listed.
+ *  4. A booking part paid before the cancel is never read as unpaid.
  *
  * REAL: the invoice, the cancel, both workers, the payment's and the note's
  * inbound sync, the census and the back-post. FAKED: Xero (`XeroFake`).
@@ -44,10 +46,10 @@ type Tx = Prisma.TransactionClient;
     // The cancel starts the worker on the note and does not wait for it: this does.
     await vi.waitFor(async () => expect(await h.prisma.xeroSyncOperation.count({ where: { ...h.ours(), status: { in: ["PENDING", "RUNNING"] } } })).toBe(0), { timeout: 20_000 });
     const notes = h.fake.snapshot().creditNotes;
-    expect(notes).toHaveLength(1);
+    const noteId = notes.at(-1)!.creditNoteID;
     const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
-    await reconcileXeroCreditNote(notes[0]!.creditNoteID);
-    return notes[0]!.creditNoteID;
+    await reconcileXeroCreditNote(noteId);
+    return noteId;
   }
 
   const payment = () => h.prisma.payment.findUniqueOrThrow({ where: { id: h.PAYMENT } });
@@ -120,6 +122,23 @@ type Tx = Prisma.TransactionClient;
     expect(await coverageAfter((tx) => tx.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 5_000, type: "CANCELLATION_REFUND", description: "Refunded", sourceBookingId: h.BOOKING } })))
       .toEqual(expect.arrayContaining(["NO_LINES", "UNPOSTED_CREDIT"]));
     expect(await stored()).toBe(before);
+  });
+
+  it("says nothing of one whose price was lowered before the cancel: the payment still asks for the first price", async () => {
+    await invoiced();
+    await h.priceChanges(25_000);
+    await cancelledAndCleared();
+    expect(await payment()).toMatchObject({ status: "PARTIALLY_REFUNDED", amountCents: PRICE, refundedAmountCents: 25_000 });
+    expect(await coverageAfter(async () => undefined)).toEqual([]);
+  });
+
+  it("still lists one whose price was raised before the cancel: the refunded figure stops at the first price, short of the note", async () => {
+    await invoiced();
+    await h.priceChanges(35_000);
+    await cancelledAndCleared();
+    expect(await payment()).toMatchObject({ amountCents: PRICE, refundedAmountCents: PRICE });
+    expect(h.noteCents().at(-1)).toBe(35_000);
+    expect(await coverageAfter(async () => undefined)).toEqual(["NO_LINES"]);
   });
 
   it("a booking part paid in Xero before the cancel is never read as unpaid", async () => {

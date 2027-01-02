@@ -1,7 +1,14 @@
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 
 /**
- * #5950: a payment nobody ever made, marked REFUNDED only because the credit
+ * What a credit note copied onto a payment leaves it as: REFUNDED, or
+ * PARTIALLY_REFUNDED where an edit had lowered the price the note cleared (an
+ * edit never lowers the payment's own amount).
+ */
+const REFUNDED_BY_A_NOTE: ReadonlySet<string> = new Set(["REFUNDED", "PARTIALLY_REFUNDED"]);
+
+/**
+ * #5950: a payment nobody ever made, marked refunded only because the credit
  * note that cleared its unpaid invoice was copied onto it when the booking was
  * cancelled. Its status and refunded total are then not money. The note's own
  * records have to prove it, to the cent (`unpaidInvoiceClearedCents`): an amount
@@ -16,7 +23,7 @@ export function onlyUnpaidInvoiceCleared(row: BookingLedgerCensusRow): boolean {
     booking.status === "CANCELLED" &&
     !booking.organiserSettled &&
     payment !== null &&
-    payment.status === "REFUNDED" &&
+    REFUNDED_BY_A_NOTE.has(payment.status) &&
     payment.manuallyMarkedPaidAt === null &&
     payment.refundedAmountCents > 0 &&
     row.unpaidInvoiceClearedCents === payment.refundedAmountCents
