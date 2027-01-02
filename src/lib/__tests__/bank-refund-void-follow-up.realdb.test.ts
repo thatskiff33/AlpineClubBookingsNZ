@@ -70,6 +70,7 @@ function assertSafeRaceDbUrl(url: string): void {
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let followUp: typeof import("@/lib/bank-refund-void-follow-up");
 let scan: typeof import("@/lib/bank-refund-void-scan");
+let forAPerson: typeof import("@/lib/bank-refund-void-for-a-person");
 let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixture"))["CLUB_FORMAT_TEST"];
 
 (RUN ? describe : describe.skip)(
@@ -322,6 +323,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       ({ prisma } = await import("@/lib/prisma"));
       followUp = await import("@/lib/bank-refund-void-follow-up");
       scan = await import("@/lib/bank-refund-void-scan");
+      forAPerson = await import("@/lib/bank-refund-void-for-a-person");
       ({ CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture"));
 
       await deleteFixtures();
@@ -527,7 +529,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
         },
       });
       await prisma.$executeRaw`UPDATE "XeroObjectLink" SET "updatedAt" = ${new Date("2026-06-20T00:00:00.000Z")} WHERE "id" = ${linkId}`;
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ linkId, reason: "deferred", pickableLines: [] })]);
       expect((await followUp.runBankRefundVoidFollowUp({ paymentNoteWrites: false })).deferredOverdue).toBeGreaterThanOrEqual(1);
       await prisma.xeroSyncOperation.delete({ where: { id: pending.id } });
@@ -1029,7 +1031,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
     it("owner 18 Oct and MUTATION (money A): a note that recorded two refunds takes two picks - both undone, then handled; a third pick is refused", async () => {
       const { linkId, xLine, yLine, x, y } = await unmatchedTwoRefundNote();
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([
         expect.objectContaining({ linkId, amountCents: 20_000, reason: "no-line", pickableLines: expect.arrayContaining([expect.objectContaining({ lineId: yLine, amountCents: 15_000 })]) }),
       ]);
@@ -1049,7 +1051,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
 
       // 5,000 of the note is still to pick: it stays listed, partly picked, with x marked as the match.
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
-      expect((await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID)).toEqual([
+      expect((await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID)).toEqual([
         expect.objectContaining({ linkId, amountCents: 20_000, remainingCents: 5_000, reason: "partly-picked", pickableLines: [expect.objectContaining({ lineId: xLine, amountCents: 5_000, matchesNote: true })] }),
       ]);
       // The same refund twice is refused and moves nothing.
@@ -1067,7 +1069,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       // Both picked: the note is handled, marked "picked", and out of the nightly scan.
       expect((await prisma.xeroObjectLink.findUniqueOrThrow({ where: { id: linkId }, select: { metadata: true } })).metadata).toMatchObject({ bankRefundVoid: { outcome: "picked", memberId: OFFICER_ID } });
       expect(await scan.readVoidedBankRefundNoteLinkIds(prisma as never)).not.toContain(linkId);
-      expect((await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID)).toEqual([]);
+      expect((await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID)).toEqual([]);
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "handled" });
       // A third pick is refused and moves nothing.
       const after = await money();
@@ -1085,7 +1087,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       await withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: yLine, actingMemberId: OFFICER_ID }));
       const z = await handBackNoted(`${P}-z`, 10_000, { noNote: true });
       const zLine = (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${z}` }, select: { id: true } })).id;
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed[0]?.pickableLines.map((line) => line.lineId)).not.toContain(zLine);
       const before = await money();
       await expect(withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: zLine, actingMemberId: OFFICER_ID }))).rejects.toMatchObject({
@@ -1115,7 +1117,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       // The job does not take w's refund back by amount: w's own note still records it.
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
       expect(await money()).toEqual(before);
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ reason: "no-line", pickableLines: [expect.objectContaining({ lineId: xLine, matchesNote: false })] })]);
       await expect(withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: wLine, actingMemberId: OFFICER_ID }))).rejects.toMatchObject({
         status: 409,
@@ -1146,7 +1148,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const before = await money();
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
       expect(await money()).toEqual(before);
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ pickableLines: [expect.objectContaining({ lineId: xLine })] })]);
     });
 
@@ -1167,7 +1169,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const [xLine, yLine] = [await lineOf(x), await lineOf(y)];
       const before = await money();
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([
         expect.objectContaining({
           pickableLines: [expect.objectContaining({ lineId: yLine, amountCents: 3_000 })],
@@ -1182,7 +1184,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       // y is picked as usual; x then goes to the answer path, nothing left to pick.
       await withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: yLine, actingMemberId: OFFICER_ID }));
       expect((await money()).detailCents).toBe(before.detailCents - 3_000);
-      const after = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const after = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(after).toEqual([expect.objectContaining({ reason: "partly-picked", remainingCents: 3_000, pickableLines: [] })]);
       await withWrites(() => followUp.markUnmatchedBankRefundVoidAnswered({ linkId, note: "x's other 3,000 checked in Xero", actingMemberId: OFFICER_ID }));
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "handled" });
@@ -1208,7 +1210,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
         (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${taskId}` }, select: { id: true } })).id;
       const [aLine, bLine] = [await lineOf(a), await lineOf(b)];
       // B is offerable (A, which N_A covers, is not).
-      const offered = (await scan.readPickableHandBackLines(prisma as never, { link: { role: "REFUND_CREDIT_NOTE" }, paymentId: PAYMENT_ID } as never, BOOKING_ID, null)).map((line) => line.lineId);
+      const offered = (await forAPerson.readPickableHandBackLines(prisma as never, { link: { role: "REFUND_CREDIT_NOTE" }, paymentId: PAYMENT_ID } as never, BOOKING_ID, null)).map((line) => line.lineId);
       expect(offered).toContain(bLine);
       expect(offered).not.toContain(aLine);
       // B's voided note (an older one naming no task) is matched to B and undone.
@@ -1233,7 +1235,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const linkId = await linkIdOf(`${P}-un`);
       const lineOf = async (taskId: string) =>
         (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${taskId}` }, select: { id: true } })).id;
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ reason: "amount-unknown", amountCents: null, remainingCents: null })]);
       expect(listed[0]!.pickableLines).toHaveLength(2);
       const [xLine, yLine] = [await lineOf(x), await lineOf(y)];
@@ -1287,7 +1289,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       const before = await money();
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
       expect(await money()).toEqual(before);
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ reason: "paid-another-way", pickableLines: [] })]);
       const closeLine = (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${close}` }, select: { id: true } })).id;
       await expect(withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: closeLine, actingMemberId: OFFICER_ID }))).rejects.toMatchObject({ status: 409 });
@@ -1310,7 +1312,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(await followUp.followUpVoidedBankRefundNote(linkId)).toMatchObject({ outcome: "unmatched" });
       expect(await money()).toEqual(before);
       expect(await followUpTasks()).toEqual([]);
-      const listed = (await scan.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
+      const listed = (await forAPerson.listBankRefundVoidsForAPerson(prisma as never)).filter((item) => item.paymentId === PAYMENT_ID);
       expect(listed).toEqual([expect.objectContaining({ reason: "paid-another-way", pickableLines: [] })]);
       const shortfallLine = (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${shortfall}` }, select: { id: true } })).id;
       await expect(withWrites(() => followUp.pickRefundForUnmatchedVoid({ linkId, lineId: shortfallLine, actingMemberId: OFFICER_ID }))).rejects.toMatchObject({ status: 409 });

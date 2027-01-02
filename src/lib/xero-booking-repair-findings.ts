@@ -22,7 +22,7 @@ import {
 } from "./xero-booking-repair-utils";
 import { unsettledRefundNoteRows } from "@/lib/xero-refund-note-unsettled";
 import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "@/lib/refund-request-credit-note";
-import { refundRequestNoteVoidedWithNoLive, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-refund-note-status";
+import { refundRequestNoteVoidedWithNoLive, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-voided-request-note";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
 import { XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE } from "@/lib/xero-operation-error-codes";

@@ -93,20 +93,9 @@ import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asRecord, readString } from "@/lib/xero-json";
 import { rerunnableOperationWhere, XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
-import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
-import {
-  CANCELLED_CREDIT_NOTE_STATUSES,
-  isRefundCreditNoteLinkCancelledInXero,
-  readRefundNoteRaisingRow,
-  isRefundNoteLinkOf,
-  isReRaiseAfterVoids,
-  recordedRefundNoteAmountCents,
-  REFUND_CREDIT_NOTE_LINK_WHERE,
-  REFUND_NOTE_LINK_ROLES,
-  refundNoteIdSets,
-  refundRequestOwnNotes,
-} from "@/lib/xero-refund-note-status";
+import { CANCELLED_CREDIT_NOTE_STATUSES, isRefundCreditNoteLinkCancelledInXero, readRefundNoteRaisingRow, isRefundNoteLinkOf, recordedRefundNoteAmountCents, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, refundNoteIdSets, refundRequestOwnNotes } from "@/lib/xero-refund-note-status";
+import { isReRaiseAfterVoids } from "@/lib/xero-voided-request-note";
 import {
   paymentRefundNoteCreateRowsWhere,
   readResolvedRefundCreditNoteCoverage,
@@ -358,15 +347,6 @@ async function cardRefundCashCents(db: Reader, payment: { id: string; bookingId:
   return Math.max(0, eligible.eligibleCashCents - paidAnotherWay.notedCents);
 }
 
-/** A live hand-back line a person may pick as the one a voided note recorded, with what the treasurer sees of it. */
-export interface PickableHandBackLine {
-  lineId: string;
-  taskId: string;
-  amountCents: number;
-  /** Its refund is exactly what is left of the note's amount to pick: the likeliest one. */
-  matchesNote: boolean;
-}
-
 interface PaymentHandBacks {
   /** Every live `BANK_REFUND` line on the booking. */
   bankRefundLines: PostedSettlementLine[];
@@ -376,7 +356,7 @@ interface PaymentHandBacks {
   undoableLines: PostedSettlementLine[];
 }
 
-async function readPaymentHandBacks(db: Reader, paymentId: string, bookingId: string): Promise<PaymentHandBacks> {
+export async function readPaymentHandBacks(db: Reader, paymentId: string, bookingId: string): Promise<PaymentHandBacks> {
   const tasks = await refundNoteHandBackTasks(db, paymentId);
   const bankRefundLines = liveLines(await findPostedSettlementLines(db, bookingId, { kind: "BANK_REFUND" }));
   const handBackLines = bankRefundLines.filter((line) => line.anchorKind === "REVIEW_TASK" && tasks.has(line.anchorId));
@@ -401,13 +381,13 @@ async function requestHandBacks(db: Reader, paymentId: string, bookingId: string
 }
 
 /** The live hand-backs a person may pick for a note, by the note's role. */
-async function undoableHandBacksOf(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<UndoableHandBack[]> {
+export async function undoableHandBacksOf(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<UndoableHandBack[]> {
   if (isRequestNote(note.link)) return requestHandBacks(db, note.paymentId, bookingId, await requestOfNote(db, note.paymentId, note.link));
   return (await readPaymentHandBacks(db, note.paymentId, bookingId)).undoableLines.map((line) => ({ line, refundRequestId: null }));
 }
 
 /** #4391: whether the link is a refund request's own note. */
-function isRequestNote(link: Pick<VoidedLink, "localModel" | "xeroObjectType" | "role">): boolean {
+export function isRequestNote(link: Pick<VoidedLink, "localModel" | "xeroObjectType" | "role">): boolean {
   return isRefundNoteLinkOf(link, REFUND_REQUEST_CREDIT_NOTE_ROLE);
 }
 
@@ -650,7 +630,7 @@ async function taskNoteCoverageCents(db: Reader, paymentId: string, taskId: stri
 }
 
 /** How much of this hand-back line's refund its own task's live notes still record, at most the line's refund (money B). */
-async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: PostedSettlementLine): Promise<number> {
+export async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: PostedSettlementLine): Promise<number> {
   return Math.min(lineCents(line), await taskNoteCoverageCents(db, paymentId, line.anchorId));
 }
 
@@ -661,89 +641,10 @@ async function lineOwnLiveCoverageCents(db: Reader, paymentId: string, line: Pos
  * and leave too little of the voided note to pick the refunds it did record.
  * Such a line goes to the answer path, its live share shown to the person.
  */
-async function isLineStillCovered(db: Reader, paymentId: string, line: PostedSettlementLine, refundRequestId: string | null = null): Promise<boolean> {
+export async function isLineStillCovered(db: Reader, paymentId: string, line: PostedSettlementLine, refundRequestId: string | null = null): Promise<boolean> {
   // #4391: a request's refund is covered by that request's own live note, and by nothing payment-wide.
   if (refundRequestId !== null) return (await refundRequestOwnNotes(paymentId, refundRequestId, db)).live !== null;
   return (await lineOwnLiveCoverageCents(db, paymentId, line)) > 0;
-}
-
-/** A live bank hand-back line its own live notes record in part: not offered, shown with its live share. */
-export interface PartlyCoveredHandBackLine {
-  lineId: string;
-  taskId: string;
-  amountCents: number;
-  /** What its own live notes in Xero still record of it: more than 0, less than `amountCents`. */
-  coveredCents: number;
-}
-
-/** The payment's live bank hand-backs (never a card refund's record) whose own live notes record part of them. None for a request's note, which answers its refund whole (#4391). */
-export async function readPartlyCoveredHandBackLines(db: Reader, note: Pick<ClassifiedVoidedNote, "link" | "paymentId">, bookingId: string): Promise<PartlyCoveredHandBackLine[]> {
-  if (isRequestNote(note.link)) return [];
-  const { paymentId } = note;
-  const { undoableLines } = await readPaymentHandBacks(db, paymentId, bookingId);
-  const out: PartlyCoveredHandBackLine[] = [];
-  for (const line of undoableLines) {
-    const amountCents = lineCents(line);
-    const coveredCents = await lineOwnLiveCoverageCents(db, paymentId, line);
-    if (coveredCents > 0 && coveredCents < amountCents) out.push({ lineId: line.id, taskId: line.anchorId, amountCents, coveredCents });
-  }
-  return out;
-}
-
-/**
- * The live bank hand-backs a person may pick for an unmatched note: of its
- * payment, or (#4391) of its refund request; never a card refund's record, never one live notes still record
- * even in part (money B), and none larger than what is left of the note's amount to pick
- * (`remainingCents`; any size when the amount cannot be read). Each says
- * whether its refund is exactly what is left.
- */
-export async function readPickableHandBackLines(
-  db: Reader,
-  note: Pick<ClassifiedVoidedNote, "link" | "paymentId">,
-  bookingId: string,
-  remainingCents: number | null,
-): Promise<PickableHandBackLine[]> {
-  const out: PickableHandBackLine[] = [];
-  const candidates = await undoableHandBacksOf(db, note, bookingId);
-  // #4391: nor one the payment's detail no longer holds, which no pick could take back: the row then takes an answer.
-  const unwindableCents = candidates.length > 0 ? await unwindableHandBackCents(db, note.paymentId) : 0;
-  for (const { line, refundRequestId } of candidates) {
-    const amountCents = lineCents(line);
-    if (amountCents > unwindableCents || (remainingCents !== null && amountCents > remainingCents)) continue;
-    if (await isLineStillCovered(db, note.paymentId, line, refundRequestId)) continue;
-    out.push({ lineId: line.id, taskId: line.anchorId, amountCents, matchesNote: amountCents === remainingCents });
-  }
-  return out;
-}
-
-/** Why a person's pick is refused, in the words the panel shows. */
-export type PickRefusal = "not-unmatched" | "line-not-pickable" | "still-covered" | "too-large" | "detail-short";
-
-/**
- * #4162 (owner decision 18 Oct 2026, comment 6247741127): the undo a person's
- * pick asks for, re-read under the caller's locks - the note still unmatched,
- * the line a live hand-back line of THIS payment that an undo may take back,
- * that no live note of its own still records even in part (money B), no larger than what is left of the
- * note's amount to pick (money A), and the payment's detail still holding its
- * refund. The undo takes back the picked line's refund.
- */
-export async function resolvePickedUndo(
-  db: Reader,
-  note: ClassifiedVoidedNote,
-  lineId: string,
-): Promise<{ undo: BankRefundVoidUndo; remainingCents: number | null } | { refusal: PickRefusal }> {
-  const c = note.classification;
-  if (c.kind !== "unmatched" || isCardMoneyVoidReason(c.reason) || !note.bookingId) {
-    return { refusal: "not-unmatched" };
-  }
-  const picked = (await undoableHandBacksOf(db, note, note.bookingId)).find((candidate) => candidate.line.id === lineId);
-  if (!picked) return { refusal: "line-not-pickable" };
-  const { line, refundRequestId } = picked;
-  const amountCents = lineCents(line);
-  if (await isLineStillCovered(db, note.paymentId, line, refundRequestId)) return { refusal: "still-covered" };
-  if (c.remainingCents !== null && amountCents > c.remainingCents) return { refusal: "too-large" };
-  if ((await unwindableHandBackCents(db, note.paymentId)) < amountCents) return { refusal: "detail-short" };
-  return { undo: { amountCents, taskId: line.anchorId, line, refundRequestId }, remainingCents: c.remainingCents };
 }
 
 /**
@@ -763,70 +664,4 @@ export async function hasVoidAwaitingFollowUp(db: Reader, paymentId: string): Pr
     if (!(await findFollowUpOfNote(db, paymentId, link.xeroObjectId))) return true;
   }
   return false;
-}
-
-/** A void deferred this long is listed for a person, so a stuck create never hides it (review, money 4). */
-export const BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS = 7;
-
-/** One voided note a person answers on Stuck States. */
-export interface BankRefundVoidForAPerson {
-  linkId: string;
-  /** The link's role: which notes may be acted on is asked of it (`mayWriteBankRefundVoid`). */
-  role: string;
-  paymentId: string;
-  bookingId: string;
-  creditNoteNumber: string | null;
-  creditNoteId: string;
-  /** The voided note's recorded amount, or null when it cannot be read. */
-  amountCents: number | null;
-  /** What is left of it to pick (money A): null when the amount cannot be read, or the note is deferred. */
-  remainingCents: number | null;
-  /** When the app found the note voided (the link's last write), as an ISO instant - not Xero's own void time. */
-  foundVoidedAt: string;
-  /** #5233: an operator retired the note because Xero does not hold it (`INV-PAY-172`); Xero never voided it. */
-  retiredNotFoundInXero: boolean;
-  /** Why it is here: unmatched (a person picks), or deferred too long (shown, nothing to pick yet). */
-  reason: BankRefundVoidUnmatchedReason | "deferred";
-  /** For an unmatched note, the payment's live bank refunds it may have recorded. Empty otherwise. */
-  pickableLines: PickableHandBackLine[];
-  /** For an unmatched note, the bank refunds not offered because their own live notes still record part of them. */
-  partlyCoveredLines: PartlyCoveredHandBackLine[];
-}
-
-/**
- * Every voided bank-transfer refund note a person must look at, oldest first:
- * the `unmatched` ones (with the refunds a person may pick), and those
- * deferred for more than `BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS`. Read with the
- * pooled client, as advice: a pick re-classifies under the writer's locks.
- */
-export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new Date()): Promise<BankRefundVoidForAPerson[]> {
-  const items: BankRefundVoidForAPerson[] = [];
-  const deferredBefore = now.getTime() - BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS * 24 * 60 * 60 * 1000;
-  for (const linkId of await readVoidedBankRefundNoteLinkIds(db)) {
-    const note = await classifyVoidedBankRefundNote(db, linkId);
-    if (!note?.bookingId) continue;
-    const c = note.classification;
-    const unmatched = c.kind === "unmatched";
-    if (!unmatched && !(c.kind === "deferred" && note.link.updatedAt.getTime() < deferredBefore)) continue;
-    items.push({
-      linkId,
-      role: note.link.role,
-      paymentId: note.paymentId,
-      bookingId: note.bookingId,
-      creditNoteNumber: note.link.xeroObjectNumber ?? null,
-      creditNoteId: note.link.xeroObjectId,
-      amountCents: c.kind === "unmatched" ? c.amountCents : null,
-      remainingCents: c.kind === "unmatched" ? c.remainingCents : null,
-      foundVoidedAt: note.link.updatedAt.toISOString(),
-      retiredNotFoundInXero: isStandingRetirement(note.link),
-      reason: c.kind === "unmatched" ? c.reason : "deferred",
-      pickableLines:
-        c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason)
-          ? await readPickableHandBackLines(db, note, note.bookingId, c.remainingCents)
-          : [],
-      partlyCoveredLines:
-        c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason) ? await readPartlyCoveredHandBackLines(db, note, note.bookingId) : [],
-    });
-  }
-  return items;
 }

@@ -56,10 +56,7 @@ import { getResolvedAccountMapping } from "./xero-mappings";
 import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { retryXeroWriteWithContactRepair, type FindOrCreateXeroContactOptions } from "./xero-contacts";
-import {
-  findOrCreateXeroContactForInvoicedParty,
-  invoicedPartyContactRepair,
-} from "@/lib/organisation-xero-contacts";
+import { findOrCreateXeroContactForInvoicedParty, invoicedPartyContactRepair } from "@/lib/organisation-xero-contacts";
 import { formatDateOnly } from "@/lib/date-only";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";

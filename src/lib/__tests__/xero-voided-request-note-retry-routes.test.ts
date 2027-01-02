@@ -75,7 +75,7 @@ import { POST as retryAll } from "@/app/api/admin/xero/operations/retry-all/rout
 import { POST as retryOne } from "@/app/api/admin/xero/operations/[id]/retry/route";
 import { POST as requeueOne } from "@/app/api/admin/xero/operations/[id]/requeue/route";
 import { retryXeroSyncOperation } from "@/lib/xero-operation-retry";
-import { VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
+import { VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-voided-request-note";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const KEY = "payment:pay_1:refund-request-credit-note:rr_1:v1";

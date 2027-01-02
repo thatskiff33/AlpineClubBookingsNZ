@@ -35,6 +35,9 @@ vi.mock("@/lib/bank-refund-void-scan", async (importOriginal) => ({
     return classify(...args);
   },
   readVoidedBankRefundNoteLinkIds: vi.fn(async () => ["link-1"]),
+}));
+vi.mock("@/lib/bank-refund-void-for-a-person", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-for-a-person")),
   resolvePickedUndo: (...args: unknown[]) => {
     calls.push("resolve-pick");
     return resolvePicked(...args);

@@ -5668,7 +5668,7 @@ Officers are told of automatic answers, can undo them (#5535).
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026), without a second officer: Finance edit, fresh sign-in, a
-  reason, the organisation confirmed.
+  reason, organisation confirmed.
 - **Read Xero first, outside transactions**, pinned to that organisation: a
   live AUTHORISED or PAID sales credit note matching the recorded contact,
   currency, amount and invoices.
@@ -5677,7 +5677,7 @@ Officers are told of automatic answers, can undo them (#5535).
   could still mint, a dismissed follow-up, or another note's follow-up that may
   be the same refund when the records cannot hold both, or passing what was
   paid. A note naming its paid hand-back stands beside an older unnamed note
-  unless that may be a copy.
+  unless maybe a copy.
 - **Open bank hand-backs** refuse when refunds and promises pass what was
   paid, naming the last queued (raised, put back), or when one, not an edit's,
   was queued since and the records cannot hold the refund (always for a refund

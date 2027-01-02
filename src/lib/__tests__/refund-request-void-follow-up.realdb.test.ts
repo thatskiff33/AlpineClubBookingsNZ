@@ -46,6 +46,7 @@ const REQUEST_ROLE = "REFUND_REQUEST_CREDIT_NOTE";
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let followUp: typeof import("@/lib/bank-refund-void-follow-up");
 let scan: typeof import("@/lib/bank-refund-void-scan");
+let forAPerson: typeof import("@/lib/bank-refund-void-for-a-person");
 let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixture"))["CLUB_FORMAT_TEST"];
 
 /** What the fake Xero was sent, and how it answers a create. */
@@ -197,6 +198,7 @@ interface FakeXero {
     ({ prisma } = await import("@/lib/prisma"));
     followUp = await import("@/lib/bank-refund-void-follow-up");
     scan = await import("@/lib/bank-refund-void-scan");
+    forAPerson = await import("@/lib/bank-refund-void-for-a-person");
     ({ CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture"));
     await deleteFixtures();
     for (const [id, role] of [[MEMBER_ID, "USER"], [OFFICER_ID, "ADMIN"]] as const) {
@@ -602,10 +604,10 @@ interface FakeXero {
     await refundedRequest("a", 35_000);
     const linkId = await voidInXero("a", 35_000);
     await prisma.paymentTransaction.updateMany({ where: { paymentId: paymentOf("a") }, data: { refundedAmountCents: 0 } });
-    const row = (await scan.listBankRefundVoidsForAPerson(prisma)).find((item) => item.linkId === linkId);
+    const row = (await forAPerson.listBankRefundVoidsForAPerson(prisma)).find((item) => item.linkId === linkId);
     expect(row).toMatchObject({ reason: "detail-short", pickableLines: [] });
     await followUp.markUnmatchedBankRefundVoidAnswered({ linkId, note: "Checked in Xero", actingMemberId: OFFICER_ID });
-    expect((await scan.listBankRefundVoidsForAPerson(prisma)).map((item) => item.linkId)).not.toContain(linkId);
+    expect((await forAPerson.listBankRefundVoidsForAPerson(prisma)).map((item) => item.linkId)).not.toContain(linkId);
   });
 
   it("the previous version's reader finds no context on the follow-up, so it can only leave or dismiss it", async () => {

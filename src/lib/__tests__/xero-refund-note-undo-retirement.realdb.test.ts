@@ -708,7 +708,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
     it("MUTATION (voided since): Stuck States lists a retired note as retired, and as voided once Xero voids it", async () => {
       const { noteId } = await pickedInTwo();
-      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-scan");
+      const { listBankRefundVoidsForAPerson } = await import("@/lib/bank-refund-void-for-a-person");
       const listed = async () => (await listBankRefundVoidsForAPerson(db)).filter((item) => item.paymentId === PAYMENT_ID).map(({ creditNoteId, retiredNotFoundInXero }) => ({ creditNoteId, retiredNotFoundInXero }));
       expect(await listed()).toEqual([{ creditNoteId: noteId, retiredNotFoundInXero: true }]);
       await connectClub();
@@ -730,7 +730,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
     /** Both refunds are recorded by the shared note, so neither is offered to pick for another note, nor paid out again. */
     async function expectBothRefundsNoted() {
-      const { readPartlyCoveredHandBackLines, readPickableHandBackLines } = await import("@/lib/bank-refund-void-scan");
+      const { readPartlyCoveredHandBackLines, readPickableHandBackLines } = await import("@/lib/bank-refund-void-for-a-person");
       const { readPaidAnotherWayCash } = await import("@/lib/card-refund-paid-another-way-cash");
       // Asked for any of the payment's own notes.
       const note = { paymentId: PAYMENT_ID, link: await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, role: "REFUND_CREDIT_NOTE" } }) };
