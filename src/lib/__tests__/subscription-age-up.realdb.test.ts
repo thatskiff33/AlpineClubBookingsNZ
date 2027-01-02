@@ -1079,7 +1079,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         return {
           bills: Object.fromEntries(preview.entries.map((entry) => [
             entry.coveredMembers[0]!.id.replace(PREFIX, ""),
-            `${entry.chargedAmountCents}c, ${entry.coveredMonths} months from ${(entry.decisionDate ?? clubTime.calendarDateOfDateOnlyInstant(decisionDate)).slice(0, 10)}`,
+            `${entry.chargedAmountCents}c, ${entry.coveredMonths} months from ${entry.decisionDate}`,
           ])),
           warnings: ownExceptions(preview).map((item) => `${item.code} ${item.memberId!.replace(PREFIX, "")}`).sort(),
         };

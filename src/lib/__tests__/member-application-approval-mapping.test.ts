@@ -916,7 +916,7 @@ describe("collision + billing policy at approval", () => {
     });
   });
 
-  it("records the approval's day as a returning member's return, before an empty Joined Date is filled (ALP-1472)", async () => {
+  it("records the approval's day as the return of a member with an earlier Joined Date, and fills an empty one (ALP-1472)", async () => {
     const targets = [targetRow()];
     const token = await tokenFor(APPLICANT_MAP, targets, null);
 
@@ -931,7 +931,6 @@ describe("collision + billing policy at approval", () => {
       .filter(({ data }: any) => "rejoinedOn" in data || "joinedDate" in data);
     const approvedOn = stamps[0].data.rejoinedOn;
     expect(approvedOn).toBeInstanceOf(Date);
-    // In this order: once an empty Joined Date is filled, a new member could be taken for a returning one.
     expect(stamps).toEqual([
       { where: { id: { in: [targets[0]!.id] }, joinedDate: { lt: approvedOn } }, data: { rejoinedOn: approvedOn } },
       { where: { id: { in: [targets[0]!.id] }, joinedDate: null }, data: { joinedDate: approvedOn } },

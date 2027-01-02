@@ -28,7 +28,6 @@ export async function stampJoinedDateOnApproval(
     ...input.createdMemberIds,
     ...input.mappedMemberIds.filter((id) => !input.skipBillingIds.has(id)),
   ];
-  // First, while an empty Joined Date still tells a new member from a returning one.
   await tx.member.updateMany({
     where: { id: { in: joinedToday }, joinedDate: { lt: input.joinedOn } },
     data: { rejoinedOn: input.joinedOn },
