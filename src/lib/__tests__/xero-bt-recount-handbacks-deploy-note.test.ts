@@ -9,6 +9,7 @@ import {
 } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { BANK_TRANSFER_REFUND_SHORTFALL_ADVICE } from "@/lib/xero-inbound/credit-note-bank-transfer-floor";
+import { handBackNoteMethod } from "@/lib/xero-refund-method";
 import { CANCELLED_CREDIT_NOTE_STATUSES, readRefundCreditNoteLinkStatus, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 
@@ -110,7 +111,9 @@ describe("how the writers the deploy note names enqueue a bank-transfer refund n
   it("a cancellation hand-back's completion: a later one is keyed and sized on its own task, never absorbed", () => {
     const leg = read("src/lib/edit-financial-review-xero-leg.ts");
     expect(leg).toContain("const ownRecord = (await cancellationHandBackNotedOnItsOwnRecord(store, route.paymentId, task.id)) ? { paidAnotherWayTaskId: task.id } : {};");
-    expect(leg).toContain('await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, refundMethod: "internet-banking", handBackTaskId: task.id, ...ownRecord, store });');
+    expect(leg).toContain('await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, { createdByMemberId: actingMemberId, ...handBackNoteMethod(handedBackInCash(route)), handBackTaskId: task.id, ...ownRecord, store });');
+    // #5739: cash changes the note's words only, so either answer is still a bank-transfer refund note.
+    for (const inCash of [true, false]) expect(handBackNoteMethod(inCash).refundMethod).toBe("internet-banking");
   });
 });
 

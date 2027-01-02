@@ -251,9 +251,15 @@ member is told the club will arrange their refund.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
      back** records it, with the same Xero note where Mark paid back queues
-     one, so use it for a payment the treasurer already made. A known limit
-     (#5739): when a cancellation's own refund was handed back in cash, the
-     Xero note it queues is still worded as a bank transfer.
+     one, so use it for a payment the treasurer already made. When you say a
+     cancellation's refund went back in cash, its Xero note reads *Refunded in
+     cash* (#5739). **Mark paid back** does not ask how you paid, so its note
+     reads as a bank transfer: answer here instead when it was cash. Only the
+     words change: the note is still paid from the account set as **Bank
+     Transfer Refunds Account**, or left unpaid in Xero when none is set. A note
+     already queued or sent keeps its words. An approved appeal's refund note,
+     a group organiser's refund note, and a fresh note made for a voided bank
+     refund note always read as a bank transfer.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
@@ -676,7 +682,8 @@ by the club", worked out the same way the cancel works them out.
   after the app accepts - it refuses while the card refund is still moving, or
   where the payment's records no longer hold the money. Accepted, it records
   the refund on the payment and the booking ledger and queues one Xero refund
-  credit note for exactly that amount, worded as a bank transfer, beside the
+  credit note for exactly that amount, worded as a bank transfer, or as cash
+  when you close it with **Already paid another way** and say so, beside the
   card refund's own note; nothing needs recording in Xero by hand. A booking
   with no Xero invoice to credit gets no note.
 - **The part to check before paying** is anything beyond that: the payment's
