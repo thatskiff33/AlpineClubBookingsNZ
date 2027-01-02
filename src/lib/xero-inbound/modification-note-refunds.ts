@@ -5,130 +5,24 @@
  * module's `repairRefundedPaymentBusinessState` is the one consumer of the
  * payment-side helpers here, and `credit-note.ts` calls the note-side one.
  */
-import { PaymentSource, PaymentStatus, PaymentTransactionKind, type Prisma } from "@prisma/client";
+import { PaymentStatus, PaymentTransactionKind, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import logger from "@/lib/logger";
 import { isCapturedTransactionStatus, latestTransactionOfKind } from "@/lib/payment-transaction-status";
 import { type AccountCreditAllocationTarget } from "./types";
 import { getNextRefundedPaymentStatus } from "./amounts";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
 import { paymentsCountingInvoiceCorrections } from "./invoice-correction-payments";
-import { NOT_CARD_REFUND_REVERSAL_INVOICE_LINK } from "@/lib/xero-card-refund-reversal-outbox";
-import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
-
-async function resolvePaymentIdsByInvoiceTargets(
-  creditNoteId: string,
-  allocationTargets: AccountCreditAllocationTarget[]
-) {
-  const uniqueInvoiceIds = Array.from(
-    new Set(
-      allocationTargets
-        .map((target) => target.invoiceId)
-        .filter((invoiceId): invoiceId is string => Boolean(invoiceId))
-    )
-  );
-  if (uniqueInvoiceIds.length === 0) {
-    return new Map<string, string>();
-  }
-
-  const paymentIdsByInvoiceId = new Map<string, Set<string>>();
-  const directMatches = await prisma.payment.findMany({
-    where: {
-      xeroInvoiceId: {
-        in: uniqueInvoiceIds,
-      },
-    },
-    select: {
-      id: true,
-      xeroInvoiceId: true,
-    },
-  });
-
-  for (const payment of directMatches) {
-    if (!payment.xeroInvoiceId) {
-      continue;
-    }
-
-    const ids = paymentIdsByInvoiceId.get(payment.xeroInvoiceId) ?? new Set<string>();
-    ids.add(payment.id);
-    paymentIdsByInvoiceId.set(payment.xeroInvoiceId, ids);
-  }
-
-  const unresolvedInvoiceIds = uniqueInvoiceIds.filter(
-    (invoiceId) => (paymentIdsByInvoiceId.get(invoiceId)?.size ?? 0) !== 1
-  );
-  if (unresolvedInvoiceIds.length > 0) {
-    const linkedMatches = await prisma.xeroObjectLink.findMany({
-      where: {
-        localModel: "Payment",
-        xeroObjectType: "INVOICE",
-        xeroObjectId: {
-          in: unresolvedInvoiceIds,
-        },
-        active: true,
-        ...NOT_CARD_REFUND_REVERSAL_INVOICE_LINK,
-      },
-      select: {
-        localId: true,
-        xeroObjectId: true,
-      },
-    });
-
-    // #5289 C: a bank-transfer payment found by its link counts the note only on its one invoice
-    // (`decisionInvoiceIdsOf`), as `decideLinkedRefundedTotalCents` counts its earlier notes, never
-    // on an older invoice it is still linked to, and nowhere while it has no one invoice (two primary
-    // invoice links, say), since the decision would count nothing for it. One found by its own invoice
-    // id already is. A card payment found only by its link keeps the earlier rule: any linked invoice.
-    const linkedPayments = linkedMatches.length === 0 ? [] : await prisma.payment.findMany({
-      where: { id: { in: [...new Set(linkedMatches.map((link) => link.localId))] } },
-      select: { id: true, source: true, xeroInvoiceId: true },
-    });
-    const decisionInvoiceIds = await decisionInvoiceIdsOf(linkedPayments);
-    const linkOnlyNonBankPayments = new Set(linkedPayments
-      .filter((payment) => payment.source !== PaymentSource.INTERNET_BANKING && !payment.xeroInvoiceId)
-      .map((payment) => payment.id));
-    for (const link of linkedMatches) {
-      if (decisionInvoiceIds.get(link.localId) !== link.xeroObjectId && !linkOnlyNonBankPayments.has(link.localId)) continue;
-      const ids = paymentIdsByInvoiceId.get(link.xeroObjectId) ?? new Set<string>();
-      ids.add(link.localId);
-      paymentIdsByInvoiceId.set(link.xeroObjectId, ids);
-    }
-  }
-
-  const resolvedPaymentIds = new Map<string, string>();
-  for (const invoiceId of uniqueInvoiceIds) {
-    const paymentIds = paymentIdsByInvoiceId.get(invoiceId);
-    // "Exactly one payment" said as a first with no rest, so the id the
-    // resolution stores is a value this branch already holds (#2800).
-    const [onlyPaymentId, ...extraPaymentIds] = paymentIds ?? [];
-    if (onlyPaymentId !== undefined && extraPaymentIds.length === 0) {
-      resolvedPaymentIds.set(invoiceId, onlyPaymentId);
-      continue;
-    }
-
-    if ((paymentIds?.size ?? 0) > 1) {
-      logger.warn(
-        {
-          creditNoteId,
-          invoiceId,
-          matchedPayments: paymentIds?.size ?? 0,
-        },
-        "Skipping refunded-payment repair because the allocated invoice resolved to multiple local payments"
-      );
-    }
-  }
-
-  return resolvedPaymentIds;
-}
+import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 /**
  * What a modification credit note being synced adds to each matched payment's
- * refunded total: its allocations, by the payment each allocated invoice
- * resolves to. Nothing for a note that moved no cash (`noCashModificationNoteIds`:
- * #3809's give-back, #3954's billed offset, and #3979's invoice correction,
- * `INV-PAY-126`), except that an invoice correction still counts against a
- * payment whose bank receipt was recorded at the stored figure
- * (`paymentsCountingInvoiceCorrections`). The current note's half of what
+ * refunded total: its allocations, by the payment each allocated invoice names
+ * (`paymentsOfInvoices`, decision invoice only, #5688), as the recount reads the
+ * stored links. Nothing for a note that moved no cash
+ * (`noCashModificationNoteIds`: #3809's give-back, #3954's billed offset, and
+ * #3979's invoice correction, `INV-PAY-126`), except that an invoice correction
+ * still counts against a payment whose bank receipt was recorded at the stored
+ * figure (`paymentsCountingInvoiceCorrections`). The current note's half of what
  * `repairRefundedPaymentBusinessState` counts; the notes already on the payment
  * are filtered by the same rule there.
  */
@@ -145,9 +39,10 @@ export async function resolveModificationRefundAmountsByPaymentId(input: {
   ]);
   const isCorrection = corrections.has(input.creditNoteId);
   const excludesCash = noCash.has(input.creditNoteId) && !isCorrection;
-  const paymentIdsByInvoiceId = await resolvePaymentIdsByInvoiceTargets(
-    input.creditNoteId,
-    input.allocationTargets
+  const paymentIdsByInvoiceId = await paymentsOfInvoices(
+    input.allocationTargets.map((target) => target.invoiceId),
+    prisma,
+    { decisionInvoiceOnly: true },
   );
   const counting = isCorrection
     ? await paymentsCountingInvoiceCorrections([...paymentIdsByInvoiceId.values()])
