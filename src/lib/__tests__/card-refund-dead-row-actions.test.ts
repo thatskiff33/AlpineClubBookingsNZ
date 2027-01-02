@@ -90,6 +90,7 @@ import {
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
 import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { deadCardRefundStillOwed, deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, TOLD_TO_PAY_BY_BANK, toldToPayByBank, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
@@ -873,6 +874,14 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       // ALP-1347: however that one closed. While it is open it owes the money itself.
       expect(both([says], status, { ...f, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })).toEqual([null, null]);
       expect(both([says], status, { ...f, status: "FAILED" })).toEqual(refused);
+      // Or unless the failed refund is marked on that very debt of it, which the raised row then owes instead.
+      const marked = (over: object = {}) => ({ ...f, status: "FAILED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000, madeRefundId: "re_x", ...over }] });
+      const ofF = { ...says, carriedDebt: raisedDebtKey(f.idempotencyKey, { paymentTransactionId: "txn-1", amountCents: 7_000 }) };
+      expect(both([ofF], status, marked())).toEqual([null, null]);
+      expect(both([ofF], status, marked({ madeRefundId: "re_other" }))).toEqual(refused);
+      expect(both([says], status, marked())).toEqual(refused);
+      // Asked of that card refund itself, it may be.
+      expect(both([{ ...ofF, madeByOperationId: own.id }], status, { ...marked(), id: own.id })).toEqual(refused);
     }
   });
 

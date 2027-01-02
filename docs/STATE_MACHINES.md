@@ -7375,7 +7375,10 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        has over; any other, only what this failure took from
                        it. Of refunds that fail in one delivery each is asked
                        alone first, then what they took between them, and what
-                       an open row owes again comes off once.
+                       an open row owes again comes off once. A refund that
+                       stands still pays the row whose close counted it, though
+                       an officer says it paid none. Each slice names its debt,
+                       so other card refunds keep their buttons.
                        Audited as failed-later-owed; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the

@@ -1929,7 +1929,7 @@ const unanswered = async (debt: Debt) => {
       expect([await census(debt), await total(debt), await appOwes(debt)]).toEqual([[], { paid: 6_000, reserved: 0 }, 10_000]);
       const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${x.id}` } });
       expect(raised).toMatchObject({ status: "PENDING", attempts: 5, amountCents: 10_000 });
-      expect(raised.allocationPlan).toEqual(rows.map(({ operationId }, index) => ({ paymentTransactionId: debt.row.id, amountCents: index === 0 ? OWED : 2_000, madeByOperationId: operationId })));
+      expect(raised.allocationPlan).toEqual(rows.map(({ operationId }, index) => ({ paymentTransactionId: debt.row.id, amountCents: index === 0 ? OWED : 2_000, madeByOperationId: operationId, carriedDebt: expect.stringMatching(new RegExp(`_${debt.row.id}_${OWED}$`)) }))); // each names its whole debt (ALP-1347)
       expect(await family(debt)).toMatchObject({ paid: 0, reserved: 0 }); // the other debt keeps the app's $60.00
       const posted = await events(debt);
       await statusSync.recordRefusedCardRefund({ ...x } as never);

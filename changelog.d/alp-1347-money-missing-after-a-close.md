@@ -6,4 +6,6 @@
 
   The app also no longer matches a hand-made refund to a second card refund by itself once a closed one has used all of it. It asks an officer instead. This covers refunds that fail from now on. One case is not covered: a card refund closed before this release with **The club keeps the rest**, because a Stripe refund had paid that rest. If that refund fails, the officers' email still says to pay the member the rest.
 
-  When two Stripe refunds fail at the same time, what each leaves unpaid is listed. If you recorded a Stripe refund for the wrong card refund, you can still undo that after it was also counted on another one you have closed. And the app no longer lets a Stripe refund be recorded for a part-paid card refund when a closed one has already used it all.
+  When two Stripe refunds fail at the same time, what each leaves unpaid is listed. If you recorded a Stripe refund for the wrong card refund, you can still undo that after it was also counted on another one you have closed. The closed one stays closed. And the app no longer lets a Stripe refund be recorded for a part-paid card refund when a closed one has already used it all.
+
+  When the app lists such an amount again, the other card refunds on that booking keep **Try the card again** and **Paid another way**. A goodwill refund that fails lists nothing where the member has already been paid in full.

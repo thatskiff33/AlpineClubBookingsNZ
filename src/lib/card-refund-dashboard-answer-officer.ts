@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { heldOnNamedRefunds, type ListedRefund } from "@/lib/card-refund-answer-plan";
-import { keepsItsMark, ONLY_A_CLOSED_ONE_KEEPS_IT, restNotUndoable } from "@/lib/card-refund-answer-undo";
+import { CLOSED_ANOTHER_WAY, keepsItsMark, ONLY_A_CLOSED_ONE_KEEPS_IT, restNotUndoable } from "@/lib/card-refund-answer-undo";
 import { ANSWER_STRIPE_UNREADABLE, answerCannotStand, answerRefusedBecause, listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, sendAnsweredRows, settleAnsweredRows, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
@@ -319,8 +319,9 @@ export async function undoDashboardRefundAnswer(input: {
     const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: prior.paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: UNDONE_ROW_SELECT, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
     const madeByHand = await refundsMadeByHand(tx, [prior.paymentId]);
     const marked = rows.filter((row) => slicesPaidBy(row.allocationPlan, prior.stripeRefundId).length > 0);
-    // One an officer has closed since, counting this refund, keeps its mark. Asked about that one itself, the Undo is refused below.
-    const keeps = marked.filter((row) => row.id !== input.operationId && keepsItsMark(row, prior.stripeRefundId, { madeByHand, format }));
+    // One an officer has closed since, counting this refund, keeps its mark, so an Undo asked of that one itself is refused.
+    const keeps = marked.filter((row) => keepsItsMark(row, prior, { madeByHand, format }));
+    if (keeps.some((row) => row.id === input.operationId)) throw new DeadCardRefundActionError(CLOSED_ANOTHER_WAY, 409);
     const paid = marked.filter((row) => !keeps.includes(row));
     // The URL's debt is one the refund paid, one its answer put back in the
     // queue, or the one the answer names. An answer recorded on no slice paid

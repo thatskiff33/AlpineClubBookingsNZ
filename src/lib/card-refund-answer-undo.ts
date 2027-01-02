@@ -9,17 +9,17 @@ import type { PaymentRecoveryOperation } from "@prisma/client";
 import type { ListedRefund } from "@/lib/card-refund-answer-plan";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { closedMarkerOf } from "@/lib/card-refund-hold-refunds";
-import { otherPiecesOfCut, requestOfSlice, type CutRow } from "@/lib/card-refund-part-repaid";
+import { otherPiecesOfCut, requestOfSlice, slicesPaidBy, type CutRow } from "@/lib/card-refund-part-repaid";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { type ClubFormat } from "@/lib/club-format";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted, isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, parseRefundAllocationPlan, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { formatCents } from "@/lib/utils";
 
 const alreadyGone = (cents: number, format: ClubFormat) => `${formatCents(cents, format)} has already gone back to the card, so this answer cannot be undone.`;
-const CLOSED_ANOTHER_WAY = "An officer has closed the rest of this card refund, so this answer cannot be undone.";
+export const CLOSED_ANOTHER_WAY = "An officer has closed the rest of this card refund, so this answer cannot be undone. If it is wrong about another card refund, undo it from that one. If this Stripe refund did not pay this one, tell whoever looks after the site.";
 /** The answer paid nothing that can be given back: all it still stands for is on a card refund an officer has closed. */
 export const ONLY_A_CLOSED_ONE_KEEPS_IT = "An officer has closed another card refund on this booking, and this Stripe refund is recorded as paying part of that one. Nothing else is recorded as paid by it, so there is nothing to undo here. If that record is wrong, tell whoever looks after the site.";
 const RESULT_UNKNOWN = "The app has asked Stripe to send the rest of this card refund and does not yet know whether it did, so this answer cannot be undone now. Wait for the next try, then refresh the list.";
@@ -47,10 +47,19 @@ export function restByItsRow(row: AnsweredRow, stripeRefundId: string, { madeByH
 
 /**
  * ALP-1347: whether an officer has closed the rest of this row by bank since, counting the refund as paying its part (`leaveToWarnedRefunds`).
- * Its mark stays, or the member would be owed what that close says they have had; what the answer paid elsewhere can still be undone.
+ * Its mark stays, or the member would be owed what that close says they have had; what the answer paid elsewhere can still be undone. The
+ * part may be a piece of a slice, or a whole one beside another that neither was made nor is owed again, as the bank paid it. A match the app
+ * made by itself of this very row is a whole slice too, and can be undone after the row closed (#5535).
  */
-export const keepsItsMark = (row: AnsweredRow, stripeRefundId: string, options: { madeByHand: ReadonlySet<string>; format: ClubFormat }): boolean =>
-  restByItsRow(row, stripeRefundId, options).refusal === CLOSED_ANOTHER_WAY;
+export function keepsItsMark(
+  row: AnsweredRow,
+  { stripeRefundId, source, paymentRecoveryOperationId }: { stripeRefundId: string; source: string; paymentRecoveryOperationId: string | null },
+  options: { madeByHand: ReadonlySet<string>; format: ClubFormat },
+): boolean {
+  if (restByItsRow(row, stripeRefundId, options).refusal === CLOSED_ANOTHER_WAY) return true;
+  if (isOpenCardRefundOperationStatus(row.status) || !closedMarkerOf(row.lastError) || (source === "automatic" && paymentRecoveryOperationId === row.id)) return false;
+  return slicesPaidBy(row.allocationPlan, stripeRefundId).length > 0 && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some(isUnmadeSlice);
+}
 
 /** Why this row's part of the answer cannot be undone, or null. */
 export function restNotUndoable(

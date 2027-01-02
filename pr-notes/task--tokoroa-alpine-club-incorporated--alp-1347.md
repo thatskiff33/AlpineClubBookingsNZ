@@ -12,9 +12,9 @@ None
       cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: Four registered writers, no new advisory key, tier, order or lock site (`INV-LOCK-001` to `INV-LOCK-003`). The failed-later writer and the app's own match hold the Payment row alone. "Paid another way" and the Undo hold global `pg_advisory_xact_lock(1)`, then the Payment row.
 - Immutable pre-lock key source and mutable under-lock re-read: The Payment row is found by the `paymentId` of the charge whose refunds are recorded, or of the card refund being closed. Under it the failed-later writer reads the card refund rows, recorded refunds, live answers and bank closes before the delivery, before and after each hand-made refund's decision, and once all are decided. The close reads its row again after marking it (`leaveToWarnedRefunds`).
-- Status-guarded claim and proof that a lost claim runs no side effect: What closed rows are short of is written on the failed refund's own row by a compare-and-set on status, attempts and plan, or by the existing insert on `card_refund_failed_later_<refund>`, which skips a duplicate. A lost write rolls the whole delivery back. The close marks its row by the same compare-and-set, then claims it on the plan and words it read again; either one lost throws, and the marks and journal lines roll back with it. The Undo reads and writes as before, under `lock(1)` and the Payment row; where a closed card refund keeps its mark, the new answer row it writes names that one. Emails and the Xero outbox kick follow the commit, as before. The same delivery sent twice is a case in `card-refund-failed-after-bank-close.realdb.test.ts`.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merges per file, or all there are. `card-refund-failed-after-answer.ts`: #6248 #6152. `card-refund-failed-later.ts`: #6248 #6152 #6088 #6049 #6047 #6045 #5799 #5793 #5627 #5169. `card-refund-debt-still-paid.ts`: #6248 #6235 #6152 #6115 #6088. `card-refund-paid-another-way.ts`: #6209 #6152 #6115 #6088 #6049 #6045 #5793 #5627 #5538 #5175. `card-refund-dashboard-answer-store.ts`: #6235 #6209 #6152 #6049 #6045 #6027 #5793. `card-refund-dead-row.ts`: #6248 #6235 #6152 #6088 #6049 #6045 #5926 #5627 #4901 #5000. Listed from the merge history, not re-read one by one. #6152 added the officer's answer, the warning and `paidClosedDebts`; #6248 added the row raised for what a bank close counted. Both are extended here, on the same row, key and locks.
-  Compatibility: no schema change and no new stored field. An older server reads the raised row as any failed-later row whose tries are spent, and never claims it. It reads a close's marks as an officer's answer leaves them.
+- Status-guarded claim and proof that a lost claim runs no side effect: What closed rows are short of is written on the failed refund's own row by a compare-and-set on status, attempts and plan, or by the existing insert on `card_refund_failed_later_<refund>`, which skips a duplicate. A lost write rolls the whole delivery back. The close marks its row by the same compare-and-set, then claims it on the plan and words it read again; either one lost throws, and the marks and journal lines roll back with it. The Undo reads and writes as before, under `lock(1)` and the Payment row; where a closed card refund keeps its mark, the new answer row it writes names that one, and an Undo asked of that one is refused before anything is written. Emails and the Xero outbox kick follow the commit, as before. The same delivery sent twice is a case in `card-refund-failed-after-bank-close.realdb.test.ts`.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merges per file, or all there are. `card-refund-failed-after-answer.ts`: #6248 #6152. `card-refund-failed-later.ts`: #6248 #6152 #6088 #6049 #6047 #6045 #5799 #5793 #5627 #5169. `card-refund-debt-still-paid.ts`: #6248 #6235 #6152 #6115 #6088. `card-refund-paid-another-way.ts`: #6209 #6152 #6115 #6088 #6049 #6045 #5793 #5627 #5538 #5175. `card-refund-dashboard-answer-store.ts`: #6235 #6209 #6152 #6049 #6045 #6027 #5793. `card-refund-dead-row.ts`: #6248 #6235 #6152 #6088 #6049 #6045 #5926 #5627 #4901 #5000. `card-refund-dashboard-answer-officer.ts`: #6235 #6209 #6152 #6049 #6045 #6027 #5793. `card-refund-answer-plan.ts` and `card-refund-failed-spare.ts`: #6235 #6152. `card-refund-answer-undo.ts`, `card-refund-told-since-close.ts` and `card-refund-part-repaid.ts`: #6152. Listed from the merge history, not re-read one by one. #6152 added the officer's answer, the warning and `paidClosedDebts`; #6248 added the row raised for what a bank close counted. Both are extended here, on the same row, key and locks.
+  Compatibility: no schema change and no new stored field. A raised row now names the debt (`carriedDebt`, a field it already had) on the parts a mark says were paid too. An older server reads the raised row as any failed-later row whose tries are spent, and never claims it. It reads a close's marks as an officer's answer leaves them.
   Counterpart tests: `card-refund-part-repaid.realdb`, `card-refund-failed-later.realdb`, `card-refund-failed-later-after-paid-another-way.realdb`, `card-refund-dashboard-answer-journal.realdb`, `card-refund-paid-another-way.realdb`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
 
@@ -79,6 +79,18 @@ Each guard was removed once in a scratch copy, the test named was seen to fail, 
 - and those are (`card-refund-dead-row.ts`): "MUTATION: but not beside one whose every slice names a debt of another card refund, closed and short of it, before or after it is paid"
 - the dialog and message count what the payment no longer holds (`dead-card-refund-rest-words.ts`): "MUTATION (ALP-1347): counts what the payment no longer holds as paid by that refund too, and none of it as kept"
 
+The last review's four points. The cases named here run in both failure orders and in one delivery, on PostgreSQL (`card-refund-failed-after-bank-close.realdb.test.ts`):
+
+- one said to have paid none still pays where a close counted it (`card-refund-failed-after-answer.ts`): "MUTATION: one said to have paid none still pays the card refund whose close counted it, while it stands", and on PostgreSQL "an officer said X paid none of them, and a goodwill refund of … cents fails too" and "and N, closed with Nothing left owed on Y, is owed again when Y fails, never B in its place"
+- only where a close counted it, and only for that answer (same file, two guards): the same unit test
+- each part owed again names its debt (same file): "MUTATION: another card refund keeps both its buttons beside what is owed again from U, …, and V, before and after that is paid", with U closed and with U only stopped; and 18 unit tests, such as "keeps each debt's share where it paid two card refunds, even when the officer named the second"
+- a stopped card refund marked with the failed refund owes that debt no longer itself (`card-refund-dead-row.ts`, two guards): the same PostgreSQL cases with U stopped, and "MUTATION: but not beside one whose every slice names a debt of another card refund, closed and short of it, before or after it is paid"
+- but asked of that card refund itself, it may be the same money (`card-refund-dead-row.ts`): the same unit test
+- a named mark comes off the debt it names, and not off the rest (`card-refund-told-since-close.ts`, two guards): "MUTATION: what is owed again for a mark on one piece of a slice is not told as paying the other piece" and "MUTATION: nor does a mark whose debt is named take anything off what it owes of a debt it does not name"
+- a whole part keeps its mark too (`card-refund-answer-undo.ts`, four guards): "MUTATION: a card refund an officer closed since keeps the mark, on a piece or on a whole part, but not a match the app made of it by itself", and on PostgreSQL "what the club kept of V was a whole part, which the warned refund paid: an Undo on U owes U's $80.00 alone, and V's side is refused"
+- but the app's own match can still be undone (`card-refund-answer-undo.ts`): "MUTATION: but a match the app made by itself, of a whole part of V, is undone after the bank paid the other part, and that part is owed again"
+- V's side is refused (`card-refund-dashboard-answer-officer.ts`): "what the club kept of V was a whole part, …"
+
 ## Independent reviews
 
 - Two reviews of `aeb66dc8f0`; what they found is fixed in `d4ad5bd6f3`.
@@ -102,22 +114,34 @@ Each guard was removed once in a scratch copy, the test named was seen to fail, 
   - the dialog named one refund where the row warned of two;
   - a refund a close had counted could be recorded for another closed card refund whose rest was still owed, which left the first one short. On `main` too. Now refused; the officer records it for the first one, or for none.
 
+- A fixes-only money review of `1fdd1f3c50`: all seven points above are fixed. Four new ones, each run on PostgreSQL, and one repeated helper. All fixed:
+  - a goodwill refund's failure listed money nobody owed, where an officer had said that a refund a close counted paid none;
+  - the same answer lost $30.00 of $110.00 when another refund failed first;
+  - an Undo opened a closed card refund again where the warned refund had paid a whole part of it. Its rule as first written would also have refused an Undo `main` allows and the guide promises: of a match the app made by itself, where the bank later paid the other part. That one still works, with a test;
+  - another card refund lost both its buttons. Naming the debt fixed it where the answered card refund had closed. Where it had only stopped, the check also had to read that the failed refund is marked on it;
+  - `centsPaidBy` was written twice. It is in `card-refund-part-repaid.ts`, once.
+
 ## Random histories
 
-800 on throwaway PostgreSQL, the same seeds on this branch and on `main` at `72ce330ba8`. Each ends once every hand-made refund has failed, and each failure along the way is checked as well.
+1,000 on throwaway PostgreSQL, the same seeds on this branch and on `main` at `9f4e759086`. Each ends once every hand-made refund has failed. Each failure along the way is checked as well: that nothing is short, and, in the sets without "Nothing left owed" or an earlier release, that a goodwill refund's failure lists nothing when the member has had everything.
 
 | Seeds | What they allow | This branch short | This branch too much | `main` short | `main` too much |
 | --- | --- | --- | --- | --- | --- |
 | 61001 to 61100 | plain | 0 | 0 | 0 | 0 |
 | 62001 to 62100 | most of the payment refunded; the club keeps what was warned of | 0 | 0 | 34 | 0 |
 | 63001 to 63100 | many Undos; the club keeps what was warned of | 0 | 0 | 8 | 0 |
-| 64001 to 64400 | re-sent failed refunds, "Nothing left owed", two or three failing together | 0 | 0 | 52 | 0 |
-| 65001 to 65100 | rows closed by an earlier release, two or three failing together | 0 | 0 | 8 | 0 |
+| 64001 to 64400 | re-sent failed refunds, "Nothing left owed", two or three failing together | 0 | 0 | 39 | 0 |
+| 65001 to 65100 | rows closed by an earlier release, two or three failing together | 0 | 0 | 1 | 0 |
+| 66001 to 66200 | all of these mixed, but for an earlier release and a mostly refunded payment | 0 | 0 | 29 | 0 |
 
-On `main` 102 of 800 end short, by $4,620.00 in all. These histories found one more loss, in 3 of the first 150 of the fourth set: a card refund closed with "Nothing left owed" on a refund an officer then said was for something else. It is fixed, with a test.
+On `main` 111 of 1,000 end short, by $5,290.00 in all. These histories did not find the last review's four points, which rest on the written cases. That review's own 80 mixed histories left 2 short here ($60.00) against 52 on `main` ($2,520.00): that is ALP-1478, not fixed here.
 
 ## Stated limits
 
+- Two rarer forms of the goodwill point are not fixed here. Each lists $30.00 that nobody owes, where `main` lists nothing; both were run, and are filed as ALP-1479:
+  - the card refund was closed by an earlier release, so its close names no refund;
+  - the officer recorded the counted refund for another closed card refund, then undid that.
+- A refund that closed one card refund with "Nothing left owed" and was then recorded for another can leave $30.00 to $40.00 on no list when it fails: ALP-1478.
 - What a refund was recorded for cannot be changed from a card refund a bank payment has closed counting it, as on `main`. The list still warns of what that refund has over, and the officer can pay by bank.
 
 - The seeds the reviewer of #6248 named (2030, 2072, 2109, 2215 and 2279) were not replayed: that script was never attached.

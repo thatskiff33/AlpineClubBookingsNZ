@@ -855,7 +855,8 @@ $80.00 card refund, pay the member the other $20.00 and choose that the club kee
 rest. The app records the $60.00 as paid by that Stripe refund. If it says another Stripe
 refund may have paid part too, say what that one was for first, then close this again. You can still
 undo what that Stripe refund was recorded for on another card refund. That one is then owed again,
-and this one stays closed. If the refund later
+and this one stays closed. You can't undo it on this one: if the refund did not pay it, tell
+whoever looks after the site. If the refund later
 fails, the $60.00 is listed here again for you to pay. A card refund you closed this way
 before the app recorded that is not listed: if you are told its Stripe refund failed, pay
 the rest to the member yourself. If the refund paid all of it, don't pay the member

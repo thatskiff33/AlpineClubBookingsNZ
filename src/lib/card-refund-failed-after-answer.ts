@@ -28,7 +28,7 @@ import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 import { cardRefundFailureAlreadyOwed, dashboardAnswerDelegate, liveDashboardAnswersOf } from "@/lib/card-refund-dashboard-answer-release";
 import { centsClosedUnexplained } from "@/lib/card-refund-debt-still-paid";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
-import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { answeredPaidNone, debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { centsLeftFor, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { planPaidBy, raisedDebtKey, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -43,7 +43,7 @@ import { isRowOfFailedCardRefund } from "@/lib/payment-recovery-keys";
 import { isUnmadeSlice, parseRefundAllocationPlan, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 
-type AnsweredDebtRow = { id: string; status: string; attempts: number; lastError: string | null; allocationPlan: unknown };
+type AnsweredDebtRow = { id: string; idempotencyKey: string; status: string; attempts: number; lastError: string | null; allocationPlan: unknown };
 
 export type FailedAfterAnswer =
   /** Owed again on a row of its own: each debt's paid slices keep their charge, cents and originating row. `countedAtClose`: some of it is what a bank close counted the refund as paying. */
@@ -74,7 +74,8 @@ const debtNamedFor = (answersBefore: readonly CardRefundLiveAnswerRow[], stripeR
 /**
  * What the failure of a refund leaves owing, by the answer that was live before it and the bank closes that counted on it; null where no
  * officer named a debt for it and no close is short of it. Pure. `closedShort`: the row it was named for, once closed, and each row such a
- * close counted it on. What the officer's answer leaves owing is placed first, and all of it together is never more than the refund was.
+ * close counted it on. What the officer's answer leaves owing is placed first, and all of it together is never more than the refund was. Each
+ * part says whose debt it is, a marked one too, so it is not taken for another card refund's money (`mayBeSameMoney`).
  */
 export function failedAfterAnswer(
   rows: readonly AnsweredDebtRow[],
@@ -83,7 +84,7 @@ export function failedAfterAnswer(
   closedShort: readonly ClosedShort[] = [],
 ): FailedAfterAnswer | null {
   const debtId = debtNamedFor(answersBefore, stripeRefundId);
-  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
+  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice, debt: { carriedDebt: raisedDebtKey(row.idempotencyKey, slice) } })));
   /** Adds what this closed row is short of, and says how many cents that was. */
   const addShort = ({ rowId, cents: shortCents, debts }: ClosedShort): number => {
     const row = rows.find((each) => each.id === rowId);
@@ -314,6 +315,17 @@ function debtsLeftUnpaid(payment: PaymentAsItStands, row: PaymentRecoveryOperati
 }
 
 /**
+ * The payment without the answers that a refund paid none of the debts, for each that a closed row counted when it closed. An officer is told
+ * to answer so where that row used the refund up (`paidClosedDebts`), so while it stands it pays there as it did: that row is not short of it,
+ * and another refund's failure is not put down to it. One that has failed pays nowhere, whatever was said of it.
+ */
+function withPaidNoneWhereCounted(payment: PaymentAsItStands): PaymentAsItStands {
+  const closed = payment.recoveryOperations.filter((row) => !isOpenCardRefundOperationStatus(row.status));
+  const wasCounted = (id: string) => closed.some((row) => slicesCountedAtClose(row, id).length > 0);
+  return { ...payment, dashboardRefundAnswers: payment.dashboardRefundAnswers.filter((answer) => !(answeredPaidNone(answer) && wasCounted(answer.stripeRefundId))) };
+}
+
+/**
  * ALP-1347: THE ONE RULE FOR WHAT A HAND-MADE REFUND'S FAILURE LEAVES ON NO LIST. Asked once every refund the delivery reports failed has been
  * decided. `mostCents` (`centsOnNoOpenRow`) is owed for each closed card refund short of it now, oldest first. A row a bank payment closed
  * is asked what it is short of, less `spareFor`: what refunds an officer named for other card refunds have over, which pays there. One that
@@ -329,7 +341,7 @@ export async function shortOfClosedRows(
   },
 ): Promise<RefundAllocationSlice[]> {
   if (mostCents <= 0) return [];
-  const since = await paymentAsItStands(tx, paymentId, answers);
+  const since = withPaidNoneWhereCounted(await paymentAsItStands(tx, paymentId, answers));
   const closed = since.recoveryOperations.filter((row) => !isOpenCardRefundOperationStatus(row.status));
   if (closed.length === 0) return [];
   // Whatever an officer has said of it since, such a close can have counted the refund by its amount (`closedCountingOn`). So each is read both ways.

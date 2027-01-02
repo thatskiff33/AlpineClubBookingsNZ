@@ -25,7 +25,7 @@ import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold
 import { heldOnBy, repaidByAnswer, type HeldOn } from "@/lib/card-refund-held-on";
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { centsPaidBy, landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { undoneRefundOf } from "@/lib/card-refund-raised-debts";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
@@ -126,8 +126,6 @@ export const answersOnceGiven = <T extends { stripeRefundId: string }>(answers: 
   ...answers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId),
   { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
 ];
-
-const centsPaidBy = (allocationPlan: unknown, stripeRefundId: string) => refundSliceCents(slicesPaidBy(allocationPlan, stripeRefundId).map(({ slice }) => slice));
 
 /** What the answer does, over the payment's debts as they stand. `listed` is every refund Stripe lists on the payment's charges. */
 export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed: readonly ListedRefund[]): AnswerPlan | { refusal: AnswerRefusal } {
