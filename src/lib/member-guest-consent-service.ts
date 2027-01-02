@@ -10,7 +10,6 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import {
   repriceBookingAfterGuestAcceptance,
-  repriceSettledStay,
   settleGuestAcceptanceRepriceAfterCommit,
   type GuestAcceptanceReprice,
 } from "@/lib/booking-guest-acceptance-reprice";
@@ -146,6 +145,10 @@ export type MemberGuestConsentOutcome =
     }
   /** Somebody (or the sweep) got there first. No side effects, ever. */
   | { outcome: "ALREADY_RESOLVED" };
+
+/** Whether the re-price wrote a change, and so ran the settle step and owes its after-commit half (ALP-1442). */
+const repriceSettledStay = (reprice: GuestAcceptanceReprice): reprice is Extract<GuestAcceptanceReprice, { repriced: true }> =>
+  reprice.repriced && reprice.bookingModificationId !== null;
 
 /** ALP-1442 (`INV-MOD-065`): an agreement left the booking with nothing to pay and the lodge had no room, so it was cancelled. */
 export function consentCancelledBooking(outcome: MemberGuestConsentOutcome): boolean {

@@ -721,15 +721,15 @@ cancel commits (`settleableStatusesFor`). One an edit's new price superseded goe
 A booking that owes nothing is booked where it stops waiting, in that transaction:
 the $0 payment, PAID, its ledger lines. No pay door takes $0.
 
-- **An officer approves its review** (ALP-1324): parked in AWAITING_REVIEW, or left
-  PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`) because the
-  review opened without parking it (ALP-1407).
-- **An edit leaves it free**: a hold whose last non-member goes (ALP-1431), or one
-  PAYMENT_PENDING (ALP-1442), by any edit but a guest add (`settleFreeHoldAfterEdit`).
+- **An officer approves its review**: parked in AWAITING_REVIEW, or left
+  PAYMENT_PENDING or on a hold with no non-member (`isHoldPaidNow`, ALP-1407).
+- **An edit leaves it free**: a hold whose last non-member goes, or one
+  PAYMENT_PENDING, by any edit but a guest add, or an invited adult's yes.
   A child's night with no adult opens a review instead (`INV-HOST-058`).
 - **No room** refuses an owner's or officer's edit, never someone leaving or
-  accepting. Then a hold waits for the job, and a PAYMENT_PENDING booking is cancelled,
-  owner and officers told; one invoiced or paid (`isInvoicedOrPaid`) opens a review.
+  accepting. A hold waits for the job, and a PAYMENT_PENDING booking is cancelled,
+  owner and officers told ([#4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8300300264));
+  one invoiced or paid, or hosting a group with live joiners, opens a review.
 - **The hold job** takes free holds still waiting, oldest first, and cancels one
   without room, unless it has an open review or checks in by today.
 - **Owes nothing** is price and recorded change fee, less credit applied, read
@@ -737,11 +737,10 @@ the $0 payment, PAID, its ledger lines. No pay door takes $0.
 - **Beds.** The nights still to come must fit, the booking itself uncounted, or
   hold their beds or carry an overbooking stamp (`checkBedsForPayment`); otherwise an
   approval is refused. A finished stay needs none; only an edit or approval books one.
-- **Whole.** No night comes off and nothing is repriced, except that a stay held from
-  the waitlist is first cut to its nights left (`INV-CAP-044`).
+- **Whole.** Nothing is cut or repriced, except a stay held from the waitlist, first cut
+  to its nights left (`INV-CAP-044`).
 - **Left out** of approvals and holds: a booking request's own booking; one invoiced,
-  on internet banking or paid (an unfinished card payment is no bar, ALP-1406); a
-  DRAFT; and, unless parked, a place its group's organiser pays for.
+  on internet banking or paid (not an unfinished card payment); a DRAFT; and, unless parked, a place its group's organiser pays for.
 
 One settle step, `settleReleasedStay`. Pins: `free-hold-settle.realdb.test.ts`,
 `unpaid-free-stay.realdb.test.ts`, `waitlist-review-approval.test.ts`,

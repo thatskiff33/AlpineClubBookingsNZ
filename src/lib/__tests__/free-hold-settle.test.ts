@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   due: vi.fn(), beds: vi.fn(), gap: vi.fn(), openReview: vi.fn(), settle: vi.fn(), reconcile: vi.fn(), confirmation: vi.fn(),
   cancel: vi.fn(), cancelOwed: vi.fn(), deliverCancel: vi.fn(), cancelDependents: vi.fn(), reviewOwed: vi.fn(), logError: vi.fn(), bookingAfter: vi.fn(),
-  hostsGroup: vi.fn(), drain: vi.fn(),
+  hostsGroup: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: m.bookingAfter } } }));
 vi.mock("@/lib/logger", () => ({ default: { error: m.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -23,7 +23,6 @@ vi.mock("@/lib/paid-booking-confirmation-after-commit", () => ({ queueInvoiceAnd
 vi.mock("@/lib/hold-lodge-full-cancel", () => ({ cancelHoldForFullLodge: m.cancel }));
 vi.mock("@/lib/free-hold-full-notices", () => ({ recordFreeHoldFullNoticesOwed: m.cancelOwed, deliverFreeHoldFullNotices: m.deliverCancel }));
 vi.mock("@/lib/group-live-joiners", () => ({ hostsGroupWithLiveJoiner: m.hostsGroup }));
-vi.mock("@/lib/booking-modification-settlement", () => ({ drainSupersededPrimaryIntents: m.drain }));
 vi.mock("@/lib/booking-cancel", () => ({ cancelDependentBookings: m.cancelDependents }));
 vi.mock("@/lib/booking-review-waiting-notice", () => ({ recordReviewWaitingOwed: m.reviewOwed, deliverReviewWaitingNotice: vi.fn() }));
 
@@ -53,7 +52,6 @@ const edit = (over: Partial<typeof booking>, refuseWithoutBeds: boolean) => {
   const { row, tx } = txWith(over);
   return settleFreeHoldAfterEdit(tx, row, { ...context, leftFree: { bedsAsked: false }, refuseWithoutBeds });
 };
-const INTENTS = [{ paymentIntentId: "pi_1" }] as never[];
 const ON_BANK_TRANSFER = { payment: { source: "INTERNET_BANKING", xeroInvoiceId: null, status: "PENDING" } };
 
 beforeEach(() => {
@@ -64,7 +62,7 @@ beforeEach(() => {
   m.settle.mockResolvedValue({ zeroDollarAutoPaid: true, supersededPrimaryPaymentIntents: [] });
   m.confirmation.mockResolvedValue("owed");
   m.hostsGroup.mockResolvedValue(false);
-  m.cancel.mockResolvedValue({ cancelledAt: day("2026-07-01"), creditRestoredCents: 2_000, supersededPrimaryPaymentIntents: INTENTS });
+  m.cancel.mockResolvedValue({ cancelledAt: day("2026-07-01"), creditRestoredCents: 2_000 });
   m.cancelOwed.mockResolvedValue(["owed"]);
 });
 
@@ -133,7 +131,7 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
   });
 
   it("cancels it, guarded on its own status, when the edit may not be refused", async () => {
-    expect((await edit({}, false)).freeHold).toEqual({ outcome: "cancelled", owed: ["owed"], supersededPrimaryPaymentIntents: INTENTS });
+    expect((await edit({}, false)).freeHold).toEqual({ outcome: "cancelled", owed: ["owed"] });
     expect(m.cancel).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "b1" }), context.journal, expect.objectContaining({ snapshot: { flagged: false, freeHold: true } }), "PAYMENT_PENDING");
     expect(m.cancelOwed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bookingId: "b1", creditRestoredCents: 2_000 }));
   });
@@ -171,12 +169,11 @@ describe("settleFreeHoldAfterEdit, in a full lodge", () => {
 });
 
 describe("finishFreeHold, for a cancelled booking", () => {
-  const finish = () => finishFreeHold("b1", { outcome: "cancelled", owed: [], supersededPrimaryPaymentIntents: INTENTS }, { format: CLUB_FORMAT_TEST, job: "guestRemoval", actorMemberId: null });
+  const finish = () => finishFreeHold("b1", { outcome: "cancelled", owed: [] }, { format: CLUB_FORMAT_TEST, job: "guestRemoval", actorMemberId: null });
 
-  it("ends its card attempts, sends what it owes, and cancels what hangs off it, as its owner's act when nobody was signed in", async () => {
+  it("sends what it owes, and cancels what hangs off it, as its owner's act when nobody was signed in", async () => {
     m.bookingAfter.mockResolvedValue({ id: "b1", memberId: "pat" });
     await finish();
-    expect(m.drain).toHaveBeenCalledWith({ bookingId: "b1", supersededPrimaryPaymentIntents: INTENTS });
     expect(m.deliverCancel).toHaveBeenCalledWith({ id: "b1", memberId: "pat" }, []);
     expect(m.cancelDependents).toHaveBeenCalledWith("b1", "pat", { ipAddress: "", format: CLUB_FORMAT_TEST, notifyMember: true });
   });

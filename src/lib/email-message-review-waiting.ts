@@ -14,7 +14,8 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
  * What made the booking wait: the hold job when it fell due, a booking with nothing left
  * to pay that was due to be booked (`INV-MOD-065`), which its approval does or, where its
  * money is somebody else's to settle, the next edit, one like it in a full lodge that could
- * not be cancelled either because it had been invoiced or paid, its member sending it in,
+ * not be cancelled either because it had been invoiced or paid or hosts a group somebody
+ * has joined, its member sending it in,
  * someone joining a group, or a group joiner opening their payment link (`INV-HOST-060`).
  */
 const REVIEW_WAITING_CAUSES = ["hold-stopped", "free-hold", "free-then-edit", "free-no-room", "free-hosts-group", "member-sent", "group-join", "group-join-link"] as const;
@@ -43,7 +44,7 @@ function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
     return "It keeps no beds while it waits. Decline it to cancel it. To book it instead, free a bed and approve it, then open the booking and save a change to it.";
   }
   if (cause === "free-hosts-group") {
-    return "It keeps no beds while it waits. Declining it cancels it and closes its group, and where the organiser pays for the group, the joiners' bookings are cancelled too. To book it instead, free a bed and approve it.";
+    return "It keeps no beds while it waits. Declining it cancels it, closes its group, and cancels any joiner's booking that the organiser pays for or that is still on hold. To book it instead, free a bed and approve it, which confirms it.";
   }
   if (cause === "group-join-link") {
     return "A place in a group usually keeps no beds until it is paid for, so please decide soon. Once you approve it, a new payment link is emailed to them.";
@@ -95,7 +96,7 @@ export const REVIEW_WAITING_REQUIRED_TOKENS: Partial<Record<EmailAuditTemplateNa
 export const REVIEW_WAITING_TRIGGERS: Partial<Record<EmailAuditTemplateName, { triggerSummary: string; frequency: string }>> = {
   "admin-booking-review-waiting": {
     triggerSummary:
-      "A booking on hold, or one with nothing left to pay, was due to be confirmed, a member sent an unpaid booking in, or someone joined a group or went to pay for their place in one, and a child on it has a night with no adult who has agreed to come. Also a booking with nothing left to pay that the lodge has no room for, when it was already invoiced or paid",
+      "A booking on hold, or one with nothing left to pay, was due to be confirmed, a member sent an unpaid booking in, or someone joined a group or went to pay for their place in one, and a child on it has a night with no adult who has agreed to come. Also a booking with nothing left to pay that the lodge has no room for, when it was already invoiced or paid, or hosts a group that others have joined",
     frequency:
       "Once each time a booking starts to wait. If it could not be sent, it is tried again for up to seven days while the booking still waits",
   },

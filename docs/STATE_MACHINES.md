@@ -315,9 +315,13 @@ One waiting for its payment that an edit leaves with nothing to pay goes
 a guest removal, a declined or lapsed invitation, an acceptance that a code makes free, Edit
 Booking and the date change. With no room, an owner's or officer's edit is refused. Someone
 leaving or accepting is not, and the hold job never reads that status, so it goes
-`PAYMENT_PENDING -> CANCELLED` there and then, its owner and the officers told. One already
+`PAYMENT_PENDING -> CANCELLED` there and then, its owner and the officers told, and a card
+payment started and never captured goes to `FAILED`, as in any cancel. One already
 invoiced, on a bank transfer or paid before stays `PAYMENT_PENDING` with a review open for an
-officer, who declines it, or frees a bed, approves it and saves a change to it.
+officer, who declines it, or frees a bed, approves it and saves a change to it. So does one
+hosting a group with a joiner still booked, paid or not, because a cancel would take
+joiners' bookings with it; approving that one books it. An invited adult's yes that ends a
+child's review on a booking owing nothing settles it the same way, with a code or not.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
@@ -5987,7 +5991,7 @@ hold job's resolver, or the confirm-draft route when a member sends the booking 
 records it as its last write; since ALP-1405 so do a group join that waits and a joiner's
 payment link that opened a review (`INV-HOST-060`), and since ALP-1431 a hold with
 nothing to pay that an edit or the job stopped (`free-hold`), and since ALP-1442 one with
-nothing to pay, no room and an invoice or payment already (`free-no-room`). One whose
+nothing to pay, no room and an invoice or payment already (`free-no-room`) or a group others have joined (`free-hosts-group`). One whose
 approval cannot book it, because its money is not the member's own to settle, says so (`free-then-edit`). The payload says which, for the wording. Cleared when the
 booking is gone or deleted, is no longer `DRAFT`, `PENDING`, `PAYMENT_PENDING` or `AWAITING_REVIEW` (the
 email says nothing was charged; a paid one still waits in Approvals), or its review is no

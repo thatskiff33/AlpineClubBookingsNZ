@@ -16,7 +16,6 @@ import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
-import { queueSupersededPrimaryIntentCancellations, type SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
 import { failNeverCapturedPayment } from "@/lib/paid-cancel-capture-evidence";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -43,25 +42,23 @@ async function writeBumpedEvent(
 }
 
 /**
- * A card payment started and never finished, as any cancel leaves one (ALP-1442): each open
- * attempt's cancel at Stripe is queued with this commit, and the payment reads FAILED unless
- * money was captured on it. The Payment row is taken after the member's credit key, as the
- * cancel door takes it (`INV-LOCK-002`).
+ * A card payment started and never finished, as any cancel leaves one (ALP-1442): it reads
+ * FAILED unless money was captured on it. The edit that left nothing to pay has already
+ * queued the cancel of its open attempts (`applyLifecycleTransitions`). The Payment row is
+ * taken after the member's credit key, as the cancel door takes it (`INV-LOCK-002`).
  */
 async function endStartedCardPayment(
   tx: Prisma.TransactionClient,
   booking: Pick<Booking, "id" | "organiserSettled" | "parentBookingId">,
-): Promise<SupersededPrimaryPaymentIntent[]> {
+): Promise<void> {
   const started = await tx.payment.findUnique({ where: { bookingId: booking.id }, select: { id: true } });
-  if (!started) return [];
+  if (!started) return;
   await lockPaymentForRefundedTotal(tx, started.id);
   const payment = await tx.payment.findUniqueOrThrow({
     where: { id: started.id },
     select: { id: true, source: true, status: true, refundedAmountCents: true },
   });
-  const superseded = await queueSupersededPrimaryIntentCancellations(tx, { bookingId: booking.id, paymentId: payment.id, newFinalPriceCents: 0 });
   await failNeverCapturedPayment(tx, { ...booking, payment });
-  return superseded;
 }
 
 /**
@@ -76,7 +73,7 @@ export async function cancelHoldForFullLodge(
   event: Parameters<typeof writeBumpedEvent>[2],
   /** The status the booking has under those locks: the claim is guarded on it. */
   from: BookingStatus = BookingStatus.PENDING,
-): Promise<{ cancelledAt: Date; creditRestoredCents: number; supersededPrimaryPaymentIntents: SupersededPrimaryPaymentIntent[] } | null> {
+): Promise<{ cancelledAt: Date; creditRestoredCents: number } | null> {
   // The member's credit key comes before the promo rows released below (`INV-LOCK-002`).
   // An organisation has no credit ledger, so no key.
   const creditOwnerId = bookingOwner(booking).memberId;
@@ -97,7 +94,7 @@ export async function cancelHoldForFullLodge(
     return null;
   }
   // A hold saves a card and starts no payment; any other unpaid booking may have started one.
-  const supersededPrimaryPaymentIntents = from === BookingStatus.PENDING ? [] : await endStartedCardPayment(tx, booking);
+  if (from !== BookingStatus.PENDING) await endStartedCardPayment(tx, booking);
 
   await reconcileBedAllocationsForBookingWithGlobalLockHeld({
     bookingId: booking.id,
@@ -116,5 +113,5 @@ export async function cancelHoldForFullLodge(
   // #3611: nothing was paid, so nothing is kept; the stay's ledger lines are
   // reversed if a reversed mark-paid left it confirmed there (lock(1) above).
   await postCancellationLedgerLines({ store: tx, journal, bookingId: booking.id, lodgeId: booking.lodgeId, keptCents: 0, site: "confirm-pending:capacity-bump" });
-  return { cancelledAt: await writeBumpedEvent(tx, booking.id, event), creditRestoredCents, supersededPrimaryPaymentIntents };
+  return { cancelledAt: await writeBumpedEvent(tx, booking.id, event), creditRestoredCents };
 }

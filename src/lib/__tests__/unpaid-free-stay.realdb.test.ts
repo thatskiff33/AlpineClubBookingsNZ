@@ -506,7 +506,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     const expectGroupReview = async (row: Row) => {
       expect(await read(row)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: true, adminReviewStatus: "PENDING", memberReviewJustification: expect.stringContaining("hosts a group") });
       expect([await prisma.bookingEvent.count({ where: { bookingId: row.id, type: "BUMPED" } }), await emails(row, LODGE_FULL), await officerAlerts("admin-booking-review-waiting")]).toEqual([0, 0, 1]);
-      expect(mail.sent.find(({ subject }) => subject.startsWith("Booking review required"))!.html).toContain("closes its group");
+      expect(mail.sent.find(({ subject }) => subject.startsWith("Booking review required"))!.html).toContain("closes its group, and cancels");
     };
     it.each([["ORGANISER_PAYS", "PAID"], ["EACH_PAYS_OWN", "PENDING"]] as const)(
       "leaves the booking of a group's organiser (%s), which a %s booking has joined: an officer decides, and nobody is cancelled",
@@ -521,9 +521,20 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         const { listed, decided } = await decide(row, { status: "REJECTED", adminNotes: "The lodge is full." });
         expect(listed).toMatchObject({ reviewReasonCodes: ["FREE_STAY_NO_ROOM"] });
         expect(decided).toMatchObject({ http: 200 });
-        expect([(await read(row)).status, (await group()).status]).toEqual(["CANCELLED", "CANCELLED"]);
+        expect([(await read(row)).status, (await group()).status, (await read(joiner)).status]).toEqual(["CANCELLED", "CANCELLED", "CANCELLED"]);
       },
     );
+    it("the same, once a bed is free: approving it books it, and the group stands", async () => {
+      const others = await fill(BEDS);
+      const { row, joiner, group } = await hosting("EACH_PAYS_OWN", "PAYMENT_PENDING");
+      await removal(row, 1, row.gus);
+      await expectGroupReview(row);
+      await prisma.booking.update({ where: { id: others.id }, data: { status: "CANCELLED" } });
+      expect((await decide(row, { status: "APPROVED" })).decided).toMatchObject({ http: 200, body: { booked: true } });
+      // The officer chose not to email the member.
+      await expectBookedOnce(row, [0, 0], { told: 0 });
+      expect([(await read(joiner)).status, (await group()).status]).toEqual(["PAYMENT_PENDING", "OPEN"]);
+    });
 
     it("leaves a group organiser's own booking that nobody is still in: the group is closed with it", async () => {
       await fill(BEDS);

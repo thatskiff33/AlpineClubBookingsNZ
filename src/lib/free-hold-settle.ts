@@ -56,7 +56,7 @@ export type FreeHoldOutcome =
   /** A child has a night with no adult, or there is no room and it cannot just be cancelled: its review is open and an officer decides. */
   | { outcome: "waits"; owed: OwedNoticeMarker | null }
   /** The lodge is full and the edit could not be refused, so the booking is cancelled (ALP-1442). */
-  | { outcome: "cancelled"; owed: OwedNoticeMarker[]; supersededPrimaryPaymentIntents: SupersededPrimaryPaymentIntent[] }
+  | { outcome: "cancelled"; owed: OwedNoticeMarker[] }
   | {
       outcome: "booked";
       paidConfirmation: PaidConfirmationOwed;
@@ -176,11 +176,7 @@ async function endUnpaidStayWithoutRoom(
   const event = { reason: FREE_HOLD_LODGE_FULL_REASON, snapshot: { flagged: false, freeHold: true } };
   const cancelled = await cancelHoldForFullLodge(tx, current, journal, event, current.status);
   if (!cancelled) throw new Error(`INV-MOD-065: a booking left with nothing to pay changed before its cancel (booking ${bookingId}).`);
-  return {
-    outcome: "cancelled",
-    owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId, ...cancelled }),
-    supersededPrimaryPaymentIntents: cancelled.supersededPrimaryPaymentIntents,
-  };
+  return { outcome: "cancelled", owed: await recordFreeHoldFullNoticesOwed(tx, { bookingId, ...cancelled }) };
 }
 
 /**
@@ -231,14 +227,8 @@ export async function settleFreeHoldAfterEdit(
   return { booking: await tx.booking.findUniqueOrThrow({ where: { id: edited.id }, include: EDITED_INCLUDE }), freeHold };
 }
 
-/** After the commit: the emails a cancelled one owes, always sent, its card attempts ended at Stripe, and what any cancel takes with it. Nobody's act, such as a lapse, is put down to its owner. */
-async function finishCancelled(
-  bookingId: string,
-  { owed, supersededPrimaryPaymentIntents }: Extract<FreeHoldOutcome, { outcome: "cancelled" }>,
-  actorMemberId: string | null,
-  format: ClubFormat,
-): Promise<void> {
-  await drainSupersededPrimaryIntents({ bookingId, supersededPrimaryPaymentIntents });
+/** After the commit: the emails a cancelled one owes, always sent, and what any cancel takes with it. Nobody's act, such as a lapse, is put down to its owner. */
+async function finishCancelled(bookingId: string, owed: OwedNoticeMarker[], actorMemberId: string | null, format: ClubFormat): Promise<void> {
   try {
     const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: BUMP_NOTICE_BOOKING_SELECT });
     if (!booking) return;
@@ -261,7 +251,7 @@ export async function finishFreeHold(
   { format, job, actorMemberId }: { format: ClubFormat; job: string; actorMemberId: string | null },
 ): Promise<void> {
   if (settled.outcome === "waits") await deliverReviewWaitingNotice(settled.owed);
-  if (settled.outcome === "cancelled") await finishCancelled(bookingId, settled, actorMemberId, format);
+  if (settled.outcome === "cancelled") await finishCancelled(bookingId, settled.owed, actorMemberId, format);
   if (settled.outcome !== "booked") return;
   await drainSupersededPrimaryIntents({ bookingId, supersededPrimaryPaymentIntents: settled.supersededPrimaryPaymentIntents });
   await recordBookingEvent({ bookingId, type: BookingEventType.MEMBER_PAID, actorMemberId, amountCents: 0 });

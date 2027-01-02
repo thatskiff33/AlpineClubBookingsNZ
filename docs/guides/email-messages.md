@@ -886,7 +886,8 @@ ask for a payment that would be refused.
 > **Booking Free Hold Lodge Full**, and the officers' **Admin Booking Bumped**, are also
 > sent when someone leaves an unpaid booking, or agrees to come on it, that leaves it with
 > nothing to pay, and the lodge is full, so it is cancelled at once. Its built-in text is the same. If that
-> booking already had an invoice, a bank transfer or an earlier payment, officers get
+> booking already had an invoice, a bank transfer or an earlier payment, or hosts a group
+> that others have joined, officers get
 > **Admin Booking Review Waiting** instead, and `{{waitingBedsNote}}` says what each
 > choice does. If a family adult's yes for somebody led to that cancellation, **Member
 > Guest Consent Answered** says so. **Booking Confirmed** now also goes out for an unpaid booking that a

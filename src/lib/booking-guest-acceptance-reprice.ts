@@ -187,10 +187,6 @@ export type GuestAcceptanceReprice =
       owner: { memberId: string | null; email: string; firstName: string };
     };
 
-/** Whether the re-price wrote a change, and so ran the settle step and owes its after-commit half (ALP-1442). */
-export const repriceSettledStay = (reprice: GuestAcceptanceReprice): reprice is Extract<GuestAcceptanceReprice, { repriced: true }> =>
-  reprice.repriced && reprice.bookingModificationId !== null;
-
 export async function repriceBookingAfterGuestAcceptance(
   tx: Prisma.TransactionClient,
   params: {

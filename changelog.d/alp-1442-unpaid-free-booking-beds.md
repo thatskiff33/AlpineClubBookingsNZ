@@ -8,7 +8,11 @@
 
   Someone leaving a booking, or answering an invitation, is never refused. If their going, or their yes, leaves the booking
   free in a full lodge, it is cancelled, any account credit goes back, and the owner and the officers are emailed. One
-  that already has an invoice, a bank transfer or an earlier payment goes to **Approvals** for an officer to decide.
+  that already has an invoice, a bank transfer or an earlier payment, or that hosts a group other people have joined,
+  goes to **Approvals** for an officer to decide, and nobody else's booking is touched until they do.
+
+  An invited adult's yes now also confirms a free booking that was only waiting because a child on it had a night
+  with no adult.
 
   The same now holds for changes made in **Edit Booking**, for date changes, and for account credit that covers the
   whole price.

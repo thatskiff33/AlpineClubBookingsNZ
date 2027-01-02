@@ -35,9 +35,10 @@ lines: 364
 reason: the owner's credit key has to be taken here, before the promo rows are locked.
 
 file: src/lib/member-guest-consent-service.ts
-lines: 1479
+lines: 1493
 reason: one predicate for an acceptance that cancelled the booking, read by the route and by
-  the step that would otherwise email that the guest is confirmed or on the booking.
+  the step that would otherwise email that the guest is confirmed or on the booking, and the
+  call that settles a free booking once a yes has ended its child's review.
 
 file: src/lib/member-guest-email-notes.ts
 lines: 842
