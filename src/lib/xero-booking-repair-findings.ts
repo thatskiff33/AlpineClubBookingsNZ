@@ -194,7 +194,7 @@ export function addUnsettledRefundCreditNoteFindings(
         : madeSince
         ? "Xero would not take this send of a refund request's fresh credit note because its date was in a locked period, and the note has been made since. Mark this job resolved; do not raise another."
         : match && dateLocked
-        ? "Xero would not take a refund request's fresh credit note because its date is in a locked period. Raise it by hand in Xero, then mark the job resolved. Retry it only if that period is open again and nobody has raised one by hand."
+        ? "Xero would not take a refund request's fresh credit note because its date is in a locked period. Look in Xero first: if the note is not there, raise it by hand, then mark the job resolved. Retry it only if that period is open again and nobody has raised one by hand."
         : match
         ? "A refund request's Xero refund credit note failed or did not finish. Retry it to raise the note for the amount paid back."
         : "A refund request's Xero refund credit note failed or did not finish, and cannot be retried here. Raise it by hand in Xero.",

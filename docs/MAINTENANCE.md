@@ -2745,9 +2745,9 @@ went back. `UNDONE_HAND_BACK_STILL_POSTED` (#4391) names a refund request's hand
 whose Xero note was voided and whose question the treasurer then answered "the club
 keeps it": the payment says the money stayed, and the journal still says it left the
 bank. Nothing posts that reversal yet (ledger M10), and it cannot be acknowledged: it
-stays listed, holds the gate, and keeps a booking not yet back-posted on that command's
-list. Check the answer was right. If it was not, put the item back on the queue and
-answer it again; if it was, there is nothing to report. Dismissed cash that raced a later invoice's cancellation stays listed as
+stays listed and holds the gate, and `member-money:back-post` leaves out such a booking
+it has not yet posted. Check the answer was right. If it was not, put the item back on the
+queue (the screen offers this for 30 days after it was closed) and answer it again; if it was, there is nothing to report. Dismissed cash that raced a later invoice's cancellation stays listed as
 `HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;

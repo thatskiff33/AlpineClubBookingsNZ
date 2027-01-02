@@ -11536,7 +11536,7 @@ describe("a refund request's own note never answers for the payment's refund not
       const locked = freshNote({ lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
       const booking = await run({ operations: [raisedRow, locked], links: [], payment: { refundedAmountCents: 3000 } });
       expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
-      expect(booking.findings).toContainEqual(expect.objectContaining({ code: "BLOCKED_BY_XERO_OPERATION", safeToAutoApply: false, summary: expect.stringContaining("Raise it by hand in Xero, then mark the job resolved") }));
+      expect(booking.findings).toContainEqual(expect.objectContaining({ code: "BLOCKED_BY_XERO_OPERATION", safeToAutoApply: false, summary: expect.stringContaining("Look in Xero first: if the note is not there, raise it by hand, then mark the job resolved") }));
       // Nor the earlier send its Retry left failed, which is the same document.
       const beside = await run({ operations: [raisedRow, freshNote({}), freshNote({ id: "operation_locked", lastErrorCode: "REFUND_NOTE_DATE_LOCKED" })], links: [], payment: { refundedAmountCents: 3000 } });
       expect(beside.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
