@@ -20,6 +20,9 @@ export function adminCreditDeductionOperationWhere(correctionId: string) {
 }
 /** What the row that gives a cancelled deduction's credit back says. M9's history finds the deduction by it (#4521). */
 export const creditDeductionCancelledDescription = (requestDescription: string): string => `Credit deduction cancelled: ${requestDescription}`;
+/** What a cancelled deduction gives back as credit with no Xero note: all the request took, less each noted line. One rule for the cancel and M9's history (`INV-SSOT`). */
+export const cancelledDeductionNotelessCents = (request: { amountCents: number }, lines: ReadonlyArray<{ amountCents: number }>): number =>
+  -request.amountCents - lines.reduce((sum, line) => sum + line.amountCents, 0);
 /** Immutable identifiers keep a lost reply discoverable even if an officer renumbers the note. */
 export function adminCreditDeductionReference(requestId: string, noteId: string): string {
   return `Credit deduction ${requestId} / ${noteId}`;

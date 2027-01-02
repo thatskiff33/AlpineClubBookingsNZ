@@ -1214,12 +1214,19 @@ credit never waits for this.
   (`CREDIT_SKIP_REASONS`). Its booking is left out with every credit row on it, and
   each later row that needs one of those. The booking is in the trial's journal by
   then, so the transaction is rolled back and run again without it until nothing
-  more fails. A left-out spend holds what it took, so no later one is shown that
-  credit. Where which credit it took is not known, every credit it may have taken
-  is closed to later rows.
-- **Nothing to post.** Credit spent on a booking never sold, and all of it back,
-  never left the credit it came from, and is a note. So is credit on a booking not
-  paid yet.
+  more fails. Two faults are not narrowed to one booking: a refusal at the final
+  save, and an error no rule names on a credit row or a group's payment, list
+  every booking of the subject with that reason. A give-back that fails after a
+  spend on its booking posted leaves out that booking alone; rows that failed
+  after it are judged by the next try, with all of that booking's credit held.
+  A left-out spend holds what it took, so no later one is shown that credit.
+  Where which credit it took is not known, every credit it may have taken is
+  closed to later rows. A write-down left out and then undone on the same Xero
+  note holds nothing. A whole grant is not taken back while a left-out row holds
+  part of it.
+- **Nothing to post.** Credit spent on a booking with no sale in the journal, and
+  all of it back, never left the credit it came from, and is a note. So is credit
+  on a booking not paid yet.
 - **Judged by** the credit census's comparison and the app's own balance
   (`getMemberCreditBalance`), to the cent. Any gap lists the member, and leaves out
   every booking their credit touched where no row explains it.

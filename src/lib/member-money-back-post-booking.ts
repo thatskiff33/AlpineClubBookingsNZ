@@ -311,6 +311,9 @@ export async function postHeldMoney(tx: Tx, context: TrialContext, start: Bookin
   }
 }
 
+/** A failure of the transaction itself, never of what was posted in it: out of time (`isTransactionContention` covers P2028), a write conflict, or a lock not given. */
+export const isTransactionFailure = (error: unknown): boolean => isTransactionContention(error) || isLockTimeout(error);
+
 /** Step 5, after the last posting and before the judging: why the database would refuse the save, or null. */
 export async function readFinalSaveRefusal(tx: Tx, ...ids: string[]): Promise<string | null> {
   try {
@@ -318,7 +321,7 @@ export async function readFinalSaveRefusal(tx: Tx, ...ids: string[]): Promise<st
     return null;
   } catch (error) {
     // Only a refusal is the journal's; running out of time, or losing a lock, is the transaction's.
-    if (isTransactionContention(error) || isLockTimeout(error)) throw error;
+    if (isTransactionFailure(error)) throw error;
     return `the database's own money checks refuse it at the final save: ${plainMessage(error, ...ids)}`;
   }
 }

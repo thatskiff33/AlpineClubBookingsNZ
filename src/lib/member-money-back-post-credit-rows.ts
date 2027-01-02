@@ -20,7 +20,7 @@ import "server-only";
  */
 import type { Prisma } from "@prisma/client";
 
-import { creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
+import { cancelledDeductionNotelessCents, creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
 import { approvedGrantFunding } from "@/lib/admin-credit-grant-account";
 import { bookingIdOfCreditRow, isCancellationCreditRestoreRow, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
 import { memberMoneyEventKeys } from "@/lib/member-money";
@@ -390,8 +390,7 @@ async function postDeductionCancelled({ tx, context }: CreditReplay, row: Histor
     if (row.xeroCreditNoteId !== null) {
       return lines.filter((line) => line.xeroCreditNoteId === row.xeroCreditNoteId && line.amountCents === row.amountCents).map((line) => ({ rowIds: [line.memberCreditId] }));
     }
-    const notelessCents = -request.amountCents - lines.reduce((sum, line) => sum + line.amountCents, 0);
-    return notelessCents === row.amountCents ? [{ approvalRequestId: requestId, exceptRowIds: lines.map((line) => line.memberCreditId), cents: row.amountCents }] : [];
+    return cancelledDeductionNotelessCents(request, lines) === row.amountCents ? [{ approvalRequestId: requestId, exceptRowIds: lines.map((line) => line.memberCreditId), cents: row.amountCents }] : [];
   });
   if (matches.length !== 1) return said("unposted write-down", matches.length === 0 ? "no cancelled deduction on record matches it" : "more than one cancelled deduction matches it, and the app did not keep which");
   return said(await postMemberCreditWriteDownReversal(tx, journalOnDay(context.journal, row.createdAt), { restoreRowId: row.id, writeDowns: { memberId: row.memberId, ...matches[0]! },

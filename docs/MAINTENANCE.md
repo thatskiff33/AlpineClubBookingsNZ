@@ -3560,8 +3560,8 @@ Xero or anyone's email. Bookings and members are named by id, never by a person'
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
 | `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
-| `CREDIT READY` | Every credit row of this member can be posted, and the credit left is the app's own balance to the cent |
-| `CREDIT ALREADY POSTED` | The journal already holds all of this member's credit |
+| `CREDIT READY` | Every credit row of this member can be posted, and the credit left is the app's own balance to the cent. The one exception is credit on a booking not paid yet: a note under the line gives its dollars, and the credit left is higher than the app's balance by that much until the booking is paid |
+| `CREDIT ALREADY POSTED` | The journal already holds all of this member's credit, apart from any on a booking not paid yet, which a note gives |
 | `CREDIT LEFT OUT` | Something in this member's credit cannot be proved. The line gives what the trial holds, what the app says and the gap. Under it is each row left out, its reason, and what to put right first |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
@@ -3591,8 +3591,14 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 **What a credit row's reason asks of you.** A credit row that cannot be proved is
 left out with its booking and with every later row that needs it. An old spend is
 taken only from credit the member had on that day. Two notes under a member are
-not faults: credit spent on a booking that was cancelled unpaid and all came back
-posts nothing, and credit on a booking not paid yet joins the journal with it.
+not faults: credit spent on a booking with no sale in the journal, all of which
+came back, posts nothing, and credit on a booking not paid yet joins the journal
+with it.
+
+One fault is not narrowed to its booking. Where the database's own money checks
+refuse the final save (`JOURNAL_REFUSED`), or a credit row or a group's payment
+fails in a way no rule names (`UNEXPECTED_ERROR`), every booking the member's
+credit touched is listed with that reason, and the member's credit is not tried.
 
 | Reason | Example | What to do |
 | --- | --- | --- |

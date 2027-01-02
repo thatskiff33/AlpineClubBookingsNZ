@@ -19,9 +19,11 @@ import "server-only";
  * LEFT OUT. A booking that cannot be proved, or any credit on it, is left out with every credit row on it, and so is
  * each later row that needs one of those. Where a credit row or a judgement finds the fault, the booking is in the
  * journal already, so the subject is rolled back and run again without it (`CreditFindings` is what the next try
- * knows), until nothing more fails. No booking is ever shown without its credit.
+ * knows), until nothing more fails. No booking is ever shown without its credit. Two faults are not narrowed to one
+ * booking, and list the whole subject: a refusal at the final save (`JOURNAL_REFUSED`), and an error no rule names on a
+ * credit row or a group's payment (`UNEXPECTED_ERROR`).
  *
- * NOTHING TO POST. Credit spent on a booking that was never sold and all given back never left the credit it came from.
+ * NOTHING TO POST. Credit spent on a booking with no sale in the journal and all given back never left the credit it came from.
  * Credit on a booking not paid yet joins the journal when that booking does. Both are said, and neither is a fault.
  *
  * MEMBER MERGE (D4). A merge moved the rows to the member who was kept, and moved each lot the journal held, so history
@@ -34,7 +36,6 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { lockBookingsForBackPost } from "@/lib/booking-ledger-back-post";
-import { isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { groupSettlementPopulationIds, listUnjournaledCreditRows, memberMoneyEventKeys, readCreditBalanceCensus, type CreditBalanceDifference } from "@/lib/member-money";
@@ -43,6 +44,7 @@ import {
   collectBookingHistory,
   holdBookingHistory,
   isJournalRefusal,
+  isTransactionFailure,
   judgeBookingHistory,
   leftOut,
   plainMessage,
@@ -58,7 +60,6 @@ import { collectGroupHistory, holdGroupHistory, judgeGroupHistory, leaveGroupOut
 import type { TrialGroupLeftOut, TrialGroupOutcome } from "@/lib/member-money-back-post-group-report";
 import type { TrialBookingOutcome, TrialLeftOut, TrialOutcome } from "@/lib/member-money-back-post-report";
 import { isBookingOver, readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
-import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 
 type Tx = Prisma.TransactionClient;
 
@@ -134,8 +135,6 @@ export const noFindings = (): CreditFindings => ({ subject: null, bookings: new 
 
 /** `AGAIN`: more was found that cannot be proved, so run it once more without that. `MOVED`: the credit changed before the locks were held. */
 export type CreditTry = { kind: "JUDGED"; outcomes: TrialOutcome[] } | { kind: "AGAIN" } | { kind: "MOVED" };
-
-const isTransactionFailure = (error: unknown) => isLockTimeout(error) || isTransactionContention(error) || isTransactionTimeLimit(error);
 
 /** Run one booking's or row's step so that a refusal, whoever made it, undoes that step alone. */
 async function inStep<Result>(tx: Tx, step: () => Promise<Result>, refused: (result: Result) => boolean): Promise<Result | { error: unknown }> {

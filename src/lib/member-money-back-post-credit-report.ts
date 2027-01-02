@@ -34,7 +34,7 @@ export const TRIAL_CREDIT_NOTES = [
   "GOODWILL_ASSUMED",
   /** Spent on a booking that is not paid yet, so it joins the journal when that booking does. */
   "ON_A_BOOKING_NOT_PAID",
-  /** Spent on a booking that was never sold, and all of it came back. */
+  /** Spent on a booking with no sale in the journal (cancelled unpaid, or still to be paid for), and all of it came back. */
   "NEVER_SOLD",
 ] as const;
 export type TrialCreditNote = { kind: (typeof TRIAL_CREDIT_NOTES)[number]; cents: number };
@@ -50,9 +50,9 @@ type Member = {
 export type TrialCreditLeftOut = { kind: "CREDIT_LEFT_OUT"; rows: TrialCreditRow[]; problems: string[] } & Member;
 
 export type TrialCreditOutcome =
-  /** Every row posts, and the journal's credit is the app's own balance to the cent. */
+  /** Every row posts, and the journal's credit is the app's own balance to the cent, apart from credit on a booking not paid yet, which a note gives. */
   | { kind: "CREDIT_READY"; money: TrialCreditMoney } & Member
-  /** The journal already holds all of it. */
+  /** The journal already holds all of it, apart from credit on a booking not paid yet. */
   | { kind: "CREDIT_ALREADY_POSTED"; money: TrialCreditMoney } & Member
   | TrialCreditLeftOut
   /** The transaction itself failed, so nothing was read: the member is still on the list. */
@@ -93,7 +93,7 @@ function advice(rows: readonly TrialCreditRow[]): string[] {
 const NOTE_WORDS: Record<TrialCreditNote["kind"], (amount: string) => string> = {
   GOODWILL_ASSUMED: (amount) => `${amount} was given before officers chose an account; it is shown as goodwill, the club's rule for old grants`,
   ON_A_BOOKING_NOT_PAID: (amount) => `${amount} is on a booking that is not paid yet, so the ledger still holds it as the member's; it joins the journal with that booking`,
-  NEVER_SOLD: (amount) => `${amount} was spent on a booking that was never sold, and all of it came back, so there is nothing to post`,
+  NEVER_SOLD: (amount) => `${amount} was spent on a booking with no sale to post, and all of it came back, so there is nothing to post`,
 };
 
 /** One member's lines. */

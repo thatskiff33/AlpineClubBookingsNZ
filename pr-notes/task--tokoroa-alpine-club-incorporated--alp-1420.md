@@ -32,4 +32,8 @@
   - a Xero note that may not have been there yet: `C` "credit that has a Xero note now may have had none ..." and "a left-out deduction holds nothing of credit whose note was there by then"
   - whose request a split deduction is: `C` "a deduction part from a converted Xero document ..."
   - credit let go for one note: `C` "credit let go of a left-out booking for one note ..."
+  - a write-down left out and then undone holds nothing: `C` "a write-down left out and then undone holds nothing ..."
+  - a failed give-back judges its own booking alone: `C` "a give-back that fails after a spend on its booking posted ..."
+  - a whole grant is not taken back while part is held: `C` "a whole grant is not taken back while a left-out spend holds part of it"
+  - the reason names what is wrong with the credit a Xero note funded: `C` "an outside spend on credit a deduction of unknown split may have drawn on ..."
   - a joiner paid for during the run: `B` "one with account credit on their place, paid for after the run ..."

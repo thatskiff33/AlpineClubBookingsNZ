@@ -212,7 +212,7 @@ describe("a member's credit and the bookings it paid", () => {
     expect(credit).toMatchObject({ ledgerCents: 8_000, appCents: 4_000 });
   });
 
-  it("a card payment beside credit already in the live journal is left as it is, and the member reads as posted", async () => {
+  it("credit already in the live journal is left as it is, and the member reads as posted", async () => {
     const t = oldCredit().grant("grant", 1_000, day("02-10"));
     const { client } = t.db.rollingBack();
     const { postMemberCreditGrant } = await import("@/lib/member-money/doors");
