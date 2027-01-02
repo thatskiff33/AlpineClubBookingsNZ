@@ -75,7 +75,8 @@ describe.each(["PRICED", "ACCEPTED"])("approving a %s public request with a chil
     await askOnce();
     expect(sent).toEqual([undefined]);
     // The button is off until there is a reason, so the question takes the focus.
-    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" }));
+    // It moves in an effect, which can run just after the text appears.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" })));
     expect(screen.getByText(/Mia Reid/, { selector: "li, li *" }).closest("li")!.textContent).toMatch(/1 Aug 2026.*2 Aug 2026/);
     // The question says it all; no second message in red beside it.
     expect(screen.queryByText("Give a reason.")).toBeNull();
