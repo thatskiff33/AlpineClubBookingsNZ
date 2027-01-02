@@ -19,7 +19,6 @@ import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
-  buildXeroIdempotencyKey,
   completeXeroSyncOperation,
   failXeroSyncOperation,
   startXeroSyncOperation,
@@ -39,7 +38,7 @@ import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
 import { findBesideVoid, findSeasonInvoice, type SeasonSearch } from "@/lib/subscription-season-invoice";
-import { findUncountedInvoices, isUncheckedSeasonRow, saveUncountedBesideVoid, storedUncountedInvoices, type UncountedInvoiceRow, type UncountedXeroInvoice } from "@/lib/subscription-uncounted-invoice";
+import { findUncountedInvoices, isUncheckedSeasonRow, membershipCheckKey, saveUncountedBesideVoid, storedUncountedInvoices, type UncountedInvoiceRow, type UncountedXeroInvoice } from "@/lib/subscription-uncounted-invoice";
 import { readRetiredOtherInvoiceIds, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import { settleVoidedChargesOfRow, settleVoidedChargesOfSeason } from "@/lib/subscription-void-cover-settle";
 import {
@@ -711,7 +710,7 @@ interface VoidBeside {
   listed: Invoice[] | null;
 }
 
-/** What the operation's record says of a released void. */
+/** What the operation's record says of a released void. The billing preview reads `voided` (`membersLeftOnVoid`, ALP-1462). */
 const releasedVoidPayload = ({ voided, existing }: VoidBeside, { coverageReleased, chargeVoidedId }: VoidReleaseOutcome) => ({
   matchedInvoiceId: voided.invoiceID ?? null,
   matchedInvoiceNumber: voided.invoiceNumber ?? null,
@@ -879,14 +878,7 @@ async function readMembershipStatus(
   }
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
-  const correlationKey = buildXeroIdempotencyKey(
-    "member",
-    memberId,
-    "subscription",
-    year,
-    "fetch",
-    "v1"
-  );
+  const correlationKey = membershipCheckKey(memberId, year);
   const operation = await startXeroSyncOperation({
     direction: "OUTBOUND",
     entityType: "SUBSCRIPTION",

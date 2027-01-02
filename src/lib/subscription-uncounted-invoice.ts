@@ -25,9 +25,11 @@ import { UNCOUNTED_XERO_INVOICE_CODE } from "@/lib/subscription-charge-already-p
 import { invoicesOfAnotherPurpose } from "@/lib/subscription-cover-facts";
 import { formatCents } from "@/lib/utils";
 import { membershipFeeInvoices, namesABooking } from "@/lib/xero-booking-invoice-reference";
+import { asRecord } from "@/lib/xero-json";
 import { getMembershipFeeCodes, getNonSubscriptionFeeItemCodes, getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { invoiceShownAs } from "@/lib/xero-primary-invoice-review-task";
 import { isCreditedInFull, isCreditedInPart } from "@/lib/xero-subscription-invoice-match";
+import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
 
 const uncountedXeroInvoices = z.array(z.object({
   id: z.string(),
@@ -61,16 +63,18 @@ export interface UncountedInvoiceRow { status: SubscriptionStatus | string; unco
  * - `CHECKED`: the row holds a list, which may be empty.
  * - `UNCHECKED`: no row, or a not-invoiced one with no list. **Repair Stale Linked
  *   Members** checks these.
- * - `CANNOT_CHECK`: any other row with no list, such as an old "not required" one.
- *   Repair passes it over, yet billing may still charge the member.
+ * - `CANNOT_CHECK`: any other row with no list, such as an old "not required" one,
+ *   which Repair passes over, yet billing may still charge the member. Or no row, where
+ *   the last check ended on a voided bill ({@link membersLeftOnVoid}): a check keeps its
+ *   list on the row and never adds one for a void, so another run leaves it the same.
  */
-function seasonRowReading(row: UncountedInvoiceRow | null | undefined): "CHECKED" | "UNCHECKED" | "CANNOT_CHECK" {
-  if (!row) return "UNCHECKED";
+function seasonRowReading(row: UncountedInvoiceRow | null | undefined, leftOnVoid = false): "CHECKED" | "UNCHECKED" | "CANNOT_CHECK" {
+  if (!row) return leftOnVoid ? "CANNOT_CHECK" : "UNCHECKED";
   if (readUncountedInvoices(row.uncountedXeroInvoices) !== null) return "CHECKED";
   return row.status === "NOT_INVOICED" ? "UNCHECKED" : "CANNOT_CHECK";
 }
 
-/** Whether the repair has the member to check: the preview's first count. */
+/** Whether the repair has the member to check. It still tries one left on a void, as their invoices can have changed. */
 export const isUncheckedSeasonRow = (row: UncountedInvoiceRow | null | undefined): boolean => seasonRowReading(row) === "UNCHECKED";
 
 /** Whether every line of an invoice is plainly for a booking, a joining fee or a promo code. */
@@ -127,8 +131,8 @@ export async function findUncountedInvoices(listed: readonly Invoice[]): Promise
  * state stands. Null, where nothing was looked at, clears an old list.
  *
  * It NEVER adds a row. "Age today" billing may read a season row's `createdAt` as the
- * day the member joined (`partSeasonJoin`), so a new one could change their bill. A
- * member with no row stays counted as not checked, which is true of what is stored.
+ * day the member joined (`partSeasonJoin`), so a new one could change their bill. The
+ * preview names a member with no row as one it could not check ({@link membersLeftOnVoid}).
  */
 export async function saveUncountedBesideVoid(
   tx: Pick<Prisma.TransactionClient, "memberSubscription">,
@@ -166,15 +170,49 @@ export function uncountedInvoiceMessage(
 /** A member as the preview read them: their Xero contact and, if there is one, their row for the season. */
 export interface BilledMember { id: string; xeroContactId?: string | null; subscriptions?: readonly UncountedInvoiceRow[] }
 
+/** The key every membership check of a member's season is recorded under in `XeroSyncOperation`. */
+export const membershipCheckKey = (memberId: string, seasonYear: number): string =>
+  buildXeroIdempotencyKey("member", memberId, "subscription", seasonYear, "fetch", "v1");
+
+/**
+ * The billed members with no season row whose last finished check, of the Xero contact
+ * they have now, ended on a voided bill with no live one to go on. Read from the check's
+ * own record, so a member nobody has checked is never among them.
+ */
+export async function membersLeftOnVoid(
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
+  { seasonYear, entries, members }: { seasonYear: number; entries: readonly SubscriptionBillingPlanEntry[]; members: readonly BilledMember[] },
+): Promise<ReadonlySet<string>> {
+  const billed = new Set(entries.flatMap(({ coveredMembers }) => coveredMembers.map(({ id }) => id)));
+  const noRow = members.filter(({ id, xeroContactId, subscriptions }) => billed.has(id) && xeroContactId && !subscriptions?.length);
+  if (noRow.length === 0) return new Set();
+  const checks = await db.xeroSyncOperation.findMany({
+    where: { correlationKey: { in: noRow.map(({ id }) => membershipCheckKey(id, seasonYear)) }, status: "SUCCEEDED" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["correlationKey"],
+    select: { correlationKey: true, requestPayload: true, responsePayload: true },
+  });
+  const lastCheck = new Map(checks.map((check) => [check.correlationKey, check]));
+  return new Set(noRow.flatMap(({ id, xeroContactId }) => {
+    const check = lastCheck.get(membershipCheckKey(id, seasonYear));
+    return asRecord(check?.responsePayload)?.voided === true && asRecord(check?.requestPayload)?.xeroContactId === xeroContactId ? [id] : [];
+  }));
+}
+
 /**
  * What the preview says about the members it is about to bill: one warning each for
  * those with an invoice nobody counted, how many have not been looked at, and who could
  * not be. Somebody with no Xero contact has no invoices to look for, a fee of nothing
  * bills nobody, and while Xero is off there is nothing to go and look at. Only the
- * members a charge COVERS: a family's payer it does not cover is not looked at.
+ * members a charge COVERS: a family's payer it does not cover is not looked at. One of
+ * them who owes nothing under the club's rule (`owesNothing`) is not named as one who
+ * could not be checked: a check leaves them "not required" each time, rightly.
  */
 export function uncountedInvoiceWarnings(
-  { seasonYear, entries, members, format, xeroInvoicingOff = false }: { seasonYear: number; entries: readonly SubscriptionBillingPlanEntry[]; members: readonly BilledMember[]; format: ClubFormat; xeroInvoicingOff?: boolean },
+  { seasonYear, entries, members, format, xeroInvoicingOff = false, leftOnVoid, owesNothing }: {
+    seasonYear: number; entries: readonly SubscriptionBillingPlanEntry[]; members: readonly BilledMember[]; format: ClubFormat; xeroInvoicingOff?: boolean;
+    leftOnVoid: ReadonlySet<string>; owesNothing: ReadonlySet<string>;
+  },
 ): { warnings: Omit<SubscriptionBillingPlanException, "fingerprint">[]; notChecked: Pick<SubscriptionBillingPreview, "uncheckedForOtherInvoices" | "couldNotCheckForOtherInvoices"> } {
   const byId = new Map(members.filter(({ xeroContactId }) => xeroContactId).map((member) => [member.id, member]));
   const warnings: Omit<SubscriptionBillingPlanException, "fingerprint">[] = [];
@@ -186,9 +224,9 @@ export function uncountedInvoiceWarnings(
       const member = byId.get(id);
       if (!member) continue;
       const row = member.subscriptions?.[0];
-      const reading = seasonRowReading(row);
+      const reading = seasonRowReading(row, leftOnVoid.has(id));
       if (reading === "UNCHECKED") unchecked.add(id);
-      if (reading === "CANNOT_CHECK") couldNotCheck.set(id, name);
+      if (reading === "CANNOT_CHECK" && !owesNothing.has(id)) couldNotCheck.set(id, name);
       const invoices = row ? readUncountedInvoices(row.uncountedXeroInvoices) ?? [] : [];
       if (invoices.length === 0) continue;
       warnings.push({

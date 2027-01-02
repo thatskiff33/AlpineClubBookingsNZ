@@ -2276,6 +2276,23 @@ describe("membership subscription billing", () => {
       expect(preview.entries[0]).toMatchObject({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" });
     });
 
+    it("names no covered child who owes nothing as one who could not be checked, and still names the adult billed on an old not-required row (ALP-1462)", async () => {
+      const family = fee({ amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" });
+      mocks.effectiveFee.mockResolvedValue(family);
+      const covered = (id: string, dateOfBirth: string, ageTier: string) => member(id, {
+        dateOfBirth: storedDateOfBirth(dateOfBirth), ageTier, xeroContactId: `contact-${id}`,
+        subscriptions: [{ createdAt: new Date("2026-04-02T00:00:00.000Z"), status: "NOT_REQUIRED", uncountedXeroInvoices: null }],
+        familyGroupMemberships: [familyMembership()],
+        seasonalMembershipAssignments: [{
+          membershipType: { id: "type-1", key: "FAMILY", name: "Family", subscriptionBehavior: "BASED_ON_AGE_TIER", annualFees: [family] },
+        }],
+      });
+      mocks.members.findMany.mockResolvedValue([covered("adult", "1986-03-31", "ADULT"), covered("child", "2017-03-31", "CHILD")]);
+      const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-04-01T00:00:00.000Z") });
+      expect(preview.entries.map((entry) => [entry.chargedAmountCents, entry.coveredMembers.map(({ id }) => id)])).toEqual([[30_000, ["adult", "child"]]]);
+      expect([preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)]).toEqual([0, ["adult"]]);
+    });
+
     it("REQUIRED-only clubs are byte-unchanged: exemptMemberIds is always empty", async () => {
       mocks.members.findMany.mockResolvedValue([member("m1"), member("m2")]);
       const preview = await buildSubscriptionBillingPreview({

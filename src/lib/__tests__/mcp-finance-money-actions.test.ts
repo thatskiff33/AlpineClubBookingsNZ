@@ -1082,7 +1082,9 @@ describe("subscription billing actions", () => {
       args: { seasonYear: 2026, decisionDate: "2026-07-01" },
     });
     expect(JSON.stringify(connection)).not.toMatch(WITHHELD);
-    expect(connection).toMatchObject({ preview: { confirmationToken: TOKEN } });
+    expect(connection).toMatchObject({ preview: {
+      confirmationToken: TOKEN, uncheckedForOtherInvoices: 1, couldNotCheckForOtherInvoices: [{ memberId: "member-8", memberName: "Wiremu Ngata" }],
+    } });
     expect(browser).toMatchObject({ preview: PREVIEW, charges: [CHARGE], exceptions: [EXCEPTION] });
     expect(h.buildSubscriptionBillingPreview).toHaveBeenCalledWith(
       expect.objectContaining({ seasonYear: 2026, decisionDate: new Date("2026-07-01T00:00:00.000Z") }),

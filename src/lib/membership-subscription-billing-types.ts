@@ -215,8 +215,9 @@ export type SubscriptionBillingPreview = {
   // Linked Members will. 0 while Xero is off. A count to act on, not part of the
   // token: looking changes no charge.
   uncheckedForOtherInvoices: number;
-  // ALP-1462: members billed here whose row Repair passes over (an old "not required"
-  // one), named so an officer can look in Xero. Empty while Xero is off; not in the token.
+  // ALP-1462: members billed here whom Repair cannot clear (an old "not required" row, or
+  // no row and a voided bill), named so an officer can look in Xero. Empty while Xero is
+  // off; not in the token.
   couldNotCheckForOtherInvoices: Array<{ memberId: string; memberName: string }>;
   // Subscription-category decoupling (review finding): more than one member
   // billed SOLO (no family group) under the SAME category this run. Solo

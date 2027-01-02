@@ -16,10 +16,11 @@ const db = vi.hoisted(() => ({
   xeroObjectLink: { findMany: vi.fn() },
   booking: { findFirst: vi.fn() },
   groupBooking: { findFirst: vi.fn() },
+  xeroSyncOperation: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
-import { findUncountedInvoices, isUncheckedSeasonRow, uncountedInvoiceMessage, uncountedInvoiceWarnings, type UncountedXeroInvoice } from "@/lib/subscription-uncounted-invoice";
+import { findUncountedInvoices, isUncheckedSeasonRow, membersLeftOnVoid, membershipCheckKey, uncountedInvoiceMessage, uncountedInvoiceWarnings, type UncountedXeroInvoice } from "@/lib/subscription-uncounted-invoice";
 import { bookingInvoiceReference, groupInvoiceReference, joiningFeeInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -173,7 +174,7 @@ describe("whom it says it of", () => {
   const entry = (over: object = {}) => ({ billingBasis: "PER_MEMBER", familyGroupId: null, membershipTypeId: "type-1", coveredMembers: [{ id: "sam", name: "Sam Example" }], ...over }) as Warned["entries"][number];
   const row = (uncountedXeroInvoices: Warned["members"][number]["subscriptions"] extends readonly (infer R)[] | undefined ? R extends { uncountedXeroInvoices: infer U } ? U : never : never, status = "NOT_INVOICED") => ({ status, uncountedXeroInvoices });
   const sam = (over: Partial<Warned["members"][number]> = {}) => ({ id: "sam", xeroContactId: "contact", subscriptions: [row([FOUND])], ...over });
-  const said = (members: Warned["members"], entries = [entry()], over: Partial<Warned> = {}) => uncountedInvoiceWarnings({ seasonYear: 2026, entries, members, format: CLUB_FORMAT_TEST, ...over });
+  const said = (members: Warned["members"], entries = [entry()], over: Partial<Warned> = {}) => uncountedInvoiceWarnings({ seasonYear: 2026, entries, members, format: CLUB_FORMAT_TEST, leftOnVoid: new Set(), owesNothing: new Set(), ...over });
   const asked = (...args: Parameters<typeof said>) => {
     const { warnings, notChecked } = said(...args);
     return [warnings.map(({ memberId }) => memberId), notChecked.uncheckedForOtherInvoices];
@@ -188,7 +189,7 @@ describe("whom it says it of", () => {
 
   it("each member a family charge covers, for that charge", () => {
     const family = entry({ familyGroupId: "family", coveredMembers: [{ id: "ann", name: "Ann Example" }, { id: "sam", name: "Sam Example" }] });
-    const { warnings } = uncountedInvoiceWarnings({ seasonYear: 2026, entries: [family], members: [sam(), { ...sam(), id: "ann" }], format: CLUB_FORMAT_TEST });
+    const { warnings } = uncountedInvoiceWarnings({ seasonYear: 2026, entries: [family], members: [sam(), { ...sam(), id: "ann" }], format: CLUB_FORMAT_TEST, leftOnVoid: new Set(), owesNothing: new Set() });
     expect(warnings.map(({ memberId, familyGroupId }) => [memberId, familyGroupId])).toEqual([["ann", "family"], ["sam", "family"]]);
   });
 
@@ -214,6 +215,43 @@ describe("whom it says it of", () => {
   it("names nobody who was checked, can be, or has no Xero contact", () => {
     for (const subscriptions of [[], [row(null)], [row([])], [row([FOUND])]]) expect(couldNotCheck([sam({ subscriptions })])).toEqual([]);
     expect(couldNotCheck([sam({ xeroContactId: null, subscriptions: [row(null, "NOT_REQUIRED")] })])).toEqual([]);
+  });
+
+  it("names one with no row whose last check ended on a void, and does not count them, though Repair still tries them", () => {
+    const members = [sam({ subscriptions: [] })];
+    const leftOnVoid = new Set(["sam"]);
+    expect(said(members, undefined, { leftOnVoid }).notChecked).toEqual({ uncheckedForOtherInvoices: 0, couldNotCheckForOtherInvoices: [{ memberId: "sam", memberName: "Sam Example" }] });
+    expect(said(members, undefined, { leftOnVoid, xeroInvoicingOff: true }).notChecked).toEqual({ uncheckedForOtherInvoices: 0, couldNotCheckForOtherInvoices: [] });
+    expect(isUncheckedSeasonRow(undefined)).toBe(true);
+  });
+
+  it("does not name a covered member who owes nothing, whom Repair leaves not required each time", () => {
+    const owesNothing = new Set(["sam"]);
+    expect(couldNotCheck([sam({ subscriptions: [row(null, "NOT_REQUIRED")] })], undefined, { owesNothing })).toEqual([]);
+    // One Repair can still clear is counted as anyone is.
+    expect(said([sam({ subscriptions: [] })], undefined, { owesNothing }).notChecked.uncheckedForOtherInvoices).toBe(1);
+  });
+
+  describe("whose last check ended on a void", () => {
+    const check = (responsePayload: unknown, xeroContactId = "contact") => ({ correlationKey: membershipCheckKey("sam", 2026), requestPayload: { xeroContactId }, responsePayload });
+    const left = async (members: Warned["members"], ...checks: object[]) => {
+      db.xeroSyncOperation.findMany.mockResolvedValue(checks);
+      return [...await membersLeftOnVoid(db as never, { seasonYear: 2026, entries: [entry()], members })];
+    };
+
+    it("only one with no row, checked on the contact they have now", async () => {
+      const voided = check({ voided: true });
+      expect(await left([sam({ subscriptions: [] })], voided)).toEqual(["sam"]);
+      expect(db.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { correlationKey: { in: ["member:sam:subscription:2026:fetch:v1"] }, status: "SUCCEEDED" } }));
+      expect(await left([sam({ subscriptions: [] })], check({ matchedInvoiceId: null }))).toEqual([]);
+      expect(await left([sam({ subscriptions: [] })], check({ voided: true }, "old-contact"))).toEqual([]);
+      expect(await left([sam({ subscriptions: [] })])).toEqual([]);
+    });
+
+    it("asks nothing for members with a row, with no contact, or not billed here", async () => {
+      expect(await left([sam(), sam({ xeroContactId: null, subscriptions: [] }), { ...sam({ subscriptions: [] }), id: "ann" }], check({ voided: true }))).toEqual([]);
+      expect(db.xeroSyncOperation.findMany).not.toHaveBeenCalled();
+    });
   });
 
   it("does not count one looked at with none found, or one with no Xero contact", () => {

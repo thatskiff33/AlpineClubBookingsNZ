@@ -56,7 +56,7 @@ import {
 import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { persistOpenExceptions, resolveSupersededExceptions } from "@/lib/subscription-billing-exceptions";
-import { uncountedInvoiceWarnings } from "@/lib/subscription-uncounted-invoice";
+import { membersLeftOnVoid, uncountedInvoiceWarnings } from "@/lib/subscription-uncounted-invoice";
 import { totalChargedCents } from "@/lib/subscription-billing-totals";
 import {
   AGE_UP_CHECK_JOINED_DATE_CODE,
@@ -779,6 +779,8 @@ export async function buildSubscriptionBillingPreview(input: {
   // subscription. Age-tier settings are lazy-loaded once, on the first member
   // the rule is asked about.
   const exemptMemberIds = new Set<string>();
+  // ALP-1462: and those a family charge covers all the same.
+  const coveredOwingNothing = new Set<string>();
   // #2148 (D1): parallel display list for the collapsed "Exempt" section — same
   // membership as exemptMemberIds, plus name + the tier that made them exempt.
   const exemptMembers: SubscriptionBillingExemptMember[] = [];
@@ -1457,6 +1459,7 @@ export async function buildSubscriptionBillingPreview(input: {
       exemptMembers.push({ memberId: member.id, memberName, ageTier: liability.ageTier ?? feeTier, exemptBy: "AGE_TIER" });
       continue;
     }
+    if (!partSeason && !liability.owes) coveredOwingNothing.add(member.id);
     if (!fee) {
       exceptions.push(exception({
         code: "MISSING_FEE_SCHEDULE",
@@ -1815,7 +1818,10 @@ export async function buildSubscriptionBillingPreview(input: {
       }
     }
   }
-  const uncounted = uncountedInvoiceWarnings({ seasonYear: input.seasonYear, entries, members, format, xeroInvoicingOff: input.xeroInvoicingOff });
+  const uncounted = uncountedInvoiceWarnings({
+    seasonYear: input.seasonYear, entries, members, format, xeroInvoicingOff: input.xeroInvoicingOff, owesNothing: coveredOwingNothing,
+    leftOnVoid: input.xeroInvoicingOff ? new Set() : await membersLeftOnVoid(db, { seasonYear: input.seasonYear, entries, members }),
+  });
   exceptions.push(...uncounted.warnings.map(exception));
   const ageUpAdjustments = await ageUp.planAdjustments({
     members, entries, membershipTypeOf: (member) => member.seasonalMembershipAssignments[0]?.membershipType

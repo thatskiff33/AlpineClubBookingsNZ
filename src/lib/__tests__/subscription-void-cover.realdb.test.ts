@@ -746,6 +746,46 @@ const { balance, live, collected } = fixture;
       expect([preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)]).toEqual([0, [sam.id]]);
     });
 
+    /** A $115 bill raised by hand, and the third one paid: no season row, and nobody has checked him. */
+    async function handBilled() {
+      const sam = await payingMember();
+      return { sam, billed: await byHand(sam.contact, 115), third: await paidThird(sam) };
+    }
+    const repair = async () => { await clearCursor(); await sync.refreshAllMembershipStatuses(SEASON, { includeBackfillCandidates: true, yearEndMonth: 3 }); };
+    const lookedAt = async (sam: Member) => {
+      const preview = await previewOf(sam);
+      expect(preview.entries.map((entry) => entry.chargedAmountCents)).toEqual([11_500]);
+      return [preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices.map(({ memberId }) => memberId)];
+    };
+    const rows = (sam: Member) => db.memberSubscription.count({ where: { memberId: sam.id } });
+
+    it("with a voided bill and no season row, he is counted until Repair has run, then named and not counted, and still has no row", async () => {
+      const { sam, billed } = await handBilled();
+      fake.voidInvoice(billed);
+      expect(await lookedAt(sam)).toEqual([1, []]);
+      for (let run = 1; run <= 2; run += 1) {
+        await repair();
+        expect([await lookedAt(sam), await rows(sam)]).toEqual([[0, [sam.id]], 0]);
+      }
+      // On another Xero contact since, nobody has checked that one yet.
+      const moved = fake.createContact(`${sam.id}-moved`, `${sam.id}-moved`).contactID;
+      await db.member.update({ where: { id: sam.id }, data: { xeroContactId: moved } });
+      expect(await lookedAt(sam)).toEqual([1, []]);
+    });
+
+    it("named so, the paid invoice moved to the usual account is found by Incremental Sync, and he is not billed again", async () => {
+      const { sam, billed, third } = await handBilled();
+      fake.voidInvoice(billed);
+      await check(sam);
+      expect(await lookedAt(sam)).toEqual([0, [sam.id]]);
+      (fake as unknown as { invoices: Map<string, { lineItems: { accountCode?: string }[] }> }).invoices.get(third.id)!.lineItems[0]!.accountCode = "203";
+      await clearCursor();
+      await refresh();
+      expect(await rowOf(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: third.id });
+      const preview = await previewOf(sam);
+      expect([preview.entries, preview.uncheckedForOtherInvoices, preview.couldNotCheckForOtherInvoices]).toEqual([[], 0, []]);
+    });
+
     it("marked paid, he is not offered, and an unmark brings the warning back", async () => {
       const { sam } = await paidTwice();
       const { id } = await rowOf(sam);
