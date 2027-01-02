@@ -217,7 +217,13 @@ export function storedResponseLeavesDoubt(value: unknown): boolean {
 }
 
 /** ALP-1154: whether a failed create's error or stored response shows it left nothing in Xero: Xero refused it, or it never got there. */
-export const createLeftNothingInXero = (value: unknown): boolean => responseProvesXeroRefusedCreate(value) || xeroConnectionNeverOpened(value);
+export const createLeftNothingInXero = (value: unknown): boolean => responseProvesXeroRefusedCreate(value) || xeroConnectionNeverOpened(value) || xeroRefusedBeforeSending(value);
+
+/** The app's own pause or environment gate refused the call before any request (`preHttp`), and no earlier try went unanswered. */
+function xeroRefusedBeforeSending(value: unknown): boolean {
+  const reply = asRecord(parsedStoredResponse(value));
+  return reply?.preHttp === true && reply[EARLIER_TRY_UNANSWERED_MARK] !== true;
+}
 
 /**
  * A stored response as an object. `failXeroSyncOperation` stores xero-node's

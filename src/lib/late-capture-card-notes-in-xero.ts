@@ -27,7 +27,7 @@ import { xeroRefusedOperation } from "@/lib/xero-error-shape";
 import { readRefundNoteLinks, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 import { oldestFirst } from "@/lib/row-order";
-import { asRecord, readString } from "@/lib/xero-json";
+import { asRecord, createLeftNothingInXero, readString } from "@/lib/xero-json";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
 type PreCapOverNoteStore = Pick<
@@ -268,11 +268,12 @@ export function classifyLateCaptureCardNote(note: {
   xeroObjectId: string | null;
   manuallyResolvedAt: Date | null;
   requestPayload: unknown;
+  responsePayload?: unknown;
 }): "in-xero" | "sent-outcome-unknown" | "never-sent" {
   if (note.xeroObjectId || note.manuallyResolvedAt) return "in-xero";
   if (!refundCreditNoteCreateAttempted(note.requestPayload)) return "never-sent";
   // Round 15: a call Xero refused (a 4xx) created no credit note.
-  return xeroRefusedOperation(note) ? "never-sent" : "sent-outcome-unknown";
+  return xeroRefusedOperation(note) || (note.status === "FAILED" && createLeftNothingInXero(note.responsePayload)) ? "never-sent" : "sent-outcome-unknown";
 }
 
 /**
@@ -297,7 +298,7 @@ export async function readLateCaptureCardNotes(
       ...lateCaptureCardNoteRowsWhere(paymentId),
       requestPayload: { path: ["paymentIntentId"], equals: paymentIntentId },
     },
-    select: { id: true, createdAt: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true, queueType: true },
+    select: { id: true, createdAt: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, responsePayload: true, manuallyResolvedAt: true, correlationKey: true, queueType: true },
   });
   const rows = (found ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId).sort(oldestFirst);
   const caps = rows.some((note) => note.xeroObjectId) ? askedCapOfVoidedNotes(await readRefundNoteLinks(paymentId, db)) : new Map<string, number>();

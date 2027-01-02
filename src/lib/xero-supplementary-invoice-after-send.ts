@@ -7,7 +7,6 @@
 import { returnReceiptsOnceGapInvoiceIsInXero } from "@/lib/additional-capture-receipt-requeue";
 import logger from "@/lib/logger";
 import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
-import { queueWaitingPaidAnotherWayNote } from "@/lib/paid-another-way-receipt-note";
 
 export async function finishSentSupplementaryInvoice(input: {
   bookingId: string;
@@ -53,7 +52,7 @@ export async function finishSentSupplementaryInvoice(input: {
   // Read off the row's queued payload, so only the outbox path runs it - an
   // officer's retry of a FAILED one goes back through the outbox (round 9).
   if (queuedForIntent) {
-    await queueWaitingPaidAnotherWayNote(queuedForIntent).catch((error: unknown) =>
+    await (await import("@/lib/kept-late-capture-change-receipt")).answerKeptLateCaptureRefunds(queuedForIntent).catch((error: unknown) =>
       logger.error(
         { err: error, bookingId, paymentIntentId: queuedForIntent, invoiceId },
         "Sent a late card charge's change invoice but could not queue the refund note a paid-another-way close waits for",

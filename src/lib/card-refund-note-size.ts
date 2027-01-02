@@ -1,3 +1,4 @@
+import { readLateCaptureNoteGaps, sumCents } from "@/lib/late-capture-note-gap";
 /**
  * How much a card refund's Xero credit note, or a "Paid another way" close's,
  * may be raised for when it runs (`createXeroCreditNote`), and what the enqueue
@@ -56,6 +57,7 @@ export async function sizeCloseRefundNote(
 export async function sizeCardRefundNote(
   payment: { id: string; bookingId: string; refundedAmountCents: number },
   coveredCents: number,
+  paymentIntentId: string | null = null,
 ): Promise<UnheldGap & { evidenceLog: Record<string, unknown> }> {
   const readEligible = () => resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
   let closesUncoveredCents = await readPaidAnotherWayUncoveredCents(prisma, payment.id);
@@ -74,8 +76,9 @@ export async function sizeCardRefundNote(
   const gap = await readUnheldCardRefundGap(prisma, payment.id, cardGapCents);
   if ((await sumRefundCreditNoteCoverageCents(payment.id, await readResolvedRefundCreditNoteCoverage(payment.id))) !== coveredCents) throw new XeroRefundCreditNoteCoverMovedError(payment.id);
   const heldCents = cardGapCents - gap.unheldCents;
+  const late = paymentIntentId ? 0 : sumCents(await readLateCaptureNoteGaps(payment.id));
   return {
-    ...gap,
+    ...gap, unheldCents: Math.max(0, gap.unheldCents - late),
     evidenceLog: { ...(heldCents > 0 ? { heldAfterVoidCents: heldCents } : {}), cashRefundCents: evidence.cashRefundCents, cashEvidenceSource: evidence.source, paidAnotherWayUncoveredCents: closesUncoveredCents },
   };
 }

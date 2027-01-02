@@ -455,3 +455,16 @@ async function noteOneWaitingClose(
   });
   return queued.queueOperationId ? { noteOperationId: queued.queueOperationId, queuedNow: true } : null;
 }
+
+export async function resumeNotesWaitingForReceipt(paymentIntentId: string): Promise<number> {
+  const receipt = await readLateCaptureXeroReceipt(paymentIntentId);
+  if (receipt.kind !== "recorded" || receipt.invoiceId === null) return 0;
+  const { returnOutboxRowToPending, UNCLAIMED } = await import("@/lib/xero-outbox-pending-request");
+  const waiting = { queueType: "REFUND_CREDIT_NOTE", manuallyResolvedAt: null, replayable: true, xeroObjectId: null, requestPayload: { path: ["paymentIntentId"], equals: paymentIntentId },
+    OR: [{ status: "PENDING", lastErrorCode: "REFUND_NOTE_AWAITING_RESOLVE" }, { status: "FAILED", lastErrorCode: null }], lastErrorMessage: { startsWith: "The receipt of late capture " } } satisfies Prisma.XeroSyncOperationWhereInput;
+  let resumed = 0;
+  for (const { id } of await prisma.xeroSyncOperation.findMany({ where: waiting, select: { id: true } })) {
+    if ((await returnOutboxRowToPending({ operationId: id, where: waiting, data: UNCLAIMED, request: { keep: true } })).outcome === "pending") resumed += 1;
+  }
+  return resumed;
+}

@@ -1,3 +1,4 @@
+import { LateCaptureReceiptAwaitedError } from "@/lib/xero-applied-credit-operation-serialization";
 /**
  * Xero credit note creation, allocation, and refund-credit-note settlement.
  *
@@ -232,9 +233,7 @@ export async function createXeroCreditNote(
     return "";
   }
   if (receipt && !originalInvoiceId) {
-    throw new Error(
-      `The receipt of late capture ${lateCaptureIntent} has not reached Xero yet, so its refund credit note waits for it`
-    );
+    throw new LateCaptureReceiptAwaitedError(paymentId, lateCaptureIntent!);
   }
   if (!originalInvoiceId) {
     throw new Error(`No Xero invoice linked to payment: ${paymentId}`);
@@ -396,7 +395,7 @@ export async function createXeroCreditNote(
       cardRefundCoveredCents = share.coveredCents;
       evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents, noteRoomCents: share.roomCents };
     } else {
-      ({ unheldCents: uncoveredCents, heldMessage, evidenceLog } = await sizeCardRefundNote(payment, coveredCents));
+      ({ unheldCents: uncoveredCents, heldMessage, evidenceLog } = await sizeCardRefundNote(payment, coveredCents, options?.paymentIntentId ?? null));
     }
 
     if (uncoveredCents <= 0 && heldMessage !== null) {

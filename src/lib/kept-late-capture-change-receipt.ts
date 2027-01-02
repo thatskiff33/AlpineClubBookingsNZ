@@ -133,7 +133,8 @@ export async function answerKeptLateCaptureRefunds(paymentIntentId: string): Pro
   try {
     if (!(await hasLateCaptureApprovalTask(paymentIntentId))) return;
     // Imported here: those modules reach the outbox, which dispatches to the receipt's worker.
-    const { creditBackLateCaptureRefunds } = await import("@/lib/late-capture-refund-credit-note");
+    const { creditBackLateCaptureRefunds, resumeNotesWaitingForReceipt } = await import("@/lib/late-capture-refund-credit-note");
+    await resumeNotesWaitingForReceipt(paymentIntentId);
     await creditBackLateCaptureRefunds(paymentIntentId);
     const { queueWaitingPaidAnotherWayNote } = await import("@/lib/paid-another-way-receipt-note");
     await queueWaitingPaidAnotherWayNote(paymentIntentId);

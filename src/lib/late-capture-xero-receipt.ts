@@ -258,7 +258,7 @@ async function readReceipt(
       requestPayload: true,
     },
   });
-  const live = released.filter((row) => !row.manuallyResolvedAt);
+  const live = released.filter((row) => !row.manuallyResolvedAt && !(["SUCCEEDED", "SKIPPED"].includes(row.status) && !row.xeroObjectId));
   const sent =
     live.find((row) => row.xeroObjectId) ??
     (widenToKnownInvoice ? released.find((row) => row.xeroObjectId) : undefined);
@@ -273,7 +273,7 @@ async function readReceipt(
       ? recorded({ invoiceId: null, invoiceFailed: true, invoiceMayBeInXero: true })
       : recorded({ invoiceId: null, invoiceFailed: true });
   }
-  if (resolvedByHand || released.length > 0) return { kind: "resolved-by-hand" };
+  if (resolvedByHand || released.some((row) => row.manuallyResolvedAt)) return { kind: "resolved-by-hand" };
   // #4380: the credit-release sweep's payment on the booking invoice, with or without a task.
   const swept = await readSweptReceipt(paymentIntentId, store, grossCents, { wholeOnly: widenToKnownInvoice });
   if (swept) return swept;

@@ -1,3 +1,4 @@
+import { readLateCaptureNoteGaps, sumCents } from "@/lib/late-capture-note-gap";
 import { bookingHasExternalSettlement, externalSettlementCause } from "@/lib/booking-external-settlement";
 import { ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE, ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
@@ -892,6 +893,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // voided note holds back, for every caller, a later refund of the same payment included.
       const { eligibleCashCents } = await resolveRefundNoteEligibleCash(payment, db);
       gap = await readUnheldCardGap(db, paymentId, eligibleCashCents - coveredCents);
+      if (!options?.paymentIntentId) gap = { ...gap, unheldCents: Math.max(0, gap.unheldCents - sumCents(await readLateCaptureNoteGaps(paymentId, db))) };
       noteAmountCents = Math.max(0, Math.min(refundAmountCents, gap.unheldCents));
     }
     watermarkCents = coveredCents + noteAmountCents;

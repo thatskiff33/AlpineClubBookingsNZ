@@ -216,6 +216,14 @@ export class XeroRefundCreditNoteUnrecordedError extends XeroRefundCreditNoteInF
   }
 }
 
+export class LateCaptureReceiptAwaitedError extends XeroRefundCreditNoteInFlightError {
+  constructor(paymentId: string, intent: string) {
+    super(paymentId, intent, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE);
+    this.message = `The receipt of late capture ${intent} has not reached Xero yet, so its refund credit note waits for it`;
+    this.name = "LateCaptureReceiptAwaitedError";
+  }
+}
+
 /**
  * ALP-1198 (`INV-INT-058`): Xero never answered for a refund note on this
  * payment, so it may be there, and any note sized now could cover the same

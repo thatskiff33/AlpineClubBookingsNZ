@@ -1,3 +1,4 @@
+import { readLateCaptureNoteGaps, sumCents } from "@/lib/late-capture-note-gap";
 /**
  * Queues the refund credit notes one card payment is still missing (`INV-SSOT`):
  * for the nightly self-heal (`reconcileCreditBalances`), and as soon as a
@@ -63,10 +64,17 @@ export async function queueMissingRefundNotes(
   // A recovered record took its refund out of the gap read before it (#4149).
   const { cardNoteRaisableCents } =
     lostRecords.recovered.length > 0 ? await readRefundCreditNoteGap({ id: paymentId, bookingId, refundedAmountCents }) : missing;
-  if (cardNoteRaisableCents <= 0) return result;
+  const late = await readLateCaptureNoteGaps(paymentId);
+  for (const gap of late) {
+    const { noteLateCaptureRefunds, resumeNotesWaitingForReceipt } = await import("@/lib/late-capture-refund-credit-note");
+    result.queued += await resumeNotesWaitingForReceipt(gap.paymentIntentId);
+    if ((await noteLateCaptureRefunds({ paymentId, paymentIntentId: gap.paymentIntentId })) === "queued") result.queued += 1;
+  }
+  const ordinaryCents = cardNoteRaisableCents - sumCents(late);
+  if (ordinaryCents <= 0) return result;
   const note = options.createdByMemberId
-    ? await enqueueXeroRefundCreditNoteOperation(paymentId, cardNoteRaisableCents, { createdByMemberId: options.createdByMemberId })
-    : await enqueueXeroRefundCreditNoteOperation(paymentId, cardNoteRaisableCents);
+    ? await enqueueXeroRefundCreditNoteOperation(paymentId, ordinaryCents, { createdByMemberId: options.createdByMemberId })
+    : await enqueueXeroRefundCreditNoteOperation(paymentId, ordinaryCents);
   if (note.queueOperationId) result.queued += 1;
   // Another run's note may have been recorded since the gap was read: then nothing was refused.
   else result.refusedCents = (await readRefundCreditNoteGap({ id: paymentId, bookingId, refundedAmountCents })).cardNoteRaisableCents;
