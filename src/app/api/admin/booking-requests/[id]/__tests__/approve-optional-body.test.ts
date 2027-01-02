@@ -25,6 +25,9 @@ vi.mock("@/lib/booking-request", () => ({
 }));
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: vi.fn() }));
 
+import { SupervisionReasonRequiredError } from "@/lib/adult-supervision-confirm";
+import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { POST } from "@/app/api/admin/booking-requests/[id]/approve/route";
 
 function approve(body?: string) {
@@ -62,6 +65,7 @@ describe("POST /api/admin/booking-requests/[id]/approve: optional body (#5407)",
       requestId: "req-1",
       adminMemberId: "admin-1",
       ownerContactMemberId: undefined,
+      supervision: {},
     });
   });
 
@@ -78,6 +82,40 @@ describe("POST /api/admin/booking-requests/[id]/approve: optional body (#5407)",
 
   it("refuses a body that is not JSON with the shared invalid-JSON 400", async () => {
     await expectDefaultInvalidJsonAnswer(await approve(MALFORMED_JSON_BODY));
+    expect(h.approveBookingRequest).not.toHaveBeenCalled();
+  });
+});
+
+// `INV-HOST-061`
+describe("POST /api/admin/booking-requests/[id]/approve: a child's night with no adult (ALP-1436)", () => {
+  const children = [{ name: "Mia Reid", nights: ["2026-08-01"] }];
+
+  it("answers the question with the children and nights, as a 409", async () => {
+    h.approveBookingRequest.mockRejectedValue(
+      new SupervisionReasonRequiredError(adultSupervisionQuestion({ children, nights: ["2026-08-01"] }, CLUB_FORMAT_TEST)),
+    );
+    const res = await approve();
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toMatchObject({
+      code: "ADULT_SUPERVISION_CONFIRM_REQUIRED",
+      adultSupervision: { nights: ["2026-08-01"], children },
+    });
+  });
+
+  it("passes on the officer's reason, trimmed, with the nights it was given for", async () => {
+    const res = await approve(JSON.stringify({ adultSupervisionReason: "  Aunt is next door. ", adultSupervisionShown: children }));
+    expect(res.status).toBe(200);
+    expect(h.approveBookingRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ supervision: { adultSupervisionReason: "Aunt is next door.", adultSupervisionShown: children } }),
+    );
+  });
+
+  it.each([
+    ["a blank reason", { adultSupervisionReason: "  ", adultSupervisionShown: children }],
+    ["a reason over the limit", { adultSupervisionReason: "x".repeat(501) }],
+    ["nights that are not a list", { adultSupervisionReason: "Fine", adultSupervisionShown: "2026-08-01" }],
+  ])("refuses %s with a 422 and approves nothing", async (_what, body) => {
+    expect((await approve(JSON.stringify(body))).status).toBe(422);
     expect(h.approveBookingRequest).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,7 @@ import {
 } from "@/lib/member-guest-consent";
 
 /**
- * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`): every night a
+ * THE adult-supervision rule (`INV-HOST-054` to `INV-HOST-057`, `INV-HOST-062`): every night a
  * child stays needs an adult staying that night. The one copy, client-safe (no
  * Prisma values, no server reads), so every door that makes or changes a booking
  * asks the same question (`INV-SSOT-001`; #1100, #1422, #3770, ALP-1353).
@@ -16,15 +16,23 @@ import {
  * Only this party counts: the booking, and the other half of a split one
  * (`coverOnly`). An adult is any ADULT guest who has agreed to come, member or
  * not; one still waiting to answer may never come (D-12). A child is CHILD, YOUTH
- * or INFANT whatever their consent. Each row must STATE its consent and its
- * nights, so a view that leaves either out does not type-check.
+ * or INFANT whatever their consent. A guest linked to a member is judged by the
+ * member's recorded age, not the one on the row (`INV-HOST-062`).
+ * Each row must STATE its consent, its nights and its linked member, so a view that
+ * leaves one out does not type-check.
  */
 
 /** What the club does about a child's night with no adult. Officer approval is the built-in answer. */
 export type AdultSupervisionMode = "DISABLED" | "ADMIN_REVIEW_REQUIRED";
 
-export type SupervisionGuest = GuestWithConsent & {
+/** What says whether a guest is a child or an adult: the age on the row, and the linked member's own. */
+export type SupervisionAge = {
   ageTier: string;
+  /** The linked member's recorded age. Null only for a guest linked to nobody. */
+  member: { ageTier: string } | null;
+};
+
+export type SupervisionGuest = GuestWithConsent & SupervisionAge & {
   stayStart: GuestStayRange["stayStart"];
   stayEnd: GuestStayRange["stayEnd"];
   nights: GuestStayRange["nights"];
@@ -65,13 +73,21 @@ export function isUnsavedGuestRef(guestId: string): boolean {
   return guestId.startsWith(UNSAVED_GUEST_PREFIX);
 }
 
-export function isSupervisedChild(guest: { ageTier: string }): boolean {
-  return CHILD_TIERS.has(guest.ageTier);
+/**
+ * The age this rule goes by: the linked member's, or the one on the row. A member marked
+ * NOT_APPLICABLE has no age recorded, so the row's is used and a child is never missed.
+ */
+function supervisionAgeTier({ ageTier, member }: SupervisionAge): string {
+  return member && member.ageTier !== "NOT_APPLICABLE" ? member.ageTier : ageTier;
+}
+
+export function isSupervisedChild(guest: SupervisionAge): boolean {
+  return CHILD_TIERS.has(supervisionAgeTier(guest));
 }
 
 /** An adult who has agreed to come: the only guest who covers a child's night. */
-export function isSupervisingAdult(guest: GuestWithConsent & { ageTier: string }): boolean {
-  return guest.ageTier === "ADULT" && isGuestOperationallyPresent(guest);
+export function isSupervisingAdult(guest: GuestWithConsent & SupervisionAge): boolean {
+  return supervisionAgeTier(guest) === "ADULT" && isGuestOperationallyPresent(guest);
 }
 
 /** The nights an adult who has agreed is staying. */

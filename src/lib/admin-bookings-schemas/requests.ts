@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 
 import { adminListPageQueryFields, adminQueueFocusIdField } from "@/lib/admin-list-page";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-answer";
 import { schoolTeacherSchema } from "@/lib/school-teacher-schema";
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
@@ -269,6 +270,12 @@ export const adminBookingRequestApproveBodySchema = z.object({
   ownerContactMemberId: bookingRequestOwnerContactIdSchema.nullish(),
   childCounts: schoolChildCountsSchema.optional(),
   ...memberWholeLodgeApprovalSchema.shape,
+  adultSupervisionReason: supervisionAnswerShape.adultSupervisionReason.describe(
+    "Public requests only: why a child may stay a night with no adult. Needed when the refusal asks for it (`code` `ADULT_SUPERVISION_CONFIRM_REQUIRED`); recorded with the booking.",
+  ),
+  adultSupervisionShown: supervisionAnswerShape.adultSupervisionShown.describe(
+    "Public requests only: the children and nights the reason is for, exactly as `adultSupervision.children` listed them in the refusal. A reason for other nights approves nothing and is asked again.",
+  ),
 });
 
 /** `POST /api/admin/booking-requests/[id]/resolve-pending-adults`. */

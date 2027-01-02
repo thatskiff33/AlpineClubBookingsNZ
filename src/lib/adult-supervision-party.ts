@@ -50,6 +50,7 @@ export const SUPERVISION_GUEST_SELECT = {
   firstName: true,
   lastName: true,
   ageTier: true,
+  member: { select: { ageTier: true } },
   consentStatus: true,
   stayStart: true,
   stayEnd: true,
