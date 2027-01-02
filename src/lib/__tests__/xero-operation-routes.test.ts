@@ -1578,6 +1578,7 @@ describe("Xero operation admin retry routes", () => {
       const at = new Date("2026-06-30T00:00:00.000Z");
       const refused = { ...stuckRow, status: "FAILED", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", queueType: "BOOKING_INVOICE", lastErrorCode: "429", manuallyResolvedAt: null, xeroObjectId: null, replayable: true, requestPayload: {}, responsePayload: null, createdAt: at, updatedAt: at };
       mocks.xeroOperationFindMany.mockResolvedValue([{ ...refused, id: "op_sent", requestPayload: { createSending: { earlierSendUnanswered: true, cents: 20_000 } } }, { ...refused, id: "op_never" }]);
+      mocks.resolveFailedXeroOperationStates.mockResolvedValue(new Map());
       mocks.xeroOperationCount.mockResolvedValue(2);
       const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations?status=FAILED"));
       await expect(response.json()).resolves.toMatchObject({ data: [{ id: "op_sent", mayBeInXero: true }, { id: "op_never", mayBeInXero: false }] });
