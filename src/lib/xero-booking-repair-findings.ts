@@ -25,6 +25,7 @@ import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "
 import { refundRequestNoteVoidedWithNoLive, VOIDED_REQUEST_NOTE_HANDLED_BY } from "@/lib/xero-refund-note-status";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
+import { XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { mayRepeatAnUnansweredWrite } from "@/lib/xero-unanswered-write";
 import { toRetryableOperationMatch } from "./xero-booking-repair-object-resolution";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -54,6 +55,8 @@ export function addFinding(
   findings.push(input);
 }
 
+const isDateLockedRefundNote = (operation: { lastErrorCode: string | null }) => operation.lastErrorCode === XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE;
+
 /**
  * A repair offer to re-run an operation. It is auto-applied, so it takes only
  * the `retryable` match (#3635, `INV-INT-025`): a row an officer resolved in
@@ -62,7 +65,8 @@ export function addFinding(
  * offered but never auto-applied, whichever arm offers it; it would only be
  * refused again until finance has acted in Xero. ALP-1198 (`INV-INT-058`): nor is
  * a create, or a step after one, that Xero never answered: it could be done a
- * second time, so its text says to look in Xero first.
+ * second time, so its text says to look in Xero first. #4391: nor a request's fresh note whose day is locked, which a
+ * person was told to raise by hand.
  */
 export function buildRetryAction(
   bookingId: string,
@@ -75,7 +79,7 @@ export function buildRetryAction(
     bookingId,
     type: "REQUEUE_XERO_OPERATION" as const,
     description: `Requeue Xero operation ${operation.id} (${operation.entityType}/${operation.operationType}).${unanswered ? " Xero did not answer it, so what it sent may already be there: check Xero first." : ""}`,
-    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode) && !unanswered,
+    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode) && !isDateLockedRefundNote(operation) && !unanswered,
     payload: {
       operationId: operation.id,
     },
@@ -181,10 +185,12 @@ export function addUnsettledRefundCreditNoteFindings(
       severity: "warning",
       summary: voided
         ? `A refund request's Xero refund credit note was voided in Xero and nothing live replaces it. ${VOIDED_REQUEST_NOTE_HANDLED_BY}; this tool never raises one.`
+        : match && isDateLockedRefundNote(operation)
+        ? "Xero would not take a refund request's fresh credit note because its date is in a locked period. Raise it by hand in Xero, then mark the job resolved. Retry it only if that period is open again and nobody has raised one by hand."
         : match
         ? "A refund request's Xero refund credit note failed or did not finish. Retry it to raise the note for the amount paid back."
         : "A refund request's Xero refund credit note failed or did not finish, and cannot be retried here. Raise it by hand in Xero.",
-      safeToAutoApply: Boolean(match),
+      safeToAutoApply: Boolean(match) && !isDateLockedRefundNote(operation),
       details: { operationId: operation.id, operationStatus: operation.status },
       actionKeys,
     });

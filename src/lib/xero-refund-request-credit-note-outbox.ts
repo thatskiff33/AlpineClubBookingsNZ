@@ -25,13 +25,16 @@ import { startXeroSyncOperation } from "@/lib/xero-sync";
  * that the request's voided note needs a fresh one. Its row takes the request's
  * after-void key, which names the notes Xero voided, so the voided note's own
  * row never swallows it and Xero never replays it; and it carries the voided
- * note's own date (owner, 17 Oct 2026), for the note and its refund payment.
+ * note's own date (owner, 17 Oct 2026), for the note and its refund payment. It
+ * always queues a new row or refuses, so nobody is told a note is on its way
+ * when one is not: where the key would not name `voidedCreditNoteId` (a link that
+ * names no request), or where this fresh note was queued before.
  */
 export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
   paymentId: string;
   refundRequestId: string;
   amountCents: number;
-  reRaise?: { documentDate: string };
+  reRaise?: { documentDate: string; voidedCreditNoteId: string };
   createdByMemberId?: string;
   store?: Prisma.TransactionClient;
 }): Promise<{ queueOperationId: string | null; message: string }> {
@@ -40,7 +43,11 @@ export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
   if (amountCents <= 0) {
     return { queueOperationId: null, message: "No refund was paid back, so no credit note is required." };
   }
-  const correlationKey = refundRequestCreditNoteKey(paymentId, refundRequestId, params.reRaise ? await refundNoteKeyAfterVoidParts(paymentId, { refundRequestId }, db) : []);
+  const afterVoid = params.reRaise ? await refundNoteKeyAfterVoidParts(paymentId, { refundRequestId }, db) : [];
+  if (params.reRaise && !afterVoid.includes(params.reRaise.voidedCreditNoteId)) {
+    return { queueOperationId: null, message: "the app's record of the voided credit note does not say which refund request it was for. Make the credit note in Xero yourself, then answer with its number." };
+  }
+  const correlationKey = refundRequestCreditNoteKey(paymentId, refundRequestId, afterVoid);
 
   const resolvedCoverage = await readResolvedRefundCreditNoteCoverage(paymentId, db);
   if (resolvedCoverage.correlationKeys.includes(correlationKey)) {
@@ -62,6 +69,9 @@ export async function enqueueXeroRefundRequestCreditNoteOperation(params: {
     orderBy: { createdAt: "desc" },
     select: { id: true },
   });
+  if (existing && params.reRaise) {
+    return { queueOperationId: null, message: "a fresh credit note for this refund request was queued before. Find it on the Xero Operations page and retry it or mark it resolved there." };
+  }
   if (existing) {
     return {
       queueOperationId: existing.id,

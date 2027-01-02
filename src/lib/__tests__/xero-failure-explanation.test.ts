@@ -173,7 +173,8 @@ describe("explainXeroFailure: codes the app names itself", () => {
   });
 
   it("MUTATION (#4391): a refund request's fresh note whose day is locked goes to a person, and is never offered another date", () => {
-    const refused = { response: { statusCode: 400, body: { Message: "The document date cannot be before the period lock date." } } };
+    // xero-node rejects with its answer as JSON text.
+    const refused = JSON.stringify({ response: { statusCode: 400 }, body: { Message: "A validation exception occurred", Elements: [{ ValidationErrors: [{ Message: "The document date cannot be before the period lock date." }] }] } });
     const failure = refundNoteCreateFailure(refused, "2026-03-14");
     expect(failure).toBeInstanceOf(RefundNoteDateLockedError);
     const { lastErrorCode, lastErrorMessage } = xeroSyncErrorFields(failure);
@@ -184,6 +185,9 @@ describe("explainXeroFailure: codes the app names itself", () => {
     expect(explained.nextStep).not.toContain("which date to use");
     // Any other refusal, or a note with no date of its own to keep, is Xero's own error unchanged.
     expect(refundNoteCreateFailure(refused, null)).toBe(refused);
+    // Nor Xero's lock wording on an answer that does not prove the note was not made.
+    const unproven = new Error("The document date cannot be before the period lock date.");
+    expect(refundNoteCreateFailure(unproven, "2026-03-14")).toBe(unproven);
     const other = new Error("Xero 503 on create");
     expect(refundNoteCreateFailure(other, "2026-03-14")).toBe(other);
   });

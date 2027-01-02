@@ -159,7 +159,7 @@ export function formatBankRefundVoidCount(count: BankRefundVoidCount, options?: 
   const lines = [
     `Voided bank-transfer refund credit notes (undone only once XERO_ENABLE_BANK_REFUND_VOID_WRITES is on): ${count.voidedNotes}`,
     ...bucketLines(count.buckets),
-    `Voided refund-request credit notes (undone on the next nightly run, whatever XERO_ENABLE_BANK_REFUND_VOID_WRITES says): ${count.requestNotes.voidedNotes}`,
+    `Voided refund-request credit notes (the nightly run follows these up whatever XERO_ENABLE_BANK_REFUND_VOID_WRITES says): ${count.requestNotes.voidedNotes}`,
     ...bucketLines(count.requestNotes.buckets),
   ];
   if (count.paymentsWithSeveralVoids > 0) {

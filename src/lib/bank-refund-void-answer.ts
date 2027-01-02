@@ -32,6 +32,7 @@ import { checkRefundNoteAgainstPayment, refundNoteAsked, type CheckableRefundNot
 import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, judgedRefundNoteReading, readRefundNoteRaisingRow, REFUND_CREDIT_NOTE_LINK_WHERE, REFUND_NOTE_LINK_ROLES, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { readRefundRequestIdFromPayload, REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { asRecord } from "@/lib/xero-json";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -226,14 +227,11 @@ const BANK_FRESH_NOTE_NO_INVOICE_MESSAGE = freshNoteNoInvoiceMessage(bankRefundV
 
 /**
  * #4391 (owner, 17 Oct 2026, #4214): THE DAY A VOIDED REQUEST NOTE WAS DATED, which its fresh note and that note's
- * refund payment carry. What the app sent Xero when it raised the note, which a paid note cannot have changed since;
- * else, for a note made by hand, what Xero says now. Refused, never today, when neither says.
+ * refund payment carry. What Xero says now, as its date may have been changed there before the void; what the app sent
+ * only where Xero holds no such note or gives no date (a retired one, #5233). Refused, never today, when neither says.
  */
 async function voidedRequestNoteDate(paymentId: string, creditNoteId: string): Promise<string> {
-  const raised = asRecord((await readRefundNoteRaisingRow(paymentId, creditNoteId, prisma))?.requestPayload)?.creditNotes;
-  const sent = Array.isArray(raised) ? xeroCalendarDateText(asRecord(raised[0])?.date) : null;
-  if (sent) return sent;
-  let read: string | null;
+  let read: string | null = null;
   try {
     const { xero, tenantId } = await getAuthenticatedXeroClient();
     const response = await callXeroApi(
@@ -242,10 +240,15 @@ async function voidedRequestNoteDate(paymentId: string, creditNoteId: string): P
     );
     read = xeroCalendarDateText(response.body.creditNotes?.[0]?.date);
   } catch (error) {
-    logger.error({ err: error, creditNoteId, paymentId }, "Could not read a voided refund-request credit note's date from Xero (#4391)");
-    throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "credit note"), 409);
+    if (getXeroErrorStatusCode(error) !== 404) {
+      logger.error({ err: error, creditNoteId, paymentId }, "Could not read a voided refund-request credit note's date from Xero (#4391)");
+      throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "credit note"), 409);
+    }
   }
   if (read) return read;
+  const raised = asRecord((await readRefundNoteRaisingRow(paymentId, creditNoteId, prisma))?.requestPayload)?.creditNotes;
+  const sent = Array.isArray(raised) ? xeroCalendarDateText(asRecord(raised[0])?.date) : null;
+  if (sent) return sent;
   throw new ManualBookingPaymentError(`Xero gives no date for the credit note this refund had, so the app cannot raise one dated the same day. Make the credit note in Xero yourself, then answer "${bankRefundVoidAnswerCopy(true)["recorded-in-xero"].label}" with its number. Nothing was changed.`, 409);
 }
 
@@ -651,7 +654,8 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
     return;
   }
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;
-  const refundRequestId = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.refundRequestId ?? null;
+  const context = readBankRefundVoidFollowUpContext(input.task.reviewContext);
+  const refundRequestId = context?.refundRequestId ?? null;
   if (answer.answer === "recorded-in-xero") {
     await recordHandMadeRefundNoteLink(input.store, { paymentId: route.paymentId, taskId: input.task.id, amountCents: route.refundCents, note: answer.note, refundRequestId });
     return;
@@ -659,7 +663,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
   // The answer must be true when the treasurer reads it (review, money 5 and
   // security 1): no invoice, or no note queued, refuses the whole completion.
   if (!input.task.booking.payment?.xeroInvoiceId) throw new ManualBookingPaymentError(BANK_FRESH_NOTE_NO_INVOICE_MESSAGE, 409);
-  const queued = refundRequestId === null
+  const queued = !context || refundRequestId === null
     ? await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, {
       createdByMemberId: input.actingMemberId,
       refundMethod: "internet-banking",
@@ -668,7 +672,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
     })
     : await enqueueXeroRefundRequestCreditNoteOperation({
       paymentId: route.paymentId, refundRequestId, amountCents: route.refundCents,
-      reRaise: { documentDate: requiredDocumentDate(answer) },
+      reRaise: { documentDate: requiredDocumentDate(answer), voidedCreditNoteId: context.voidedCreditNoteId },
       createdByMemberId: input.actingMemberId, store: input.store,
     });
   if (!queued.queueOperationId) {

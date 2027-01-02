@@ -189,3 +189,12 @@ describe("the sentences an officer reads", () => {
     );
   });
 });
+
+it.each([
+  ["linked-twice", /both as the payment's own and as a refund request's/],
+  ["resolved-by-hand", /answer "Yes, I already recorded it in Xero myself" with that note's number, and do not ask for a fresh one/],
+])("MUTATION (#4391): a %s note says what to check before its refund is picked", (reason, expected) => {
+  render(<BankRefundVoidsToAnswerPanel rows={[{ ...pickRow, reason }]} />);
+  expect(screen.getByText(expected)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Pick the refund for/ })).toBeInTheDocument();
+});

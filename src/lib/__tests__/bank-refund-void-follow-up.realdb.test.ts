@@ -1208,7 +1208,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
         (await prisma.bookingLedgerLine.findFirstOrThrow({ where: { bookingId: BOOKING_ID, postingKey: `handback:${taskId}` }, select: { id: true } })).id;
       const [aLine, bLine] = [await lineOf(a), await lineOf(b)];
       // B is offerable (A, which N_A covers, is not).
-      const offered = (await scan.readPickableHandBackLines(prisma as never, PAYMENT_ID, BOOKING_ID, null)).map((line) => line.lineId);
+      const offered = (await scan.readPickableHandBackLines(prisma as never, { link: { role: "REFUND_CREDIT_NOTE" }, paymentId: PAYMENT_ID } as never, BOOKING_ID, null)).map((line) => line.lineId);
       expect(offered).toContain(bLine);
       expect(offered).not.toContain(aLine);
       // B's voided note (an older one naming no task) is matched to B and undone.

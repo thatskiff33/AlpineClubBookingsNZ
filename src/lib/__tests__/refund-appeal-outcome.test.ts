@@ -61,7 +61,7 @@ function db({
       ]),
     },
     auditLog: { findMany: vi.fn(async () => audits) },
-    manualRefundTask: { findMany: vi.fn(async () => tasks.map((task) => ({ status: "OPEN", ...task }))) },
+    manualRefundTask: { findMany: vi.fn(async () => tasks.map((task) => ({ kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", ...task }))) },
     cardRefundDashboardAnswer: { findMany: vi.fn(async () => answers) },
   };
 }

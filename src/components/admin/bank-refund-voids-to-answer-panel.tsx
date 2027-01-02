@@ -5,6 +5,7 @@ import { adminHref } from "@/lib/admin-hubs";
 import {
   BANK_REFUND_VOID_NOTES_ENDED,
   BANK_REFUND_VOIDS_TITLE,
+  bankRefundVoidAnswerCopy,
   bankRefundVoidNoteEnded,
   bankRefundVoidNoteKind,
   RETIRED_NOTE_NO_NEW_NOTE,
@@ -90,6 +91,15 @@ const NOTHING_TO_PICK_REASONS: Record<string, string> = {
   "amount-unknown": "Its amount cannot be read, and no bank refund on this payment is left to pick.",
   "card-refund":
     `${CARD_REFUND_STAYS} The app never raises its credit note again, not even after a later refund of the same payment, so raise one by hand in Xero if that refund should still show there. If Stripe failed that refund later and the app sent it again, this note may also have stood for the refund sent in its place: check whether that refund has a credit note of its own in Xero for its full amount, and if not, raise one by hand for what is missing.`,
+};
+
+/**
+ * #4391: what an officer must know before they pick for these, where a refund is there to pick: picking and then asking
+ * for a fresh note would leave two notes in Xero for one refund.
+ */
+const CHECK_BEFORE_PICKING: Record<string, string> = {
+  "linked-twice": `${NOTHING_TO_PICK_REASONS["linked-twice"]} Check the payment in Xero before you pick one.`,
+  "resolved-by-hand": `${NOTHING_TO_PICK_REASONS["resolved-by-hand"]} Check the payment in Xero first. If one does, pick the refund, then on Money to settle answer "${bankRefundVoidAnswerCopy(true)["recorded-in-xero"].label}" with that note's number, and do not ask for a fresh one.`,
 };
 
 /** A retired row's card-refund line: the record stays, and no second note is raised; Finance can Undo its retirement (#5678). */
@@ -252,6 +262,9 @@ export function BankRefundVoidsToAnswerPanel({
                     <div className="text-xs text-muted-foreground">
                       Some of the refunds it recorded are picked; {formatCents(row.remainingCents, format)} is still to pick.
                     </div>
+                  ) : null}
+                  {pickable && CHECK_BEFORE_PICKING[row.reason] ? (
+                    <div className="text-xs font-medium text-warning-11">{CHECK_BEFORE_PICKING[row.reason]}</div>
                   ) : null}
                   {row.mayAct ? null : (
                     <div className="text-xs font-medium text-warning-11" data-testid="bank-refund-voids-report-only">

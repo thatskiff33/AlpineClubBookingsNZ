@@ -63,6 +63,7 @@
  * and one each for the undone answers and the part closes when a payment has
  * a debt carried to a row of its own.
  */
+import { readStandingRefundRequestTasks } from "@/lib/refund-request-hand-backs";
 import { PaymentRecoveryOperationStatus, type Prisma, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
@@ -74,7 +75,6 @@ import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
-  refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
   cardRefundMadeForOperation,
@@ -218,7 +218,7 @@ function isApproved(request: { status: string }) {
 }
 
 /**
- * The bank or cash part of each approved appeal, by request id: still owed, dismissed, and the part of that declined by
+ * The bank or cash part of each approved appeal, by request id (#4391: as a voided note's re-confirmation left it): still owed, dismissed, and the part of that declined by
  * the person it was owed to. The officers' list reads it inside `readApprovedAppealOutcomes`; a personal data export reads it alone.
  */
 export async function readAppealHandBacks(
@@ -228,15 +228,9 @@ export async function readAppealHandBacks(
   const approved = requests.filter(isApproved);
   const outcomes = new Map<string, Pick<ApprovedAppealOutcome, "handBackOwedCents" | "handBackDismissedCents" | "handBackDeclinedCents"> & { completedCents: number }>();
   if (!approved.length) return outcomes;
-  const handBacks = await db.manualRefundTask.findMany({
-    where: {
-      occurrenceKey: { in: approved.map((request) => refundRequestHandBackOccurrenceKey(request.id)) },
-    },
-    select: { occurrenceKey: true, status: true, amountCents: true, dismissalOutcome: true },
-  });
+  const standing = await readStandingRefundRequestTasks(db, approved.map((request) => request.id));
   for (const request of approved) {
-    const key = refundRequestHandBackOccurrenceKey(request.id);
-    const tasks = handBacks.filter((task) => task.occurrenceKey === key);
+    const tasks = standing.get(request.id) ?? [];
     const cents = (counts: (task: (typeof tasks)[number]) => boolean) => tasks.filter(counts).reduce((sum, task) => sum + (task.amountCents ?? 0), 0);
     outcomes.set(request.id, {
       completedCents: cents((task) => task.status === "COMPLETED"),

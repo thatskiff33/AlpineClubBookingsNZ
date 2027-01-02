@@ -1,9 +1,11 @@
+import type { Prisma } from "@prisma/client";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
-import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { refundRequestIdOfHandBack } from "@/lib/manual-refund-task-settlement-rules";
+import { BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { refundRequestHandBackOccurrenceKey, refundRequestIdOfHandBack } from "@/lib/manual-refund-task-settlement-rules";
 
 /** What the two questions below read of a task. */
-export type RefundRequestTaskFacts = Parameters<typeof refundRequestIdOfHandBack>[0] & { reviewContext: unknown };
+export type RefundRequestTaskFacts = Parameters<typeof refundRequestIdOfHandBack>[0] & { reviewContext?: unknown };
 
 /**
  * #4391 (`INV-PAY-118`, `INV-ADDPAY-042`): THE REFUND REQUEST A HAND-BACK PAYS, or null. Its own hand-back names it in
@@ -23,4 +25,25 @@ export function refundRequestIdOfTask(task: RefundRequestTaskFacts): string | nu
  */
 export function handBacksUndoneByVoid(tasks: readonly RefundRequestTaskFacts[]): Set<string> {
   return new Set(tasks.flatMap((task) => (isBankRefundVoidFollowUpTask(task) ? (readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []) : [])));
+}
+
+/** Whether the task pays a member's APPEAL: its own hand-back, or the re-confirmation raised when Xero voided its note. */
+export function paysAppeal(task: RefundRequestTaskFacts): boolean {
+  const requestId = refundRequestIdOfTask(task);
+  return requestId !== null && !isHeldRefundRequestId(requestId);
+}
+
+/**
+ * The tasks that say where each request's bank refund stands now, by request id: its hand-back, or, once Xero voided its
+ * note, the "Refund to re-confirm" in its place. So a refund taken back out of the payment's records never reads as paid.
+ */
+export async function readStandingRefundRequestTasks(db: Pick<Prisma.TransactionClient, "manualRefundTask">, requestIds: readonly string[]) {
+  const select = { id: true, kind: true, status: true, paymentId: true, amountCents: true, occurrenceKey: true, dismissalOutcome: true, reviewContext: true } as const;
+  const handBacks = await db.manualRefundTask.findMany({ where: { occurrenceKey: { in: requestIds.map(refundRequestHandBackOccurrenceKey) } }, select });
+  // Only a completed hand-back has a note for Xero to void.
+  const paymentIds = [...new Set(handBacks.flatMap((task) => (task.status === "COMPLETED" && task.paymentId ? [task.paymentId] : [])))];
+  const followUps = paymentIds.length ? await db.manualRefundTask.findMany({ where: { ...BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, paymentId: { in: paymentIds } }, select }) : [];
+  const undone = handBacksUndoneByVoid(followUps);
+  const standing = [...handBacks, ...followUps].filter((task) => !undone.has(task.id));
+  return new Map(requestIds.map((id) => [id, standing.filter((task) => refundRequestIdOfTask(task) === id)]));
 }

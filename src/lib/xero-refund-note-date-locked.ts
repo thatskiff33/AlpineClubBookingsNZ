@@ -1,4 +1,4 @@
-import { isLockedPeriodRefusal } from "@/lib/xero-cash-credit-refusal";
+import { isDefiniteXeroPeriodLockRefusal } from "@/lib/xero-cash-credit-refusal";
 import { XERO_REFUND_NOTE_DATE_LOCKED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 /**
@@ -19,5 +19,5 @@ export class RefundNoteDateLockedError extends Error {
 
 /** The failure to record for a fresh note's refused create: the sentence above for a locked period, else Xero's own error. */
 export function refundNoteCreateFailure(error: unknown, freshNoteDate: string | null): unknown {
-  return freshNoteDate !== null && isLockedPeriodRefusal(error) ? new RefundNoteDateLockedError(freshNoteDate, { cause: error }) : error;
+  return freshNoteDate !== null && isDefiniteXeroPeriodLockRefusal(error) ? new RefundNoteDateLockedError(freshNoteDate, { cause: error }) : error;
 }

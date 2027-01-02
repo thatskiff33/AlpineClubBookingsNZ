@@ -314,21 +314,31 @@ describe("#4391: a refund request's fresh note is dated as the voided one was", 
     findUnique.mockResolvedValue(task);
   });
 
-  it("MUTATION: takes the date the app sent Xero with the voided note, with no Xero call", async () => {
-    raisingRow.mockResolvedValue({ id: "op", requestPayload: { creditNotes: [{ date: "2026-03-14" }], refundRequestId: "rr-1" }, responsePayload: null });
-    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-03-14" });
-    expect(getCreditNote).not.toHaveBeenCalled();
+  const sentOn = (date: string) => raisingRow.mockResolvedValue({ id: "op", requestPayload: { creditNotes: [{ date }], refundRequestId: "rr-1" }, responsePayload: null });
+  const inXero = (note: Record<string, unknown>) => getCreditNote.mockResolvedValue({ body: { creditNotes: [note] } });
+
+  it("MUTATION: takes the date Xero holds, which may have been changed there since the app sent it", async () => {
+    sentOn("2026-03-31");
+    inXero({ status: "VOIDED", date: "2026-04-01T00:00:00" });
+    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-04-01" });
+    expect(getCreditNote).toHaveBeenCalledWith("tenant", "cn-1");
   });
 
-  it("MUTATION: reads Xero for a note made by hand, and refuses rather than date it today when Xero gives none or cannot be read", async () => {
+  it("MUTATION: takes the date the app sent where Xero holds no such note, and refuses a hand-made one in words that can be acted on", async () => {
+    getCreditNote.mockRejectedValue(JSON.stringify({ response: { statusCode: 404 }, body: {} }));
+    sentOn("2026-03-14");
+    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-03-14" });
     raisingRow.mockResolvedValue(null);
-    getCreditNote.mockResolvedValue({ body: { creditNotes: [{ status: "VOIDED", date: "2026-02-02T00:00:00" }] } });
-    await expect(fresh()).resolves.toEqual({ answer: "fresh-note", documentDate: "2026-02-02" });
-    expect(getCreditNote).toHaveBeenCalledWith("tenant", "cn-1");
-    getCreditNote.mockResolvedValue({ body: { creditNotes: [{ status: "VOIDED" }] } });
+    await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Make the credit note in Xero yourself") });
+  });
+
+  it("MUTATION: never dates it today: refused when neither says, and when Xero cannot be read, whatever the app sent", async () => {
+    raisingRow.mockResolvedValue(null);
+    inXero({ status: "VOIDED" });
     await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("no date") });
+    sentOn("2026-03-14");
     getCreditNote.mockRejectedValue(new Error("offline"));
-    await expect(fresh()).rejects.toMatchObject({ status: 409 });
+    await expect(fresh()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("could not reach Xero") });
   });
 });
 

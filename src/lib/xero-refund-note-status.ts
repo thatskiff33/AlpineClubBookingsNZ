@@ -227,7 +227,7 @@ export async function refundRequestOwnNotes(
  * voided: its key names every one of the request's notes Xero voided (`refundNoteKeyAfterVoidParts`), so it can only
  * raise a note made after them. Such a row may be retried like any other; one from before the latest void may not.
  */
-function isReRaiseAfterVoids(operation: { correlationKey?: string | null; idempotencyKey?: string | null }, voidedNoteIds: Iterable<string>): boolean {
+export function isReRaiseAfterVoids(operation: { correlationKey?: string | null; idempotencyKey?: string | null }, voidedNoteIds: Iterable<string>): boolean {
   const parts = (operation.correlationKey ?? operation.idempotencyKey ?? "").split(":");
   const at = parts.indexOf("after-void");
   const named = new Set(at < 0 ? [] : parts.slice(at + 1));
@@ -266,7 +266,7 @@ export function refundRequestNoteVoidedWithNoLive(
 }
 
 /** #4391: where a refund request's voided note is settled, in every finding and refusal about one. */
-export const VOIDED_REQUEST_NOTE_HANDLED_BY = "Each night the app puts a refund like this back on the refund list under Money to settle, where the treasurer says whether to raise a fresh note";
+export const VOIDED_REQUEST_NOTE_HANDLED_BY = "Each night the app puts a refund like this back on the refund list under Money to settle, where the treasurer says whether to raise a fresh note, or lists it on Stuck States where it cannot tell which refund it was";
 
 /** #4391 (owner decision): why no retry or requeue path re-raises a voided refund request note. */
 export const VOIDED_REQUEST_NOTE_RETRY_REASON =

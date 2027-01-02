@@ -100,6 +100,7 @@ import {
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteRaisingRow,
   isRefundNoteLinkOf,
+  isReRaiseAfterVoids,
   recordedRefundNoteAmountCents,
   REFUND_CREDIT_NOTE_LINK_WHERE,
   REFUND_NOTE_LINK_ROLES,
@@ -547,16 +548,20 @@ async function blockingPaymentNoteCreateId(db: Reader, paymentId: string): Promi
 }
 
 /**
- * #4391: this request's own note create still queued or running, which could yet raise a live note for it. A failed one
- * holds nothing back: no retry raises a note for a request whose own was voided (`isRetryOfVoidedRefundRequestNote`).
+ * #4391: this request's own note create that could yet raise a live note for it: one queued or running, or a FRESH note a
+ * person asked for after a void that failed and may be retried (`isReRaiseAfterVoids`). Any other failed one holds nothing
+ * back: no retry raises a note for a request whose own was voided (`isRetryOfVoidedRefundRequestNote`).
  */
 async function unfinishedRequestNoteCreateId(db: Reader, paymentId: string, refundRequestId: string | null): Promise<string | null> {
   if (refundRequestId === null) return null;
   const rows = (await db.xeroSyncOperation.findMany({
-    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), status: { in: [...XERO_ACTIVE_OPERATION_STATUSES] } },
-    orderBy: { createdAt: "asc" }, select: { id: true, requestPayload: true, correlationKey: true, idempotencyKey: true },
+    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), status: { in: [...XERO_ACTIVE_OPERATION_STATUSES, "FAILED", "PARTIAL"] }, manuallyResolvedAt: null },
+    orderBy: { createdAt: "asc" }, select: { id: true, status: true, requestPayload: true, correlationKey: true, idempotencyKey: true },
   })) ?? [];
-  return rows.find((row) => readRefundRequestIdFromOperation(row) === refundRequestId)?.id ?? null;
+  const own = rows.filter((row) => readRefundRequestIdFromOperation(row) === refundRequestId);
+  if (own.length === 0) return null;
+  const { cancelledIds } = await refundRequestOwnNotes(paymentId, refundRequestId, db);
+  return own.find((row) => !["FAILED", "PARTIAL"].includes(row.status) || isReRaiseAfterVoids(row, cancelledIds))?.id ?? null;
 }
 
 /** #4391: what a refund request's own voided note calls for, once nothing has handled it and its amount is known (see the module comment). */
@@ -698,9 +703,12 @@ export async function readPickableHandBackLines(
   remainingCents: number | null,
 ): Promise<PickableHandBackLine[]> {
   const out: PickableHandBackLine[] = [];
-  for (const { line, refundRequestId } of await undoableHandBacksOf(db, note, bookingId)) {
+  const candidates = await undoableHandBacksOf(db, note, bookingId);
+  // #4391: nor one the payment's detail no longer holds, which no pick could take back: the row then takes an answer.
+  const unwindableCents = candidates.length > 0 ? await unwindableHandBackCents(db, note.paymentId) : 0;
+  for (const { line, refundRequestId } of candidates) {
     const amountCents = lineCents(line);
-    if (remainingCents !== null && amountCents > remainingCents) continue;
+    if (amountCents > unwindableCents || (remainingCents !== null && amountCents > remainingCents)) continue;
     if (await isLineStillCovered(db, note.paymentId, line, refundRequestId)) continue;
     out.push({ lineId: line.id, taskId: line.anchorId, amountCents, matchesNote: amountCents === remainingCents });
   }

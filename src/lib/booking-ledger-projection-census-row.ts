@@ -124,6 +124,8 @@ export type BookingLedgerCensusRow = {
     dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
     /** ALP-1136: what a late transfer's receipt held before it was set to 0, because the money never arrived. */
     neverArrivedReceiptCents?: number | null;
+    /** #4391: names the refund request a voided note's re-confirmation is for. */
+    reviewContext?: unknown;
   }>;
   modifications: ReadonlyArray<{
     id: string;

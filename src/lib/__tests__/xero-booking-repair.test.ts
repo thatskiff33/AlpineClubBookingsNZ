@@ -11489,7 +11489,7 @@ describe("a refund request's own note never answers for the payment's refund not
       code: "BLOCKED_BY_XERO_OPERATION",
       safeToAutoApply: false,
       actions: [],
-      summary: expect.stringMatching(/Money to settle, where the treasurer says whether to raise a fresh note; this tool never raises one\.$/),
+      summary: expect.stringMatching(/Money to settle, where the treasurer says whether to raise a fresh note, or lists it on Stuck States.*; this tool never raises one\.$/),
     });
 
     it("MUTATION: --apply raises nothing for a stale FAILED row once the request's note is voided", async () => {
@@ -11527,6 +11527,14 @@ describe("a refund request's own note never answers for the payment's refund not
       const overtaken = await run({ operations: [raisedRow, requestNote({ id: "operation_second", xeroObjectId: "cn_second", correlationKey: key("cn_request") }), fresh], links: [], payment: { refundedAmountCents: 3000 } });
       expect(overtaken.actions.map((action) => action.key)).not.toContain("retry:operation_fresh_note");
       expect(overtaken.findings).toContainEqual(officerDecides);
+    });
+
+    it("MUTATION (#4391): a fresh note whose day is locked is never retried by --apply, as a person was told to raise it by hand", async () => {
+      const key = "payment:payment_1:refund-request-credit-note:rr_1:v1:after-void:cn_request";
+      const locked = requestNote({ id: "operation_fresh_note", status: "FAILED", xeroObjectId: null, xeroObjectType: null, correlationKey: key, idempotencyKey: key, lastErrorCode: "REFUND_NOTE_DATE_LOCKED" });
+      const booking = await run({ operations: [raisedRow, locked], links: [], payment: { refundedAmountCents: 3000 } });
+      expect(booking.actions).toContainEqual(expect.objectContaining({ key: "retry:operation_fresh_note", safeToAutoApply: false }));
+      expect(booking.findings).toContainEqual(expect.objectContaining({ code: "BLOCKED_BY_XERO_OPERATION", safeToAutoApply: false, summary: expect.stringContaining("Raise it by hand in Xero, then mark the job resolved") }));
     });
 
     it("a live own note leaves the Retry as it was", async () => {
