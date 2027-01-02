@@ -144,6 +144,11 @@ export type MemberGuestConsentOutcome =
   /** Somebody (or the sweep) got there first. No side effects, ever. */
   | { outcome: "ALREADY_RESOLVED" };
 
+/** ALP-1442 (`INV-MOD-065`): an agreement left the booking with nothing to pay and the lodge had no room, so it was cancelled. */
+export function consentCancelledBooking(outcome: MemberGuestConsentOutcome): boolean {
+  return outcome.outcome === "APPROVED" && outcome.reprice?.repriced === true && outcome.reprice.freeHold.outcome === "cancelled";
+}
+
 export class MemberGuestConsentError extends Error {
   constructor(
     message: string,
@@ -1062,7 +1067,8 @@ async function runConsentAfterCommitSteps(
   // ALP-1230: after the Xero step, and not awaited, for the same reason. Never throws.
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) void tellOfficersOfHeldEditRefund(outcome.removal, format);
 
-  await notifyMemberGuestConsentOutcome({
+  // ALP-1442: "is confirmed on your booking" is false of one their yes cancelled, and its owner has the email about that.
+  if (!consentCancelledBooking(outcome)) await notifyMemberGuestConsentOutcome({
     format,
     bookingId,
     guestId,

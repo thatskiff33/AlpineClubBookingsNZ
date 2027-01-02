@@ -42,7 +42,7 @@ import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { useClubFormat } from "@/components/club-format-provider";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
-import { reviewReasonLabel } from "@/lib/review-reason-label";
+import { isNoRoomReview, reviewReasonLabel } from "@/lib/review-reason-label";
 
 type ReviewFilter = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
 
@@ -59,6 +59,7 @@ interface BookingReviewData {
   checkOut: string;
   status: string;
   finalPriceCents: number;
+  adminReviewReason: string | null;
   memberReviewJustification: string | null;
   adminReviewStatus: "PENDING" | "APPROVED" | "REJECTED" | null;
   adminReviewNotes: string | null;
@@ -552,7 +553,7 @@ export function BookingApprovalsPanel({
                   </div>
 
                   {booking.reviewCard && <ReviewNights card={booking.reviewCard} />}
-                  {!decided && !booking.holdsBeds && <NoBedsHeldNote status={booking.status} draftExpiresAt={booking.draftExpiresAt} />}
+                  {!decided && !booking.holdsBeds && <NoBedsHeldNote status={booking.status} draftExpiresAt={booking.draftExpiresAt} nothingToPay={isNoRoomReview(booking)} />}
 
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">

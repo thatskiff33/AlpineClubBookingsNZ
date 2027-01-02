@@ -11,6 +11,22 @@ export function automaticReviewReason(text: string): string {
   return `${AUTOMATIC}${text}`;
 }
 
+/**
+ * ALP-1442 (`INV-MOD-065`): why a review was opened on a booking that owes nothing, in a
+ * full lodge, which was neither booked nor cancelled because it had been invoiced, switched
+ * to bank transfer or paid before. The one review that is not about a child's nights:
+ * `isNoRoomReview` tells it apart by this sentence, and an edit with room clears it.
+ */
+export const NO_ROOM_REVIEW_REASON =
+  "This booking has nothing left to pay, but the lodge has no room for everyone on it, so it should be reviewed by an admin.";
+export const NO_ROOM_REVIEW_DETAIL = automaticReviewReason(
+  "it has an invoice, a bank transfer or an earlier payment, so it could not be cancelled without an officer. Declining it cancels it. To book it instead, free a bed, approve it, then save a change to it in Edit Booking.",
+);
+
+export function isNoRoomReview({ adminReviewReason }: { adminReviewReason?: string | null }): boolean {
+  return adminReviewReason === NO_ROOM_REVIEW_REASON;
+}
+
 /** The stored reason when a person wrote it; null for the site's own words, or none. */
 export function writtenReviewReason(reason: string | null): string | null {
   return reason?.startsWith(AUTOMATIC) ? null : reason;

@@ -1,7 +1,9 @@
 /**
- * The cancel of a booking on hold that the lodge has no room for, by the hold job
- * (`cron-confirm-pending.ts`): a hold bumped when it falls due, or a free one left on
- * hold (ALP-1431). Each records its own owed notices after it.
+ * The cancel of a booking not yet confirmed that the lodge has no room for. The hold job
+ * (`cron-confirm-pending.ts`): a hold bumped when it falls due, or a free one left on hold
+ * (ALP-1431). And an unpaid booking left with nothing to pay when someone leaves it or
+ * accepts a place on it (ALP-1442, `free-hold-settle.ts`). Each records its own owed
+ * notices after it.
  *
  * Locks (`INV-LOCK-001`): the caller holds `lock(1)` and then the booking's lodge key;
  * the cancel takes the member's credit key after both, before any row.
@@ -38,7 +40,7 @@ async function writeBumpedEvent(
 }
 
 /**
- * Cancel a hold the lodge has no room for, under the caller's locks: the guarded claim,
+ * Cancel a booking the lodge has no room for, under the caller's locks: the guarded claim,
  * beds, promo codes, payment links, account credit, ledger lines and the BUMPED event,
  * whose time is returned with the account credit given back. Null, and nothing written, when the claim was lost.
  */
@@ -47,6 +49,8 @@ export async function cancelHoldForFullLodge(
   booking: Pick<Booking, "id" | "lodgeId" | "checkIn" | "checkOut"> & Parameters<typeof bookingOwner>[0],
   journal: BookingJournalContext,
   event: Parameters<typeof writeBumpedEvent>[2],
+  /** The status the booking has under those locks: the claim is guarded on it. */
+  from: BookingStatus = BookingStatus.PENDING,
 ): Promise<{ cancelledAt: Date; creditRestoredCents: number } | null> {
   // The member's credit key comes before the promo rows released below (`INV-LOCK-002`).
   // An organisation has no credit ledger, so no key.
@@ -54,7 +58,7 @@ export async function cancelHoldForFullLodge(
   if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
 
   const claimed = await tx.booking.updateMany({
-    where: { id: booking.id, status: BookingStatus.PENDING },
+    where: { id: booking.id, status: from },
     data: {
       status: BookingStatus.CANCELLED,
       nonMemberHoldUntil: null,
@@ -62,7 +66,7 @@ export async function cancelHoldForFullLodge(
   });
   if (claimed.count === 0) {
     logger.info(
-      { bookingId: booking.id, job: "confirmPendingBookings" },
+      { bookingId: booking.id, from },
       "Booking already processed by another handler"
     );
     return null;

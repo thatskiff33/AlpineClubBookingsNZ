@@ -56,6 +56,7 @@ import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queu
 import logger from "@/lib/logger";
 import {
   clampAppliedCreditToBookingPrice,
+  lockBookingOwnerCreditLedger,
 } from "@/lib/member-credit";
 import { recordBookingNightAdjustments } from "@/lib/night-adjustment-write";
 import { prisma } from "@/lib/prisma";
@@ -232,6 +233,9 @@ export async function repriceBookingAfterGuestAcceptance(
   // guest's stored total. No booking is skipped for want of exact rows.
   const strands = valuedStrandNightPrices(booking.guests, booking);
 
+  // ALP-1442: a cancel for a full lodge gives credit back, and the owner's credit key comes
+  // before the promo rows locked below (`INV-LOCK-002`).
+  await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx);
   const lodgeId = booking.lodgeId ?? (await getDefaultLodgeId(tx));
   const decided = await priceStoredBookingPromotions(tx, {
     bookingId,
@@ -517,6 +521,7 @@ export async function repriceBookingAfterGuestAcceptance(
 
   const { freeHold } = await settleFreeHoldAfterEdit(tx, updatedBooking, {
     format, journal, today: dateOnlyInstantOf(todayAtClub), actorMemberId: params.actorMemberId, notifyMember: true, refuseWithoutBeds: false,
+    ...(lifecycle.owesNothing ? { leftFree: { bedsAsked: false } } : {}),
   });
 
   return {
@@ -658,6 +663,8 @@ export async function settleGuestAcceptanceRepriceAfterCommit(params: {
   });
 
   await tellOfficersOfHeldEditRefund(reprice, format); // ALP-1230
+  // ALP-1442: cancelled for a full lodge, so the owner has the email about that instead (`finishFreeHold`).
+  if (reprice.freeHold.outcome === "cancelled") return;
   // The ordinary edit's email, to the booking's owner (or an organisation's
   // contact), with the same old/new price, refund or credit and coverage note.
   await sendBookingModifiedEmail(

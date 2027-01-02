@@ -68,7 +68,7 @@ export function MemberGuestConsentCard({
   refusalWarning: string | null;
 }) {
   const [step, setStep] = useState<
-    "idle" | "approving" | "declining" | "approved" | "declined" | "error"
+    "idle" | "approving" | "declining" | "approved" | "cancelled" | "declined" | "error"
   >("idle");
   const [errorMessage, setErrorMessage] = useState("");
   // The outcome renders away from the clicked button, so move focus to it for
@@ -76,7 +76,7 @@ export function MemberGuestConsentCard({
   const outcomeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (step === "approved" || step === "declined" || step === "error") {
+    if (step === "approved" || step === "cancelled" || step === "declined" || step === "error") {
       outcomeRef.current?.focus();
     }
   }, [step]);
@@ -97,6 +97,7 @@ export function MemberGuestConsentCard({
       );
       const data = (await res.json().catch(() => ({}))) as {
         error?: unknown;
+        bookingCancelled?: unknown;
       };
       if (!res.ok) {
         // D-14: the server's refusal goes back to the member VERBATIM — this is
@@ -109,7 +110,7 @@ export function MemberGuestConsentCard({
         setStep("error");
         return;
       }
-      setStep(action === "APPROVE" ? "approved" : "declined");
+      setStep(data.bookingCancelled === true ? "cancelled" : action === "APPROVE" ? "approved" : "declined");
     } catch {
       setErrorMessage("We could not record your answer. Please try again.");
       setStep("error");
@@ -140,6 +141,30 @@ export function MemberGuestConsentCard({
               page is next loaded.
             </p>
           </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (step === "cancelled") {
+    return (
+      <Card className="border-warning-6 bg-warning-3">
+        <CardHeader>
+          <CardTitle headingLevel={2} className="text-warning-11">
+            This booking has been cancelled
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm text-warning-11">
+          <div ref={outcomeRef} tabIndex={-1} role="status" className="space-y-3 outline-none">
+            <p>
+              Thanks for saying yes. The lodge is full for these dates, so the
+              booking could not be confirmed and has been cancelled. You do not
+              have a place on it. {bookerFirstName} will be emailed.
+            </p>
+          </div>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/bookings">Back to my bookings</Link>
+          </Button>
         </CardContent>
       </Card>
     );

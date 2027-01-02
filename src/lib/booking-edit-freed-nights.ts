@@ -1,7 +1,7 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 import { collapseNightRuns } from "@/lib/bed-allocation-board-window";
 import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-guest-stay-ranges";
-import { bookingHoldsCapacity } from "@/lib/booking-status";
+import { bookingHoldsCapacity, bookingKeepsItsBeds } from "@/lib/booking-status";
 import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { waitlistOfferLodgeId, type FreedNightRange } from "@/lib/waitlist-queue";
@@ -32,6 +32,27 @@ type EditedBooking = BookedParty & {
 function bedsNeededOnNight(booking: BookedParty, night: Date): number {
   if (night < booking.checkIn || night >= booking.checkOut) return 0;
   return booking.wholeLodgeHold ? Infinity : countActiveGuestsForNight(booking.guests, night, booking);
+}
+
+/**
+ * Whether the beds a booking has already cover what an edit leaves (ALP-1442,
+ * `INV-LOCKOUT-042`): it keeps them whoever else has been given them since
+ * (`bookingKeepsItsBeds`), nobody is added, and no night needs more beds than before. Such
+ * an edit asks the lodge for nothing, so a full lodge is no reason to refuse it.
+ *
+ * `after` is the party and nights the edit's own bed check counts, so a stay under way is
+ * compared on the nights that check looks at.
+ */
+export function ownBedsCoverEdit(
+  booking: BookedParty & Parameters<typeof bookingKeepsItsBeds>[0],
+  after: Omit<BookedParty, "wholeLodgeHold">,
+  { addsGuests }: { addsGuests: boolean },
+): boolean {
+  if (addsGuests || !bookingKeepsItsBeds(booking)) return false;
+  const party = { ...after, wholeLodgeHold: booking.wholeLodgeHold };
+  return eachDateOnlyInRange(after.checkIn, after.checkOut).every(
+    (night) => bedsNeededOnNight(party, night) <= bedsNeededOnNight(booking, night),
+  );
 }
 
 /**

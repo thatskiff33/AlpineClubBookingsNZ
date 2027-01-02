@@ -314,16 +314,17 @@ export async function cancelBooking(
 
 /**
  * Cancel any provisional non-member child bookings linked to a cancelled
- * member booking. A child is only provisional while it remains PENDING: the
+ * member booking: a cancel's, or one cancelled as someone left it because it owed
+ * nothing and the lodge was full (ALP-1442, `finishFreeHold`). A child is only provisional while it remains PENDING: the
  * confirm-pending cron can concurrently claim and charge it. Each candidate is
  * therefore re-read and status-claimed under the same global -> per-lodge lock
  * order as the rest of the booking lifecycle. Only the successful claimant
  * runs the no-payment side effects (bed reconcile, promo cleanup, link
  * revocation, audit, event, email and waitlist processing).
  */
-async function cancelLinkedProvisionalChildBookings(
+export async function cancelLinkedProvisionalChildBookings(
   parentBookingId: string,
-  sessionUserId: string,
+  sessionUserId: string | null,
   ipAddress: string,
   format: ClubFormat,
   notifyMember = true

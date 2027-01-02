@@ -1541,7 +1541,7 @@ export async function modifyBookingBatch({
         status: editsUnpaidApprovedRequest ? booking.status : lifecycle.newStatus,
         organiserSettled: booking.organiserSettled,
         hasCapturedPayment: hasCapturedPayment(booking.payment),
-        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid,
+        settledAtZeroDollars: lifecycle.zeroDollarAutoPaid || lifecycle.owesNothing,
       });
     } catch (err) {
       if (err instanceof CreditElectionNotAllowedError) {
@@ -1947,6 +1947,7 @@ export async function modifyBookingBatch({
 
     const settled = await settleFreeHoldAfterEdit(tx, updatedBooking, {
       format, journal: preparation.journal, today: clubTodayDateOnly, actorMemberId: actor.id, notifyMember, refuseWithoutBeds: true,
+      ...(lifecycle.owesNothing ? { leftFree: { bedsAsked: pricingResult.bedCheck === "fits" || pricingResult.bedCheck === "overbooked" } } : {}),
     });
 
     return {
@@ -2235,7 +2236,7 @@ async function dispatchBatchPostTransactionSideEffects({
     ...(result.creditElectionChanged
       ? { creditElectionCents: result.creditElectionCents }
       : {}),
-    zeroDollarAutoPaid: result.zeroDollarAutoPaid,
+    zeroDollarAutoPaid: result.zeroDollarAutoPaid || result.freeHold.outcome === "booked",
     settlementMethod: result.settlementMethod,
     policyRetainedAmountCents: result.policyRetainedAmountCents,
     // Admin override recalculate (#1668): before/after dates, capacity decision

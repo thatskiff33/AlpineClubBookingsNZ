@@ -60,6 +60,7 @@ export async function settleReleasedStay(
     journal,
     guestsForPricing: stay.guests,
     skipBookingLifecycleRules: false,
+    booksUnpaidStay: true,
   });
   if (lifecycle.zeroDollarAutoPaid) {
     if (beds) await refuseWithoutBeds(tx, { ...current, status: releasedTo }, beds);
