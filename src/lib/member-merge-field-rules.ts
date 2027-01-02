@@ -82,7 +82,7 @@ const OR_BOOLEAN_FIELDS = ["requiresInduction", "hutLeaderEligible"] as const;
  * to populate; adding a field to `FILL_IF_BLANK_FIELDS` or to a group would
  * otherwise pass unclassified until someone extended the fixture too.
  *
- * The two CONDITIONAL rows (`hutLeaderEligibleAt`, `joinedDate`) are not here —
+ * The hand-pushed rows (`hutLeaderEligibleAt`, `joinedDate`, `rejoinedOn`) are not here —
  * they are pushed by hand rather than by a loop. That test finds them by
  * scanning this file for the literal field names handed to `fieldMergeRow`,
  * which is exhaustive for the same reason the constructor exists: it is the
@@ -243,6 +243,24 @@ export function mergeMemberFields(
         loser.joinedDate,
         earliest === null ? null : new Date(earliest),
         earliest !== null && earliest === lAt && earliest !== mAt ? "loser" : "master",
+      ),
+    );
+  }
+
+  // rejoinedOn: the latest return, whichever record the approval was made on.
+  {
+    const mAt = toTime(master.rejoinedOn);
+    const lAt = toTime(loser.rejoinedOn);
+    const fromLoser = lAt !== null && (mAt === null || lAt > mAt);
+    const latest = fromLoser ? lAt : mAt;
+    if (fromLoser) patch.rejoinedOn = new Date(lAt);
+    diff.push(
+      fieldMergeRow(
+        "rejoinedOn",
+        master.rejoinedOn,
+        loser.rejoinedOn,
+        latest === null ? null : new Date(latest),
+        fromLoser ? "loser" : "master",
       ),
     );
   }

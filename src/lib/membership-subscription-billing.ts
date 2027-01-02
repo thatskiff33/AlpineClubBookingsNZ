@@ -408,17 +408,17 @@ export async function buildSubscriptionBillingPreview(input: {
         dateOfBirth: true,
         ageTier: true,
         joinedDate: true, // #5190 PR 3: an in-season join after the birthday is the age-up day
+        rejoinedOn: true, // ALP-1472: the day an approval brought a returning member back
         createdAt: true, // #5190 PR 3: flags an age-up for a member added after it with no Joined Date
         billingFamilyGroupId: true,
         xeroContactId: true, // ALP-1462: whose other invoices can be looked for
-        // #5190 PR 3: with the assignment's `createdAt`, when the member came
-        // onto this season's books (`partSeasonJoin`).
-        subscriptions: { where: { seasonYear: input.seasonYear }, take: 1, select: { createdAt: true, status: true, uncountedXeroInvoices: true } },
+        // No `createdAt`: a season row never says when a member joined (`partSeasonJoin`).
+        subscriptions: { where: { seasonYear: input.seasonYear }, take: 1, select: { status: true, uncountedXeroInvoices: true } },
         seasonalMembershipAssignments: {
           where: { seasonYear: input.seasonYear },
           take: 1,
           select: {
-            createdAt: true,
+            createdAt: true, // #5190 PR 3: can be the day they joined (`partSeasonJoin`)
             membershipType: {
               select: {
                 id: true,

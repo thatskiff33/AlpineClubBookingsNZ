@@ -57,6 +57,7 @@ import {
   dateOnlyInstantOf,
   requireCalendarDate,
   startOfCalendarMonth,
+  type CalendarDate,
 } from "@/lib/club-time";
 import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
@@ -68,6 +69,7 @@ import type {
 } from "@/lib/membership-subscription-billing-types";
 import { seasonStartCalendarDateUnder, type AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
+  getSeasonEndCalendarDate,
   getSeasonEndDate,
   priceAgeUpEvent,
   seasonChargeLiabilityRule,
@@ -116,13 +118,13 @@ export interface AgeUpPlanMember {
   email: string;
   dateOfBirth: Date | null;
   joinedDate: Date | null;
+  /** The club day an approval last brought them back, which their old Joined Date does not say. */
+  rejoinedOn: Date | null;
   /** When the member record was made: an in-season one with no Joined Date is flagged. */
   createdAt: Date;
   ageTier: AgeTier;
-  /** This season's assignment, if any. Its `createdAt` is a season record (see `partSeasonJoin`). */
+  /** This season's assignment, if any. Its `createdAt` can be their join day (see `partSeasonJoin`). */
   seasonalMembershipAssignments: Array<{ createdAt: Date; subscriptionCategory: { isActive: boolean } | null }>;
-  /** This season's subscription row, if any: the other season record. */
-  subscriptions: Array<{ createdAt: Date }>;
 }
 
 /** What the main loop does with an aged-into-owing member. */
@@ -161,16 +163,15 @@ export interface AgeUpPlanner {
 /**
  * Why an age-up may be counted from a birthday that predates the member's
  * membership, or null when it may not (#5190 PR 3). Asked only of a member
- * nothing places in the season: one the season's run billed, or one with no
- * season record (see `partSeasonJoin`, which settles everyone else).
+ * nothing places in the season: one the season's run billed, or one
+ * `partSeasonJoin` finds no join day for (it settles everyone else).
  * - no Joined Date, and added to this app on or after the age-up day. A day's
  *   margin, so that `createdAt`, an instant, needs no club zone;
- * - a Joined Date before the season's first day, for a member with no season
- *   record whom the season's billing run did not bill (`billedThisSeason`
+ * - a Joined Date before the season's first day, for a member with no join day
+ *   in it whom the season's billing run did not bill (`billedThisSeason`
  *   false: a part-season charge for a member the season-start rule exempted).
- *   Approval keeps a rejoining member's Joined Date
- *   (`stampJoinedDateOnApproval`), so an old date alone cannot be told from a
- *   stale one.
+ *   A return the app has no approval for leaves an old date that cannot be
+ *   told from a continuing member's.
  */
 function joinedDateDoubt(
   member: Pick<AgeUpPlanMember, "joinedDate" | "createdAt">,
@@ -185,7 +186,7 @@ function joinedDateDoubt(
   }
   const joinedOn = calendarDateOfDateOnlyInstant(member.joinedDate);
   if (billedThisSeason || compareCalendarDates(joinedOn, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0) return null;
-  return `their Joined Date (${joinedOn}) is before this season and they have no membership record for this season`;
+  return `their Joined Date (${joinedOn}) is before this season and nothing else says when they joined this season`;
 }
 
 /** The club's zone through the caller's client (`INV-LOCK-004`), read once and only when asked for. */
@@ -206,21 +207,30 @@ function memoisedFeeOn(db: Db) {
   };
 }
 
+/** A stored day, or null when it is outside the season: a return in another season says nothing of this one. */
+function calendarDateInSeason(stored: Date, seasonYear: number, yearEndMonth: number): CalendarDate | null {
+  const on = calendarDateOfDateOnlyInstant(stored);
+  return compareCalendarDates(on, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0 &&
+    compareCalendarDates(on, getSeasonEndCalendarDate(seasonYear, yearEndMonth)) <= 0 ? on : null;
+}
+
 /**
  * The day a member exempt at the season's start joined, for their part-season
  * charge, and whether anything places them in the season (`inSeason`; when
  * nothing does, {@link joinedDateDoubt} is asked).
  *
- * A Joined Date in the season is the join day. Otherwise it is the club day of
- * the member's first season record, the earlier of their assignment and their
- * subscription row (which an approval, an assignment or a billing run writes):
- * approval keeps a rejoining member's old Joined Date and gives them their
- * season row, so that row is the day they rejoined. A record made before the
+ * A Joined Date in the season is the join day. Otherwise it is the earlier of
+ * the club day of this season's membership type assignment and the day in the
+ * season an approval brought them back (`rejoinedOn`). A join day before the
  * birthday changes nothing, as `resolveAgeUpEvent` counts a join only when it
  * is the later of the two.
+ *
+ * The member's season row (`MemberSubscription`) is never one (ALP-1472): a
+ * Xero check adds it to anyone it looks up and a contact change deletes it, so
+ * counting it let looking a member up change their bill.
  */
 async function partSeasonJoin(
-  member: Pick<AgeUpPlanMember, "joinedDate" | "seasonalMembershipAssignments" | "subscriptions">,
+  member: Pick<AgeUpPlanMember, "joinedDate" | "rejoinedOn" | "seasonalMembershipAssignments">,
   seasonYear: number,
   yearEndMonth: number,
   clubZone: ReturnType<typeof lazyClubZone>,
@@ -229,11 +239,14 @@ async function partSeasonJoin(
   if (stored && compareCalendarDates(stored, seasonStartCalendarDateUnder(seasonYear, yearEndMonth)) >= 0) {
     return { joinedDate: member.joinedDate, inSeason: true };
   }
-  const [first] = [member.seasonalMembershipAssignments[0]?.createdAt, member.subscriptions[0]?.createdAt]
-    .filter((made): made is Date => made !== undefined)
-    .sort((left, right) => left.getTime() - right.getTime());
+  const assignedAt = member.seasonalMembershipAssignments[0]?.createdAt;
+  const days = [
+    assignedAt && clubCalendarDateOf(assignedAt, await clubZone()),
+    member.rejoinedOn && calendarDateInSeason(member.rejoinedOn, seasonYear, yearEndMonth),
+  ].filter((joined): joined is CalendarDate => Boolean(joined));
+  const [first] = days.sort(compareCalendarDates);
   if (!first) return { joinedDate: member.joinedDate, inSeason: false };
-  return { joinedDate: dateOnlyInstantOf(clubCalendarDateOf(first, await clubZone())), inSeason: true };
+  return { joinedDate: dateOnlyInstantOf(first), inSeason: true };
 }
 
 export function createAgeUpPlanner(input: {
@@ -424,9 +437,9 @@ export function createAgeUpPlanner(input: {
         }
         if (!event.fromOwes) {
           // Aged into owing, but the main loop billed no part-season charge:
-          // one already covers them, or something else does. `event` counts no
-          // season record, so it dates a charge raised before they had one: the
-          // confirm that raised it wrote their season row.
+          // one already covers them, or something else does. `event` counts
+          // neither an assignment nor a return, so it still dates a charge
+          // raised from the birthday before one was recorded.
           const decidedOn = seasonCharge && calendarDateOfDateOnlyInstant(seasonCharge.decisionDate);
           const partSeasonCovers = seasonCharge !== null && decidedOn !== null && (
             compareCalendarDates(decidedOn, event.ageUpDate) === 0 ||

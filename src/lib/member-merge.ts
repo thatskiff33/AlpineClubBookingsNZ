@@ -2350,6 +2350,7 @@ function buildLoserSnapshot(loser: Member, xeroContactIdAtOpen: string | null) {
     xeroContactId: xeroContactIdAtOpen,
     googleSub: loser.googleSub,
     joinedDate: loser.joinedDate?.toISOString() ?? null,
+    rejoinedOn: loser.rejoinedOn?.toISOString() ?? null,
     createdAt: loser.createdAt.toISOString(),
   };
 }

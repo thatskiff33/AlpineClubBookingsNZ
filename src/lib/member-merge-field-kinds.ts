@@ -21,7 +21,7 @@ import { formatDateOnly, formatDateOnlyForTimeZone } from "@/lib/date-only";
  *   first half of every club day — on the screen whose whole purpose is to let a
  *   human judge which record is more recent, where `photoUpdatedAt` is a recency
  *   signal by construction (`INV-DATE-019`).
- * - `dateOfBirth`, `joinedDate` and `lifeMemberDate` are CALENDAR DAYS — their
+ * - `dateOfBirth`, `joinedDate`, `rejoinedOn` and `lifeMemberDate` are CALENDAR DAYS — their
  *   writers mean to pin them to UTC midnight as an encoding and not a moment
  *   (`INV-DATE-010`), and for a value stored that way the same truncation is
  *   exactly right (`INV-DATE-019`'s first exact boundary, with `INV-DATE-026`;
@@ -183,6 +183,9 @@ export const MERGE_FIELD_VALUE_KINDS: Readonly<
   // survives; the reason did not. This no longer defers to #2869: the SDK's
   // types and serialiser answer it here.
   joinedDate: "calendarDay",
+  // `DateTime? @db.Date`, written by approval alone, from the club day
+  // (`stampJoinedDateOnApproval`).
+  rejoinedOn: "calendarDay",
 };
 
 /**

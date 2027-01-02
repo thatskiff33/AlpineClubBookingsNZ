@@ -45,6 +45,7 @@ function baseMember(overrides: Record<string, unknown> = {}) {
     hutLeaderEligible: false,
     hutLeaderEligibleAt: null,
     joinedDate: null,
+    rejoinedOn: null,
     ...overrides,
   };
 }
@@ -203,6 +204,22 @@ describe("mergeMemberFields", () => {
       baseMember({ joinedDate: late }),
     );
     expect(patch.joinedDate).toBeUndefined();
+  });
+
+  it("keeps the later rejoinedOn, whichever record it is on (ALP-1472)", () => {
+    const earlier = new Date("2025-08-01");
+    const later = new Date("2026-07-01");
+    const merged = (master: Date | null, loser: Date | null) => {
+      const { patch, diff } = mergeMemberFields(baseMember({ rejoinedOn: master }), baseMember({ rejoinedOn: loser }));
+      const row = diff.find(({ field }) => field === "rejoinedOn");
+      return { patched: patch.rejoinedOn, shown: row?.result, source: row?.source, kind: row?.kind };
+    };
+    const kind = "calendarDay";
+    expect(merged(earlier, later)).toEqual({ patched: later, shown: later, source: "loser", kind });
+    expect(merged(null, later)).toEqual({ patched: later, shown: later, source: "loser", kind });
+    expect(merged(later, earlier)).toEqual({ patched: undefined, shown: later, source: "master", kind });
+    expect(merged(later, null)).toEqual({ patched: undefined, shown: later, source: "master", kind });
+    expect(merged(null, null)).toEqual({ patched: undefined, shown: null, source: "master", kind });
   });
 
   it("never merges auth/identity fields (email, passwordHash, 2FA, xeroContactId, role)", () => {
