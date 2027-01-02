@@ -7,16 +7,13 @@
  *    page offers Xero's own invoice (slice 1, `primaryXeroInvoiceOnOffer`) and
  *    nothing here runs, so a Xero club never gets a second document for the
  *    same debt.
- * 2. Titled "Invoice", with NO GST wording at all: no GST number, no "includes
- *    GST", no tax line. Owner decision of 20 Nov 2026: that form is made only
- *    for a booking whose tax anchor falls in no recorded period (the code
- *    baseline) or in a period the club recorded as not registered. A booking
- *    in a GST-registered period the club recorded (#5153's schedule,
- *    `INV-CONFIG-007`) is pointed at the club instead
- *    (`generatedInvoiceWaitsOnTaxPeriod`, read by the offer before this runs),
- *    until the "Tax invoice" form and the club GST number setting are built
- *    (#5291). Nothing here reads the schedule: the offer does, through
- *    `resolveAnchoredClubTax`.
+ * 2. Two forms. For a booking whose tax anchor falls in a GST-registered period
+ *    the club recorded (`INV-CONFIG-007`): titled "Tax invoice", with the
+ *    club's GST number and the GST included (#5291). Otherwise (no recorded
+ *    period, or one recorded as not registered): titled "Invoice", with NO GST
+ *    wording at all. Nothing here reads the schedule or works out tax: the
+ *    offer decides the form and hands over `taxInvoice`, whose GST is the
+ *    journal's recorded figure (`readBookingInvoiceGst`).
  * 4. The supplier is the club's legal name and postal address
  *    (`getClubInvoiceSupplier`), with the lodge named as the place of stay. No
  *    issuer contact line.
@@ -55,6 +52,7 @@ import {
   type GuestInvoiceLine,
   type GuestInvoiceLineGuest,
 } from "@/lib/booking-guest-invoice-lines";
+import type { BookingTaxInvoice } from "@/lib/booking-invoice-access";
 import type { BookingInvoiceSummary } from "@/lib/booking-invoice-summary";
 import { bookingInvoiceAccountRows, type BookingInvoiceSummaryRow } from "@/lib/booking-invoice-summary-rows";
 import {
@@ -71,11 +69,9 @@ import { CHANGE_FEE_LINE_DESCRIPTION } from "@/lib/xero-modification-line-items"
 import { workingBeeDiscountLabel } from "@/lib/working-bee-discount-label";
 import { promoAdjustmentLineDescription } from "@/lib/xero-promo-adjustment-lines";
 
-/**
- * The document's title. The "Tax invoice" form follows #5291; a booking in a
- * recorded GST-registered period is never offered this document.
- */
-export const BOOKING_INVOICE_TITLE = "Invoice";
+/** The document's title, without and with a `taxInvoice` (owner decision 2). */
+const BOOKING_INVOICE_TITLE = "Invoice";
+const BOOKING_TAX_INVOICE_TITLE = "Tax invoice";
 /** The mark on a booking the club has not approved yet (owner decision 5). */
 export const BOOKING_INVOICE_NOT_YET_APPROVED = "Not yet approved";
 export const BOOKING_INVOICE_NOT_YET_APPROVED_NOTE =
@@ -187,6 +183,8 @@ export interface BookingInvoiceInput extends BookingInvoiceLineSource {
   /** `bookingInvoiceSummary` for the booking: the booking page's own figures. */
   summary: BookingInvoiceSummary;
   notYetApproved: boolean;
+  /** The GST number and recorded GST of a "Tax invoice" (#5291); null for the plain "Invoice". */
+  taxInvoice: BookingTaxInvoice | null;
   /**
    * The download date, already formatted: the club's today through
    * `formatClubDate`, by the caller. Kept out of this module so it never pairs
@@ -199,7 +197,8 @@ export interface BookingInvoiceInput extends BookingInvoiceLineSource {
 }
 
 export interface BookingInvoiceData {
-  title: typeof BOOKING_INVOICE_TITLE;
+  title: typeof BOOKING_INVOICE_TITLE | typeof BOOKING_TAX_INVOICE_TITLE;
+  taxInvoice: BookingTaxInvoice | null;
   supplier: ClubInvoiceSupplier;
   placeOfStay: string;
   documentDate: string;
@@ -272,7 +271,8 @@ export function buildBookingInvoiceData(input: BookingInvoiceInput): BookingInvo
   ];
 
   return {
-    title: BOOKING_INVOICE_TITLE,
+    title: input.taxInvoice ? BOOKING_TAX_INVOICE_TITLE : BOOKING_INVOICE_TITLE,
+    taxInvoice: input.taxInvoice,
     supplier: input.supplier,
     placeOfStay: input.lodgeName,
     documentDate: input.documentDate,

@@ -199,6 +199,12 @@ export const MODEL_LEVEL_EXCLUSIONS: Record<string, string> = {
     "own Xero organisation may not carry. A fresh import keeps the " +
     "target's own setting, and a target with none keeps the defaults (INV-CONFIG-001) " +
     "-- instance-local",
+  ClubGstNumberSettings:
+    "the club's own GST number (#5291), printed on the tax invoices the app makes " +
+    "while Xero is off. It identifies THIS club to its tax authority, so importing it " +
+    "would print another club's number on a target's documents. A fresh import keeps " +
+    "the target's own number, and a target with none makes no tax invoice until its " +
+    "officer sets one (fail-closed) -- instance-local",
   PrivacyRetentionSettings:
     "the personal-data retention schedule (#4457): the windows after which the " +
     "nightly jobs PERMANENTLY DELETE email logs and rejected applications, " +

@@ -6,11 +6,10 @@
  * out here beyond formatting cents in the club's currency and locale
  * (`formatCents`, `INV-CONFIG-006`). The table header repeats on every page.
  *
- * What it never prints (owner decisions of 15 and 20 Nov 2026 on #5066): any
- * GST wording, number or tax line (a booking in a GST-registered period the
- * club recorded is never offered this document; its "Tax invoice" form is
- * #5291); a payment box or bank details (#4526); an invoice number; an issuer
- * contact line.
+ * The GST number and "GST included" rows print only on a "Tax invoice" (#5291,
+ * `data.taxInvoice`); the plain "Invoice" has no GST wording. Neither prints
+ * (owner decisions of 15 Nov 2026 on #5066) a payment box or bank details
+ * (#4526), an invoice number or an issuer contact line.
  *
  * The page geometry, header, amount rows and footer are the shared booking
  * document kit's (`booking-document-pdf.ts`), which the statement (#5292) draws
@@ -113,6 +112,7 @@ export function renderBookingInvoicePdf(data: BookingInvoiceData, format: ClubFo
     meta: [
       ["Date", data.documentDate],
       ["Booking reference", data.bookingReference],
+      ...(data.taxInvoice ? [["GST number", data.taxInvoice.gstNumber] as const] : []),
     ],
   });
   if (data.notYetApproved) drawNotYetApproved(p);
@@ -121,6 +121,7 @@ export function renderBookingInvoicePdf(data: BookingInvoiceData, format: ClubFo
   // The total, then the account rows the booking page's card shows, in its words.
   drawAmountRows(p, [
     { label: amountFieldLabel("Total", format), cents: data.totalCents, bold: true },
+    ...(data.taxInvoice ? [{ label: "GST included", cents: data.taxInvoice.gstCents, bold: false }] : []),
     ...data.accountRows.map((row) => ({ label: row.label, cents: row.cents, bold: row.emphasis })),
   ]);
 

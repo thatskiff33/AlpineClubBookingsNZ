@@ -155,6 +155,9 @@ export const MEMBER_MERGE_SNAPSHOT_SCALAR_COLUMNS: readonly string[] = [
   // #4632: who last saved a club tax period, the same last-writer note;
   // CLUB_TAX_PERIOD_SAVED is the full trail (ALP-757).
   "ClubTaxSettings.updatedByMemberId",
+  // #5291: who last saved the club's GST number, the same last-writer note;
+  // CLUB_GST_NUMBER_SAVED is the full trail.
+  "ClubGstNumberSettings.updatedByMemberId",
   // #5209: who last mapped a Xero tax category, the same last-writer note;
   // XERO_TAX_CATEGORY_MAPPED is the full trail.
   "XeroTaxCategoryMapping.updatedByMemberId",

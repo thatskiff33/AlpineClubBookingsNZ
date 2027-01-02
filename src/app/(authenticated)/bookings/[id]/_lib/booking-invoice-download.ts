@@ -9,17 +9,23 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { formatBookingReference } from "@/lib/booking-reference";
 import {
   generatedBookingInvoiceOnOffer,
-  generatedInvoiceWaitsOnTaxPeriod,
+  generatedInvoiceIsTaxInvoice,
   primaryXeroInvoiceOnOffer,
+  taxInvoiceOnOffer,
   type BookingCreditNote,
   type BookingInvoiceOffer,
+  type BookingTaxInvoice,
   type GeneratedInvoiceTaxPeriod,
 } from "@/lib/booking-invoice-access";
+import { recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { bookingHasAnySupplementaryInvoiceEvidence } from "@/lib/booking-supplementary-invoice-identities";
 import { clubDownloadFilename } from "@/lib/club-download-filename";
+import { readClubGstNumber } from "@/lib/club-gst-number-settings";
 import { getClubIdentity } from "@/lib/club-identity-settings";
 import { clubTaxPeriodIsRecorded } from "@/lib/club-tax-settings";
+import { readBookingInvoiceGst } from "@/lib/member-money/doors";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
+import { prisma } from "@/lib/prisma";
 import type { RateLimitResult } from "@/lib/rate-limit";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { resolveAnchoredClubTax } from "@/lib/xero-tax-anchors";
@@ -43,9 +49,10 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  *
  * XERO OFF (slice 2, owner decision 1). The invoice is the app's own document
  * (`GENERATED`, `generatedBookingInvoiceOnOffer`, rendered by
- * `renderGeneratedBookingInvoice`); there are no credit notes. A booking in a
- * GST-registered period the club recorded is pointed at the club instead (owner
- * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The read carries
+ * `renderGeneratedBookingInvoice`); there are no credit notes. For a booking in
+ * a GST-registered period the club recorded it is a "Tax invoice" (#5291), with
+ * the club's GST number and the GST the journal recorded; with either missing
+ * the booking is pointed at the club instead (`taxInvoiceOnOffer`). The read carries
  * the booking page's entitlement filter (#5459). A plain member who neither
  * owns the booking nor is a guest on it, and anyone asking for a removed
  * booking, gets no row and no relations — the same read as an id that does not
@@ -54,8 +61,9 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * nonetheless in hand, is not found before the module flags are read, so a
  * failed settings read cannot tell them the booking exists. A removed booking
  * is always cancelled and never on offer.
- * For a viewer who may see a booking that is still there, the module flags and
- * the tax schedule are both read strictly: a failed read offers nothing, and
+ * For a viewer who may see a booking that is still there, the module flags, the
+ * tax schedule, the GST number and the recorded GST are all read strictly: a
+ * failed read offers nothing, and
  * the download answers `SETTINGS_UNAVAILABLE`.
  * Everything below about Xero applies only while the Xero module is on.
  *
@@ -112,7 +120,7 @@ export type BookingInvoiceDownload =
   | { kind: "XERO_NOT_CONNECTED" }
   | { kind: "XERO_UNAVAILABLE" }
   | { kind: "AUDIT_FAILED" }
-  /** The club's module settings or tax schedule could not be read, so which document is the invoice is unknown. */
+  /** The club's module settings or GST records could not be read, so which document is the invoice is unknown. */
   | { kind: "SETTINGS_UNAVAILABLE" };
 
 /** Which of the booking's documents a download asks for: the invoice, one credit note, or the statement (#5292). */
@@ -122,13 +130,14 @@ export type BookingInvoiceDocument =
   | { kind: "STATEMENT" };
 
 /**
- * The booking's tax schedule or anchor could not be read, so whether the
- * generated document may be made is unknown. Never read as "no recorded
- * status": the page offers nothing and the download refuses (`SETTINGS_UNAVAILABLE`).
+ * The booking's tax schedule or anchor, the club's GST number or the booking's
+ * recorded GST could not be read, so which generated document may be made is
+ * unknown. Never read as "no recorded status", "no number set" or "not
+ * charged": the page offers nothing and the download refuses (`SETTINGS_UNAVAILABLE`).
  */
 export class BookingInvoiceSettingsUnavailableError extends Error {
   constructor(options?: { cause?: unknown }) {
-    super("The club's tax schedule could not be read, so no generated invoice is offered.", options);
+    super("The club's GST records could not be read, so no generated invoice is offered.", options);
     this.name = "BookingInvoiceSettingsUnavailableError";
   }
 }
@@ -146,6 +155,8 @@ const offerDependencies = {
   hasAnySupplementaryInvoice: bookingHasAnySupplementaryInvoiceEvidence,
   creditNotes: readBookingCreditNotes,
   generatedInvoiceTax: readGeneratedInvoiceTaxPeriod,
+  gstNumber: () => readClubGstNumber(),
+  recordedGst: (input: Parameters<typeof readBookingInvoiceGst>[1]) => readBookingInvoiceGst(prisma, input),
 };
 
 /**
@@ -191,8 +202,9 @@ export async function resolveBookingInvoiceOffer(
  * module was on (a supplementary invoice, or a credit note the app holds the
  * id of). One is enough to point the booking at the club instead: a generated
  * "Invoice" beside Xero's would be a second document for the same debt. Last,
- * the tax period at the booking's anchor (`generatedInvoiceWaitsOnTaxPeriod`);
- * a failed read throws `BookingInvoiceSettingsUnavailableError`, never GENERATED.
+ * which form the tax period at the booking's anchor gives it
+ * (`readGeneratedTaxForm`); a failed read there throws
+ * `BookingInvoiceSettingsUnavailableError`, never GENERATED.
  */
 async function generatedOffer(
   input: Parameters<typeof resolveBookingInvoiceOffer>[0],
@@ -212,16 +224,35 @@ async function generatedOffer(
       })
     ).length > 0;
   if (xeroDocuments) return { kind: "ASK_CLUB", staffViewer: viewer.nonOwnerAdminViewer, reason: "XERO_DOCUMENTS" };
-  let tax: GeneratedInvoiceTaxPeriod;
+  let form: Awaited<ReturnType<typeof readGeneratedTaxForm>>;
   try {
-    tax = await dependencies.generatedInvoiceTax(booking.id);
+    form = await readGeneratedTaxForm(booking, dependencies);
   } catch (error) {
     throw new BookingInvoiceSettingsUnavailableError({ cause: error });
   }
-  if (generatedInvoiceWaitsOnTaxPeriod(tax)) {
-    return { kind: "ASK_CLUB", staffViewer: viewer.nonOwnerAdminViewer, reason: "REGISTERED_TAX_PERIOD" };
-  }
-  return offer;
+  if ("refused" in form) return { kind: "ASK_CLUB", staffViewer: viewer.nonOwnerAdminViewer, reason: form.refused };
+  return { ...offer, taxInvoice: form.taxInvoice };
+}
+
+/**
+ * The plain "Invoice" (`taxInvoice: null`), a "Tax invoice" or why there is
+ * none (#5291). The GST number and the journal are read only for a booking in a
+ * recorded GST-registered period, and the journal only once there is a number.
+ * The cents matched against the journal are the ones the document bills: the
+ * booking's price and its recorded change fee (`bookingInvoiceSummary`).
+ */
+async function readGeneratedTaxForm(
+  booking: BookingDetailRecord,
+  dependencies: typeof offerDependencies,
+): Promise<{ taxInvoice: null } | ReturnType<typeof taxInvoiceOnOffer>> {
+  if (!generatedInvoiceIsTaxInvoice(await dependencies.generatedInvoiceTax(booking.id))) return { taxInvoice: null };
+  const gstNumber = await dependencies.gstNumber();
+  const gst = gstNumber === null ? null : await dependencies.recordedGst({
+    bookingId: booking.id,
+    stayCents: booking.finalPriceCents,
+    feeCents: recordedChangeFeeCents(booking.payment),
+  });
+  return taxInvoiceOnOffer(gstNumber, gst);
 }
 
 const FILE_NAME_STEM: Readonly<Record<BookingInvoiceDocument["kind"], string>> = {
@@ -285,7 +316,7 @@ const downloadDependencies = {
 
 /** The one document a download serves, once the offer has said yes to it. */
 type ServedDocument =
-  | { kind: "GENERATED"; notYetApproved: boolean }
+  | { kind: "GENERATED"; notYetApproved: boolean; taxInvoice: BookingTaxInvoice | null }
   | { kind: "XERO_INVOICE"; invoiceId: string; invoiceNumber: string | null }
   | { kind: "XERO_CREDIT_NOTE"; creditNote: BookingCreditNote }
   | { kind: "STATEMENT"; invoiceNumber: string | null; creditNotes: BookingCreditNote[] };
@@ -302,7 +333,7 @@ function servedDocument(
   document: BookingInvoiceDocument,
 ): ServedDocument | null {
   if (offer.kind === "GENERATED") {
-    return document.kind === "INVOICE" ? { kind: "GENERATED", notYetApproved: offer.notYetApproved } : null;
+    return document.kind === "INVOICE" ? offer : null;
   }
   if (offer.kind !== "XERO_INVOICE") return null;
   const invoiceId = booking.payment?.xeroInvoiceId;
@@ -335,6 +366,8 @@ async function fetchServedDocument(
         // (review finding 11): the document's date and its figures.
         metadata: {
           source: "GENERATED",
+          documentTitle: generated.data.title,
+          ...(served.taxInvoice ?? {}),
           notYetApproved: served.notYetApproved,
           documentDate: generated.data.documentDate,
           totalCents: generated.data.totalCents,

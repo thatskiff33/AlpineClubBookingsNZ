@@ -149,6 +149,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the read-only clearing report reads every Stripe clearing leg, and whether any input-GST leg is posted, through the boundary in its READ ONLY snapshot",
     importOnly: true,
   },
+  // #5291: the app's own "Tax invoice" prints the GST the journal recorded for the booking, never one worked out again.
+  "src/app/(authenticated)/bookings/[id]/_lib/booking-invoice-download.ts": {
+    reason: "the GST recorded on a booking's posted charge legs, for its tax invoice (`readBookingInvoiceGst`, read-only)",
+    importOnly: false,
+  },
   // #4997: the Xero fee poster claims the input GST the fee's R16 posted, so Xero and the journal agree.
   "src/lib/xero-stripe-provider-postings.ts": {
     reason: "the Stripe fee and payout poster reads a fee's R16 input-GST cents through the boundary (one read, no journal write)",

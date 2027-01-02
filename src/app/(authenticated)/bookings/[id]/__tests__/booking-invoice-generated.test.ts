@@ -55,7 +55,7 @@ const dependencies = (appliedCreditCents: number) => ({
 describe("renderGeneratedBookingInvoice", () => {
   it("builds the document from the booking, its owner, the club's today and the amount-owed read", async () => {
     const deps = dependencies(3_000);
-    const { body, data, balanceCents } = await renderGeneratedBookingInvoice(booking(), { notYetApproved: true }, deps);
+    const { body, data, balanceCents } = await renderGeneratedBookingInvoice(booking(), { notYetApproved: true, taxInvoice: null }, deps);
     expect(body.toString("latin1").startsWith("%PDF-")).toBe(true);
     expect(deps.amountOwed).toHaveBeenCalledTimes(1);
     expect(data).toMatchObject({
@@ -75,6 +75,13 @@ describe("renderGeneratedBookingInvoice", () => {
     expect(balanceCents).toBe(15_000);
   });
 
+  it("prints a Tax invoice's GST number and GST exactly as the offer gave them (#5291)", async () => {
+    const taxInvoice = { gstNumber: "12-345-678", gstCents: 2_347 };
+    const { body, data } = await renderGeneratedBookingInvoice(booking(), { notYetApproved: false, taxInvoice }, dependencies(0));
+    expect(data).toMatchObject({ title: "Tax invoice", taxInvoice, totalCents: 18_000 });
+    expect(body.toString("latin1")).toContain("$23.47");
+  });
+
   it("bills an organiser-pays organiser's own guests only, never the places the group settlement pays for", async () => {
     const joinerBooking = {
       status: "CONFIRMED",
@@ -91,7 +98,7 @@ describe("renderGeneratedBookingInvoice", () => {
         joins: [{ id: "join-1", booking: joinerBooking }],
       },
     });
-    const { data } = await renderGeneratedBookingInvoice(organiser, { notYetApproved: false }, dependencies(0));
+    const { data } = await renderGeneratedBookingInvoice(organiser, { notYetApproved: false, taxInvoice: null }, dependencies(0));
     expect(data.lines.filter((line) => line.kind === "GUEST").map((line) => line.guest)).toEqual(["Tama Teacher"]);
     expect(data.totalCents).toBe(18_000);
     expect(data.lines.reduce((sum, line) => sum + line.amountCents, 0)).toBe(18_000);

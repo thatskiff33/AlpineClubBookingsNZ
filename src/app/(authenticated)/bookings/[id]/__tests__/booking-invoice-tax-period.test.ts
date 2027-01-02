@@ -1,20 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5066, owner decision of 20 Nov 2026: with Xero off, a booking whose tax
- * anchor falls in a GST-registered period the club recorded gets the
- * ask-the-club line, not the generated "Invoice", until the "Tax invoice" form
- * exists (#5291). This runs the offer's real tax read — `resolveAnchoredClubTax`
- * over `loadClubTaxSchedule` and `readBookingTaxAnchorInstant` — against a
- * prisma double, so the anchor (when the booking was made; a group place's
+ * #5291: with Xero off, a booking whose tax anchor falls in a GST-registered
+ * period the club recorded gets the "Tax invoice"; every other booking gets the
+ * plain "Invoice". This runs the offer's real reads — `resolveAnchoredClubTax`
+ * over `loadClubTaxSchedule` and `readBookingTaxAnchorInstant`, the GST number
+ * and the journal's charge legs — against a prisma double, so the anchor (when the booking was made; a group place's
  * organiser's booking) and the recorded/baseline distinction are main's own.
  */
-const mocks = vi.hoisted(() => ({ booking: vi.fn(), periods: vi.fn() }));
+const mocks = vi.hoisted(() => ({ booking: vi.fn(), periods: vi.fn(), gstNumber: vi.fn(), event: vi.fn(), legs: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     booking: { findUnique: mocks.booking },
     clubTaxSettings: { findMany: mocks.periods },
+    clubGstNumberSettings: { findUnique: mocks.gstNumber },
+    memberMoneyEvent: { findUnique: mocks.event },
+    memberMoneyLine: { findMany: mocks.legs },
   },
 }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
@@ -56,8 +58,14 @@ const booking = (overrides: Record<string, unknown> = {}) =>
 
 const OWNER = { canSeeOwnerCredit: true, nonOwnerAdminViewer: false };
 const offer = (b = booking()) => resolveBookingInvoiceOffer({ booking: b, viewer: OWNER, modules: { xeroIntegration: false } });
-const GENERATED = { kind: "GENERATED", notYetApproved: false };
-const ASK_CLUB = { kind: "ASK_CLUB", staffViewer: false, reason: "REGISTERED_TAX_PERIOD" };
+const GENERATED = { kind: "GENERATED", notYetApproved: false, taxInvoice: null };
+const TAX_INVOICE = { kind: "GENERATED", notYetApproved: false, taxInvoice: { gstNumber: "12-345-678", gstCents: 1_304 } };
+const askClub = (reason: string) => ({ kind: "ASK_CLUB", staffViewer: false, reason });
+/** The booking's posted charge: $100.00, of which the journal recorded $13.04 as GST. */
+const CHARGE = {
+  account: "BOOKING_REVENUE", chargeIdentity: "booking:ckbooking1234567:charge", side: "CREDIT", amountCents: 8_696,
+  grossCents: 10_000, netCents: 8_696, taxCents: 1_304, taxCode: "GST_INCLUSIVE_1500BP", bookingId: "ckbooking1234567", lodgeId: "lodge-1",
+};
 
 const row = (id: string, effectiveFrom: string, registered: boolean) => ({
   id,
@@ -84,6 +92,9 @@ describe("the generated invoice's offer reads the tax period at the booking's an
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.periods.mockResolvedValue([]);
+    mocks.gstNumber.mockResolvedValue({ gstNumber: "12-345-678" });
+    mocks.event.mockResolvedValue({ id: "event-1" });
+    mocks.legs.mockResolvedValue([CHARGE]);
   });
 
   it("offers the Invoice to a club that never recorded a status, though the code baseline is registered", async () => {
@@ -101,12 +112,12 @@ describe("the generated invoice's offer reads the tax period at the booking's an
     expect(await offer()).toEqual(GENERATED);
   });
 
-  it("points a booking in a recorded registered period at the club, a stored baseline included", async () => {
+  it("offers a Tax invoice in a recorded registered period, a stored baseline included", async () => {
     mocks.periods.mockResolvedValue([REGISTERED_FROM_SEP]);
     madeAt(AFTER_SEP);
-    expect(await offer()).toEqual(ASK_CLUB);
+    expect(await offer()).toEqual(TAX_INVOICE);
     mocks.periods.mockResolvedValue([row("default", "2010-10-01", true)]);
-    expect(await offer()).toEqual(ASK_CLUB);
+    expect(await offer()).toEqual(TAX_INVOICE);
   });
 
   it("a booking made before a recorded registration keeps the baseline it was made under: the Invoice", async () => {
@@ -114,13 +125,13 @@ describe("the generated invoice's offer reads the tax period at the booking's an
     madeAt(BEFORE_SEP);
     expect(await offer()).toEqual(GENERATED);
     madeAt(AFTER_SEP);
-    expect(await offer()).toEqual(ASK_CLUB);
+    expect(await offer()).toEqual(TAX_INVOICE);
   });
 
-  it("a booking made before a recorded deregistration keeps the registered period it was made under: ask the club", async () => {
+  it("a booking made before a recorded deregistration keeps the registered period it was made under: the Tax invoice", async () => {
     mocks.periods.mockResolvedValue([REGISTERED_FROM_SEP, DEREGISTERED_FROM_OCT]);
     madeAt(BEFORE_OCT);
-    expect(await offer()).toEqual(ASK_CLUB);
+    expect(await offer()).toEqual(TAX_INVOICE);
     madeAt(AFTER_OCT);
     expect(await offer()).toEqual(GENERATED);
   });
@@ -129,9 +140,29 @@ describe("the generated invoice's offer reads the tax period at the booking's an
     mocks.periods.mockResolvedValue([REGISTERED_FROM_SEP, DEREGISTERED_FROM_OCT]);
     const place = booking({ parentBookingId: "organiser-booking" });
     madeAt(AFTER_OCT, BEFORE_OCT);
-    expect(await offer(place)).toEqual(ASK_CLUB);
+    expect(await offer(place)).toEqual(TAX_INVOICE);
     madeAt(BEFORE_OCT, AFTER_OCT);
     expect(await offer(place)).toEqual(GENERATED);
+  });
+
+  it("asks the club in a registered period with no GST number, no charge posted or another amount charged (#5291)", async () => {
+    mocks.periods.mockResolvedValue([REGISTERED_FROM_SEP]);
+    madeAt(AFTER_SEP);
+    for (const row of [null, { gstNumber: null }]) {
+      mocks.gstNumber.mockResolvedValueOnce(row);
+      expect(await offer()).toEqual(askClub("GST_NUMBER_MISSING"));
+    }
+    mocks.event.mockResolvedValueOnce(null);
+    expect(await offer()).toEqual(askClub("GST_NOT_RECORDED"));
+    expect(mocks.event).toHaveBeenCalledWith({ where: { eventKey: "booking-charge:ckbooking1234567" }, select: { id: true } });
+    mocks.legs.mockResolvedValueOnce([{ ...CHARGE, grossCents: 9_999 }]);
+    expect(await offer()).toEqual(askClub("GST_DIFFERS"));
+    mocks.legs.mockResolvedValueOnce([{ ...CHARGE, taxCode: null }]);
+    expect(await offer()).toEqual(askClub("GST_DIFFERS"));
+    for (const read of [mocks.gstNumber, mocks.event, mocks.legs]) {
+      read.mockRejectedValueOnce(new Error("database is down"));
+      await expect(offer()).rejects.toBeInstanceOf(BookingInvoiceSettingsUnavailableError);
+    }
   });
 
   it("refuses, never generating, when the schedule or the anchor cannot be read", async () => {

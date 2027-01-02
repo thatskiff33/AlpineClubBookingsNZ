@@ -48,7 +48,7 @@ describe("BookingInvoiceControl", () => {
     expect(screen.queryByText(/Xero/)).toBeNull();
   });
 
-  it("with Xero off, explains Xero documents, an extra charge and a recorded GST-registered period in the reader's voice (#5066 slice 2)", () => {
+  it("with Xero off, explains Xero documents and an extra charge in the reader's voice (#5066 slice 2)", () => {
     const { rerender } = render(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: false, reason: "XERO_DOCUMENTS" }} />);
     expect(screen.getByText("This booking's invoice is in the club's accounts. Please ask the club for a copy.")).toBeInTheDocument();
     rerender(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: true, reason: "XERO_DOCUMENTS" }} />);
@@ -59,13 +59,20 @@ describe("BookingInvoiceControl", () => {
     expect(screen.queryByText(/payment link|no single invoice/)).toBeNull();
     rerender(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: true, reason: "EXTRA_CHARGE" }} />);
     expect(screen.getByText("An extra charge has been raised on this booking, so no invoice is generated for it here. Check the booking's payments.")).toBeInTheDocument();
-    rerender(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: false, reason: "REGISTERED_TAX_PERIOD" }} />);
+    expect(screen.queryByText(/more than one invoice/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["GST_NUMBER_MISSING", "No tax invoice can be made for this booking until the club's GST number is set. Set it under Finance, GST."],
+    ["GST_NOT_RECORDED", "This booking has no recorded GST amount yet, so no tax invoice is made for it here."],
+    ["GST_DIFFERS", "This booking's recorded GST does not match its price, so no tax invoice is made for it here. Check the booking's charges."],
+  ] as const)("tells staff why there is no tax invoice (%s), and a member only to ask the club (#5291)", (reason, staff) => {
+    const { rerender } = render(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: true, reason }} />);
+    expect(screen.getByText(staff)).toBeInTheDocument();
+    rerender(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: false, reason }} />);
     expect(screen.getByText("Please ask the club for a copy of this booking's invoice.")).toBeInTheDocument();
     expect(screen.queryByText(/GST|tax/i)).toBeNull();
-    rerender(<BookingInvoiceControl bookingId="bk-1" offer={{ kind: "ASK_CLUB", staffViewer: true, reason: "REGISTERED_TAX_PERIOD" }} />);
-    expect(screen.getByText(/period the club recorded as GST-registered/)).toBeInTheDocument();
-    expect(screen.getByText(/Provide one from the club's own records\./)).toBeInTheDocument();
-    expect(screen.queryByText(/more than one invoice/)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -141,7 +148,7 @@ describe("BookingEditor renders the offer it is handed", () => {
     fetchMock.mockResolvedValue(response);
     render(
       <BookingEditor
-        booking={editorData({ invoiceOffer: { kind: "GENERATED", notYetApproved: true }, invoiceAccount: ACCOUNT })}
+        booking={editorData({ invoiceOffer: { kind: "GENERATED", notYetApproved: true, taxInvoice: null }, invoiceAccount: ACCOUNT })}
         canModify={false}
       />,
     );

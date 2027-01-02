@@ -18,6 +18,8 @@ const CONTENT_BOTTOM = PAGE.height - 24;
 export const LINE = 5;
 /** The supplier block's width (mm), clear of the title and date on the right. */
 const SUPPLIER_WIDTH = 100;
+/** The widest a header `meta` value may be (mm), leaving room for its label beside the supplier block. */
+const META_VALUE_WIDTH = 40;
 
 /** The kit's shared x positions (mm): labels end at `labelRight`, amounts at `right`. */
 export const DOCUMENT_COLUMNS = {
@@ -125,11 +127,16 @@ export function drawDocumentHeader(
 
   let metaY = PAGE.margin + 14;
   for (const [label, value] of header.meta) {
-    doc.setFont("helvetica", "bold");
-    p.text(`${label}:`, DOCUMENT_COLUMNS.labelRight - 2, metaY, right);
     doc.setFont("helvetica", "normal");
-    p.text(value, DOCUMENT_COLUMNS.right, metaY, right);
-    metaY += LINE;
+    // A long value (a GST number, say) wraps, and moves its label left, so
+    // neither runs over the other or into the supplier column.
+    const valueLines = p.wrap(value, META_VALUE_WIDTH);
+    const widest = Math.max(...valueLines.map((line) => doc.getTextWidth(line)));
+    valueLines.forEach((line, index) => doc.text(line, DOCUMENT_COLUMNS.right, metaY + index * LINE, right));
+    doc.setFont("helvetica", "bold");
+    p.text(`${label}:`, Math.min(DOCUMENT_COLUMNS.labelRight - 2, DOCUMENT_COLUMNS.right - widest - 2), metaY, right);
+    doc.setFont("helvetica", "normal");
+    metaY += valueLines.length * LINE;
   }
   p.y = Math.max(y, metaY) + 4;
 }

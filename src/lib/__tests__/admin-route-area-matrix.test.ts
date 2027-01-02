@@ -261,6 +261,8 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // than `finance:edit`; both divergences are pinned in
   // `admin-route-authorization-proof.test.ts`.
   "/api/admin/club-tax": "finance",
+  // #5291: read and write both follow this area (`finance:view`, `finance:edit`).
+  "/api/admin/club-gst-number": "finance",
   "/api/admin/stripe-fee-tax": "finance",
   // CT-1 (#2989): the club-timezone maintenance API. `support` is the area — it
   // is installation configuration, alongside /api/admin/modules and

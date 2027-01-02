@@ -40,6 +40,9 @@ function serve(
     if (String(url).includes("club-tax")) {
       return { ok: true, status: 200, json: async () => ({ state: { periods: [], earliestChangeDate: "2026-07-02", xeroIntegration: false, xeroRevenueRates: [] } }) }
     }
+    if (String(url).includes("club-gst-number")) {
+      return { ok: true, status: 200, json: async () => ({ gstNumber: null }) }
+    }
     if (write && init?.method === "PUT") return { ok: write.status < 300, status: write.status, json: async () => write.body }
     return { ok: true, status: 200, json: async () => ({ treatment, recordingEnabled }) }
   })
@@ -173,19 +176,21 @@ describe("who can change it", () => {
     signInAs(["FINANCE_USER"])
     render(<GstPageSections />)
     const banners = await screen.findAllByTestId("admin-view-only-banner")
-    expect(banners).toHaveLength(2)
+    expect(banners).toHaveLength(3)
     expect(banners[0]).toHaveTextContent(/GST history/)
-    expect(banners[1]).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
-    expect(banners[1]).toHaveTextContent(/Stripe's fee/)
-    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled()
+    expect(banners[1]).toHaveTextContent(/GST number.*finance edit access/)
+    expect(banners[2]).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
+    expect(banners[2]).toHaveTextContent(/Stripe's fee/)
+    for (const edit of screen.getAllByRole("button", { name: "Edit" })) expect(edit).toBeDisabled()
   })
 
   it("shows an empty banner on each card for a Full Admin", async () => {
     render(<GstPageSections />)
     await screen.findByText(/stays inside the Stripe fees expense/)
     const banners = screen.getAllByTestId("admin-view-only-banner")
-    expect(banners).toHaveLength(2)
+    expect(banners).toHaveLength(3)
     expect(banners[0]).toBeEmptyDOMElement()
     expect(banners[1]).toBeEmptyDOMElement()
+    expect(banners[2]).toBeEmptyDOMElement()
   })
 })

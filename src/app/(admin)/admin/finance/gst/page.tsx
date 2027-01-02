@@ -4,9 +4,10 @@ import { GstPageSections } from "./_components/gst-page-sections"
 
 /**
  * Finance › GST (ALP-757): the club's GST registration history, one dated
- * period at a time, and where the GST Stripe charges on its fee is recorded
- * (#4520). Not gated on the Xero module. Finance view reads; changing either
- * is Full Admin, enforced by `/api/admin/club-tax` and `/api/admin/stripe-fee-tax`.
+ * period at a time, its GST number (#5291), and where the GST Stripe charges on
+ * its fee is recorded (#4520). Not gated on the Xero module. Finance view reads.
+ * The number is finance edit (`/api/admin/club-gst-number`); the other two are
+ * Full Admin (`/api/admin/club-tax`, `/api/admin/stripe-fee-tax`).
  */
 export default function GstPage() {
   return (
@@ -14,7 +15,7 @@ export default function GstPage() {
       <AdminPageHeader
         eyebrow="Finance"
         title="GST"
-        description="Whether the club is GST-registered, at what rate, and how it files its GST returns, and where the GST Stripe charges on its fee is recorded."
+        description="Whether the club is GST-registered, at what rate, and how it files its GST returns, the GST number on the tax invoices this app makes, and where the GST Stripe charges on its fee is recorded."
       />
       <GstPageSections />
     </div>

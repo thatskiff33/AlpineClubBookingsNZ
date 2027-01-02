@@ -1,5 +1,7 @@
 import type { ClubIdentitySettings, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { historyNames, postHistoryEdit } from "./support/booking-ledger-history";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
 /**
@@ -12,11 +14,12 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  * (`bookingInvoiceSummary` over `loadBookingDetail` + `readBookingAmountOwed`)
  * cannot disagree. Each download writes its audit row in the database.
  *
- * The owner's decision of 20 Nov 2026 is read here too: a booking made in a
- * GST-registered period the club recorded gets the ask-the-club line, one made
- * in a period recorded as not registered gets the Invoice, through the real
- * schedule (`ClubTaxSettings`) and anchor (`Booking.createdAt`). Every other
- * case runs with no period recorded, the code baseline.
+ * The tax period is read here too: a booking made in a GST-registered period the
+ * club recorded gets the "Tax invoice" (#5291), one made in a period recorded as
+ * not registered gets the Invoice, through the real schedule
+ * (`ClubTaxSettings`) and anchor (`Booking.createdAt`). The Tax invoice's GST is
+ * compared with the legs the real confirmation and edit posters wrote. Every
+ * other case runs with no period recorded, the code baseline.
  */
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -29,7 +32,9 @@ const TWO_CODES = `${PREFIX}two-codes-booking`;
 const UNPRICED = `${PREFIX}unpriced-booking`;
 const MADE_REGISTERED = `${PREFIX}made-registered-booking`;
 const MADE_NOT_REGISTERED = `${PREFIX}made-not-registered-booking`;
-const BOOKINGS = [PAID, REVIEW, KEPT, TWO_CODES, UNPRICED, MADE_REGISTERED, MADE_NOT_REGISTERED];
+/** Made in the registered period with a promotion, then charged, edited and given a change fee by the real posters. */
+const CHARGED = `${PREFIX}charged-booking`;
+const BOOKINGS = [CHARGED, PAID, REVIEW, KEPT, TWO_CODES, UNPRICED, MADE_REGISTERED, MADE_NOT_REGISTERED];
 const PROMO = `${PREFIX}promo`;
 const PROMO_B = `${PREFIX}promo-b`;
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -196,13 +201,39 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
       await seedGuest(id, `${id}-adult`, { firstName: "Wiremu", ageTier: "ADULT", nights: [10_000, 10_000, 10_000] });
     }
 
+    await db.booking.create({
+      data: {
+        id: CHARGED,
+        memberId: MEMBER,
+        status: "CONFIRMED",
+        checkIn: day("2026-08-03"),
+        checkOut: day("2026-08-06"),
+        totalPriceCents: 30_000,
+        promoAdjustmentCents: -1_000,
+        discountCents: 1_000,
+        finalPriceCents: 29_000,
+        createdAt: new Date("2026-09-15T00:00:00.000Z"),
+      },
+    });
+    await seedGuest(CHARGED, `${PREFIX}charged-adult`, { firstName: "Hana", ageTier: "ADULT", nights: [10_000, 10_000, 10_000] });
+    await db.promoRedemption.create({
+      data: { bookingId: CHARGED, promoCodeId: PROMO, memberId: MEMBER, discountCents: 1_000, priceAdjustmentCents: -1_000 },
+    });
+    await db.payment.create({ data: { bookingId: CHARGED, amountCents: 29_000, status: "PENDING", source: "STRIPE" } });
+
     lodgeName = (await db.booking.findUniqueOrThrow({ where: { id: PAID }, select: { lodge: { select: { name: true } } } })).lodge.name;
   }, 60_000);
 
   afterAll(async () => {
     if (!db) return;
     await db.clubTaxSettings.deleteMany({ where: { id: { startsWith: PREFIX } } });
+    await db.clubGstNumberSettings.deleteMany({ where: { updatedByMemberId: MEMBER } });
     await db.auditLog.deleteMany({ where: { entityId: { in: BOOKINGS } } });
+    await db.auditLog.deleteMany({ where: { actorMemberId: MEMBER } });
+    await releaseBookingJournalForTeardown(db, BOOKINGS);
+    await db.bookingLedgerLine.deleteMany({ where: { bookingId: { in: BOOKINGS }, reversesLineId: { not: null } } });
+    await db.bookingLedgerLine.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
+    await db.bookingModification.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
     await db.memberCredit.deleteMany({ where: { memberId: MEMBER } });
     await db.promoRedemption.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
     await db.payment.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
@@ -233,7 +264,7 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
       balanceWhen: "NOW",
     });
 
-    const generated = await renderGeneratedBookingInvoice(booking, { notYetApproved: false });
+    const generated = await renderGeneratedBookingInvoice(booking, { notYetApproved: false, taxInvoice: null });
     expect(generated.data.lines).toEqual([
       expect.objectContaining({ kind: "GUEST", guest: "Aroha Fixture", nights: 2, ratePerNightCents: 10_000, amountCents: 20_000 }),
       expect.objectContaining({ kind: "GUEST", guest: "Aroha Fixture", nights: 1, ratePerNightCents: 12_000, amountCents: 12_000 }),
@@ -301,7 +332,7 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
   it("prints paid, kept and the balance for a reduction refunded only in part", async () => {
     const { renderGeneratedBookingInvoice } = await import("@/app/(authenticated)/bookings/[id]/_lib/booking-invoice-generated");
     const { loadBookingDetail } = await import("@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail");
-    const { data } = await renderGeneratedBookingInvoice((await loadBookingDetail(KEPT))!, { notYetApproved: false });
+    const { data } = await renderGeneratedBookingInvoice((await loadBookingDetail(KEPT))!, { notYetApproved: false, taxInvoice: null });
     expect(data.totalCents).toBe(30_000);
     expect(data.accountRows).toEqual([
       { label: "Account credit applied", cents: 0, emphasis: false },
@@ -316,7 +347,7 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
   it("prints one line per promo code, in the booker's order, from the real redemption rows", async () => {
     const { renderGeneratedBookingInvoice } = await import("@/app/(authenticated)/bookings/[id]/_lib/booking-invoice-generated");
     const { loadBookingDetail } = await import("@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail");
-    const { data } = await renderGeneratedBookingInvoice((await loadBookingDetail(TWO_CODES))!, { notYetApproved: false });
+    const { data } = await renderGeneratedBookingInvoice((await loadBookingDetail(TWO_CODES))!, { notYetApproved: false, taxInvoice: null });
     expect(data.lines.filter((line) => line.kind === "PROMO")).toEqual([
       { kind: "PROMO", description: "Promo adjustment - RACE5066", amountCents: -1_000 },
       { kind: "PROMO", description: "Promo adjustment - RACE5066B", amountCents: -500 },
@@ -337,7 +368,7 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
     expect(await db.auditLog.count({ where: { entityId: UNPRICED } })).toBe(0);
   });
 
-  describe("the tax period at the booking's anchor (owner decision, 20 Nov 2026)", () => {
+  describe("the tax period at the booking's anchor", () => {
     const offerFor = async (id: string) => {
       const { loadBookingDetail } = await import("@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail");
       const { resolveBookingDetailViewer } = await import("@/app/(authenticated)/bookings/[id]/_lib/booking-detail-viewer");
@@ -348,7 +379,7 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
 
     beforeAll(async () => {
       // With no recorded status, a booking made on 15 Sep is the code baseline's: the Invoice.
-      expect(await offerFor(MADE_REGISTERED)).toEqual({ kind: "GENERATED", notYetApproved: false });
+      expect(await offerFor(MADE_REGISTERED)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
       // The club records registration from 1 Sep 2026 and its end from 1 Oct 2026.
       await db.clubTaxSettings.create({ data: { id: `${PREFIX}tax-registered`, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: day("2026-09-01") } });
       await db.clubTaxSettings.create({ data: { id: `${PREFIX}tax-not-registered`, gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: day("2026-10-01") } });
@@ -358,14 +389,62 @@ async function seedGuest(bookingId: string, id: string, guest: { firstName: stri
       await db.clubTaxSettings.deleteMany({ where: { id: { startsWith: PREFIX } } });
     });
 
-    it("asks the club for a booking made in a recorded GST-registered period, and refuses its download", async () => {
-      expect(await offerFor(MADE_REGISTERED)).toEqual({ kind: "ASK_CLUB", staffViewer: false, reason: "REGISTERED_TAX_PERIOD" });
+    const askClub = (reason: string) => ({ kind: "ASK_CLUB", staffViewer: false, reason });
+
+    it("asks the club until the GST number is set, then until the booking's charge is posted (#5291)", async () => {
+      expect(await db.clubGstNumberSettings.count(), "ClubGstNumberSettings holds a row this suite did not write").toBe(0);
+      expect(await offerFor(MADE_REGISTERED)).toEqual(askClub("GST_NUMBER_MISSING"));
+      const { saveClubGstNumber } = await import("@/lib/club-gst-number-settings");
+      const request = new Request("http://localhost/api/admin/club-gst-number");
+      expect(await saveClubGstNumber(db, { gstNumber: "12-345-678", actingMemberId: MEMBER, request })).toEqual({ changed: true });
+      expect(await saveClubGstNumber(db, { gstNumber: "12-345-678", actingMemberId: MEMBER, request })).toEqual({ changed: false });
+      expect(await db.auditLog.count({ where: { actorMemberId: MEMBER, action: "CLUB_GST_NUMBER_SAVED" } })).toBe(1);
+
+      expect(await offerFor(MADE_REGISTERED)).toEqual(askClub("GST_NOT_RECORDED"));
       expect(await get(MADE_REGISTERED)).toEqual({ kind: "NOT_FOUND" });
       expect(await db.auditLog.count({ where: { entityId: MADE_REGISTERED } })).toBe(0);
     });
 
+    it("prints the journal's own GST on a promotion, an edit and a change fee, where splitting the total is a cent out (#5291)", async () => {
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
+      const { acquireLodgeCapacityLock } = await import("@/lib/lodge-capacity-lock");
+      const journal = await resolveBookingMoneyPostingContext();
+      const { lodgeId } = await db.booking.findUniqueOrThrow({ where: { id: CHARGED }, select: { lodgeId: true } });
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await acquireLodgeCapacityLock(tx, lodgeId);
+        await postStoredBookingConfirmationLedgerLines(tx, CHARGED, journal);
+      });
+      // $290.00 charged: 29,000 x 3/23 = 3,782.6.
+      expect(await offerFor(CHARGED)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: { gstNumber: "12-345-678", gstCents: 3_783 } });
+
+      await postHistoryEdit(db, { ...historyNames(PREFIX), officerId: MEMBER }, CHARGED, `${CHARGED}-edit`, {
+        reprice: { guestId: `${PREFIX}charged-adult`, stayDate: day("2026-08-05"), priceCents: 9_002 },
+        changeFeeCents: 2_500,
+        journal,
+      });
+      await db.bookingGuest.update({ where: { id: `${PREFIX}charged-adult` }, data: { priceCents: 29_002 } });
+
+      const legs = await db.memberMoneyLine.findMany({ where: { bookingId: CHARGED, account: { in: ["BOOKING_REVENUE", "FEE_REVENUE"] } } });
+      const journalGst = legs.reduce((sum, leg) => sum + (leg.side === "CREDIT" ? 1 : -1) * leg.taxCents!, 0);
+      // 28,002 and 2,500 split apart are 3,652 + 326; the 30,502 total split once would be 3,979.
+      expect(journalGst).toBe(3_978);
+      const result = await get(CHARGED);
+      expect(result.kind).toBe("PDF");
+      if (result.kind !== "PDF") return;
+      const content = result.body.toString("latin1");
+      for (const text of ["(Tax invoice)", "(12-345-678)", "($305.02)", "(GST included)", "($39.78)"]) expect(content).toContain(text);
+      const [audit] = await db.auditLog.findMany({ where: { entityId: CHARGED, action: "booking.invoice.downloaded" } });
+      expect(audit!.metadata).toMatchObject({ documentTitle: "Tax invoice", gstNumber: "12-345-678", gstCents: journalGst, totalCents: 30_502 });
+
+      // A price the journal was never charged: no figure is printed for it.
+      await db.payment.update({ where: { bookingId: CHARGED }, data: { changeFeeCents: 2_600 } });
+      expect(await offerFor(CHARGED)).toEqual(askClub("GST_DIFFERS"));
+    });
+
     it("generates the Invoice for a booking made in a period recorded as not registered", async () => {
-      expect(await offerFor(MADE_NOT_REGISTERED)).toEqual({ kind: "GENERATED", notYetApproved: false });
+      expect(await offerFor(MADE_NOT_REGISTERED)).toEqual({ kind: "GENERATED", notYetApproved: false, taxInvoice: null });
       const result = await get(MADE_NOT_REGISTERED);
       expect(result.kind).toBe("PDF");
       if (result.kind !== "PDF") return;

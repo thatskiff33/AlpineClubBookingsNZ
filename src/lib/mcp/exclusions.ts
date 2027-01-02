@@ -435,6 +435,8 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "GET /api/admin/club-tax",
       "PUT /api/admin/club-tax",
       "DELETE /api/admin/club-tax",
+      "GET /api/admin/club-gst-number",
+      "PUT /api/admin/club-gst-number",
       "GET /api/admin/stripe-fee-tax",
       "PUT /api/admin/stripe-fee-tax",
       "GET /api/admin/fee-configuration",
