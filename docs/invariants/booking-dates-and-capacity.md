@@ -1785,11 +1785,12 @@ capacity or double-booking violation.
 - **No "offer expired" email to a member never told**: the offer email's row
   not told, or, with no row, its notice still owed or past its cut-off unsent.
   The lapse is otherwise unchanged (`INV-CAP-042`). Officers get one owed
-  alert instead (D5, 24 Nov 2026), through the offer email's once-ever claim, so
+  alert instead (D5), through the offer email's once-ever claim, so
   the two go once (twice if both sent-stamp writes fail).
 - **Locks.** Restart or put-back: its own transaction, lock(1), then own and
-  offered lodges' keys (`INV-LOCK-002`). The restart's claim is guarded on
-  status, offer and original deadline; lost, it sends nothing.
+  offered lodges' keys (`INV-LOCK-002`). The restart's claim guards
+  status, offer and the original deadline its notice recorded (#5467); lost, it
+  sends nothing.
 - Guards: `waitlist-offer-window.test.ts`,
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.

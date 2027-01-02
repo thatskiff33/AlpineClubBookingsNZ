@@ -491,8 +491,10 @@ between the restart's read of `Lodge.active` and its commit. The booking's lodge
 never changes, and its offered lodge changes only under `lock(1)`, so the ids
 read before the lodge keys still hold after them. It re-reads the offer after
 the keys and claims with one `updateMany` guarded on `WAITLIST_OFFERED`, the offer's
-`waitlistOfferedAt` and its original deadline (`waitlistOfferExpiresAt` of the
-offer time), so it moves a deadline at most once per offer, writing only
+`waitlistOfferedAt` and its original deadline, which the member's owed notice
+recorded in the offer's transaction and nothing updates, so reading it before
+`lock(1)` is safe (#5467; a notice from an older release has none, and today's
+window works it out). So it moves a deadline at most once per offer, writing only
 `waitlistOfferExpiresAt` (and Prisma's `updatedAt`). A lost claim writes and
 sends nothing. When the offered lodge is switched off it does not restart: it
 runs the cross-lodge confirm's revert (`revertOfferToWaitlisted`,

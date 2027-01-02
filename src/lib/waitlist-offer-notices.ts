@@ -147,9 +147,9 @@ const memberInput = (owed: Omit<OwedWaitlistOffer, "position">) => ({
 
 /**
  * The offer email's marker, whether or not it still stands, for its id only
- * (it carries no payload): the id keys the
- * once-ever claim of the officers' "not sent" alert for this offer, which the
- * past-cut-off step and a never-told lapse share (owner decision D5).
+ * (it carries no payload): the id keys the once-ever claim of the officers'
+ * "not sent" alert for this offer, which the past-cut-off step and a
+ * never-told lapse share (owner decision D5).
  */
 export function waitlistOfferMemberMarker(bookingId: string, offeredAt: Date): OwedNoticeMarker {
   return owedNoticeMarker(memberIdentity(bookingId, offeredAt));

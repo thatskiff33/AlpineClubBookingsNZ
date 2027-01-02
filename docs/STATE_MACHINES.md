@@ -4220,7 +4220,10 @@ restarts the window first: a full window from the sweep's own clock, capped
 at the start of the check-in date in the club's time zone (owner decision D6)
 and never earlier than the deadline in force, in its own lock(1) and
 lodge-keys transaction whose claim is guarded on the status, the offer's
-`waitlistOfferedAt` and its original deadline. So each offer is restarted at
+`waitlistOfferedAt` and its original deadline. The member's notice recorded that
+deadline when the offer was made, so changing `WAITLIST_OFFER_HOURS` since does
+not lose the restart (#5467); for a notice from a release that recorded none,
+it is worked out from the window in force now. So each offer is restarted at
 most once; a later sweep sends with the deadline then in force. Then it sends,
 stating that deadline. An offer whose deadline passed unread but which the
 expiry has not yet reverted is revived this way. The restart moves only
