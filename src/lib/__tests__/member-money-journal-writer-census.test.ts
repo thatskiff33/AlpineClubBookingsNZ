@@ -169,6 +169,10 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
     importOnly: true,
   },
+  "src/lib/member-money-back-post.ts": {
+    reason: "#4521 (M9): the trial run's loop: the journal's context, and which groups an organiser paid for (read-only)",
+    importOnly: false,
+  },
   // ALP-1394: a joining fee's row, and what an earlier release charged without one.
   "src/lib/joining-fee-invoice.ts": {
     reason: "a fee with no row gets its amount and day from its R19 (`readPostedJoiningFees`, read-only); it locks the row and resolves the context through the doors, and payments post through subscription-xero-receipts.ts",
@@ -251,7 +255,8 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal",
   "src/lib/booking-ledger-back-post-history.ts": "#4521 (M9): a whole booking's charge history, for the trial run",
   // #4521 (M9 part 2a): history through the live doors, in a transaction that always throws its rollback.
-  "src/lib/member-money-back-post.ts": "R06 to R08 of an old booking, in the trial run that never saves",
+  "src/lib/member-money-back-post-booking.ts": "R06 to R08 of an old booking, in the trial run that never saves",
+  "src/lib/member-money-back-post-group.ts": "R15 of a paid group, in the trial run that never saves",
   "src/lib/member-money-back-post-refunds.ts": "R05, R12 and R14 of an old booking, in the trial run that never saves",
   // #4628 (M3c): through `postPendingBookingJournal`, from the lines the confirmation would post.
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",

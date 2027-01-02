@@ -3516,21 +3516,27 @@ seeded history (`scripts/booking-ledger-seed-gate.sh`).
 `pnpm run member-money:back-post` (`scripts/member-money-back-post.ts`) is a
 trial run. It works out what the member-money journal would hold of every old
 booking, prints it, and saves nothing. It posts each booking's whole history
-through the live posting code, checks it, and rolls it back.
+through the live posting code, checks it, and rolls it back. Where a group's
+organiser paid, the payment and every joiner it paid for are one item, all ready
+or all left out.
 
 Example: a booking made in March was paid $300.00 by card, then cut by $60.00,
 and $60.00 was refunded. The run prints charge $240.00, received $300.00,
-refunded to card $60.00, left owing $0.00.
+refunded to card $60.00, left owing $0.00. Another: an organiser paid $90.00 by
+card for two joiners at $45.00 each, and one was cancelled with $22.50 sent back.
+The run prints one group, each joiner with their own figures, both owing $0.00.
+If one joiner cannot be proved, all $90.00 is left out and the line names them.
 
 > **Run it on a restored copy, never on the live site.** It takes the club-wide
 > booking lock about once a booking, so on the live site members' payments,
-> edits and cancellations would wait behind it. Restore a backup to a throwaway
-> database first, as the cut-over gate above does for its rehearsal.
+> edits and cancellations would wait behind it. One large group can hold the lock
+> for up to 30 seconds, and payments and cancellations may fail in that time.
+> Restore a backup to a throwaway database first, as the cut-over gate above does for its rehearsal.
 
 ```bash
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several
-DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --booking <id>   # one booking; repeat for several. A paid joiner runs the whole group
+DATABASE_URL=<the restored copy> pnpm run member-money:back-post --limit <n>      # the first n bookings by id, a whole group counting as one
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --acknowledged <owner-file.json>
 DATABASE_URL=<the restored copy> pnpm run member-money:back-post --json           # the list, then the same as JSON
 ```
@@ -3543,11 +3549,10 @@ Xero or anyone's email. Bookings are named by id, never by a person's name.
 
 | Line | Meaning |
 | --- | --- |
-| `READY` | Every check passes. Any note under it is worth a look, not a fault |
+| `READY` | Every check passes. Any note under it is worth a look, not a fault. A `group` line says how the organiser paid, with a line for each joiner under it. A joiner nobody has paid for yet is run as a booking of their own |
 | `ALREADY POSTED` | The live site has already put all of it in the journal. One cancelled or cut after it was paid, with its refund still to go out or only part refunded, is right as it stands |
 | `LEFT OUT` | It cannot be proved, so none of it counts. The line gives the reason, both figures with the gap, and what to do |
-| `GROUP WAITS` | A group organiser's one payment. Groups are judged whole by the next part (Sekreton ALP-1441); their places are not run |
-| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
+| `NOT A SALE` | Money moved on a booking that was never confirmed, such as a card payment taken after it was cancelled, so there is no charge to post it against. On a `group` line, a card payment that came too late to pay for anyone and went back. Where received and given back differ, a person has to say whose the difference is. The summary also counts the ones with no money: requests, waitlist places, bookings cancelled unpaid, and ones marked paid by mistake and taken back |
 | `NOT PAID YET` | A bank transfer still to come. It joins the journal when it is paid |
 
 A gap line gives two figures: what the records say, or the ledger holds, and what
@@ -3563,14 +3568,19 @@ site**; then take a new backup, restore it and run the trial on that. The rest:
 | `HAND_BACK_QUESTION` | A voided Xero note suggests $60.00 went back by bank | An officer says once whether it did (owner decision D2), on the live site: [Stuck States](guides/stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded) where the refund has to be picked, then **Money to settle**. The live site asks only with `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`. Where the line says the nightly check has not finished, wait for it |
 | `LEGACY_REFUND_UNPROVEN` | The payment says $100.00 went back, and no stored Stripe record shows it | On the live site, fetch Stripe's records: `pnpm run member-money:stripe-evidence --since` |
 | `SALE_WITHOUT_CHARGE` | $200.00 paid by card and all refunded in Stripe, then cancelled: nothing stored says what the club charged | Give it to a developer |
+| `GROUP_JOINER_LEFT_OUT` | $90.00 paid for two joiners, and one has a night with no price | Put that joiner right on the live site. The line gives their own reason and what it asks |
+| `GROUP_PAID_AGAIN` | $90.00 by card, all refunded, then $45.00 by card for a new joiner, and the $90.00 payment is not in the journal | Nothing on the live site. It stays on the list with both payments. Give the list to the club's owner |
+| `GROUP_REFUND_NOT_RECORDED` | $45.00 went back in one old combined refund, or two refunds of $15.00 to one joiner were for two different debts, and no record says which was which. Or a group paid by bank transfer was cancelled, and no hand-back record says whose share of the $45.00 was repaid | Nothing on the live site. It stays on the list. Give the list to the club's owner |
+| `GROUP_SHARES_DO_NOT_RECONCILE` | The organiser paid $135.00 and the joiners' places add to $90.00 | Correct the group |
+| `PAID_DURING_THE_RUN` | The organiser paid $45.00 for a new joiner after the run had tried the group | Run it again |
 | `JOURNAL_REFUSED` | The database's own money checks refuse the $300.00 booking at the final save | Give it to a developer |
 | `JOURNAL_WOULD_NOT_PASS` | The app says a $60.00 card refund is still to send, and the journal would hold no such debt | Give it to a developer |
-| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking, or it did not finish in 30 seconds | Run it again |
+| `LOCK_TIMEOUT`, `TOOK_TOO_LONG` | Another writer held the booking or group, or it did not finish in 30 seconds | Run it again. A large refunded group can need more than 30 seconds (below) |
 
 **Days.** Each amount takes the day its own record says. A card payment takes
 Stripe's stored record. With none stored, the payment that settled the booking
-takes the event that recorded it paid, and any other payment takes its row's own
-day. A note names every amount whose day is not proved. That includes each bank
+takes the event that recorded it paid, a group's payment takes the day the app
+marked the group paid, and any other payment takes its row's own day. A note names every amount whose day is not proved. That includes each bank
 transfer Xero reported and each payment that came in with an imported booking,
 because the app kept when it was told, not when the money arrived. Fetch Stripe's records before the backup is taken
 (`pnpm run member-money:stripe-evidence --since`) to have fewer of those.
@@ -3581,17 +3591,22 @@ note gives the amount.
 
 **How long it takes.** In trials each booking held the lock for 0.2 to 0.3
 seconds, 0.9 at worst, with a 250 ms pause between bookings. Allow 45 to 50
-minutes for 5,000 bookings. The last line gives the lock times. Apart from
+minutes for 5,000 bookings. A group takes longer, and longer still as the journal
+grows: one of 20 joiners, all refunded, took 7 seconds on a nearly empty journal,
+18 to 22 seconds on one holding about 5,000 bookings, and did not finish in 60
+seconds on one holding about 20,000 (measured on a small test computer, 1 January
+2027). Past 30 seconds it is listed as `TOOK_TOO_LONG`. Making that read faster is
+Sekreton ALP-1357. The last line gives the lock times. Apart from
 those, two runs over the same copy give the same list.
 
-**Exit status.** 0 means nothing needs a person. 2 means a booking is left out, a
-paid group is waiting, a booking that is no sale received and gave back
+**Exit status.** 0 means nothing needs a person. 2 means a booking or a
+group is left out, a booking that is no sale received and gave back
 different amounts, or an acknowledgement matches nothing any more. 1 means the
 run itself failed.
 
 **The summary.** It totals the ready bookings, and the ones already posted,
 apart: what members still owe, refunds the club still owes, and account credit
-still to come. What the left-out bookings took and gave back, in money and in
+still to come. A ready group's joiners are in those totals. What the left-out bookings took and gave back, in money and in
 account credit, is said on a line of its own, from their own records, and is in no other figure.
 
 ### Census the booking ledger identity (#3340)

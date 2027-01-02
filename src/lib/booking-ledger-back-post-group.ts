@@ -32,6 +32,7 @@ import {
   type GroupChildPlan,
 } from "@/lib/booking-ledger-group-child-plan";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
+import { GROUP_CHILD_SIBLING_SELECT } from "@/lib/group-joiner-payment";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 
 /**
@@ -53,7 +54,7 @@ export async function planGroupChildBackPost(
   const siblings = await tx.booking.findMany({
     where: { parentBookingId: settlement.groupBooking.organiserBookingId, organiserSettled: true },
     orderBy: { id: "asc" },
-    select: { id: true, lodgeId: true, payment: { select: { amountCents: true, status: true, source: true } } },
+    select: GROUP_CHILD_SIBLING_SELECT,
   });
   const child = { id: booking.id, lodgeId: args.lodgeId, status: booking.status, cancelledWithoutSnapshot: args.cancelledWithoutSnapshot };
   return planGroupChildLines({

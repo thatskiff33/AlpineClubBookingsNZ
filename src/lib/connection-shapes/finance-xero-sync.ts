@@ -25,6 +25,7 @@ import type { XeroConnectionProbeResult } from "@/lib/xero-connection-probe";
 import type { ProcessStoredXeroInboundEventsResult } from "@/lib/xero-inbound/types";
 import type { XeroCanonicalLinkCleanupResult, XeroHistoricalBackfillResult } from "@/lib/xero-hardening-types";
 import type { XeroRecordActivityData } from "@/lib/xero-record-types";
+import type { ResolveInvoiceAsk } from "@/lib/xero-resolve-invoice-copy";
 import type { XeroTaxOverrideMismatchView } from "@/lib/xero-tax-override-safeguard";
 
 // --- Connection, health and usage -------------------------------------------
@@ -120,7 +121,7 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
       replaceReversalInvoiceAmountCents: number | null;
       reversalSaidNoneMade: boolean;
       reversalReplacedByInvoiceNumber: string | null;
-      resolveInvoiceAsk: "booking" | "extra" | null;
+      resolveInvoiceAsk: ResolveInvoiceAsk | null;
       resolveInvoiceAmountCents: number | null;
     }
   >;

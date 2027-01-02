@@ -10,6 +10,7 @@ import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sy
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_NEWEST_FIRST, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { ORGANISER_SHARE_RECEIPT_REASON, ORGANISER_EXTRA_RECEIPT_REASON, organiserExtraPaidPriceCents, readOrganiserExtraState, type OrganiserExtraInvoice } from "@/lib/organiser-extra-state";
+import { joinerShareCents } from "@/lib/group-joiner-payment";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { NO_APP_CASH_ALLOCATIONS } from "@/lib/xero-inbound/invoice-cash-evidence";
 import { postOrganiserExtraReceipts, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -41,8 +42,8 @@ export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<v
       if (cashCents > 0) {
         const primary = await tx.paymentTransaction.findFirst({ where: { paymentId: payment.id, kind: "PRIMARY", source: "INTERNET_BANKING" }, select: { id: true } });
         if (!primary) {
-          const extras = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id, reason: ORGANISER_EXTRA_RECEIPT_REASON, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { amountCents: true } });
-          const originalCents = Math.max(0, payment.amountCents - extras.reduce((sum, row) => sum + row.amountCents, 0));
+          const extras = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id, reason: ORGANISER_EXTRA_RECEIPT_REASON, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { amountCents: true, status: true, reason: true } });
+          const originalCents = Math.max(0, joinerShareCents({ amountCents: payment.amountCents, transactions: extras }));
           const booking = await tx.booking.findUniqueOrThrow({ where: { id: modification.bookingId }, include: { payment: true } });
           const billing = await resolveOrganiserBilling(tx, booking);
           if (!billing) throw new Error("Extra receipt has no organiser settlement");

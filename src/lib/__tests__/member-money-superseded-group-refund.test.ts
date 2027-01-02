@@ -32,6 +32,7 @@ import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readBookingReceiptC
 import { groupReceiptNamesPayment } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { catchUpSupersededGroupRefund, recordHandMadeSupersededGroupRefunds, recordRefusedSupersededGroupRefund, recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } from "@/lib/superseded-group-refund-journal";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { GROUP_TEST_CONTEXT, GROUP_TEST_LODGE, groupJournal } from "./support/member-money-group-fixture";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 
@@ -535,8 +536,12 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
 
     it("MUTATION: is not said to have settled the group, while the first is listed at its own cents", async () => {
       const g = await secondSettledNobody("REFUNDED");
-      for (const [child, amountCents] of [["a", 6_000], ["b", 4_000]] as const) g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`, stripeRefundId: `re_${child}`,
-        stripePaymentIntentId: "pi_group", amountCents, status: "succeeded" });
+      for (const [child, amountCents] of [["a", 6_000], ["b", 4_000]] as const) {
+        g.db.seed("paymentRefund", { id: `re_${child}`, paymentId: `${child}-payment`, stripeRefundId: `re_${child}`, stripePaymentIntentId: "pi_group", amountCents, status: "succeeded" });
+        // Each refund was made from a debt that names the first payment, and that is what says it paid for the joiner (#4521).
+        g.db.seed("paymentRecoveryOperation", { id: `debt-${child}`, type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", bookingId: child, paymentId: `${child}-payment`, paymentIntentId: "pi_group", amountCents,
+          idempotencyKey: buildOrganiserChildCancellationRefundKey("settlement", child), createdAt: new Date("2026-06-01T00:00:00.000Z") });
+      }
       expect(await g.findings()).toEqual([["GROUP_RECEIPT_WITHOUT_EVENT", null, "settlement", 10_000], ["GROUP_SHARE_UNBRIDGED", "a", "a-share", 6_000],
         ["GROUP_SHARE_UNBRIDGED", "b", "b-share", 4_000], ["GROUP_REFUND_BEFORE_RECEIPT", null, "settlement", 10_000]]);
     });

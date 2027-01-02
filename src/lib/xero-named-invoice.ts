@@ -1,9 +1,10 @@
 /**
- * ALP-1198 (`INV-INT-058`): A BOOKING INVOICE XERO MADE AND NEVER ANSWERED FOR,
- * ONCE AN OFFICER HAS GIVEN ITS NUMBER.
+ * ALP-1198 (`INV-INT-058`): A BOOKING INVOICE THE APP HAD NO RECORD OF, ONCE AN
+ * OFFICER HAS GIVEN ITS NUMBER: one Xero never answered for, or one the officer
+ * made by hand after the app's own failed (ALP-1295).
  *
  * `xero-resolve-booking-invoice.ts` checks the invoice in Xero and writes its id
- * on the unanswered row, with a mark that an officer named it. The row then runs
+ * on the failed row, with a mark that an officer named it. The row then runs
  * as any retry does, and `createXeroInvoiceForBooking` reads that invoice instead
  * of sending a new one. So everything after the create is the worker's own: the
  * link, the manifest, the card payment, the member's credit, the difference from
@@ -23,7 +24,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi } from "@/lib/xero-api-client";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { invoiceNamedBy, requestWithoutInvoiceMark, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
+import { invoiceNamedBy, namedInvoiceCheckedCents, namedInvoiceCheckedFeeCents, requestWithoutInvoiceMark, wasNonReplayable, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
 import { keptCreditLeftToAllocateCents } from "@/lib/xero-cancelled-booking-credit";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
@@ -42,8 +43,11 @@ export interface NamedBookingInvoice {
   operationId: string;
   invoiceId: string;
   invoiceNumber: string | null;
-  /** What the request Xero never answered asked for: the invoice was checked against it. */
+  /** What the invoice was checked against: what the stored request asked for or, where that raised nothing, what the booking was worth then. */
   askedCents: number;
+  /** That worth, where it is what the invoice was checked against; else null. */
+  checkedCents: number | null;
+  checkedFeeCents?: number | null;
   /** The edits already marked as settled against the primary invoice when that request was built; it stores them only where there were some. */
   markedModificationIdsAtBuild: readonly string[];
 }
@@ -58,7 +62,8 @@ export async function readNamedBookingInvoice(bookingId: string, db: Pick<Prisma
   for (const row of rows) {
     const namedBy = invoiceNamedBy(row);
     if (!namedBy || row.xeroObjectId === null) continue;
-    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, askedCents: invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
+    const checkedCents = namedInvoiceCheckedCents(row.requestPayload);
+    return { namedBy, operationId: row.id, invoiceId: row.xeroObjectId, invoiceNumber: row.xeroObjectNumber, checkedCents, checkedFeeCents: namedInvoiceCheckedFeeCents(row.requestPayload), askedCents: checkedCents ?? invoiceLineItemsTotalCents(storedInvoiceRequestLines(row.requestPayload).storedLines ?? []), markedModificationIdsAtBuild: markedEditsAtBuild(row.requestPayload) ?? [] };
   }
   return null;
 }
@@ -66,7 +71,8 @@ export async function readNamedBookingInvoice(bookingId: string, db: Pick<Prisma
 /**
  * The named invoice as Xero has it now, in the shape a create answers with. One
  * voided or deleted since is no longer this booking's invoice: the row forgets
- * it, so the next Retry makes a new one.
+ * it, so the next Retry makes a new one. A row an officer had marked
+ * non-replayable is so again: another invoice is theirs to make (ALP-1295).
  */
 export async function readNamedInvoiceFromXero(named: NamedBookingInvoice, bookingId: string, { xero, tenantId }: { xero: XeroClient; tenantId: string }): Promise<{ body: { invoices?: Invoice[] } }> {
   const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, named.invoiceId), {
@@ -75,12 +81,13 @@ export async function readNamedInvoiceFromXero(named: NamedBookingInvoice, booki
   const voided = cancelledInvoiceStatus(response.body.invoices?.[0]?.status);
   if (!voided) return response;
   const row = await prisma.xeroSyncOperation.findUnique({ where: { id: named.operationId }, select: { requestPayload: true } });
+  const neverSent = wasNonReplayable(row?.requestPayload);
   await prisma.xeroSyncOperation.updateMany({
     where: { id: named.operationId, xeroObjectId: named.invoiceId },
-    data: { xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null, requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row?.requestPayload, ["officer", "app"])) },
+    data: { ...(neverSent ? { replayable: false } : {}), xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null, requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row?.requestPayload, ["officer", "app"])) },
   });
   logger.warn({ bookingId, invoiceId: named.invoiceId, operationId: named.operationId, voided }, "The invoice named for a booking was voided or deleted in Xero before the app linked it (ALP-1198)");
-  throw new Error(`Invoice ${named.invoiceNumber ?? named.invoiceId} was ${voided.toLowerCase()} in Xero after ${named.namedBy === "officer" ? "its number was given" : "the app made it"}, so the app did not link it. ${VOIDED_INVOICE_RETRY_STEP}`);
+  throw new Error(`Invoice ${named.invoiceNumber ?? named.invoiceId} was ${voided.toLowerCase()} in Xero after ${named.namedBy === "officer" ? "its number was given" : "the app made it"}, so the app did not link it. ${neverSent ? "This operation is marked non-replayable, so the app makes no other. Make one in Xero if the booking still needs it, then resolve this operation with its number." : VOIDED_INVOICE_RETRY_STEP}`);
 }
 
 /** The invoice a create answered with. Xero hands back an earlier answer for a repeated request, even one voided since: never link that. */

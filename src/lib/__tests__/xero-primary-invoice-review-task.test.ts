@@ -352,7 +352,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     it("says to keep the invoice where the club kept some of the card payment", async () => {
       // MUTATION: the kept money left out, so the task says only to void or credit what is not due.
       expect(await wordsFor({ source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 10_000 })).toBe(
-        "Xero never answered for the primary invoice of Booking abcdefgh, and an officer has since found it there for $200.00. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept $100.00 of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above $100.00 and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).",
+        "The app had no record of the primary invoice of Booking abcdefgh, and an officer has since given its number: it is in Xero for $200.00. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept $100.00 of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above $100.00 and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).",
       );
     });
 
