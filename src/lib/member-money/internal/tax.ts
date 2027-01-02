@@ -1,6 +1,6 @@
 import { clubTaxRateOfCode, type ClubTaxTreatment } from "../../club-tax-settings";
 import { MAX_INTEGER_CENTS } from "../../money-input";
-import { allocateByLargestRemainder } from "../../largest-remainder";
+import { allocateByLargestRemainder } from "../../money-largest-remainder";
 
 /** A charge's frozen split: integer cents, gross = net + tax, and the code it was taxed under. */
 export interface MemberMoneyTaxSplit {

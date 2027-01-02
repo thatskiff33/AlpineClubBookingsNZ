@@ -2,7 +2,7 @@ import type { MemberMoneyOrigin } from "@prisma/client";
 import type { CalendarDate } from "../../club-time";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyLegPlan, type MemberMoneyPlan, type MemberMoneySource } from "./plan";
-import { allocateByLargestRemainder } from "../../largest-remainder";
+import { allocateByLargestRemainder } from "../../money-largest-remainder";
 import { splitUnderPostedCode } from "./tax";
 
 /**

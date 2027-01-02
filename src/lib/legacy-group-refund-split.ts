@@ -8,7 +8,7 @@ import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { groupSettlementChildWorthCents } from "@/lib/group-settlement-invoice-binding";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
-import { allocateByLargestRemainder } from "@/lib/largest-remainder";
+import { allocateByLargestRemainder } from "@/lib/money-largest-remainder";
 import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 import { formatCentsPlain } from "@/lib/utils";

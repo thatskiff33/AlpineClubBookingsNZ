@@ -10,7 +10,7 @@ import {
   type SubscriptionChargeFacts,
 } from "@/lib/member-money/internal/subscription-charges";
 import { memberMoneyEventKeys } from "@/lib/member-money";
-import { allocateByLargestRemainder } from "@/lib/largest-remainder";
+import { allocateByLargestRemainder } from "@/lib/money-largest-remainder";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/member-money-fixtures";
 
 /** #4519 (Ledger M7): R18, R19, the receipts and R20 as exact legs, before any database. */
