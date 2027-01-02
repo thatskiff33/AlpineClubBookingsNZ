@@ -191,12 +191,10 @@ async function readStripe<T>(paymentIntentId: string, read: () => Promise<T>): P
   }
 }
 
-/**
- * Is the settlement as it was read? Whole-group: its exact status, which also moves when its split is divided. Per joiner,
- * paid, part refunded and refunded are one: another joiner's close moves it (ALP-1454), not this debt.
- */
+/** Is the settlement as it was read? A whole-group close needs the exact status, which moves when its split is divided. */
 function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null, close: "per-joiner" | "whole-group"): boolean {
   if (current === null || read === null) return current === read;
+  // Another joiner's close moves it between paid, part refunded and refunded (ALP-1454), which is not this joiner's debt.
   const bothPaid = close === "per-joiner" && isCapturedTransactionStatus(current.status) && isCapturedTransactionStatus(read.status);
   return current.id === read.id && (bothPaid || current.status === read.status) && current.stripePaymentIntentId === read.stripePaymentIntentId;
 }
