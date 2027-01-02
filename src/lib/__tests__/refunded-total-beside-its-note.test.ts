@@ -16,10 +16,10 @@ import { decideXeroRefundedColumns } from "@/lib/xero-inbound/xero-refunded-colu
 
 const beside = (over: Record<string, number>) => m.beside.mockResolvedValue({ rowsCents: 0, provedCents: 0, unclearCents: 0, heldCents: 0, unclear: [], refundRaisedAt: null, ...over });
 /** $400 paid. `stored` is the total now, `links` what the live notes count. */
-async function decide({ stored, links, rows, corrections = 0, source = "INTERNET_BANKING" }: { stored: number; links: number; rows: number; corrections?: number; source?: string }) {
+async function decide({ stored, links, rows, corrections = 0, source = "INTERNET_BANKING", quiet = false }: { stored: number; links: number; rows: number; corrections?: number; source?: string; quiet?: boolean }) {
   const store = { paymentTransaction: { aggregate: async () => ({ _sum: { refundedAmountCents: rows } }) }, paymentRefund: { findMany: async () => [] } } as never;
   const payment = { id: "payment-1", bookingId: "booking-1", source, amountCents: 40_000, refundedAmountCents: stored, status: PaymentStatus.PARTIALLY_REFUNDED, booking: { organiserSettled: false } } as never;
-  const { refundedAmountCents, floorAlert } = await decideXeroRefundedColumns(store, { payment, decidedCents: links, correctionCents: corrections, creditNoteId: null });
+  const { refundedAmountCents, floorAlert } = await decideXeroRefundedColumns(store, { payment, decidedCents: links, correctionCents: corrections, creditNoteId: null, quiet });
   return { refunded: refundedAmountCents, alerted: floorAlert !== null };
 }
 
@@ -63,6 +63,17 @@ describe("the officers' shortfall email", () => {
 
   it("goes where the edit's own note will never be raised", async () => {
     await expect(short()).resolves.toEqual({ refunded: 40_000, alerted: true });
+  });
+
+  it("MUTATION: a recount that reports nothing keeps the same cents and never asks what would explain the gap", async () => {
+    beside({ rowsCents: 4_000, provedCents: 36_000 });
+    await expect(decide({ stored: 40_000, links: 36_000, rows: 4_000, quiet: true })).resolves.toEqual({ refunded: 40_000, alerted: false });
+    expect(m.voidWaits).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: not while the nightly job will settle a voided note by itself", async () => {
+    m.voidWaits.mockResolvedValue(true);
+    await expect(short()).resolves.toEqual({ refunded: 40_000, alerted: false });
   });
 
   it("MUTATION: not while that note can still be raised", async () => {

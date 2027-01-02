@@ -86,6 +86,9 @@ export const BANK_REFUND_VOIDS_TITLE = "Voided or retired bank refund notes to a
 /** The Stuck States list of card refunds that failed for good, as its panel and the refusal that sends an officer to it name it. */
 export const DEAD_CARD_REFUNDS_TITLE = "Card refunds Stripe gave up on";
 
+/** #4391: whether a listed note waits for a person here. One shown only for its Undo does not: its question is on Money to settle. */
+export const waitsForAnAnswer = (row: { reason: string }): boolean => row.reason !== "asked";
+
 /** #6010 (`INV-ADDPAY-069`): the Stuck States list of card refunds whose note was voided or retired: its heading and accessible name. */
 export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to answer";
 

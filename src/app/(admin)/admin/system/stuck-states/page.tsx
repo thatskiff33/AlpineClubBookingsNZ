@@ -49,6 +49,7 @@ import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund
 import { DeadCardRefundsPanel } from "@/components/admin/dead-card-refunds-panel";
 import { CardRefundsPaidTwiceList } from "@/components/admin/card-refunds-paid-twice-list";
 import { BankRefundVoidsToAnswerPanel } from "@/components/admin/bank-refund-voids-to-answer-panel";
+import { waitsForAnAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { listBankRefundVoidsToAnswerRows } from "@/lib/bank-refund-void-follow-up";
 import { CardRefundVoidsPanel } from "@/components/admin/card-refund-voids-panel";
 import { listCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
@@ -233,7 +234,7 @@ export default async function AdminStuckStatesPage() {
       ...(viewerCanViewFinance
         ? {
             deps: {
-              countBankRefundVoidsToAnswer: async () => bankRefundVoidsToAnswer.length,
+              countBankRefundVoidsToAnswer: async () => bankRefundVoidsToAnswer.filter(waitsForAnAnswer).length,
               countCardRefundVoidsToAnswer: async () => cardRefundVoidsToAnswer.length,
               listDeadCardRefundOperationIds: async () =>
                 new Set(deadCardRefunds.map((row) => row.operationId)),

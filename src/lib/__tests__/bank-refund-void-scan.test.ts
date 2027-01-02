@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hasVoidAwaitingFollowUp } from "@/lib/bank-refund-void-awaiting";
 import { countBankRefundVoids, formatBankRefundVoidCount } from "@/lib/bank-refund-void-count";
-import { bankRefundVoidFollowUpReviewContext } from "@/lib/bank-refund-void-follow-up-copy";
+import { bankRefundVoidFollowUpReviewContext, waitsForAnAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { bankRefundVoidFollowUpOccurrenceKey, bankRefundVoidPickOccurrenceKey, bankRefundVoidUndoneOccurrenceKey } from "@/lib/bank-refund-void-follow-up-key";
 import { listBankRefundVoidsForAPerson, resolvePickedUndo } from "@/lib/bank-refund-void-for-a-person";
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
@@ -240,10 +240,12 @@ describe("one refund is asked about in one place (#4391)", () => {
   it("while the question is open: a note part picked or linked twice keeps its row, one beside a live note is a spare, and a retired one is listed for its Undo", async () => {
     const { older } = twoVoidedNotes();
     const row = tables.xeroObjectLink.find((link) => link.id === older)!;
-    Object.assign(row, { metadata: { amountCents: 35_000, refundRequestId: "rr-1", status: "DELETED", [RETIRED_NOT_FOUND_IN_XERO_KEY]: { tenantId: "tenant", actorId: "officer", retiredAt: NIGHT.toISOString() } } });
+    Object.assign(row, { metadata: { amountCents: 20_000, refundRequestId: "rr-1", status: "DELETED", [RETIRED_NOT_FOUND_IN_XERO_KEY]: { tenantId: "tenant", actorId: "officer", retiredAt: NIGHT.toISOString() } } });
     expect(isStandingRetirement(row as never)).toBe(true);
     const [item] = await listBankRefundVoidsForAPerson({ ...(db as object), $queryRaw: async () => [{ id: older }] } as never);
-    expect(item).toMatchObject({ creditNoteId: "cn-older", reason: "asked", retiredNotFoundInXero: true, amountCents: 35_000, pickableLines: [] });
+    expect(item).toMatchObject({ creditNoteId: "cn-older", reason: "asked", retiredNotFoundInXero: true, amountCents: 20_000, pickableLines: [] });
+    // Shown, but not counted among the notes waiting here.
+    expect(waitsForAnAnswer(item!)).toBe(false);
 
     const twin = ownNote("cn-older", 35_000);
     expect(await classify(older)).toMatchObject({ kind: "unmatched", reason: "linked-twice" });

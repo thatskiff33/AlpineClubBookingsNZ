@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   listDeadCardRefunds: vi.fn(),
   listCardRefundsPaidTwice: vi.fn(),
   listBankRefundVoidsToAnswerRows: vi.fn(),
+  dashboardInput: undefined as { deps?: { countBankRefundVoidsToAnswer(): Promise<number> } } | undefined,
   listCardRefundVoidsToAnswer: vi.fn(),
   listDashboardRefundMatches: vi.fn(),
   listAnsweredRefundsWaiting: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock("@/lib/admin-permissions", () => ({
   hasAdminAreaAccess: (_user: unknown, { area }: { area: string }) => mocks.areas.includes(area),
 }));
 vi.mock("@/lib/stuck-state-dashboard", () => ({
-  getStuckStateDashboard: async () => ({
+  getStuckStateDashboard: async (input: typeof mocks.dashboardInput) => (mocks.dashboardInput = input, {
     generatedAt: "2026-07-01T00:00:00.000Z",
     totals: { affectedCount: 0, itemCount: 0, critical: 0, warning: 0, info: 0 },
     domains: [],
@@ -180,6 +181,14 @@ describe("who sees the card refunds Stripe gave up on", () => {
     expect(screen.getAllByTestId("bank-refund-voids-report-only")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Pick the refund for the voided refund note on booking B-123" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pick the refund for the voided refund note on booking B-456" })).toBeInTheDocument();
+  });
+
+  it("MUTATION (#4391): the dashboard counts the notes waiting here, not a retired one shown only for its Undo", async () => {
+    mocks.areas = ["support", "finance"];
+    const row = { linkId: "link-1", mayAct: true, bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", amountCents: 20_000, remainingCents: null, foundVoidedAt: "2026-06-30T00:00:00.000Z", reason: "no-line", partlyCoveredLines: [], pickableLines: [] };
+    mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([row, { ...row, linkId: "link-2", reason: "asked", retiredNotFoundInXero: true }]);
+    render(await AdminStuckStatesPage());
+    await expect(mocks.dashboardInput!.deps!.countBankRefundVoidsToAnswer()).resolves.toBe(1);
   });
 
   it("#4162 final review: a partly picked note says what is left; a row with nothing to pick says why in one line", async () => {

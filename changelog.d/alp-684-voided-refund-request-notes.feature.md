@@ -22,3 +22,7 @@
   `XERO_ENABLE_BANK_REFUND_VOID_WRITES` does not hold it back: it still governs a payment's own refund
   notes only. What to expect if you go back to the previous release is in
   [the upgrade guide](../docs/UPGRADING.md#voided-refund-request-credit-notes-are-undone-from-the-first-night-4391).
+
+  The alert that Xero shows fewer bank-transfer refunds than the club recorded is now also sent where the
+  payment's voided note is waiting for a person on Stuck States. Until now such a note silenced it. Where
+  the switch above is off, a payment's own voided notes still do.

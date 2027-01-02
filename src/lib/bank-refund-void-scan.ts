@@ -483,12 +483,11 @@ export async function classifyVoidedBankRefundNote(db: Reader, linkId: string): 
   const blockingOperationId = ofRequest ? await unfinishedRequestNoteCreateId(db, paymentId, refundRequestId) : await blockingPaymentNoteCreateId(db, paymentId);
   if (blockingOperationId) return result({ kind: "deferred", blockingOperationId }, base);
 
-  // #4391: one refund, one question. A note a person has begun to pick keeps its row, and so does one linked twice.
-  const asked = refundRequestId !== null && picks.count === 0 && !twin ? await openQuestionOfRequest(db, link, payment.bookingId, refundRequestId) : null;
-  if (asked) return result({ kind: "asked", followUpTaskId: asked.id, amountCents: asked.amountCents }, base);
-
   const recorded = await recordedRefundNoteAmountCents(paymentId, link, db);
   const amountCents = recorded !== null && Number.isSafeInteger(recorded) && recorded > 0 ? recorded : null;
+  // #4391: one refund, one question. A note a person has begun to pick keeps its row, and so does one linked twice.
+  const askedTaskId = refundRequestId !== null && picks.count === 0 && !twin ? await openQuestionOfRequest(db, link, payment.bookingId, refundRequestId) : null;
+  if (askedTaskId) return result({ kind: "asked", followUpTaskId: askedTaskId, amountCents }, base);
   // An unreadable amount allows one pick only: nothing says how much is left (review, money A).
   if (amountCents === null) {
     if (picks.count > 0) return result({ kind: "handled", by: "picked", followUpTaskId: null }, base);
@@ -579,14 +578,14 @@ async function unfinishedRequestNoteCreateId(db: Reader, paymentId: string, refu
  * left on the books: a second voided note of that request has nothing of its own to ask. Null once it is answered, and
  * where the request has a live note (the voided one is then a spare).
  */
-async function openQuestionOfRequest(db: Reader, link: VoidedLink, bookingId: string, refundRequestId: string): Promise<{ id: string; amountCents: number | null } | null> {
+async function openQuestionOfRequest(db: Reader, link: VoidedLink, bookingId: string, refundRequestId: string): Promise<string | null> {
   const open = (await db.manualRefundTask.findMany({
     where: { ...BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE, paymentId: link.localId, status: "OPEN" },
-    orderBy: { id: "asc" }, select: { id: true, amountCents: true, kind: true, occurrenceKey: true, reviewContext: true },
+    orderBy: { id: "asc" }, select: { id: true, kind: true, occurrenceKey: true, reviewContext: true },
   })) ?? [];
   const question = open.find((task) => refundRequestIdOfTask(task) === refundRequestId);
   if (!question || (await requestHandBacks(db, link, bookingId, refundRequestId)).length > 0) return null;
-  return (await refundRequestOwnNotes(link.localId, refundRequestId, db)).live === null ? question : null;
+  return (await refundRequestOwnNotes(link.localId, refundRequestId, db)).live === null ? question.id : null;
 }
 
 /** #4391: what a refund request's own voided note calls for, once nothing has handled it and its amount is known (see the module comment). */

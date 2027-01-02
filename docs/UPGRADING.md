@@ -209,9 +209,9 @@ the treasurer answers.
 
 **There is no switch and no count first.** `XERO_ENABLE_BANK_REFUND_VOID_WRITES`
 does not hold this back: it governs a payment's own refund notes only, and works
-as it did. With it on, a payment whose own voided note is waiting on **Stuck States**
-no longer silences the alert that Xero shows fewer refunds than the club recorded, and
-nor does a refund request's waiting note at any club. Nothing is emailed, and nothing is sent to Xero, until the treasurer
+as it did. With it on, a payment's own voided note waiting on **Stuck States** no longer
+silences the alert that Xero shows fewer refunds than the club recorded. A refund
+request's voided note holds that alert back only until the nightly job settles it. Nothing is emailed, and nothing is sent to Xero, until the treasurer
 answers. The job runs on the instance that runs the scheduled jobs, and only while
 the Xero module is on, whether or not Xero is connected. No migration runs.
 

@@ -4,6 +4,7 @@ import { createAuditLog } from "@/lib/audit";
 import {
   bankRefundVoidFollowUpReviewContext,
   bankRefundVoidNoteEnded,
+  waitsForAnAnswer,
 } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
@@ -576,5 +577,5 @@ export async function listBankRefundVoidsToAnswerRows() {
 
 /** How many voided notes wait for a person: the Stuck States dashboard's count for a viewer without the list. */
 export async function countBankRefundVoidsToAnswer(): Promise<number> {
-  return (await listBankRefundVoidsForAPerson(prisma as unknown as Prisma.TransactionClient)).length;
+  return (await listBankRefundVoidsForAPerson(prisma as unknown as Prisma.TransactionClient)).filter(waitsForAnAnswer).length;
 }
