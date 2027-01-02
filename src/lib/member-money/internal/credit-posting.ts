@@ -10,7 +10,7 @@ import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotAsOfWhere, creditLotWhere, findFundingLotsForNote, fundingLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { lockMemberMoneyPaymentRows, readMemberMoneyApplicationState } from "./application-read";
-import { readBookingLiveChargeCents, readPeakChargeCents } from "./booking-journal-read";
+import { readBookingLiveChargeCents, readHistoryCapCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
 import { creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
 import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditSystemApproval } from "./credit-plan";
@@ -311,7 +311,7 @@ async function drawApplication(db: Db, memberId: string, bookingId: string, cent
   // with no unique Payment row keeps its pre-M5c outcome: the checks below may still skip, and a post they allow
   // is refused by the store's own lock (`lockMemberMoneyPayment`), never here.
   if (mode === "post") await lockMemberMoneyPaymentRows(db, bookingId);
-  const liveChargeCents = await cachedCreditRead(cache.live, bookingId, () => (history ? readPeakChargeCents(db, bookingId, history.since) : readBookingLiveChargeCents(db, bookingId)));
+  const liveChargeCents = await cachedCreditRead(cache.live, bookingId, () => (history ? readHistoryCapCents(db, bookingId, history) : readBookingLiveChargeCents(db, bookingId)));
   const block = applicationCollectionSkip({
     unjournaledGiveBack: await cachedCreditRead(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId, history)),
     collectedCents: await cachedCreditRead(cache.collected, bookingId, () => collectedOnBooking(db, bookingId)),

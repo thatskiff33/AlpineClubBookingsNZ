@@ -36,7 +36,7 @@ import type { Prisma } from "@prisma/client";
 import { lockBookingsForBackPost } from "@/lib/booking-ledger-back-post";
 import { isLockTimeout } from "@/lib/booking-ledger-back-post-outcome";
 import { getMemberCreditBalance } from "@/lib/member-credit";
-import { bookingsCreditRowsWhere, CANCELLED_BOOKING_STATUS } from "@/lib/member-credit-booking-rows";
+import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { groupSettlementPopulationIds, listUnjournaledCreditRows, memberMoneyEventKeys, readCreditBalanceCensus, type CreditBalanceDifference } from "@/lib/member-money";
 import { creditRowClass, readJournalCreditCents, type CreditRowClass } from "@/lib/member-money/doors";
 import {
@@ -57,7 +57,7 @@ import type { TrialCreditLeftOut, TrialCreditMoney, TrialCreditNote, TrialCredit
 import { collectGroupHistory, holdGroupHistory, judgeGroupHistory, leaveGroupOut, readGroupStart, readJoinerOf, readPaidJoinerIds, type GroupStart, type HeldGroup } from "@/lib/member-money-back-post-group";
 import type { TrialGroupLeftOut, TrialGroupOutcome } from "@/lib/member-money-back-post-group-report";
 import type { TrialBookingOutcome, TrialLeftOut, TrialOutcome } from "@/lib/member-money-back-post-report";
-import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
+import { isBookingOver, readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
 import { isTransactionContention, isTransactionTimeLimit } from "@/lib/prisma-errors";
 
 type Tx = Prisma.TransactionClient;
@@ -127,8 +127,10 @@ export interface CreditFindings {
   groups: Map<string, TrialGroupLeftOut>;
   /** The credit rows whose own fault left their booking out. */
   rows: Map<string, WhyLeftOut>;
+  /** Each member whose credit came out wrong with every row posted, and how. */
+  problems: Map<string, readonly string[]>;
 }
-export const noFindings = (): CreditFindings => ({ subject: null, bookings: new Map(), groups: new Map(), rows: new Map() });
+export const noFindings = (): CreditFindings => ({ subject: null, bookings: new Map(), groups: new Map(), rows: new Map(), problems: new Map() });
 
 /** `AGAIN`: more was found that cannot be proved, so run it once more without that. `MOVED`: the credit changed before the locks were held. */
 export type CreditTry = { kind: "JUDGED"; outcomes: TrialOutcome[] } | { kind: "AGAIN" } | { kind: "MOVED" };
@@ -211,7 +213,7 @@ async function readNothingToPost({ tx, bookings }: Posting, rows: readonly Histo
     const own = rows.filter((row) => bookingOfRow(row) === bookingId);
     if (own.some((row) => !SPENT_AND_BACK.includes(creditRowClass(row)))) continue;
     const { status } = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } });
-    const over = status === CANCELLED_BOOKING_STATUS || status === "BUMPED";
+    const over = isBookingOver(status);
     for (const memberId of new Set(own.map((row) => row.memberId))) {
       const theirs = own.filter((row) => row.memberId === memberId);
       const into = sum(theirs) === 0 ? neverSold : !over && sum(theirs) < 0 ? notPaid : null;
@@ -240,7 +242,7 @@ async function postCredit(posting: Posting): Promise<CreditPosted> {
     if (day) chargeDays.set(bookingId, day);
   }
   const { neverSold, notPaid } = await readNothingToPost(posting, rows, chargeDays);
-  const replay = startCreditReplay(tx, context, rows, chargeDays, neverSold);
+  const replay = await startCreditReplay(tx, context, rows, chargeDays, neverSold);
   for (const row of rows.filter(({ id }) => unpostedBefore.has(id) && !neverSold.has(id))) {
     if (notPaid.has(row.id)) {
       await holdForRow(replay, row);
@@ -257,23 +259,15 @@ async function postCredit(posting: Posting): Promise<CreditPosted> {
     if (isError(posted)) {
       if (!isJournalRefusal(posted.error)) throw posted.error;
       await leaveRowOut(replay, row, { reason: "journal refused", detail: plainMessage(posted.error, row.id) });
-    } else if (posted !== null) await leaveRowOut(replay, row, { reason: posted.reason, detail: blockedBy(replay, row, posted) ?? posted.detail });
+    } else if (posted !== null) await leaveRowOut(replay, row, posted);
   }
   return { replay, unpostedBefore, neverSold, notPaid };
-}
-
-/** Which left-out credit a row was to be spent from: the oldest still unposted on its day. */
-function blockedBy({ rows, leftOut: out, unknown }: CreditReplay, row: HistoryRow, { reason }: { reason: string }): string | null {
-  if (reason !== "older unposted lot") return null;
-  const lot = rows.find((each) => each.memberId === row.memberId && each.amountCents > 0 && each.type !== "BOOKING_APPLIED" && (out.has(each.id) || unknown.has(each.id)));
-  if (!lot) return null;
-  return out.has(lot.id) ? `it needs ${lot.id}, which is left out` : `it needs ${lot.id}, and how much an older deduction took from that is not known`;
 }
 
 /** The booking or group a row's booking is left out with, and why, in words. Null where it is in the journal. */
 function bookingWithout(subject: CreditSubject, { bookings, groups }: CreditFindings, bookingId: string): { id: string; detail: string; creditAlone: boolean } | null {
   const own = bookings.get(bookingId);
-  if (own) return { id: bookingId, detail: own.reason === "CREDIT_LEFT_OUT" ? `${bookingId} is left out with other credit on it` : `${bookingId} is ${own.reason} (${own.detail})`, creditAlone: own.reason === "CREDIT_LEFT_OUT" };
+  if (own) return { id: bookingId, detail: own.reason === "CREDIT_LEFT_OUT" ? `${bookingId} is left out: ${own.detail}` : `${bookingId} is ${own.reason} (${own.detail})`, creditAlone: own.reason === "CREDIT_LEFT_OUT" };
   const settlementId = groupOf(subject, bookingId);
   const group = settlementId === null ? undefined : groups.get(settlementId);
   return group ? { id: `group ${settlementId}`, detail: `${bookingId}'s group ${settlementId} is ${group.reason} (${group.detail})`, creditAlone: group.joiner?.reason === "CREDIT_LEFT_OUT" } : null;
@@ -381,12 +375,13 @@ async function judgeMembers({ tx, context, subject, findings }: Posting, { repla
       const bookingId = bookingOfRow(row);
       const without = bookingId === null ? null : bookingWithout(subject, findings, bookingId);
       const why = replay.leftOut.get(row.id) ?? { reason: still.get(row.id)!, detail: "the journal does not hold it" };
-      return [{ creditId: row.id, cents: row.amountCents, ...why, waitsFor: without && !without.creditAlone ? without.id : null }];
+      return [{ creditId: row.id, cents: row.amountCents, bookingId, ...why, waitsFor: without && !without.creditAlone ? without.id : null }];
     });
     const notPaidCents = 0 - sum(rows.filter((row) => notPaid.has(row.id)));
     const ledgerCents = await readJournalCreditCents(tx, { memberId });
     const appCents = await getMemberCreditBalance(memberId, tx);
-    const problems = differences.filter((each) => each.memberId === memberId || ("rowMemberId" in each && each.rowMemberId === memberId)).map((each) => differenceWords(each, context.money));
+    const problems = [...findings.problems.get(memberId) ?? []];
+    for (const each of differences.filter((of) => of.memberId === memberId || ("rowMemberId" in of && of.rowMemberId === memberId)).map((of) => differenceWords(of, context.money))) if (!problems.includes(each)) problems.push(each);
     // Asked apart from the census, which takes the rows still waiting off both sides: with none, the two are one figure.
     if (left.length === 0 && problems.length === 0 && ledgerCents !== appCents + notPaidCents) problems.push("the journal's credit is not the app's balance");
     const noted = (kind: TrialCreditNote["kind"], cents: number): TrialCreditNote[] => (cents > 0 ? [{ kind, cents }] : []);
@@ -404,10 +399,11 @@ async function judgeMembers({ tx, context, subject, findings }: Posting, { repla
   return outcomes;
 }
 
-/** A member whose credit does not come out with every row posted: no booking it was spent on is right either. */
+/** A member whose credit does not come out with every row posted: no booking it was spent on is right either, nor the credit others spent on those. Whether that leaves out more than is out already. */
 async function leaveOutForMembers(posting: Posting, replay: CreditReplay, members: readonly TrialCreditLeftOut[]): Promise<boolean> {
   let found = false;
-  for (const { memberId } of members.filter((member) => member.problems.length > 0)) {
+  for (const { memberId, problems } of members.filter((member) => member.problems.length > 0)) {
+    posting.findings.problems.set(memberId, problems);
     for (const bookingId of sorted(replay.rows.flatMap((row) => (row.memberId === memberId ? bookingOfRow(row) ?? [] : [])))) {
       if (bookingWithout(posting.subject, posting.findings, bookingId) !== null) continue;
       await leaveBookingOut(posting, bookingId, `member ${memberId}'s account credit in the journal would not be what the app says`);
@@ -442,10 +438,7 @@ export async function postCreditSubject(tx: Tx, seed: CreditSeed, findings: Cred
   const judged = await judgeBookings(posting);
   if (judged === null) return { kind: "AGAIN" };
   const members = await judgeMembers(posting, credit);
-  if (await leaveOutForMembers(posting, credit.replay, members.filter((member) => member.kind === "CREDIT_LEFT_OUT"))) {
-    const out = new Set([...findings.bookings.keys(), ...findings.groups.keys()]);
-    return { kind: "JUDGED", outcomes: inOrder(judged.filter((outcome) => !out.has("bookingId" in outcome ? outcome.bookingId : outcome.settlementId)), findings, members) };
-  }
+  if (await leaveOutForMembers(posting, credit.replay, members.filter((member) => member.kind === "CREDIT_LEFT_OUT"))) return { kind: "AGAIN" };
   return { kind: "JUDGED", outcomes: inOrder(judged, findings, members) };
 }
 

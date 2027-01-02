@@ -18,7 +18,7 @@ const groupOut: Extract<TrialOutcome, { kind: "GROUP_LEFT_OUT" }> = { kind: "GRO
   detail: "joiner j-4's $45.00 place cannot be proved, so all $90.00 of the group is left out. UNPRICED_NIGHT: a night has no price", joiner: { bookingId: "j-4", reason: "UNPRICED_NIGHT" }, gaps: [], figures: [{ bookingId: "j-3", ...joinerFigures }, { bookingId: "j-4", ...joinerFigures }] };
 const creditReady: Extract<TrialCreditOutcome, { kind: "CREDIT_READY" }> = { kind: "CREDIT_READY", memberId: "m-1", ledgerCents: 4_000, appCents: 4_000, notes: [{ kind: "GOODWILL_ASSUMED", cents: 10_000 }], money: { givenCents: 10_000, spentCents: 6_000, cameBackCents: 0, takenOffCents: 0 } };
 const creditOut: Extract<TrialCreditOutcome, { kind: "CREDIT_LEFT_OUT" }> = { kind: "CREDIT_LEFT_OUT", memberId: "m-2", ledgerCents: 0, appCents: 3_000, notes: [], problems: [], rows: [
-  { creditId: "row-7", cents: 8_000, reason: "booking left out", detail: "b-a is DATE_UNKNOWN", waitsFor: "b-a" }, { creditId: "row-9", cents: -5_000, reason: "older unposted lot", detail: "it needs row-7, which is left out", waitsFor: null }] };
+  { creditId: "row-7", cents: 8_000, bookingId: "b-a", reason: "booking left out", detail: "b-a is DATE_UNKNOWN", waitsFor: "b-a" }, { creditId: "row-9", cents: -5_000, bookingId: "b-c", reason: "older unposted lot", detail: "it needs row-7, which is left out", waitsFor: null }] };
 const noSale: Extract<TrialOutcome, { kind: "NOT_A_SALE" }> = { kind: "NOT_A_SALE", bookingId: "b-4", receivedCents: 0, givenBackCents: 0, awaitingCents: 0, acknowledgementsGone: [] };
 const trial = (outcomes: TrialOutcome[], overrides: Partial<MemberMoneyTrial> = {}): MemberMoneyTrial => ({ outcomes, acknowledgementsNotFound: [], locks: [], ...overrides });
 const signed = { bookingId: "b-1", identity: "CAPTURED" as const, cents: 500, reference: "signed" };
@@ -130,8 +130,8 @@ describe("the owner's list", () => {
     expect(formatTrialOutcome({ ...creditReady, kind: "CREDIT_ALREADY_POSTED", notes: [] }, money)).toEqual([expect.stringContaining("CREDIT ALREADY POSTED  m-1")]);
     expect(formatTrialOutcome(creditOut, (cents) => (cents < 0 ? `-${money(-cents)}` : money(cents)))).toEqual([
       "CREDIT LEFT OUT  m-2  the trial holds $0.00 of credit, and the app says $30.00: $30.00 apart",
-      "    +$80.00  row-7  booking left out: b-a is DATE_UNKNOWN",
-      "    -$50.00  row-9  older unposted lot: it needs row-7, which is left out",
+      "    +$80.00  row-7  booking b-a  booking left out: b-a is DATE_UNKNOWN",
+      "    -$50.00  row-9  booking b-c  older unposted lot: it needs row-7, which is left out",
       "    what to do: Settle b-a first, then run this again",
       "    what to do: It clears when the older credit it needs does",
     ]);

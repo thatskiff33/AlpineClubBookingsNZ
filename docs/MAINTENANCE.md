@@ -3593,11 +3593,11 @@ posts nothing, and credit on a booking not paid yet joins the journal with it.
 | --- | --- | --- |
 | `booking left out` | $80.00 came back from a cancelled booking the run could not date | Settle the booking or group the line names first |
 | `older unposted lot` | $50.00 was spent from that $80.00 | Nothing of its own. It clears when the older credit does |
-| `unposted grant`, `unjournaled give-back` | A deduction took back credit that is itself left out | The same |
+| `unposted grant`, `unjournaled give-back` | An opening credit was reversed, and that credit is itself left out | The same |
 | `incomplete approval` | $100.00 recorded as the member's own money, with no account it was paid into. Or a grant with no approval on record | Give the list to the club's owner. Credit from before officers chose an account is not listed: it is shown as goodwill, and a note says so |
-| `over remaining`, `partial un-spend` | An old deduction took $50.00, and the credit it names had $30.00 left that day | Give the list to the club's owner |
-| `unposted write-down` | $20.00 taken off when two credits on one Xero note could each have paid it | Give the list to the club's owner. Nothing is picked for you |
-| `over the live charge` | $120.00 of credit spent on a booking that was never charged more than $100.00 | Give the list to the club's owner |
+| `over remaining`, `partial un-spend` | $50.00 taken off when the member had $30.00 left that day. Or $20.00 taken off when either of two credits could have paid it | Give the list to the club's owner. Nothing is picked for you |
+| `unposted write-down` | $20.00 given back for a cancelled deduction, and two cancelled deductions match it | Give the list to the club's owner |
+| `over the live charge` | $180.00 of credit spent on a $200.00 booking, cut to $100.00 with $50.00 back before the old ledger began (September 2026), so nothing kept shows the $200.00 | Give the list to the club's owner |
 | `merged member` | Credit on a booking whose charge is in the journal under the other member of a merge | Give it to a developer |
 | `no charge obligation`, `over give-back`, `unrestorable link`, `journal refused` | $40.00 came back from a booking that only ever took $30.00 | Give it to a developer |
 

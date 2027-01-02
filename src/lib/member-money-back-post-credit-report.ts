@@ -18,6 +18,8 @@ export type TrialCreditRow = {
   creditId: string;
   /** As the app holds it: above 0 credit added, below 0 credit used. */
   cents: number;
+  /** The booking it was spent on or came from, if any. */
+  bookingId: string | null;
   reason: TrialCreditReason;
   detail: string;
   /** The booking or group to put right first, where that is what it waits for. */
@@ -32,7 +34,7 @@ export const TRIAL_CREDIT_NOTES = [
   "GOODWILL_ASSUMED",
   /** Spent on a booking that is not paid yet, so it joins the journal when that booking does. */
   "ON_A_BOOKING_NOT_PAID",
-  /** Spent on a booking cancelled before it was ever sold, and all of it came back. */
+  /** Spent on a booking that was never sold, and all of it came back. */
   "NEVER_SOLD",
 ] as const;
 export type TrialCreditNote = { kind: (typeof TRIAL_CREDIT_NOTES)[number]; cents: number };
@@ -64,7 +66,8 @@ type Money = (cents: number) => string;
 const FOR_THE_OWNER = "It stays on this list. Give the list to the club's owner";
 const FOR_A_DEVELOPER = "Give it to a developer";
 
-const ROW_ADVICE: Record<Exclude<TrialCreditReason, "booking left out">, string> = {
+const ROW_ADVICE: Record<TrialCreditReason, string> = {
+  "booking left out": "It clears when the other credit on that booking does",
   "no charge obligation": `${FOR_A_DEVELOPER}: the booking has no charge for this credit to belong to`,
   "older unposted lot": "It clears when the older credit it needs does",
   "over remaining": FOR_THE_OWNER,
@@ -83,14 +86,14 @@ const ROW_ADVICE: Record<Exclude<TrialCreditReason, "booking left out">, string>
 /** What to do about a member's rows: what to put right first, then each other thing once, in the rows' own order. */
 function advice(rows: readonly TrialCreditRow[]): string[] {
   const first = [...new Set(rows.flatMap((row) => row.waitsFor ?? []))];
-  const rest = rows.flatMap((row) => (row.reason === "booking left out" ? [] : [ROW_ADVICE[row.reason]]));
+  const rest = rows.flatMap((row) => (row.reason === "booking left out" && row.waitsFor !== null ? [] : [ROW_ADVICE[row.reason]]));
   return [...(first.length > 0 ? [`Settle ${first.join(" and ")} first, then run this again`] : []), ...new Set(rest)];
 }
 
 const NOTE_WORDS: Record<TrialCreditNote["kind"], (amount: string) => string> = {
   GOODWILL_ASSUMED: (amount) => `${amount} was given before officers chose an account; it is shown as goodwill, the club's rule for old grants`,
   ON_A_BOOKING_NOT_PAID: (amount) => `${amount} is on a booking that is not paid yet, so the ledger still holds it as the member's; it joins the journal with that booking`,
-  NEVER_SOLD: (amount) => `${amount} was spent on a booking cancelled before it was sold, and all of it came back, so there is nothing to post`,
+  NEVER_SOLD: (amount) => `${amount} was spent on a booking that was never sold, and all of it came back, so there is nothing to post`,
 };
 
 /** One member's lines. */
@@ -102,7 +105,7 @@ export function formatTrialCredit(outcome: TrialCreditOutcome, money: Money, adv
     case "CREDIT_LEFT_OUT":
       return [
         `CREDIT LEFT OUT  ${outcome.memberId}  the trial holds ${money(outcome.ledgerCents)} of credit, and the app says ${money(outcome.appCents)}: ${money(Math.abs(outcome.ledgerCents - outcome.appCents))} apart`,
-        ...outcome.rows.map((row) => `    ${row.cents > 0 ? "+" : ""}${money(row.cents)}  ${row.creditId}  ${row.reason}: ${row.detail}`),
+        ...outcome.rows.map((row) => `    ${row.cents > 0 ? "+" : ""}${money(row.cents)}  ${row.creditId}${row.bookingId === null ? "" : `  booking ${row.bookingId}`}  ${row.reason}: ${row.detail}`),
         ...outcome.problems.map((problem) => `    ${problem}`),
         ...notes,
         ...[...advice(outcome.rows), ...(outcome.problems.length > 0 ? [FOR_A_DEVELOPER] : [])].map((each) => `    what to do: ${each}`),

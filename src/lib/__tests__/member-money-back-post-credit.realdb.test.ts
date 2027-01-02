@@ -13,6 +13,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { releaseBookingJournalForTeardown, releaseMemberJournalsForTeardown } from "@/lib/__tests__/support/booking-financial-history-teardown";
 import { createGroupHistory, groupHistory, settleGroupHistory, stripGroupLines } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { postHistoryEdit } from "@/lib/__tests__/support/booking-ledger-history";
 import { CreditHistory } from "@/lib/__tests__/support/member-money-credit-history";
@@ -91,6 +92,30 @@ async function sameBothWays(memberId: string, bookingIds: string[]) {
       await t.giveBack(m, given, 1_000);
       const outcomes = await sameBothWays(m, [given, reduced]);
       expect(bookingOf(outcomes, given)).toMatchObject({ notes: [{ kind: "STILL_OWED", cents: 1_000 }], money: { credit: { spentCents: 3_000, givenBackCents: 1_000 } } });
+    }, 60_000);
+
+    it("LIMIT: $180.00 spent, then a guest off for $50.00 back, all before the old ledger: the first price is nowhere, so the member is listed, and with the old lines there they are ready", async () => {
+      const m = await t.member("cut-since");
+      await t.grant(m, 18_000);
+      const booking = await t.book(m, "cut-since", 18_000);
+      await t.removeGuest(booking);
+      expect((await t.look({ memberId: m })).outcomes.map((each) => each.kind)).toEqual(["ALREADY_POSTED", "CREDIT_ALREADY_POSTED"]);
+      await releaseMemberJournalsForTeardown(prisma, [m]);
+      await releaseBookingJournalForTeardown(prisma, [booking]);
+      const withLines = (await t.look({ memberId: m })).outcomes;
+      expect(withLines.map((each) => each.kind), JSON.stringify(withLines)).toEqual(["READY", "CREDIT_READY"]);
+      await t.strip([m], [booking]);
+      const without = (await t.look({ memberId: m })).outcomes;
+      expect(without, JSON.stringify(without)).toMatchObject([{ kind: "LEFT_OUT", reason: "CREDIT_LEFT_OUT" }, { kind: "CREDIT_LEFT_OUT", rows: expect.arrayContaining([expect.objectContaining({ cents: -18_000, reason: "over the live charge" })]) }]);
+    }, 60_000);
+
+    it("the same with the rest of the $100.00 given back: what came back says what was spent", async () => {
+      const m = await t.member("let-go");
+      await t.grant(m, 18_000);
+      const booking = await t.book(m, "let-go", 18_000);
+      await t.removeGuest(booking);
+      await t.giveBack(m, booking, 8_000);
+      await sameBothWays(m, [booking]);
     }, 60_000);
 
     it("officers' deductions, one cancelled, and an opening credit reversed", async () => {

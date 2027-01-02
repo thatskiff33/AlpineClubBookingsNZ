@@ -23,6 +23,7 @@ import type { Prisma } from "@prisma/client";
 import { creditDeductionCancelledDescription } from "@/lib/admin-credit-deduction-payload";
 import { approvedGrantFunding } from "@/lib/admin-credit-grant-account";
 import { bookingIdOfCreditRow, isCancellationCreditRestoreRow, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
+import { memberMoneyEventKeys } from "@/lib/member-money";
 import {
   CREDIT_ROW_SELECT,
   creditDeductionLotWhere,
@@ -93,6 +94,8 @@ export interface CreditReplay {
   held: Map<string, number>;
   /** The same, by the booking it was spent on, so credit given back on that booking frees it again. */
   heldOn: Map<string, Array<{ lotId: string; cents: number }>>;
+  /** What later give-backs put back on each lot, where the live journal holds them already: not there yet on an older day. */
+  cameBack: ReadonlyArray<{ at: Date; lotId: string; cents: number }>;
   /** Lots a left-out deduction may have drawn on, where the app did not keep how it was split. */
   unknown: Set<string>;
   /** Rows left out so far, by id. */
@@ -102,10 +105,20 @@ export interface CreditReplay {
   reversedGrants: ReadonlyMap<string, string>;
 }
 
-export const startCreditReplay = (tx: Tx, context: TrialContext, rows: readonly HistoryRow[], chargeDays: ReadonlyMap<string, Date>, carried: ReadonlySet<string>): CreditReplay =>
-  ({ tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) });
+/** Before the first row is posted: what the live journal holds already is read here. */
+export async function startCreditReplay(tx: Tx, context: TrialContext, rows: readonly HistoryRow[], chargeDays: ReadonlyMap<string, Date>, carried: ReadonlySet<string>): Promise<CreditReplay> {
+  const giveBacks = new Map(rows.filter((row) => creditRowClass(row) === "give-back").map((row) => [memberMoneyEventKeys.credit(row.id) as string, row.createdAt]));
+  const lines = giveBacks.size === 0 ? [] : await tx.memberMoneyLine.findMany({ where: { account: "MEMBER_CREDIT", side: "CREDIT", journal: { is: { event: { is: { eventKey: { in: [...giveBacks.keys()] } } } } } },
+    select: { creditLotId: true, amountCents: true, journal: { select: { event: { select: { eventKey: true } } } } } });
+  const cameBack = lines.flatMap(({ creditLotId, amountCents, journal }) => (creditLotId === null ? [] : [{ at: giveBacks.get(journal.event.eventKey)!, lotId: creditLotId, cents: amountCents }]));
+  return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), cameBack, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
+}
 
-const historyOf = ({ carried, held, unknown }: CreditReplay, row: HistoryRow): CreditHistory => ({ asOf: row.createdAt, carried, held, unknown });
+const historyOf = ({ carried, held, cameBack, unknown }: CreditReplay, { createdAt }: HistoryRow): CreditHistory => {
+  const notThere = new Map(held);
+  for (const { lotId, cents } of cameBack.filter(({ at }) => at > createdAt)) notThere.set(lotId, (notThere.get(lotId) ?? 0) + cents);
+  return { asOf: createdAt, carried, held: notThere, unknown };
+};
 const lotsOf = (replay: CreditReplay, row: HistoryRow, where: Prisma.MemberCreditWhereInput = {}): Promise<CreditLot[]> =>
   readCreditLots(replay.tx, row.memberId, where, historyOf(replay, row));
 
@@ -130,11 +143,11 @@ function hold({ held, heldOn }: CreditReplay, lotId: string, cents: number, book
   if (bookingId !== null) heldOn.set(bookingId, [...(heldOn.get(bookingId) ?? []), { lotId, cents }]);
 }
 
-/** Credit given back on a booking frees what its left-out spends hold, oldest first, as the live give-back releases them. */
-function free({ held, heldOn }: CreditReplay, bookingId: string, cents: number): void {
+/** Credit given back on a booking frees what its left-out spends hold, as the live give-back releases them: of `lotId` alone where it was let go for that credit's note, else oldest first. */
+function free({ held, heldOn }: CreditReplay, bookingId: string, cents: number, lotId: string | null): void {
   let need = cents;
   const rest = (heldOn.get(bookingId) ?? []).flatMap((slice) => {
-    const freed = Math.min(slice.cents, need);
+    const freed = lotId === null || slice.lotId === lotId ? Math.min(slice.cents, need) : 0;
     need -= freed;
     held.set(slice.lotId, held.get(slice.lotId)! - freed);
     return slice.cents > freed ? [{ lotId: slice.lotId, cents: slice.cents - freed }] : [];
@@ -152,7 +165,10 @@ export async function leaveRowOut(replay: CreditReplay, row: HistoryRow, why: Wh
 export async function holdForRow(replay: CreditReplay, row: HistoryRow): Promise<void> {
   const creditClass = creditRowClass(row);
   const bookingId = bookingOfRow(row);
-  if (creditClass === "give-back") return free(replay, bookingId!, row.amountCents);
+  if (creditClass === "give-back") {
+    const writeDown = pairOf(replay, row);
+    return free(replay, bookingId!, row.amountCents, writeDown ? (await fundingLotOf(replay, row, writeDown.xeroCreditNoteId))?.id ?? null : null);
+  }
   // A reversed or withdrawn grant is no credit to spend after its reversal, so there is nothing of it to hold.
   if (row.amountCents >= 0 || replay.reversedGrants.has(row.id)) return;
   const drawn = creditClass === "write-down" ? await deductionLots(replay, row) : { where: {} };
@@ -178,6 +194,13 @@ function onlySplit(lots: readonly CreditLot[], cents: number): Array<{ creditLot
   return holding.reduce((sum, lot) => sum + lot.remaining, 0) === cents ? holding.map((lot) => ({ creditLotId: lot.id, cents: lot.remaining })) : null;
 }
 
+/** Each of these credits that has a Xero note now: whether a stored link shows the note was there when `row` was written, or nothing says. */
+async function notedOn({ tx, rows }: CreditReplay, { createdAt }: HistoryRow, lots: readonly CreditLot[]): Promise<Map<string, "by then" | "not known">> {
+  const noteOf = new Map(rows.flatMap((each) => (each.xeroCreditNoteId !== null && lots.some((lot) => lot.id === each.id) ? [[each.id, each.xeroCreditNoteId] as const] : [])));
+  const links = noteOf.size === 0 ? [] : await tx.xeroObjectLink.findMany({ where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: [...noteOf.values()] }, createdAt: { lte: createdAt } }, select: { xeroObjectId: true } });
+  return new Map([...noteOf].map(([lotId, noteId]) => [lotId, links.some((link) => link.xeroObjectId === noteId) ? "by then" : "not known"]));
+}
+
 /** Which credit a deduction took: oldest first among these, exactly these, or nobody can say which of these. */
 type DeductionLots = { where: Prisma.MemberCreditWhereInput; lots?: CreditDeductionLots } | { slices: Array<{ creditLotId: string; cents: number }> } | { unknown: string[] };
 
@@ -185,15 +208,22 @@ type DeductionLots = { where: Prisma.MemberCreditWhereInput; lots?: CreditDeduct
 async function deductionLots(replay: CreditReplay, row: HistoryRow): Promise<DeductionLots> {
   const cents = -row.amountCents;
   if (row.xeroCashCreditId !== null) return { where: creditDeductionLotWhere(null, row.xeroCashCreditId), lots: { kind: "cash", xeroCashCreditId: row.xeroCashCreditId } };
-  const isShort = (lots: readonly CreditLot[]) => lots.some((lot) => !lot.posted) || lots.reduce((sum, lot) => sum + lot.remaining, 0) < cents;
-  if (row.xeroCreditNoteId === null) {
-    const where = creditDeductionLotWhere(null, null);
-    const noteless = await lotsOf(replay, row, where);
-    if (!isShort(noteless) || noteless.some((lot) => !lot.posted)) return { where, lots: { kind: "noteless" } };
-  }
-  // A grant gets its Xero note later than the day it was given, so an old deduction's credit may carry one by now.
+  const isShort = (lots: readonly CreditLot[]) => lots.some((lot) => !lot.posted) || lots.reduce((sum, lot) => sum + Math.max(0, lot.remaining), 0) < cents;
   const where = row.xeroCreditNoteId === null ? { xeroCashCreditId: null } : fundingLotWhere(row.xeroCreditNoteId);
-  const lots = await lotsOf(replay, row, where);
+  let lots = await lotsOf(replay, row, where);
+  if (row.xeroCreditNoteId === null) {
+    // A grant gets its Xero note later than the day it was given, so credit with a note by now may have had none then.
+    const noted = await notedOn(replay, row, lots);
+    const perhaps = lots.filter((lot) => noted.get(lot.id) !== "by then");
+    let need = cents;
+    for (const lot of perhaps) {
+      if (need <= 0 || !lot.posted || (noted.has(lot.id) && lot.remaining > 0)) break;
+      need -= Math.max(0, lot.remaining);
+    }
+    // Oldest first, credit that never had a note covers it before any that may have had none is reached.
+    if (need <= 0) return { where: creditDeductionLotWhere(null, null), lots: { kind: "noteless" } };
+    if (!isShort(perhaps)) lots = perhaps;
+  }
   if (isShort(lots)) return { where };
   const slices = onlySplit(lots, cents);
   return slices ? { slices } : { unknown: lots.filter((lot) => lot.remaining > 0).map((lot) => lot.id) };
@@ -213,13 +243,21 @@ const DETAIL: Record<CreditSkipReason, string> = {
   "unrestorable link": "the credit it restores is not in the journal, or is restored already",
   "unposted grant": "the credit it takes back is not in the journal",
   "unjournaled give-back": "credit that came back from the booking before it is not in the journal",
-  "over the live charge": "it is more than the booking ever still owed",
+  "over the live charge": "it is more than any charge the records show the booking had. If its price was cut before the old ledger began, the first price is not kept as one",
   "merged member": "the booking's charge, or the credit, is still in the name of the member who was merged into this one",
   "unposted write-down": "no one cancelled deduction matches it, or that deduction is not in the journal",
   "partial un-spend": "no whole amount written down for that Xero note matches it",
   "incomplete approval": "no approved request on record says who asked for it, who agreed and why",
 };
 const said = (reason: CreditSkipReason | null, detail?: string): Posted => (reason === null ? null : { reason, detail: detail ?? DETAIL[reason] });
+
+/** Which of the credits it was to come from stops it: the oldest not in the journal on its day, with what is wrong with that. */
+async function needsOlder(replay: CreditReplay, row: HistoryRow, where: Prisma.MemberCreditWhereInput = {}): Promise<Posted> {
+  const lot = (await lotsOf(replay, row, where)).find((each) => !each.posted);
+  if (!lot) return said("older unposted lot");
+  return said("older unposted lot", replay.leftOut.has(lot.id) ? `it needs ${lot.id}, which is left out`
+    : replay.unknown.has(lot.id) ? `it needs ${lot.id}, and how much an older deduction took from that is not known` : `it needs ${lot.id}, which is not in the journal`);
+}
 
 /**
  * The request behind an officer's grant. Withdrawing a grant of the member's own money takes its link to its request
@@ -263,15 +301,33 @@ const postGrantReversal = async ({ tx, context }: CreditReplay, row: HistoryRow,
   said(await postMemberCreditGrantReversal(tx, journalOnDay(context.journal, row.createdAt), { memberId: row.memberId, memberCreditId: grantId, reason: row.description,
     actorMemberId: row.approvedById, origin: "OFFICER", ...(row.openingCreditBatchId === null ? { withdrawalRowId: row.id } : {}) }));
 
+/**
+ * The request behind an officer's deduction. The reserve names it on the first row alone, and a noted row by its
+ * correction; one more row, from a converted Xero document, says only the same words by the same two people. Those are
+ * the request's where its own rows leave exactly their cents to find, and no other request of those words does.
+ */
+function requestOfDeduction({ rows }: CreditReplay, row: HistoryRow): ApprovalRequest | null {
+  const named = (each: HistoryRow) => each.approvalRequest ?? each.deductionCorrectionLine?.correction.request ?? null;
+  if (named(row) !== null) return named(row);
+  const alike = rows.filter((each) => each.amountCents < 0 && each.type === row.type && each.memberId === row.memberId && each.description === row.description
+    && each.requestedById === row.requestedById && each.approvedById === row.approvedById);
+  const took = (of: readonly HistoryRow[]) => of.reduce((sum, each) => sum - each.amountCents, 0);
+  const requests = new Map(alike.flatMap((each) => (named(each) ? [[named(each)!.id, named(each)!] as const] : [])));
+  const short = [...requests.values()].filter((request) => -request.amountCents !== took(alike.filter((each) => named(each)?.id === request.id)));
+  return short.length === 1 && -short[0]!.amountCents === took(alike.filter((each) => named(each) === null || named(each)!.id === short[0]!.id)) ? short[0]! : null;
+}
+
 async function postDeduction(replay: CreditReplay, row: HistoryRow): Promise<Posted> {
-  const request = row.approvalRequest ?? row.deductionCorrectionLine?.correction.request ?? null;
+  const request = requestOfDeduction(replay, row);
   if (!request || !row.approvedById) return said("incomplete approval");
   const drawn = await deductionLots(replay, row);
   if ("unknown" in drawn) return said("over remaining", "it could have come from more than one credit, and the app did not keep which");
   const lots: CreditDeductionLots | undefined = "slices" in drawn ? { kind: "reserved", slices: drawn.slices } : drawn.lots;
-  if (!lots) return said((await lotsOf(replay, row, "where" in drawn ? drawn.where : {})).some((lot) => !lot.posted) ? "older unposted lot" : "over remaining");
-  return said(await postMemberCreditDeduction(replay.tx, journalOnDay(replay.context.journal, row.createdAt), { memberId: row.memberId, memberCreditId: row.id, cents: -row.amountCents, lots,
-    approval: { requestId: request.id, requesterId: request.requestedById, approverId: row.approvedById, reason: request.description }, reason: request.description, history: historyOf(replay, row) }));
+  const where = "where" in drawn ? drawn.where : {};
+  if (!lots) return (await lotsOf(replay, row, where)).some((lot) => !lot.posted) ? needsOlder(replay, row, where) : said("over remaining");
+  const skip = await postMemberCreditDeduction(replay.tx, journalOnDay(replay.context.journal, row.createdAt), { memberId: row.memberId, memberCreditId: row.id, cents: -row.amountCents, lots,
+    approval: { requestId: request.id, requesterId: request.requestedById, approverId: row.approvedById, reason: request.description }, reason: request.description, history: historyOf(replay, row) });
+  return skip === "older unposted lot" ? needsOlder(replay, row, where) : said(skip);
 }
 
 type WriteDownsOf = { rowIds: string[] } | { approvalRequestId: string; exceptRowIds: string[]; cents: number };
@@ -316,7 +372,10 @@ async function postOnBooking(replay: CreditReplay, row: HistoryRow, creditClass:
   const common = { memberId: row.memberId, cents: Math.abs(row.amountCents), bookingId, reason: row.description };
   switch (creditClass) {
     case "application":
-      return said(await postMemberCreditApplication(tx, journal, { ...common, memberCreditId: row.id, history: historyOf(replay, row) }));
+    {
+      const skip = await postMemberCreditApplication(tx, journal, { ...common, memberCreditId: row.id, history: historyOf(replay, row) });
+      return skip === "older unposted lot" ? needsOlder(replay, row) : said(skip);
+    }
     case "give-back": {
       const writeDown = pairOf(replay, row);
       if (!writeDown) return said(await postMemberCreditGiveBack(tx, journal, { ...common, memberCreditId: row.id }));

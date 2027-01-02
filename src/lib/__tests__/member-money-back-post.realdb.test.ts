@@ -27,7 +27,7 @@ import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
 import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import type { CardRefundObligationRef } from "@/lib/member-money/doors";
-import { isGroupOutcome } from "@/lib/member-money-back-post-group-report";
+import { isGroupOutcome, joinerIdsOf } from "@/lib/member-money-back-post-group-report";
 import type { TrialOutcome } from "@/lib/member-money-back-post-report";
 import { REFUND_UNCOLLECT_KEY_PREFIX } from "@/lib/member-money/internal/keys";
 import { formatCents } from "@/lib/utils";
@@ -48,8 +48,10 @@ const run = (bookingIds: string[], client: Client = prisma) => trial.runMemberMo
 const runOne = async (bookingId: string, client?: Client): Promise<TrialOutcome> => {
   const { outcomes } = await run([bookingId], client);
   // One with account credit on it is tried with its member's, and every other booking that credit touched.
-  return outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) ?? outcomes[0]!;
+  return outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) 
+    ?? outcomes.find((outcome) => isGroupOutcome(outcome) && joinerIdsOf(outcome)?.includes(bookingId)) ?? never(bookingId);
 };
+const never = (bookingId: string): never => { throw new Error(`the run says nothing of ${bookingId}`); };
 
 /** What the journal says of a booking: each account, each refund debt still open, and the day and kind of each event. */
 async function projection(db: Prisma.TransactionClient, bookingId: string) {
@@ -75,7 +77,8 @@ async function look(bookingId: string) {
     // One with account credit on it is posted with its member's, as the run does.
     const onCredit = (await tx.memberCredit.count({ where: bookingsCreditRowsWhere([bookingId]) })) > 0;
     const tried = onCredit ? await credit.postCreditSubject(tx, { bookingId }, credit.noFindings(), context) : null;
-    seen.outcome = tried?.kind === "JUDGED" ? tried.outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) : await steps.postBookingHistory(tx, bookingId, context);
+    if (tried && tried.kind !== "JUDGED") throw new Error(`the credit subject came to ${tried.kind}`);
+    seen.outcome = tried ? tried.outcomes.find((outcome) => "bookingId" in outcome && outcome.bookingId === bookingId) : await steps.postBookingHistory(tx, bookingId, context);
     seen.journal = await projection(tx, bookingId);
     throw new Error("rolled back by the test");
   }, { timeout: 30_000 }).catch((error: Error) => { if (error.message !== "rolled back by the test") throw error; });

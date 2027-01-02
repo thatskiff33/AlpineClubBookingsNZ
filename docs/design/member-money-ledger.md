@@ -1207,7 +1207,7 @@ credit never waits for this.
   stood then, so what is undone later does not count.
 - **The cap.** The charge stands at today's figure by now, and a spend may have
   been larger before a reduction. So a spend is capped at the most the charge came
-  to from its day on. What then stands collected above the charge passes only as
+  to from its day on, and what came back from the booking since. What then stands collected above the charge passes only as
   far as the charge was cut after the credit's own day. Cash collects last and
   never more than is owed, so it is not given that allowance.
 - **Left out.** A row no door can take keeps that door's reason
@@ -1227,7 +1227,10 @@ credit never waits for this.
   credit posts in the kept member's name. Credit on a booking whose charge is still
   under the other name is `merged member`.
 
-Three limits. A grant from before officers chose an account is shown as goodwill,
+Four limits. A booking cut before the old ledger kept lines is charged its later
+price from the first day, so more credit than that stays listed (`over the live
+charge`) unless it came back: $180.00 spent on $200.00, then a guest taken off
+for $50.00 back. A grant from before officers chose an account is shown as goodwill,
 as the owner decided for its Xero note, and the list says so. An old deduction
 that names no credit, where two could have paid it, is listed. Before #1641 a
 card booking with credit on it was charged its full price by card too (the

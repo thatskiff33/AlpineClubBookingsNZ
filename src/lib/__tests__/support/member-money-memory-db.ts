@@ -63,7 +63,7 @@ const COLUMNS: Record<string, readonly string[]> = {
   adminCreditAdjustmentRequest: ["id", "memberId", "status", "amountCents", "description", "requestedById", "reviewedById", "grantAccount", "ownMoneyReceiptAccount", "xeroCashCreditId"],
   adminCreditDeductionCorrection: ["id", "requestId", "memberId", "status", "cancelledById"],
   adminCreditDeductionCorrectionLine: ["id", "correctionId", "memberCreditId", "xeroCreditNoteId", "amountCents"],
-  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata"],
+  xeroObjectLink: ["id", "localModel", "localId", "xeroObjectType", "xeroObjectId", "xeroObjectNumber", "xeroObjectUrl", "role", "active", "metadata", "createdAt"],
   // #5724: the export manifests, what each covers, and the release that ends its cover.
   memberMoneyExportManifest: ["id", "documentRole", "legacyKey", "renderRevision", "bookingId", "settlementId", "outcome", "reason", "payloadHash", "frozenMapping", "lineTotalCents", "providerInvoiceId"],
   memberMoneyExportCoverage: ["id", "manifestId", "documentRole", "account", "chargeIdentity", "sliceKey", "coveredCents", "taxCode", "coverageGeneration"],
@@ -186,7 +186,7 @@ export class MemberMoneyMemoryDb {
   }
 
   /** A client whose transactions are always undone, as the member-money trial's are; `opened` counts them (#4521). */
-  rollingBack(): { client: Prisma.TransactionClient & { $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown> }; opened: () => number } {
+  rollingBack(): { client: Omit<Prisma.TransactionClient, "$transaction"> & { $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => Promise<unknown> }; opened: () => number } {
     let opened = 0;
     const $transaction = async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
       opened += 1;

@@ -981,6 +981,20 @@ describe("the run", () => {
     expect(outcomes).toMatchObject([{ kind: "GROUP_READY", settlementId: "g1" }, { kind: "LEFT_OUT", bookingId: "new", reason: "PAID_DURING_THE_RUN", figures: null }]);
   });
 
+  it("MUTATION: one with account credit on their place, paid for after the run has tried the group, is listed too, with their member", async () => {
+    lost();
+    spokenFor.g1 = ["a"];
+    legacy.groupIds.mockResolvedValue(["g1"]);
+    const joiner = { organiserSettled: true, parentBookingId: "g1-organiser", payment: PAID };
+    const { client: db } = client([{ id: "a", ...joiner }, { id: "new", ...joiner }]);
+    const since = () => legacy.postGroup.mock.calls.length > 0;
+    const credit = { memberId: "m", type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: "new", sourceBookingId: null, restoredFromBookingId: null };
+    Object.assign(db, { memberCredit: { findMany: async ({ where }: { where: unknown }) => (since() && JSON.stringify(where).includes('"new"') ? [credit] : []), findFirst: async () => null },
+      groupBookingSettlement: { ...db.groupBookingSettlement, findFirst: async () => (since() ? { id: "g1" } : null) } });
+    const { outcomes } = await runMemberMoneyTrial({ client: db, pauseMs: 0 });
+    expect(outcomes, JSON.stringify(outcomes)).toMatchObject([{ kind: "GROUP_READY", settlementId: "g1" }, { kind: "CREDIT_NOT_TRIED", memberId: "m", reason: "CREDIT_DURING_THE_RUN" }, { kind: "LEFT_OUT", bookingId: "new", reason: "PAID_DURING_THE_RUN" }]);
+  });
+
   it("a group whose transaction fails is left out with its payment, and its joiners' dollars are counted as not read", async () => {
     legacy.groupIds.mockResolvedValue(["g1"]);
     legacy.postGroup.mockRejectedValue(Object.assign(new Error("Transaction already closed"), { code: "P2028" }));

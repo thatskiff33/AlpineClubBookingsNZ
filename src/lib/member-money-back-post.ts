@@ -202,8 +202,11 @@ export async function runMemberMoneyTrial(args: {
     }
     const subject = findings.subject ?? before;
     // Credit tied to what the run has already said of another booking or member: never said twice, nor dropped.
+    // A group tried before this joiner's place was paid for does not speak for them.
+    const since = [...subject.groups].flatMap(([id, { joinerIds }]) => (told.has(id) ? joinerIds.filter((joinerId) => !told.has(joinerId)) : []));
     if (everyId(subject).some((id) => told.has(id))) said = notTried(subject, noFindings(), { reason: "CREDIT_DURING_THE_RUN", detail: "account credit tied it to a booking or member the run had already tried" });
     for (const outcome of said.filter((each) => !told.has(isCreditOutcome(each) ? each.memberId : isGroupOutcome(each) ? each.settlementId : each.bookingId))) report(outcome, null);
+    for (const joinerId of since) paidDuringTheRun(joinerId);
     for (const [settlementId, { joinerIds }] of subject.groups) groupsDone.set(settlementId, joinerIds);
     for (const id of everyId(subject)) told.add(id);
   };

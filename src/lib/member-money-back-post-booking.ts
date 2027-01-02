@@ -20,7 +20,7 @@ import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { MemberMoneyPlanError, MemberMoneyPostingConflictError, MemberMoneyReservationRefused, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
 import { postBookingReceipts, postOrganiserExtraReceiptHistory, readBookingCredit, readBookingJournalPosition, readBookingUnpostedCredit, readChargeCutSinceCollectedCents, runDeferredJournalChecks, stripeKeyOfReservation, type BookingJournalPosition } from "@/lib/member-money/doors";
 import { HistoryDateUnknown, readReceiptDates, type ReceiptDate } from "@/lib/member-money-back-post-dates";
-import { readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
+import { isBookingOver, readSaleWithoutCharge } from "@/lib/member-money-back-post-sale";
 import { JoinerRefundNotRecorded, postMoneyBackHistory, readRecordsNotInJournal, readRefundKeysStillToSend } from "@/lib/member-money-back-post-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { grossCapturedCents } from "@/lib/payment-transaction-status";
@@ -221,7 +221,7 @@ async function readFigures(tx: Tx, bookingId: string): Promise<{ paymentId: stri
   const receivedCents = !payment ? 0 : payment.transactions.length > 0 ? grossCapturedCents(payment.transactions) : isCapturedPaymentStatus(payment.status) ? payment.amountCents : 0;
   const credit = await readBookingCredit(tx, bookingId);
   // Asked for by bank transfer and not paid yet: it joins the journal by the live door that takes the payment.
-  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && booking.status !== "CANCELLED" && booking.status !== "BUMPED";
+  const awaiting = payment?.source === "INTERNET_BANKING" && payment.status === "PENDING" && !isBookingOver(booking.status);
   return { paymentId: payment?.id ?? null, awaitingCents: awaiting ? payment.amountCents : 0,
     figures: { priceCents: booking.finalPriceCents, payment: payment ? { cents: payment.amountCents, status: payment.status } : null, receivedCents, refundedCents: payment?.refundedAmountCents ?? 0, creditSpentCents: credit.usedCents, creditGivenBackCents: credit.givenBackCents } };
 }
