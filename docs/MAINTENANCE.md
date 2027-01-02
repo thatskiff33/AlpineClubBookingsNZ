@@ -3498,7 +3498,8 @@ unclassified disagreement, any coverage gap (a booking the back-post listed
 `CANNOT POST` still has one), any integrity finding, every
 `KNOWN_DEFECT_HISTORY` booking until an officer corrects it or you write it off
 in the acknowledgement file on #3583 (owner decision 1), and every other class
-instance until you acknowledge it to the cent. `REFUND_APPEAL_PAID` (an appeal
+instance until you acknowledge it to the cent, a joiner whose old group refund
+was divided afresh (`GROUP_REFUND_DIVIDED_AFRESH`, #5631) included. `REFUND_APPEAL_PAID` (an appeal
 paid back exactly as recorded, #4075) is listed only. `GROUP_SETTLEMENT_OFF_LEDGER` is
 listed only; a group-settled child whose planned lines would not agree
 outright — refused by the back-post (correct the history), or posted with a
@@ -3956,11 +3957,14 @@ never writes:
   lists what Stripe holds on the
   organiser's card and which of those refunds the app has recorded; the
   treasurer compares them with the group's rows.
-- **An old whole-group refund whose plan no longer matches its cancelled
-  bookings.** #5631 will divide it across those bookings automatically, in
-  proportion to each booking's current value (owner decision, 30 Nov 2026).
-  Until that ships nothing closes the row and nothing here writes it; keep
-  the report for that issue.
+- **An old whole-group refund that cannot be divided between its joiners.**
+  Where its saved split no longer matches its cancelled bookings, **Paid
+  another way** divides it automatically, in proportion to each booking's
+  current value (#5631; owner decision, 30 Nov 2026). The report prints the
+  split it would record, or why there is none: no booking left that is worth
+  anything, a share above what a joiner's payment still holds, or a refund line
+  already on a joiner's ledger. Take a report that gives a reason to the
+  club's owner; no procedure writes it.
 - **A replaced payment's refund whose payment as a whole reads as holding
   less than both the row and its charge.** **Paid another way** says "reads as
   holding less than both this refund and its charge" and the row's note names

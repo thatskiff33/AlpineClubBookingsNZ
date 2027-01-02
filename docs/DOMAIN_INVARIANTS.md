@@ -438,6 +438,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-193` | A payment that finds the lodge full tells member and officers once |
 | `INV-PAY-194` | A cancelled booking is invoiced only for money or credit it settled |
 | `INV-PAY-196` | A refund a credit note may repeat is held until answered |
+| `INV-PAY-197` | An old whole-group refund is divided by booking value |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

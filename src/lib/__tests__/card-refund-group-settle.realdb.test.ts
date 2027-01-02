@@ -27,6 +27,9 @@
  *   raises every child's mirror; with no refund, the same flip and mirrors are
  *   recorded as a bank payment, and (#5267) each joiner's share gets its own
  *   record and bank-transfer refund note, the notes adding up to the plan.
+ * - DIVIDED AFRESH (#5631). A saved split that no longer fits its bookings is
+ *   divided by current booking value, with each joiner's record, ledger line
+ *   and note for its share; what cannot be divided is refused, nothing written.
  *
  * The group, its settlement and bookings are seeded rows, as the #4368 suite
  * seeds its payment. A per-joiner debt is written by the real reservation
@@ -700,6 +703,137 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       expect(await closeAudits(row.id)).toHaveLength(1);
       expect(await prisma.manualRefundTask.count({ where: { bookingId: { in: group.children } } })).toBe(2);
       await expectOtherReadersLeaveCloseAlone(group, row.id, group.payments);
+    });
+
+    // ------------------------------------------ old whole group, divided afresh
+
+    /**
+     * #5631: two joiners the group's cancellation cancelled, worth $45.00 and
+     * $22.50 now, and a third its own member had cancelled first. The saved
+     * split still names all three, so it no longer fits.
+     */
+    async function createOutOfDateGroup(tag: string, options: { refundPlan?: (children: string[]) => Record<string, number> } = {}) {
+      const base = groupIds(tag);
+      const group: Group = { ...base, children: [...base.children, `${P}-${tag}-child-3`], payments: [...base.payments, `${P}-${tag}-pay-3`] };
+      const savedPlan = options.refundPlan?.(group.children) ?? { [group.children[0]!]: 2_000, [group.children[1]!]: 1_500, [group.children[2]!]: 1_500 };
+      await createGroup(group, { childStatus: "CANCELLED", refundPlan: savedPlan, invoiced: true });
+      await prisma.booking.update({ where: { id: group.children[1]! }, data: { finalPriceCents: CHILD_CENTS / 2 } });
+      await prisma.bookingEvent.create({
+        data: { bookingId: group.children[2]!, type: "CANCELLED", snapshot: { refundMethod: "card", settledAmountCents: 1_500, retainedAmountCents: 3_000 } },
+      });
+      const total = Object.values(savedPlan).reduce((sum, cents) => sum + cents, 0);
+      return { group, savedPlan, total, row: await deadLegacyRow(group, total) };
+    }
+
+    /** Everything a close may write, so a refusal can be shown to have written none of it. */
+    async function writtenState(group: Group, operationId: string) {
+      const bookingIds = group.children;
+      const byId = { orderBy: { id: "asc" } } as const;
+      return {
+        settlement: await settlementNow(group),
+        operation: await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: operationId } }),
+        payments: await prisma.payment.findMany({ where: { id: { in: group.payments } }, ...byId }),
+        tasks: await prisma.manualRefundTask.findMany({ where: { bookingId: { in: bookingIds } }, ...byId }),
+        lines: await prisma.bookingLedgerLine.findMany({ where: { bookingId: { in: bookingIds } }, ...byId }),
+        notes: await prisma.xeroSyncOperation.findMany({ where: { localId: { in: group.payments } }, ...byId }),
+        events: await prisma.bookingEvent.findMany({ where: { bookingId: { in: bookingIds } }, ...byId }),
+        audits: await closeAudits(operationId),
+      };
+    }
+
+    it("#5631: a saved split that no longer fits is divided by current booking value: each joiner's record, line and note match its share", async () => {
+      const { group, savedPlan, total, row } = await createOutOfDateGroup("divided");
+      const plan = groupPosting.planGroupSettlementShareLines({
+        settlement: { id: group.settlement, source: "STRIPE", amountCents: CHILD_CENTS * 3 },
+        children: group.children.map((bookingId) => ({ bookingId, lodgeId: LODGE_ID, shareCents: CHILD_CENTS })),
+      });
+      await ledgerWrite.writeBookingLedgerRows(prisma, ledgerWrite.buildBookingLedgerRows(plan.postings));
+
+      const result = await groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, total));
+
+      expect(result).toMatchObject({ outcome: "bank", amountCents: total, xeroQueued: "refund-note" });
+      expect(sent).toEqual([]);
+      // $50.00 over $45.00 and $22.50: two thirds and one third, the spare cent to the larger remainder.
+      const shares = [3_333, 1_667];
+      expect(shares[0]! + shares[1]!).toBe(total);
+      for (const [index, cents] of shares.entries()) {
+        const bookingId = group.children[index]!;
+        expect((await childPayment(group, index)).refundedAmountCents).toBe(cents);
+        const tasks = await prisma.manualRefundTask.findMany({ where: { bookingId } });
+        expect(tasks).toEqual([expect.objectContaining({ status: "COMPLETED", amountCents: cents, occurrenceKey: `card-refund-paid-another-way:${row.id}:child:${bookingId}` })]);
+        const notes = await noteRows(group.payments[index]!);
+        expect(notes.map((note) => payloadOf(note))).toEqual([expect.objectContaining({ refundAmountCents: cents, refundMethod: "internet-banking", paidAnotherWayTaskId: tasks[0]!.id })]);
+        await expectBankOnlyGap(group.payments[index]!, cents);
+        // The census reads the divided split from the settlement, so the line is no drift from its source.
+        const censusRow = (await censusStore.readBookingLedgerCensusRow(prisma, bookingId))!;
+        expect(census.evaluateBookingLedgerIdentities(censusRow).integrity.filter((finding) => finding.kind === "SOURCE_DRIFT")).toEqual([]);
+      }
+      expect((await planRefundLines(group)).map((line) => [line.bookingId, line.kind, line.unitCents])).toEqual([
+        [group.children[0], "BANK_REFUND", shares[0]],
+        [group.children[1], "BANK_REFUND", shares[1]],
+      ]);
+      // The joiner who had cancelled their own booking is left exactly as they were.
+      expect((await childPayment(group, 2)).refundedAmountCents).toBe(0);
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: group.children[2]! } })).toBe(0);
+      expect(await noteRows(group.payments[2]!)).toEqual([]);
+
+      const settlement = await settlementNow(group);
+      expect(settlement.status).toBe("PARTIALLY_REFUNDED");
+      expect(settlement.refundPlan).toEqual({ [group.children[0]!]: shares[0], [group.children[1]!]: shares[1], dividedFrom: savedPlan });
+      expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "SUCCEEDED", lastError: LEGACY_GROUP_REFUND_PAID_BY_BANK_NOTE });
+      expect(await closeAudits(row.id)).toEqual([
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            division: {
+              savedPlan,
+              joiners: [
+                { bookingId: group.children[0], valueCents: CHILD_CENTS, shareCents: shares[0] },
+                { bookingId: group.children[1], valueCents: CHILD_CENTS / 2, shareCents: shares[1] },
+              ],
+              leftOut: [{ bookingId: group.children[2], savedCents: 1_500, reason: "own-cancellation" }],
+            },
+          }),
+        }),
+      ]);
+      // A second close writes nothing more.
+      const after = await writtenState(group, row.id);
+      await expect(groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, total))).rejects.toMatchObject({ status: 409 });
+      expect(await writtenState(group, row.id)).toEqual(after);
+    });
+
+    it("#5631: a joiner an edit already refunded takes its share on top of that refund", async () => {
+      const { group, total, row } = await createOutOfDateGroup("divided-edit");
+      await prisma.payment.update({ where: { id: group.payments[1]! }, data: { refundedAmountCents: 2_250, status: "PARTIALLY_REFUNDED" } });
+
+      await groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, total));
+
+      expect((await childPayment(group, 0)).refundedAmountCents).toBe(3_333);
+      expect((await childPayment(group, 1)).refundedAmountCents).toBe(2_250 + 1_667);
+      expect(await noteRows(group.payments[1]!).then((notes) => notes.map((note) => payloadOf(note).refundAmountCents))).toEqual([1_667]);
+    });
+
+    it.each<[string, string, (group: Group) => Promise<unknown>]>([
+      ["a share is more than a joiner's payment still holds", "room", (group) =>
+        prisma.payment.update({ where: { id: group.payments[0]! }, data: { refundedAmountCents: CHILD_CENTS - 3_332 } })],
+      ["the joiners left are worth nothing now", "worthless", (group) =>
+        prisma.booking.updateMany({ where: { id: { in: group.children } }, data: { finalPriceCents: 0 } })],
+      ["a joiner's ledger already holds this payment's refund line", "posted", (group) =>
+        ledgerWrite.writeBookingLedgerRows(prisma, ledgerWrite.buildBookingLedgerRows([
+          groupPosting.planGroupSettlementRefundLine({ settlement: { id: group.settlement, source: "STRIPE", refundPaidByBank: false }, bookingId: group.children[0]!, lodgeId: LODGE_ID, refundCents: 2_000 })!,
+        ]))],
+      ["the group's cancellation has not finished with a joiner", "cancelling", async (group) => {
+        await prisma.booking.update({ where: { id: group.children[1]! }, data: { status: "PAID" } });
+        await prisma.groupBooking.update({ where: { id: group.group }, data: { status: "CANCELLED" } });
+      }],
+    ])("#5631: refuses and writes nothing where %s", async (_state, tag, arrange) => {
+      const { group, total, row } = await createOutOfDateGroup(`refused-${tag}`);
+      await arrange(group);
+      const before = await writtenState(group, row.id);
+      await expect(groupClose.closeGroupCardRefundPaidAnotherWay(closeInput(row.id, total))).rejects.toMatchObject({
+        status: 409,
+        message: tag === "cancelling" ? mirrorHandBack.GROUP_CANCEL_IN_PROGRESS_MESSAGE : expect.stringContaining("cannot be divided between them"),
+      });
+      expect(await writtenState(group, row.id)).toEqual(before);
     });
   },
 );

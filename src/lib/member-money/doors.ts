@@ -74,6 +74,8 @@ export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnot
 export { planDeadCardRefundDebtLowering, type CardRefundRepairDebtLowering } from "./internal/card-refund-repair-debt";
 export { cardRefundObligationOfRecoveryKey, resolveCardRefundObligation, resolveCardRefundSliceObligations, type CardRefundRecoveryRow } from "./internal/refund-obligation-map";
 export { MemberMoneyReservationRefused } from "./internal/store";
+// #5631: the one exact-sum rounding rule, for dividing an old whole-group refund between its joiners.
+export { allocateByLargestRemainder } from "./internal/tax";
 
 // #4525 (M13): the primary booking invoice's export manifest, planned beside the sender's lines and recorded after its link.
 export { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "./internal/primary-invoice-manifest";

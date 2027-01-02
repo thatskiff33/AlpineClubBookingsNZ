@@ -19,7 +19,7 @@ import type { LedgerLineKind, ManualRefundTaskStatus } from "@prisma/client";
 import { CAPTURE_KINDS } from "@/lib/booking-ledger-capture-kinds";
 
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
-import { inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
+import { groupRefundDividedAfreshCents, inFlightGroupPlanRefundCents } from "@/lib/booking-ledger-projection-census-group";
 import { captureKey, creditKey, handBackKey, refundKey } from "@/lib/booking-ledger-posting-keys";
 import { reviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { settlementChainWalker } from "@/lib/booking-ledger-settlement-posting";
@@ -98,6 +98,7 @@ export const BOOKING_LEDGER_CENSUS_CLASSES = [
   "AMBIGUOUS_REVIEW_GIVE_BACK",
   "KNOWN_DEFECT_HISTORY",
   "GROUP_SETTLEMENT_OFF_LEDGER",
+  "GROUP_REFUND_DIVIDED_AFRESH",
 ] as const;
 export type BookingLedgerCensusClass = (typeof BOOKING_LEDGER_CENSUS_CLASSES)[number];
 
@@ -615,15 +616,18 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   // #4120: an approved refund appeal gives back more than the cancel kept, and no charge line says so: what each
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
   const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  return dismissedCents.map((dismissed) => [
+  // #5631: tried without the divided refund first, since a child back-posted after the division already keeps the right figure.
+  const dividedAfreshCents = [...new Set([0, groupRefundDividedAfreshCents(row)])];
+  return dividedAfreshCents.flatMap((divided) => dismissedCents.map((dismissed) => [
     { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") + (row.heldRefundCents ?? 0) },
     { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
     { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
     { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },
     { name: "REFUND_APPEAL_PAID", cents: -appealPaidCents },
+    { name: "GROUP_REFUND_DIVIDED_AFRESH", cents: divided },
     { name: "UNPOSTED_CREDIT", cents: unpostedCredits(row).reduce((sum, credit) => sum + credit.amountCents, 0) },
     ...knownDefectHistory(row),
-  ]);
+  ] satisfies ResidualComponent[]));
 }
 
 /**

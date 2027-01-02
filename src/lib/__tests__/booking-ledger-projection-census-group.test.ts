@@ -15,7 +15,7 @@ import {
   organiserChildRefundEvidenceFromRows,
   planGroupChildLines,
 } from "@/lib/booking-ledger-group-child-plan";
-import { organiserChildCommittedRefundFrom } from "@/lib/group-settlement-refund-plan";
+import { organiserChildCommittedRefundFrom, serializeDividedRefundPlan } from "@/lib/group-settlement-refund-plan";
 import { planGroupSettlementRefundLine, planGroupSettlementShareLines } from "@/lib/booking-ledger-group-settlement-posting";
 import { planCancellationChargeLines } from "@/lib/booking-ledger-cancellation-posting";
 import { refundKey } from "@/lib/booking-ledger-posting-keys";
@@ -182,6 +182,31 @@ describe("the census on a group-settled child (#3854)", () => {
     const card = cancelledUnderPlan("STRIPE", { refundPosted: true });
     expect(integrity(card)).toEqual([]);
     expect(integrity({ ...card, groupSettlement: { ...card.groupSettlement!, refundPaidByBank: true } })).toContain("SOURCE_DRIFT");
+  });
+
+  it.each([
+    ["more than it was saved", 1_750],
+    ["less than it was saved", 2_600],
+  ])("#5631: a divided refund that gave this joiner %s is GROUP_REFUND_DIVIDED_AFRESH to the cent, and no drift", (_name, savedCents) => {
+    // $22.50 went back; the kept figure was posted from the saved share, before the division.
+    const agreed = cancelledUnderPlan("STRIPE", { refundPosted: true, refundPaidByBank: true });
+    const keptCents = 4_500 - savedCents;
+    const subject: BookingLedgerCensusRow = {
+      ...agreed,
+      groupSettlement: { ...agreed.groupSettlement!, refundPlan: serializeDividedRefundPlan(new Map([[B, 2_250]]), { [B]: savedCents, gone: 500 }) },
+      lines: agreed.lines.map((line) => (line.kind === "CANCELLATION_FEE" ? { ...line, unitCents: keptCents, amountCents: keptCents } : line)),
+    };
+    const price = evaluateBookingLedgerIdentities(subject).identities.find((result) => result.identity === "PRICE");
+    expect(price).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "GROUP_REFUND_DIVIDED_AFRESH", cents: savedCents - 2_250 }] });
+    expect(integrity(subject)).toEqual([]);
+    // MUTATION: without the record of what it was divided from, the same figures are an unexplained disagreement.
+    expect(statuses({ ...subject, groupSettlement: { ...subject.groupSettlement!, refundPlan: { [B]: 2_250 } } })).toMatchObject({ PRICE: "DISAGREE" });
+  });
+
+  it("#5631: a divided child whose kept figure was worked out afterwards simply agrees", () => {
+    const agreed = cancelledUnderPlan("STRIPE", { refundPosted: true, refundPaidByBank: true });
+    const subject = { ...agreed, groupSettlement: { ...agreed.groupSettlement!, refundPlan: serializeDividedRefundPlan(new Map([[B, 2_250]]), { [B]: 1_000 }) } };
+    expect(statuses(subject)).toMatchObject({ PRICE: "AGREE", REFUNDED: "AGREE" });
   });
 
   it("#5267: the joiner's own close record beside that bank line is counted once, as the plan's refund - no hand-back, no drift", () => {

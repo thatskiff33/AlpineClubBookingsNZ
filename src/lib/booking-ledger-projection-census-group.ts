@@ -22,7 +22,7 @@ import {
   planGroupChildLines,
 } from "@/lib/booking-ledger-group-child-plan";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
-import { deserializeRefundPlan, organiserChildCommittedRefundFrom } from "@/lib/group-settlement-refund-plan";
+import { deserializeRefundPlan, organiserChildCommittedRefundFrom, refundPlanDividedFrom } from "@/lib/group-settlement-refund-plan";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 
 /** The share and refund keys' namespace, for the census's key-to-anchor table. */
@@ -88,6 +88,20 @@ export function inFlightGroupPlanRefundCents(row: BookingLedgerCensusRow): numbe
   const key = groupSettlementRefundKey(settlement.id, row.booking.id);
   if (row.lines.some((line) => line.postingKey === key)) return 0;
   return plannedMirrorRefundCents(row);
+}
+
+/**
+ * #5631: what a Stuck States close moved off (positive) or onto (negative) this
+ * child when it divided an old whole-group refund afresh. The child's kept
+ * figure was posted when the group was cancelled, less the share saved then,
+ * and stays as charged (as a paid appeal leaves it, `REFUND_APPEAL_PAID`), so
+ * `owed(b)` is out by exactly this. A child its own member cancelled keeps what
+ * its own snapshot froze, so it has none.
+ */
+export function groupRefundDividedAfreshCents(row: BookingLedgerCensusRow): number {
+  const savedPlan = refundPlanDividedFrom(row.groupSettlement?.refundPlan);
+  if (!savedPlan || row.cancellation !== null) return 0;
+  return (savedPlan.get(row.booking.id) ?? 0) - plannedMirrorRefundCents(row);
 }
 
 /** Planned postings as the census reads lines: ids and a posting instant of the plan's own. */

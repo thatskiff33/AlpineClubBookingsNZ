@@ -7,6 +7,8 @@
 // procedure A are `card-refund-dead-row-repair.realdb.test.ts`.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
+
 const calls: string[] = [];
 
 const mocks = vi.hoisted(() => ({
@@ -25,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   runBookingXeroRepair: vi.fn(),
   planDebt: vi.fn(),
   postDebt: vi.fn(),
+  findSettlement: vi.fn(),
+  planLegacySplit: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -67,6 +71,8 @@ vi.mock("@/lib/member-money/doors", () => ({
     return mocks.planDebt(...args);
   },
 }));
+// #5631: the split an old whole-group close would record; its own suite owns how it is worked out.
+vi.mock("@/lib/legacy-group-refund-split", () => ({ planLegacyGroupRefundSplit: mocks.planLegacySplit }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     paymentTransaction: { findMany: (...args: unknown[]) => mocks.lockedCharges(...args) },
@@ -84,6 +90,7 @@ vi.mock("@/lib/prisma", () => {
         return fn(tx);
       },
       member: { findUnique: (...args: unknown[]) => mocks.findMember(...args) },
+      groupBookingSettlement: { findUnique: (...args: unknown[]) => mocks.findSettlement(...args) },
       payment: { findUnique: (...args: unknown[]) => mocks.reportPayment(...args) },
       paymentRefund: { findMany: (...args: unknown[]) => mocks.recordedRefunds(...args) },
       paymentRecoveryOperation: {
@@ -562,6 +569,7 @@ describe("the run: arguments, order, claim and audit", () => {
     mocks.claim.mockResolvedValue({ count: 1 });
     mocks.createAuditLog.mockResolvedValue(undefined);
     mocks.recordedRefunds.mockResolvedValue([]);
+    mocks.findSettlement.mockResolvedValue({ id: "settle-1", status: "SUCCEEDED", stripePaymentIntentId: "pi_group", refundPlan: { "b-1": 4_000 } });
     mocks.runBookingXeroRepair.mockResolvedValue({ passes: [] });
     mocks.postDebt.mockImplementation(async () => {
       calls.push("journal-post");
@@ -772,15 +780,32 @@ describe("the run: arguments, order, claim and audit", () => {
       expect(text).toContain("re_dashboard 20.00 unknown (not recorded in the app)");
     });
 
-    it("on an old whole-group refund, names #5631; where Stripe cannot be read on its card, says so", async () => {
+    it.each<[string, LegacyGroupRefundSplit, RegExp]>([
+      ["as saved", { kind: "saved", shares: new Map([["b-1", 4_000]]) }, /saved split still matches its bookings/],
+      ["divided", { kind: "divided", shares: new Map([["b-1", 4_000]]), division: { savedPlan: { "b-1": 1, "b-2": 3_999 }, joiners: [{ bookingId: "b-1", valueCents: 9_000, shareCents: 4_000 }], leftOut: [] } }, /divided by what each booking is worth now: booking b-1 40\.00 \(worth 90\.00\)/],
+      ["refused", { kind: "refused", reason: "booking b-1 has too little" }, /cannot be divided between them: booking b-1 has too little\. Take this report to the club's owner/],
+      ["still cancelling", { kind: "group-cancelling" }, /Wait until every booking shows as cancelled/],
+    ])("#5631: on an old whole-group refund, says how Paid another way would share it: %s", async (_name, split, says) => {
       seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.planLegacySplit.mockResolvedValue(split);
+      const text = (await run("C")).messages.join(" ");
+      expect(text).toMatch(says);
+      expect(text).toContain("Paid another way on its own row settles it");
+      // A report takes no lock.
+      expect(mocks.planLegacySplit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "settle-1" }), { lock: false });
+    });
+
+    it("on an old whole-group refund with nothing left to send, says so; where Stripe cannot be read on its card, says so", async () => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.findSettlement.mockResolvedValue({ id: "settle-1", status: "REFUNDED", stripePaymentIntentId: "pi_group", refundPlan: { "b-1": 4_000 } });
       mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) => {
         if (intent === "pi_group") throw new Error("Stripe is down");
         return [];
       });
       const report = await run("C");
       expect(report.row?.kind).toBe("legacy-group");
-      expect(report.messages.join(" ")).toContain("#5631");
+      expect(report.messages.join(" ")).toContain("nothing left to send back");
+      expect(mocks.planLegacySplit).not.toHaveBeenCalled();
       expect(report.messages.join(" ")).toContain("Stripe's refunds on pi_group could not be read.");
     });
 

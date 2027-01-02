@@ -252,9 +252,11 @@ export async function applyGroupSettlementMirrorRefund({
 export async function readGroupChildMirrorForPlanReplay(
   tx: Prisma.TransactionClient,
   child: { bookingId: string; paymentId: string },
+  /** False only for a screen or report that writes nothing from the answer. */
+  options: { lock: boolean } = { lock: true },
 ): Promise<{ amountCents: number; refundedAmountCents: number; planShareWritten: boolean; claimedByGroupCancel: boolean }> {
   const { bookingId, paymentId } = child;
-  await lockPaymentForRefundedTotal(tx, paymentId);
+  if (options.lock) await lockPaymentForRefundedTotal(tx, paymentId);
   const payment = await tx.payment.findUniqueOrThrow({
     where: { id: paymentId },
     select: { amountCents: true, refundedAmountCents: true },

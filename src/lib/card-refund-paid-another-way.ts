@@ -292,7 +292,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
   } & (
     | { kind: "charge"; owed: ReturnType<typeof deadCardRefundStillOwed> }
     | { kind: "organiser-child"; owed: null }
-    | { kind: "legacy-group"; owed: null; refundPlan: Prisma.JsonValue | null }
+    | { kind: "legacy-group"; owed: null; settlement: (typeof settlements)[number] | null }
   );
   const listed = operations.flatMap((operation): ListedDeadCardRefund[] => {
     const rowKind = deadCardRefundRowKind(operation);
@@ -307,7 +307,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         owedCents: settlement ? legacyGroupSettlementRefundUnsentCents(settlement) : 0,
         later: [],
         owed: null,
-        refundPlan: settlement?.refundPlan ?? null,
+        settlement: settlement ?? null,
       }];
     }
     if (rowKind !== "charge-backed") return [];
@@ -322,7 +322,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         const planned = operation.paymentIntentId ? { ...operation, paymentIntentId: operation.paymentIntentId } : null;
         const xero = owedCents > 0 && planned
           ? await groupCardRefundXeroPromise(prisma, entry.kind === "organiser-child"
-            ? { kind: entry.kind, operation: planned, payment: operation.payment } : { kind: entry.kind, operation: planned, refundPlan: entry.refundPlan })
+            ? { kind: entry.kind, operation: planned, payment: operation.payment } : { kind: entry.kind, operation: planned, settlement: entry.settlement })
           : { xeroRefundNote: "none" as const, cardNoteCoversCents: 0 };
         return {
           operationId: operation.id,

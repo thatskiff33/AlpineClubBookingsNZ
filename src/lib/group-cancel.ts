@@ -942,6 +942,12 @@ export async function applyLegacyGroupChildRefundMirror(
     refundForChild: number;
     settlement: { id: string; source: PaymentSource };
     paidBackBy: "card" | "bank";
+    /**
+     * #5631: a share of a divided refund, which `planLegacyGroupRefundSplit`
+     * has found unwritten under these same locks. An earlier refund on the
+     * joiner then raises `refundedAmountCents` without being this share.
+     */
+    divided?: boolean;
   },
 ): Promise<{ applied: boolean; raised: boolean; refundedCents: number; queuedOperationId: string | null }> {
   const { bookingId, paymentId, lodgeId, refundForChild, paidBackBy } = input;
@@ -950,7 +956,7 @@ export async function applyLegacyGroupChildRefundMirror(
   if (!payment.claimedByGroupCancel) {
     return { applied: false, raised: false, refundedCents: 0, queuedOperationId: null };
   }
-  if (payment.planShareWritten) {
+  if (payment.planShareWritten && !input.divided) {
     await postGroupSettlementRefundLedgerLine({
       store: tx,
       settlement,
