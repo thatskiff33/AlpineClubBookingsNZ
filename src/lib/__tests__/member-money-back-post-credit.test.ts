@@ -276,6 +276,41 @@ describe("never guessed", () => {
     expect(journal[keys.credit("fine")]!.lots).toEqual({ second: -4_000 });
   });
 
+  it("MUTATION: a write-down left out and then undone holds nothing, so a later spend has the whole credit", async () => {
+    const [writtenDown, undone] = [day("04-01"), day("04-10")];
+    const t = oldCredit().grant("noted", 4_000, day("02-02")).sold("b", 4_000, day("03-01")).spend("spend", "b", 3_000, day("03-01"));
+    t.db.rows("memberCredit", { id: "noted" })[0]!.xeroCreditNoteId = "note";
+    t.row("written-down", -3_000, writtenDown, "ADMIN_ADJUSTMENT", { xeroCreditNoteId: "note", outsideSpendConvergedAt: writtenDown }).back("let-go", "b", 3_000, writtenDown, { outsideSpendConvergedAt: writtenDown })
+      .row("undone", 3_000, undone, "ADMIN_ADJUSTMENT", { xeroCreditNoteId: "note", outsideSpendConvergedAt: undone, description: CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION })
+      .sold("c", 4_000, day("05-01")).spend("all-of-it", "c", 4_000, day("05-01"));
+    t.unproved.set("b", "UNPRICED_NIGHT");
+    const journal = t.watch();
+    const { bookings, left } = await t.run();
+    expect(bookings.c, JSON.stringify(left)).toMatchObject({ kind: "READY" });
+    expect(journal[keys.credit("all-of-it")]!.lots).toEqual({ noted: -4_000 });
+    expect(left.map(([id]) => id).sort()).toEqual(["let-go", "spend", "undone", "written-down"]);
+  });
+
+  it("MUTATION: a give-back that fails after a spend on its booking posted leaves that booking out alone; the next try judges the rest", async () => {
+    const t = oldCredit().grant("first", 5_000, day("02-01")).sold("a", 8_000, day("03-01")).spend("too-much", "a", 6_000, day("03-01")).grant("second", 10_000, day("03-05"))
+      .spend("posts", "a", 2_000, day("03-10")).back("too-much-back", "a", 7_000, day("03-15")).sold("b", 14_000, day("03-20")).spend("fine", "b", 14_000, day("03-20"));
+    const journal = t.watch();
+    const { bookings, left } = await t.run();
+    expect(bookings, JSON.stringify(left)).toMatchObject({ a: { kind: "LEFT_OUT", reason: "CREDIT_LEFT_OUT" }, b: { kind: "READY" } });
+    expect(journal[keys.credit("fine")]!.lots).toEqual({ first: -5_000, second: -9_000 });
+    expect(left.map(([id]) => id).sort()).toEqual(["posts", "too-much", "too-much-back"]);
+  });
+
+  it("MUTATION: a whole grant is not taken back while a left-out spend holds part of it", async () => {
+    const withdrawnAt = day("04-02");
+    const t = oldCredit();
+    t.request("own", 10_000, { ownMoneyReceiptAccount: "STRIPE_BANK" });
+    t.row("own", 10_000, day("02-01"), "ADMIN_ADJUSTMENT", t.officers({ outsideSpendConvergedAt: withdrawnAt })).sold("a", 6_000, day("03-01")).spend("spend", "a", 6_000, day("03-01"))
+      .restored("restored", "a", 6_000, day("03-20")).row("withdrawn", -10_000, withdrawnAt, "ADMIN_ADJUSTMENT", { approvedById: OFFICER, outsideSpendConvergedAt: withdrawnAt, description: "Own-money credit withdrawn: the money did not arrive." });
+    t.unproved.set("a", "UNPRICED_NIGHT");
+    expect((await t.run()).left).toContainEqual(["withdrawn", "over remaining"]);
+  });
+
   it("MUTATION: one credit row that fails rolls its booking back, and the rest is tried again without it", async () => {
     const t = oldCredit().grant("grant", 5_000, day("02-10")).sold("a", 9_000, day("03-01"), { card: 9_000 }).spend("too-much", "a", 6_000, day("03-01")).sold("b", 1_000, day("03-02")).spend("fine", "b", 1_000, day("02-20"));
     const { bookings, opened, left, credit } = await t.run();
@@ -470,7 +505,17 @@ describe("who gave it and who took it away", () => {
   it("the credit named as the one to put right is the one a row draws on, not the oldest left out", async () => {
     const t = oldCredit().row("unasked", 1_000, day("02-01"), "ADMIN_ADJUSTMENT").row("noted", 1_000, day("02-02"), "ADMIN_ADJUSTMENT", { xeroCreditNoteId: "note" })
       .row("used", -1_000, day("03-01"), "ADMIN_ADJUSTMENT", { xeroCreditNoteId: "note", outsideSpendConvergedAt: day("03-01") });
-    expect((await t.run()).words).toContain("    -$10.00  used  older unposted lot: the credit its Xero note funded, noted, is left out");
+    expect((await t.run()).words).toContain("    -$10.00  used  older unposted lot: it needs noted, which is left out");
+  });
+
+  it("MUTATION: an outside spend on credit a deduction of unknown split may have drawn on says that, not that the credit is left out", async () => {
+    const t = oldCredit().grant("one", 1_000, day("02-01")).grant("two", 1_000, day("02-02"));
+    t.db.rows("memberCredit", { id: "one" })[0]!.xeroCreditNoteId = "note";
+    t.request("taken", -1_400);
+    t.row("taken", -1_400, day("03-01"), "ADMIN_ADJUSTMENT", t.officers({ approvalRequestId: "request-taken" }))
+      .row("used", -500, day("03-02"), "ADMIN_ADJUSTMENT", { xeroCreditNoteId: "note", outsideSpendConvergedAt: day("03-02") });
+    const { words } = await t.run();
+    expect(words.filter((each) => each.includes("  used  "))).toEqual(["    -$5.00  used  older unposted lot: it needs one, and how much an older deduction took from that is not known"]);
   });
 
   it("credit spent in Xero outside the app comes off the credit its note funded, and its undoing is the exact reverse", async () => {

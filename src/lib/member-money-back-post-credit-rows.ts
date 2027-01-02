@@ -95,6 +95,8 @@ export interface CreditReplay {
   held: Map<string, number>;
   /** The same, by the booking it was spent on, so credit given back on that booking frees it again. */
   heldOn: Map<string, Array<{ lotId: string; cents: number }>>;
+  /** Of `held`, per lot, what left-out write-downs took, so that undoing one frees it again. */
+  heldByWriteDown: Map<string, number>;
   /** Per lot, each day's net move of it the live journal held before the run, oldest first, its own grant apart. */
   liveMoves: ReadonlyMap<string, ReadonlyArray<{ at: number; cents: number }>>;
   /** Lots a left-out deduction may have drawn on, where the app did not keep how it was split. */
@@ -120,7 +122,7 @@ export async function startCreditReplay(tx: Tx, context: TrialContext, rows: rea
     byLot.set(lotId, days.set(at, (days.get(at) ?? 0) + signedCredit({ side, amountCents })));
   }
   const liveMoves = new Map([...byLot].map(([lotId, days]) => [lotId, [...days].map(([at, cents]) => ({ at, cents })).sort((left, right) => left.at - right.at)]));
-  return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), liveMoves, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
+  return { tx, context, rows, chargeDays, carried, held: new Map(), heldOn: new Map(), heldByWriteDown: new Map(), liveMoves, unknown: new Set(), leftOut: new Map(), goodwillAssumed: new Map(), reversedGrants: pairReversedGrants(rows) };
 }
 
 /**
@@ -161,9 +163,10 @@ async function fundingLotOf(replay: CreditReplay, row: HistoryRow, noteId: strin
 // What a row left out holds
 // ---------------------------------------------------------------------------
 
-function hold({ held, heldOn }: CreditReplay, lotId: string, cents: number, bookingId: string | null): void {
+function hold({ held, heldOn, heldByWriteDown }: CreditReplay, lotId: string, cents: number, by: { bookingId: string } | "write-down" | null): void {
   held.set(lotId, (held.get(lotId) ?? 0) + cents);
-  if (bookingId !== null) heldOn.set(bookingId, [...(heldOn.get(bookingId) ?? []), { lotId, cents }]);
+  if (by === "write-down") heldByWriteDown.set(lotId, (heldByWriteDown.get(lotId) ?? 0) + cents);
+  else if (by !== null) heldOn.set(by.bookingId, [...(heldOn.get(by.bookingId) ?? []), { lotId, cents }]);
 }
 
 /** Credit given back on a booking frees what its left-out spends hold, as the live give-back releases them: of `lotId` alone where it was let go for that credit's note, else oldest first. */
@@ -176,6 +179,21 @@ function free({ held, heldOn }: CreditReplay, bookingId: string, cents: number, 
     return slice.cents > freed ? [{ lotId: slice.lotId, cents: slice.cents - freed }] : [];
   });
   heldOn.set(bookingId, rest);
+}
+
+/**
+ * A write-down undone on a Xero note frees what left-out write-downs hold of the credit that note funded, oldest first:
+ * $30.00 written down and then put back, neither in the journal, leaves the credit as it was for a later spend.
+ */
+async function freeWriteDown(replay: CreditReplay, row: HistoryRow): Promise<void> {
+  let need = row.amountCents;
+  for (const { id } of await lotsOf(replay, row, fundingLotWhere(row.xeroCreditNoteId!))) {
+    const freed = Math.min(need, replay.heldByWriteDown.get(id) ?? 0);
+    if (freed <= 0) continue;
+    replay.heldByWriteDown.set(id, replay.heldByWriteDown.get(id)! - freed);
+    replay.held.set(id, replay.held.get(id)! - freed);
+    need -= freed;
+  }
 }
 
 /** Leave the row out of the journal, and hold what it took from older credit so that no later row spends it. */
@@ -192,17 +210,20 @@ export async function holdForRow(replay: CreditReplay, row: HistoryRow): Promise
     const writeDown = pairOf(replay, row);
     return free(replay, bookingId!, row.amountCents, writeDown ? (await fundingLotOf(replay, row, writeDown.xeroCreditNoteId))?.id ?? null : null);
   }
+  // With no note it is a credit of its own, not in the journal, and a later row that reaches it stops there.
+  if (creditClass === "write-down-reversal" && row.amountCents > 0 && row.xeroCreditNoteId !== null) return freeWriteDown(replay, row);
   // A reversed or withdrawn grant is no credit to spend after its reversal, so there is nothing of it to hold.
   if (row.amountCents >= 0 || replay.reversedGrants.has(row.id)) return;
+  const by = creditClass === "write-down" ? "write-down" as const : creditClass === "application" ? { bookingId: bookingId! } : null;
   const drawn = creditClass === "write-down" ? await deductionLots(replay, row) : { where: {} };
-  if ("slices" in drawn) return drawn.slices.forEach((slice) => hold(replay, slice.creditLotId, slice.cents, null));
+  if ("slices" in drawn) return drawn.slices.forEach((slice) => hold(replay, slice.creditLotId, slice.cents, by));
   if ("unknown" in drawn) return drawn.unknown.forEach((lotId) => replay.unknown.add(lotId));
   let need = -row.amountCents;
   for (const lot of await lotsOf(replay, row, drawn.where)) {
     // Past credit that is not posted itself, every later row stops too.
     if (need === 0 || !lot.posted) return;
     const cents = Math.min(need, Math.max(0, lot.remaining));
-    if (cents > 0) hold(replay, lot.id, cents, creditClass === "application" ? bookingId : null);
+    if (cents > 0) hold(replay, lot.id, cents, by);
     need -= cents;
   }
 }
@@ -321,9 +342,9 @@ async function postGrant(replay: CreditReplay, row: HistoryRow, creditClass: Cre
 }
 
 /** A row that takes a whole grant back: a reversed opening credit, or the member's own money that never arrived. */
-const postGrantReversal = async ({ tx, context }: CreditReplay, row: HistoryRow, grantId: string): Promise<Posted> =>
-  said(await postMemberCreditGrantReversal(tx, journalOnDay(context.journal, row.createdAt), { memberId: row.memberId, memberCreditId: grantId, reason: row.description,
-    actorMemberId: row.approvedById, origin: "OFFICER", ...(row.openingCreditBatchId === null ? { withdrawalRowId: row.id } : {}) }));
+const postGrantReversal = async (replay: CreditReplay, row: HistoryRow, grantId: string): Promise<Posted> =>
+  said(await postMemberCreditGrantReversal(replay.tx, journalOnDay(replay.context.journal, row.createdAt), { memberId: row.memberId, memberCreditId: grantId, reason: row.description,
+    actorMemberId: row.approvedById, origin: "OFFICER", history: historyOf(replay, row), ...(row.openingCreditBatchId === null ? { withdrawalRowId: row.id } : {}) }));
 
 /**
  * The request behind an officer's deduction. The reserve names it on the first row alone, and a noted row by its
@@ -384,7 +405,7 @@ async function postOutsideSpend(replay: CreditReplay, row: HistoryRow, at: Date)
   const journal = journalOnDay(replay.context.journal, at);
   const common = { memberId: row.memberId, creditLotId: lot.id, cents: Math.abs(row.amountCents), reason: row.description, history: historyOf(replay, row) };
   if (row.amountCents > 0) return said(await postMemberCreditOutsideSpendUndo(replay.tx, journal, { ...common, restoreRowId: row.id }));
-  if (!lot.posted) return said("older unposted lot", `the credit its Xero note funded, ${lot.id}, is left out`);
+  if (!lot.posted) return needsOlder(replay, row, fundingLotWhere(row.xeroCreditNoteId));
   const release = pairOf(replay, row);
   return said(await postMemberCreditOutsideSpend(replay.tx, journal, { ...common, memberCreditId: row.id, afterGiveBack: release && replay.leftOut.has(release.id) ? "over give-back" : null }));
 }

@@ -273,12 +273,23 @@ function bookingWithout(subject: CreditSubject, { bookings, groups }: CreditFind
   return group ? { id: `group ${settlementId}`, detail: `${bookingId}'s group ${settlementId} is ${group.reason} (${group.detail})`, creditAlone: group.joiner?.reason === "CREDIT_LEFT_OUT" } : null;
 }
 
-/** Step 3's verdict: every booking or group with a credit row that did not post is left out. Whether there was any. */
-async function leaveOutForCredit({ tx, context, subject, findings, groups }: Posting, { replay }: CreditPosted): Promise<boolean> {
+/**
+ * Step 3's verdict: every booking or group with a credit row that did not post is left out. Whether there was any.
+ *
+ * Only as far as the first give-back that failed on a booking with a spend this try posted. That spend is still in this
+ * try's journal, so the give-back freed less than it will once the whole booking is left out, and a later row may have
+ * failed for want of it alone: $70.00 back on a booking whose $20.00 spend posted frees none of the $20.00. Bookings
+ * whose rows failed only after it are judged by the next try.
+ */
+async function leaveOutForCredit({ tx, context, subject, findings, groups }: Posting, { replay, unpostedBefore }: CreditPosted): Promise<boolean> {
   let found = false;
-  for (const bookingId of subject.bookingIds.filter((id) => bookingWithout(subject, findings, id) === null)) {
-    const failed = replay.rows.filter((row) => bookingOfRow(row) === bookingId && replay.leftOut.has(row.id));
-    if (failed.length === 0) continue;
+  const isOut = (id: string | null) => id !== null && bookingWithout(subject, findings, id) !== null;
+  const failedRows = replay.rows.filter((row) => replay.leftOut.has(row.id) && bookingOfRow(row) !== null && !isOut(bookingOfRow(row)));
+  const postedSpendOn = (bookingId: string | null) => replay.rows.some((row) => bookingOfRow(row) === bookingId && creditRowClass(row) === "application" && unpostedBefore.has(row.id) && !replay.leftOut.has(row.id));
+  const firstGiveBack = failedRows.findIndex((row) => creditRowClass(row) === "give-back" && postedSpendOn(bookingOfRow(row)));
+  const judged = new Set((firstGiveBack < 0 ? failedRows : failedRows.slice(0, firstGiveBack + 1)).map((row) => bookingOfRow(row)));
+  for (const bookingId of subject.bookingIds.filter((id) => judged.has(id))) {
+    const failed = failedRows.filter((row) => bookingOfRow(row) === bookingId);
     for (const row of failed) findings.rows.set(row.id, replay.leftOut.get(row.id)!);
     await leaveBookingOut({ tx, context, subject, findings, groups }, bookingId, creditWords(context, failed));
     found = true;

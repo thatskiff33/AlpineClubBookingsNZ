@@ -435,12 +435,12 @@ export async function postMemberCreditRestore(
 export async function postMemberCreditGrantReversal(
   db: Db,
   context: BookingJournalContext,
-  input: { memberId: string; memberCreditId: string; reason: string; actorMemberId?: string | null; origin?: MemberMoneyOrigin; withdrawalRowId?: string },
+  input: { memberId: string; memberCreditId: string; reason: string; actorMemberId?: string | null; origin?: MemberMoneyOrigin; withdrawalRowId?: string; history?: CreditHistory },
 ): Promise<CreditSkipReason | null> {
   const posting = activePosting(context);
   if (!posting) return null;
   const rowId = input.withdrawalRowId ?? input.memberCreditId;
-  const grant = await readGrantReversal(db, input.memberId, input.memberCreditId);
+  const grant = await readGrantReversal(db, input.memberId, input.memberCreditId, input.history);
   if (grant.skip === "reversed") return null;
   if (grant.skip) return skipped(grant.skip, rowId);
   await reverseMemberMoneyJournal(db, posting, {
@@ -452,7 +452,7 @@ export async function postMemberCreditGrantReversal(
 }
 
 /** One grant lot's posted journal and the reversal rule's verdict for `memberId` (`grantReversalSkip`), for the door and the census. */
-async function readGrantReversal(db: Db, memberId: string, grantLotId: string): Promise<{ skip: CreditSkipReason | "reversed" | null; journalId?: string; origin?: MemberMoneyOrigin }> {
+async function readGrantReversal(db: Db, memberId: string, grantLotId: string, history?: CreditHistory): Promise<{ skip: CreditSkipReason | "reversed" | null; journalId?: string; origin?: MemberMoneyOrigin }> {
   const event = await db.memberMoneyEvent.findUnique({
     where: { eventKey: memberMoneyEventKeys.credit(grantLotId) },
     select: { origin: true, journal: { select: { id: true, reversedBy: { select: { id: true } },
@@ -464,7 +464,8 @@ async function readGrantReversal(db: Db, memberId: string, grantLotId: string): 
     lineMemberIds: journal.lines.map((line) => line.memberId),
     grantedCents: journal.lines.reduce((sum, line) => sum + line.amountCents, 0),
   } : null;
-  const remaining = fact && !fact.reversed ? await lotRemaining(db, memberId, grantLotId) : 0;
+  // What an old row left out took of the grant is not there to take back (#4521).
+  const remaining = fact && !fact.reversed ? (await lotRemaining(db, memberId, grantLotId)) - (history?.held.get(grantLotId) ?? 0) : 0;
   return { skip: grantReversalSkip(fact, memberId, remaining), journalId: journal?.id, origin: event?.origin };
 }
 
