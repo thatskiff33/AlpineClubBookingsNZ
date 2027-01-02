@@ -485,7 +485,7 @@ export async function dispatchEditReviewXeroSettlement({
       // invoice must be corrected by hand. The money HAS gone back - the ledger
       // allocation was written in the completion transaction - so that paid
       // invoice takes the same refund note a card refund gets, worded as a bank
-      // transfer and settled only from the club's bank-transfer refund account.
+      // transfer or cash and settled only from the club's bank-transfer refund account.
       // The invoice-id gate is what keeps the cash case out, for the same
       // reason the hold-expiry note has one (`INV-PAY-017`): a note against no
       // invoice is a permanently failing outbox row. Keyed on the payment and
