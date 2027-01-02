@@ -57,8 +57,11 @@ import { applyGroupSettlementMirrorRefund, GROUP_CANCEL_IN_PROGRESS_MESSAGE } fr
 import {
   deserializeRefundPlan,
   LEGACY_GROUP_REFUND_PAID_BY_BANK_NOTE,
+  serializeDividedRefundPlan,
   legacyGroupSettlementRefundUnsentCents,
+  legacyRefundPlanTotalCents,
 } from "@/lib/group-settlement-refund-plan";
+import { planLegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
 import logger from "@/lib/logger";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
@@ -116,6 +119,10 @@ import { describeRefundMethod } from "@/lib/xero-refund-method";
  * queued in this transaction and keyed on the joiner's record
  * (`card-refund-group-paid-another-way-xero.ts`); officers are no longer
  * emailed to credit the group's invoice by hand.
+ *
+ * #5631 (`INV-PAY-197`): an old whole-group bank close whose saved split no
+ * longer fits its bookings is divided by current booking value, and the divided
+ * split replaces the saved one on the settlement, which keeps both.
  *
  * STATED LIMIT: a refund Stripe creates after this read can still sit beside
  * the bank payment. These rows are not on the paid-back-twice list.
@@ -181,13 +188,6 @@ async function readStripe<T>(paymentIntentId: string, read: () => Promise<T>): P
     logger.warn({ err: error, paymentIntentId }, "Group card refund close refused: Stripe could not be read (#4851)");
     throw new DeadCardRefundActionError(GROUP_CARD_REFUND_STRIPE_UNREADABLE, 409);
   }
-}
-
-function planTotal(settlement: SettlementSnap | null): number {
-  if (!settlement) return 0;
-  let total = 0;
-  for (const cents of deserializeRefundPlan(settlement.refundPlan).values()) total += cents;
-  return total;
 }
 
 function sameSettlement(current: SettlementSnap | null, read: SettlementSnap | null): boolean {
@@ -345,8 +345,10 @@ async function readPerJoinerPayment(paymentId: string, bookingId: string, paymen
 
 type Locked = Awaited<ReturnType<typeof lockDeadCardRefundRow>>;
 
+const DIVIDED_SUMMARY = " Its saved split no longer matched the bookings, so it was divided between the joiners in proportion to their current booking value.";
+
 /** The audit row's summary for each outcome of the close. */
-function closeSummary(kind: "organiser-child" | "legacy-group", body: Pick<CloseBody, "outcome" | "xeroQueued">): string {
+function closeSummary(kind: "organiser-child" | "legacy-group", body: Pick<CloseBody, "outcome" | "xeroQueued" | "divided">): string {
   const what = kind === "organiser-child"
     ? "Group organiser's card refund Stripe gave up on"
     : "Old whole-group card refund Stripe gave up on";
@@ -357,7 +359,7 @@ function closeSummary(kind: "organiser-child" | "legacy-group", body: Pick<Close
       // A reversal's words are the ordinary close's own (`INV-PAY-151`); the rest are the dialog's (`INV-SSOT`).
       return body.xeroQueued === "stripe-reversal-and-bank-note"
         ? `${what} closed as paid by bank transfer${paidAnotherWayXeroAuditFollowUp(body.xeroQueued)}`
-        : `${what} closed as paid by bank transfer. ${groupXeroQueuedMessage(body.xeroQueued, describeRefundMethod("internet-banking"))}`;
+        : `${what} closed as paid by bank transfer.${body.divided ? DIVIDED_SUMMARY : ""} ${groupXeroQueuedMessage(body.xeroQueued, describeRefundMethod("internet-banking"))}`;
     case "mirrors":
       return `${what} closed: the group's payment was already refunded, so only the joiners' refund records were finished.`;
     case "closed":
@@ -378,6 +380,8 @@ interface CloseBody {
   /** #5267: what the bank close queued in Xero, and how many outbox rows it can run now. */
   xeroQueued: GroupCardRefundXeroQueued;
   xeroRowsQueued: number;
+  /** #5631: the refund was divided afresh, because the saved split no longer fitted its bookings. */
+  divided?: boolean;
   /** Extra fields for the close's one audit row. */
   auditMetadata: Record<string, unknown>;
 }
@@ -546,7 +550,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
   const owed = current ? legacyGroupSettlementRefundUnsentCents(current) : 0;
   if (owed !== input.expectedOwedCents) throw new DeadCardRefundActionError(CHANGED, 409);
 
-  const total = planTotal(current);
+  const total = legacyRefundPlanTotalCents(current?.refundPlan);
   const live = classifyLegacyGroupIntentRefunds(snap.refunds, total);
   if (live === "other") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_LEGACY_OTHER_LIVE, 409);
 
@@ -568,7 +572,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
   const already = current.status === PaymentStatus.REFUNDED || current.status === PaymentStatus.PARTIALLY_REFUNDED;
   if (live === "match" || already) {
     if (live === "match" && current.status === PaymentStatus.SUCCEEDED) await flipSettlement(tx, current, total);
-    const raised = await mirrorChildren(tx, current, "card");
+    const raised = await mirrorChildren(tx, current, deserializeRefundPlan(current.refundPlan), "card");
     await claimSucceeded(tx, operation, null);
     return {
       ...base,
@@ -589,11 +593,18 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
   }
 
   if (current.status === PaymentStatus.SUCCEEDED) {
-    await flipSettlement(tx, current, total);
-    const raised = await mirrorChildren(tx, current, "bank");
+    const split = await planLegacyGroupRefundSplit(tx, current, { lock: true });
+    if (split.kind === "group-cancelling") throw new DeadCardRefundActionError(GROUP_CANCEL_IN_PROGRESS_MESSAGE, 409);
+    if (split.kind === "refused") {
+      logger.warn({ operationId: operation.id, settlementId: current.id, reason: split.reason }, "Old whole-group card refund cannot be divided between its joiners (#5631)");
+      throw new DeadCardRefundActionError(GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, 409);
+    }
+    const divided = split.kind === "divided";
+    await flipSettlement(tx, current, total, divided ? serializeDividedRefundPlan(split.shares, split.division.savedPlan) : undefined);
+    const raised = await mirrorChildren(tx, current, split.shares, "bank");
     // #4851 review, #5267: the bank paid the whole plan, and the Xero notes are
-    // one per raised mirror. If a plan child was skipped or capped, the notes
-    // would credit less than the bank paid, so roll it all back.
+    // one per raised mirror. The split above adds up to it; a mirror that still
+    // fell short would credit less than the bank paid, so roll it all back.
     if (raised.reduce((sum, row) => sum + row.refundedCents, 0) !== total) {
       throw new DeadCardRefundActionError(GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, 409);
     }
@@ -621,7 +632,8 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
       outcome: "bank",
       xeroQueued: groupCardRefundXeroQueued(records.map((record) => record.xeroQueued)),
       xeroRowsQueued: records.filter((record) => paidAnotherWayXeroQueuedARow(record.xeroQueued)).length,
-      auditMetadata: { raised: raised.map((row) => row.child.id), records },
+      auditMetadata: { raised: raised.map((row) => row.child.id), records, ...(divided ? { division: split.division } : {}) },
+      divided,
       bankPaidPaymentIds: raised.map((row) => row.paymentId),
       legacyFollowUps: [],
     };
@@ -635,21 +647,27 @@ async function flipSettlement(
   tx: Prisma.TransactionClient,
   settlement: { id: string; status: string; amountCents: number },
   total: number,
+  /** #5631: the divided split, where it replaces the saved one. */
+  refundPlan?: Prisma.InputJsonObject,
 ): Promise<void> {
   const flipped = await tx.groupBookingSettlement.updateMany({
     where: { id: settlement.id, status: settlement.status as PaymentStatus },
-    data: { status: total >= settlement.amountCents ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED },
+    data: {
+      status: total >= settlement.amountCents ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
+      ...(refundPlan ? { refundPlan } : {}),
+    },
   });
   if (flipped.count !== 1) throw new DeadCardRefundActionError(CHANGED, 409);
 }
 
 async function mirrorChildren(
   tx: Prisma.TransactionClient,
-  settlement: { id: string; source: PaymentSource; refundPlan: Prisma.JsonValue },
+  settlement: { id: string; source: PaymentSource },
+  shares: ReadonlyMap<string, number>,
   paidBackBy: "card" | "bank",
 ): Promise<{ child: { id: string; memberId: string | null }; paymentId: string; refundedCents: number; queuedOperationId: string | null }[]> {
   const raised = [];
-  for (const [childId, refundForChild] of deserializeRefundPlan(settlement.refundPlan)) {
+  for (const [childId, refundForChild] of shares) {
     if (refundForChild <= 0) continue;
     const child = await tx.booking.findUnique({
       where: { id: childId },

@@ -12,6 +12,7 @@ import {
 } from "@/lib/card-refund-paid-another-way-xero";
 import type { ClubTimeZone } from "@/lib/club-time";
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
+import { planLegacyGroupRefundSplit } from "@/lib/legacy-group-refund-split";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 
@@ -47,6 +48,9 @@ export type GroupCardRefundCloseOperation = {
   amountCents: number;
   allocationPlan: Prisma.JsonValue;
 };
+
+/** The settlement an old whole-group row's split is planned from. */
+type LegacyGroupSettlement = Parameters<typeof planLegacyGroupRefundSplit>[1];
 
 /** One joiner's Xero plan, read for its payment and its money (`planGroupCardRefundBankClose`). */
 type GroupCardRefundBankPlan = { operation: GroupCardRefundCloseOperation; paymentId: string; amountCents: number; plan: PaidAnotherWayXeroPlan };
@@ -133,13 +137,15 @@ export function groupCardRefundXeroQueued(answers: readonly PaidAnotherWayXeroQu
 /**
  * What the Stuck States dialog promises for a group row before its close, from
  * the same plan the close reads. A per-joiner row: its joiner's plan. An old
- * whole-group row distinguishes all, some and no joiners with an invoice.
+ * whole-group row distinguishes all, some and no joiners with an invoice, over
+ * the split the close will record (`planLegacyGroupRefundSplit`, #5631); one it
+ * would refuse reads the saved split, and the close says why.
  */
 export async function groupCardRefundXeroPromise(
   db: Prisma.TransactionClient,
   row:
     | { kind: "organiser-child"; operation: GroupCardRefundCloseOperation; payment: { id: string; xeroInvoiceId: string | null } }
-    | { kind: "legacy-group"; operation: GroupCardRefundCloseOperation; refundPlan: Prisma.JsonValue | null },
+    | { kind: "legacy-group"; operation: GroupCardRefundCloseOperation; settlement: LegacyGroupSettlement | null },
 ): Promise<{ xeroRefundNote: PaidAnotherWayXeroPromise; cardNoteCoversCents: number }> {
   if (row.kind === "organiser-child") {
     const plan = await paidAnotherWayXeroPlan(db, row.operation, row.payment, { lockApprovalTask: false });
@@ -148,7 +154,10 @@ export async function groupCardRefundXeroPromise(
       cardNoteCoversCents: plan.xeroRefundNote === "now" ? (plan.cardNoteCoversCents ?? 0) : 0,
     };
   }
-  const shares = [...deserializeRefundPlan(row.refundPlan)].filter(([, cents]) => cents > 0);
+  if (!row.settlement) return { xeroRefundNote: "none", cardNoteCoversCents: 0 };
+  const split = await planLegacyGroupRefundSplit(db, row.settlement, { lock: false });
+  const planned = "shares" in split ? split.shares : deserializeRefundPlan(row.settlement.refundPlan);
+  const shares = [...planned].filter(([, cents]) => cents > 0);
   if (shares.length === 0) return { xeroRefundNote: "none", cardNoteCoversCents: 0 };
   const joiners = await db.booking.findMany({
     where: { id: { in: shares.map(([bookingId]) => bookingId) } },

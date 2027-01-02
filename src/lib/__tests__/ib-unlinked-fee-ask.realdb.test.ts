@@ -1446,7 +1446,9 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
       const { id } = await requestThatFailedToSend();
       expect(mail.sent).toEqual([]);
       const { retryFailedEmails } = await import("@/lib/cron-email-retry");
-      // Under the frozen clock no other suite's row is old enough to be picked up; this one is dated back past the wait.
+      // The job reads the whole table, and a suite earlier in the shard may have left failed emails under an older clock.
+      // Dated to now they are inside the wait, so this row, dated back past it, is the only one due.
+      await prisma.emailLog.updateMany({ where: { id: { not: id }, status: "FAILED" }, data: { lastAttemptAt: new Date() } });
       const longAgo = new Date(Date.now() - 60 * 60 * 1000);
       await prisma.emailLog.update({ where: { id }, data: { lastAttemptAt: longAgo } });
 
