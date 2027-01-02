@@ -21,7 +21,9 @@ const { StaleCredentialWriteError } = await import("@/lib/integration-credential
 const SLOT = { provider: "bounce-mailbox", key: "oauth-pending-sign-in" } as const;
 const ACTOR = { kind: "admin", memberId: "admin-1" } as const;
 
-beforeEach(() => store.remove.mockReset());
+beforeEach(() => {
+  store.remove.mockReset();
+});
 
 describe("parsePending", () => {
   const stored = JSON.stringify({
